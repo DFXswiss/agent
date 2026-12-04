@@ -60,6 +60,7 @@ SUBAGENT_MAX_TOTAL = "AGENT_HUB_SUBAGENT_MAX_TOTAL"
 SUBAGENT_MAX_RUNTIME_SECONDS = "AGENT_HUB_SUBAGENT_MAX_RUNTIME_SECONDS"
 CONTEXT_CLOSED_DAYS = "AGENT_HUB_CONTEXT_CLOSED_DAYS"
 MODES_TEST = "AGENT_HUB_MODES_TEST"
+CAPACITY_MOVE = "AGENT_HUB_CAPACITY_MOVE"
 
 TEST_PREFIX = "AGENT_HUB_TEST_"
 KNOWN_VARIABLES = frozenset(
@@ -95,6 +96,7 @@ KNOWN_VARIABLES = frozenset(
         SUBAGENT_MAX_RUNTIME_SECONDS,
         CONTEXT_CLOSED_DAYS,
         MODES_TEST,
+        CAPACITY_MOVE,
     }
 )
 RETIRED_VARIABLES = frozenset({"AGENT_HUB_VMS_PER_WG", "AGENT_HUB_SUBAGENT_MAX_RUNNING"})
@@ -284,6 +286,9 @@ class HubConfig:
     """`AGENT_HUB_CONTEXT_CLOSED_DAYS`: a task closed this many days ago loses its checkpoints (ADR-111 section 1)."""
     modes_test: bool = False
     """`AGENT_HUB_MODES_TEST` (`1`): the hub offers the catalogue's test modes (KOR-75; E2E and development only)."""
+    capacity_move: bool = False
+    """`AGENT_HUB_CAPACITY_MOVE` (`1`): the gate of ADR-631 - the hub sends `capacity_move`, lists release requests to
+    the devices and runs the moves of `agent_hub.capacity` (default `0`: none of it)."""
 
     def signer(self) -> HubSigner:
         """The hub's response and checkpoint signer (reused `agent_core.signing.HubSigner`)."""
@@ -557,10 +562,11 @@ def load_model_catalog(path: Path) -> ModelCatalog:
         raise ConfigError(f"{MODEL_CATALOG} is not a valid model catalog: {error}") from None
 
 
-def _modes_test(environ: Mapping[str, str]) -> bool:
-    value = _value(environ, MODES_TEST)
+def _switch(environ: Mapping[str, str], name: str) -> bool:
+    """A switch setting: `0` or `1`, default `0`."""
+    value = _value(environ, name)
     if value not in (None, "0", "1"):
-        raise ConfigError(f"{MODES_TEST} must be 0 or 1")
+        raise ConfigError(f"{name} must be 0 or 1")
     return value == "1"
 
 
@@ -653,5 +659,6 @@ def load_config(environ: Mapping[str, str]) -> HubConfig:
         context_closed_days=_bounded_int(
             environ, CONTEXT_CLOSED_DAYS, DEFAULT_CONTEXT_CLOSED_DAYS, _SECONDS_RE, MAX_CONTEXT_CLOSED_DAYS
         ),
-        modes_test=_modes_test(environ),
+        modes_test=_switch(environ, MODES_TEST),
+        capacity_move=_switch(environ, CAPACITY_MOVE),
     )

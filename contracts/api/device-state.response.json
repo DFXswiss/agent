@@ -241,6 +241,15 @@
                 "type": "boolean",
                 "const": true,
                 "description": "ADR-631 section 7: this child's parent (parent_session_id) runs on another device and the hub placed the child here; the device starts it although it did not ask for it, takes its instructions as prompts routed by the hub and stops it when the hub lists it stopping. Absent: the parent runs on this device"
+              },
+              "child_prompts": {
+                "type": "array",
+                "description": "ADR-631 section 7, only with parent_elsewhere: the instructions of this child that its device has not accepted yet, oldest first (common.json#/$defs/child_prompt); the device hands them over one per turn and answers each with the outbox item child_prompt (step accepted). Absent: none",
+                "items": {
+                  "$ref": "../common.json#/$defs/child_prompt"
+                },
+                "minItems": 1,
+                "maxItems": 100
               }
             },
             "required": [
@@ -1009,7 +1018,7 @@
         },
         "remote_children": {
           "type": "array",
-          "description": "ADR-631 section 7: live children of this device's sessions that the hub placed on another device; the device reaches them through the hub (instructions as prompts of the child, results from the synchronised events of the task) instead of locally. Absent: none",
+          "description": "ADR-631 section 7: children of this device's sessions that the hub placed on another device and that have not ended, or ended within the last hour; the device reaches them through the hub (instructions as prompts of the child, results from the synchronised events of the task) instead of locally. Absent: none",
           "items": {
             "type": "object",
             "properties": {
@@ -1018,6 +1027,19 @@
               },
               "parent_session_id": {
                 "$ref": "../common.json#/$defs/uuid"
+              },
+              "state": {
+                "$ref": "../common.json#/$defs/session_state",
+                "description": "the child's state at the hub (absent: older hub); stopping, stopped and failed end its instructions"
+              },
+              "accepted": {
+                "type": "array",
+                "description": "the subagent.instruct operations of the parent that the child's device accepted and that the parent's device has not completed yet (absent: none)",
+                "items": {
+                  "$ref": "../common.json#/$defs/uuid"
+                },
+                "minItems": 1,
+                "maxItems": 100
               }
             },
             "required": [

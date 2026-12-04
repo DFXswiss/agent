@@ -51,7 +51,9 @@ registration runs in one transaction:
    `triggered_by` the registration's, ADR-083 section 2, its `agent_profile` the snapshot of `child_profile`, ADR-094
    section 1, named `analysis` on an analysis task, ADR-097 section 2) and answers its ID, and when the registration
    named a
-   `child_profile` the child's effective profile (`child_profile`). A `subagent.request` naming
+   `child_profile` the child's effective profile (`child_profile`); `child_elsewhere: true` when the hub placed the
+   child on another device than the requesting one (ADR-631 section 7, only behind `AGENT_HUB_CAPACITY_MOVE`). A
+   `subagent.request` naming
    a `github_identity` passes the feature gate of the org first (`409 peer_outdated`, nothing stored).
 
 6. The task's attention record is refreshed (`agent_hub.attention.store`, ADR-076; the last lock of the transaction).
@@ -79,7 +81,7 @@ from agent_hub.config import DEFAULT_SUBAGENT_LIMITS, SubagentLimits
 from agent_hub.errors import HubError
 from agent_hub.events.store import StoredEvent, append_events
 from agent_hub.github import identities
-from agent_hub.operations import children, dedupe, limits
+from agent_hub.operations import children, dedupe, limits, remote
 from agent_hub.operations.children import Parent
 from agent_hub.operations.steps import OperationRef, add_transition, audit_step
 from agent_hub.operations.types import MAIN_ONLY, OPERATION_TYPES, PERSON_REQUEST, SUBAGENT_REQUEST, window
@@ -227,6 +229,8 @@ def _answer(
             body["original"]["result_event_id"] = str(original[1])
     elif child is not None:
         body["child_session_id"] = str(child)
+        if remote.elsewhere(connection, child):
+            body["child_elsewhere"] = True
         if with_profile:
             found = profiles.effective(connection, child)
             body["child_profile"] = None if found is None else found.as_json()
@@ -441,8 +445,10 @@ def register(
     now: datetime,
     root_key: bytes,
     subagent_limits: SubagentLimits = DEFAULT_SUBAGENT_LIMITS,
+    capacity_move: bool = False,
 ) -> Outcome:
-    """Register and decide one operation in the caller's transaction (module docstring)."""
+    """Register and decide one operation in the caller's transaction (module docstring); `capacity_move`: the hub switch
+    `AGENT_HUB_CAPACITY_MOVE`, under which a child may start on another device (`agent_hub.operations.children`)."""
     request.check_form()
     requested_at = moment(request.requested_at)
     if requested_at > now + FUTURE_SKEW:
@@ -544,6 +550,7 @@ def register(
                     profile_model.Profile, profiles.resolve(connection, task.org_id, task.wg_id, request.child_profile)
                 ),
             ),
+            capacity_move=capacity_move,
         )
     outcome.body = _answer(
         connection, state, error_code, duplicate_of, child, with_profile=request.child_profile is not None

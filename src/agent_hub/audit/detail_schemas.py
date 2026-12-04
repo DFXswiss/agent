@@ -1368,6 +1368,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "dfx_key_usage",
                         "session_wait",
                         "session_release",
+                        "child_prompt",
                     ],
                 }
             ],

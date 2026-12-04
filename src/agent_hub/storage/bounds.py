@@ -57,6 +57,11 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
             "entity",
             "at most one per main session whose start from a restored checkpoint failed (contexts.start_failures)",
         ),
+        "child_prompt": (
+            "entity",
+            "one per instruction of a child on another device than its parent; goes with its operation"
+            " (operations.remote, ADR-631)",
+        ),
         "outbox_receipt": ("retention", "1 h below the device's position (outbox.prune_receipts)"),
         "metric_sample": ("retention", "raw samples 7 h (monitoring rollup pass)"),
         "metric_rollup": ("retention", "5-minute rollups 90 days (monitoring rollup pass)"),

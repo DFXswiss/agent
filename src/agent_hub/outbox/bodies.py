@@ -41,6 +41,7 @@ ITEM_KINDS = (
     "dfx_key_usage",
     "session_wait",
     "session_release",
+    "child_prompt",
 )
 """A copy of `contracts/enums/outbox-item-kinds.json` (a test compares them)."""
 OUTBOX_AUDIT_ACTIONS = (
@@ -135,6 +136,7 @@ ItemKind = Literal[
     "dfx_key_usage",
     "session_wait",
     "session_release",
+    "child_prompt",
 ]
 Time = Annotated[
     str,
@@ -571,6 +573,16 @@ class SessionReleaseBody(Strict):
     at: Time
 
 
+class ChildPromptBody(Strict):
+    """`child_prompt` (ADR-631 section 7): an instruction of a child on another device than its parent, routed by the
+    parent's device or accepted by the child's device (`agent_hub.operations.remote`)."""
+
+    operation_id: Uuid7
+    session_id: Uuid7
+    step: Literal["routed", "accepted"]
+    at: Time
+
+
 class VmQueueCounts(Strict):
     """The waiting VM starts of a device per kind (VM-QUEUE)."""
 
@@ -923,6 +935,7 @@ BODIES: dict[str, type[Strict]] = {
     "dfx_key_usage": DfxKeyUsageBody,
     "session_wait": SessionWaitBody,
     "session_release": SessionReleaseBody,
+    "child_prompt": ChildPromptBody,
 }
 
 

@@ -38,6 +38,8 @@
   `triggered_by` and `session.prompt_withdrawn`.
 - `restore_reports: true`, always sent: this hub reads `restored_object` of a failed `session_transition`
   (`agent_hub.contexts.start_failures`).
+- per child whose parent runs on another device (ADR-631 section 7, `agent_hub.operations.remote.placed`):
+  `parent_elsewhere: true`, and while some are open `child_prompts`, its instructions the device has not accepted yet.
 """
 
 from __future__ import annotations
@@ -48,6 +50,7 @@ from typing import Any
 from agent_hub.contexts import start_failures
 from agent_hub.crypto.encoding import format_time
 from agent_hub.device.state import Section, StateRequest
+from agent_hub.operations import remote
 from agent_hub.sessions import controls, prompts
 from agent_hub.sessions.derive import STOPPING
 
@@ -72,6 +75,18 @@ def _interrupts(request: StateRequest, sessions: list[dict[str, Any]]) -> None:
     for item in sessions:
         if item["session_id"] in found:
             item["interrupt_at"] = format_time(found[item["session_id"]])
+
+
+def _placed(request: StateRequest, sessions: list[dict[str, Any]]) -> None:
+    """`parent_elsewhere` and `child_prompts` of each child whose parent runs on another device (module docstring)."""
+    found = remote.placed(request.connection, [item["session_id"] for item in sessions if item["depth"] > 0])
+    for item in sessions:
+        prompts_of = found.get(item["session_id"])
+        if prompts_of is None:
+            continue
+        item["parent_elsewhere"] = True
+        if prompts_of:
+            item["child_prompts"] = prompts_of
 
 
 def provide(request: StateRequest) -> Mapping[str, Any]:
@@ -129,6 +144,7 @@ def provide(request: StateRequest) -> Mapping[str, Any]:
             elif refused is not None:
                 item["context_refused"] = {"object_id": refused}
         sessions.append(item)
+    _placed(request, sessions)
     _interrupts(request, sessions)
     mains = [item for item in sessions if item["depth"] == 0]
     routed = prompts.routing(request.connection, sorted({item["task_id"] for item in mains}))

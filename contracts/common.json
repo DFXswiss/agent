@@ -4338,6 +4338,42 @@
         "driver"
       ],
       "additionalProperties": false
+    },
+    "child_prompt": {
+      "type": "object",
+      "description": "an instruction of a child whose parent runs on another device, listed to the child's device until it answers its acceptance (ADR-631 section 7): operation_id - the parent's subagent.request (the first instruction, handed over with the start) or subagent.instruct; params_event_id - its operation.params event, sealed by the parent's device, which the child's device reads from its inbox; triggered_by - the acting user of the operation, whom the child's sender line names (null: the task owner). The hub lists it only after it checked that the parent's current device wrote it and that the session is the writer's child",
+      "properties": {
+        "operation_id": {
+          "$ref": "#/$defs/uuid"
+        },
+        "params_event_id": {
+          "$ref": "#/$defs/uuid"
+        },
+        "triggered_by": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/uuid"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "operation_id",
+        "params_event_id",
+        "triggered_by"
+      ],
+      "additionalProperties": false
+    },
+    "child_prompt_step": {
+      "type": "string",
+      "enum": [
+        "routed",
+        "accepted"
+      ],
+      "description": "the step of the outbox item child_prompt (ADR-631 section 7): routed - the parent's device asks the hub to route its subagent.instruct or subagent.stop to the child on another device; accepted - the child's device handed the instruction over (or started the child with its subagent.request)"
     }
   }
 }

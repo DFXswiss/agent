@@ -267,6 +267,11 @@ class Estate:
                 " VALUES (%s, 1, 'tag-1', %s, %s)",
                 (wg, operation, now + timedelta(days=1)),
             ),
+            # an instruction routed to a child on another device (ADR-631 section 7; any session stands in for it)
+            (
+                "INSERT INTO hub.child_prompt (operation_id, session_id, routed_at) VALUES (%s, %s, %s)",
+                (operation, self.session, now),
+            ),
             (
                 "INSERT INTO hub.session_ping (id, session_id, kind, level, ref, created_at)"
                 " VALUES (%s, %s, 'whiteboard.entry', 'workgroup', %s, %s)",
