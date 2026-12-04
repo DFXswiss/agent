@@ -1,0 +1,1210 @@
+"""Update one platform runner device to a release commit (docs/platform/runbooks/platform-release.md).
+
+Runs as root on the device (`sudo -n <python> - <phase> --commit <sha>`; the release command pipes this file of the
+release commit in). Standard library only: it runs before the release's own environment exists. Every runner step runs
+as the runner account named in the installed LaunchDaemon, with the daemon's environment from that plist.
+
+Layout below `RELEASE_BASE` (the runner account's): `repo.git` (a bare clone), `releases/<sha>/` (a worktree of the
+commit with its own `.venv`, complete once `.release-prepared` exists), `current`, a link to the active release, and
+`previous`, a link to the release before it (the way back by hand: switch `current` to it and restart). The
+LaunchDaemon starts `<RELEASE_BASE>/current/.venv/bin/python -m agent_runner run`, so a release is one atomic switch of
+`current`. No setting is kept on a device: the base and the Python come from the installed LaunchDaemon, the rest
+has defaults, and only the release command overrides them, the same for every device (`--set`, `load_conf`,
+KONZEPT E-50).
+
+Phases (`all` runs them in this order; each prints `release.<phase> … seconds=<n>`):
+
+- `adopt`: a device whose LaunchDaemon still starts its installation's venv is switched over to this layout once,
+  without a restart (`adopt`); on a switched-over device nothing (`state=adopted`). Every other phase refuses a device
+  not switched over (`not_switched_over`).
+
+- `plan`: which parts of this device the release changes - the runner (everything the daemon loads, against `current`)
+  and each configured image (its bundle, against the commit it was last built from, `BUILT`) - decided by
+  `scripts/release/components.py` of the release commit; one `release.component` line each with the first changed path,
+  then `release.plan runner=<switch|keep> golden=<build|keep> workvm=<build|keep> host=<do|keep>` (`host`: a host part
+  differs, `host_wanted`; a device with only that runs `images` and nothing else). The later phases act on it. A
+  runner the plan keeps whose daemon does not run is exit 3 (`current_not_running`): nothing would switch it.
+- `preflight`: configuration, plist, `current`, free space, `agent-runner status` (a hub connection) and `doctor`
+  (no `fail`).
+- `prepare` (only when the plan changes something): fetch the commit, worktree, venv, `pip install -e .[<EXTRAS>]`,
+  Chromium of the login extra, `--version`. The running daemon is not touched; a release directory without its marker
+  is removed and prepared again, except the one `current` points to (`current_not_prepared`).
+- `switch` (`state=unchanged` when the plan keeps the runner: no drain, no restart; exit 3 `current_not_running`
+  when the daemon of `current` does not run): drain the
+  operations (`agent-runner operations drain`, when the running release has it; a `busy` drain
+  still switches, and what still executes ends with `timeout` as before), stop the daemon and its PostgreSQL, clone
+  the store (APFS `cp -c`), switch `current`, start the daemon, wait for a new hub connection (`HEALTH_TIMEOUT_S`, the
+  window of `install/update.py`), then end the drain and point `previous` at the old release. The drain lasts across
+  the restart: the new daemon executes nothing before it is healthy.
+  Red before the clone is done (drain, stop, store): the old release runs on, started again if needed, its drain ended;
+  exit 1 (3 when the daemon did not stop or cannot be started again). Red after it (link, start, health): the way back
+  - old `current`, start, health, drain ended - and exit 2; the store goes back to the clone only when the new daemon
+  was never started (else it stays: forward-only, the clone kept for a restore by hand; a release that adds runner
+  store migrations then has no way back - exit 3 `way_back_migrated`, the new daemon stopped while its drain
+  holds); a failed way back exits 3. A
+  switch to the commit `current` already names is green only when the daemon runs and its store records a hub
+  connection (it then ends a drain left behind); otherwise exit 3 (`current_not_running`). From the store clone until
+  it ended green or went back, a switch keeps `SWITCH_PENDING`; while that exists every switch is exit 3
+  (`switch_unfinished`).
+- `images`: `agent-runner image build` and `agent-runner workvm image build` (`IMAGES`) with the release's runner
+  command, each only when the plan builds it, then recorded in `BUILT`; only once `current` is the release (its switch
+  ended; a switch left unfinished is refused) or when the release keeps the runner (`not_switched`). The daemon serves
+  with the ready golden meanwhile; a failed build keeps it and records nothing, so the next release builds it again
+  (exit 4). Then the host parts (`host`; in `all` only on a device the plan changes, and the release command calls
+  `images` only on those): `workvm install` as root with the
+  daemon's settings when the device has work VMs and the installation's own code (`workvm_host`) changed since the
+  release it last ran with, and Claude Code
+  on the host (`npm install -g` as the administrator `sudo` names) when its version is not the release's pin; a
+  failure is exit 4.
+- `cleanup`: release directories other than `current`, `previous`, `--previous` and `--commit` go.
+
+One run at a time on a device (`LOCK_PATH`): another run while one goes on is red `busy` (exit 1) and changes nothing.
+Exit codes: 0 green, 1 red before the switch (the old release runs on, at most stopped and started again), 2 red
+after the switch (previous release runs again), 3 the way back failed, is not possible or the state is not known
+(look at the device; also any unexpected fault during a switch), 4 an image build failed (new runner runs on the
+previous golden), or in `all` a step after a green switch failed (the new runner runs), 64 usage.
+Run as a program it ignores SIGHUP and writes every line to `/var/log/agent-runner-release.log` as well: when the SSH
+connection of the release command drops, the step runs to its end and the log says how it ended.
+"""
+
+from __future__ import annotations
+
+import argparse
+import contextlib
+import fcntl
+import json
+import os
+import plistlib
+import re
+import shutil
+import signal
+import subprocess
+import sys
+import time
+from collections.abc import Callable, Sequence
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any, NoReturn
+
+DEFAULT_BASE = "agent-release"
+"""The release layout of a device `adopt` switches over: this directory beside the runner home (`AGENT_RUNNER_HOME`)."""
+LOG_PATH = Path("/var/log/agent-runner-release.log")
+LOCK_PATH = Path("/var/run/agent-runner-release.lock")
+"""One run at a time on a device (`lock`): a run started while one still goes on (after a dropped SSH connection) is
+red with `busy` instead of switching, cleaning up or restoring beside it."""
+PLIST = "/Library/LaunchDaemons/swiss.dfx.agent-runner.plist"
+LABEL = "swiss.dfx.agent-runner"
+REPO_URL = "https://github.com/DFXswiss/agent.git"
+IMAGE_COMMANDS = {"golden": ("image", "build"), "workvm": ("workvm", "image", "build")}
+TEMPLATES = {"GOLDEN_TEMPLATE": "golden.yaml", "WORKVM_TEMPLATE": "workvm.yaml"}
+"""The runner settings (`AGENT_RUNNER_<key>`) that name the templates an image is built from; `images` sets them to the
+release's own `images/`, so a build is the one `BUILT` records."""
+WORKVM_QUOTA = "AGENT_RUNNER_WORKVM_DISK_QUOTA_GIB"
+"""Set in the daemon's settings on a device with work VMs (work-vms.md §3 step 4): `host` runs `workvm install`."""
+WORKVM_INSTALLED = ".workvm-installed"
+"""Below the base: the release `workvm install` last ran with (`host`)."""
+CLAUDE_PACKAGE = "@anthropic-ai/claude-code"
+VERSION = re.compile(r"[0-9]+(\.[0-9]+){1,3}")
+ACCOUNT = re.compile(r"[a-z_][a-z0-9_.-]*")
+MARKER = ".release-prepared"
+DRAIN_MODULE = "src/agent_runner/operations/drain.py"
+"""A release that has the operations drain (`drain_supported`)."""
+BUILT = "components.json"
+"""Below the base: the commit each image was last built from, `{"golden": <sha>, "workvm": <sha>}` (`record_built`).
+An image without an entry has an unknown base and is built by the next release that plans it."""
+COMPONENTS_SCRIPT = "scripts/release/components.py"
+PLAN_BOOT = (
+    "import subprocess, sys; repo, sha = sys.argv[1:3]; "
+    "source = subprocess.run(['git', '-C', repo, 'show', sha + ':' + sys.argv[3]], check=True, capture_output=True)"
+    ".stdout; sys.argv = ['components.py', *sys.argv[4:]]; "
+    "exec(compile(source, 'components.py', 'exec'), {'__name__': '__main__'})"
+)
+"""Runs `components.py` of the release commit (the rules of the release decide) as the runner account."""
+STORE_CLONE = "pg.before-release"
+STORE_ASIDE = "pg.after-release"
+"""Where the way back puts the store while the clone moves in (`restore_clone`)."""
+SWITCH_PENDING = ".switch-pending"
+"""Below the base: a switch moved (or was about to move) `current` and has not ended green or gone back. While it
+exists every switch is red `switch_unfinished` (exit 3): the store may still carry the old daemon's hub connection, so
+no health check can tell whether the new runner ever connected (runbook, faults)."""
+MIN_FREE_GIB = 5
+MAX_DRAIN_S = 1200
+"""How long a drain marker holds (`agent_runner/operations/drain.py` `MAX_DRAIN_S`; this script runs before the
+release's own environment exists and cannot import it)."""
+MAX_DRAIN_WAIT_S = 900
+"""The largest `--wait` of `agent-runner operations drain` (`operations/cli.py` `MAX_WAIT_S`)."""
+STOP_S = 30
+"""How long `stop` waits for the daemon to unload (the daemon ends within 10 s of SIGTERM). The same wait as the
+installer's (`install/root.py` `UNLOAD_POLLS` x `UNLOAD_POLL_S`, 30 x 1 s); a constant of its own because this script
+cannot import the runner, and it counts in the drain marker's budget (`load_conf`)."""
+PG_STOP_S = 30
+"""How long `pg_ctl stop` waits for the cluster (`-t`). The own-device updater stops it the same way
+(`install/update.py` `stop_store_argv`, `-m fast -w`) with `pg_ctl`'s default wait, 60 s; here the wait is named and
+half that, because it counts in the drain marker's budget (`load_conf`) and a fast shutdown of the runner's small
+cluster takes seconds."""
+MARGIN_S = 60
+"""Clone, link, start and one health probe (a window of this script). `DRAIN_WAIT_S` + `STOP_S` + `PG_STOP_S` +
+`HEALTH_TIMEOUT_S` + this stay below `MAX_DRAIN_S` (`load_conf`), and the health check of a switch also ends early
+enough for the way back - `STOP_S` + `PG_STOP_S` + this - to stop the new daemon before the marker expires
+(`switch`)."""
+PROBE_S = MARGIN_S / 2
+"""The longest one health probe may take (`healthy`), bounded further by the time left before the deadline."""
+HEALTH_POLL_S = 5
+"""The pause between two health probes of a switch. The own-device updater waits 30 s (`install/update.py`
+`HEALTH_POLL_S`) in a nightly window when no session works; here the drained operations of every session on the
+device wait for the first good probe, so a shorter pause ends the drain up to 25 s earlier per device."""
+SHA = re.compile(r"^[0-9a-f]{40}$")
+EXIT_OK, EXIT_RED, EXIT_ROLLED_BACK, EXIT_BROKEN, EXIT_IMAGES, EXIT_USAGE = 0, 1, 2, 3, 4, 64
+DEFAULTS = {
+    "REPO_URL": REPO_URL,
+    "EXTRAS": "platform,login",
+    "IMAGES": "golden workvm",
+    "HEALTH_TIMEOUT_S": "600",  # the window of `install/update.py` `HEALTH_TIMEOUT_S`
+    "DRAIN_WAIT_S": "300",  # the drain's default wait, `operations/cli.py` `WAIT_S` (needed for the marker budget)
+}
+
+
+class Red(Exception):
+    """A step failed; `code` is the exit code, `reason` a short code for the line."""
+
+    def __init__(self, reason: str, code: int = EXIT_RED) -> None:
+        super().__init__(reason)
+        self.reason = reason
+        self.code = code
+
+
+@dataclass
+class Done:
+    returncode: int
+    stdout: str = ""
+    stderr: str = ""
+
+
+def _probe(argv: Sequence[str], timeout: float) -> Done:
+    """A command that must end within `timeout` seconds (a health probe); a probe that does not is exit 124, and its
+    whole process group is killed (`sudo` passes no SIGKILL on to the command it runs)."""
+    with subprocess.Popen(
+        list(argv),
+        stdin=subprocess.DEVNULL,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+        start_new_session=True,
+    ) as process:
+        try:
+            stdout, stderr = process.communicate(timeout=timeout)
+        except subprocess.TimeoutExpired:
+            with contextlib.suppress(ProcessLookupError):
+                os.killpg(process.pid, signal.SIGKILL)
+            process.communicate()
+            return Done(124, "", "timeout")
+    return Done(process.returncode, stdout, stderr)
+
+
+def _run(argv: Sequence[str]) -> Done:
+    found = subprocess.run(list(argv), stdin=subprocess.DEVNULL, capture_output=True, text=True, check=False)
+    return Done(found.returncode, found.stdout, found.stderr)
+
+
+def _out(line: str) -> None:
+    """A line to the device's release log (`LOG_PATH`) and to the caller. A caller that went away (the SSH connection
+    of the release command dropped) costs nothing: the step goes on and its lines stay in the log."""
+    with contextlib.suppress(OSError), LOG_PATH.open("a", encoding="utf-8") as handle:
+        handle.write(line + "\n")
+    with contextlib.suppress(OSError):
+        print(line, flush=True)
+
+
+_HELD: list[int] = []
+"""The descriptor of the lock this run holds: the lock lasts until the process ends."""
+
+
+def lock() -> None:
+    """Take `LOCK_PATH` exclusively for this run; held by another run: red `busy`."""
+    try:
+        handle = os.open(LOCK_PATH, os.O_RDWR | os.O_CREAT, 0o600)
+    except OSError:
+        raise Red("lock_failed") from None
+    try:
+        fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except OSError:
+        os.close(handle)
+        raise Red("busy") from None
+    _HELD.append(handle)
+
+
+def detach() -> None:
+    """Run on when the caller's session ends: a switch stopped between `bootout` and `bootstrap` would leave the device
+    without a runner."""
+    signal.signal(signal.SIGHUP, signal.SIG_IGN)
+
+
+@dataclass
+class System:
+    """What the script does to the device; tests replace every member."""
+
+    run: Callable[[Sequence[str]], Done] = _run
+    probe: Callable[[Sequence[str], float], Done] = _probe
+    clock: Callable[[], float] = time.monotonic
+    sleep: Callable[[float], None] = time.sleep
+    free_gib: Callable[[Path], float] = lambda path: shutil.disk_usage(path).free / 1024**3
+    out: Callable[[str], None] = _out
+    lock: Callable[[], None] = lock
+    admin: Callable[[], str | None] = lambda: os.environ.get("SUDO_USER")
+    """The administrator the release command signs in as (`sudo` names it): Claude Code on the host is theirs."""
+
+
+@dataclass
+class Conf:
+    base: Path | None
+    """`RELEASE_BASE`; none: from the installed LaunchDaemon (`load_device`)."""
+    python: str | None
+    """`PYTHON`; none: the interpreter of the running daemon's venv (`venv_python`)."""
+    repo_url: str
+    extras: str
+    images: list[str]
+    health_timeout_s: int
+    drain_wait_s: int
+
+
+CONF_LINE = re.compile(r"""([A-Z_][A-Z0-9_]*)=(?:"([^"$`\\]*)"|([^\s"'$`\\;&|<>()~]*))""")
+"""One setting (`--set`): the subset of `KEY=VALUE` a POSIX shell reads the same way (no space around `=`, a value with
+spaces in double quotes, no expansion, tilde or quoting characters), so it means the same here and in the release
+command's settings, which a shell reads. A control character anywhere is refused (`CONTROL`)."""
+CONTROL = re.compile(r"[\x00-\x08\x0a-\x1f\x7f]")
+NUMBER = re.compile(r"[0-9]+")
+
+
+def load_conf(settings: Sequence[str]) -> Conf:
+    """`DEFAULTS` with the overrides the release command passes (`--set KEY=VALUE`, `CONF_LINE`), the same for every
+    device. Nothing is read from or written on a device: every setting has a default or comes from the installed
+    LaunchDaemon (`RELEASE_BASE`, `PYTHON`; `load_device`), so no device has a setting of its own (KONZEPT E-50)."""
+    values = dict(DEFAULTS)
+    for raw in settings:
+        if CONTROL.search(raw):
+            raise Red("conf_invalid")  # a CR or a line break would end up in the value
+        line = raw.strip(" \t")
+        found = CONF_LINE.fullmatch(line)
+        if not found:
+            raise Red("conf_invalid")
+        key, quoted, plain = found.groups()
+        values[key] = quoted if quoted is not None else plain
+    for key in ("RELEASE_BASE", "PYTHON"):
+        if key in values and not values[key]:
+            raise Red("conf_invalid")
+    images = values["IMAGES"].split()
+    numbers = (values["HEALTH_TIMEOUT_S"], values["DRAIN_WAIT_S"])
+    if any(name not in IMAGE_COMMANDS for name in images) or not all(NUMBER.fullmatch(n) for n in numbers):
+        raise Red("conf_invalid")
+    health, wait = int(values["HEALTH_TIMEOUT_S"]), int(values["DRAIN_WAIT_S"])
+    if wait > MAX_DRAIN_WAIT_S or wait + STOP_S + PG_STOP_S + health + MARGIN_S >= MAX_DRAIN_S:
+        raise Red("conf_invalid")  # the marker must still hold while the new runner is checked (`drain.py`)
+    return Conf(
+        base=Path(values["RELEASE_BASE"]) if "RELEASE_BASE" in values else None,
+        python=values.get("PYTHON"),
+        repo_url=values["REPO_URL"],
+        extras=values["EXTRAS"],
+        images=images,
+        health_timeout_s=health,
+        drain_wait_s=wait,
+    )
+
+
+@dataclass
+class Device:
+    """The installed runner: its account, the daemon's environment and the release layout."""
+
+    system: System
+    conf: Conf
+    user: str
+    env: dict[str, str]
+    plist: Path
+    base: Path
+    """`RELEASE_BASE`: the setting, else the directory of `current` the plist starts from, else (a device not adopted
+    yet) `DEFAULT_BASE` beside the runner home."""
+    python: str
+    """`PYTHON`: the setting, else the interpreter of the running daemon's venv."""
+    legacy: Path | None = None
+    """The interpreter the plist starts when it does not start `current` (a device `adopt` has not switched over)."""
+    facts: dict[str, str] = field(default_factory=dict)
+    plans: dict[str, Plan] = field(default_factory=dict)
+
+    @property
+    def workvms(self) -> bool:
+        """The device has work VMs (`WORKVM_QUOTA` in the daemon's settings, work-vms.md §3 step 4)."""
+        return self.env.get(WORKVM_QUOTA, "") not in ("", "0")
+
+    @property
+    def images(self) -> list[str]:
+        """The configured images this device has: the work image only on a device with work VMs (its build needs
+        their installation, `workvm_not_installed` otherwise)."""
+        return [name for name in self.conf.images if name != "workvm" or self.workvms]
+
+    @property
+    def current(self) -> Path:
+        return self.base / "current"
+
+    @property
+    def repo(self) -> Path:
+        return self.base / "repo.git"
+
+    def release(self, sha: str) -> Path:
+        return self.base / "releases" / sha
+
+    @property
+    def store(self) -> Path:
+        return Path(self.env["AGENT_RUNNER_HOME"]) / "pg"
+
+    def say(self, phase: str, started: float, **fields: object) -> None:
+        text = " ".join(f"{key}={value}" for key, value in fields.items())
+        seconds = int(self.system.clock() - started)
+        self.system.out(f"release.{phase} {text}{' ' if text else ''}seconds={seconds}")
+
+    def as_user(self, argv: Sequence[str]) -> list[str]:
+        return ["sudo", "-u", self.user, "-H", "--", *argv]
+
+    def must(self, argv: Sequence[str], reason: str, code: int = EXIT_RED) -> Done:
+        done = self.system.run(argv)
+        if done.returncode != 0:
+            raise Red(reason, code)
+        return done
+
+    def with_env(self, argv: Sequence[str], extra: dict[str, str] | None = None) -> list[str]:
+        """`argv` as the runner account with the daemon's environment only (its `PATH` finds PostgreSQL and Lima),
+        `extra` over it."""
+        assignments = [f"{key}={value}" for key, value in sorted({**self.env, **(extra or {})}.items())]
+        return self.as_user(["/usr/bin/env", "-i", *assignments, *argv])
+
+    def runner(
+        self, release: Path, args: Sequence[str], extra: dict[str, str] | None = None, timeout: float | None = None
+    ) -> Done:
+        """`agent-runner <args>` of `release` as the runner account with the daemon's environment (a probe that must
+        end within `timeout` when given)."""
+        argv = self.with_env([str(release / ".venv/bin/python"), "-m", "agent_runner", *args], extra)
+        return self.system.run(argv) if timeout is None else self.system.probe(argv, timeout)
+
+    def document(self, release: Path, args: Sequence[str], timeout: float | None = None) -> dict[str, object]:
+        """The JSON document of a runner command. Red when it printed none (`unreadable`) or the command was refused
+        (`failed`: the document carries an `error`, `agent_runner/cli.py` `Output.finish`); a document with `ok`
+        false but without an `error` is a result (a failed doctor check, a busy drain)."""
+        done = self.runner(release, [*args, "--json"], timeout=timeout)
+        lines = done.stdout.strip().splitlines()
+        try:
+            found = json.loads(lines[-1]) if lines else None
+        except ValueError:
+            found = None
+        if not isinstance(found, dict) or not isinstance(found.get("facts"), list):
+            raise Red(f"runner_{args[0]}_unreadable")
+        if found.get("error") is not None:
+            raise Red(f"runner_{args[0]}_failed")
+        return found
+
+
+def facts(document: dict[str, object], name: str) -> list[dict[str, object]]:
+    found = document["facts"]
+    assert isinstance(found, list)
+    return [fact for fact in found if isinstance(fact, dict) and fact.get("fact") == f"runner.{name}"]
+
+
+def read_plist(plist: Path) -> dict[str, Any]:
+    try:
+        with plist.open("rb") as handle:
+            data = plistlib.load(handle)
+    except (OSError, plistlib.InvalidFileException):
+        raise Red("plist_missing") from None
+    user, env, program = data.get("UserName"), data.get("EnvironmentVariables"), data.get("ProgramArguments")
+    if not isinstance(user, str) or not isinstance(env, dict) or not isinstance(program, list) or not program:
+        raise Red("plist_invalid")
+    if "AGENT_RUNNER_HOME" not in env or not isinstance(program[0], str) or not program[0].startswith("/"):
+        raise Red("plist_invalid")
+    return dict(data)
+
+
+def venv_python(interpreter: Path) -> str:
+    """The Python a venv was made with (`pyvenv.cfg` of the venv `interpreter` lives in): new releases get their venv
+    from the same Python as the running daemon. `home` first - the directory the venv was made from, stable across
+    upgrades (Homebrew's `opt/python@3.12/bin`) - with `python<major>.<minor>` of `version` (else `python3`); then
+    `executable`, which is resolved to the versioned folder an upgrade removes (Homebrew's `Cellar/.../3.12.3`)."""
+    try:
+        text = (interpreter.parent.parent / "pyvenv.cfg").read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError):
+        raise Red("python_unknown") from None
+    pairs = (line.partition("=") for line in text.splitlines())
+    values = {key.strip(): value.strip() for key, sep, value in pairs if sep}
+    if values.get("home", "").startswith("/"):
+        minor = re.match(r"([0-9]+\.[0-9]+)(\.|$)", values.get("version", ""))
+        return str(Path(values["home"]) / (f"python{minor.group(1)}" if minor else "python3"))
+    if values.get("executable", "").startswith("/"):
+        return values["executable"]
+    raise Red("python_unknown")
+
+
+def load_device(system: System, conf: Conf, plist: Path, *, adopting: bool = False) -> Device:
+    """The runner account and environment of the installed LaunchDaemon. It starts `<base>/current/.venv/bin/python`
+    (the base follows from it); a plist that starts anything else is a device not adopted yet - only `adopt` takes it
+    (`not_switched_over` otherwise)."""
+    data = read_plist(plist)
+    program = Path(data["ProgramArguments"][0])
+    env = {str(key): str(value) for key, value in data["EnvironmentVariables"].items()}
+    legacy = None
+    if program.parts[-4:-1] == ("current", ".venv", "bin"):
+        base = program.parents[3]
+        if conf.base is not None and conf.base != base:
+            raise Red("conf_invalid")  # the setting names another layout than the daemon starts from
+    elif not adopting:
+        raise Red("not_switched_over")
+    else:
+        base, legacy = conf.base or Path(env["AGENT_RUNNER_HOME"]).parent / DEFAULT_BASE, program
+    python = conf.python or venv_python(program)
+    return Device(system, conf, data["UserName"], env, plist, base, python, legacy)
+
+
+def adopt(device: Device) -> None:
+    """Switch a device over to the release layout without a step by hand (KONZEPT E-50): the commit the running daemon
+    loads (the checkout of its editable install, clean) is prepared as `releases/<sha>` like any release, `current`
+    points to it and the plist starts `current` from now on. Nothing restarts: launchd keeps the loaded definition until
+    the next switch starts the daemon again, and both paths run the same commit. A device adopted already: nothing."""
+    started = device.system.clock()
+    if device.legacy is None:
+        device.say("adopt", started, state="adopted")
+        return
+    where = "import agent_runner, sys; sys.stdout.write(agent_runner.__file__)"
+    source = device.must(device.with_env([str(device.legacy), "-c", where]), "adopt_source").stdout.strip()
+    git = ["git", "-C", str(Path(source).parents[2])]
+    sha = device.must(device.as_user([*git, "rev-parse", "HEAD"]), "adopt_source").stdout.strip()
+    if not SHA.fullmatch(sha):
+        raise Red("adopt_source")
+    if device.must(device.as_user([*git, "status", "--porcelain", "--untracked-files=no"]), "adopt_source").stdout:
+        raise Red("adopt_dirty")  # the daemon does not run that commit: no release of it
+    device.must(device.as_user(["/bin/mkdir", "-p", str(device.base / "releases")]), "adopt_layout")
+    fetch(device, sha)
+    if not present(device.release(sha) / MARKER, "marker_unreadable"):
+        build(device, sha)
+    switch_link(device, sha)
+    data = read_plist(device.plist)
+    data["ProgramArguments"] = [str(device.current / ".venv/bin/python"), *data["ProgramArguments"][1:]]
+    fresh = device.plist.with_name(f".{device.plist.name}.new")
+    try:
+        with fresh.open("wb") as handle:
+            plistlib.dump(data, handle)
+        os.chmod(fresh, device.plist.stat().st_mode & 0o777)
+        os.replace(fresh, device.plist)
+    except OSError:
+        raise Red("adopt_plist") from None
+    device.legacy = None
+    device.say("adopt", started, commit=sha[:12], state="switched_over")
+
+
+def active(device: Device) -> str:
+    """The commit `current` points to."""
+    try:
+        target = os.readlink(device.current)
+    except OSError:
+        raise Red("current_missing") from None
+    name = Path(target).name
+    if not SHA.fullmatch(name):
+        raise Red("current_invalid")
+    return name
+
+
+def last_connect(device: Device, release: Path, timeout: float | None = None) -> str:
+    document = device.document(release, ["status"], timeout)
+    if document.get("ok") is not True:
+        raise Red("runner_status_failed")
+    hub = next(iter(facts(document, "status.hub")), {})
+    return str(hub.get("last_connect", "never"))
+
+
+def preflight(device: Device) -> None:
+    started = device.system.clock()
+    commit = active(device)
+    current = device.release(commit)
+    if device.system.free_gib(device.base) < MIN_FREE_GIB:
+        raise Red("disk_low")
+    if last_connect(device, current) == "never":
+        raise Red("hub_never_connected")
+    doctor = device.document(current, ["doctor"])
+    results = [str(fact.get("result")) for fact in facts(doctor, "doctor.check")]
+    failed = [str(fact.get("name")) for fact in facts(doctor, "doctor.check") if fact.get("result") == "fail"]
+    if failed:
+        device.system.out(f"release.preflight doctor_fail={','.join(failed)}")
+        raise Red("doctor_failed")
+    device.say("preflight", started, active=commit[:12], doctor_warn=results.count("warn"))
+
+
+def fetch(device: Device, sha: str) -> None:
+    """The release commit in the device's bare clone (cloned once), fetched from `REPO_URL` of this run (not the URL
+    the clone was made from, so a changed setting applies to every device at once)."""
+    git = ["git", "-C", str(device.repo)]
+    if not present(device.repo, "clone_unreadable"):
+        clone = ["git", "clone", "--bare", "--quiet", device.conf.repo_url, str(device.repo)]
+        device.must(device.as_user(clone), "clone")
+    if device.system.run(device.as_user([*git, "cat-file", "-e", f"{sha}^{{commit}}"])).returncode != 0:
+        device.must(device.as_user([*git, "fetch", "--quiet", device.conf.repo_url, sha]), "fetch")
+        device.must(device.as_user([*git, "cat-file", "-e", f"{sha}^{{commit}}"]), "commit_unknown")
+
+
+def built_from(device: Device) -> dict[str, str]:
+    """The commit each image was last built from (`BUILT`); unreadable or missing entries are unknown."""
+    try:
+        found = json.loads((device.base / BUILT).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    if not isinstance(found, dict):
+        return {}
+    return {
+        name: sha
+        for name, sha in found.items()
+        if name in IMAGE_COMMANDS and isinstance(sha, str) and SHA.fullmatch(sha)
+    }
+
+
+def record_built(device: Device, name: str, sha: str) -> None:
+    """Note that image `name` is built from `sha` (as the runner account, written beside and renamed)."""
+    built = {**built_from(device), name: sha}
+    script = "import os,sys; open(sys.argv[1],'w').write(sys.argv[2]); os.replace(sys.argv[1],sys.argv[3])"
+    target = device.base / BUILT
+    fresh = str(device.base / f".{BUILT}.new")
+    argv = [device.python, "-c", script, fresh, json.dumps(built, sort_keys=True), str(target)]
+    device.must(device.as_user(argv), "built_record", EXIT_IMAGES)
+
+
+@dataclass
+class Plan:
+    """What the release changes on this device (`components.py` of the release commit)."""
+
+    runner: bool
+    images: dict[str, bool]
+    store: bool
+    """The release adds runner store migrations (`runner_migrations`): a daemon of the release that started
+    migrated the store, and the previous release cannot run on it."""
+    workvm_host: bool = False
+    """On a device with work VMs: the installation's own code (`workvm_host` of `components.py`) changed since the
+    release it last ran with (`WORKVM_INSTALLED`)."""
+    host: bool = False
+    """A host part differs (`host_wanted`): the release runs `images` (which runs `host`) on the device, also when
+    nothing else changes there - a release again after an exit 4 of a host part finishes it."""
+
+    @property
+    def needed(self) -> bool:
+        """The runner or an image changes: preflight and prepare (the host parts need neither)."""
+        return self.runner or any(self.images.values())
+
+
+def plan(device: Device, sha: str, *, say: bool = False) -> Plan:
+    """Which of the runner and the configured images the release commit changes, each against the commit it runs or
+    was built from: the runner against `current`, an image against `BUILT`. Nothing else is decided here."""
+    started = device.system.clock()
+    if "previous" not in device.facts and switch_pending(device):
+        # a device an earlier switch left unfinished is never `keep`: the release must not pass it by as unchanged
+        # (a switch that ended green in this run set `previous`: a record it could not remove is no unfinished switch)
+        raise Red("switch_unfinished", EXIT_BROKEN)
+    cached = device.plans.get(sha)
+    if cached is None:
+        fetch(device, sha)
+        base = active(device)
+        built = built_from(device)
+        args = ["--repo", str(device.repo), "--to", sha, "--base", f"runner={base}", "--extras", device.conf.extras]
+        for name in device.images:
+            args += ["--base", f"{name}={built.get(name, 'unknown')}"]
+        named = ["runner", *device.images]
+        if device.workvms:  # the installation against the release it last ran with
+            args += ["--base", f"workvm_host={recorded(device, WORKVM_INSTALLED) or 'unknown'}"]
+            named.append("workvm_host")
+        argv = [device.python, "-c", PLAN_BOOT, str(device.repo), sha, COMPONENTS_SCRIPT, *args, "--json"]
+        done = device.system.run(device.as_user(argv))
+        if done.returncode != 0:
+            raise Red("plan_failed")
+        reasons = []  # why: the first changed path of each component, against its base
+        try:
+            found: dict[str, Any] = json.loads(done.stdout)
+            cached = Plan(
+                runner=bool(found["runner"]["change"]),
+                images={name: bool(found[name]["change"]) for name in device.images},
+                store=bool(found["runner_migrations"]["change"]),
+                workvm_host=device.workvms and bool(found["workvm_host"]["change"]),
+            )
+            for name in named:
+                paths, base_of = list(found[name]["paths"]), str(found[name]["base"] or "unknown")
+                state = "change" if found[name]["change"] else "keep"
+                first = f" first={paths[0]}" if paths else ""
+                reasons.append(f"release.component {name} {state} base={base_of[:12]} paths={len(paths)}{first}")
+        except (ValueError, TypeError, KeyError):
+            raise Red("plan_failed") from None
+        cached.host = host_wanted(device, sha, cached.workvm_host)
+        device.plans[sha] = cached
+        if say:
+            for reason in reasons:
+                device.system.out(reason)
+    if say and not cached.runner and not running(device):
+        # a runner the release keeps is never switched, so this read is its only check: a daemon an earlier exit 3 left
+        # stopped is never passed by as unchanged (`unchanged`)
+        raise Red("current_not_running", EXIT_BROKEN)
+    if say:
+        fields = {"runner": "switch" if cached.runner else "keep"}
+        fields.update({name: "build" if value else "keep" for name, value in cached.images.items()})
+        fields["host"] = "do" if cached.host else "keep"
+        device.say("plan", started, commit=sha[:12], **fields)
+    return cached
+
+
+def prepare(device: Device, sha: str) -> None:
+    started = device.system.clock()
+    target = device.release(sha)
+    if not plan(device, sha).needed:
+        device.say("prepare", started, commit=sha[:12], state="not_needed")
+        return
+    if present(target / MARKER, "marker_unreadable"):
+        device.say("prepare", started, commit=sha[:12], state="ready")
+        return
+    if active(device) == sha:  # the plan needs it (images to build with the running release)
+        raise Red("current_not_prepared")  # never remove the release the daemon runs from (runbook, faults)
+    build(device, sha)
+    device.say("prepare", started, commit=sha[:12], state="prepared")
+
+
+def build(device: Device, sha: str) -> None:
+    """`releases/<sha>` from the fetched commit: worktree, venv, `pip install -e .[<EXTRAS>]`, Chromium of the login
+    extra, `--version`, then the marker; whatever an earlier run left without its marker is removed first."""
+    target = device.release(sha)
+    git = ["git", "-C", str(device.repo)]
+    # whatever an earlier prepare left (a worktree without its marker) goes; nothing there is no failure
+    device.system.run(device.as_user([*git, "worktree", "remove", "--force", str(target)]))
+    device.must(device.as_user(["/bin/rm", "-rf", str(target)]), "stale_release")
+    device.must(device.as_user([*git, "worktree", "prune"]), "worktree")
+    device.must(device.as_user([*git, "worktree", "add", "--detach", "--quiet", str(target), sha]), "worktree")
+    venv = target / ".venv"
+    device.must(device.as_user([device.python, "-m", "venv", str(venv)]), "venv")
+    python = str(venv / "bin/python")
+    spec = f"{target}[{device.conf.extras}]" if device.conf.extras else str(target)
+    device.must(device.as_user([python, "-m", "pip", "install", "--quiet", "-e", spec]), "pip")
+    if "login" in device.conf.extras.split(","):
+        browsers = Path(device.env["AGENT_RUNNER_HOME"]) / "ms-playwright"
+        install = ["/usr/bin/env", f"PLAYWRIGHT_BROWSERS_PATH={browsers}", python, "-m", "playwright", "install"]
+        device.must(device.as_user([*install, "chromium"]), "chromium")
+    device.must(device.as_user([python, "-m", "agent_runner", "--version"]), "version")
+    device.must(device.as_user(["/usr/bin/touch", str(target / MARKER)]), "marker")
+
+
+def drain_supported(device: Device, release: Path) -> bool:
+    """Whether `release` has `agent-runner operations drain`, from its content (`DRAIN_MODULE`): only a release from
+    before the drain is `unsupported`; a release that has it but whose command fails is red (`drain`, `keep_old`)."""
+    try:
+        (release / DRAIN_MODULE).stat()
+    except FileNotFoundError:
+        return False
+    except OSError:
+        raise Red("runner_operations_unreadable") from None
+    return True
+
+
+def present(path: Path, reason: str) -> bool:
+    """Whether `path` exists; one that cannot be read is red `reason` (never `Path.exists`, `is_file` or `is_dir`,
+    which read an `OSError` as absent on newer Pythons; CONTRIBUTING.md, Python versions)."""
+    try:
+        path.stat()
+    except FileNotFoundError:
+        return False
+    except OSError:
+        raise Red(reason) from None
+    return True
+
+
+def switch_pending(device: Device) -> bool:
+    """Whether `SWITCH_PENDING` exists; unreadable counts as an unfinished switch (never `Path.exists`, which reads an
+    `OSError` as absent)."""
+    try:
+        (device.base / SWITCH_PENDING).stat()
+    except FileNotFoundError:
+        return False
+    except OSError:
+        return True
+    return True
+
+
+def drain(device: Device, release: Path) -> str:
+    """Drain the operations of the running daemon with its own release: `drained` or `busy`."""
+    document = device.document(release, ["operations", "drain", "--wait", str(device.conf.drain_wait_s)])
+    found = next(iter(facts(document, "operations.drain")), {})
+    state = str(found.get("state", "unknown"))
+    if state not in ("drained", "busy"):
+        raise Red("runner_operations_failed")  # no drain that answered: the marker is unknown, `keep_old` ends it
+    if state == "busy":
+        device.system.out(f"release.drain busy executing={found.get('executing')} types={found.get('types')}")
+    return state
+
+
+def link(device: Device, sha: str, name: str = "current") -> Done:
+    """Point the link `name` below the base at release `sha` atomically (a new link renamed over the old one), as the
+    runner account."""
+    script = "import os,sys; os.symlink(sys.argv[1], sys.argv[2]); os.replace(sys.argv[2], sys.argv[3])"
+    fresh = str(device.base / f".{name}.new")
+    device.system.run(device.as_user(["/bin/rm", "-f", fresh]))
+    python = str(device.release(sha) / ".venv/bin/python")
+    return device.system.run(
+        device.as_user([python, "-c", script, str(device.release(sha)), fresh, str(device.base / name)])
+    )
+
+
+def switch_link(device: Device, sha: str) -> None:
+    if link(device, sha).returncode != 0:
+        raise Red("link")
+
+
+def recorded_previous(device: Device) -> str | None:
+    """The release before `current` (the link `previous`, written by a successful switch); none when the link is
+    missing. An unreadable link is red (`previous_unreadable`): `cleanup` must never take it for absent and remove the
+    way back."""
+    try:
+        name = Path(os.readlink(device.base / "previous")).name
+    except FileNotFoundError:
+        return None
+    except OSError:
+        raise Red("previous_unreadable") from None
+    return name if SHA.fullmatch(name) else None
+
+
+def stop(device: Device) -> None:
+    device.system.run(["launchctl", "bootout", f"system/{LABEL}"])
+    for _ in range(STOP_S):  # the daemon ends within 10 s of SIGTERM (05-runner.md section 1.1)
+        if device.system.run(["launchctl", "print", f"system/{LABEL}"]).returncode != 0:
+            return
+        device.system.sleep(1)
+    # the bootout was sent: launchd may still unload the daemon later, so the state is not known (exit 3)
+    raise Red("daemon_did_not_stop", EXIT_BROKEN)
+
+
+def loaded(device: Device) -> bool:
+    return device.system.run(["launchctl", "print", f"system/{LABEL}"]).returncode == 0
+
+
+def running(device: Device) -> bool:
+    """The daemon is loaded and launchd reports it running."""
+    state = device.system.run(["launchctl", "print", f"system/{LABEL}"])
+    return state.returncode == 0 and "state = running" in state.stdout
+
+
+def start(device: Device) -> None:
+    device.must(["launchctl", "bootstrap", "system", str(device.plist)], "bootstrap")
+
+
+def stop_store(device: Device) -> None:
+    """Stop the runner's PostgreSQL before its files are copied or replaced: it can outlive the daemon
+    (`store/cluster.py` `restart_inherited`). Pattern of `install/update.py` `stop_store_argv`; its failure is ignored
+    (a stopped cluster makes `pg_ctl` fail) and `postmaster.pid` decides."""
+    data = device.store / "data"
+    device.system.run(device.with_env(["pg_ctl", "-D", str(data), "-m", "fast", "-w", "-t", str(PG_STOP_S), "stop"]))
+    try:
+        (data / "postmaster.pid").stat()
+    except FileNotFoundError:
+        return
+    except OSError:
+        pass  # unreadable: not known to be stopped
+    raise Red("store_running")
+
+
+def resume(device: Device, release: Path, drained: str) -> None:
+    """End the drain with `release`. A failure is reported and the release goes on: the runner then executes the held
+    operations once the marker expires (`MAX_DRAIN_S` after the drain began)."""
+    if drained != "unsupported" and device.runner(release, ["operations", "resume"]).returncode != 0:
+        device.system.out(f"release.drain resume_failed release={release.name[:12]} expires_s={MAX_DRAIN_S}")
+
+
+def healthy(device: Device, sha: str, before: str, until: float | None = None) -> bool:
+    """The daemon runs and reports a hub connection newer than `before` within `HEALTH_TIMEOUT_S` (the rule and the
+    window of `install/update.py` `wait_healthy`, ADR-074 section 6), and not after `until` (clock time): every probe
+    must end within the time left (at most `PROBE_S`), so a probe that hangs cannot hold the switch past the drain."""
+    deadline = device.system.clock() + device.conf.health_timeout_s
+    if until is not None:
+        deadline = min(deadline, until)
+
+    def left() -> float:
+        return max(1.0, min(PROBE_S, deadline - device.system.clock()))
+
+    while True:
+        state = device.system.probe(["launchctl", "print", f"system/{LABEL}"], left())
+        if state.returncode == 0 and "state = running" in state.stdout and device.system.clock() < deadline:
+            try:
+                if last_connect(device, device.release(sha), left()) not in ("never", before):
+                    return True
+            except Red:
+                pass
+        if device.system.clock() >= deadline:
+            return False
+        device.system.sleep(HEALTH_POLL_S)
+
+
+def unchanged(device: Device, sha: str, previous: str, started: float) -> None:
+    """Nothing the daemon loads changed: no drain, no restart, running operations go on (`components.py`) - green only
+    for a daemon that runs (an earlier exit 3 may have left it stopped without a switch record)."""
+    if not running(device):
+        raise Red("current_not_running", EXIT_BROKEN)
+    device.say("switch", started, commit=sha[:12], runner=previous[:12], state="unchanged")
+
+
+def switch(device: Device, sha: str) -> None:
+    started = device.system.clock()
+    pending = device.base / SWITCH_PENDING
+    if switch_pending(device):
+        raise Red("switch_unfinished", EXIT_BROKEN)
+    previous = active(device)
+    if previous != sha and not plan(device, sha).runner:
+        unchanged(device, sha, previous, started)
+        return
+    if not present(device.release(sha) / MARKER, "marker_unreadable"):
+        raise Red("not_prepared")
+    if previous == sha:
+        # a run after one that ended with exit 3 may find the link switched but the daemon stopped, unhealthy or
+        # still drained: green only for a running, connected daemon, and the drain is ended
+        if not loaded(device) or not healthy(device, sha, "never"):
+            raise Red("current_not_running", EXIT_BROKEN)
+        # a release from before the drain has no `operations resume` (and nothing to end)
+        release = device.release(sha)
+        resume(device, release, "unknown" if drain_supported(device, release) else "unsupported")
+        device.say("switch", started, commit=sha[:12], state="current")
+        return
+    migrates = plan(device, sha).store  # read before the switch record exists (`plan` refuses it)
+    old = device.release(previous)
+    before = "never"
+    clone = device.store.with_name(STORE_CLONE)
+    # `unknown` until the drain answered: a drain whose answer is unreadable may have set its marker, so it is ended
+    drained = "unknown" if drain_supported(device, old) else "unsupported"
+    # the marker holds MAX_DRAIN_S from here: the health check ends in time for the way back to stop the new daemon
+    until = None if drained == "unsupported" else device.system.clock() + MAX_DRAIN_S - STOP_S - PG_STOP_S - MARGIN_S
+    try:
+        if drained == "unknown":
+            drained = drain(device, old)
+        stop(device)
+        # the old daemon's last hub connection, read after its stop (its PostgreSQL still runs): one during the drain
+        # or the stop is no sign of the new runner (pattern of `install/update.py` `check`)
+        before = last_connect(device, old, PROBE_S)  # bounded: no runner runs until the switch ends
+        stop_store(device)
+        device.must(device.as_user(["/bin/rm", "-rf", str(clone)]), "store_clone")
+        device.must(device.as_user(["/bin/cp", "-cpR", str(device.store), str(clone)]), "store_clone")
+        device.must(device.as_user(["/usr/bin/touch", str(pending)]), "switch_record")
+    except Red as red:
+        keep_old(device, old, drained, red)
+    reason, started_new = "unhealthy", False
+    try:
+        switch_link(device, sha)
+        started_new = True  # from here the new daemon may run and reach the hub, also when its bootstrap is refused
+        start(device)
+        ok = healthy(device, sha, before, until)
+    except Red as red:
+        ok, reason = False, red.reason
+    if ok:
+        switched(device, sha, previous, drained, started)
+        return
+    if started_new and migrates:
+        no_way_back(device, sha, previous, reason)
+    device.system.out(f"release.switch commit={sha[:12]} state={reason} way_back={previous[:12]}")
+    rollback(device, sha, previous, clone, before, rewind=not started_new)
+    resume(device, old, drained)
+    device.system.run(device.as_user(["/bin/rm", "-f", str(pending)]))  # the way back is complete
+    raise Red(reason, EXIT_ROLLED_BACK)
+
+
+def switched(device: Device, sha: str, previous: str, drained: str, started: float) -> None:
+    """The new release is healthy: end the drain, drop the clone and the switch record, point `previous` back."""
+    pending = device.base / SWITCH_PENDING
+    release = device.release(sha)
+    # only now: nothing ran twice if the way back had come (a release from before the drain has nothing to end)
+    resume(device, release, drained if drain_supported(device, release) else "unsupported")
+    device.system.run(device.as_user(["/bin/rm", "-rf", str(device.store.with_name(STORE_CLONE))]))
+    link(device, previous, "previous")  # kept by `cleanup`; a failure here costs only that
+    # a record left behind makes the next switch red `switch_unfinished` (runbook): never a wrong green
+    if device.system.run(device.as_user(["/bin/rm", "-f", str(pending)])).returncode != 0:
+        device.system.out(f"release.switch record_left={pending}")
+    device.facts["previous"] = previous
+    device.say("switch", started, commit=sha[:12], previous=previous[:12], drain=drained, state="running")
+
+
+def no_way_back(device: Device, sha: str, previous: str, reason: str) -> NoReturn:
+    """The started new daemon migrated the store: the previous release refuses it (`migration_unknown`), so there is
+    no automatic way back. The new release stays `current`, stopped while its drain still holds (the health check ends
+    in time for that), so it executes nothing once the marker expires and a restore of the clone by hand runs no held
+    operation twice; then a fix forward or that restore (runbook). The line names the release the switch came from
+    (`from=`): the link `previous` is written only by a green switch. Exit 3."""
+    device.system.out(
+        f"release.switch commit={sha[:12]} state={reason} way_back=none store=migrated from={previous[:12]}"
+    )
+    try:
+        stop(device)
+    except Red as red:
+        raise Red(f"way_back_migrated+{red.reason}", EXIT_BROKEN) from None
+    raise Red("way_back_migrated", EXIT_BROKEN)
+
+
+def keep_old(device: Device, old: Path, drained: str, red: Red) -> NoReturn:
+    """Red before anything was switched: the old release runs on (started again if the stop got that far) and executes
+    again. Exit 1; exit 3 when the old daemon cannot be started again."""
+    try:
+        if not loaded(device):
+            start(device)
+    except Red as failed:
+        raise Red(f"{red.reason}+{failed.reason}", EXIT_BROKEN) from None
+    resume(device, old, drained)
+    raise red
+
+
+def rollback(device: Device, sha: str, previous: str, clone: Path, before: str, *, rewind: bool) -> None:
+    """The way back after the switch: old `current`, start, health. A new daemon that was started may have reached the
+    hub (its WebSocket, or pushes and registrations over HTTP), so its store stays - the runner store is forward-only
+    (ADR-504 section 8) - and the previous release starts on it; the clone (`STORE_CLONE`) stays for a restore by hand.
+    Only when the new daemon was never started (`rewind`) does the clone go back, the store moved aside first."""
+    try:
+        stop(device)
+        base = before if rewind else connection(device, previous, sha)
+        stop_store(device)
+        if rewind:
+            restore_clone(device, clone)
+        switch_link(device, previous)
+        start(device)
+    except Red as red:
+        raise Red(red.reason, EXIT_BROKEN) from None
+    if not healthy(device, previous, base):
+        raise Red("way_back_unhealthy", EXIT_BROKEN)
+
+
+def connection(device: Device, previous: str, sha: str) -> str:
+    """The last hub connection in the store, read after the new daemon's stop (its PostgreSQL still runs): the base the
+    previous release must connect past. Read with the previous release, else the new one; neither: exit 3."""
+    for release in (previous, sha):
+        with contextlib.suppress(Red):
+            return last_connect(device, device.release(release), PROBE_S)
+    raise Red("way_back_unknown", EXIT_BROKEN)
+
+
+def restore_clone(device: Device, clone: Path) -> None:
+    """The clone as the store; the store moves aside first and comes back when the clone does not move in."""
+    aside = device.store.with_name(STORE_ASIDE)
+    device.must(device.as_user(["/bin/rm", "-rf", str(aside)]), "store_restore")
+    device.must(device.as_user(["/bin/mv", str(device.store), str(aside)]), "store_restore")
+    if device.system.run(device.as_user(["/bin/mv", str(clone), str(device.store)])).returncode != 0:
+        device.system.run(device.as_user(["/bin/mv", str(aside), str(device.store)]))
+        raise Red("store_restore")
+    device.system.run(device.as_user(["/bin/rm", "-rf", str(aside)]))
+
+
+def images(device: Device, sha: str) -> None:
+    """Build each configured image whose bundle the release changes against the commit it was last built from
+    (`plan`, `BUILT`), with the release's own runner command, and record it; an image the release does not change is
+    not built. A failed build records nothing, so the next release builds it again."""
+    started = device.system.clock()
+    wanted = plan(device, sha)
+    if not any(wanted.images.values()):
+        device.say("images", started, commit=sha[:12], state="unchanged")
+        return
+    # the build registers the image in the store the release's runner serves from: only once `current` is the release,
+    # or when the release does not change the runner (then its code is the running code)
+    if wanted.runner and active(device) != sha:
+        raise Red("not_switched")
+    if not present(device.release(sha) / MARKER, "marker_unreadable"):
+        raise Red("not_prepared")
+    # from the templates of the release itself, whatever the daemon's settings name: the build is what `BUILT` records
+    tree = device.release(sha) / "images"
+    templates = {f"AGENT_RUNNER_{key}": str(tree / file) for key, file in TEMPLATES.items()}
+    for name, build in wanted.images.items():
+        step = device.system.clock()
+        if not build:
+            device.say(f"images.{name}", step, state="unchanged")
+            continue
+        done = device.runner(device.release(sha), list(IMAGE_COMMANDS[name]), templates)
+        device.say(f"images.{name}", step, state="ready" if done.returncode == 0 else "failed")
+        if done.returncode != 0:
+            raise Red(f"image_{name}_failed", EXIT_IMAGES)
+        record_built(device, name, sha)
+    device.say("images", started, commit=sha[:12], state="built")
+
+
+def host(device: Device, sha: str, *, planned: bool = False) -> None:
+    """The host parts that follow the runner and the golden (no step by hand, KONZEPT E-50), each only when it differs:
+    the work VM installation (`workvm install`, work-vms.md §3) on a device with work VMs (`WORKVM_QUOTA`) when its
+    own code changed since the release it last ran with (`Plan.workvm_host`, `WORKVM_INSTALLED`), with the command of
+    `current`, and Claude Code on the host (runner-installation.md §1) when its version is not the golden's pin of the
+    release. A failure is exit 4: the runner runs."""
+    started = device.system.clock()
+    if planned and not (plan(device, sha).needed or plan(device, sha).host):
+        # `all` decided before its switch: a device the release does not change keeps its host as it is (the release
+        # command calls `images` only on devices that change)
+        device.say("host", started, state="not_needed")
+        return
+    # otherwise not gated on the plan: run on its own after the switch, the plan keeps the runner it just switched
+    # to; each part checks itself whether it differs, so a call again after an exit 4 does what is left
+    wanted = plan(device, sha)
+    if wanted.runner and active(device) != sha:
+        raise Red("not_switched")  # the host follows the runner the release switches to
+    running = active(device)
+    if not device.workvms:
+        workvm = "not_installed"
+    elif not wanted.workvm_host:
+        workvm = "current"
+    else:
+        argv = [str(device.release(running) / ".venv/bin/python"), "-m", "agent_runner", "workvm", "install"]
+        argv += ["--runner-account", device.user, "--quota-gib", device.env[WORKVM_QUOTA]]
+        assignments = [f"{key}={value}" for key, value in sorted(device.env.items())]
+        device.must(["/usr/bin/env", "-i", *assignments, *argv], "workvm_install", EXIT_IMAGES)  # as root
+        record(device, WORKVM_INSTALLED, running)
+        workvm = "installed"
+    claude = claude_code(device, sha)
+    device.say("host", started, workvm=workvm, claude=claude)
+
+
+def host_wanted(device: Device, sha: str, workvm_host: bool) -> bool:
+    """Whether `host` has something to do for this release (part of `plan`): the work VM installation's own code
+    changed (`workvm_host`, only on a device with work VMs), or the host's Claude Code is not the release's pin (an
+    unreadable pin counts: `host` reports it)."""
+    if workvm_host:
+        return True
+    try:
+        return host_claude(device) != claude_pin(device, sha)
+    except Red:
+        return True
+
+
+def claude_pin(device: Device, sha: str) -> str:
+    """`claude_code` of `images/versions.json` of the release commit (the golden's pin), read from the device's clone:
+    a device whose runner and images the release keeps has no release directory of it."""
+    git = ["git", "-C", str(device.repo), "show", f"{sha}:images/versions.json"]
+    done = device.system.run(device.as_user(git))
+    try:
+        pin = json.loads(done.stdout)["claude_code"] if done.returncode == 0 else None
+    except (ValueError, KeyError, TypeError):
+        pin = None
+    if not isinstance(pin, str) or not VERSION.fullmatch(pin):
+        raise Red("claude_pin_unreadable", EXIT_IMAGES)
+    return pin
+
+
+def claude_code(device: Device, sha: str) -> str:
+    """Claude Code on the host at the pin of the release (`claude_pin`): `current` when the daemon's `claude` already
+    is that version, else `npm install -g` as the administrator (`System.admin`) into the daemon's `PATH`, checked
+    afterwards."""
+    pin = claude_pin(device, sha)
+    if host_claude(device) == pin:
+        return "current"
+    admin = device.system.admin()
+    if not admin or admin == "root" or not ACCOUNT.fullmatch(admin):
+        raise Red("claude_admin_unknown", EXIT_IMAGES)
+    install = ["/usr/bin/env", f"PATH={device.env.get('PATH', '')}", "npm", "install", "-g", f"{CLAUDE_PACKAGE}@{pin}"]
+    device.must(["sudo", "-u", admin, "-H", "--", *install], "claude_install", EXIT_IMAGES)
+    if host_claude(device) != pin:
+        raise Red("claude_install", EXIT_IMAGES)
+    return f"installed_{pin}"
+
+
+def host_claude(device: Device) -> str:
+    """The version of the `claude` the daemon's `PATH` finds (as the runner account), empty when there is none."""
+    done = device.system.run(device.with_env(["claude", "--version"]))
+    words = done.stdout.split()
+    return words[0] if done.returncode == 0 and words else ""
+
+
+def recorded(device: Device, name: str) -> str:
+    """A commit recorded below the base (`record`); empty when there is none or it cannot be read."""
+    try:
+        text = (device.base / name).read_text(encoding="utf-8").strip()
+    except (OSError, UnicodeDecodeError):
+        return ""
+    return text if SHA.fullmatch(text) else ""
+
+
+def record(device: Device, name: str, sha: str) -> None:
+    """Note `sha` below the base (as the runner account, written beside and renamed)."""
+    script = "import os,sys; open(sys.argv[1],'w').write(sys.argv[2]); os.replace(sys.argv[1],sys.argv[3])"
+    argv = [device.python, "-c", script, str(device.base / f".{name}.new"), sha, str(device.base / name)]
+    device.must(device.as_user(argv), f"{name.strip('.')}_record", EXIT_IMAGES)
+
+
+def cleanup(device: Device, keep: Sequence[str]) -> None:
+    started = device.system.clock()
+    removed = 0
+    releases = device.base / "releases"
+    for path in sorted(releases.iterdir()) if present(releases, "releases_unreadable") else []:
+        if path.name in keep:
+            continue
+        git = ["git", "-C", str(device.repo), "worktree", "remove", "--force", str(path)]
+        device.system.run(device.as_user(git))
+        device.system.run(device.as_user(["/bin/rm", "-rf", str(path)]))
+        removed += 1
+    device.system.run(device.as_user(["git", "-C", str(device.repo), "worktree", "prune"]))
+    device.say("cleanup", started, removed=removed)
+
+
+PHASES = ("adopt", "plan", "preflight", "prepare", "switch", "images", "cleanup", "all")
+
+
+def parse(argv: Sequence[str]) -> argparse.Namespace:
+    parser = argparse.ArgumentParser(prog="runner_update.py")
+    parser.add_argument("phase", choices=PHASES)
+    parser.add_argument("--commit", required=True)
+    parser.add_argument("--previous", help="a release cleanup keeps as well (default: the link `previous`)")
+    parser.add_argument(
+        "--set", action="append", default=[], metavar="KEY=VALUE", help="a setting of the release command (`load_conf`)"
+    )
+    parser.add_argument("--plist", default=PLIST)
+    args = parser.parse_args(argv)
+    for value in (args.commit, args.previous):
+        if value is not None and not SHA.fullmatch(value):
+            parser.error("a commit is 40 lower-case hex digits")
+    return args
+
+
+def main(argv: Sequence[str], system: System | None = None) -> int:
+    system = system or System()
+    try:
+        args = parse(argv)
+    except SystemExit:
+        return EXIT_USAGE
+    started = system.clock()
+    switching = switched = False
+    try:
+        conf = load_conf(args.set)
+        system.lock()
+        adopting = args.phase in ("adopt", "all")
+        device = load_device(system, conf, Path(args.plist), adopting=adopting)
+        sha = args.commit
+        if adopting:
+            adopt(device)
+        if args.phase in ("plan", "all"):
+            plan(device, sha, say=True)
+        if args.phase == "preflight" or (args.phase == "all" and plan(device, sha).needed):
+            preflight(device)
+        elif args.phase == "all":  # nothing to deliver to this device: it is not checked either (runbook §1)
+            device.say("preflight", system.clock(), state="not_needed")
+        if args.phase in ("prepare", "all"):
+            prepare(device, sha)
+        previous = args.previous or recorded_previous(device)
+        if args.phase in ("switch", "all"):
+            switching, before = True, active(device)
+            switch(device, sha)
+            # a switch only when `current` moved to the release in this run (not `unchanged`, not already current)
+            switching, switched = False, before != sha and active(device) == sha
+            previous = device.facts.get("previous", previous)
+        # (a switch that ended green in this run is finished even when its record could not be removed: exit 4 rules)
+        if args.phase in ("images", "cleanup", "all") and not switched and switch_pending(device):
+            # `current` may name a release nobody checked and `previous` not yet the way back: neither build into its
+            # store nor remove the release the unfinished switch came from
+            raise Red("switch_unfinished", EXIT_BROKEN)
+        if args.phase in ("images", "all"):
+            images(device, sha)
+            host(device, sha, planned=args.phase == "all")
+        if args.phase in ("cleanup", "all"):
+            keep = (sha, active(device), recorded_previous(device), previous, args.previous)
+            cleanup(device, [name for name in keep if name])
+    except Red as red:
+        # after a green switch (`all`) the new release runs: never exit 1, which says nothing changed
+        code = EXIT_IMAGES if switched and red.code == EXIT_RED else red.code
+        system.out(f"release.red phase={args.phase} reason={red.reason} exit={code}")
+        return code
+    except Exception as exc:  # a fault of the script or the device: during a switch the state is not known
+        code = EXIT_BROKEN if switching else EXIT_IMAGES if switched else EXIT_RED
+        system.out(f"release.red phase={args.phase} reason=unexpected_{type(exc).__name__} exit={code}")
+        return code
+    system.out(f"release.green phase={args.phase} seconds={int(system.clock() - started)}")
+    return EXIT_OK
+
+
+if __name__ == "__main__":
+    detach()
+    sys.exit(main(sys.argv[1:]))

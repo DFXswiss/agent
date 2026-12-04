@@ -8,7 +8,9 @@ check of ADR-386 §2 stay, the check with changed findings (section 6 below). Se
 ADR-027 §5 and ADR-386, with one amendment that applies to every series from the merge of step (0) of section 9,
 independent of release A and the switch: migrations on develop that no release shipped may be renamed to repair a
 duplicate number (section 7); ADR-027 §5, ADR-386 §1 to §4 and the ADR-497 step 4b paragraph then get the note
-"Amended by ADR-504 §7".
+"Amended by ADR-504 §7". Section 8, the export before every release, is partly superseded by
+[ADR-618](618-platform-release-in-minutes.md) §1 (2026-12-04): a release takes a physical restore point, and only
+when it has a pending migration.
 
 - [KONZEPT](../KONZEPT.md): [E-19](../KONZEPT.md#e-19)
 - Deviates from DESIGN.md: no
@@ -402,14 +404,17 @@ when the platform names a duplicate ID or a requirement. In every other series t
   - Way back to the previous release, when A ships no numbered migration the previous release lacks: a plain
     redeploy. The old loaders read a `bigint` version like an `integer`, the rows are unchanged, and an export of A
     restores into the previous release (same header, same row format).
-  - When A does ship such a migration: the way back of every release with a migration, below (export restore for the
-    hub, fix-forward for the runner).
+  - When A does ship such a migration: the way back of every release with a migration, below (for the hub the
+    restore point of [ADR-618](618-platform-release-in-minutes.md) §1 instead of the export restore, fix-forward for
+    the runner).
 - **Release B** and later: the first ID migrations.
   - Way back from B to A, or from any release to an older one: not a redeploy - the older loader refuses an applied
     ID it has no file for (runner `migration_unknown`, hub set rule), exactly as it refuses an unknown number today.
   - Hub: the release runbook takes an export right before `agent-hub migrate` of each release. The way back restores
     that export into an empty database migrated by the older release (its header lists the older release's
     checksums, so `_check_schema` accepts it); events after the export are lost as with every restore today.
+    (Replaced by [ADR-618](618-platform-release-in-minutes.md) §1: a physical restore point, taken only when the
+    release has a pending migration.)
   - Runner: the store is forward-only as today; the way back is a fix-forward release (a new migration that undoes the
     change) or, for a device store, a new store (runbook of the runner).
 - Merging ID migrations to develop is allowed once step 2 of section 7 is done. A runner device that skips releases

@@ -22,7 +22,9 @@ document differ, this document wins; §4.6 lists the spike defects that MUST NOT
   headless servers without a GUI login. `agent-runner service install|uninstall` writes/removes the plist and
   runs `launchctl bootout`/`bootstrap system` (requires `sudo`); under pytest the plist is written into the test
   home and launchctl is skipped (pattern of `agent_cli.daemon`). Both writers of the plist
-  (`service.plist_data`, `install.daemons.runner_plist`) set the same keys.
+  (`service.plist_data`, `install.daemons.runner_plist`) set the same keys. On a platform device the release's
+  `adopt` (`scripts/release/runner_update.py`, ADR-618) rewrites only its `ProgramArguments[0]` once, to
+  `<base>/current/.venv/bin/python` of the release layout; every other key stays as the installation wrote it.
 - No launchd throttling (HOT-61): without `ProcessType` launchd "will apply light resource limits to the job,
   throttling its CPU usage and I/O bandwidth" (launchd.plist(5)); the runner, its PostgreSQL and the Lima host agents
   then ran clamped to `THREAD_QOS_UTILITY` (`taskinfo`: `qos clamp`), measured against an unclamped process: about
@@ -113,6 +115,7 @@ document differ, this document wins; §4.6 lists the spike defects that MUST NOT
 | `agent-runner pool status` | pool VMs and refill state |
 | `agent-runner vm replace VM_ID` | replace one workgroup VM on purpose: stores a request (`runner.vm_replace_request`) that the daemon carries out with the steps of §3.6 (idle sessions paused, final checkpoints, stop, a fresh VM of the newest golden) – never while a session on it works; answers `working`/`paused`; refused `vm_not_replaceable` for an unknown, deleted, pool or task VM (HOT-38, §3.5); from the request until it is carried out or ends the VM is closed for new sessions like `vm cordon` |
 | `agent-runner vm cordon VM_ID` / `agent-runner vm uncordon VM_ID` | close one workgroup VM for new sessions, or open it again: stores the VM in `runner.vm_cordon` (a VM closed already keeps its time) or removes it; the placement passes the VM over for every new session (§3.3 "Closed VMs"), the sessions on it are not touched and the VM drains; the state survives a restart of the runner and ends by itself once the VM is deleted or replaced; answers `runner.vm.cordon vm_id= state=cordoned` / `runner.vm.uncordon vm_id= state=open|replace` (`replace`: a requested replacement keeps it closed) with `working`, `resting` and `children` (the sessions on the VM now); refused like `vm replace` (`vm_id_invalid`, `vm_not_replaceable`, `store_unavailable`; ADR-075 addendum 10) |
+| `agent-runner operations drain [--wait S]` / `agent-runner operations resume` | before a planned restart (a release, ADR-618): `drain` sets the drain marker (`runner.sync_state` `operations_drain`, the UTC time it began) under an exclusive advisory lock and waits up to `--wait` seconds (default 300, at most 900) until no operation is `executing`; from then on no executor starts (§12 step 6), also across the restart, until `resume` removes the marker or it is older than 1200 s; answers `runner.operations.drain state=drained executing=0 waited_s=<n>` (exit 0) or `state=busy executing=<n> waited_s=<n> types=<…> oldest_s=<n>` (exit 1) and `runner.operations.resume removed=yes|no`; refused `store_unavailable` (`operations/drain.py`, `operations/cli.py`) |
 | `agent-runner service install` / `service uninstall` | §1.1 |
 | `agent-runner uninstall [--keep-identity]` | stop service, delete VMs created by the runner, delete store; identity only without the flag |
 
@@ -2425,7 +2428,10 @@ Pipeline for every `request_operation`:
 5. Encrypted `operation.params` event; `POST /v1/device/operations` (with `triggered_by` = the acting human and, for
    `github.*` types, `github_identity` = the resolved identity; KOR-47) (retry with backoff while the hub is
    unreachable; 10 min in `received` → `expired`, `hub_unreachable`).
-6. Decision: `accepted` → execute (§12.1) with transitions `executing` → `succeeded|failed`; `duplicate` → load
+6. Decision: `accepted` → execute (§12.1) with transitions `executing` → `succeeded|failed` - unless a drain holds it
+   (`agent-runner operations drain`, §1.2, ADR-618): the marker is checked in the transaction that would set
+   `executing`, under the drain's shared advisory lock, and a held operation stays `accepted` (`drain_held` in the log,
+   once) until the drain ends; `duplicate` → load
    the original's `operation.result` (if the original is not final yet: wait within the MCP wait time, else return
    `pending` with `duplicate_of`), return with `status:"duplicate"`; `denied`/`rejected` → return.
 7. Result: outbox `event` (`operation.result`) then `operation_transition`, then `POST /v1/pending/{id}/answer`.

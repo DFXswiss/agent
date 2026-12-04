@@ -76,7 +76,10 @@ sudo AGENT_RUNNER=<path>/agent-runner images/workvm/host-rehearsal.sh \
    ```
 
    **Update of an existing installation:** after updating the runner run the same command once more (without
-   `--plan`); it keeps what exists and adds what a newer version needs (since HOT-25 the `/etc/fstab` entry; the
+   `--plan`; on a platform device the release command does it by itself whenever the installation's own code changed
+   since the release it last ran with - and once on the device's first release -, with the quota of
+   `AGENT_RUNNER_WORKVM_DISK_QUOTA_GIB`, [platform-release.md §2](platform-release.md#2-a-runner-devices-side)); it
+   keeps what exists and adds what a newer version needs (since HOT-25 the `/etc/fstab` entry; the
    output line `step=volume … fstab=added|present mount=ok|remounted`). `agent-runner doctor` warns
    `workvm_volume fstab_missing` until then. Check its exit code: since HOT-57 it ends with `result=ok` only after
    the reloaded watcher runs and the loaded anchor matches (`step=watcher state=ok egress=…`); otherwise exit 1 and
@@ -132,7 +135,8 @@ for the disk the device can give work VMs (about 100 GiB each, stopped ones incl
 - Monitoring: device → VM → session → work VM (CPU, RAM, disk, network, runtime). With slot accounts, the host
   values may be empty without root (decision MON-3); size, state and runtime are always there.
 - **Operational check of every release** (owner, 2026-12-03: no session waits minutes for a work VM): on every
-  device, 2, 5 and 15 minutes after the restart of the runner, `agent-runner doctor` must show
+  device whose runner the release restarted ([platform-release.md §1](platform-release.md#1-what-one-release-does):
+  a release that keeps the runner restarts none), 2, 5 and 15 minutes after the restart of the runner, `agent-runner doctor` must show
   `workvm_queue ok` (`empty` or `moving`); `fail stuck` means a work VM request has waited longer than 60 s. Besides,
   the audit holds no `runner.alert` `workvm_start_wait` for the device since the restart (the runner log line
   `runner.alert workvm_start_wait workvm_id=… queue_s=… held_back=… outcome=…` names what held the start back:

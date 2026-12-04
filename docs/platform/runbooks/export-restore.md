@@ -30,11 +30,13 @@ Output `exported <rows>`. Exit codes: 0 ok, 1 refused, 2 configuration error, 3 
 Export every organization (one file each) and keep a database dump of the whole `agent_hub` database beside it
 (the dump is the primary backup; the export is the verified, per-org portable form).
 
-Export right before every `agent-hub migrate` of a release ([ADR-504](../adr/504-migration-ids-instead-of-numbers.md)
-§8): the way back from a release with a migration is not a redeploy, since the older release refuses an applied
-migration it has no file for. The way back restores that export into an empty database migrated by the older release
-(section 3 of this runbook); events after the export are lost as with every restore. Restore matches the members of a row by column name, so an
-export restores into a database whose columns have another order.
+A release does not export: the way back from a release with a migration is not a redeploy, since the older release
+refuses an applied migration it has no file for, and it restores the physical restore point the release takes right
+before `agent-hub migrate` ([ADR-618](../adr/618-platform-release-in-minutes.md) §1, which replaces the export of
+[ADR-504](../adr/504-migration-ids-instead-of-numbers.md) §8 for this). An export restores into an empty database
+migrated by the older release as well (section 3 of this runbook); events after the export are lost as with every
+restore. Restore matches the members of a row by column name, so an export restores into a database whose columns have
+another order.
 
 **Where it runs.** Run `agent-hub export` and `agent-hub audit verify` in a **container of their own** (a one-off
 container of the hub image with the hub's environment and its own memory limit), **never inside the container or the
