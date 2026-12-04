@@ -115,7 +115,9 @@ no epoch, or the caller holds no self-wrap of it), `community_not_member` (409).
    the frame `community {change:"request"}` after a random delay of 0–3 s, every 10 minutes.
 3. **Read**: `GET /v1/community/messages?before=` page by page; verify and decrypt; on `community {change:"message"}`
    pull `?after=<newest seq>`; on `community {change:"delete", seq}` drop the plaintext of that `seq` at once and pull
-   the same way. The menu of a message offers exactly the row's `actions`.
+   the same way. The menu of a message offers exactly the row's `actions`; when `GET /v1/community` shows a changed
+   `moderator`, the client reads its loaded messages again (`?after=` from the oldest one), so every row carries the
+   hub's actions for the new role.
 4. **Post**: build the body, seal under `CMK_e`, `POST /v1/community/messages`; on `429` show the wait time.
 5. **Unread**: the hub counts. The client shows the `unread` of the reader's figures it received last (from
    `GET /v1/community`, a page of messages, `PUT /v1/community/read` or a deletion) and counts nothing itself; figures

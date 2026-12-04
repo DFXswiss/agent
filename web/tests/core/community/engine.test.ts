@@ -654,6 +654,45 @@ describe('read position, deletion and moderation', () => {
     expect(state(B)).toMatchObject({ lastRead: 2, unread: 0 }); // an older answer is left out
   });
 
+  it("reads the loaded rows again when the reader's moderator role changes between two refreshes", async () => {
+    const { hub, a, raw } = await withHolder();
+    const b = await hub.user();
+    const B = connect(hub, b);
+    await B.engine.start();
+    const pulls = () => hub.calls.filter((call) => call.startsWith('GET /v1/community/messages'));
+    const actions = () => state(B).messages.map((m) => m.actions);
+    // a grant while nothing is loaded yet: the empty window is read again from the start
+    hub.moderators.add(b.id);
+    hub.calls.length = 0;
+    await B.engine.refresh();
+    expect(pulls()).toEqual(['GET /v1/community/messages?after=0&limit=100']);
+    await hub.sealed(a, raw, body('Anna', 'x'));
+    await hub.sealed(a, raw, body('Anna', 'y'));
+    await B.engine.pullNew();
+    expect(actions()).toEqual([
+      ['remove', 'mute'],
+      ['remove', 'mute'],
+    ]);
+    // a revocation: the loaded rows lose the moderator's actions at the next refresh
+    hub.moderators.delete(b.id);
+    hub.calls.length = 0;
+    await B.engine.refresh();
+    expect(pulls()).toEqual(['GET /v1/community/messages?after=0&limit=100']);
+    expect(state(B).moderator).toBe(false);
+    expect(actions()).toEqual([[], []]);
+    // a grant again: every loaded row gets them back
+    hub.moderators.add(b.id);
+    await B.engine.refresh();
+    expect(actions()).toEqual([
+      ['remove', 'mute'],
+      ['remove', 'mute'],
+    ]);
+    // an unchanged role reads nothing again
+    hub.calls.length = 0;
+    await B.engine.refresh();
+    expect(pulls()).toEqual([]);
+  });
+
   it('deletes own messages and lets moderators remove and mute', async () => {
     const { hub, a, A, raw } = await withHolder();
     const b = await hub.user();

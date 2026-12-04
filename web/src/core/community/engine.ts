@@ -346,8 +346,11 @@ export class Community {
   async #refresh(): Promise<void> {
     const overview = parseOverview(await this.#call('GET', '/v1/community'));
     if (!this.#current) return;
+    // the actions of the loaded rows follow the reader's moderator role: a changed role reads them again
+    const roleChanged = this.#state.loaded && overview.patch.moderator !== this.#state.moderator;
     this.#patch({ ...overview.patch, phase: 'ready', code: null, me: this.#me });
     this.#figures(overview.figures);
+    if (roleChanged) await this.#reload();
     const identity = this.#store.getState().me.identity;
     if (identity !== null) await this.#ensureKey(identity, overview);
   }
@@ -582,13 +585,13 @@ export class Community {
     this.#put(opened);
   }
 
-  /** One page of messages into the slice, with the hub's reader figures; its `next_before`. */
+  /** One page of messages into the slice, with the hub's reader figures; its messages. */
   async #page(query: string, patch: (nextBefore: string | null) => Partial<CommunityState>) {
     const page = parsePage(await this.#call('GET', `/v1/community/messages?${query}`));
     const messages = await this.#ingest(page);
     this.#put(messages, patch(page.nextBefore));
     this.#figures(page.figures);
-    return messages.length;
+    return messages;
   }
 
   async #loadLatest(): Promise<void> {
@@ -604,15 +607,32 @@ export class Community {
 
   /** Pulls every message after the newest one known (one pull at a time). */
   pullNew(): Promise<void> {
-    this.#pull = this.#pull.catch(() => undefined).then(() => this.#pullNew());
+    return this.#pulling(() => {
+      const state = this.#state;
+      return Math.max(state.messages[state.messages.length - 1]?.seq ?? 0, state.loaded ? 0 : state.head);
+    });
+  }
+
+  /**
+   * Reads the loaded messages again from the oldest one on, so every row carries the hub's current `actions` (after
+   * the reader's moderator role changed; one pull at a time, like `pullNew`).
+   */
+  #reload(): Promise<void> {
+    return this.#pulling(() => (this.#state.messages[0]?.seq ?? 1) - 1);
+  }
+
+  #pulling(from: () => number): Promise<void> {
+    this.#pull = this.#pull.catch(() => undefined).then(() => this.#pullFrom(from()));
     return this.#pull;
   }
 
-  async #pullNew(): Promise<void> {
+  /** Every message after `after`, page by page. */
+  async #pullFrom(after: number): Promise<void> {
+    let next = after;
     while (this.#current) {
-      const state = this.#state;
-      const after = Math.max(state.messages[state.messages.length - 1]?.seq ?? 0, state.loaded ? 0 : state.head);
-      if ((await this.#page(`after=${after}&limit=${PULL}`, () => ({}))) < PULL) return;
+      const messages = await this.#page(`after=${next}&limit=${PULL}`, () => ({}));
+      if (messages.length < PULL) return;
+      next = messages[messages.length - 1]!.seq;
     }
   }
 
