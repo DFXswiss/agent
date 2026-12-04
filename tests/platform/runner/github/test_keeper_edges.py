@@ -202,6 +202,11 @@ def test_an_import_that_fails_leaves_the_workspace_stale(monkeypatch: pytest.Mon
     assert run(keeper.refresh(env, session, REPO, computed(tmp_path, {}), known)) is False
 
 
+async def still_acting(_context: Any, _conn: Any, _sid: str, person: str | None) -> str | None:
+    """The person still writes in the session's workgroup (the verified log is not part of these edges)."""
+    return person
+
+
 def test_a_notice_waits_for_a_session_and_a_vm_and_survives_a_refusing_guest(monkeypatch: pytest.MonkeyPatch) -> None:
     sessions: list[Any] = [None]
     rows: list[Any] = [None]
@@ -225,6 +230,7 @@ def test_a_notice_waits_for_a_session_and_a_vm_and_survives_a_refusing_guest(mon
     monkeypatch.setattr(keeper, "vm_running", vm_running)
     monkeypatch.setattr(credit, "deferred", lambda _env, _session: False)
     monkeypatch.setattr(acting, "turn_actor", turn_actor)
+    monkeypatch.setattr(acting, "still_acting", still_acting)
     monkeypatch.setattr(acting, "continuation", continuation)
     monkeypatch.setattr(speaker, "register", register)
 
@@ -283,6 +289,7 @@ def test_an_identity_that_cannot_be_used_or_connected_skips_the_round(monkeypatc
 
     monkeypatch.setattr(records, "get", get)
     monkeypatch.setattr(acting, "turn_actor", turn_actor)
+    monkeypatch.setattr(acting, "still_acting", still_acting)
     monkeypatch.setattr(keeper, "_client_data", client_data)
     monkeypatch.setattr(ops, "identity_client", identity_client)
     deliverer: Any = type("Deliverer", (), {"env": env})()

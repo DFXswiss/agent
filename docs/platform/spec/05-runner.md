@@ -1939,7 +1939,13 @@ cause,blocker}` (08-monitoring.md section 3), alert after 30 minutes.
   `turn_actor` then); the prompt is stored with that person (`runner.platform_prompt`) before it is handed to the
   guest, and its `prompt_accepted` makes that person the acting user of the continued turn (once, only for that
   session), so `github.*` and every other personal action after the continuation acts as before - also after a
-  restart of the daemon. A turn without acting user stays without one. The sender line stays the platform's
+  restart of the daemon. A turn without acting user stays without one. The person is remembered from an earlier turn,
+  so it is checked again when the continuation is stored (`credentials.acting.still_acting`, ADR-070, ADR-089): only a
+  person whom the verified log still gives `wg:write` on the session's workgroup - or a support person while the
+  workgroup is released to support with `write` (ADR-096) - is kept; anybody else is stored as nobody (NULL), so the
+  continued turn uses no personal connection. The same check applies to the branch keeper's notice and its rounds, the
+  moved-target check (both use no personal connection then) and the operations and wake of a working mode's driver
+  (the person who chose the mode). The sender line stays the platform's
   (`agent.dfx.swiss instruction from: the platform (not a person): …`). The outbox audit `session.continued`
   `{cause: credit|model, continuation_id, triggered_by}` names the person taken over (null: none);
   `continuation_id` is the ID of the continuation prompt (HOT-41: no audit detail key names a prompt).

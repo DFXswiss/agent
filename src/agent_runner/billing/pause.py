@@ -234,6 +234,7 @@ async def _continue(
         assert current is not None  # its VM runs
         continued = prompt_id(session_id, paused_at)
         async with env.transaction() as conn:
+            actor_id = await acting.still_acting(env.context, conn, session_id, actor_id)
             await acting.continuation(conn, session_id=session_id, prompt_id=continued, actor_id=actor_id, cause=CAUSE)
         try:
             async with await env.client(row) as guest:

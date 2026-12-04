@@ -39,6 +39,13 @@ keeps it so).
   when they are handed over (`turn_actor`; it stays after `idle`). Without this the continued turn had no acting user,
   and a GitHub operation the person had asked for was refused with `NO_ACTOR`. Every prompt the runner writes itself
   goes through `continuation` (a structural test keeps it so).
+- **Still acting** (ADR-070, ADR-089): the person a continuation or background GitHub work of the platform acts for
+  (the session's `turn_actor`, a pause's recorded person, the chooser of a working mode) is remembered from an earlier
+  turn, so it is checked again when it is used: `still_acting` keeps that person only while the verified log of the
+  session's organization gives them `wg:write` on the session's workgroup, or they are a support person while the
+  workgroup is released to support with `write` (ADR-096); otherwise the platform acts for nobody - the continuation
+  is stored without a person and the branch keeper and the moved-target check use no personal connection. Every
+  caller of `continuation` passes its person through `still_acting` first (a structural test keeps it so).
 - `stamp(conn, session)`: the acting user at the receipt of an operation request (journal handler) and of a forwarded
   read (ADR-089): the turn's acting user of a main session; of a child session (`depth` > 0) the acting user of its
   turn once it accepted an instruction, before that (and for a child older than the instructions) the acting user of
@@ -85,6 +92,7 @@ from psycopg import AsyncConnection
 from agent_runner.credentials import cache, identities
 from agent_runner.credentials.identities import Identity
 from agent_runner.github import operator
+from agent_runner.orgs.book import book_for
 from agent_runner.sync.http import HubRefusal
 
 PERSONAL_KINDS = frozenset({"github"})
@@ -203,6 +211,27 @@ async def turn_actor(conn: AsyncConnection[Any], session_id: str) -> str | None:
     cursor = await conn.execute(f"SELECT {TURN_ACTOR}::text", (session_id,))
     found = await cursor.fetchone()
     return None if found is None else found[0]
+
+
+async def still_acting(context: Any, conn: AsyncConnection[Any], session_id: str, person: str | None) -> str | None:
+    """`person` while that person may still act in the session's workgroup, else None (module docstring, "Still
+    acting"): `wg:write` in the verified log of the session's organization, or a support person of the verified
+    platform log while the workgroup is released to support with `write` (ADR-096)."""
+    if person is None:
+        return None
+    cursor = await conn.execute("SELECT org_id::text, wg_id::text FROM runner.session WHERE id = %s", (session_id,))
+    found = await cursor.fetchone()
+    if found is None:
+        return None
+    org_id, wg_id = found
+    book = book_for(context)
+    log = book.log(org_id)
+    if log is None:
+        return None
+    state = log.state
+    if state.can_write_wg(person, wg_id) or state.support_writes(book.support_roster(), person, wg_id):
+        return person
+    return None
 
 
 async def instruction_accepted(conn: AsyncConnection[Any], session_id: str, prompt_id: str) -> None:

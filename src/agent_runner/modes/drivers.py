@@ -20,7 +20,9 @@ driver and a live main session of its task on this device, one step each when it
    step (None: none until the mode changes), the operations to request and whether to wake the session.
 4. **Operations**: every request is recorded as an operation of the task's main session in state `received` with the
    chooser of the mode as acting user (A15: drivers act with the rights of the person who chose the mode) and goes
-   through the ordinary pipeline - formal checks, pre-checks, registration at the hub, audit, execution, result.
+   through the ordinary pipeline - formal checks, pre-checks, registration at the hub, audit, execution, result. A
+   chooser who no longer writes in the session's workgroup (`credentials.acting.still_acting`) is nobody: the
+   operation and the wake are recorded without an acting user.
 5. **Wake-up**: when the step has work for the model, the session is resumed if it is paused and gets a content-free
    platform sentence naming the operation (`wake`; the path of the continuation after a model or credit pause,
    ADR-081 section 5, with a stable prompt ID per operation). Models never poll and never wait. The wake is a prompt
@@ -178,8 +180,11 @@ async def _current(conn: AsyncConnection[Any], mode: TaskMode) -> tuple[str, dic
     )
 
 
-async def request(conn: AsyncConnection[Any], session: LocalSession, chooser: str, op_type: str, params: Any) -> str:
-    """Record one operation of the driver as an operation of the task's main session (module docstring, step 4)."""
+async def request(
+    conn: AsyncConnection[Any], session: LocalSession, chooser: str | None, op_type: str, params: Any
+) -> str:
+    """Record one operation of the driver as an operation of the task's main session (module docstring, step 4);
+    `chooser` None: the person who chose the mode no longer writes in the workgroup, the operation acts for nobody."""
     operation_id = uuid7()
     await operations.insert(
         conn,
@@ -215,6 +220,7 @@ async def wake(context: Any, session_id: str, ref: str, actor: str | None = None
             return False
         try:
             async with env.transaction() as conn:
+                actor = await acting.still_acting(context, conn, session_id, actor)
                 await acting.continuation(conn, session_id=session_id, prompt_id=prompt_id, actor_id=actor, cause=CAUSE)
             async with await env.client(row) as guest:
                 await speaker.register(
@@ -346,7 +352,8 @@ async def _one(context: Any, mode: TaskMode, driver: Driver, at: datetime, budge
         outcome = await driver.step(Current(mode.task_id, mode.mode, mode.chosen_by, step_name, counters))
         if outcome.step == step_name and dict(outcome.counters) == counters and not outcome.requests:
             return False
-        refs = [await request(conn, session, mode.chosen_by, op_type, params) for op_type, params in outcome.requests]
+        chooser = await acting.still_acting(context, conn, session.id, mode.chosen_by)
+        refs = [await request(conn, session, chooser, op_type, params) for op_type, params in outcome.requests]
         later = None if outcome.next_in is None else at + timedelta(seconds=outcome.next_in)
         ref = refs[-1] if outcome.wake and refs else None
         await _save(conn, mode, step=outcome.step, counters=dict(outcome.counters), next_at=later, at=at, wake_ref=ref)

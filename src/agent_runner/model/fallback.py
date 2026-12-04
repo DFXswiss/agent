@@ -297,9 +297,8 @@ async def _continue(deliverer: Any, session_id: str, pause: pauses.Pause) -> boo
             text = sentence(pause.from_access, target, pause.until)
             continued = prompt_id(session_id, pause.paused_at)
             async with env.transaction() as conn:
-                await acting.continuation(
-                    conn, session_id=session_id, prompt_id=continued, actor_id=pause.actor_id, cause=CAUSE
-                )
+                actor = await acting.still_acting(env.context, conn, session_id, pause.actor_id)
+                await acting.continuation(conn, session_id=session_id, prompt_id=continued, actor_id=actor, cause=CAUSE)
             try:
                 async with await env.client(row) as guest:
                     await speaker.register(
@@ -311,14 +310,10 @@ async def _continue(deliverer: Any, session_id: str, pause: pauses.Pause) -> boo
             _line(
                 env,
                 f"model_continued session_id={session_id} from={pause.from_access} to={target}"
-                f" acting={pause.actor_id or '-'}",
+                f" acting={actor or '-'}",
             )
             audit = acting.continued(
-                task_id=current.task_id,
-                session_id=session_id,
-                prompt_id=continued,
-                actor_id=pause.actor_id,
-                cause=CAUSE,
+                task_id=current.task_id, session_id=session_id, prompt_id=continued, actor_id=actor, cause=CAUSE
             )
             await _end(env, session_id, audit)
             return False
@@ -470,7 +465,7 @@ async def _renewed(deliverer: Any, session_id: str, refused: revocation.Refusal,
         target, _key = await label_of(env, current)
         prompt = prompt_id(f"{session_id}:renewed:{tries}", refused.paused_at)
         async with env.transaction() as conn:
-            actor = await acting.turn_actor(conn, session_id)
+            actor = await acting.still_acting(env.context, conn, session_id, await acting.turn_actor(conn, session_id))
             await acting.continuation(conn, session_id=session_id, prompt_id=prompt, actor_id=actor, cause=CAUSE)
         try:
             async with await env.client(row) as guest:
