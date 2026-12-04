@@ -4,18 +4,20 @@ The command stores the request in the runner store (`runner.vm_replace_request`;
 time) and returns; the daemon's pool task carries it out within a minute (`VmManager.replace_pass`) with the rules of
 the switch to the newest golden: its idle sessions are paused, the final checkpoints are taken at the stop, a fresh VM
 of the newest golden takes over and only then the old VM is deleted. Never while a session on the VM works - the
-request then waits for the next pass - and never for a session that holds the VM for another reason (a child session,
-an incomplete checkpoint). The sessions continue from their checkpoints on the new VM at their next prompt. From the
-request until it is carried out or ends, the VM takes no new session (closed like `vm cordon`, `cli_cordon.py`), so new
-placements cannot keep it busy.
+request then waits for the next pass - and never for a session that holds the VM for another reason (a child session
+that works or whose parent works, an incomplete checkpoint). The main sessions continue from their checkpoints on the
+new VM at their next prompt; a suspended child whose parent rests is ended at the last step, the way its parent's end
+does (ADR-093 addendum PR-540; `golden_switch.py`). From the request until it is carried out or ends, the VM takes no
+new session (closed like `vm cordon`, `cli_cordon.py`), so new placements cannot keep it busy.
 
 Facts:
 
     runner.vm.replace vm_id=… state=requested working=<n> paused=<n>
 
 `working` counts the sessions on the VM that work now (the replacement waits for them), `paused` the idle and suspended
-ones that move. Refused: `vm_id_invalid` (not `vm-<8 hex>`), `vm_not_replaceable` (no live workgroup VM of this
-runner: unknown, deleted, a pool VM or a VM made for one task of a test workgroup, ADR-112), `store_unavailable`.
+ones (main sessions move, resting children end). Refused: `vm_id_invalid` (not `vm-<8 hex>`), `vm_not_replaceable`
+(no live workgroup VM of this runner: unknown, deleted, a pool VM or a VM made for one task of a test workgroup,
+ADR-112), `store_unavailable`.
 `operator_vm` makes these checks for every operator command on one workgroup VM (`vm replace`, `vm cordon`,
 `vm uncordon`).
 """

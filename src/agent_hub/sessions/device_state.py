@@ -27,6 +27,9 @@
   task (ADR-078 section 3, null without a choice); `fallback`, the owner's crossing rules of model access
   (`{own_to_dfx, operator_to_platform}`, defaults false/true without settings), and `model_consent`, the task's
   consent to DFX access (ADR-081 sections 1 and 5, KOR-50);
+- per session, only when set: `interrupt_at`, the hub time of the newest interrupt accepted during the current turn of
+  a `working` session, while that turn lasts (`agent_hub.sessions.controls`): the runner carries it out even when the
+  hint `session.control` was lost. A stop needs no field: the session is listed `stopping`.
 - `pending_prompts` / `delivered_prompt_event_ids`: the prompt routing of `agent_hub.sessions.prompts` for the main
   sessions in `sessions` (pending only while the session is not `stopping`).
 - `prompt_queue` (KOR-46, ADR-083 sections 1 and 3), always sent: among `pending_prompts`, `via_agent` the prompts the
@@ -44,8 +47,9 @@ from collections.abc import Mapping
 from typing import Any
 
 from agent_hub.contexts import start_failures
+from agent_hub.crypto.encoding import format_time
 from agent_hub.device.state import Section, StateRequest
-from agent_hub.sessions import prompts
+from agent_hub.sessions import controls, prompts
 from agent_hub.sessions.derive import STOPPING
 
 
@@ -59,6 +63,16 @@ def _resume_from(request: StateRequest, task_id: str, session_id: str) -> str | 
         (session_id, task_id),
     ).fetchone()
     return str(row[0]) if row is not None and row[1] else None
+
+
+def _interrupts(request: StateRequest, sessions: list[dict[str, Any]]) -> None:
+    """`interrupt_at` of each session with an interrupt that has not taken effect (module docstring)."""
+    found = controls.pending_interrupts(
+        request.connection, [item["session_id"] for item in sessions if item["state"] in controls.INTERRUPTIBLE]
+    )
+    for item in sessions:
+        if item["session_id"] in found:
+            item["interrupt_at"] = format_time(found[item["session_id"]])
 
 
 def provide(request: StateRequest) -> Mapping[str, Any]:
@@ -116,6 +130,7 @@ def provide(request: StateRequest) -> Mapping[str, Any]:
             elif refused is not None:
                 item["context_refused"] = {"object_id": refused}
         sessions.append(item)
+    _interrupts(request, sessions)
     mains = [item for item in sessions if item["depth"] == 0]
     routed = prompts.routing(request.connection, sorted({item["task_id"] for item in mains}))
     pending: list[dict[str, Any]] = []

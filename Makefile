@@ -38,12 +38,13 @@ platform-ci-concurrent:
 	@printf '%s\n' platform-ci-linux
 	@if [ "$(PLATFORM_TEST_WORKERS)" != 0 ]; then printf '%s\n' platform-e2e; fi
 
+# Through $(PYTHON), so the A38 job `platform-static` (.github/a38.json) needs no tool on PATH.
 platform-lint:
-	ruff check $(PY_PATHS)
-	ruff format --check $(PY_PATHS)
+	$(PYTHON) -m ruff check $(PY_PATHS)
+	$(PYTHON) -m ruff format --check $(PY_PATHS)
 
 platform-types:
-	mypy
+	$(PYTHON) -m mypy
 
 # Linux-only tests (marker linux) run in platform-ci-linux, live tests never run here.
 # Linux coverage data (.coverage.linux.*, fetched from the Linux job or the guest-ci VM) is kept and combined;

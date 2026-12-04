@@ -18,7 +18,7 @@ import { MAIN, mount, TASK, verified } from './chat-world';
 
 afterEach(() => vi.useRealTimers());
 
-/** The task page on "Claude Code" (the default tab); the hub has no events, the store gets them from the test. */
+/** The task page on "Claude Code" (`?tab=terminal`); the hub has no events, the store gets them from the test. */
 async function taskPage(
   t: TaskWorld,
   options: { session?: Record<string, unknown> | null; task?: Record<string, unknown>; search?: string } = {},
@@ -38,13 +38,26 @@ async function taskPage(
   const mounted = mount(
     t,
     [{ path: '/o/:org/t/:task', element: <TaskScreen /> }],
-    `/o/${t.org}/t/${TASK}${options.search ?? ''}`,
+    `/o/${t.org}/t/${TASK}${options.search ?? '?tab=terminal'}`,
   );
   await screen.findByTestId('task.screen');
   return { ...mounted, targets };
 }
 
 describe('task tab "Claude Code" (KONZEPT E-43, E-46)', () => {
+  it('is not where the plain link of a task opens: that is the task itself, its tab "Details"', async () => {
+    const t = await taskWorld();
+    const { router } = await taskPage(t, { search: '' });
+    expect(screen.getByTestId('task.tabs.details')).toHaveAttribute('aria-current', 'page');
+    expect(screen.queryByTestId('task.terminal')).toBeNull();
+    expect(screen.getByTestId('task.screen')).not.toHaveAttribute('data-layout');
+    // an unknown tab opens the task too; a link that names the tab opens "Claude Code"
+    await act(() => router.navigate(`/o/${t.org}/t/${TASK}?tab=nope`));
+    expect(screen.getByTestId('task.tabs.details')).toHaveAttribute('aria-current', 'page');
+    await act(() => router.navigate(`/o/${t.org}/t/${TASK}?tab=terminal`));
+    expect(await screen.findByTestId('task.terminal')).toBeInTheDocument();
+  });
+
   it('opens on the whole window: a slim bar, the text protocol in the dark look and one docked input', async () => {
     const t = await taskWorld();
     const { targets } = await taskPage(t);
@@ -57,10 +70,10 @@ describe('task tab "Claude Code" (KONZEPT E-43, E-46)', () => {
     expect(tab).toHaveClass('claude-protocol');
     expect(tab).toHaveStyle({ background: THEME.background, color: THEME.foreground });
     expect(tab.style.fontFamily).toContain('monospace');
-    // the full session as text (#363): the start of the main session is the protocol's first line
+    // the full session as text (#363): the start of the main session is Claude Code's header, the protocol's first item
     const protocol = within(tab).getByTestId('task.terminal.protocol');
     expect(protocol).toContainElement(screen.getByTestId('chat.timeline'));
-    expect(within(protocol).getByTestId('countdown.summary')).toBeInTheDocument();
+    expect(within(protocol).getByTestId('claude.header')).toBeInTheDocument();
     expect(await screen.findByTestId('terminal.input')).toBeInTheDocument();
     expect(document.querySelectorAll('textarea')).toHaveLength(1);
     expect(screen.queryByTestId('terminal.start')).toBeNull();
@@ -100,16 +113,20 @@ describe('task tab "Claude Code" (KONZEPT E-43, E-46)', () => {
     const kinds = within(protocol)
       .getAllByTestId('chat.item')
       .map((item) => item.dataset.kind);
+    // the tool call is a run of its own, folded into Claude Code's summary line (ADR-105 addendum of 2026-12-02)
     expect(kinds).toEqual(
-      expect.arrayContaining(['prompt', 'session.output', 'session.tool', 'session.hook', 'session.status']),
+      expect.arrayContaining(['prompt', 'session.output', 'tool-group', 'session.hook', 'session.status']),
     );
     expect(protocol).toHaveTextContent('Fix the expiry check');
     expect(protocol).toHaveTextContent('Fixed.');
-    expect(protocol).toHaveTextContent('npm test');
+    expect(protocol).toHaveTextContent('Ran 1 shell command');
+    expect(protocol).not.toHaveTextContent('npm test');
+    fireEvent.click(within(protocol).getByTestId('claude.tools.summary'));
+    expect(protocol).toHaveTextContent('Bash(npm test)');
     expect(protocol).toHaveTextContent('a.ts');
   });
 
-  it('is the full view: every hook decision and the routine-call summaries, which the chat leaves out', async () => {
+  it('is the full view: every hook decision and the routine-call summaries in the detailed transcript', async () => {
     const t = await taskWorld();
     await taskPage(t);
     await screen.findByTestId('terminal.input');
@@ -155,17 +172,28 @@ describe('task tab "Claude Code" (KONZEPT E-43, E-46)', () => {
         ),
       ]),
     );
-    const hooks = within(screen.getByTestId('task.terminal.protocol')).getAllByTestId('chat.hook');
+    // Claude Code's normal view shows the denial only, as Claude Code shows a hook's denial
+    const protocol = screen.getByTestId('task.terminal.protocol');
+    expect(
+      within(protocol)
+        .getAllByTestId('chat.hook')
+        .map((hook) => hook.textContent),
+    ).toEqual(['Reason: PreToolUse:Bash hook error: outside the workspace']);
+    expect(within(protocol).getByTestId('claude.denied')).toHaveTextContent('1 action not run · permission denied');
+    // the detailed transcript (Ctrl+O) shows every decision with its time
+    fireEvent.keyDown(window, { key: 'o', ctrlKey: true });
+    const hooks = within(protocol).getAllByTestId('chat.hook');
     expect(hooks.map((hook) => hook.textContent)).toEqual([
-      expect.stringContaining('Hook PreToolUse Bash: allow (rule 3)'),
-      expect.stringContaining('Hook Stop: none'),
-      expect.stringContaining('Hook action: block'),
-      expect.stringContaining('Hooks: 5 routine calls allowed (Read 2, Bash 1)'),
-      expect.stringContaining('Hooks: 4 routine calls allowed'),
-      expect.stringContaining('Blocked: Bash (outside the workspace)'),
+      'PreToolUse:Bash hook: allow (rule 3)',
+      'Stop hook: none',
+      'action hook: block',
+      'Hooks: 5 routine calls allowed (Read 2, Bash 1)',
+      'Hooks: 4 routine calls allowed',
+      'PreToolUse:Bash hook: deny (outside the workspace)',
     ]);
-    expect(hooks[4]).not.toHaveTextContent('allowed (');
     expect(hooks.map((hook) => hook.dataset.decision)).toEqual(['allow', 'none', 'block', 'allow', 'allow', 'deny']);
+    expect(within(protocol).getAllByTestId('claude.hook')[0]).toHaveTextContent('· ');
+    fireEvent.keyDown(window, { key: 'o', ctrlKey: true });
     // the chat of the same task shows only the denial
     fireEvent.click(screen.getByTestId('task.tabs.chat'));
     await waitFor(() => expect(screen.getAllByTestId('chat.hook')).toHaveLength(1));
@@ -211,6 +239,10 @@ describe('task tab "Claude Code" (KONZEPT E-43, E-46)', () => {
     expect(screen.queryByTestId('terminal.input')).toBeNull();
     expect(screen.getByTestId('chat.read-only')).toHaveTextContent('You have read access');
     expect(screen.getByTestId('task.terminal.protocol')).toBeInTheDocument();
+    // a reader reaches the detailed transcript too, also without a keyboard
+    expect(screen.getByTestId('claude.status')).toHaveTextContent(/^ctrl\+o to expand$/);
+    fireEvent.click(screen.getByTestId('claude.status.expand'));
+    expect(screen.getByTestId('task.terminal')).toHaveAttribute('data-detailed', 'true');
   });
 
   it('waits for the main session with the start lines, the protocol and the docked input', async () => {

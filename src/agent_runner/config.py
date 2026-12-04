@@ -143,7 +143,8 @@ _INTEGERS: dict[str, tuple[int, int, int]] = {
     "WORKVM_POOL_SIZE": (1, 0, 16),
     "WORKVM_DISK_QUOTA_GIB": (0, 0, 1_000_000),
     "WORKVM_QUEUE_SECONDS": (900, 0, 86_400),
-    "WORKVM_SSH_PORT_BASE": (47200, 1024, 65_435),
+    # the pinned SSH ports of the slot accounts: the base and the 250 above it (`firewall.MAX_SLOTS`)
+    "WORKVM_SSH_PORT_BASE": (47200, 1024, 65_285),
     # KOR-43 logs of test runs and long work VM jobs (ADR-080 section 3): the kept bytes of one log (its last part).
     "LOG_MAX_MIB": (256, 1, 1_000_000),
     # KOR-33 context checkpoints (ADR-072 sections 4 and 6): generous defaults, never a precondition.
@@ -167,7 +168,8 @@ _OPTIONAL_INTEGERS: dict[str, tuple[int, int]] = {
     # the host reserve: empty = the host's measured base need, 4 GiB; each VM adds its host share (`vm.capacity`)
     "MEMORY_RESERVE_MIB": (0, 4_194_304),
     # the device's one admission (`agent_runner.admission`): a new VM of any kind only while the host's CPU load (1 min,
-    # per core) is at most this; empty = about 1-2 cores stay free (`vm.capacity.host_cpu_ratio`)
+    # per core) is at most this - a work VM waiting in its queue only while another start boots (`Demand.booting`);
+    # empty = about 1-2 cores stay free (`vm.capacity.host_cpu_ratio`)
     "CPU_LOAD_MAX_PERCENT": (10, 100),
     # the store connections of the daemon (HOT-40): empty = one per daemon task plus the sessions' share, always within
     # the server's max_connections (`store.pool.open_store`)
@@ -248,8 +250,9 @@ class Config:
     vm_load_max_percent: int = 85
     """A running workgroup VM takes one more session while its load per vCPU is at most this (`vm.room`)."""
     cpu_load_max_percent: int | None = None
-    """The device's one admission: a new VM of any kind only while the host's load per core is at most this; None:
-    about 1-2 cores stay free (`vm.capacity.host_cpu_ratio`)."""
+    """The device's one admission: a new VM of any kind only while the host's load per core is at most this - a work VM
+    waiting in its queue only while another start boots (`admission.Demand.booting`); None: about 1-2 cores stay free
+    (`vm.capacity.host_cpu_ratio`)."""
     store_connections: int | None = None
     """The daemon's store connections when set; None: one per daemon task plus the sessions' share (HOT-40)."""
     retired: tuple[str, ...] = ()

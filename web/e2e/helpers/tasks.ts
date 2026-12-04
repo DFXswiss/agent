@@ -26,7 +26,8 @@ export async function freshUser(
 
 /**
  * Sends `prompt` from the composer on the current page and returns the task ID of the task page it lands on. The page
- * opens on the tab "Claude Code" (KONZEPT E-43); with `tab` `chat` (the default) the step then opens the Chat tab, where
+ * opens on the tab "Claude Code" (`?tab=terminal`: the person started an agent; the plain link of a task opens "Details",
+ * ADR-105 addendum of 2026-12-02); with `tab` `chat` (the default) the step then opens the Chat tab, where
  * the specs read prompts, outputs and cards.
  */
 export async function sendPrompt(page: Page, prompt: string, tab: 'chat' | 'terminal' = 'chat'): Promise<string> {
@@ -39,7 +40,7 @@ export async function sendPrompt(page: Page, prompt: string, tab: 'chat' | 'term
   return task;
 }
 
-/** Opens the Chat tab of the task page (the second tab since KONZEPT E-43). */
+/** Opens the Chat tab of the task page (the third tab, after "Details" and "Claude Code"; ADR-105). */
 export async function openChat(page: Page): Promise<void> {
   await page.getByTestId('task.tabs.chat').click();
   await expect(page.getByTestId('chat')).toBeVisible();

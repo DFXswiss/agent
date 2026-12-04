@@ -44,7 +44,8 @@ from __future__ import annotations
 
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
-from typing import Any
+from datetime import datetime
+from typing import Any, cast
 
 from psycopg import AsyncConnection
 from psycopg.rows import dict_row
@@ -266,6 +267,17 @@ async def route(
     found = await delivery(conn, prompt.event_id)
     assert found is not None
     return found.state if found.session_id == session_id else "elsewhere"
+
+
+async def last_accepted(conn: AsyncConnection[Any], session_id: str) -> datetime | None:
+    """When the session's guest last accepted a prompt (the start of its newest turn of a person,
+    `prompt_accepted`); None before the first one."""
+    cur = await conn.execute(
+        "SELECT max(updated_at) FROM runner.prompt_delivery WHERE session_id = %s AND state = 'accepted'",
+        (session_id,),
+    )
+    row = cast(tuple[datetime | None], await cur.fetchone())  # an aggregate: always one row
+    return row[0]
 
 
 async def set_state(
