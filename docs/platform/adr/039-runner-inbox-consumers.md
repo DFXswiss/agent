@@ -21,8 +21,7 @@ The inbox discovers consumers with `registry.discover` (areas in sorted order), 
 |---|---|
 | `<area>/consumers.py:CONSUMERS` | sequence of `Consumer(name, kinds, handle)`; names unique (`[a-z][a-z0-9._-]{0,63}`), `kinds` a non-empty subset of the event kinds of `04-crypto.md` §4.3. `handle(context, conn, event)` receives a `VerifiedEvent` (org, scope, `scope_seq`, `received_at`, checked header, decrypted body, the sealed event). |
 
-- Only events that passed E1–E5 (author right at `lh`, for a `prompt` also in the verified head, decertified platform
-  devices excluded), L10 and decryption
+- Only events that passed E1–E5 (author right at `lh`, decertified platform devices excluded), L10 and decryption
   with a held scope key reach a consumer. Refused events are audited (`runner.inbound_rejected`) and never handed on.
 - `handle` runs in the transaction that advances the scope's cursor (at-least-once). A consumer that raises rolls the
   transaction back; the scope waits and is retried at the next pull, so the order per scope is kept.
