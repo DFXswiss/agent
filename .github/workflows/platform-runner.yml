@@ -11,8 +11,9 @@
 # the organization shares, `scope` reads the pull request's file list: a pull request that changes only Markdown files
 # runs one job with the top-level tests of tests/platform (the documentation, hygiene and rule checks) and the test
 # files (test_*.py) of tests/platform that name a changed file, instead of the twelve shards and the guest tests; when
-# a helper module or conftest.py of tests/platform names a changed file, more than 15 test files name the changed
-# files, or any other file changed, everything runs. A push to develop always runs everything.
+# a product module (src, scripts, deploy/monitoring), a test helper or conftest.py names a changed file, more than 15
+# test files name the changed files, or any other file changed, everything runs. A push to develop always runs
+# everything.
 #
 # A fork's pull request runs here on GitHub-hosted runners, with the read-only token of `permissions` below and no
 # secret: nothing in this workflow reads one. A run GitHub holds for approval is approved by the guard only after its
@@ -69,16 +70,17 @@ jobs:
               esac
             done <<< "$files"
             if [ "$code" = false ]; then
-              # every Python file of tests/platform that names a changed Markdown file; a helper module or conftest.py
-              # among them (whose importing tests do not name the file), or more than 15 test files (a document many
+              # every Python file of tests/platform and of the product (the Makefile's PY_PATHS: src, scripts,
+              # deploy/monitoring) that names a changed Markdown file; a product module, a test helper or conftest.py
+              # among them (whose callers' tests need not name the file), or more than 15 test files (a document many
               # tests cite, which one job could not finish), runs the shards instead
               named=$(
                 while IFS= read -r file; do
-                  grep -rlF --include='*.py' -e "$(basename "$file")" tests/platform || true
+                  grep -rlF --include='*.py' -e "$(basename "$file")" tests/platform src scripts deploy/monitoring || true
                 done <<< "$files" | sort -u
               )
-              readers=$(grep -E '(^|/)test_[^/]*\.py$' <<< "$named" | tr '\n' ' ' || true)
-              if { [ -n "$named" ] && grep -qvE '(^|/)test_[^/]*\.py$' <<< "$named"; } \
+              readers=$(grep -E '^tests/platform/(.*/)?test_[^/]*\.py$' <<< "$named" | tr '\n' ' ' || true)
+              if { [ -n "$named" ] && grep -qvE '^tests/platform/(.*/)?test_[^/]*\.py$' <<< "$named"; } \
                   || [ "$(wc -w <<< "$readers")" -gt 15 ]; then
                 code=true
                 readers=""
@@ -171,9 +173,9 @@ jobs:
 
   docs:
     # A pull request that changes only Markdown files: the top-level tests of tests/platform (links, ADR index, concept,
-    # key model, text rules, the repository's rules) and the test files `scope` found that name a changed file (for
-    # example the tests of docs/platform/measurements/M0.md or CONTRIBUTING.md; at most 15 and no helper module naming
-    # it, else the shards run), without coverage.
+    # key model, text rules, the repository's rules) and the test files `scope` found that name a changed file (at most
+    # 15, and no product module, test helper or conftest.py naming it, else the shards run; on 4 December 388 of the 462
+    # Markdown files under docs/platform took this path), without coverage.
     needs: scope
     if: needs.scope.outputs.code == 'false'
     runs-on: ubuntu-latest

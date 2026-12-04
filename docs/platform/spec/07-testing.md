@@ -429,10 +429,12 @@ paths; `platform-runner` for every pull request, drafts included, because its `c
 pull-request lifecycle (`.github/pr-guard.json`) and the guard marks no pull request ready without it (the ready event
 the guard causes with the job token would start no run), but for a change of Markdown files alone only one job with
 the top-level tests of `tests/platform` and the test files (`test_*.py`) of `tests/platform` that name a changed file
-(for example the tests of `docs/platform/measurements/M0.md` or `CONTRIBUTING.md`) instead of the twelve shards
-and the guest tests; when a helper module or `conftest.py` of `tests/platform` names a changed file (its importing
-tests need not name it, for example `runner/github/comment_texts.py` and `examples/a38-review-comments.md`, or
-`guest/sessions/conftest.py` and `images/harness/RULES.md`), more
+(on 4 December this held for 388 of the 462 Markdown files under `docs/platform`) instead of the twelve shards
+and the guest tests; when a product module (`src/`, `scripts/`, `deploy/monitoring/`), a test helper or a
+`conftest.py` of `tests/platform` names a changed file (the tests that reach it through them need not name it, for
+example `deploy/monitoring/agent_monitoring/patch.py` and `deploy/monitoring/textfile-dir.md`,
+`runner/github/comment_texts.py` and `examples/a38-review-comments.md`, or `guest/sessions/conftest.py` and
+`images/harness/RULES.md`), more
 than 15 test files name the changed files (a document many tests cite, such as a `README.md` or `03-api.md`), or any
 other file changed, also a JSON file under `docs/`, the whole suite runs;
 and the legacy suite of `test` only when a file outside the platform areas of ADR-001, `scripts/pytest_shard.py` or a
