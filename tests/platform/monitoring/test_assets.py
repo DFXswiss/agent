@@ -365,9 +365,7 @@ def test_rule_expressions_follow_the_sketches_of_section_5() -> None:
     assert expr("agent-runner-memory-high") == "max by (server) (agent_runner_process_resident_bytes)"
     assert evaluator("agent-runner-memory-high") == {"type": "gt", "params": [2 * 1024**3]}
     assert selfcheck.RESTART_RESIDENT_BYTES == 2 * 2 * 1024**3  # the restart comes at twice the alert's threshold
-    assert expr("agent-runner-loop-stalls") == (
-        "sum by (server) (increase(agent_runner_device_loop_stalls_total[5m]))"
-    )
+    assert expr("agent-runner-loop-stalls") == ("sum by (server) (increase(agent_runner_device_loop_stalls_total[5m]))")
     assert evaluator("agent-runner-loop-stalls") == {"type": "gt", "params": [25]}
     assert expr("agent-runner-github-quota-low") == (
         "min by (server, account, resource) ((agent_runner_github_rate_remaining / agent_runner_github_rate_limit)"

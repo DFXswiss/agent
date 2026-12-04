@@ -62,7 +62,8 @@ Disk inside the workgroup VMs (ADR-539, only those whose guest answered): `agent
 
 The daemon's store connections (HOT-40, `store.pool.stats`; `pool` = `agent-runner`, `agent-runner-read`):
 `agent_runner_store_connections{pool,state}` (`in_use`, `idle`), `agent_runner_store_connections_max{pool}`,
-`agent_runner_store_connection_requests_waiting{pool}` and `agent_runner_store_connection_timeouts_total{pool}`; the
+`agent_runner_store_connection_requests_waiting{pool}`, `agent_runner_store_connection_timeouts_total{pool}` and the
+connections retired after a large message, `agent_runner_store_connections_retired_total{pool}` (2026-12-04); the
 queue of session starts and resumes (HOT-42, `sessions.gate`, once the session service exists):
 `agent_runner_device_session_starts{state}` (`running`, `waiting`) and
 `agent_runner_device_session_start_wait_seconds_max`.
@@ -279,12 +280,18 @@ def _workvm_slots(snapshot: Snapshot) -> list[Metric]:
 
 
 def _store(snapshot: Snapshot) -> list[Metric]:
-    """The daemon's store connections per pool (HOT-40): in use, idle, requests waiting, size, timeouts."""
+    """The daemon's store connections per pool (HOT-40): in use, idle, requests waiting, size, timeouts, and those
+    retired after a large message (2026-12-04, `store.pool.LARGE_MESSAGE_BYTES`)."""
     used = _gauge("agent_runner_store_connections", "Store connections of the daemon by pool and state.")
     size = _gauge("agent_runner_store_connections_max", "Largest number of store connections of the pool.")
     waiting = _gauge("agent_runner_store_connection_requests_waiting", "Requests waiting for a store connection.")
     timeouts = Metric(
         "agent_runner_store_connection_timeouts_total", "counter", "Requests that got no store connection in time."
+    )
+    retired = Metric(
+        "agent_runner_store_connections_retired_total",
+        "counter",
+        "Store connections closed and replaced after a statement carried more than 1 MiB one way.",
     )
     for found in snapshot.store:
         pool: Labels = (("pool", found.name),)
@@ -293,7 +300,8 @@ def _store(snapshot: Snapshot) -> list[Metric]:
         size.add(pool, found.size)
         waiting.add(pool, found.waiting)
         timeouts.add(pool, found.timeouts)
-    return [used, size, waiting, timeouts, *_starts(snapshot)]
+        retired.add(pool, found.retired)
+    return [used, size, waiting, timeouts, retired, *_starts(snapshot)]
 
 
 def _starts(snapshot: Snapshot) -> list[Metric]:

@@ -35,8 +35,10 @@ def test_writes_every_metric_like_the_runner(tmp_path: Path) -> None:
     # + the idle rounds after a moved target branch + the threads of the runner daemon (2026-12-02) + the failed
     # steps of the work VM passes and the refused checks of the runner process and its restarts when it can no longer
     # start threads or open files + the free disk inside a VM, its minimum and its alarm (ADR-539) + the resident
-    # memory of the runner daemon and the stalls of its event loop (2026-12-04)
-    assert len(names) == 99
+    # memory of the runner daemon, the stalls of its event loop and the store connections retired after a large
+    # message (2026-12-04)
+    assert len(names) == 100
+    assert 'agent_runner_store_connections_retired_total{pool="agent-runner"} 3' in text
     assert values(text, "agent_runner_process_threads") == [180]
     assert values(text, "agent_runner_process_resident_bytes") == [400 * 1024**2]
     assert values(text, "agent_runner_device_loop_stalls_total") == [2]

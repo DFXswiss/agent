@@ -200,6 +200,12 @@ There is no count of VM slots (ADR-364): admission follows the memory the host r
 - The base need covers macOS (about 1 GB), the store (1.73 GB) and the runner (0.23 GB) - about 3 GB measured, 4 GiB
   with a margin - and is the same on every device, platform and own; a Mac mini of 32 GB keeps 28 GiB for 3 VMs of
   8 GiB, the 512 GB platform device 508 GiB for 61.
+- The runner stays near its share only while its store connections give back what a large message made libpq hold:
+  libpq keeps a connection's buffers at the largest message it ever carried, and the pool hands out its connections in
+  turn, so every connection of a large pool ends up holding the largest messages of the device (2026-12-04: a pool of
+  about 550 connections, 5.8 GiB after 2 h 38 min). A connection on which one statement carried more than 1 MiB one way
+  is therefore retired on its return and replaced by a fresh one (`agent_runner.store.pool`, metric
+  `agent_runner_store_connections_retired_total`); above 4 GiB the daemon restarts itself (§1.1).
 - Each VM's host share is counted by the device admission when the VM is admitted (§3.8): workgroup VMs (in the
   capacity, in flight and in a refused session's hold), work, browser and test VMs and pool entries
   (`vm.capacity.vm_footprint_mib`).

@@ -170,9 +170,7 @@ def test_the_daemon_counts_its_stalls_over_every_run_of_the_task() -> None:
 
     async def one_run() -> None:
         context.stopping.clear()
-        watching = asyncio.ensure_future(
-            loopwatch.watch(context, tick_s=0.02, stall_s=5.0, alert_s=0.2, check_s=0.02)
-        )
+        watching = asyncio.ensure_future(loopwatch.watch(context, tick_s=0.02, stall_s=5.0, alert_s=0.2, check_s=0.02))
         await asyncio.sleep(0.1)
         time.sleep(0.5)  # the loop's thread blocks: one stall above the alert's bound
         await asyncio.sleep(0.1)
