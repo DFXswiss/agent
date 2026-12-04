@@ -328,7 +328,7 @@ def create_task(
     without a first prompt: Claude Code waits in its terminal for the person, who attaches to it and types (never with
     an analysis or for the hosted orchestrator, `400 request_invalid` at `/start`). `model_id` is the task's model
     (KONZEPT E-57, ADR-641 section 1; null: the owner's default), a model the catalog allows for some access kind
-    (`400 params_invalid` at `/model_id`, `agent_hub.models.choice.check`)."""
+    (`400 params_invalid` at `/model_id`, `agent_hub.models.allowed.check`)."""
     now = context.clock()
     fields_given = ticket or Ticket()
     given = Given(

@@ -38,7 +38,7 @@ from agent_hub.audit.chain import AuditRow, append_audit
 from agent_hub.auth.ceremonies import credential_reference
 from agent_hub.auth.fields import B64u16Id, BundleCt, Empty, ModelId, Strict, decode
 from agent_hub.auth.keys import Principal
-from agent_hub.config import ACCESS_KINDS, HubConfig
+from agent_hub.config import HubConfig
 from agent_hub.crypto.encoding import format_time
 from agent_hub.db.pool import transaction
 from agent_hub.errors import HubError
@@ -46,6 +46,7 @@ from agent_hub.http.context import Context, CurrentPrincipal, HubContext
 from agent_hub.http.routing import HubRouter
 from agent_hub.me import recovery_code
 from agent_hub.me.recovery_code import RecoveryAssertion
+from agent_hub.models.allowed import check
 from agent_hub.notifications.rules import Notification, publish_rows
 from agent_hub.stream.publish import hint
 
@@ -254,12 +255,11 @@ def put_bundle(
 
 
 def check_model(config: HubConfig, settings: Settings) -> None:
-    """`model_id` must be allowed for the access kind (any listed model for `auto`)."""
-    if settings.model_id is None:
-        return
-    allowed = config.model_catalog.allowed
-    kinds = ACCESS_KINDS if settings.model_access == "auto" else (settings.model_access,)
-    if not any(settings.model_id in allowed[kind] for kind in kinds):
+    """`model_id` must be allowed for the access kind; for `auto` any listed model, the rule of a task's model
+    (`agent_hub.models.allowed.check`, ADR-641 section 1)."""
+    if settings.model_access == "auto":
+        check(config.model_catalog, settings.model_id)
+    elif settings.model_id is not None and settings.model_id not in config.model_catalog.allowed[settings.model_access]:
         raise HubError("params_invalid", detail={"pointers": ["/model_id"]})
 
 
