@@ -1123,6 +1123,32 @@ def test_an_unreadable_postmaster_pid_counts_as_a_running_cluster(
     assert device.lines[-1] == "release.red phase=switch reason=store_running exit=1"
 
 
+@pytest.mark.parametrize(
+    ("name", "phase", "reason"),
+    [
+        (ru.MARKER, "prepare", "marker_unreadable"),
+        ("repo.git", "plan", "clone_unreadable"),
+        ("releases", "cleanup", "releases_unreadable"),
+    ],
+)
+def test_an_unreadable_path_is_red_never_taken_for_absent(
+    device: FakeDevice, monkeypatch: pytest.MonkeyPatch, name: str, phase: str, reason: str
+) -> None:
+    device.changes = {"runner": True, "golden": False, "workvm": False}
+    if phase == "plan":
+        device.known.add(NEW)  # the plan reaches the clone first
+    original = Path.stat
+
+    def stat(self: Path, *args: Any, **kwargs: Any) -> os.stat_result:
+        if self.name == name:
+            raise PermissionError(13, "denied")
+        return original(self, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "stat", stat)
+    assert main(device, phase, "--commit", NEW) == 1
+    assert device.lines[-1] == f"release.red phase={phase} reason={reason} exit=1"
+
+
 def test_switch_needs_a_prepared_release(device: FakeDevice) -> None:
     assert main(device, "switch", "--commit", NEW) == 1
     assert device.lines[-1] == "release.red phase=switch reason=not_prepared exit=1"

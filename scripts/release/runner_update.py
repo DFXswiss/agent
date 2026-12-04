@@ -477,7 +477,7 @@ def adopt(device: Device) -> None:
         raise Red("adopt_dirty")  # the daemon does not run that commit: no release of it
     device.must(device.as_user(["/bin/mkdir", "-p", str(device.base / "releases")]), "adopt_layout")
     fetch(device, sha)
-    if not (device.release(sha) / MARKER).is_file():
+    if not present(device.release(sha) / MARKER, "marker_unreadable"):
         build(device, sha)
     switch_link(device, sha)
     data = read_plist(device.plist)
@@ -535,7 +535,7 @@ def fetch(device: Device, sha: str) -> None:
     """The release commit in the device's bare clone (cloned once), fetched from `REPO_URL` of this run (not the URL
     the clone was made from, so a changed setting applies to every device at once)."""
     git = ["git", "-C", str(device.repo)]
-    if not device.repo.is_dir():
+    if not present(device.repo, "clone_unreadable"):
         clone = ["git", "clone", "--bare", "--quiet", device.conf.repo_url, str(device.repo)]
         device.must(device.as_user(clone), "clone")
     if device.system.run(device.as_user([*git, "cat-file", "-e", f"{sha}^{{commit}}"])).returncode != 0:
@@ -645,7 +645,7 @@ def prepare(device: Device, sha: str) -> None:
     if not plan(device, sha).needed:
         device.say("prepare", started, commit=sha[:12], state="not_needed")
         return
-    if (target / MARKER).is_file():
+    if present(target / MARKER, "marker_unreadable"):
         device.say("prepare", started, commit=sha[:12], state="ready")
         return
     if active(device) == sha:  # the plan needs it (images to build with the running release)
@@ -686,6 +686,18 @@ def drain_supported(device: Device, release: Path) -> bool:
         return False
     except OSError:
         raise Red("runner_operations_unreadable") from None
+    return True
+
+
+def present(path: Path, reason: str) -> bool:
+    """Whether `path` exists; one that cannot be read is red `reason` (never `Path.exists`, `is_file` or `is_dir`,
+    which read an `OSError` as absent on newer Pythons; CONTRIBUTING.md, Python versions)."""
+    try:
+        path.stat()
+    except FileNotFoundError:
+        return False
+    except OSError:
+        raise Red(reason) from None
     return True
 
 
@@ -830,7 +842,7 @@ def switch(device: Device, sha: str) -> None:
     if previous != sha and not plan(device, sha).runner:
         unchanged(device, sha, previous, started)
         return
-    if not (device.release(sha) / MARKER).is_file():
+    if not present(device.release(sha) / MARKER, "marker_unreadable"):
         raise Red("not_prepared")
     if previous == sha:
         # a run after one that ended with exit 3 may find the link switched but the daemon stopped, unhealthy or
@@ -978,7 +990,7 @@ def images(device: Device, sha: str) -> None:
     # or when the release does not change the runner (then its code is the running code)
     if wanted.runner and active(device) != sha:
         raise Red("not_switched")
-    if not (device.release(sha) / MARKER).is_file():
+    if not present(device.release(sha) / MARKER, "marker_unreadable"):
         raise Red("not_prepared")
     # from the templates of the release itself, whatever the daemon's settings name: the build is what `BUILT` records
     tree = device.release(sha) / "images"
@@ -1100,7 +1112,7 @@ def cleanup(device: Device, keep: Sequence[str]) -> None:
     started = device.system.clock()
     removed = 0
     releases = device.base / "releases"
-    for path in sorted(releases.iterdir()) if releases.is_dir() else []:
+    for path in sorted(releases.iterdir()) if present(releases, "releases_unreadable") else []:
         if path.name in keep:
             continue
         git = ["git", "-C", str(device.repo), "worktree", "remove", "--force", str(path)]
