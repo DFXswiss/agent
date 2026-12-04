@@ -345,9 +345,10 @@ def test_a_repeated_hand_over_for_nobody_clears_the_person_of_a_continuation_not
                 )
 
         async def stored(prompt_id: str) -> list[tuple[Any, ...]]:
-            return await env.rows(
+            rows: list[tuple[Any, ...]] = await env.rows(
                 "SELECT session_id::text, actor_id::text FROM runner.platform_prompt WHERE prompt_id = %s", prompt_id
             )
+            return rows
 
         async with env.pool.connection() as conn:
             await conn.execute("UPDATE runner.session SET turn_open = false")
