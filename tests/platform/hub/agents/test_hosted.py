@@ -284,18 +284,13 @@ def test_the_hosted_agent_keeps_its_limit_after_a_newer_hosted_task(world: World
         answer = scene.user.browser.put(f"/v1/tasks/{scene.task}/agent-profile", json={"profile": profile})
         refused(answer, 403, "forbidden", "orchestrator")
         refused(client.put(f"/v1/tasks/{scene.task}/agent-profile", json={"profile": profile}), 403, "forbidden")
-    # an ordinary task with the built-in profile is limited and locked the same way, as the runner's relay limits it
+    # an ordinary task never gets the built-in profile by a change, so its agent keeps every route of its user
     plain = build(world, fleet)
     other = orchestrator_of(plain)
-    execute(
-        world.hub,
-        "UPDATE hub.task SET agent_profile = %s WHERE id = %s",
-        Jsonb(BUILTIN[ORCHESTRATOR].as_json()),
-        plain.task,
-    )
-    refused(other.client(plain.hub).delete("/v1/me/agents"), 403, "forbidden")
-    cleared = plain.user.browser.put(f"/v1/tasks/{plain.task}/agent-profile", json={"profile": None})
-    refused(cleared, 403, "forbidden", "orchestrator")
+    given = plain.user.browser.put(f"/v1/tasks/{plain.task}/agent-profile", json={"profile": ORCHESTRATOR})
+    refused(given, 403, "forbidden", "orchestrator")
+    assert rows(world.hub, "SELECT agent_profile FROM hub.task WHERE id = %s", plain.task) == [(None,)]
+    assert other.client(plain.hub).delete("/v1/me/agents").status_code == 200
 
 
 def test_the_view_without_a_session_and_for_an_agent_of_the_user(world: World, fleet: Fleet) -> None:

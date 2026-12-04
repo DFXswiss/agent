@@ -12,9 +12,9 @@ An agent signs every request with its Ed25519 key under the key ID `agent.<32 he
   the verifier of the agent's key.
 
 The `orchestrator` flag comes from the profile snapshot of the agent's own task, the same marker the runner's relay
-filters by (`agent_runner.orchestrator.scope`). The hosted orchestrator's task gets that snapshot at its creation and
-never loses it (`hosted.locked`), so the limit holds for the agent's whole life, also after the user's
-`hub.hosted_orchestrator` row names a newer task.
+filters by (`agent_runner.orchestrator.scope`). Only the hosted orchestrator's task gets that snapshot, at its
+creation, and it never loses it (`hosted.locked`), so the limit holds for the agent's whole life, also after the
+user's `hub.hosted_orchestrator` row names a newer task.
 
 The pipeline then admits the principal only on the routes of `agent_hub.agents.scope`. `last_used_at` is written by
 `touch`, which the pipeline calls only after the signature verified (an unsigned or forged request writes nothing,
