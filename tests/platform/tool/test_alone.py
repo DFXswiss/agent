@@ -5,6 +5,7 @@ fit the request, and failures that are passed on unchanged. The hub is replaced 
 from __future__ import annotations
 
 import io
+import json
 import secrets
 from collections.abc import Callable
 from dataclasses import dataclass, field
@@ -142,6 +143,24 @@ def test_recover_checks_the_finish(home: Home, monkeypatch: pytest.MonkeyPatch) 
     assert refusal(lambda: recover(home, begun.code)).fields["reason"] == "response_invalid"
 
 
+def test_register_and_recover_never_replace_a_pairing_silently(home: Home, monkeypatch: pytest.MonkeyPatch) -> None:
+    """ADR-082 section 9.14: a computer that holds a pairing (of any account) keeps it unless `--replace --reason`;
+    the refusal comes before anything reaches the hub."""
+    alone.Sealed(uuid7(), alone.new_identity(), "Bot", "box").store(home, ORIGIN, HUB_KEY, ROOT)
+    held = home.load()["agent_id"]
+    begun = Begun()
+    calls = script(monkeypatch, lambda method, path, body: begun.answer())
+    for refused in (refusal(lambda: register(home)), refusal(lambda: recover(home, begun.code))):
+        assert (refused.code, refused.fields["agent_id"]) == ("already_paired", held)
+    assert refusal(lambda: recover(home, begun.code, replace=True)).fields["reason"] == "replace_reason"
+    assert calls == []
+    assert home.load()["agent_id"] == held
+    # on purpose: the guard lets it through (the hub's answers decide the rest)
+    script(monkeypatch, lambda method, path, body: {"registered": True})
+    taken = refusal(lambda: register(home, replace=True, reason="a new account"))
+    assert (taken.code, taken.fields["hub_error"]) == ("hub_refused", "invite_registered")
+
+
 def test_the_recover_command_needs_a_code(tmp_path: Path) -> None:
     out = io.StringIO()
     environ = {"AGENT_PLATFORM_HOME": str(tmp_path / "home")}
@@ -153,9 +172,20 @@ def test_storing_a_new_agent_replaces_the_previous_state(home: Home) -> None:
     identity = alone.new_identity()
     first = alone.Sealed(uuid7(), identity, "Bot", "box")
     first.store(home, ORIGIN, HUB_KEY, ROOT)
+    assert not home.replacements_file.exists()  # nothing was replaced
     second = alone.Sealed(first.user_id, identity, "Bot", "box")
-    second.store(home, ORIGIN, HUB_KEY, ROOT)
+    second.store(home, ORIGIN, HUB_KEY, ROOT, reason="recover")
     assert home.load()["agent_id"] == second.agent_id
+    # never silent (ADR-082 section 9.14): the replaced agent and why, kept apart from the state
+    [line] = [json.loads(text) for text in home.replacements_file.read_text().splitlines()]
+    assert (line["replaced"], line["agent_id"], line["reason"]) == (first.agent_id, second.agent_id, "recover")
+    # a damaged state is replaced as well, and journaled without an agent it could name
+    home.state_file.write_text("{not json")
+    third = alone.Sealed(first.user_id, identity, "Bot", "box")
+    third.store(home, ORIGIN, HUB_KEY, ROOT, reason="damaged")
+    last = json.loads(home.replacements_file.read_text().splitlines()[-1])
+    assert (last["replaced"], last["agent_id"], last["reason"]) == (None, third.agent_id, "damaged")
+    assert home.load()["agent_id"] == third.agent_id
 
 
 # --- agents confirm ---
@@ -351,7 +381,10 @@ def test_a_lost_answer_is_asked_again_with_the_identical_body(home: Home, monkey
         return answer_of(method, path, body)
 
     script(monkeypatch, refusing)
-    assert refusal(lambda: register(home)).fields["hub_error"] == "signature_invalid"
+    # this computer holds the account just made: another one replaces it only on purpose (ADR-082 section 9.14)
+    assert refusal(lambda: register(home)).code == "already_paired"
+    refused = refusal(lambda: register(home, replace=True, reason="another account"))
+    assert refused.fields["hub_error"] == "signature_invalid"
 
 
 def test_a_failed_organization_step_keeps_the_account_and_the_same_command_resumes_it(

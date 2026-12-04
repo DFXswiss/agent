@@ -98,13 +98,13 @@
   "author_not_writer": {
     "en": {
       "title": "Author without write access",
-      "body": "The entry was written by someone without write access and was not shown.",
-      "action": "No action needed."
+      "body": "The entry was written by someone without write access (or no longer with it) and is neither shown nor used.",
+      "action": "If an earlier agent of yours that was replaced since wrote it, agent-platform credentials rotate --force re-signs it. Otherwise no action is needed."
     },
     "de": {
       "title": "Autor ohne Schreibrecht",
-      "body": "Der Eintrag stammt von jemandem ohne Schreibrecht und wird nicht angezeigt.",
-      "action": "Keine Aktion nötig."
+      "body": "Der Eintrag stammt von jemandem ohne (oder nicht mehr mit) Schreibrecht und wird weder angezeigt noch verwendet.",
+      "action": "Hat ihn ein früherer, inzwischen ersetzter Agent von dir geschrieben, signiert agent-platform credentials rotate --force ihn neu. Sonst ist keine Aktion nötig."
     }
   },
   "branch_exists": {
