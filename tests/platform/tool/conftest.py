@@ -22,7 +22,7 @@ from urllib.parse import parse_qs, urlencode, urlsplit
 import httpx
 import pytest
 
-from agent_platform import claude, cli
+from agent_platform import claude, cli, state
 from agent_runner.crypto.encoding import b64u_encode
 
 from .hubfake import HubFake, User
@@ -43,6 +43,15 @@ class Profile:
     def handle(self, request: httpx.Request) -> httpx.Response:
         self.requests.append(request)
         return self.answer(request)
+
+
+@pytest.fixture(autouse=True)
+def mac_keychain(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The computer of these suites has the login keychain of a Mac, served by the `security` stand-in below, on every
+    host: the tool takes the keychain only on macOS (`state.keychain_available`, `claude.read_login`), and the suites
+    run on Linux runners too (ADR-552). A test of another platform passes `platform` itself."""
+    monkeypatch.setattr(state.keychain_available, "__defaults__", ("darwin",))
+    monkeypatch.setattr(claude.read_login, "__defaults__", ("darwin",))
 
 
 @pytest.fixture(autouse=True)

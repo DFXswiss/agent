@@ -57,11 +57,12 @@ def test_the_routed_first_prompt_goes_with_the_start_and_is_not_sent_again(rig: 
         await pk.journal(sid, state="prompt_delivering", at=AT)
         await pk.deliverer.advance(sid)
         assert pk.guest.sent() == []
-        # accepted by the hook: working; the second prompt waits for idle
+        # accepted by the hook: working; the second prompt goes to the guest at once, which holds it until the turn
+        # ends (05-runner.md section 6.2, instruction to a working session), and is not handed over again at idle
         await pk.journal(sid, state="prompt_accepted", prompt_id=event_id, at=AT)
         assert (await pk.session(sid)).state == "working"
         await pk.deliverer.advance(sid)
-        assert pk.guest.sent() == []
+        assert pk.guest.sent() == [follow]
         await pk.journal(sid, state="idle", at=AT)
         await pk.deliverer.advance(sid)
         assert pk.guest.sent() == [follow]
