@@ -19,7 +19,10 @@ bundles, the own-device package) and the runner's import closure is checked on t
 | `src/agent_platform/` (the operator's `agent-platform`) | operator CLI, golden (orchestrator tool), own-device |
 | JSON contract the guest validates (not `tools/`, `changes/`, fixtures) | golden, own-device package |
 | model catalog | hub, model catalog, golden (a JSON contract), own-device package |
-| `images/workvm/` | work image, golden (the bundle has all of `images/`), own-device package |
+| `images/workvm/`, `images/workvm.yaml` | work image (the template also the runner), own-device package |
+| `images/provision/`, `images/golden.yaml` and the rest the golden's provisioning reads | golden, own-device |
+| `images/versions.json` (the pins) | runner, golden, work image, own-device package |
+| `images/README.md`, `images/mac/` | own-device package |
 | hidden files and caches | nothing |
 | `pyproject.toml` `hub` extra | hub |
 | `pyproject.toml` `platform` or `login` extra | runner, own-device package |
@@ -212,9 +215,11 @@ def with_pyproject(old: str, new: str) -> dict[str, str | None]:
             {"contracts/model-catalog.example.json": "[]\n"},
             expect("hub", "model_catalog", "golden", "own_device"),
         ),
-        ({"images/workvm/provision.sh": "echo 2\n"}, expect("golden", "workvm", "own_device")),
+        ({"images/workvm/provision.sh": "echo 2\n"}, expect("workvm", "own_device")),  # no golden
+        ({"images/provision/install.sh": "echo 2\n"}, expect("golden", "own_device")),  # no work image
+        ({"images/README.md": "doc\n", "images/mac/files/x": "x\n"}, expect("own_device")),
         # the daemon reads these of its own tree while it runs: the slot template and the doctor's pins
-        ({"images/workvm.yaml": "workvm 2\n"}, expect("runner", "golden", "workvm", "own_device")),
+        ({"images/workvm.yaml": "workvm 2\n"}, expect("runner", "workvm", "own_device")),
         ({"images/versions.json": "{}\n"}, expect("runner", "golden", "workvm", "own_device")),
         # the work image's builder makes the image as much as images/ does
         ({"src/agent_runner/workvm/image.py": "SEAL = 1\n"}, expect("runner", "golden", "workvm", "own_device")),
@@ -228,7 +233,7 @@ def with_pyproject(old: str, new: str) -> dict[str, str | None]:
         # lint, format, test and dev-server files of the web: no build reads them
         ({"web/eslint.config.js": "x\n", "web/vitest.config.ts": "x\n", "web/local/start.ts": "x\n"}, expect()),
         ({"web/.prettierrc": "{}\n", "web/playwright.config.ts": "x\n", "web/eslint/i18n.js": "x\n"}, expect()),
-        ({"images/golden.yaml": "golden 2\n"}, expect("golden", "workvm", "own_device")),
+        ({"images/golden.yaml": "golden 2\n"}, expect("golden", "own_device")),
         ({"images/.DS_Store": "x", "src/agent_runner/__pycache__/cli.cpython-312.pyc": "x"}, expect()),
         ({"scripts/macos-package/build.sh": "echo 2\n"}, expect("own_device")),
         (with_pyproject('hub = ["fastapi"]', 'hub = ["fastapi>=1"]'), expect("hub")),
@@ -410,13 +415,33 @@ def test_the_golden_and_work_image_rules_follow_their_bundles() -> None:
     members = [name for name, _ in image.bundle_members(ROOT / "images")]
     workvm = {name if name.startswith("images/") else f"images/{name}" for name in members}
     images = git(ROOT, "ls-files", "images").splitlines()
-    assert workvm == {name for name in images if comp.in_workvm(name)}
+    assert {name for name in images if comp.in_workvm(name)} <= workvm
     source = golden.load_source(root=ROOT)
     members = [name for name, _ in golden._bundle_members(source)]
     assert members
-    assert all(comp.in_golden(name) for name in members)
+    assert all(comp.in_golden(name) for name in members if not name.startswith("images/"))
     tracked = git(ROOT, "ls-files", "images", "src/agent_guest", "contracts", *golden.TOOL_PARTS).splitlines()
     assert {name for name in tracked if comp.in_golden(name)} <= {*members, *golden.TOOL_FILES}
+
+
+@pytest.mark.parametrize(
+    ("script", "template", "rule", "other"),
+    [
+        ("images/provision/install.sh", "images/golden.yaml", "in_golden", "in_workvm"),
+        ("images/workvm/provision.sh", "images/workvm.yaml", "in_workvm", "in_golden"),
+    ],
+)
+def test_each_image_is_made_of_what_its_provisioning_reads(script: str, template: str, rule: str, other: str) -> None:
+    """Every part of `images/` the provisioning script names (`$IMAGES/<part>`), the script and the template are in the
+    image's rule; the other image's own files are not (a work image change builds no golden, and the other way)."""
+    images = git(ROOT, "ls-files", "images").splitlines()
+    parts = set(re.findall(r"\$IMAGES/([A-Za-z0-9_.-]+)", (ROOT / script).read_text(encoding="utf-8")))
+    assert parts
+    named = [name for name in images if any(name == f"images/{p}" or name.startswith(f"images/{p}/") for p in parts)]
+    for name in [*named, script, template]:
+        assert getattr(comp, rule)(name), name
+    own = [name for name in images if getattr(comp, rule)(name) and name != "images/versions.json"]
+    assert not [name for name in own if getattr(comp, other)(name)]
 
 
 def test_every_file_the_web_build_reads_outside_web_is_part_of_the_hub() -> None:

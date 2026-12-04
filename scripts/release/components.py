@@ -24,13 +24,16 @@ against a bare clone. Every rule names what the component is built or loaded fro
   daemon refuses a store that knows a version it does not (`store/migrate.py`), so the device's way back cannot start
   the previous release on that store. One the release lacks (a release back to an older commit) migrates nothing.
 - `golden` (base: the commit the device's ready golden was built from): the golden bundle
-  (`agent_runner/vm/golden.py` `_bundle_members`) - `images/`, `src/agent_guest/`, the JSON contracts the guest
-  validates (not below `tools/`, `changes/`, `node_modules`, `fixtures`, `vectors`) and the sources of the
-  orchestrator tool in the guest (`TOOL_PARTS`, `TOOL_FILES`: a change below `src/agent_runner/` or
-  `src/agent_platform/` is a golden change as well; one only through other modules or dependencies is not).
-- `workvm` (base: the commit the device's ready work image was built from): its bundle (`agent_runner/workvm/image.py`),
-  `images/`, and its builder (`WORKVM_BUILDER`) with every first-party module the builder imports, transitively (the
-  bundle filter of the golden, the Lima calls, the shell of the build VM).
+  (`agent_runner/vm/golden.py` `_bundle_members`) - the part of `images/` it is made of (`GOLDEN_IMAGES`: its
+  template and what its provisioning reads), `src/agent_guest/`, the JSON contracts the guest validates (not below
+  `tools/`, `changes/`, `node_modules`, `fixtures`, `vectors`) and the sources of the orchestrator tool in the guest
+  (`TOOL_PARTS`, `TOOL_FILES`: a change below `src/agent_runner/` or `src/agent_platform/` is a golden change as well;
+  one only through other modules or dependencies is not).
+- `workvm` (base: the commit the device's ready work image was built from): the part of its bundle
+  (`agent_runner/workvm/image.py`) it is made of (`WORKVM_IMAGES`: `images/workvm.yaml`, `images/workvm/`, the
+  pins), and its builder (`WORKVM_BUILDER`) with every first-party module the builder imports, transitively (the
+  bundle filter of the golden, the Lima calls, the shell of the build VM). A change of one image's files builds only
+  that image.
 - `operator_cli` (base as `hub`; reported, not delivered: each operator updates their install): the operator's
   `agent-platform` - every module it can import (all of `agent_platform` and, transitively, what it imports), their
   packages' data, and the base dependencies.
@@ -80,7 +83,23 @@ FOLLOWS = {**{name: "hub" for name in HUB_BASED if name != "hub"}, "runner_migra
 """The component whose base a component takes when no base of its own is named."""
 
 # -- the bundles (pinned to their builders by tests/platform/release/test_components.py) ---------------------------
-GOLDEN_TOPS = ("images", "src/agent_guest")
+GOLDEN_TOPS = ("src/agent_guest",)
+GOLDEN_IMAGES = (
+    "images/golden.yaml",
+    "images/provision",
+    "images/files",
+    "images/harness",
+    "images/orchestrator",
+    "images/mcp.json",
+    "images/mcp-orchestrator.json",
+    "images/versions.json",
+)
+"""The part of the bundle's `images/` the golden is made of: its template and what its provisioning reads
+(`images/provision/install.sh`: `$IMAGES/...`; the test pins every path the script names into this list). The
+bundle carries all of `images/`, but the work image's files, the Mac files and the README change no golden."""
+WORKVM_IMAGES = ("images/workvm.yaml", "images/workvm", "images/versions.json")
+"""The part of `images/` the work image is made of: its template and what its provisioning reads
+(`images/workvm/provision.sh`; pinned by the test the same way)."""
 TOOL_PARTS = ("src/agent_platform", "src/agent_runner")
 TOOL_FILES = ("src/agent_cli/__init__.py", "src/agent_cli/keys.py")
 CONTRACT_SKIP = frozenset({"node_modules", "fixtures", "vectors"})
@@ -134,7 +153,7 @@ def hidden(path: str) -> bool:
 def in_golden(path: str) -> bool:
     if hidden(path):
         return False
-    if any(under(path, top) for top in (*GOLDEN_TOPS, *TOOL_PARTS)) or path in TOOL_FILES:
+    if any(under(path, top) for top in (*GOLDEN_TOPS, *GOLDEN_IMAGES, *TOOL_PARTS)) or path in TOOL_FILES:
         return True
     if not under(path, "contracts") or not path.endswith(".json"):
         return False
@@ -143,8 +162,9 @@ def in_golden(path: str) -> bool:
 
 
 def in_workvm(path: str) -> bool:
-    """The work image's bundle; its builder's modules are decided by `classify` (`WORKVM_BUILDER`)."""
-    return under(path, "images") and not hidden(path)
+    """The work image's part of its bundle (`WORKVM_IMAGES`); its builder's modules are decided by `classify`
+    (`WORKVM_BUILDER`)."""
+    return any(under(path, top) for top in WORKVM_IMAGES) and not hidden(path)
 
 
 def in_web(path: str) -> bool:
