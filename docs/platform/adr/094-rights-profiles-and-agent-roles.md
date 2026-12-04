@@ -166,13 +166,12 @@ of `github.merge`, deterministically and formally (§10 point 7), never on conte
 ### 6. Separation of work, review and release
 With `separate_duties: true` a session that made, pushed or rebased `head_sha` may not give a verdict on it (checked
 without GitHub), and at the merge a session that made, pushed or rebased **any commit of the pull request** (the
-commits GitHub lists
-for it, compared with the session's own `github.commit` results, `github.push` shas and the commits its `github.rebase`
-wrote (result `new_sha` of a rebase that wrote commits and each sha of `written`; a result stored before `written`
-was recorded names only its new head) – the head-changing types of
-`classes.json`, merge commits of ADR-084 included) may neither give a verdict on its head nor merge it, and its
-verdicts never count for it (`rights_denied`, "This session made the head <sha>; with separate duties another session reviews
-and merges it."). The runner decides from its own operation records (session ID and result sha), the same records
+commits GitHub lists for it, compared with the session's own `github.commit` results, `github.push` shas and the
+commits its `github.rebase` wrote (result `new_sha` of a rebase that wrote commits and each sha of `written`; a result
+stored before `written` was recorded names only its new head) – the head-changing types of `classes.json`, merge
+commits of ADR-084 included) may neither give a verdict on its head nor merge it, and its verdicts never count for it
+(`rights_denied`, "This session made, pushed or rebased a commit of this pull request; with separate duties another
+session reviews and merges it."). The runner decides from its own operation records (session ID and result sha), the same records
 the hub has as rows; a refusal is registered `rejected` and audited like every refusal. The merging session's own
 verdict never counts (§5), with or without separation.
 
