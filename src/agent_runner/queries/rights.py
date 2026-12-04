@@ -8,7 +8,9 @@ of several people or none.
 
 - organization level (workgroup names, member and device names of either `list_members` scope, org whiteboard): the
   owner is an active user of the org, and so is the instructing human when it is known (`ReadScope.require_org`,
-  `OrgState.can_read` of the organization key); a support person of a released workgroup (ADR-096) has none;
+  `OrgState.can_read` of the organization key); a support person of a released workgroup (ADR-096) has none, and
+  while the session's workgroup is released to support a turn with an unknown instructing human has none either
+  (`forbidden` with the sentence of an unknown human);
 - the session's own workgroup (tasks, chat messages, workgroup and task whiteboards, operations):
   additionally the owner has explicit `read` or `write` access to it (`OrgState.explicit_access`; a session is never
   started for an owner who cannot write there, and every instructing human has `write` there by the prompt check);
@@ -151,9 +153,13 @@ class ReadScope:
 
     def require_org(self) -> None:
         """The organization level (module docstring): `ReadRefused` forbidden when the instructing human is known and
-        not entitled to the organization key (`OrgState.can_read`), as a support person never is (ADR-096 section 2).
-        """
-        if self.actor_id is not None and not self.state.can_read(self.actor_id, ORG, self.org_id):
+        not entitled to the organization key (`OrgState.can_read`), as a support person never is (ADR-096 section 2),
+        and when it is unknown while the session's workgroup is released to support, whose prompts may be among the
+        turn's."""
+        if self.actor_id is None:
+            if self.state.support_release(self.wg_id) is not None:
+                raise UNKNOWN_HUMAN
+        elif not self.state.can_read(self.actor_id, ORG, self.org_id):
             raise NOT_ORG_READER
 
     def require_workgroup(self) -> str:

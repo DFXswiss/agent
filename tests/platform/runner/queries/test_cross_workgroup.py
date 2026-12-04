@@ -497,7 +497,9 @@ def test_a_child_reads_with_the_human_of_the_instruction_it_works_on(rig: Rig) -
 def test_a_support_person_instructs_reads_only_the_released_workgroup(rig: Rig) -> None:
     """ADR-096: a support person of the verified platform log instructs a session of a workgroup released to support:
     the session reads that workgroup (owner ∩ support), never another and nothing under the organization key (org
-    whiteboard, `list_members` of either scope, `list_workgroups`); without the release every read is forbidden."""
+    whiteboard, `list_members` of either scope, `list_workgroups`); without the release every read is forbidden. While
+    the workgroup is released, a turn with an unknown instructing human reads nothing under the organization key either
+    (support's prompts may be among the turn's); a member of the organization still does."""
     from agent_runner.crypto.log import vectors as v  # noqa: PLC0415 - only this test needs the vector identities
 
     sam = pid("sam")
@@ -515,21 +517,25 @@ def test_a_support_person_instructs_reads_only_the_released_workgroup(rig: Rig) 
         k.env.world.platform.add("role_grant", subject=sam, role="support")
         await k.extend()
         sid = await k.session(1)
+        # no release yet: a turn with an unknown instructing human reads the organization level (ADR-089)
+        for tool, arguments in org_reads:
+            assert (await k.read(sid, tool, arguments))["status"] == "ok", tool
         await k.instruct(sid, sam)
         answer = await k.read(sid, "list_tasks", {})
         assert answer["error"] == {"error": "forbidden", "message": HUMAN_GONE_TEXT}
         await k.extend(lambda log: log.add("support_grant", "alice", wg=WG, access="write"))
         assert (await k.read(sid, "list_tasks", {}))["status"] == "ok"
         assert (await k.read(sid, "list_tasks", {"workgroup_id": WG_ONE}))["status"] == "error"
-        for tool, arguments in org_reads:
-            answer = await k.read(sid, tool, arguments)
-            assert answer["error"] == {"error": "forbidden", "message": NOT_ORG_READER.message}, tool
-            assert await audit_of(k) == ("denied", {"result_count": 0, "read_wg_id": None, "triggered_by": sam})
-        # the same reads of a member of the organization, and of a turn whose instructing human is unknown, are answered
-        for actor in (BOB, None):
+        for actor, text in ((sam, NOT_ORG_READER.message), (None, UNKNOWN_TEXT)):
             await k.instruct(sid, actor)
             for tool, arguments in org_reads:
-                assert (await k.read(sid, tool, arguments))["status"] == "ok", (actor, tool)
+                answer = await k.read(sid, tool, arguments)
+                assert answer["error"] == {"error": "forbidden", "message": text}, (actor, tool)
+                assert await audit_of(k) == ("denied", {"result_count": 0, "read_wg_id": None, "triggered_by": actor})
+        # a member of the organization instructing the same session still reads them
+        await k.instruct(sid, BOB)
+        for tool, arguments in org_reads:
+            assert (await k.read(sid, tool, arguments))["status"] == "ok", tool
         assert [e["text"] for e in (await k.ok(sid, "get_whiteboard", {"level": "org"}))["entries"]] == ["org only"]
 
     run(rig, body)

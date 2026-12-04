@@ -55,7 +55,9 @@ KM-34) and uses "triggered by" of [ADR-083](083-who-speaks-in-a-shared-session.m
   session has `write` there (the inbox verified `wg:write`), so this never widens anything (the "None never widens"
   rule of `agent_hub.sessions.attribution`). A read of another workgroup then answers `forbidden` with the sentence
   "This turn has instructions of several people (or none), so only this workgroup can be read. Ask one person to
-  give the instruction." - for every other workgroup alike, so nothing is revealed.
+  give the instruction." - for every other workgroup alike, so nothing is revealed. While the session's workgroup is
+  released to support (ADR-096), an author of the turn may be a support person without the org key, so the
+  organization level answers `forbidden` with the same sentence as well.
 - The **session's own workgroup** keeps its rule: the owner's explicit access (a session is never started for an
   owner who cannot write there); every instructing human has `write` there by the prompt check.
 - Writes are unchanged: a session writes (operations, whiteboards, chat) only in its own workgroup and task.

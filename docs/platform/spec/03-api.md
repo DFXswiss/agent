@@ -927,16 +927,17 @@ read, evaluated on the verified membership log at call time (`agent_runner.queri
 `platform.query` record is journaled and handed to the tool with the call. Own org (workgroup names, members of
 either `list_members` scope, org whiteboard; a known instructing human must be an active user of the org as well,
 otherwise `forbidden` "The person whose instruction this session works on is no member of this organization, so only
-this workgroup can be read." - a support person of a released workgroup, ADR-096) and own workgroup (tasks, messages,
-whiteboards, operations; the owner's explicit access). Another workgroup W is readable when the instructing human is
-known, the owner and that human both have effective access to W (explicit, or an admin's inherited read; archived W
-included) and this device is assigned to W (directly or through the organization); otherwise `forbidden` "This turn
-has instructions of several people (or none), so only this workgroup can be read. Ask one person to give the
-instruction." (human unknown, every other W alike), `not_found` "There is no such workgroup you can read." (the people
-may not read W, or W does not exist) or `unavailable` naming W and that an admin can assign the device to it or to the
-organization. An instructing human who is no longer an active member with access to the own workgroup (nor a support
-person while it is released to support, ADR-096) makes every read `forbidden`. Content is taken only from events
-sealed in the checked workgroup's scope, so a hub naming a wrong workgroup for a task cannot widen a read.
+this workgroup can be read." - a support person of a released workgroup, ADR-096; while the own workgroup is released
+to support, an unknown instructing human gets the `forbidden` of an unknown human below) and own workgroup (tasks,
+messages, whiteboards, operations; the owner's explicit access). Another workgroup W is readable when the instructing
+human is known, the owner and that human both have effective access to W (explicit, or an admin's inherited read;
+archived W included) and this device is assigned to W (directly or through the organization); otherwise `forbidden`
+"This turn has instructions of several people (or none), so only this workgroup can be read. Ask one person to give
+the instruction." (human unknown, every other W alike), `not_found` "There is no such workgroup you can read." (the
+people may not read W, or W does not exist) or `unavailable` naming W and that an admin can assign the device to it or
+to the organization. An instructing human who is no longer an active member with access to the own workgroup (nor a
+support person while it is released to support, ADR-096) makes every read `forbidden`. Content is taken only from
+events sealed in the checked workgroup's scope, so a hub naming a wrong workgroup for a task cannot widen a read.
 `get_operation` and `list_operations` stay with the own task; credentials stay out of reach. Writes stay in the own
 workgroup and task; a task owner who lost write access turns `request_operation` into `denied`. The audit
 detail of every `read.session.<tool>` has `read_wg_id` (the workgroup read, null on the organization level) and
