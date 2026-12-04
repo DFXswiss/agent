@@ -8,6 +8,7 @@ anything is relayed; the audit rows carry no content. A request the person's age
 from __future__ import annotations
 
 import asyncio
+import base64
 import json
 import time
 from typing import Any
@@ -18,6 +19,7 @@ from websockets.sync.client import ClientConnection
 from websockets.sync.client import connect as ws_connect
 
 from agent_hub.crypto.ids import uuid7
+from agent_hub.http.subprotocol import AUTH_PREFIX, SUBPROTOCOL
 from agent_hub.requests import store
 from agent_hub.terminal import routes
 from agent_hub.vnc import relay
@@ -264,6 +266,37 @@ def test_a_request_of_the_persons_agent_is_the_persons(hub: HubHarness, live: Li
     client_end = _connect(live, _user(writer), f"/v1/sessions/{session}/terminal/{request_id}")
     assert json.loads(client_end.recv(timeout=10))["access"] == "write"
     assert json.loads(device_end.recv(timeout=10))["access"] == "write"
+
+
+def _browser(live: LiveHub, key: SigningKey, path: str, *, sign_path: str | None = None) -> ClientConnection:
+    """The client end as a browser opens it: the signature in the subprotocol offer (`agent_hub.http.subprotocol`)."""
+    headers = signed_headers(key, live.clock, sign_path or path)
+    values = "\n".join(headers[name] for name in ("Agent-Key", "Agent-Time", "Agent-Nonce", "Agent-Signature"))
+    item = AUTH_PREFIX + base64.urlsafe_b64encode(values.encode("ascii")).decode("ascii").rstrip("=")
+    opener = ws_connect(
+        f"ws://127.0.0.1:{live.port}{path}", subprotocols=[SUBPROTOCOL, item], open_timeout=10, max_size=2**20
+    )
+    socket = opener.__enter__()
+    live.opened.append(socket.close)
+    return socket
+
+
+def test_a_browser_signs_its_end_in_the_subprotocol_offer(hub: HubHarness, live: LiveHub, desk: Desk) -> None:
+    """KONZEPT E-56 change of 2026-12-04: the browser terminal joins the same tunnel with the same rights; the hub
+    answers with `agent-tunnel-v1` and relays the records unopened."""
+    reader = desk.scene.reader
+    _task, session = desk.scene.start_session(desk.scene.device)
+    request_id = _request(desk, reader, session)
+    path = f"/v1/sessions/{session}/terminal/{request_id}"
+    with pytest.raises(InvalidStatus):  # a signature over another target is refused
+        _browser(live, _user(reader), path, sign_path=f"/v1/sessions/{session}/terminal/{uuid7()}")
+    device_end = _connect(live, _device(desk), f"/v1/device/terminal/{request_id}")
+    client_end = _browser(live, _user(reader), path)
+    assert client_end.subprotocol == SUBPROTOCOL
+    assert json.loads(client_end.recv(timeout=10)) == {"type": "paired", "session": session, "access": "read"}
+    assert json.loads(device_end.recv(timeout=10))["access"] == "read"
+    client_end.send(b"ciphertext-from-the-browser")
+    assert device_end.recv(timeout=10) == b"ciphertext-from-the-browser"
 
 
 def test_the_pairing_message_and_the_request_lifetime() -> None:

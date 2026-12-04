@@ -30,7 +30,8 @@ not read its file, a stream is not followed and its response releases it), and a
 empty body.
 
 A WebSocket upgrade passes steps 1, 2, 4 and 5 and is closed with code 1008 when it fails; streams are never
-response-signed.
+response-signed. A browser carries the signature of its upgrade in the subprotocol offer, which becomes the four
+headers before step 2 (`agent_hub.http.subprotocol`).
 """
 
 from __future__ import annotations
@@ -59,6 +60,7 @@ from agent_hub.http.forwarded import client_address
 from agent_hub.http.headers import json_response_messages
 from agent_hub.http.readlog import query_key, read_row
 from agent_hub.http.routing import API_PREFIX, REQUEST_BODY_BYTES, RouteMatch, RouteSpec, match_route
+from agent_hub.http.subprotocol import accepting, signature_headers
 from agent_hub.http.writelog import WRITE_METHODS, error_code, guard_row, settle
 
 LOG = logging.getLogger("agent_hub.http")
@@ -488,9 +490,11 @@ class HubPipeline:
         match = match_route(self.hub.router.routes, scope)
         spec = match.spec
         connect = await receive()
+        browser = False
         try:
             if spec is None:
                 raise HubError("not_found")
+            browser = signature_headers(scope)  # a browser signs its upgrade in the subprotocol offer
             signed = signed_headers(scope)
             self._precheck(context, scope, spec, signed)
             principal = await self._authenticate(context, scope, spec, signed, b"", path=route_path(match.route))
@@ -498,4 +502,4 @@ class HubPipeline:
             await send({"type": "websocket.close", "code": POLICY_VIOLATION})
             return
         scope[PRINCIPAL_KEY] = principal
-        await self.app(scope, prepend(connect, receive), send)
+        await self.app(scope, prepend(connect, receive), accepting(send) if browser else send)
