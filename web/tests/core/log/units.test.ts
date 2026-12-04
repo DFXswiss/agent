@@ -48,13 +48,24 @@ describe('invitations and the admin right of their creator', () => {
     await world.admitUser(carol, dave);
     const invite = async (author: Actor, label: string, role: 'admin' | 'member') => {
       const secrets = await inviteFor(label);
-      const fields = { invite_id: secrets.inviteId, pk_inv: secrets.pkInv, kind: 'user', wgs: {}, expires: EXPIRES };
-      await world.batch(author, [{ type: 'invite', ...fields, role }]);
+      await world.batch(author, [
+        {
+          type: 'invite',
+          invite_id: secrets.inviteId,
+          pk_inv: secrets.pkInv,
+          kind: 'user',
+          role,
+          wgs: {},
+          expires: EXPIRES,
+        },
+      ]);
       return secrets;
     };
     const open = await invite(carol, 'open of carol', 'admin');
     const other = await invite(alice, 'open of alice', 'member');
-    const used = [...world.state.invites.values()].find((found) => found.acceptedSeq !== null && found.createdBy === carol.id)!;
+    const used = [...world.state.invites.values()].find(
+      (found) => found.acceptedSeq !== null && found.createdBy === carol.id,
+    )!;
     await world.batch(alice, [{ type: 'role', subject: carol.id, role: 'member' }]);
     const demoted = world.state.seq;
     expect(world.state.invites.get(open.inviteId)).toMatchObject({ createdBy: carol.id, revokedSeq: demoted });
@@ -67,11 +78,13 @@ describe('invitations and the admin right of their creator', () => {
     const removed = world.state.seq;
     expect(world.state.invites.get(open.inviteId)!.revokedSeq).toBe(demoted);
     expect(world.state.invites.get(late.inviteId)!.revokedSeq).toBe(removed);
-    const accept = { type: 'accept', invite_id: open.inviteId, subject: erin.id, kind: 'user', pub: erin.identity.public() };
     world.add(erin);
-    expect(await code(world.batch(erin, [accept], { invite: open.signing.privateKey, keys: world.ring(alice.id) }))).toBe(
-      'invite_revoked',
+    const accepted = world.batch(
+      erin,
+      [{ type: 'accept', invite_id: open.inviteId, subject: erin.id, kind: 'user', pub: erin.identity.public() }],
+      { invite: open.signing.privateKey, keys: world.ring(alice.id) },
     );
+    expect(await code(accepted)).toBe('invite_revoked');
   });
 });
 

@@ -1046,6 +1046,73 @@ def build_log() -> Json:
             "L7_accept_twice", "verify_log", broken(4, lambda b: b.accept("erin", code_label="bob")), "invite_consumed"
         ),
         neg("invite_revoked", "verify_log", broken(10, lambda b: b.accept("dave")), "invite_revoked"),
+        # an invitation ends with its creator's admin right (carol is an admin from 7 to 18, bob from 10 to 11)
+        neg(
+            "invite_of_removed_admin",
+            "verify_log",
+            broken(
+                18,
+                lambda b: (
+                    b.invite_user("carol", "erin"),
+                    b.add("remove", "alice", subject=pid("carol")),
+                    b.accept("erin"),
+                ),
+            ),
+            "invite_revoked",
+        ),
+        neg(
+            "invite_of_admin_that_left",
+            "verify_log",
+            broken(
+                18,
+                lambda b: (
+                    b.invite_user("carol", "erin", role="admin"),
+                    b.add("remove", "carol", subject=pid("carol")),
+                    b.accept("erin"),
+                ),
+            ),
+            "invite_revoked",
+        ),
+        neg(
+            "invite_of_demoted_admin",
+            "verify_log",
+            broken(
+                11,
+                lambda b: (
+                    b.invite_user("bob", "erin", role="admin"),
+                    b.add("role", "carol", subject=pid("bob"), role="member"),
+                    b.accept("erin"),
+                ),
+            ),
+            "invite_revoked",
+        ),
+        neg(
+            "invite_of_admin_promoted_again",
+            "verify_log",
+            broken(
+                11,
+                lambda b: (
+                    b.invite_user("bob", "erin"),
+                    b.add("role", "carol", subject=pid("bob"), role="member"),
+                    b.add("role", "alice", subject=pid("bob"), role="admin"),
+                    b.accept("erin"),
+                ),
+            ),
+            "invite_revoked",
+        ),
+        neg(
+            "revoke_invite_of_removed_admin",
+            "verify_log",
+            broken(
+                18,
+                lambda b: (
+                    b.invite_device("carol", "erin"),
+                    b.add("remove", "alice", subject=pid("carol")),
+                    b.add("invite_revoke", "alice", invite_id=secrets("erin").invite_id),
+                ),
+            ),
+            "invite_revoked",
+        ),
         neg("invite_not_in_log", "verify_log", broken(4, lambda b: b.accept("erin")), "invite_not_in_log"),
         neg(
             "revoke_unknown_invite",
@@ -1286,6 +1353,21 @@ def _agent_log_part(ctx: Context, agents: LogBuilder) -> tuple[Json, list[Json]]
     added = agents.entries[6]  # agent_add of bot3 by carol
     without_gen = {**added, "body": {key: value for key, value in added["body"].items() if key != "gen"}}
     invalid = [
+        # the invitation of an agent is its user's: it ends with the user's admin right
+        neg(
+            "invite_of_agent_of_demoted_admin",
+            "verify_log",
+            broken(
+                AGENTS_COUNT,
+                lambda b: (
+                    b.add("role", "alice", subject=pid("carol"), role="admin"),
+                    b.invite_user("bot", "erin"),
+                    b.add("role", "carol", subject=pid("alice"), role="member"),
+                    b.accept("erin"),
+                ),
+            ),
+            "invite_revoked",
+        ),
         # agent_add by the hub, by another agent or for keys, users or generations the user did not certify
         neg(
             "agent_add_cert_by_other_key",
