@@ -562,7 +562,8 @@ def test_a_placement_that_waited_for_its_workgroup_says_how_long(harness: Harnes
 
     harness.run(body)
     waited = placements(harness)[-1]["wg_wait_ms"]
-    assert isinstance(waited, int) and waited >= 2500
+    assert isinstance(waited, int)
+    assert waited >= 2500
 
 
 def test_a_refused_placement_is_logged_and_counted(harness: Harness) -> None:
