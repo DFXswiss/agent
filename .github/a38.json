@@ -126,6 +126,11 @@
       "reason": "Combined platform coverage report with the 100 % gate of .coveragerc-platform over the shards and the Linux-only guest tests; a GitHub check of this public repository (ADR-552), not part of the author report."
     },
     {
+      "workflow": ".github/workflows/platform-runner.yml",
+      "job": "plan",
+      "reason": "Chooses which platform tests a pull request runs (scripts/ci_plan.py over scripts/affected_tests.py): a selection step of this public repository's GitHub checks (ADR-552), no test itself; not part of the author report."
+    },
+    {
       "workflow": ".github/workflows/platform-guest-linux.yml",
       "job": "guest-linux",
       "reason": "Reusable Linux-only platform guest tests (root, real kernel); triggered only by workflow_call from platform-runner.yml and by manual workflow_dispatch, never by a pull_request event of its own; a GitHub check of this public repository (ADR-552)."
@@ -149,6 +154,11 @@
       "workflow": ".github/workflows/platform-web.yml",
       "job": "web",
       "reason": "Platform web gate (release checks, lint, types, Vitest with its coverage thresholds, build) on a GitHub-hosted runner for pull requests to develop and pushes to it; a GitHub check of this public repository (ADR-552), not part of the author report."
+    },
+    {
+      "workflow": ".github/workflows/platform-web.yml",
+      "job": "plan",
+      "reason": "Chooses whether a pull request runs the web client's checks (scripts/ci_plan.py): a selection step of this public repository's GitHub checks (ADR-552), no test itself; not part of the author report."
     },
     {
       "workflow": ".github/workflows/platform-web-e2e.yml",

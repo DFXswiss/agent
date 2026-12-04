@@ -12,6 +12,7 @@ from types import ModuleType
 import pytest
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
+MIGRATIONS = "tests/platform/migrations"
 
 
 def _script() -> ModuleType:
@@ -34,23 +35,30 @@ def tree(root: Path) -> Path:
     return root
 
 
-def test_paths_map_to_the_tests_of_their_area(tmp_path: Path) -> None:
+def test_paths_map_to_the_tests_of_their_package(tmp_path: Path) -> None:
     root = tree(tmp_path)
     top = "tests/platform/test_hygiene.py"
+    SCRIPT.importers.cache_clear()
+    SCRIPT._readers.cache_clear()
 
     def selects(*paths: str) -> list[str]:
         found: list[str] = SCRIPT.affected(list(paths), root)
         return found
 
     assert selects() == [top]
-    assert selects("src/agent_runner/github/keeper.py") == ["tests/platform/runner/github", top]
-    # an area without tests of its own and a module at the top of a package: the package's tests
-    assert selects("src/agent_runner/vm/pool.py", "src/agent_runner/cli.py") == ["tests/platform/runner", top]
-    assert selects("src/agent_hub/tasks/x.py") == ["tests/platform/hub", top]
+    # any file of a package: the package's tests (its registries reach every area)
+    assert selects("src/agent_runner/github/keeper.py") == ["tests/platform/runner", top]
+    assert selects("src/agent_runner/cli.py", "src/agent_runner/data.json") == ["tests/platform/runner", top]
+    assert selects("src/agent_hub/db/migrations/0001_x.sql") == ["tests/platform/hub", MIGRATIONS, top]
+    assert selects("src/agent_cli/cli.py") == [top]  # a legacy module: only the platform tests that use it
     assert selects("tests/platform/runner/github/kit.py") == ["tests/platform/runner/github", top]
+    # a helper directory without tests: the nearest directory above it with tests
+    assert selects("tests/platform/runner/github/fakes/x.py") == ["tests/platform/runner/github", top]
     assert selects("tests/platform/gone/test_x.py") == ["tests/platform"]
-    # a top-level test selects itself, a deleted one nothing - never the whole suite
+    # a top-level test selects itself, a deleted one nothing; the shared setup at the top selects everything
     assert selects("tests/platform/test_hygiene.py", "tests/platform/test_gone.py") == [top]
+    for shared in ("tests/platform/conftest.py", "tests/platform/pytest.ini", "tests/platform/threadcheck.py"):
+        assert selects(shared) == ["tests/platform"]
     assert selects("contracts/guest/x.json") == [
         "tests/platform/contracts",
         "tests/platform/guest/test_contract_version.py",
@@ -107,18 +115,26 @@ def test_a_module_and_what_it_imports_are_read_from_its_source() -> None:
 
 def _graph(root: Path) -> None:
     files = {
-        "src/agent_guest/attach.py": "",
+        "src/__init__.py": "",  # no module of its own
+        "src/agent_guest/attach.py": "import agent_runner.terminal.requests\n",  # a cycle is followed once
         "src/agent_runner/terminal/requests.py": "from agent_guest.attach import KEY\n",
         "src/agent_runner/terminal/__init__.py": "",
         "src/agent_hub/x.py": "import json\n",
         "src/agent_cli/cli.py": "",
         "tests/platform/runner/terminal/test_requests.py": "from agent_runner.terminal import requests\n",
         "tests/platform/hub/stream/kit.py": "import agent_runner.terminal.requests\n",
-        "tests/platform/hub/stream/test_e2e.py": "from . import kit\n",
+        "tests/platform/hub/stream/test_e2e.py": "from . import kit\nimport agent_runner.terminal.requests\n",
         "tests/platform/guest/test_attach.py": "from agent_guest import attach\n",
         "tests/test_legacy.py": "from agent_runner.terminal import requests\nimport agent_cli.cli\n",
         "tests/platform/guest_linux/test_x.py": "",
-        "web/node_modules/x/y.py": "import agent_guest.attach\n",
+        "tests/node_modules/x/y.py": "import agent_guest.attach\n",  # never read: no test
+        "tests/platform/hub/billing/test_prices.py": 'PRICES = ROOT / "docs/platform/billing/prices.json"\n',
+        "tests/platform/hub/core/test_static.py": 'SCREENS = ROOT / "web" / "src" / "ui" / "screens"\n',
+        "tests/platform/hub/core/test_parts.py": 'PART = "web" / "src" / "ui" / "parts"\n',
+        "src/agent_cli/names.json": '{"name": "docs/platform/billing/prices.json"}\n',  # no platform package
+        "tests/platform/hub/cited/test_cited.py": '"""Cites docs/platform/billing/prices.json only."""\n',
+        "tests/platform/guest/test_schema.py": 'CONTRACTS = ROOT / "contracts"\n',
+        "src/agent_runner/crypto/ORIGIN.json": '{"files": [{"source": "src/agent_hub/crypto/aead.py"}]}\n',
     }
     for name, text in files.items():
         (root / name).parent.mkdir(parents=True, exist_ok=True)
@@ -129,7 +145,9 @@ def test_a_changed_module_selects_every_test_that_uses_it(tmp_path: Path) -> Non
     root = tree(tmp_path)
     _graph(root)
     SCRIPT.importers.cache_clear()
+    SCRIPT._readers.cache_clear()
     assert SCRIPT.dependents(["src/agent_guest/attach.py"], root) == {
+        "src/agent_guest/attach.py",
         "src/agent_runner/terminal/requests.py",
         "tests/platform/runner/terminal/test_requests.py",
         "tests/platform/hub/stream/kit.py",
@@ -140,7 +158,7 @@ def test_a_changed_module_selects_every_test_that_uses_it(tmp_path: Path) -> Non
     assert SCRIPT.affected(["src/agent_guest/attach.py"], root) == [
         "tests/platform/guest",
         "tests/platform/hub/stream",
-        "tests/platform/runner/terminal",
+        "tests/platform/runner",
         "tests/platform/test_hygiene.py",
     ]
     # a legacy module: the platform tests that use it, no more
@@ -151,12 +169,13 @@ def test_the_plan_of_a_pull_request(tmp_path: Path) -> None:
     root = tree(tmp_path)
     _graph(root)
     SCRIPT.importers.cache_clear()
+    SCRIPT._readers.cache_clear()
     found = SCRIPT.plan(["src/agent_guest/attach.py"], root)
     assert found == {
         "targets": [
             "tests/platform/guest",
             "tests/platform/hub/stream",
-            "tests/platform/runner/terminal",
+            "tests/platform/runner",
             "tests/platform/test_hygiene.py",
         ],
         "shards": 1,
@@ -188,3 +207,54 @@ def test_the_ci_command_prints_the_plan(tmp_path: Path, capsys: pytest.CaptureFi
     SCRIPT.importers.cache_clear()
     assert SCRIPT.main(["--ci", "no-such-revision"], root) == 0
     assert '"targets":["tests/platform"]' in capsys.readouterr().out
+
+
+def test_a_test_that_reads_a_changed_file_by_its_path_is_selected(tmp_path: Path) -> None:
+    root = tree(tmp_path)
+    _graph(root)
+    SCRIPT.importers.cache_clear()
+    SCRIPT._readers.cache_clear()
+    top = "tests/platform/test_hygiene.py"
+    # a path in a string; a docstring that only cites it reads nothing
+    assert SCRIPT.affected(["docs/platform/billing/prices.json"], root) == ["tests/platform/hub/billing", top]
+    # a path joined from parts names every file below it, also when it starts with a string
+    assert SCRIPT.affected(["web/src/ui/screens/Task.tsx"], root) == ["tests/platform/hub/core", top]
+    assert SCRIPT.affected(["web/src/ui/parts/Part.tsx"], root) == ["tests/platform/hub/core", top]
+    # a directory read as a whole by its bare name
+    assert "tests/platform/guest" in SCRIPT.affected(["contracts/requests/x.json"], root)
+    # a data file of a package that names the changed file: that package's tests
+    assert "tests/platform/runner" in SCRIPT.affected(["src/agent_hub/crypto/aead.py"], root)
+    # too general a prefix names nothing (`docs/platform` alone is no read of a document)
+    assert SCRIPT.affected(["docs/platform/KONZEPT.md"], root) == [top]
+    assert SCRIPT._strings("def (:\n") == "def (:\n"  # a module that does not parse is read as text
+
+
+def test_a_partial_run_gates_the_modules_it_changed_and_those_of_its_changed_tests(tmp_path: Path) -> None:
+    root = tree(tmp_path)
+    _graph(root)
+    SCRIPT.importers.cache_clear()
+    SCRIPT._readers.cache_clear()
+    assert SCRIPT.plan(["tests/platform/guest/test_attach.py", "tests/platform/gone/x.py"], root)["cover"] == []
+    assert SCRIPT._cover(["tests/platform/guest/test_attach.py", "src/agent_hub/x.py", "docs/x.md"], root) == [
+        "src/agent_guest/attach.py",
+        "src/agent_hub/x.py",
+    ]
+    (root / "src/agent_guest/__init__.py").write_text("")
+    (root / "tests/platform/guest/test_pkg.py").write_text("import agent_guest\n")
+    assert SCRIPT._cover(["tests/platform/guest/test_pkg.py"], root) == ["src/agent_guest/__init__.py"]
+
+
+def test_a_renamed_module_counts_with_its_old_path(tmp_path: Path) -> None:
+    root = tmp_path
+
+    def git(*args: str) -> None:
+        subprocess.run(["git", *args], cwd=root, check=True, capture_output=True)
+
+    (root / "src/agent_hub").mkdir(parents=True)
+    (root / "src/agent_hub/old.py").write_text("VALUE = 1\n" * 20)
+    git("init", "-q")
+    git("add", ".")
+    git("-c", "user.email=t@t", "-c", "user.name=t", "commit", "-q", "-m", "a")
+    git("mv", "src/agent_hub/old.py", "src/agent_hub/new.py")
+    git("-c", "user.email=t@t", "-c", "user.name=t", "commit", "-q", "-m", "b")
+    assert SCRIPT.changed("HEAD~1", root) == ["src/agent_hub/new.py", "src/agent_hub/old.py"]
