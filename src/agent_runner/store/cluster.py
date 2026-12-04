@@ -108,11 +108,17 @@ def _staged(beside: Path, text: str) -> Path:
     return path
 
 
+def _private(path: Path) -> int:
+    """A read descriptor of the file `path` (never through a symbolic link), which is 0600 from now on: libpq ignores a
+    password file others may read."""
+    descriptor = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_CLOEXEC)
+    os.fchmod(descriptor, 0o600)
+    return descriptor
+
+
 def _read_password(path: Path) -> str:
     """The password of the password file; `PgError` when it is not the file `store_password` writes."""
-    descriptor = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_CLOEXEC)
-    os.fchmod(descriptor, 0o600)  # libpq ignores a password file others may read
-    with os.fdopen(descriptor, "rb") as handle:  # bytes: any other content, also one that is not text, is malformed
+    with os.fdopen(_private(path), "rb") as handle:  # bytes: any other content, also one that is not text, is malformed
         found = _PASSWORD_LINE.fullmatch(handle.read())
     if found is None:
         raise pg.PgError("the store's password file is malformed")
@@ -246,6 +252,9 @@ def ensure_device_cluster(pg_dir: Path) -> str:
     os.chmod(pg_dir, 0o700)
     if not pg.cluster_exists(pg_dir):
         _create_cluster(pg_dir, store_password(pg_dir))
+    # the first login below already reads the password file: one others may read is 0600 again before it
+    with contextlib.suppress(FileNotFoundError):
+        os.close(_private(pg_dir / PASSFILE))
     dsn = make_conninfo(pg.start_cluster(pg_dir), password="", passfile=str(pg_dir / PASSFILE))
     # a server that another process is still starting answers no login yet: wait for it before asking it anything
     pg.wait_ready(dsn)

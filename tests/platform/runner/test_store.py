@@ -1153,7 +1153,8 @@ def _mode(path: Path) -> int:
 def test_a_new_store_accepts_only_its_role_with_the_password(tmp_path: Path) -> None:
     """The device's own cluster is created with the password: no login over 127.0.0.1 without it or with another one,
     none of another role (even with that role's own password); the DSN names the password file, never the password,
-    and no copy of the password stays beside it."""
+    and no copy of the password stays beside it. A start of the existing cluster first gives a password file others may
+    read 0600 again."""
     pg_dir = tmp_path / "pg"
     try:
         dsn = start_store(pg_dir)
@@ -1178,6 +1179,11 @@ def test_a_new_store_accepts_only_its_role_with_the_password(tmp_path: Path) -> 
         stop_store(pg_dir)
         assert start_store(pg_dir) == dsn
         assert _logs_in(pg_dir) is False
+        # a password file others may read (libpq would ignore it) is 0600 again before the start's first login
+        stop_store(pg_dir)
+        (pg_dir / PASSFILE).chmod(0o644)
+        assert start_store(pg_dir) == dsn
+        assert (_mode(pg_dir / PASSFILE), store_auth(pg_dir, dsn)) == (0o600, AUTH_METHOD)
         # a lost password file is never replaced by a new password the role does not know
         (pg_dir / PASSFILE).unlink()
         with pytest.raises(PgError, match="password"):  # the server asks for the password the start no longer has
