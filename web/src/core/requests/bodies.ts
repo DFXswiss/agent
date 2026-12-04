@@ -26,6 +26,8 @@ export const REQUEST_KINDS = [
   'github.pull_status',
   'vnc.open',
   'mac.restore',
+  'process.profile',
+  'terminal.attach',
 ] as const;
 export type RequestKind = (typeof REQUEST_KINDS)[number];
 
@@ -47,6 +49,7 @@ export const FAILURE_CODES = [
   'github_not_connected',
   'forbidden',
   'no_screen',
+  'no_terminal',
 ] as const;
 export type FailureCode = (typeof FAILURE_CODES)[number];
 /** Client code of a request the hub failed (device no longer eligible, or replaced by a newer one of its kind). */
@@ -275,7 +278,10 @@ export function validRequestBody(kind: RequestKind, body: unknown, followUp: boo
       );
     case 'vnc.open':
     case 'mac.restore':
-      // the agent tool opens the remote screen (ADR-106) and asks for a DFU restore (ADR-325); the browser sends neither
+    case 'process.profile':
+    case 'terminal.attach':
+      // the agent tool opens the remote screen (ADR-106), asks for a DFU restore (ADR-325), a profile (ADR-465) and a
+      // terminal (ADR-544); the browser sends none of them
       return false;
   }
 }
@@ -383,7 +389,10 @@ export function checkResponseBody(kind: RequestKind, body: unknown): ResponseBod
         return registered.get(kind)?.response(body) ?? false;
       case 'vnc.open':
       case 'mac.restore':
-        // only its failure is shown (the agent tool reads the rest; mac.restore: ADR-325 section 6b)
+      case 'process.profile':
+      case 'terminal.attach':
+        // only its failure is shown (the agent tool reads the rest; mac.restore: ADR-325 section 6b; terminal.attach:
+        // ADR-544)
         return false;
     }
   })();

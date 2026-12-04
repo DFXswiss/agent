@@ -1145,7 +1145,10 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   speichern alles in Textform. Claude Code muss in Textform protokolliert werden.“
 - **Bezug:** hebt die gespeicherte Terminalansicht ([ADR-016](adr/016-stored-read-only-terminal.md)) und die
   Claude-Code-Ansicht als Standard ([ADR-105](adr/105-claude-code-view-as-task-default.md)) auf, soweit sie auf einer
-  Terminalaufzeichnung beruhen; die Ansicht einer Session zeigt ihr Textprotokoll.
+  Terminalaufzeichnung beruhen; die Ansicht einer Session zeigt ihr Textprotokoll. Das Fenster von
+  [E-56](#e-56) ist ein `tmux attach` über SSH; nach der Klarstellung vom 2026-12-04 ist das keine Ausnahme: seine
+  Bytes gehen live und Ende-zu-Ende verschlüsselt zwischen dem Rechner der Person und der VM und werden nirgends
+  gespeichert oder aufgezeichnet.
 - **Umsetzung:** gebaut – Aufzeichnung in Gast, Runner, Hub und Web entfernt; der Tab „Claude Code“ und die
   Session-Ansicht zeigen das Textprotokoll; vorhandene Aufzeichnungen löscht der Gast beim Start (Journal,
   `terminal.cast`), der Runner vor seinem ersten Push (Outbox) und der Hub mit `agent-hub storage-cleanup --phase
@@ -1318,7 +1321,9 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   `via_agent`. Die lokale Session von E-47 ist
   entfernt (ADR-484, Abschnitt „The local session is removed“): `window install` entfernt das Icon „DFX Agent“ und
   beendet den alten tmux-Server der lokalen Sessions mit ihrem Claude Code und die alte Bridge; der Hub beendet noch
-  laufende lokale Sessions mit dem Grund `local_session_removed` (Migration `0076_local_sessions_removed`).
+  laufende lokale Sessions mit dem Grund `local_session_removed` (Migration `0076_local_sessions_removed`). **Geändert
+  durch [E-56](#e-56):** das Fenster ist ein echtes `tmux attach` über SSH an die Pane der Hauptsession, `window new`
+  fragt nicht mehr nach einem Text; das Textprotokoll bleibt als `window log`.
 
 <a id="e-52"></a>
 
@@ -1334,7 +1339,8 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   wer in einen Task schreiben darf (Rechte), der signierte Nachweis, wer was über die Plattform geschrieben hat
   (Prompts bleiben signierte Ereignisse, ein getippter Turn handelt für niemanden: keine persönlichen Zugangsdaten),
   die Verschlüsselung gegenüber dem Hub und [E-46](#e-46) (nur Text: nichts von Bildschirm, Terminal oder Video wird
-  aufgezeichnet oder übertragen).
+  aufgezeichnet oder gespeichert; die Live-Übertragung des Fensters von [E-56](#e-56) ist nach der Klarstellung vom
+  2026-12-04 erlaubt).
 - **Wortlaut:** auf die Regel, dass die Plattform kein direktes Tippen ins Terminal einer Plattform-Session erlaubt
   ([§6 Punkt 7](#k-6-b7) und was daraus folgt): „die regel ist dumm und muss vollständig entfernt werden“
 - **Bezug:** **ersetzt [§6 Punkt 7](#k-6-b7)** in seinem Verbot („ausdrücklich read-only“, „Prompts werden nur über die
@@ -1574,6 +1580,54 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   [spec/06-web.md](spec/06-web.md) §3.7, [spec/11-agent-access.md](spec/11-agent-access.md) §13 und dem
   [Schlüsselmodell](key-model.md); gebaut wird in den Paketen AUTH-02 … AUTH-08 (ADR-563 §16); offene Abweichung in
   [Teil D](#d-offen).
+
+<a id="e-56"></a>
+
+### E-56 – Das lokale Fenster ist ein echtes `tmux attach` über SSH an die Cloud-Session
+
+- **Datum:** 2026-12-03
+- **Regel:** Das lokale Fenster ([E-51](#e-51)) – ein Doppelklick auf das Programm „DFX Cloud Task“, `window new` und
+  `window open <task>` – ist ein echtes `tmux attach` über OpenSSH an die tmux-Pane der Hauptsession in ihrer VM: die
+  Person arbeitet im echten Claude Code des Tasks, genau wie mit einem lokalen `claude` in tmux (ganze Fläche,
+  Farben, Grösse, Scrollen, Maus, Kopieren und Einfügen, alle Tasten, weil es tmux über SSH ist). Claude Code läuft in
+  der VM des Tasks auf den Claude-Abos der Plattform, nie auf dem Rechner der Person. `window new` fragt nichts: es
+  legt den Task an, dessen Hauptsession ohne ersten Prompt startet, und hängt das Fenster an, sobald ihre Pane da ist
+  (bis dahin sagt eine Zeile, dass sie startet). Schliessen, Ruhezustand oder ein ausgeschalteter Rechner halten die
+  Session nicht an; erneutes Öffnen hängt wieder an. Schreibend hängt nur an, wer in den Task schreiben darf; wer ihn
+  nur lesen darf, bekommt `tmux attach -r`; wer ihn nicht lesen darf, wird abgewiesen. Es gibt kein selbstgebautes
+  Terminal-Rendering, kein Abgreifen der Pane und kein eigenes Tastenprotokoll: der Weg ist Standard-OpenSSH und tmux.
+  Die VMs sind nicht direkt erreichbar; der Hub und das Gerät leiten nur die verschlüsselten Bytes der
+  SSH-Verbindung weiter (SSH ist die Ende-zu-Ende-Verschlüsselung), speichern nichts davon und sehen weder Bildschirm
+  noch Tasten.
+- **Wortlaut:** Hintergrund: Der Auftraggeber arbeitete mit Claude Code auf einem entfernten Mac über ein Skript von
+  rund 97 Zeilen (Doppelklick, SSH, `tmux new -A`, das echte Claude-Code-TUI lokal, alles läuft entfernt); es
+  funktionierte sofort. Die Plattform baute stattdessen ein Textprotokoll-Fenster ([E-51](#e-51)) und plante eine
+  selbstgebaute Bildschirm-Übertragung (Pull Request #537, dort als E-53 geführt; auf `develop` trägt E-53 die
+  Landing-Page). Die Worte des Auftraggebers (der interne Name des entfernten Macs ist wie in Teil B üblich durch
+  „[…]“ ersetzt):
+  > es muss zwingend auf agent laufen mit den claude abos die bei agent hinterlegt sind, […] steht nicht zur option
+
+  auf die Frage, ob es sich genau so anfühlen muss wie mit dem Skript für den entfernten Mac:
+  > ich bin nicht dein versuchskaninchen
+
+  und auf den Vorschlag „dein Rechner hängt sich per SSH direkt an das tmux in der Cloud-VM, wo Claude Code auf den
+  Abos der Plattform läuft; nichts wird nachgebaut; die nachgebaute Bildschirm-Übertragung entfällt; dafür braucht es
+  einen direkten Zugang von deinem Rechner zur VM, den die Plattform heute nicht hat“:
+  > ja das will ich!
+- **Bezug:** **ersetzt den Übertragungsweg der in #537 geplanten Bildschirm-Übertragung** (dort E-53): kein
+  selbstgebautes Rendering, kein Abgreifen der Pane, kein eigener Tastentransport. **Ändert [E-51](#e-51):** das
+  Fenster zeigt nicht mehr das Textprotokoll mit einer Eingabezeile, sondern ist das Terminal von Claude Code selbst;
+  das Textprotokoll bleibt als `window log`; `window new` fragt nicht mehr nach einem Text. **Folgt der
+  Klarstellung zu [E-46](#e-46) vom 2026-12-04** (verboten sind nur Aufzeichnen und Speichern): Die Bytes des Terminals gehen live und Ende-zu-Ende verschlüsselt zwischen
+  dem `ssh` der Person und dem `sshd` der VM hin und her; gespeichert, aufgezeichnet oder protokolliert wird davon
+  nichts (kein `pipe-pane`, kein Abgreifen der Verbindung, nichts in Gast, Runner, Hub, Checkpoints, Sicherungen oder Web), die
+  Session wird weiter in Textform protokolliert. Folgt [E-52](#e-52) (Tippen ins Terminal ist erlaubt; ein getippter
+  Turn handelt für niemanden) und [E-49](#e-49) (das Fenster ist das Agentenwerkzeug der Person: was die Person darf,
+  darf es), [E-50](#e-50) (die Schlüssel einer Verbindung entstehen für sie und vergehen mit ihr; nichts liegt nur auf
+  einem Gerät) und [§10](#k-10) (die Person bekommt keine Shell in der VM, nur die Pane von Claude Code).
+- **Umsetzung:** gebaut – [ADR-544](adr/544-window-ssh-tmux-attach.md): Gerätanfrage `terminal.attach`, der Tunnel
+  des Hubs (das Relais der VNC-Tunnel von [ADR-106](adr/106-vnc-when-a-human-is-needed.md)), je Verbindung ein
+  `sshd -i` in der VM mit erzwungenem `tmux attach`, `window new` mit einer Hauptsession ohne ersten Prompt.
 
 ## Teil C – Auslegungen, bis der Auftraggeber anders entscheidet
 

@@ -1178,6 +1178,14 @@
       "group": "device_request"
     },
     {
+      "action": "terminal.connect",
+      "group": "device_request"
+    },
+    {
+      "action": "terminal.close",
+      "group": "device_request"
+    },
+    {
       "action": "dfx.read",
       "group": "runner"
     },
