@@ -11,9 +11,9 @@ its pull request, `adr/README.md`.)
 
 ## Context
 
-Observed on 2026-12-04 at 17:30 MEZ: dfx256 had a load of 48.6 on 36 cores and, since 17:15, twelve work VM starts that
-ended with "No capacity for a work VM became free in time" after waiting in its queue; dfx500 at the same time had a load
-of 16 and 52 free slots.
+Observed on 2026-12-04 at 16:30 UTC: one platform device had a load of 48.6 on 36 cores and, within the quarter of an
+hour before, twelve work VM starts that ended with "No capacity for a work VM became free in time" after waiting in its
+queue; another platform device at the same time had a load of 16 and 52 free slots.
 
 What the code does today:
 
@@ -21,7 +21,7 @@ What the code does today:
    the devices by the capacity warning `Capacity.low` (CPU load over the admission's bound, or less than 10 % of the RAM
    above the reserve free, where `memory_free_mib` already subtracts the RAM of the work VMs waiting in the queue,
    `agent_runner/vm/capacity.py`) and then by the free RAM. Open pull request #626 adds the CPU load to that order for
-   new and resumed main sessions. So a *new* task does not go to dfx256 while dfx500 has room.
+   new and resumed main sessions. So a *new* task does not go to the busy device while another one has room.
 2. **Everything else of a task stays where its main session is.**
    - A subagent is created on its parent's device (`agent_hub/operations/children.py`: `parent.device_id`).
    - A follow-up prompt goes to the task's current main session (`agent_hub/sessions/prompts.py`, routing), which lives
@@ -40,7 +40,7 @@ above its bound while another device is idle, and sessions wait 15 minutes for a
 
 ## Options
 
-- **A. Remote work VM:** a session on dfx256 gets its work VM on dfx500. The mirror of `/workspace`, the journal of the
+- **A. Remote work VM:** a session on one device gets its work VM on another. The mirror of `/workspace`, the journal of the
   calls and the SSH path of every tool call would cross devices; each device would have to trust and reach the others,
   and a work VM would outlive the failure of either device independently. Large and a new trust boundary; not now.
 - **B. Move the task** (this decision): the hub moves the whole task - main session, subagents and the work VMs that go
