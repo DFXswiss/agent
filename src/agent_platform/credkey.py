@@ -39,9 +39,9 @@ the newest one the tool knows (also one only a former agent wrapped above that b
 that lost eligibility is deleted first (re-signing it would launder what that device wrote), and so is a record under
 an epoch only a former agent wrapped above that bound (it opens for no reader; the result names it under `dropped`,
 the person enters that credential again, ADR-082 section 9.15; while the log of one of the user's orgs is missing or
-does not verify, a record under any epoch above the bound is unjudged and blocks instead, `Account.cred_split`); any
-other record that cannot be opened (signature, epoch, body as `contracts/credentials/<kind>.json` allows) blocks the rotation and
-nothing is deleted. A `409 version_conflict` is retried once from the start. The primary `github` record is one of
+does not verify, a record under any epoch above the bound is unjudged and blocks, `Account.cred_split`); any other
+record that cannot be opened (signature, epoch, body as `contracts/credentials/<kind>.json` allows) blocks the rotation
+and nothing is deleted. A `409 version_conflict` is retried once from the start. The primary `github` record is one of
 these records; the user's further GitHub identities (ADR-078 section 1) are re-sealed right after the rotation
 (`identities.rewrap_own`, same ID, `version + 1`; the result names `github_resealed` when it re-sealed some and
 `github_rewrap_error` with the hub's code when it failed, which `github rewrap` or the next rotation repeats). The
