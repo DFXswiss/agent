@@ -71,6 +71,7 @@ describe('the answer of a range (shared fixture)', () => {
     expect(points.map(([, value]) => value)).toEqual([null, 1000, null, 500, null]);
     for (const broken of [
       { ...range, from: 'x' },
+      { ...range, from: 5 },
       { ...range, to: undefined },
       { ...range, step: '15' },
       { ...range, rollup: 'no' },
