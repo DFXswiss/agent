@@ -220,7 +220,9 @@ export function servedText(
   );
   const access = t(`consumption.access.${found.access ?? 'none'}`);
   const lines = [
-    parts.length > 0 ? t('consumption.subscriptions', { list: parts.join('; ') }) : t('consumption.subscriptions.empty'),
+    parts.length > 0
+      ? t('consumption.subscriptions', { list: parts.join('; ') })
+      : t('consumption.subscriptions.empty'),
   ];
   if (found.access !== 'subscription') lines.push(t('consumption.subscriptions.none', { access }));
   if (found.unattributedTokens > 0)
@@ -331,7 +333,7 @@ interface MachineView {
 }
 
 const NO_SESSIONS: readonly SessionRow[] = [];
-const NO_MACHINES: MachineStates ={ workvms: [], macs: [], timedWorkvms: [], testRuns: [], jobs: [] };
+const NO_MACHINES: MachineStates = { workvms: [], macs: [], timedWorkvms: [], testRuns: [], jobs: [] };
 
 function useMachines(
   org: string,
@@ -636,9 +638,7 @@ export function ConsumptionTab({ orgId, taskId }: TaskTabProps) {
     () =>
       read.status === 'ready'
         ? [
-            ...read.found.sessions.map(
-              (session): Item => ({ kind: 'session', row: session, name, now: machines.now }),
-            ),
+            ...read.found.sessions.map((session): Item => ({ kind: 'session', row: session, name, now: machines.now })),
             ...read.found.workvms.map((vm): Item => ({ kind: 'workvm', row: vm })),
             ...machines.figures.testRuns.map((run): Item => ({ kind: 'test', row: run, now: machines.now })),
             ...machines.figures.jobs.map((job): Item => ({ kind: 'job', row: job, now: machines.now })),

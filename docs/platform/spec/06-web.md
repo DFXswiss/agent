@@ -992,7 +992,12 @@ and with "Reload" (a failed re-read keeps the figures shown; a first read that f
 - **Per session, work VM, test run and job** (`consumption.breakdown`, windowed list `task.consumption`, one order
   newest first: a session by its creation, a work VM by its newest measurement, a test run and a job by its request,
   the key breaking a tie): role (main session or subagent and its level), model, state, runtime, USD equivalent,
-  tokens, comparison value, charges, CPU and memory per session; measured runtime, CPU and memory per work VM; per
+  tokens, comparison value, charges, CPU and memory per session, and the Claude subscriptions that served it
+  (`consumption.session.subscriptions`, ADR-103 §5): each named - an own record as "My subscriptions" names it (the
+  records are opened once, only when an own record served a session), another person's "Subscription of <person>" -
+  with its tokens, its share of the session's tokens, its first and last use and "(in use now)" for the current one;
+  "now on no subscription (<access>)" for a session on an API key, the platform or not started; the tokens no
+  subscription holds; "not reported by the hub" from an older hub; measured runtime, CPU and memory per work VM; per
   test run and per job requested at, waiting, run time, result and reserved size (cores, memory; "dedicated Mac" for a
   job of a Mac). When the hub cut the list (1000 rows) a line says so; the summary covers all.
 

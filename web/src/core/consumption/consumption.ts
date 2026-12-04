@@ -316,7 +316,8 @@ function session(row: Record<string, unknown>): SessionRow | null {
   if (typeof row.session_id !== 'string' || typeof row.state !== 'string') return null;
   const createdAt = time(row.created_at);
   const subscriptions = sessionSubscriptions(row.subscriptions);
-  if (modelId === undefined || costBasis === undefined || createdAt === null || subscriptions === undefined) return null;
+  if (modelId === undefined || costBasis === undefined || createdAt === null || subscriptions === undefined)
+    return null;
   const [depth, runtimeMs, valueMicroUsd, chargedMicroUsd] = numbers as number[];
   return {
     ...tokens,

@@ -1,0 +1,171 @@
+// U-WEB-consumption (ADR-103 section 5, the owner's bug of 2026-12-04): every session row of the tab "Consumption"
+// names the Claude subscriptions that served it - an own record as "My subscriptions" names it (opened in the browser,
+// only when an own record served a session), another person's as "Subscription of <person>" - with its tokens, its
+// share of the session's tokens, its first and last use and the one in use now; a session on no subscription says so
+// with its access; the tokens no subscription holds; an older hub's answer says "not reported".
+import { screen, waitFor } from '@testing-library/react';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { sessionSubscriptions, taskConsumption } from '../../src/core/consumption/consumption';
+import { setPhase } from '../../src/core/store/slices/session';
+import { putTasks, type TaskRow } from '../../src/core/store/slices/tasks';
+import { KIND } from '../../src/core/subscriptions/subscriptions';
+import { ConsumptionTab } from '../../src/ui/task-tabs/consumption/ConsumptionTab';
+import { CHILD, consumptionBody, MAIN } from '../core/consumption/world';
+import { credWorld, type CredWorld, storedRecord, SUBSCRIPTION } from '../core/credentials/world';
+import { taskRow } from '../core/tasks/world';
+import { mount, TASK } from './chat-world';
+
+const NOW = Date.parse('2026-12-04T12:00:00.000Z');
+const SUB = '0190f000-0000-7000-8000-000000000601';
+const OTHER = '0190f000-0000-7000-8000-000000000602';
+const STRANGER = '0190f000-0000-7000-8000-0000000000c3';
+
+const served = (id: string, owner: string, tokens: number, share: number, primary = false) => ({
+  subscription_id: id,
+  owner_id: owner,
+  primary,
+  first_at: '2026-12-04T10:00:00.000Z',
+  last_at: '2026-12-04T11:55:00.000Z',
+  requests: 3,
+  input_tokens: tokens,
+  output_tokens: 0,
+  cache_read_tokens: 0,
+  cache_write_tokens: 0,
+  tokens,
+  token_share: share,
+});
+
+/** The answer with the subscriptions of the main session and of the subagent (undefined: none sent, an older hub). */
+function body(main: unknown, child: unknown): Record<string, unknown> {
+  const found = consumptionBody(TASK);
+  const [first, second] = found.sessions as Record<string, unknown>[];
+  const rows = [
+    child === undefined ? first : { ...first, subscriptions: child },
+    main === undefined ? second : { ...second, subscriptions: main },
+  ];
+  return { ...found, sessions: rows };
+}
+
+async function world(answer: (t: CredWorld) => unknown): Promise<CredWorld> {
+  const t = await credWorld();
+  setPhase(t.store, 'unlocked');
+  t.client.on('GET /v1/me/subscriptions', () => ({
+    subscriptions: [
+      {
+        id: SUB,
+        owner_id: t.me.id,
+        primary: false,
+        version: 1,
+        epoch: 1,
+        created_at: '2026-12-04T09:00:00.000Z',
+        updated_at: '2026-12-04T09:00:00.000Z',
+        reading: null,
+      },
+    ],
+  }));
+  const record = await storedRecord(t, KIND, { ...SUBSCRIPTION, name: 'Team' }, { id: SUB });
+  t.client.on(`GET /v1/subscriptions/${SUB}`, () => ({ owner_id: t.me.id, primary: false, record }));
+  putTasks(t.store, [taskRow(t, { task_id: TASK, state: 'stopped' }) as TaskRow]);
+  t.client.on(`GET /v1/tasks/${TASK}/consumption`, () => answer(t));
+  t.client.on(`GET /v1/scopes/${t.wg}/events`, () => ({ events: [], next_after: null, head: 0 }));
+  mount(t, [{ path: '/', element: <ConsumptionTab orgId={t.org} taskId={TASK} /> }], '/');
+  return t;
+}
+
+const line = (session: string) =>
+  screen
+    .getAllByTestId('consumption.session')
+    .find((node) => node.dataset.session === session)!
+    .querySelector('[data-testid="consumption.session.subscriptions"]') as HTMLElement;
+
+beforeEach(() => vi.useFakeTimers({ now: NOW, toFake: ['Date'] }));
+afterEach(() => vi.useRealTimers());
+
+describe('the subscriptions of every session', () => {
+  it('names the own subscription and another person’s, the one in use now and the tokens without one', async () => {
+    const t = await world((w) =>
+      body(
+        {
+          access: 'subscription',
+          current: { subscription_id: SUB, owner_id: w.me.id, primary: false },
+          served: [served(SUB, w.me.id, 4_000, 0.615), served(OTHER, STRANGER, 2_000, 0.3)],
+          unattributed_tokens: 500,
+        },
+        { access: 'platform', current: null, served: [], unattributed_tokens: 6_500 },
+      ),
+    );
+    await waitFor(() => expect(line(MAIN)).toHaveTextContent('Team (in use now): 4,000 tokens (61.5%)'));
+    expect(line(MAIN)).toHaveAttribute('data-current', SUB);
+    expect(line(MAIN)).toHaveTextContent('Subscription of');
+    expect(line(MAIN)).toHaveTextContent('2,000 tokens (30%)');
+    expect(line(MAIN)).toHaveTextContent('500 tokens without a subscription');
+    expect(line(MAIN)).not.toHaveTextContent('now on no subscription');
+    expect(line(CHILD)).toHaveTextContent(
+      'Subscriptions: none reported · now on no subscription (platform access) · 6,500 tokens without a subscription',
+    );
+    expect(t.client.of(`GET /v1/subscriptions/${SUB}`).length).toBe(1);
+  });
+
+  it('opens no own record when only other people’s subscriptions served, and says what an older hub did not send', async () => {
+    const t = await world(() =>
+      body(
+        { access: 'api_key', current: null, served: [served(OTHER, STRANGER, 10, 1)], unattributed_tokens: 0 },
+        undefined,
+      ),
+    );
+    await waitFor(() => expect(line(MAIN)).toHaveTextContent('now on no subscription (API key)'));
+    expect(line(MAIN)).not.toHaveTextContent('in use now');
+    expect(line(CHILD)).toHaveTextContent('Subscriptions: not reported by the hub');
+    expect(t.client.of('GET /v1/me/subscriptions')).toHaveLength(0);
+  });
+
+  it('names an own record it cannot read "subscription" and a session that never started', async () => {
+    const t = await credWorld();
+    setPhase(t.store, 'unlocked');
+    t.client.on('GET /v1/me/subscriptions', () => {
+      throw new Error('offline');
+    });
+    putTasks(t.store, [taskRow(t, { task_id: TASK, state: 'stopped' }) as TaskRow]);
+    const own = { access: null, current: null, served: [served(SUB, t.me.id, 10, 1)], unattributed_tokens: 0 };
+    t.client.on(`GET /v1/tasks/${TASK}/consumption`, () => body(own, undefined));
+    t.client.on(`GET /v1/scopes/${t.wg}/events`, () => ({ events: [], next_after: null, head: 0 }));
+    mount(t, [{ path: '/', element: <ConsumptionTab orgId={t.org} taskId={TASK} /> }], '/');
+    await waitFor(() => expect(line(MAIN)).toHaveTextContent('Subscriptions: subscription: 10 tokens (100%)'));
+    expect(line(MAIN)).toHaveTextContent('now on no subscription (not started)');
+  });
+});
+
+describe('reading the answer', () => {
+  const good = {
+    access: 'subscription',
+    current: null,
+    served: [served(SUB, STRANGER, 1, 0.5)],
+    unattributed_tokens: 1,
+  };
+
+  it('reads the subscriptions of a session, null from an older hub', () => {
+    expect(sessionSubscriptions(undefined)).toBeNull();
+    expect(sessionSubscriptions(good)).toMatchObject({ access: 'subscription', current: null, unattributedTokens: 1 });
+    expect(sessionSubscriptions({ ...good, current: { subscription_id: SUB } })?.current).toBe(SUB);
+    expect(sessionSubscriptions(good)?.served[0]).toMatchObject({ subscriptionId: SUB, ownerId: STRANGER, tokens: 1 });
+  });
+
+  it.each([
+    ['not an object', null],
+    ['no list', { ...good, served: 'x' }],
+    ['an access that is no text', { ...good, access: 7 }],
+    ['no count', { ...good, unattributed_tokens: -1 }],
+    ['a current without its ID', { ...good, current: { owner_id: STRANGER } }],
+    ['a current that is no object', { ...good, current: 'x' }],
+    ['an entry that is no object', { ...good, served: ['x'] }],
+    ['an entry without IDs', { ...good, served: [{ ...served(SUB, STRANGER, 1, 1), owner_id: 7 }] }],
+    ['an entry without a flag', { ...good, served: [{ ...served(SUB, STRANGER, 1, 1), primary: 'no' }] }],
+    ['an entry without a time', { ...good, served: [{ ...served(SUB, STRANGER, 1, 1), last_at: 'later' }] }],
+    ['an entry without a share', { ...good, served: [{ ...served(SUB, STRANGER, 1, 1), token_share: -1 }] }],
+  ])('refuses %s, and with it the whole answer', (_name, value) => {
+    expect(sessionSubscriptions(value)).toBeUndefined();
+    const answer = consumptionBody(TASK);
+    const [first, second] = answer.sessions as Record<string, unknown>[];
+    expect(taskConsumption({ ...answer, sessions: [first, { ...second, subscriptions: value }] }, TASK)).toBeNull();
+  });
+});
