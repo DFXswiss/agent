@@ -5,9 +5,10 @@
 for the range (steps of the web: 1, 5, 24 h in 5 min, 7 days in 30 min, 30 days in 2 h, 90 days in 6 h; the window
 ends with the step that holds now) page by page (`read_pages`) and computes, as the web does, per step, category and
 provider the mean of the one figure of the subscriptions listed by `subscriptions list` (`net` of the page: per
-subscription the product of the shares left of its counted windows - 5 hours and week, with `--fable` 5 hours and the fuller of the week and the week
-of Fable -, 0 % while the hub's state counts it as not usable; one without a measurement, an unreadable one and one
-whose record does not verify - `unverifiable`, ADR-082 section 9.14 - count in no total).
+subscription the product of the shares left of its counted windows - 5 hours and week, with `--fable` 5 hours and the
+fuller of the week and the week of Fable -, 0 % while the hub's state counts it as not usable; one without a
+measurement, an unreadable one and one whose record does not verify - `unverifiable`, ADR-082 section 9.14 - count in
+no total).
 The categories are those of the page: `workspace` ("DFX Workspace", every subscription sessions may use)
 and `view` ("View only", use "measure only"), each with its own total and its own gaps. A subscription counts in a step
 with its newest measurement up to the step's end, whatever its age, as on the page (the hub also gives the newest one
