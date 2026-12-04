@@ -28,11 +28,12 @@ may catch, and the series must not end on it. The task `files-watch` (`files.Wat
 the probe here sees the refusal itself, which decides a restart, and also one of the system's file table that no count
 of the process's own descriptors shows.
 
-A round whose probes all passed also reads the memory the process costs now (`procmem.memory_bytes`): above
-`RESTART_MEMORY_BYTES` it counts as refused for `memory` (2026-12-04: a runner that had grown to 5.8 GiB stalled its
-event loop on every `fork` and every full collection for 1.5 to 2.2 s, and GitHub operations of sessions stayed pending
-for a quarter of an hour until a person restarted it; the new process held 382 MiB). A memory that is not read never
-counts.
+Every round first reads the memory the process costs now (`procmem.memory_bytes`): above `RESTART_MEMORY_BYTES` the
+round counts as refused for `memory` and the probes do not run - a process that large may fail them in a way that is
+no verdict, which would end the round before its memory counted. On 2026-12-04 a runner that had grown to 5.8 GiB
+stalled its event loop on every `fork` and every full collection for 1.5 to 2.2 s, and GitHub operations of sessions
+stayed pending for a quarter of an hour until a person restarted it; the new process held 382 MiB. A memory that is
+not read never counts.
 
 Only the limits of the process itself are healed by a new process (`RESTART_REASONS`: `threads`, `open_files`,
 `memory`). Many stalls of the event loop are no such reason: they come from blocking code, which a new process runs
@@ -235,13 +236,13 @@ class SelfCheck:
 
     def look(self) -> str | None:
         """One round of probes; the refused resource or None."""
-        reason = self.look_once()
-        if reason == "threads":
-            reason = self._threads()
-        if reason is None:
-            held = self.memory_bytes()
-            if held is not None and held > self.memory_limit:
-                reason = "memory"
+        held = self.memory_bytes()
+        if held is not None and held > self.memory_limit:
+            reason: str | None = "memory"  # the probes do not run: a process this large may fail them without a verdict
+        else:
+            reason = self.look_once()
+            if reason == "threads":
+                reason = self._threads()
         now = self.clock()
         if reason is None:
             self.alarm.ok(PASS)

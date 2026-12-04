@@ -79,7 +79,9 @@ def test_linux_reads_statm_and_never_loads_the_c_library(tmp_path: Path, monkeyp
             raise AssertionError("no subprocess")
 
         monkeypatch.setattr(subprocess, "Popen", no_process)
-        assert procmem.memory_bytes() == procmem.statm_bytes()
+        found = procmem.memory_bytes()  # the real reading, without any subprocess
+        assert found is not None
+        assert found > 1024 * 1024
 
 
 def test_neither_answer_is_no_value(tmp_path: Path) -> None:

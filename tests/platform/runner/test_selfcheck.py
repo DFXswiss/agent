@@ -208,16 +208,29 @@ def test_a_minute_above_the_memory_bound_decides_one_restart() -> None:
     ]
 
 
-def test_a_refused_probe_is_named_before_the_memory_and_the_default_reader_is_the_process() -> None:
-    reads: list[int] = []
+def test_the_memory_is_read_before_the_probes_and_the_default_reader_is_the_process() -> None:
+    """A process above the bound counts as `memory` without running the probes: a process that large may fail them in
+    a way that is no verdict (`ENOMEM` of a fork, a timeout), which would end the round before its memory counted
+    (review 2 of this change). Below the bound the probes decide."""
+    probed: list[int] = []
 
-    def large() -> int:
-        reads.append(1)
-        return 8 * 1024**3
+    def probe_fails_without_a_verdict() -> str | None:
+        probed.append(1)
+        raise OSError(errno.ENOMEM, "Cannot allocate memory")
 
-    found = check.SelfCheck(io.StringIO(), Clock(), lambda: 0.0, look_once=lambda: "processes", memory_bytes=large)
-    assert found.look() == "processes"
-    assert reads == []  # the memory is read only when every probe passed
+    held = [8 * 1024**3, 1024**3]
+    found = check.SelfCheck(
+        io.StringIO(), Clock(), lambda: 0.0, look_once=probe_fails_without_a_verdict, memory_bytes=lambda: held.pop(0)
+    )
+    assert found.look() == "memory"
+    assert probed == []
+    with pytest.raises(OSError, match="Cannot allocate"):  # below the bound the probes run; their failure ends it
+        found.look()
+    assert probed == [1]
+    refused = check.SelfCheck(
+        io.StringIO(), Clock(), lambda: 0.0, look_once=lambda: "processes", memory_bytes=lambda: 0
+    )
+    assert refused.look() == "processes"
     plain = check.SelfCheck(io.StringIO(), Clock(), lambda: 0.0, look_once=lambda: None)
     assert plain.memory_bytes is procmem.memory_bytes
     assert plain.look() is None  # this test process holds far less than 4 GiB

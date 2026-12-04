@@ -83,9 +83,9 @@ document differ, this document wins; §4.6 lists the spike defects that MUST NOT
   `threads_in_system`: the same below the 90 %; `open_files`: `EMFILE`; `open_files_in_system`: `ENFILE`; `processes`:
   `EAGAIN` of `fork`) counts `agent_runner_device_self_check_failures_total{reason}` and raises the pass alarm
   (`failplace.PassAlarm`: `runner.alert pass_failing area=selfcheck pass=probe reason=<reason>` once, `pass_recovered`
-  after three passing rounds in a row). A round whose probes passed also reads the memory the process costs now
+  after three passing rounds in a row). Every round first reads the memory the process costs now
   (`agent_runner.procmem`: its physical footprint on macOS, its resident size on Linux): above 4 GiB it counts as
-  `memory` (2026-12-04: a daemon of 5.8 GiB stalled its event loop
+  `memory` and the probes do not run (2026-12-04: a daemon of 5.8 GiB stalled its event loop
   on every `fork` and full garbage collection for 1.5 to 2.2 s, and operations of sessions stayed pending for a quarter
   of an hour until a person restarted it). When a limit of the process itself (`threads`, `open_files`, `memory`) is
   still refused one minute after the first refusal, the daemon writes `runner.alert self_restart reason= failed_s=`,

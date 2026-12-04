@@ -9,6 +9,7 @@ import io
 import os
 import threading
 import time
+from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
 
@@ -193,6 +194,14 @@ def test_the_pool_counts_waiting_requests_and_timeouts(store_dsn: str) -> None:
 
 
 LARGE = store_pool.LARGE_MESSAGE_BYTES + 1
+ROOT = Path(__file__).resolve().parents[4]
+
+
+def test_the_runner_package_requires_the_psycopg_the_counting_relies_on() -> None:
+    """Rows read by `async for` count through `__anext__` (psycopg 3.3) and the retirement uses psycopg_pool's expiry
+    on return (3.3): the runner's package requires both at 3.3 or later (review 2 of this change)."""
+    lines = (ROOT / "scripts" / "macos-package" / "requirements.in").read_text(encoding="utf-8").splitlines()
+    assert {"psycopg[binary]>=3.3", "psycopg-pool>=3.3"} <= set(lines)
 
 
 def test_what_a_statement_carries_is_its_text_and_byte_values() -> None:
@@ -200,6 +209,8 @@ def test_what_a_statement_carries_is_its_text_and_byte_values() -> None:
     assert carried({"a": "xyz", "b": [b"12", "3", 4, {"nested": "json counts where it is read"}]}) == 3 + 2 + 1
     assert carried((["ab", ("cd",)],)) == 4  # an array of arrays
     assert carried(("äb€",)) == 2 + 1 + 3  # text in UTF-8 bytes, not characters
+    # a received byte value came as text, in hex: `\x` and two characters a byte; text and arrays alike
+    assert carried((b"abc", memoryview(b"de"), "fg", [b"h"]), received=True) == 8 + 6 + 2 + 4
     assert carried(None) == 0
     assert carried(5) == 0
     assert carried("a statement's parameters are never one string") == 0
@@ -222,6 +233,12 @@ async def carries(pool: Any, work: Any) -> None:
 
 async def row_in(conn: Any) -> None:
     await (await conn.execute("SELECT repeat('x', %s)::bytea", (LARGE,))).fetchone()
+
+
+async def bytes_back_in_hex(conn: Any) -> None:
+    """Half the bound out in binary, the same bytes back as text in hex: above the bound (review 2 of this change)."""
+    row = await (await conn.execute("SELECT %s::bytea", (b"z" * (LARGE // 2),))).fetchone()
+    assert len(row[0]) == LARGE // 2
 
 
 async def bytes_out(conn: Any) -> None:
@@ -286,8 +303,8 @@ async def many_out(conn: Any) -> None:
         await cur.executemany("SELECT length(%s::text)", [("m" * (LARGE // 2),), ("n" * (LARGE // 2 + 1),)])
 
 
-WAYS = (row_in, bytes_out, text_out, utf8_text_out, json_out, json_text_out, json_in, mixed_row_in, json_binary_in,
-        rows_in_parts, rows_one_by_one, named_cursor, many_out)  # fmt: skip
+WAYS = (row_in, bytes_back_in_hex, bytes_out, text_out, utf8_text_out, json_out, json_text_out, json_in, mixed_row_in,
+        json_binary_in, rows_in_parts, rows_one_by_one, named_cursor, many_out)  # fmt: skip
 
 
 def test_a_connection_that_carried_a_large_message_is_retired_and_replaced(store_dsn: str) -> None:
@@ -320,8 +337,11 @@ def test_a_statement_below_the_bound_and_a_foreign_connection_keep_their_connect
         pool = await open_pool(store_dsn, min_size=1, max_size=1)
         try:
             async with pool.connection() as conn:
-                await (await conn.execute("SELECT %s::bytea", (b"x" * (LARGE - 2),))).fetchone()
+                await (await conn.execute("SELECT %s::text", ("x" * (LARGE - 2),))).fetchone()
                 assert isinstance(conn, SizedConnection)
+                assert conn.largest == LARGE - 2
+                # byte values go out in binary: half the bound sent stays below it (`bytes_back_in_hex` receives it)
+                await (await conn.execute("SELECT length(%s::bytea)", (b"y" * (LARGE // 2),))).fetchone()
                 assert conn.largest == LARGE - 2
                 store_pool._counted(conn, None, sent=False)  # SQL NULL: nothing carried
                 # many rows below the bound are many messages, however large together (fetched at once and in parts)

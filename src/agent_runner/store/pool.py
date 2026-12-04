@@ -29,8 +29,10 @@
   therefore knows the largest message it carried (`SizedConnection`): one way the parameters of a statement, which go
   out as one message (their text and byte values and the JSON written), the other way each row it fetched, which
   comes in as one message (its text and byte values, and for each JSON column at most the largest JSON value the
-  fetch read; `SizedCursor`, `SizedServerCursor`, the JSON adapters of `configure`). Text counts in UTF-8 bytes. A
-  connection that carried a message of more than `LARGE_MESSAGE_BYTES` is retired when it comes back
+  fetch read; `SizedCursor`, `SizedServerCursor`, the JSON adapters of `configure`). Text counts in UTF-8 bytes, a
+  received byte value in its hex form (rows come as text). Limits: a row counts when it is fetched, so a row the
+  caller never fetches does not count, and JSON inside an array column (`jsonb[]`, which no daemon code reads) does
+  not count. A connection that carried a message of more than `LARGE_MESSAGE_BYTES` is retired when it comes back
   (`StorePool.putconn`): the pool closes it like an expired one and opens a fresh one in its place, so what the pool
   holds stays bounded by its size times that bound. The count of retired connections is `PoolStats.retired` (metric
   `agent_runner_store_connections_retired_total`).
@@ -109,10 +111,10 @@ class PoolStats:
     """Connections retired since the start because they carried a message above `LARGE_MESSAGE_BYTES`."""
 
 
-def carried(values: Any) -> int:
+def carried(values: Any, received: bool = False) -> int:
     """The bytes of the text and byte values of a statement's parameters or of a fetched row, and of those of an array
     among them (text in UTF-8); JSON counts where its adapter writes or reads it (`configure`), other values are small.
-    """
+    Parameters go out in binary; a received byte value came as text, in hex: twice its length and its `\\x`."""
     found = values.values() if isinstance(values, dict) else values
     if not isinstance(found, Iterable) or isinstance(found, str | bytes | bytearray | memoryview):
         return 0
@@ -120,12 +122,11 @@ def carried(values: Any) -> int:
     for value in found:
         if isinstance(value, str):
             total += len(value) if value.isascii() else len(value.encode("utf-8", "surrogatepass"))
-        elif isinstance(value, bytes | bytearray):
-            total += len(value)
-        elif isinstance(value, memoryview):
-            total += value.nbytes
+        elif isinstance(value, bytes | bytearray | memoryview):
+            size = value.nbytes if isinstance(value, memoryview) else len(value)
+            total += 2 * size + 2 if received else size
         elif isinstance(value, list | tuple):
-            total += carried(value)
+            total += carried(value, received)
     return total
 
 
@@ -179,10 +180,10 @@ def _receiving(cursor: Any) -> None:
 def _plain(row: Any, json_at: set[int], json_names: set[str]) -> int:
     """The text and byte values of a row outside its JSON columns (those count as read, `_received`)."""
     if not json_at:
-        return carried(row)
+        return carried(row, received=True)
     if isinstance(row, dict):
-        return carried({key: value for key, value in row.items() if key not in json_names})
-    return carried([value for at, value in enumerate(row) if at not in json_at])
+        return carried({key: value for key, value in row.items() if key not in json_names}, received=True)
+    return carried([value for at, value in enumerate(row) if at not in json_at], received=True)
 
 
 def _received(cursor: Any, rows: Sequence[Any]) -> None:
@@ -201,9 +202,10 @@ def _received(cursor: Any, rows: Sequence[Any]) -> None:
 
 class _Sized:
     """What a cursor of the pool counts: the parameters it sends (with the JSON among them) as one message, and each
-    row it fetches as one. A row read by `async for` counts through `__anext__`, which psycopg calls from 3.3 on (the
-    version the runner's package pins, `scripts/macos-package/requirements.lock`); no code of the daemon iterates a
-    cursor."""
+    row it fetches as one. A row read by `async for` counts through `__anext__`, which psycopg calls from 3.3 on, and
+    the retirement uses psycopg_pool's expiry on return: the runner's package requires both at 3.3 or later
+    (`scripts/macos-package/requirements.in`; the extras of `pyproject.toml` keep their values,
+    `tests/platform/test_legacy_untouched.py`). No code of the daemon iterates a cursor."""
 
     async def execute(self, query: Any, params: Any = None, **options: Any) -> Any:
         _sending(self, 0, sent=True)  # what an earlier statement left uncounted
