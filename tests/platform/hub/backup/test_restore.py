@@ -402,11 +402,14 @@ def test_two_exports_of_one_moment_disagreeing_on_a_row_are_refused(
 
 
 def test_the_newest_export_wins_for_a_changed_row(estate: Estate, target: HubDatabase) -> None:
+    """DR-01 5, what remains: every file holds the rollup cursor; changed between the exports without an audit row, it
+    passes both checks (equal heads, no file lacks it) and is restored with the newer value, never the older one."""
     first = estate.export()
     estate.hub.clock.advance(60)
     with estate.hub.pool.connection() as connection:
         connection.execute("UPDATE hub.metric_rollup_cursor SET received_through = '2026-11-22T00:00:00Z'")
     other = estate.export(estate.other_org)
+    assert _same_heads(first, other)
     assert run(target, [other, first]).startswith("restored")
     with target.admin() as admin:
         cursor = admin.execute("SELECT received_through = '2026-11-22T00:00:00Z' FROM hub.metric_rollup_cursor")
