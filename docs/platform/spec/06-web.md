@@ -351,8 +351,8 @@ settings (§3.6). Steps and endpoints: `04-crypto.md` §5.14, `03-api.md` §4.1a
 - **Email and password.** Fields email and password; at registration the password field has the strength check of
   ADR-563 §8 (a meter, the reason in words, "Generate a passphrase" filling in five words) and below it, as plain text,
   "If you lose this password, your account cannot be recovered." (`password.notice`). After "Create account" the
-  page asks for the code of the verification mail (also reached through the mail's link `/verify-email#<code>`); then
-  it signs in. Sign-in is email and password only – never a link or a code. A wrong password and an unknown email
+  page asks for the code of the verification mail (also reached through the mail's link
+  `/verify-email#<method_id>.<code>`, which carries both values); then it signs in. Sign-in is email and password only – never a link or a code. A wrong password and an unknown email
   give the same message.
 - **Key file.** Registration generates the key in the browser and downloads the key file (`agent-access-key-<first
   8 characters of the fingerprint>.json`) with the plain sentence "If you lose this file, your account cannot be

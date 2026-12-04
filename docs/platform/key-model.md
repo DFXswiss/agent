@@ -563,7 +563,7 @@ scheduler never places a resumed session on a device without the key, and the wa
 
 ### AUTH-02 – Crypto core of the one account model ([ADR-563](adr/563-one-account-model.md))
 
-The slot forms of KM-43 (`04-crypto.md` §4.1), the OPAQUE profile, credential identifiers, `KEK_pw`, `KEK_pp` and the
+The slot forms of KM-43 (`04-crypto.md` §4.1), the OPAQUE profile, client identities and record identifiers, `KEK_pw`, `KEK_pp` and the
 session binding of KM-45 (§3, §4.17), the access-key file and texts (§4.16) and `method_sig` (§4.18) in the hub
 reference, the runner copy and the web core, with the vectors `opaque.json`, `access-key.json` and `method.json` (one
 negative vector per bound field) run by all three; the KSF output cross-checked with pyca `Argon2id`; the CSP of

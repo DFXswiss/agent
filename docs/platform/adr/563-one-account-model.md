@@ -92,7 +92,10 @@ Status: Accepted (2026-12-04, AUTH-01; the owner's rule E-55 and the owner's dec
    `begin` counts, a successful `finish` returns its count), on top of the anonymous limit (`03-api.md` §1). Every
    OPAQUE login counts against these limits, whatever endpoint carries it: `password/login/begin`, a proof ceremony
    with a password (`me/proof/begin` with `ke1`, §7.2) and the passphrase unlock (per credential, §6.2). A signed-in
-   session therefore cannot test passwords faster than an anonymous caller.
+   session therefore cannot test passwords faster than an anonymous caller. A **registration** never evaluates the
+   OPRF key of an existing record: the server's credential identifier is a record identifier the hub draws fresh at
+   every registration `begin` (`04-crypto.md` §3, §4.17), so `register/begin` (any of the three registration paths) is
+   no guessing oracle and needs no attempt limit of its own.
 7. **Argon2id with an individual salt.** In OPAQUE the KSF salt is fixed (RFC 9807); the per-account individuality
    comes from the OPRF output, which is keyed by the hub's secret and the account's handle. This meets the purpose of
    "Argon2id mit individuellem Salt" (no precomputation across accounts, one Argon2id run per guess and account) and is
@@ -105,18 +108,20 @@ Status: Accepted (2026-12-04, AUTH-01; the owner's rule E-55 and the owner's dec
 
 ### 4. Email: the login handle of the password method
 
-1. The email address is the **handle** of a password method, nothing else. Normalisation: Unicode NFC, trimmed, lower
-   case as a whole, at most 254 characters, exactly one `@` with non-empty parts and a domain with a dot, no space or
-   control character (`04-crypto.md` §4.17). Passkey and key methods have no email.
+1. The email address is the **handle** of a password method, nothing else. It is normalised and checked exactly as
+   `04-crypto.md` §4.17 defines (the one definition). Passkey and key methods have no email.
 2. **Verified once, when it is added.** Adding a handle (at registration or later) sends one verification mail with a
-   16-byte code (as a typed code and as a link with the code in the fragment); entering it verifies the handle. The
+   16-byte code (as a typed code and as a link with the method ID and the code in the fragment); entering it verifies
+   the handle. The
    verification is not a login factor: no login ever sends a mail, a link or a code ("kein Magic Link und kein
    E-Mail-Einmalcode").
 3. **Uniqueness only for verified handles.** Only a verified handle finds a password record at login, and a handle is
-   verified for at most one method. An unverified handle is a reservation of its method only; it expires after 24 h
-   (the handle is removed from the method; the account of an unfinished registration is removed by the existing 24 h
-   job). A verification of a handle that another method holds verified fails with `handle_taken` – shown only to the
-   person who just proved control of that mailbox, so registration is no oracle for others.
+   verified for at most one method. An unverified handle is a reservation of its method only; it expires after 24 h:
+   a password method whose handle was never verified is then removed with its record and slot (the account of an
+   unfinished registration is removed by the existing 24 h job), and a pending new handle of a verified method simply
+   lapses (§3.8). A password method counts as a sign-in method (`last_method`, §7.3) only while its handle is
+   verified. A verification of a handle that another method holds verified fails with `handle_taken` – shown only to
+   the person who just proved control of that mailbox, so registration is no oracle for others.
 4. **Email never opens anything and is never a recovery path.** There is no reset endpoint and no flow in which a mail
    gives access to an account or its data. A taken-over mailbox gives the attacker nothing but the ability to verify a
    handle of an account it already controls.
@@ -153,7 +158,7 @@ Status: Accepted (2026-12-04, AUTH-01; the owner's rule E-55 and the owner's dec
    - **Registration:** the browser shows a plain, non-blocking notice that this passkey gives no PRF and that this
      combination does not reach the highest security level, and asks for a passphrase (strength §8; the recovery notice
      of §9). The passphrase is registered with OPAQUE under the passkey's credential (`passphrase:<credential>`, the
-     credential identifier and `KEK_pp` of `04-crypto.md` §3). The registration is **not** withdrawn.
+     client identity and `KEK_pp` of `04-crypto.md` §3). The registration is **not** withdrawn.
    - **Sign-in:** an already authorised decryption state – the device key of "Stay signed in" / "Remember this
      browser" (ADR-102, `AAD = P‖"device-bundle\0"‖user_id`) – unlocks without a question; otherwise the passphrase is
      asked for (`POST /v1/passphrase/unlock/begin|finish`, signed by the new session; limits of §3.6 per credential).
@@ -179,14 +184,15 @@ Status: Accepted (2026-12-04, AUTH-01; the owner's rule E-55 and the owner's dec
    passkey assertion, OPAQUE login, access-key signature; `04-crypto.md` §5.14.5). A request signed by an access key
    is a proof by itself. The ceremony replaces `POST /v1/me/recovery/begin`, which stays as its alias for one release.
 3. **Removal** of a method deletes its slot and its record; the last sign-in method cannot be removed (`last_method`,
-   generalising `last_passkey`). The optional recovery code is not a sign-in method.
+   generalising `last_passkey`; a password method counts only while its handle is verified, §4.3). The optional
+   recovery code is not a sign-in method.
 4. **No reset.** No endpoint resets a password, a passphrase or an email to open an account; "forgot password" means
    another method or the recovery code, otherwise the identity is lost (§9).
 
 ### 8. Strength of passwords and passphrases
 
-1. A password or passphrase is accepted only when its estimated number of guesses is at least 2^60 (zxcvbn
-   `guesses_log10` ≥ 18.07, which implies score 4), or when it is a passphrase the client generated with at least five
+1. A password or passphrase is accepted only when zxcvbn's estimated number of guesses (`guesses`) is at least 2^60
+   (which implies score 4), or when it is a passphrase the client generated with at least five
    words drawn uniformly from a list of 7776 words (the EFF large list; 5 words ≈ 64.6 bits). Short PINs never pass.
 2. The same check runs in the web client and in the agent tool: the estimator is zxcvbn 4.4.2 with its own frequency
    lists – in the web client the original JavaScript library (`zxcvbn` 4.4.2 on npm), in the agent tool its Python
@@ -271,7 +277,7 @@ operator ever holds an identity or a slot key.
 | Inactive accounts under full root | Nothing on the hub opens a slot without a secret of the account | The platform-key exception (§12) for credential records; offline guessing of weak passwords (row above) |
 | Email takeover | The handle opens nothing and is no recovery path (§4.4) | – |
 | Server-side "reset" or method add | `method_sig` of the identity, no reset endpoint (§7) | Denial: a hub can delete records or slots |
-| Online guessing | Limits of §3.6 per source and handle; fake records | Slow guessing of weak secrets within the limits |
+| Online guessing | Limits of §3.6 per source and handle; fake records; registration is no oracle (fresh record identifier) | Slow guessing of weak secrets within the limits. Anyone who knows an email address can use up the 20 attempts per day of that handle and so block its password sign-in for the day (the recovery limit has no such effect, its identifier is secret); the account's other methods and a "Stay signed in" browser still work |
 | Secrets already stolen (a password, a key file, a recovery code) | Removal of that method; a new recovery code | What was read before; with the identity itself, everything until the account rotates (no rekey, ADR-082 §5) |
 
 ### 14. Frontend/API parity
@@ -328,7 +334,8 @@ same and what differs:
    it adds, a PRF method included.
 3. **Different – the domain prefix.** Every label is used under the product's own prefix: `P_product = "<product>/v1/"`,
    a protocol constant of that product (not a host name of a deployment), in every HKDF info, AAD, signature text, the
-   OPAQUE credential identifier and the OPAQUE server identity (the OPAQUE context stays empty, `04-crypto.md` §4.17). A signature, ciphertext or OPAQUE record made for one product is never
+   OPAQUE client identity, the OPAQUE record identifier and the OPAQUE server identity (the OPAQUE context stays
+   empty, `04-crypto.md` §4.17). A signature, ciphertext or OPAQUE record made for one product is never
    accepted by another. This platform's prefix stays `agent.dfx.swiss/v1/`.
 4. **Storage of encrypted secrets.** A service that stores the slots stores ciphertexts only, never a seed, a private
    key or a KEK in plaintext (owner's decision 7: encrypted wallet seeds may be stored; such a service's own rule that
@@ -361,6 +368,10 @@ rule is never deleted):
 | Rows that tell an account of an agent alone from an account of a person; the kind `person` | `agent-parity.md` (Actions, Without a person) | §10, §14 |
 | E2E-30, E2E-54, E2E-63 | `spec/07-testing.md` §2.1 | §6, §10, §14 |
 | Invitation and first login: passkey with PRF, PRF required | `spec/00-overview.md` §8, `PLATFORM-DESIGN.md` §4 | §1, §6 |
+| Register rows citing E-12, `last_passkey`, the person's passkey gesture (A3, E-27), `prf_missing` | `spec/15-prerequisites.md` §5 | §6, §7.3, §10.4 |
+| Slots `passkey:` and `recovery` only; `browser_session.credential_id` required | `spec/02-data-model.md` §2 | §1.4, §2.2 |
+| "A new passkey must deliver PRF"; the unlock order without PRF | ADR-006 | §6 |
+| The pairing confirmed by the passkey gesture | ADR-067 | §10.4 |
 
 Each of these places carries a pointer here. The texts that describe the built behaviour to its users or encode it –
 the agent guide `src/agent_platform/guide.md` (served as `/agents.md`) and the tests that encode the split – change

@@ -9,7 +9,7 @@ and announces what the packages AUTH-02 … AUTH-08 change. Each of them writes 
   `email-verify`, `email-resend`, `keys-register`, `keys-login-begin|finish`, `passphrase-register-begin|finish`,
   `passphrase-unlock-begin|finish`, `me-proof-begin`, `me-methods-password-begin|finish`, `me-methods-key`,
   `me-methods-delete`, `me-bundles-get`; changed: `me` (`methods`, `passkeys` kept for one release), `me-bundles-put`
-  (every slot, `method_sig`, the proof), `passkeys-register-finish` (`method_id`, `method_sig`), `recovery-finish`
+  (every slot, `method_sig`, the proof), `passkeys-register-finish` (`method_id`, `recovery.method_sig`), `recovery-finish`
   (optional `session_pub`).
 - Deprecated for one release, then `410`: `agent-accounts-create` (replaced by `keys-register`) and
   `me-recovery-begin` (an alias of `me-proof-begin`).

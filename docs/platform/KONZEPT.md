@@ -1723,7 +1723,8 @@ anders entscheidet; dahinter steht die Rangfolge (die jüngere ausdrückliche Au
 - [§3 Punkt 8](#k-3-b8): Die beiden Servernamen der initialen Serverzuordnung sind durch „[…]“ ersetzt. Gemeint ist:
   ein DFX-Server betreibt den Hub (`agent-core`), ein anderer die DFX-Cloud-Sessions (in der Spezifikation „hub
   device“ und „runner device“).
-- In Teil B sind interne Namen in den Zitaten von [E-06](#e-06), [E-10](#e-10) und [E-14](#e-14) gekürzt.
+- In Teil B sind interne Namen in den Zitaten von [E-06](#e-06), [E-10](#e-10) und [E-14](#e-14) gekürzt; im Zitat
+  der Entscheide von [E-55](#e-55) die Namen von Repositories anderer Produkte.
 
 <a id="d-offen"></a>
 
