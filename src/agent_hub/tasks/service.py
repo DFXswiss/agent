@@ -358,7 +358,12 @@ def create_task(
             context, connection, user=user, wg_id=wg_id, requested=requested, now=now, captured=captured
         )
         stored = append_events(
-            connection, list(events), author or str(user), now=now, root_key=context.config.platform_root_key
+            connection,
+            list(events),
+            author or str(user),
+            now=now,
+            root_key=context.config.platform_root_key,
+            created_tasks={str(task_id): str(wg_id)},
         )
         if any(item.replayed for item in stored):
             if not all(item.replayed for item in stored):
