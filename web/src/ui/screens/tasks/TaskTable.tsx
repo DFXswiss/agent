@@ -69,6 +69,11 @@ export interface TaskTableProps {
   readonly empty: ReactNode;
   /** The organization overview's approved list or board presentation; absent keeps the ordinary linked rows. */
   readonly presentation?: OverviewPresentation;
+  /**
+   * Narrows only the list presentation through `boardFilterKey`. `undefined` from that key is an empty list and
+   * makes no request. The board keeps one query per stage of `state`.
+   */
+  readonly listStage?: BoardStage | null;
 }
 
 /**
@@ -166,6 +171,7 @@ export function TaskTable({
   showWorkgroup = false,
   empty,
   presentation,
+  listStage = null,
 }: TaskTableProps) {
   const { app } = useAppEnv();
   const { t, error } = useI18n();
@@ -200,7 +206,13 @@ export function TaskTable({
       >,
     [query, stageKeys],
   );
-  const listData = useLoadedOverview(query, !board);
+  // A stage the other filters cannot meet is an empty list and makes no request, as a board column does.
+  const listState = listStage == null ? state : boardFilterKey(state, listStage);
+  const listQuery = useMemo(
+    () => ({ ...query, state: listState === undefined ? null : listState }),
+    [query, listState],
+  );
+  const listData = useLoadedOverview(listQuery, !board && listState !== undefined);
   const waitingData = useLoadedOverview(stageQueries.waiting, board && stageKeys.waiting !== undefined);
   const workingData = useLoadedOverview(stageQueries.working, board && stageKeys.working !== undefined);
   const noAgentData = useLoadedOverview(stageQueries['no-agent'], board && stageKeys['no-agent'] !== undefined);
@@ -237,7 +249,7 @@ export function TaskTable({
     () => BOARD_STAGES.flatMap((stage) => (stageKeys[stage] === undefined ? [] : [stageQueries[stage]])),
     [stageKeys, stageQueries],
   );
-  const listScanQueries = useMemo(() => [query], [query]);
+  const listScanQueries = useMemo(() => (listState === undefined ? [] : [listQuery]), [listQuery, listState]);
   const scanQueries = board ? boardScanQueries : listScanQueries;
   const rows = useMemo(
     () =>
@@ -385,7 +397,7 @@ export function TaskTable({
           rowAttributes={taskRowAttributes}
           hasMore={paging && listData.view.binding !== null}
           loading={listData.view.busy}
-          onLoadMore={() => void loadOverviewMore(app.tasks, query)}
+          onLoadMore={() => void loadOverviewMore(app.tasks, listQuery)}
         />
       ) : board || rows.length > 0 ? (
         <OverviewPresentationView
@@ -397,7 +409,7 @@ export function TaskTable({
           stages={boardPresentation}
           hasMore={paging && listData.view.binding !== null}
           loading={listData.view.busy}
-          onLoadMore={() => void loadOverviewMore(app.tasks, query)}
+          onLoadMore={() => void loadOverviewMore(app.tasks, listQuery)}
         />
       ) : null}
       {filtering && ready && code === null && <ScanStatus scan={scan} />}
@@ -429,8 +441,16 @@ export function ScanStatus({ scan }: { readonly scan: SearchScan }) {
   );
 }
 
-/** The state filter of a task list. */
-export function StateFilter({ value, onChange }: { value: string | null; onChange: (state: string | null) => void }) {
+/** The state filter of a task list. `testId` stays `tasks.filter` for the workgroup list. */
+export function StateFilter({
+  value,
+  onChange,
+  testId = 'tasks.filter',
+}: {
+  value: string | null;
+  onChange: (state: string | null) => void;
+  testId?: string;
+}) {
   const { t } = useI18n();
   const id = useId();
   return (
@@ -443,7 +463,7 @@ export function StateFilter({ value, onChange }: { value: string | null; onChang
         className="min-h-11 rounded border border-gray-300 px-2"
         value={value ?? ''}
         onChange={(event) => onChange(event.target.value === '' ? null : event.target.value)}
-        data-testid="tasks.filter"
+        data-testid={testId}
       >
         <option value="">{t('tasks.filter.all')}</option>
         {TASK_STATES.map((name) => (

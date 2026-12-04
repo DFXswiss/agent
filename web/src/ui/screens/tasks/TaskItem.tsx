@@ -181,6 +181,23 @@ export function TaskTitle({ title, testId = 'tasks.row.title' }: { readonly titl
   );
 }
 
+/** The agent state the row badge used to show, including an overview hint that overrides a contradictory record. */
+export function useTaskAgent(item: TaskItemData): AgentState {
+  const { app } = useAppEnv();
+  const { row, attention, overview = null } = item;
+  const main = row.main_session_id;
+  const session = useStore(
+    (store) => (main === null ? null : (store.tasks.sessions[main]?.row.state ?? null)),
+    app.store,
+  );
+  const syntheticHint = overview !== null && (attention === null || overviewOf(attention) !== overview);
+  return agentState({
+    attention: syntheticHint ? overviewHint(overview, row) : attention,
+    task: row,
+    session: syntheticHint ? null : session,
+  });
+}
+
 /** The agent state from the real attention/session data, or from the authoritative overview that listed the row. */
 export function TaskState({
   item,
@@ -190,24 +207,12 @@ export function TaskState({
   readonly testId?: string;
 }) {
   const { t } = useI18n();
-  const { app } = useAppEnv();
-  const { row, attention, overview = null } = item;
-  const main = row.main_session_id;
-  const session = useStore(
-    (store) => (main === null ? null : (store.tasks.sessions[main]?.row.state ?? null)),
-    app.store,
-  );
-  const syntheticHint = overview !== null && (attention === null || overviewOf(attention) !== overview);
-  const state = agentState({
-    attention: syntheticHint ? overviewHint(overview, row) : attention,
-    task: row,
-    session: syntheticHint ? null : session,
-  });
+  const state = useTaskAgent(item);
   return (
     <span
       className={`self-start rounded px-2 text-xs ${BADGE[state] ?? 'bg-gray-100 text-gray-800'}`}
       data-testid={testId}
-      data-state={row.state}
+      data-state={item.row.state}
       data-agent={state}
     >
       {t(`attention.state.${state}`)}

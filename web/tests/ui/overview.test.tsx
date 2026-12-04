@@ -2,7 +2,7 @@
 // readable workgroups only (an unreadable one is never requested nor offered), the merged rows with their workgroup,
 // the filters (state, workgroup, only mine, title search), the empty states, errors with retry, "Load more", and the
 // fallback when the chosen workgroup is no longer readable. The Playwright spec runs the same screen against the hub.
-import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { createMemoryRouter, RouterProvider } from 'react-router-dom';
 import { describe, expect, it, vi } from 'vitest';
 import { createI18n } from '../../src/core/i18n';
@@ -198,17 +198,21 @@ describe('task overview', () => {
       'Research',
       'Default',
     ]);
-    expect(screen.getAllByTestId('tasks.row.owner').map((node) => node.textContent)).toEqual(['Bob', 'Ada', 'Ada']);
+    const owners: string[] = [];
+    for (const title of ['Weekly report', 'Market report', 'Invoice check']) {
+      const row = screen
+        .getAllByTestId('tasks.row')
+        .find((node) => within(node).getByTestId('tasks.row.title').textContent === title)!;
+      expect(within(row).queryByTestId('tasks.row.owner')).toBeNull();
+      fireEvent.click(within(row).getByTestId('tasks.row.preview'));
+      owners.push(within(screen.getByTestId('tasks.preview')).getByTestId('tasks.row.owner').textContent ?? '');
+    }
+    expect(owners).toEqual(['Bob', 'Ada', 'Ada']);
     const requested = listed(t);
     for (const wg of [t.wg, research, old]) expect(requested).toContain(`/v1/workgroups/${wg}/tasks`);
     expect([...requested].some((target) => target.includes(secret))).toBe(false);
     const options = within(screen.getByTestId('tasks.filter.wg')).getAllByRole('option');
-    expect(options.map((node) => node.textContent)).toEqual([
-      'All workgroups',
-      'Default',
-      'Research',
-      'Workgroup (archived)',
-    ]);
+    expect(options.map((node) => node.textContent)).toEqual(['All', 'Default', 'Research', 'Workgroup (archived)']);
   });
 
   it('shows resolved task labels and fallbacks in the List and Board presentations', async () => {
@@ -235,10 +239,13 @@ describe('task overview', () => {
     mount(t);
     const listRow = await screen.findByTestId('tasks.row');
     expect(within(listRow).getByTestId('tasks.row.wg')).toHaveTextContent('Workgroup');
-    expect(within(listRow).getByTestId('tasks.row.topic')).toHaveTextContent('Topic: Planning');
-    expect(within(listRow).getByTestId('tasks.row.agent.name')).toHaveTextContent('Loading the name…');
-    expect(within(listRow).getByTestId('tasks.row.agent.name')).toHaveAttribute('data-status', 'missing');
-    expect(within(listRow).getByTestId('tasks.row.agent.name')).toHaveClass('text-gray-500');
+    expect(within(listRow).queryByTestId('tasks.row.topic')).toBeNull();
+    expect(within(listRow).queryByTestId('tasks.row.agent.name')).toBeNull();
+    const preview = () => screen.getByTestId('tasks.preview');
+    expect(within(preview()).getByTestId('tasks.row.topic')).toHaveTextContent('Topic: Planning');
+    expect(within(preview()).getByTestId('tasks.row.agent.name')).toHaveTextContent('Loading the name…');
+    expect(within(preview()).getByTestId('tasks.row.agent.name')).toHaveAttribute('data-status', 'missing');
+    expect(within(preview()).getByTestId('tasks.row.agent.name')).toHaveClass('text-gray-500');
 
     act(() => {
       putEvents(t.store, t.wg, [
@@ -252,10 +259,10 @@ describe('task overview', () => {
       ]);
     });
     await waitFor(() =>
-      expect(within(listRow).getByTestId('tasks.row.agent.name')).toHaveTextContent('Planning agent'),
+      expect(within(preview()).getByTestId('tasks.row.agent.name')).toHaveTextContent('Planning agent'),
     );
-    expect(within(listRow).getByTestId('tasks.row.agent.name')).toHaveAttribute('data-status', 'given');
-    expect(within(listRow).getByTestId('tasks.row.agent.name')).not.toHaveClass('text-gray-500');
+    expect(within(preview()).getByTestId('tasks.row.agent.name')).toHaveAttribute('data-status', 'given');
+    expect(within(preview()).getByTestId('tasks.row.agent.name')).not.toHaveClass('text-gray-500');
 
     fireEvent.click(screen.getByRole('button', { name: 'Board' }));
     const card = await screen.findByTestId('tasks.board.card');
@@ -307,9 +314,11 @@ describe('task overview', () => {
 
     mount(t);
     const listRow = await screen.findByTestId('tasks.row');
-    expect(within(listRow).getByTestId('tasks.row.agent')).toHaveTextContent('#7');
-    expect(within(listRow).queryByTestId('tasks.row.agent.name')).toBeNull();
-    expect(within(listRow).getByTestId('tasks.row.agent.handle')).toHaveTextContent('#7');
+    expect(within(listRow).queryByTestId('tasks.row.agent')).toBeNull();
+    const preview = screen.getByTestId('tasks.preview');
+    expect(within(preview).getByTestId('tasks.row.agent')).toHaveTextContent('#7');
+    expect(within(preview).queryByTestId('tasks.row.agent.name')).toBeNull();
+    expect(within(preview).getByTestId('tasks.row.agent.handle')).toHaveTextContent('#7');
   });
 
   it('shows the to-do status in a List row that already has a main session', async () => {
@@ -323,7 +332,10 @@ describe('task overview', () => {
 
     mount(t);
     const listRow = await screen.findByTestId('tasks.row');
-    expect(within(listRow).getByTestId('tasks.row.status')).toHaveTextContent(/^Ticket: To do$/);
+    expect(within(listRow).queryByTestId('tasks.row.status')).toBeNull();
+    expect(within(screen.getByTestId('tasks.preview')).getByTestId('tasks.row.status')).toHaveTextContent(
+      /^Ticket: To do$/,
+    );
   });
 
   it('shows normal urgency in every List row', async () => {
@@ -337,7 +349,286 @@ describe('task overview', () => {
 
     mount(t);
     const listRow = await screen.findByTestId('tasks.row');
-    expect(within(listRow).getByTestId('tasks.row.urgency')).toHaveTextContent(/^Urgency: Normal$/);
+    expect(within(listRow).queryByTestId('tasks.row.urgency')).toBeNull();
+    expect(within(screen.getByTestId('tasks.preview')).getByTestId('tasks.row.urgency')).toHaveTextContent(
+      /^Urgency: Normal$/,
+    );
+  });
+
+  it('shows the four stage words, a millisecond-free activity and the task title as the preview heading', async () => {
+    const t = await taskWorld();
+    const now = Date.now();
+    const iso = (ms: number) => new Date(ms).toISOString();
+    const localAt = (daysAgo: number, hours: number, minutes: number) => {
+      const date = new Date();
+      date.setDate(date.getDate() - daysAgo);
+      date.setHours(hours, minutes, 0, 0);
+      return date.toISOString();
+    };
+    const topic = await idOf('stage-topic');
+    const titleId = 'stage-unverifiable-title';
+    const questionTask = 'stage-wait-mins';
+    const operationId = '0190f000-0000-7000-8000-0000000000c1';
+    const device = '0190f000-0000-7000-8000-0000000000d1';
+    const question = 'Shall the agent file the notes?';
+    putEvents(t.store, t.org, [
+      event(t, t.org, 1, { kind: 'member.profile', ref: t.me.id, author: t.me.id }, { display_name: 'Ada' }),
+      event(t, t.org, 2, { kind: 'topic.profile', ref: topic, author: t.me.id }, { name: 'Planning' }),
+    ]);
+    const titled = (task: string, title: string, seq: number) =>
+      event(t, t.wg, seq, { kind: 'task.meta', task, author: t.me.id }, { title });
+    putEvents(t.store, t.wg, [
+      titled('stage-wait-secs', 'Fee line', 1),
+      titled(questionTask, 'Release notes', 2),
+      titled('stage-work-hours', 'Round the rate', 3),
+      titled('stage-work-days', 'Summarize the api', 4),
+      titled('stage-none-today', 'Invoice plan', 5),
+      titled('stage-none-yesterday', 'Check subscriptions', 6),
+      titled('stage-closed-today', 'Explain the repository', 7),
+      titled('stage-closed-older', 'Split the template', 8),
+      event(
+        t,
+        t.wg,
+        9,
+        { kind: 'operation.params', task: questionTask, ref: operationId, author: device },
+        { operation_id: operationId, type: 'human.question', params: { question } },
+      ),
+      {
+        org: t.org,
+        scopeId: t.wg,
+        scopeSeq: 10,
+        receivedAt: null,
+        event: { header: { id: titleId } },
+        status: 'unverifiable',
+        code: 'sig_invalid',
+        header: null,
+        body: null,
+      },
+    ]);
+    putOperations(t.store, [
+      {
+        operation_id: operationId,
+        org_id: t.org,
+        wg_id: t.wg,
+        task_id: questionTask,
+        session_id: 'session-stage-wait-mins',
+        device_id: device,
+        actor_id: device,
+        type: 'human.question',
+        state: 'succeeded',
+        error_code: null,
+        retryable: false,
+        duplicate_of: null,
+        attempt: 1,
+        params_event_id: null,
+        result_event_id: null,
+        created_at: iso(now),
+        decided_at: null,
+        started_at: null,
+        finished_at: null,
+      },
+    ]);
+    act(() => {
+      setActiveOrg(t.store, t.org);
+      queueAttention(t.store, attention('stage-wait-secs'));
+      queueAttention(t.store, attention(questionTask, { ref_id: operationId }));
+      flushAttention(t.store);
+    });
+    const mode = {
+      mode: 'a38',
+      version: 1,
+      chosen_by: t.me.id,
+      way: 'web' as const,
+      origin_task: null,
+      changed_at: iso(now),
+    };
+    const rows = [
+      taskRow(t, { task_id: 'stage-wait-secs', state: 'working', last_activity_at: iso(now - 10_000) }),
+      taskRow(t, {
+        task_id: questionTask,
+        state: 'working',
+        main_session_id: 'session-stage-wait-mins',
+        last_activity_at: iso(now - 6 * 60_000),
+      }),
+      taskRow(t, {
+        task_id: 'stage-work-hours',
+        state: 'working',
+        last_activity_at: iso(now - (2 * 60 + 5) * 60_000),
+        assignee_id: t.me.id,
+        topic_id: topic,
+        status: 'todo',
+        urgency: 'high',
+        number: 4,
+        modes: [mode],
+        analysis: { scope: 'wg', since: '2026-11-01T00:00:00.000Z', until: '2026-11-08T00:00:00.000Z' },
+      }),
+      taskRow(t, {
+        task_id: 'stage-work-days',
+        state: 'working',
+        last_activity_at: iso(now - (3 * 24 + 1) * 60 * 60_000),
+      }),
+      taskRow(t, { task_id: 'stage-none-today', state: 'idle', main_session_id: null, last_activity_at: iso(now) }),
+      taskRow(t, {
+        task_id: 'stage-none-yesterday',
+        state: 'idle',
+        main_session_id: null,
+        last_activity_at: localAt(1, 15, 40),
+      }),
+      taskRow(t, {
+        task_id: 'stage-none-older',
+        state: 'idle',
+        main_session_id: null,
+        last_activity_at: localAt(10, 9, 18),
+      }),
+      taskRow(t, { task_id: 'stage-closed-today', state: 'closed', last_activity_at: iso(now) }),
+      taskRow(t, { task_id: 'stage-closed-older', state: 'closed', last_activity_at: localAt(10, 9, 12) }),
+      taskRow(t, {
+        task_id: 'stage-unverifiable',
+        state: 'idle',
+        main_session_id: null,
+        title_event_id: titleId,
+        last_activity_at: iso(now),
+      }),
+    ];
+    t.client.on(`GET /v1/workgroups/${t.wg}/tasks`, () => ({ tasks: rows, next_before: null }));
+    t.client.on('GET /v1/modes', () => ({ modes: [] }));
+    for (const scope of [t.org, t.wg]) {
+      t.client.on(`GET /v1/scopes/${scope}/events`, () => ({ events: [], next_after: null, head: 0 }));
+    }
+
+    mount(t);
+    await waitFor(() => expect(screen.getAllByTestId('tasks.row')).toHaveLength(10));
+
+    const listedRow = (id: string) => {
+      const found = screen.getAllByTestId('tasks.row').find((node) => node.getAttribute('data-task') === id);
+      expect(found).toBeTruthy();
+      return found!;
+    };
+    const openPreview = (id: string) => {
+      const row = listedRow(id);
+      fireEvent.click(within(row).getByTestId('tasks.row.preview'));
+      return { row, preview: screen.getByTestId('tasks.preview') };
+    };
+    const expectStage = (id: string, stage: RegExp, activity: RegExp) => {
+      const row = listedRow(id);
+      expect(within(row).getByTestId('tasks.row.state')).toHaveTextContent(stage);
+      const phrase = within(row).getByTestId('tasks.row.activity');
+      expect(phrase).toHaveTextContent(activity);
+      expect(phrase).not.toHaveTextContent(/\d{2}:\d{2}:\d{2}/);
+      expect(within(row).queryByTestId('tasks.row.open')).toBeNull();
+      expect(within(row).queryByTestId('tasks.row.agent')).toBeNull();
+      expect(within(row).queryByTestId('tasks.row.status')).toBeNull();
+    };
+
+    expectStage('stage-wait-secs', /^Question$/, /^Waiting for a few sec$/);
+    expectStage(questionTask, /^Question$/, /^Waiting for 6 min$/);
+    expectStage('stage-work-hours', /^In progress$/, /^Active 2 h ago$/);
+    expectStage('stage-work-days', /^In progress$/, /^Active 3 d ago$/);
+    expectStage('stage-none-today', /^No agent$/, /^Today \d{2}:\d{2}$/);
+    expectStage('stage-none-yesterday', /^No agent$/, /^Yesterday \d{2}:\d{2}$/);
+    expectStage('stage-none-older', /^No agent$/, /09:18$/);
+    expectStage('stage-closed-today', /^Closed$/, /^Done at \d{2}:\d{2}$/);
+    expectStage('stage-closed-older', /^Closed$/, /^Done on /);
+
+    const pending = openPreview('stage-wait-secs');
+    expect(within(pending.preview).queryByTestId('tasks.preview.question')).toBeNull();
+
+    const asked = openPreview(questionTask);
+    const aside = asked.preview.closest('aside')!;
+    const heading = within(aside).getByRole('heading', { level: 2 });
+    expect(aside.getAttribute('aria-labelledby')).toBe(heading.id);
+    expect(heading).toHaveTextContent('Release notes');
+    expect(within(asked.preview).getByTestId('tasks.row.owner')).toHaveTextContent('Ada');
+    expect(within(asked.preview).getByTestId('tasks.preview.question-heading')).toHaveTextContent('Specific question');
+    expect(within(asked.preview).getByTestId('tasks.preview.question')).toHaveTextContent(question);
+    expect(within(asked.preview).getByTestId('tasks.preview.activity')).toHaveTextContent(/^Waiting for 6 min$/);
+    expect(within(asked.row).queryByTestId('tasks.preview.question')).toBeNull();
+
+    const rich = openPreview('stage-work-hours');
+    expect(within(rich.preview).getByRole('heading', { level: 2 })).toHaveTextContent('Round the rate');
+    expect(within(rich.preview).getByTestId('tasks.row.modes')).toHaveTextContent('a38');
+    expect(within(rich.preview).getByTestId('tasks.row.person')).toHaveTextContent('Person: Ada');
+    expect(within(rich.preview).getByTestId('tasks.row.topic')).toHaveTextContent('Topic: Planning');
+    expect(within(rich.preview).getByTestId('tasks.row.analysis')).toHaveTextContent('Analysis');
+    expect(within(rich.preview).getByTestId('tasks.row.status')).toHaveTextContent(/^Ticket: To do$/);
+    expect(within(rich.preview).getByTestId('tasks.row.urgency')).toHaveTextContent(/^Urgency: High$/);
+    expect(within(rich.preview).getByTestId('tasks.row.agent.handle')).toHaveTextContent('#4');
+    expect(within(rich.row).queryByTestId('tasks.row.modes')).toBeNull();
+    expect(within(rich.row).queryByTestId('tasks.row.person')).toBeNull();
+    expect(within(rich.row).queryByTestId('tasks.row.topic')).toBeNull();
+    expect(within(rich.row).queryByTestId('tasks.row.analysis')).toBeNull();
+    const created = within(rich.preview).getByTestId('tasks.preview.created');
+    expect(created.textContent ?? '').not.toMatch(/\d{2}:\d{2}:\d{2}/);
+    expect(created.getAttribute('title') ?? '').toMatch(/\d{2}:\d{2}:\d{2}/);
+    expect(within(rich.preview).queryByTestId('tasks.preview.question')).toBeNull();
+
+    const bare = openPreview('stage-none-older');
+    expect(within(bare.preview).getByRole('heading', { level: 2 })).toHaveTextContent('Loading title …');
+    expect(within(bare.preview).getByTestId('tasks.row.owner')).toHaveTextContent('Not assigned yet');
+    expect(within(bare.preview).queryByTestId('tasks.row.person')).toBeNull();
+    expect(within(bare.preview).queryByTestId('tasks.row.topic')).toBeNull();
+    expect(within(bare.preview).queryByTestId('tasks.row.modes')).toBeNull();
+    expect(within(bare.preview).queryByTestId('tasks.row.analysis')).toBeNull();
+
+    const broken = openPreview('stage-unverifiable');
+    expect(within(broken.preview).getByRole('heading', { level: 2 })).toHaveTextContent(
+      'Unverifiable title (sig_invalid)',
+    );
+  });
+
+  it('names an unverifiable task in the phone sheet and keeps the aside off', async () => {
+    const original = window.matchMedia;
+    type MutableMedia = EventTarget & { matches: boolean; media: string };
+    const makeMedia = (media: string, matches: boolean): MutableMedia => {
+      const target = new EventTarget() as MutableMedia;
+      target.matches = matches;
+      target.media = media;
+      return Object.assign(target, {
+        onchange: null,
+        addListener: (listener: EventListener) => target.addEventListener('change', listener),
+        removeListener: (listener: EventListener) => target.removeEventListener('change', listener),
+      });
+    };
+    window.matchMedia = vi.fn((query: string) =>
+      makeMedia(query, query !== '(max-width: 767px)'),
+    ) as unknown as typeof window.matchMedia;
+    try {
+      const t = await taskWorld();
+      const titleId = 'sheet-unverifiable-title';
+      putEvents(t.store, t.wg, [
+        {
+          org: t.org,
+          scopeId: t.wg,
+          scopeSeq: 1,
+          receivedAt: null,
+          event: { header: { id: titleId } },
+          status: 'unverifiable',
+          code: 'sig_invalid',
+          header: null,
+          body: null,
+        },
+      ]);
+      const row = taskRow(t, {
+        task_id: 'sheet-unverifiable',
+        state: 'idle',
+        main_session_id: null,
+        title_event_id: titleId,
+      });
+      t.client.on(`GET /v1/workgroups/${t.wg}/tasks`, () => ({ tasks: [row], next_before: null }));
+      for (const scope of [t.org, t.wg]) {
+        t.client.on(`GET /v1/scopes/${scope}/events`, () => ({ events: [], next_after: null, head: 0 }));
+      }
+      mount(t);
+      const listRow = await screen.findByTestId('tasks.row');
+      expect(document.querySelector('aside.dw-task-preview')).toBeNull();
+      fireEvent.click(within(listRow).getByTestId('tasks.row.preview'));
+      const modal = screen.getByTestId('tasks.preview.modal');
+      expect(within(modal).getByRole('heading', { level: 2 })).toHaveTextContent('Unverifiable title (sig_invalid)');
+      expect(within(modal).queryByTestId('tasks.preview.title')).toBeNull();
+      expect(document.querySelector('aside.dw-task-preview')).toBeNull();
+    } finally {
+      window.matchMedia = original;
+    }
   });
 
   it('reloads the authoritative open board lists after a live attention change', async () => {
@@ -705,13 +996,20 @@ describe('task overview', () => {
     expect(within(marketRow).getByTestId('tasks.row.title')).toHaveTextContent('Market report');
     expect(within(marketRow).getByTestId('tasks.row.wg')).toHaveTextContent('Research');
     expect(within(marketRow).getByTestId('tasks.row.state')).toBeVisible();
-    expect(within(marketRow).getByTestId('tasks.row.owner')).toHaveTextContent('Ada');
-    expect(within(marketRow).getByTestId('tasks.row.activity')).toHaveAttribute('dateTime', at(3));
+    expect(within(marketRow).queryByTestId('tasks.row.owner')).toBeNull();
+    expect(within(marketRow).getByTestId('tasks.row.activity').querySelector('time')).toHaveAttribute(
+      'dateTime',
+      at(3),
+    );
+    expect(within(marketRow).getByTestId('tasks.row.activity')).not.toHaveTextContent(/\d{2}:\d{2}:\d{2}/);
     fireEvent.click(market);
     const details = screen.getByTestId('tasks.preview');
-    expect(within(details).queryByText('Market report', { exact: true })).toBeNull();
-    expect(within(details).queryByText('Research', { exact: true })).toBeNull();
-    expect(within(details).queryByText('Ada', { exact: true })).toBeNull();
+    expect(within(details).getByTestId('tasks.preview.title')).toHaveTextContent('Market report');
+    expect(within(details).getByText('Research', { exact: true })).toBeVisible();
+    expect(within(details).getByTestId('tasks.row.owner')).toHaveTextContent('Ada');
+    expect(within(details).getByTestId('tasks.preview.state')).toBeVisible();
+    expect(within(details).getByTestId('tasks.preview.activity')).toBeVisible();
+    expect(within(details).queryByTestId('tasks.row.wg')).toBeNull();
     expect(within(details).queryByTestId('tasks.row.state')).toBeNull();
     expect(within(details).queryByTestId('tasks.row.activity')).toBeNull();
     expect(within(details).getByTestId('tasks.preview.created')).toHaveAttribute(
@@ -744,7 +1042,8 @@ describe('task overview', () => {
     expect(within(modal).getByTestId('tasks.preview.created')).toBeVisible();
     expect(within(modal).queryByTestId('tasks.board.question')).toBeNull();
     expect(within(modal).queryByTestId('tasks.row.wg')).toBeNull();
-    expect(within(modal).queryByTestId('tasks.row.owner')).toBeNull();
+    expect(within(modal).getByTestId('tasks.row.owner')).toBeVisible();
+    expect(within(modal).getByTestId('tasks.preview.activity')).toBeVisible();
     expect(within(modal).queryByTestId('tasks.row.activity')).toBeNull();
     fireEvent.keyDown(modal, { key: 'Escape' });
     expect(screen.queryByTestId('tasks.preview.modal')).toBeNull();
@@ -773,9 +1072,12 @@ describe('task overview', () => {
         removeListener: (listener: EventListener) => target.removeEventListener('change', listener),
       });
     };
-    const phone = makeMedia('(max-width: 767px)', false);
-    const preview = makeMedia('(max-width: 1023px)', true);
-    window.matchMedia = vi.fn((query: string) => (query === phone.media ? phone : preview) as MediaQueryList);
+    // The list sheet and the phone board share `(max-width: 860px)`, so one query drives both.
+    const narrow = makeMedia('(max-width: 860px)', true);
+    window.matchMedia = vi.fn((query: string) => {
+      const media = query === narrow.media ? narrow : makeMedia(query, false);
+      return media as unknown as MediaQueryList;
+    });
     try {
       const { t } = await world();
       mount(t);
@@ -785,7 +1087,7 @@ describe('task overview', () => {
       fireEvent.click(title);
       const modal = screen.getByTestId('tasks.preview.modal');
       expect(within(modal).getByTestId('tasks.preview.created')).toBeVisible();
-      expect(within(modal).queryByText('Weekly report', { exact: true })).toBeNull();
+      expect(within(modal).getByRole('heading', { level: 2 })).toHaveTextContent('Weekly report');
       fireEvent.change(screen.getByTestId('tasks.search'), { target: { value: 'market' } });
       await waitFor(() => expect(screen.queryByTestId('tasks.preview.modal')).toBeNull());
       expect(document.activeElement).toBe(document.body);
@@ -796,27 +1098,34 @@ describe('task overview', () => {
       expect(screen.getByTestId('tasks.preview.modal')).toBeInTheDocument();
 
       act(() => {
-        preview.matches = false;
-        preview.dispatchEvent(new Event('change'));
+        narrow.matches = false;
+        narrow.dispatchEvent(new Event('change'));
       });
       expect(screen.queryByTestId('tasks.preview.modal')).toBeNull();
       act(() => {
-        preview.matches = true;
-        preview.dispatchEvent(new Event('change'));
+        narrow.matches = true;
+        narrow.dispatchEvent(new Event('change'));
       });
       expect(screen.queryByTestId('tasks.preview.modal')).toBeNull();
+      act(() => {
+        narrow.matches = false;
+        narrow.dispatchEvent(new Event('change'));
+      });
       fireEvent.click(screen.getByTestId('tasks.view.board'));
       await screen.findByTestId('tasks.board');
       expect(screen.queryByTestId('tasks.board.stage-select')).toBeNull();
+      expect(screen.queryByTestId('tasks.filter')).toBeNull();
       act(() => {
-        phone.matches = true;
-        phone.dispatchEvent(new Event('change'));
+        narrow.matches = true;
+        narrow.dispatchEvent(new Event('change'));
       });
+      expect(screen.getByText('Workflow section')).toBeInTheDocument();
       expect(screen.getByTestId('tasks.board.stage-select')).toHaveValue('waiting');
       fireEvent.change(screen.getByTestId('tasks.board.stage-select'), { target: { value: 'closed' } });
-      expect(screen.getByTestId('tasks.board.stage.closed')).toHaveTextContent('No loaded tasks in this stage.');
+      expect(screen.getByTestId('tasks.board.stage.closed')).toHaveTextContent('No tasks in this section.');
       expect(screen.getByTestId('tasks.board.stage-select')).toHaveValue('closed');
-      fireEvent.change(screen.getByTestId('tasks.filter'), { target: { value: 'working' } });
+      fireEvent.click(screen.getByText('More filters and counts'));
+      fireEvent.change(screen.getByTestId('tasks.filter.state'), { target: { value: 'working' } });
       await waitFor(() =>
         expect(within(screen.getByTestId('tasks.board.stage-select')).getAllByRole('option')).toHaveLength(4),
       );
@@ -827,7 +1136,7 @@ describe('task overview', () => {
       await waitFor(() => expect(screen.getByTestId('tasks.board.stage-select')).toHaveValue('working'));
       fireEvent.change(screen.getByTestId('tasks.search'), { target: { value: 'nothing' } });
       await waitFor(() => expect(screen.getByTestId('tasks.board.stage-select')).toHaveValue('working'));
-      expect(screen.getByTestId('tasks.board.stage.working')).toHaveTextContent('No loaded tasks in this stage.');
+      expect(screen.getByTestId('tasks.board.stage.working')).toHaveTextContent('No tasks in this section.');
     } finally {
       if (original === undefined) delete (window as { matchMedia?: unknown }).matchMedia;
       else window.matchMedia = original;
@@ -839,7 +1148,7 @@ describe('task overview', () => {
     window.matchMedia = vi.fn(
       (query: string) =>
         ({
-          matches: query === '(max-width: 767px)',
+          matches: query === '(max-width: 860px)',
           media: query,
           onchange: null,
           addEventListener: vi.fn(),
@@ -906,10 +1215,161 @@ describe('task overview', () => {
     fireEvent.change(screen.getByTestId('tasks.filter.wg'), { target: { value: research } });
     await waitFor(() => expect(titles()).toEqual(['Market report']));
     fireEvent.change(screen.getByTestId('tasks.filter.wg'), { target: { value: '' } });
-    fireEvent.change(screen.getByTestId('tasks.filter'), { target: { value: 'working' } });
+    fireEvent.click(screen.getByText('More filters and counts'));
+    fireEvent.change(screen.getByTestId('tasks.filter.state'), { target: { value: 'working' } });
     await waitFor(() =>
       expect(t.client.calls.some((call) => call.target.includes(`${t.wg}/tasks?state=working`))).toBe(true),
     );
+  });
+
+  const stageOptionText = () =>
+    within(screen.getByTestId('tasks.filter'))
+      .getAllByRole('option')
+      .map((node) => node.textContent);
+
+  const listCalls = (t: TaskWorld) =>
+    t.client.calls.filter((call) => call.target.includes('/workgroups/') && call.target.includes('/tasks'));
+
+  const countsBody = {
+    total: 9,
+    by_status: { todo: 1, inProgress: 2, completed: 6 },
+    by_urgency: { low: 0, normal: 9, high: 0, urgent: 0 },
+    by_situation: {
+      answer: 2,
+      person: 0,
+      merge: 0,
+      decision: 1,
+      stuck: 0,
+      paused: 0,
+      result: 1,
+      todo: 1,
+      working: 3,
+    },
+  };
+
+  it('narrows the list by each stage word and makes no request when the stage cannot meet the other filters', async () => {
+    const { t } = await world();
+    mount(t);
+    await waitFor(() => expect(titles()).toHaveLength(3));
+    expect(screen.getByLabelText('Search')).toBe(screen.getByTestId('tasks.search'));
+    expect(screen.getByPlaceholderText('Search titles')).toBe(screen.getByTestId('tasks.search'));
+    expect(screen.getByLabelText('Status')).toBe(screen.getByTestId('tasks.filter'));
+    expect(stageOptionText()).toEqual(['All statuses', 'Question', 'In progress', 'No agent', 'Closed']);
+
+    const stage = screen.getByTestId('tasks.filter');
+    fireEvent.change(stage, { target: { value: 'waiting' } });
+    await waitFor(() => expect(titles()).toEqual(['Market report', 'Invoice check']));
+    expect(t.client.calls.some((call) => call.target.includes('overview=waiting'))).toBe(true);
+
+    fireEvent.change(stage, { target: { value: 'working' } });
+    await waitFor(() => expect(titles()).toEqual(['Weekly report']));
+    expect(t.client.calls.some((call) => call.target.includes('overview=working'))).toBe(true);
+
+    fireEvent.change(stage, { target: { value: 'no-agent' } });
+    await waitFor(() => expect(screen.getByTestId('tasks.empty')).toHaveTextContent('No task matches the filters.'));
+    expect(t.client.calls.some((call) => call.target.includes('overview=no_agent'))).toBe(true);
+
+    fireEvent.change(stage, { target: { value: 'closed' } });
+    await waitFor(() =>
+      expect(t.client.calls.some((call) => call.target.includes(`${t.wg}/tasks?state=closed`))).toBe(true),
+    );
+    expect(screen.getByTestId('tasks.empty')).toBeInTheDocument();
+
+    fireEvent.change(stage, { target: { value: '' } });
+    await waitFor(() => expect(titles()).toHaveLength(3));
+
+    fireEvent.click(screen.getByText('More filters and counts'));
+    fireEvent.change(screen.getByTestId('tasks.filter.state'), { target: { value: 'closed' } });
+    await waitFor(() => expect(screen.getByTestId('tasks.empty')).toBeInTheDocument());
+    const before = listCalls(t).length;
+    const waitingBefore = t.client.calls.filter((call) => call.target.includes('overview=waiting')).length;
+    fireEvent.change(screen.getByTestId('tasks.filter'), { target: { value: 'waiting' } });
+    await waitFor(() => expect(screen.getByTestId('tasks.empty')).toHaveTextContent('No task matches the filters.'));
+    expect(titles()).toEqual([]);
+    expect(listCalls(t)).toHaveLength(before);
+    expect(t.client.calls.filter((call) => call.target.includes('overview=waiting'))).toHaveLength(waitingBefore);
+  });
+
+  it('shows stage counts only after the counters load, and drops them when a later load fails', async () => {
+    const { t, research } = await world();
+    let fail = false;
+    t.client.on(`GET /v1/orgs/${t.org}/tasks/counts`, () => {
+      if (fail) throw new HubError('unavailable', 503);
+      return countsBody;
+    });
+    mount(t);
+    await waitFor(() =>
+      expect(stageOptionText()).toEqual([
+        'All statuses (9)',
+        'Question (3)',
+        'In progress (3)',
+        'No agent (2)',
+        'Closed',
+      ]),
+    );
+
+    fail = true;
+    fireEvent.change(screen.getByTestId('tasks.filter.wg'), { target: { value: research } });
+    await waitFor(() =>
+      expect(stageOptionText()).toEqual(['All statuses', 'Question', 'In progress', 'No agent', 'Closed']),
+    );
+  });
+
+  it('shows the stage words without numbers while the counters are still loading', async () => {
+    const { t } = await world();
+    t.client.on(`GET /v1/orgs/${t.org}/tasks/counts`, () => new Promise(() => undefined));
+    mount(t);
+    await waitFor(() => expect(titles()).toHaveLength(3));
+    expect(stageOptionText()).toEqual(['All statuses', 'Question', 'In progress', 'No agent', 'Closed']);
+  });
+
+  it('uses the German stage words on the filter, the columns and the phone select', async () => {
+    const original = window.matchMedia;
+    try {
+      const { t } = await world();
+      mount(t, 'de');
+      await waitFor(() => expect(titles()).toHaveLength(3));
+      expect(screen.getByPlaceholderText('Titel durchsuchen')).toBe(screen.getByTestId('tasks.search'));
+      expect(stageOptionText()).toEqual(['Alle Status', 'Rückfrage', 'In Arbeit', 'Ohne Agent', 'Geschlossen']);
+      expect(within(screen.getByTestId('tasks.filter.wg')).getAllByRole('option')[0]).toHaveTextContent('Alle');
+      fireEvent.click(screen.getByTestId('tasks.view.board'));
+      await screen.findByTestId('tasks.board');
+      expect(screen.queryByTestId('tasks.filter')).toBeNull();
+      expect(screen.getAllByRole('heading', { level: 2 }).map((node) => node.textContent)).toEqual([
+        'Rückfrage',
+        'In Arbeit',
+        'Ohne Agent',
+        'Geschlossen',
+      ]);
+      expect(screen.getAllByText('Keine Tasks in diesem Abschnitt.')).toHaveLength(2);
+
+      window.matchMedia = vi.fn(
+        (query: string) =>
+          ({
+            matches: query === '(max-width: 860px)',
+            media: query,
+            onchange: null,
+            addEventListener: vi.fn(),
+            removeEventListener: vi.fn(),
+            addListener: vi.fn(),
+            removeListener: vi.fn(),
+            dispatchEvent: vi.fn(),
+          }) as unknown as MediaQueryList,
+      );
+      cleanup();
+      mount(t, 'de', '?view=board');
+      expect(await screen.findByText('Workflow-Abschnitt')).toBeInTheDocument();
+      await waitFor(() =>
+        expect(
+          within(screen.getByTestId('tasks.board.stage-select'))
+            .getAllByRole('option')
+            .map((node) => node.textContent),
+        ).toEqual(['Rückfrage (2)', 'In Arbeit (1)', 'Ohne Agent (0)', 'Geschlossen (0)']),
+      );
+    } finally {
+      if (original === undefined) delete (window as { matchMedia?: unknown }).matchMedia;
+      else window.matchMedia = original;
+    }
   });
 
   it('reloads server-filtered membership when live task frames change assignee and topic independently', async () => {
@@ -1242,27 +1702,48 @@ describe('board question adornment', () => {
     await waitFor(() => expect(within(waitingStage).getAllByTestId('tasks.board.card')).toHaveLength(3));
     await waitFor(() => expect(within(workingStage).getAllByTestId('tasks.board.card')).toHaveLength(1));
     await waitFor(() => expect(within(noAgentStage).getAllByTestId('tasks.board.card')).toHaveLength(1));
+    expect(screen.queryByTestId('tasks.filter')).toBeNull();
+    expect(screen.getAllByRole('heading', { level: 2 }).map((node) => node.textContent)).toEqual([
+      'Question',
+      'In progress',
+      'No agent',
+      'Closed',
+    ]);
     expect(within(waitingStage).getByTestId('tasks.board.question')).toHaveTextContent(`Question for ${waitingTask}?`);
     expect(within(workingStage).queryByTestId('tasks.board.question')).toBeNull();
 
     const waitingCard = within(waitingStage)
       .getAllByTestId('tasks.board.card')
       .find((card) => card.getAttribute('data-task') === waitingTask)!;
+    expect(within(waitingCard).queryByTestId('tasks.row.owner')).toBeNull();
+    expect(within(waitingCard).getByTestId('tasks.row.activity').textContent ?? '').not.toMatch(/\d{2}:\d{2}[.,]\d{3}/);
+    const workingCard = within(workingStage).getByTestId('tasks.board.card');
+    expect(within(workingCard).getByTestId('tasks.row.owner')).toBeVisible();
+    expect(within(workingCard).getByTestId('tasks.row.activity').textContent ?? '').not.toMatch(/\d{2}:\d{2}[.,]\d{3}/);
     fireEvent.click(within(waitingCard).getByTestId('tasks.board.card.title'));
     expect(within(screen.getByTestId('tasks.preview.modal')).getByTestId('tasks.preview.state')).toHaveTextContent(
-      'Question for you',
+      /^Question$/,
     );
     fireEvent.click(screen.getByTestId('tasks.preview.close'));
 
     fireEvent.click(within(workingStage).getByTestId('tasks.board.card.title'));
     expect(within(screen.getByTestId('tasks.preview.modal')).getByTestId('tasks.preview.state')).toHaveTextContent(
-      'Agent is working',
+      /^In progress$/,
     );
     fireEvent.click(screen.getByTestId('tasks.preview.close'));
 
     fireEvent.click(within(noAgentStage).getByTestId('tasks.board.card.title'));
     expect(within(screen.getByTestId('tasks.preview.modal')).getByTestId('tasks.preview.state')).toHaveTextContent(
-      'Failed',
+      /^No agent$/,
+    );
+    fireEvent.click(screen.getByTestId('tasks.preview.close'));
+
+    const bare = within(waitingStage)
+      .getAllByTestId('tasks.board.card')
+      .find((card) => card.getAttribute('data-task') === waitingWithoutAttention)!;
+    fireEvent.click(within(bare).getByTestId('tasks.board.card.title'));
+    expect(within(screen.getByTestId('tasks.preview.modal')).getByRole('heading', { level: 2 })).toHaveTextContent(
+      'Loading title …',
     );
   });
 

@@ -198,7 +198,7 @@ describe('task dashboard', () => {
       within(screen.getByTestId('tasks.filter.wg'))
         .getAllByRole('option')
         .map((node) => node.textContent),
-    ).toEqual(['All workgroups', 'Acme · Default', 'Beta · Ops']);
+    ).toEqual(['All', 'Acme · Default', 'Beta · Ops']);
     // one organization: its rows, its workgroups, its counters
     fireEvent.change(screen.getByTestId('tasks.filter.org'), { target: { value: beta.org } });
     await waitFor(() => expect(titles()).toEqual(['Write docs']));
