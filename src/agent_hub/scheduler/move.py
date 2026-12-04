@@ -26,10 +26,11 @@ next attempt takes the session's undelivered prompts and the scheduler places it
 counts as full until its next heartbeat (`agent_hub.scheduler.load`) - for every workgroup, as after a refusal of the
 runner, so another workgroup may miss that device's last slot for up to one heartbeat. Like such a refusal, the move
 counts towards `AGENT_HUB_CAPACITY_REFUSALS`: a session that keeps being given up waits
-`AGENT_HUB_REFUSAL_HOLD_SECONDS` before its next attempt (`agent_hub.sessions.retry`). The device gets the hint `reconcile`, so its runner drops the
-session. Without such a device the session stays where it waits (it keeps its place in that device's queue) and the
-hub logs which device holds it and why (`placement_waiting ... reason=device_full`) in the run in which its wait passes
-`MOVE_SECONDS` (one line per hub process as a rule; a run that starts late may skip it).
+`AGENT_HUB_REFUSAL_HOLD_SECONDS` before its next attempt (`agent_hub.sessions.retry`). The device gets the hint
+`reconcile`, so its runner drops the session. Without such a device the session stays where it waits (it keeps its
+place in that device's queue) and the hub logs which device holds it and why (`placement_waiting ...
+reason=device_full`) in the run in which its wait passes `MOVE_SECONDS` (one line per hub process as a rule; a run
+that starts late may skip it).
 
 Each run reads the candidates of every workgroup once without locks and decides which sessions would move; only those
 are handled, each in a transaction of its own under the lock order of `agent_hub.failover.watchdog` (the audit lock,
