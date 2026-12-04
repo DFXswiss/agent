@@ -197,7 +197,9 @@ def client_registration_finish(
     """The 192-byte record and the 64-byte export key from the server's registration response."""
     secret, fixed = password_bytes(password), _seed(seed)
     record, export_key = _native(
-        lambda: agent_opaque.client_registration_finish(state, secret, response, client_identity, SERVER_IDENTITY, fixed)
+        lambda: agent_opaque.client_registration_finish(
+            state, secret, response, client_identity, SERVER_IDENTITY, fixed
+        )
     )
     return Registered(record, export_key)
 

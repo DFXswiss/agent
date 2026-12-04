@@ -145,7 +145,10 @@ export interface Started {
 /** Blinds the password: the client state and the 32-byte registration request. */
 export async function startRegistration(password: string): Promise<Started> {
   const started = await step((opaque) => opaque.client.startRegistration({ password: password.normalize('NFC') }));
-  return { state: started.clientRegistrationState, message: message('registration_request', started.registrationRequest) };
+  return {
+    state: started.clientRegistrationState,
+    message: message('registration_request', started.registrationRequest),
+  };
 }
 
 /** The 192-byte record and the export key from the server's registration response. */

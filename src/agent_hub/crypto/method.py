@@ -94,9 +94,7 @@ def _method_of(kind: str, method_id: object) -> str:
     return fields.uuid(method_id)
 
 
-def method_text(
-    *, kind: str, method_id: str, material_hash: str, slot: str, bundle_hash: str, user_id: str
-) -> bytes:
+def method_text(*, kind: str, method_id: str, material_hash: str, slot: str, bundle_hash: str, user_id: str) -> bytes:
     """The method-add text from the two hashes (`header_invalid` for a malformed field)."""
     checked = check_kind(kind)
     signed = {

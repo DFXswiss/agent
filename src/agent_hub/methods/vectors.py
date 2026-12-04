@@ -32,9 +32,9 @@ SIG = "signature_invalid"
 HEADER = "header_invalid"
 USER = ACTORS["alice"]
 OTHER_USER = ACTORS["bob"]
-PASSWORD = "Grüne Wiese am See, 7 Birken und 1 Uhu"
+PASSWORD = "Gr\u00fcne Wiese am See, 7 Birken und 1 Uhu"
 PASSPHRASE = "korb-ufer-nebel-kamin-stern"
-HANDLE_TEXT = "  Alice.Example@Example.ORG　"
+HANDLE_TEXT = "  Alice.Example@Example.ORG\u3000"
 CREDENTIAL_ID = fixed("methods/credential-id", 16)
 PASSKEY_PUB = keys.p256_public_raw(keys.p256_private(fixed("methods/passkey-p256")))
 SESSION_PUB = keys.p256_public_raw(keys.p256_private(fixed("methods/session-p256")))
@@ -193,13 +193,13 @@ def _slot(kek: bytes, slot: str, label: str) -> Json:
 HANDLES = (
     HANDLE_TEXT,
     "\tBOB@Example.COM\n",
-    "﻿café@bücher.example",
+    "\ufeffcafe\u0301@b\u00fccher.example",
     "a@b.c",
     "x" * 64 + "@example.org",
 )
 REFUSED_HANDLES = (
     ("empty", ""),
-    ("only_space", "   "),
+    ("only_space", " \u00a0\u3000"),
     ("no_at", "alice.example.org"),
     ("two_at", "a@b@example.org"),
     ("empty_local", "@example.org"),
@@ -209,7 +209,7 @@ REFUSED_HANDLES = (
     ("domain_dot_first", "a@.example"),
     ("domain_dot_last", "a@example."),
     ("inner_space", "alice @example.org"),
-    ("inner_no_break_space", "alice x@example.org"),
+    ("inner_no_break_space", "alice\u00a0x@example.org"),
     ("control_char", "ali\u0001ce@example.org"),
     ("delete_char", "ali\u007fce@example.org"),
     ("handle_255_bytes", "a@" + "b" * 249 + ".org"),
@@ -314,9 +314,7 @@ def build_opaque() -> Json:
                 )
                 for kind, size in opaque.WIRE_BYTES.items()
             ),
-            negative(
-                "message_ke2_padded", "opaque_message", {"kind": "ke2", "text": login["ke2"] + "="}, HEADER
-            ),
+            negative("message_ke2_padded", "opaque_message", {"kind": "ke2", "text": login["ke2"] + "="}, HEADER),
             negative(
                 "login_wrong_password",
                 "client_login_finish",
@@ -326,20 +324,28 @@ def build_opaque() -> Json:
             negative(
                 "login_password_not_nfc_equal",
                 "client_login_finish",
-                {**login_args, "password": PASSWORD.replace("ü", "u")},
+                {**login_args, "password": PASSWORD.replace(chr(0xFC), "u")},
                 "decrypt_failed",
             ),
             negative(
                 "login_other_client_identity",
                 "client_login_finish",
-                {**login_args, "password": PASSWORD, "client_identity": _e(opaque.password_identity("eve@example.org"))},
+                {
+                    **login_args,
+                    "password": PASSWORD,
+                    "client_identity": _e(opaque.password_identity("eve@example.org")),
+                },
                 "decrypt_failed",
             ),
             negative(
                 "login_unknown_identity_fake_answer",
                 "client_login_finish",
-                {"state": _e(fake_client.state), "ke2": _e(fake.message), "client_identity": _e(unknown),
-                 "password": PASSWORD},
+                {
+                    "state": _e(fake_client.state),
+                    "ke2": _e(fake.message),
+                    "client_identity": _e(unknown),
+                    "password": PASSWORD,
+                },
                 "decrypt_failed",
             ),
             negative(
@@ -532,9 +538,7 @@ def build_access_key() -> Json:
                 {**register_args, "signature": accesskey.sign_text(alice, register_text)},
                 SIG,
             ),
-            negative(
-                "register_short_invite_id", "verify_key_register", {**register_args, "invite_id": "AAAA"}, HEADER
-            ),
+            negative("register_short_invite_id", "verify_key_register", {**register_args, "invite_id": "AAAA"}, HEADER),
             negative(
                 "login_other_ceremony",
                 "verify_key_login",
@@ -638,9 +642,10 @@ def build_method() -> Json:
     alice, key = identity("alice"), _key()
     methods = _methods()
     password = next(entry for entry in methods if entry["kind"] == "password")
-    base = {
-        k: password[k] for k in ("kind", "method_id", "material_hash", "slot", "bundle_hash", "user_id")
-    } | {"signer": alice.public()["sig"], "signature": password["method_sig"]}
+    base = {k: password[k] for k in ("kind", "method_id", "material_hash", "slot", "bundle_hash", "user_id")} | {
+        "signer": alice.public()["sig"],
+        "signature": password["method_sig"],
+    }
     recovery_entry = next(entry for entry in methods if entry["kind"] == "recovery")
     recovery_args = {
         k: recovery_entry[k] for k in ("kind", "method_id", "material_hash", "slot", "bundle_hash", "user_id")

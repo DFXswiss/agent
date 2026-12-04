@@ -216,7 +216,8 @@ fn client_login_finish<'py>(
     let stretch = ksf();
     let parameters =
         ClientLoginFinishParameters::new(None, identifiers(client_identity, server_identity), Some(&stretch));
-    let finished = state.finish(password, response, parameters).map_err(protocol)?;
+    // 3DH draws no randomness in the client's last step (`opaque-ke` passes the generator on for other exchanges)
+    let finished = state.finish(&mut rng(None)?, password, response, parameters).map_err(protocol)?;
     Ok((
         out(py, &finished.message.serialize()),
         out(py, &finished.session_key),

@@ -260,8 +260,7 @@ export const OPS: Record<string, (a: Any) => Promise<unknown>> = {
   // the sign-in methods (ADR-563): opaque.json, access-key.json, method.json
   normalize_handle: async (a) => opaque.normalizeHandle(a.text),
   opaque_message: async (a) => opaque.message(a.kind, a.text),
-  client_login_finish: async (a) =>
-    opaque.finishLogin(a.state, a.password, b(a.ke2), fromUtf8(b(a.client_identity))),
+  client_login_finish: async (a) => opaque.finishLogin(a.state, a.password, b(a.ke2), fromUtf8(b(a.client_identity))),
   kek_password: async (a) => kdf.kekPassword(Secret.of(b(a.export_key)), a.user_id),
   kek_passphrase: async (a) => kdf.kekPassphrase(Secret.of(b(a.export_key)), a.user_id, b(a.credential_id)),
   parse_key_file: async (a) => accesskey.parseKeyFile(utf8(a.text)),
@@ -280,8 +279,7 @@ export const OPS: Record<string, (a: Any) => Promise<unknown>> = {
         userSig: b(a.pub.sig),
       }),
     ),
-  verify_key_login: async (a) =>
-    accesskey.verifyText(b(a.signer), a.signature, accesskey.loginText(loginFields(a))),
+  verify_key_login: async (a) => accesskey.verifyText(b(a.signer), a.signature, accesskey.loginText(loginFields(a))),
   material_hash: async (a) => method.materialHash(a.kind, b(a.material)),
   verify_method: async (a) => method.verifyMethod(b(a.signer), a.signature, method.methodText(methodFields(a))),
   verify_method_proof: async (a) =>
