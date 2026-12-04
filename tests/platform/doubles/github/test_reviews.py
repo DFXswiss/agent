@@ -61,18 +61,22 @@ def test_the_statuses_of_a_commit_name_their_creator_newest_first(start_github: 
     feature = head(gh, "feature")
     created = gh.api("POST", f"{REPO}/statuses/{feature}", {"state": "pending", "context": "build"})
     assert created.json()["creator"] == {"login": "octo-user", "type": "User"}
-    gh.api("POST", f"{REPO}/statuses/{feature}", {"state": "success", "context": "build"})
+    assert created.json()["description"] is None
+    done = {"state": "success", "context": "build", "description": "built"}
+    assert gh.api("POST", f"{REPO}/statuses/{feature}", done).status == 201
+    assert gh.api("POST", f"{REPO}/statuses/{feature}", {**done, "description": 5}).status == 422
     gh.api("POST", f"{REPO}/statuses/{head(gh, 'main')}", {"state": "failure", "context": "build"})
     gh.double.world.repo("octo-org", "hello").statuses.extend(
         [CommitStatus(990, feature, "app", "success", "agent-ci[bot]"), CommitStatus(991, feature, "gone", "error")]
     )
     found = gh.get(f"{REPO}/commits/feature/statuses")
-    assert [(item["context"], item["state"], item["creator"]) for item in found] == [
-        ("gone", "error", None),
-        ("app", "success", {"login": "agent-ci[bot]", "type": "Bot"}),
-        ("build", "success", {"login": "octo-user", "type": "User"}),
-        ("build", "pending", {"login": "octo-user", "type": "User"}),
+    assert [(item["context"], item["state"], item["creator"], item["description"]) for item in found] == [
+        ("gone", "error", None, None),
+        ("app", "success", {"login": "agent-ci[bot]", "type": "Bot"}, None),
+        ("build", "success", {"login": "octo-user", "type": "User"}, "built"),
+        ("build", "pending", {"login": "octo-user", "type": "User"}, None),
     ]
+    assert gh.get(f"{REPO}/commits/feature/status")["statuses"][0]["description"] == "built"
     assert gh.api("GET", f"{REPO}/commits/nothing/statuses").status == 404
 
 

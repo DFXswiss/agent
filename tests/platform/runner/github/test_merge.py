@@ -12,6 +12,7 @@ import pytest
 from psycopg.types.json import Jsonb
 
 from agent_doubles.github.repos import CheckRun, CommitStatus, Review
+from agent_runner.ci.definition import stamped, version_of
 from agent_runner.github.executors import EXECUTORS as GITHUB_EXECUTORS
 from agent_runner.github.merge import checks_state
 from agent_runner.github.op_prechecks import PRECHECKS as GITHUB_PRECHECKS
@@ -168,6 +169,7 @@ def with_base_checks(definition: str | None) -> dict[str, Any]:
 
 APP = "agent-ci-test"
 BOT = f"{APP}[bot]"
+VERSION = version_of(BASE_CHECKS.encode())
 
 
 async def gated_on(r: R10, tmp_path: Path, app: str | None = APP) -> str:
@@ -192,10 +194,14 @@ def test_the_merge_gate_of_agent_ci_needs_the_checks_of_the_base_green_per_repos
     """Spec 16 section 18.1 step 7: off by default (one review is enough, green checks are not required); switched on
     per repository in `<HOME>/ci/area.json`, `github.merge` then needs the checks of the head `success` and, for every
     check `.agent/ci.json` on the base branch defines, the newest status of the app "agent CI" on `agent/<name>`
-    `success`. Other contexts, and statuses another account posts on a required context, do not count."""
+    `success` under the digest of that file. Other contexts, statuses another account posts on a required context and a
+    `success` of an earlier definition do not count."""
     github = start_github(world=with_base_checks(BASE_CHECKS))
     head = feature(github)
     statuses = repo(github).statuses
+
+    def post(context: str, state: str, creator: str = BOT, version: str = VERSION) -> None:
+        statuses.append(CommitStatus(900 + len(statuses), head, context, state, creator, stamped(version, "x")))
 
     async def body(r: R10) -> None:
         sid = await gated_on(r, tmp_path)
@@ -203,22 +209,26 @@ def test_the_merge_gate_of_agent_ci_needs_the_checks_of_the_base_green_per_repos
         assert refused(gated) == "rights_denied"
         assert "green checks of agent CI" in message(gated)
         assert "they are none" in message(gated)
-        statuses.append(CommitStatus(904, head, "agent/migrations", "success", BOT))
-        statuses.append(CommitStatus(905, head, "agent/noop", "success", BOT))  # a check only the head defines
+        post("agent/migrations", "success")
+        post("agent/noop", "success")  # a check only the head defines
         other = await r.run(sid, "github.merge", merge(head), key="other")
         assert refused(other) == "rights_denied"
         assert "they are missing agent/lint, agent/unit" in message(other)
-        statuses.append(CommitStatus(906, head, "agent/unit", "success", BOT))
-        statuses.append(CommitStatus(907, head, "agent/lint", "pending", BOT))
+        post("agent/unit", "success")
+        post("agent/lint", "pending")
         waiting = await r.run(sid, "github.merge", merge(head), key="waiting")
         assert refused(waiting) == "rights_denied"
         assert "they are pending" in message(waiting)
-        statuses.append(CommitStatus(908, head, "agent/lint", "failure", BOT))
-        statuses.append(CommitStatus(909, head, "agent/lint", "success", "octo-user"))  # newer, of another account
+        post("agent/lint", "failure")
+        post("agent/lint", "success", creator="octo-user")  # newer, of another account
         foreign = await r.run(sid, "github.merge", merge(head), key="foreign")
         assert refused(foreign) == "rights_denied"
         assert "they are missing agent/lint" in message(foreign)
-        statuses.append(CommitStatus(910, head, "agent/lint", "success", BOT))
+        post("agent/lint", "success", version=version_of(b"{}"))  # of an earlier definition of the base
+        earlier = await r.run(sid, "github.merge", merge(head), key="earlier")
+        assert refused(earlier) == "rights_denied"
+        assert "they are missing agent/lint" in message(earlier)
+        post("agent/lint", "success")
         op = await r.run(sid, "github.merge", merge(head), key="green")
         assert op.state == "succeeded", op.answer
 
@@ -232,7 +242,7 @@ def test_the_merge_gate_refuses_while_the_device_names_no_checks_app(
     github = start_github(world=with_base_checks(BASE_CHECKS))
     head = feature(github)
     for number, context in enumerate(("agent/unit", "agent/lint")):
-        repo(github).statuses.append(CommitStatus(904 + number, head, context, "success", BOT))
+        repo(github).statuses.append(CommitStatus(904 + number, head, context, "success", BOT, stamped(VERSION, "x")))
 
     async def body(r: R10) -> None:
         sid = await gated_on(r, tmp_path, app=None)

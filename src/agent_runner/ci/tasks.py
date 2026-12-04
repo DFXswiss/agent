@@ -15,7 +15,7 @@ The area is switched on per device by the file `<HOME>/ci/area.json` (`agent-ci 
   enough and green checks are not required (rule of the owner);
 - `checks_app`: the slug of the GitHub App "agent CI" that posts the checks' statuses (`checks_login`, optional): the
   gate counts only statuses its account `<slug>[bot]` created, and refuses every merge of a gated repository while
-  it is not set.
+  it is not set. A value that is not a slug counts as not set: it never switches the gate off.
 
 Without the file, on a device without work VMs or before enrollment the task ends at once; a file that does not fit is
 a log line and the task ends too. The socket lives while the daemon runs; at shutdown the server closes and the area
@@ -78,10 +78,12 @@ def settings(home: Path) -> AreaSettings | None:
         return None
     if spool is not None and (not isinstance(spool, str) or not spool.startswith("/") or "\x00" in spool):
         return None
-    gate, app = _gate(data.get("merge_gate")), data.get("checks_app")
-    if gate is None or (app is not None and (not isinstance(app, str) or SLUG.fullmatch(app) is None)):
+    gate = _gate(data.get("merge_gate"))
+    if gate is None:
         return None
-    return AreaSettings(Path(socket), gid, None if spool is None else Path(spool), gate, app)
+    app = data.get("checks_app")
+    named = app if isinstance(app, str) and SLUG.fullmatch(app) is not None else None  # unfit: not named, gate refuses
+    return AreaSettings(Path(socket), gid, None if spool is None else Path(spool), gate, named)
 
 
 def gated(home: Path, repo: str) -> bool:

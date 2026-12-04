@@ -28,15 +28,17 @@ Every `TICK_S` seconds (`advance`), for every check:
 
 - **queued**: started only while a CI VM of its size would start now (`capacity`, the device's admission): the
   controller takes a check only for capacity it has (spec 16 section 6.6); otherwise it waits
-  (`agent_ci_checks_deferred_total`). Started (`check`, with a key of repository, pull request, head and name, so a
-  restarted controller joins a check that still runs), its status says "running".
+  (`agent_ci_checks_deferred_total`). Started (`check`, with a key of repository, pull request, head, digest of the
+  definition and name, so a restarted controller joins a check that still runs), its status says "running".
 - **running**: `result`; once final, the status becomes `success` (`passed`), `failure` (`failed`, `timed_out`) or
   `error` (`cancelled`, `error`) with a short description (state, duration, counts of the summary) and the link of
   the task (`task_url`); the check is audited `ended` with the state, the reason, the size, the duration and the VM.
   The output stays in the encrypted log of the task; GitHub gets no line of it. A check the runner no longer knows
   (`not_found`: the runner restarted) ends `error` (`runner_restarted`) and is never repeated silently.
 
-A status that GitHub did not take is posted again on the next tick (the migration status on the next poll). Statuses
+Every status of a check starts with the digest of the definition it belongs to (`[<digest>] queued`,
+`definition.stamped`): the merge gate counts a check's `success` only under the digest of the base's current file. A
+status that GitHub did not take is posted again on the next tick (the migration status on the next poll). Statuses
 are only ever written by the app on the commit of the head: the app has no other write right.
 
 Metrics: `<textfile dir>/agent_ci.prom` every tick (`Metrics.render`), labels are closed codes only - no repository,
@@ -54,7 +56,6 @@ from __future__ import annotations
 import argparse
 import asyncio
 import contextlib
-import hashlib
 import os
 import secrets
 import tempfile
@@ -67,7 +68,7 @@ from typing import Any, Protocol
 
 from agent_runner.ci.area import Owner
 from agent_runner.ci.attribution import Attribution, Pulls, Refusal, attribute
-from agent_runner.ci.definition import PATH, Check, DefinitionError, parse
+from agent_runner.ci.definition import PATH, Check, DefinitionError, parse, stamped, version_of
 from agent_runner.ci.github import GitHubUnavailable, Pull
 from agent_runner.ci.link import LinkDown, LinkRefused
 from agent_runner.ci.migrations import MigrationGate
@@ -145,9 +146,9 @@ class Head:
 
     @property
     def version(self) -> str:
-        """A short digest of `definition`, part of each check's key: a changed definition never joins a check of the
-        earlier one in the runner."""
-        return hashlib.sha256(self.definition or b"").hexdigest()[:12]
+        """The digest of `definition` (`definition.version_of`): part of each check's key, so a changed definition
+        never joins a check of the earlier one in the runner, and in front of each check's status description."""
+        return version_of(self.definition)
 
 
 @dataclass
@@ -348,7 +349,11 @@ class Controller:
             if note is not None:
                 with contextlib.suppress(GitHubUnavailable):
                     await self.github.status(
-                        head.repository, head.sha, state="error", context=run.check.context, description=note
+                        head.repository,
+                        head.sha,
+                        state="error",
+                        context=run.check.context,
+                        description=stamped(head.version, note),
                     )
             await self._audit_end(head, run, duration_ms=None, workvm_id=None)
         self._drop_archive(head)
@@ -534,7 +539,7 @@ class Controller:
         for run in head.runs:
             if run.want is not None and run.want != run.posted:
                 state, description = run.want
-                if await self._status(head, run.check.context, state, description, link):
+                if await self._status(head, run.check.context, state, stamped(head.version, description), link):
                     run.posted = run.want
 
     async def _status(self, head: Head, context: str, state: str, description: str, link: str | None) -> bool:

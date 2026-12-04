@@ -1372,16 +1372,20 @@ of `agent-runner` behind the local socket. No GitHub Actions, no GitHub runner, 
    (`runner_restarted`) and never repeats it silently (D-14 open).
 6. **Report.** Per check a commit status at the head SHA: `pending` "queued", `pending` "running", then `success`
    (passed), `failure` (failed, timed out) or `error` (cancelled, error) with state, duration and counts (e.g. "passed in
-   2m05s: 3 passed, 0 failed") and the link of the task (`task_url`). No line of the output goes to GitHub. A status
-   GitHub did not take is posted again on the next tick (10 s).
+   2m05s: 3 passed, 0 failed") and the link of the task (`task_url`). Each description starts with the digest of the
+   definition the check belongs to (`[<12 hex>] `, `definition.stamped`, the first 12 hex digits of the SHA-256 of the
+   base's file). No line of the output goes to GitHub. A status GitHub did not take is posted again on the next tick
+   (10 s).
 7. **Merge gate** (`github/merge.py`, `ci/tasks.py`): per repository in `<HOME>/ci/area.json`, key `merge_gate` (list
    of repositories, default empty), and key `checks_app` (the slug of the app "agent CI"). For a gated repository
    `github.merge` needs the checks of `head_sha` `success` and, for every check that `.agent/ci.json` on the base
    branch of the pull request defines (read at the merge, `merge.required_checks`), the newest status on
-   `agent/<name>` that the app's account `<checks_app>[bot]` created `success` (`merge.green_of`, from
-   `GET /repos/{repo}/commits/{sha}/statuses`, which names each status's creator). A status another account posts -
-   for example a workflow of the pull request - never counts, also when it is newer. A base without a valid
-   definition, or a device without `checks_app`, is a refusal. Otherwise `rights_denied`, whatever the workgroup's
+   `agent/<name>` that the app's account `<checks_app>[bot]` created `success` under the digest of that file (step 6;
+   `merge.green_of`, from `GET /repos/{repo}/commits/{sha}/statuses`, which names each status's creator). A status
+   another account posts - for example a workflow of the pull request - never counts, also when it is newer, and
+   neither does a `success` of an earlier definition the controller has not checked again yet. A base without a
+   valid definition, or a device without a valid `checks_app` (a value that is not a slug counts as none), is a
+   refusal. Otherwise `rights_denied`, whatever the workgroup's
    criteria say; GitHub's required checks are not available on
    the Free plan for private repositories (D-9), so the gate is the platform's. **The gate stays off until R3 holds**;
    until then the owner's rule applies: one review is enough, green checks are not required.

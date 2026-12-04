@@ -20,6 +20,7 @@ then and the status says so. `.github/workflows/` is never read.
 
 from __future__ import annotations
 
+import hashlib
 import json
 import re
 from dataclasses import dataclass
@@ -74,6 +75,18 @@ def _check(data: object, pointer: str, default_size: str) -> Check:
     if not isinstance(cwd, str) or CWD.fullmatch(cwd) is None or cwd.startswith("/") or ".." in cwd.split("/"):
         raise DefinitionError(f"{pointer}/cwd")
     return Check(name, command, str(size), timeout, cwd)
+
+
+def version_of(raw: bytes | None) -> str:
+    """A short digest of a definition document (None: the base has none). The controller puts it into the key of each
+    check and in front of each check's status description (`stamped`); the merge gate counts a status only with the
+    digest of the definition it reads on the base (spec 16 section 18.1 steps 6 and 7)."""
+    return hashlib.sha256(raw or b"").hexdigest()[:12]
+
+
+def stamped(version: str, description: str) -> str:
+    """A check's status description under the definition of `version`."""
+    return f"[{version}] {description}"
 
 
 def parse(raw: bytes, default_size: str = "standard") -> tuple[Check, ...]:

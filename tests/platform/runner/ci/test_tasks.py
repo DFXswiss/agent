@@ -47,8 +47,6 @@ def test_settings(home: Path) -> None:
         {"socket": "/x", "gid": 1, "spool": 5},
         {"socket": "/x", "gid": 1, "merge_gate": "example-org/example-repo"},
         {"socket": "/x", "gid": 1, "merge_gate": ["no-slash"]},
-        {"socket": "/x", "gid": 1, "checks_app": 5},
-        {"socket": "/x", "gid": 1, "checks_app": "Agent CI[bot]"},
     ):
         _write(home, bad)
         assert tasks.settings(home) is None
@@ -67,6 +65,10 @@ def test_settings(home: Path) -> None:
     assert tasks.gated(home, "example-org/EXAMPLE-repo")
     assert not tasks.gated(home, "example-org/other")
     assert tasks.checks_login(home) == "ex-ci[bot]"
+    for unfit in (5, "Agent CI", "ex-ci[bot]"):  # not a slug: the gate stays on and names no app
+        _write(home, {**area, "checks_app": unfit})
+        assert tasks.gated(home, "example-org/example-repo")
+        assert tasks.checks_login(home) is None
 
 
 def _context(home: Path) -> Any:

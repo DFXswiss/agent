@@ -380,6 +380,7 @@ class CommitStatus:
     context: str
     state: str
     creator: str | None = None
+    description: str | None = None
 
 
 @dataclass

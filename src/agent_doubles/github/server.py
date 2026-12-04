@@ -1680,10 +1680,12 @@ class _Handler(DoubleHandler):
 
     def _r_create_status(self, call: Call) -> Result:
         body, repo, sha = call.json_body(), call.the_repo, call.params["sha"]
-        state, context = body.get("state"), body.get("context", "default")
+        state, context, description = body.get("state"), body.get("context", "default"), body.get("description")
         if state not in STATUS_STATES or not isinstance(context, str) or repo.objects.kind(sha) != "commit":
             raise invalid("Status", "state")
-        created = CommitStatus(self.double.world.new_id(), sha, context, state, call.the_user.login)
+        if description is not None and not isinstance(description, str):
+            raise invalid("Status", "description")
+        created = CommitStatus(self.double.world.new_id(), sha, context, state, call.the_user.login, description)
         repo.statuses.append(created)
         return 201, render.commit_status(self.double.urls, repo, created, creator=True), []
 

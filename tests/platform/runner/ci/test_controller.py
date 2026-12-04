@@ -9,6 +9,7 @@ import asyncio
 import hashlib
 import json
 import os
+import re
 import signal
 from pathlib import Path
 from typing import Any
@@ -160,7 +161,12 @@ def _tick(control: Controller, *, poll: bool = True) -> None:
 
 
 def _statuses(github: FakeGitHub, context: str) -> list[tuple[str, str]]:
-    return [(state, description) for _sha, found, state, description, _url in github.statuses if found == context]
+    """`(state, description)` of a context, the description without the digest of the definition in front."""
+    return [
+        (state, re.sub(r"^\[[0-9a-f]{12}\] ", "", description))
+        for _sha, found, state, description, _url in github.statuses
+        if found == context
+    ]
 
 
 def test_an_agent_pull_request_is_checked_and_its_statuses_follow_the_checks(tmp_path: Path) -> None:
@@ -168,6 +174,7 @@ def test_an_agent_pull_request_is_checked_and_its_statuses_follow_the_checks(tmp
     asyncio.run(control.poll())
     assert link.ops("pull") == [{"repo": REPO, "number": 7}]
     assert _statuses(github, "agent/unit") == [("pending", "queued")]
+    assert github.statuses[0][3] == f"[{VERSION}] queued"  # under the digest of the base's definition
     assert github.statuses[0][4] == f"https://agent.test/tasks/{PR_TASK}"
     archive = github.archives[0]
     assert archive.parent == control.config.spool
@@ -275,7 +282,7 @@ def test_a_changed_definition_on_the_base_checks_the_head_again(tmp_path: Path) 
     github.files["develop"] = changed
     _tick(control)
     assert link.ops("cancel") == [{"check_id": "ck-000000000001", "reason": "superseded"}]
-    note = "superseded by a changed .agent/ci.json on the base"
+    note = f"[{VERSION}] superseded by a changed .agent/ci.json on the base"  # under the earlier digest
     assert (SHA, "agent/unit", "error", note, None) in github.statuses
     assert (SHA, "agent/lint", "error", note, None) not in github.statuses  # it had ended
     head = control.heads[(REPO, 7)]
@@ -347,7 +354,7 @@ def test_a_newer_head_supersedes_the_checks_of_the_old_one(tmp_path: Path) -> No
     _tick(control)
     assert link.ops("cancel") == [{"check_id": "ck-000000000001", "reason": "superseded"}]
     assert not first.exists()
-    assert (SHA, "agent/unit", "error", "superseded by a newer head", None) not in github.statuses
+    assert ("error", "superseded by a newer head") not in _statuses(github, "agent/unit")
     assert control.heads[(REPO, 7)].sha == NEW
     ended = [audit for audit in link.audits if audit["detail"]["stage"] == "ended"]
     assert [(a["detail"]["result"], a["detail"]["reason"]) for a in ended] == [
@@ -357,7 +364,7 @@ def test_a_newer_head_supersedes_the_checks_of_the_old_one(tmp_path: Path) -> No
     github.open = [Pull(7, SHA, "develop")]
     _tick(control)  # back to the first head: it is checked again, and the new head's checks end
     assert ("cancel", {"check_id": "ck-000000000003", "reason": "superseded"}) in link.calls
-    assert (NEW, "agent/unit", "error", "superseded by a newer head", None) in github.statuses
+    assert (NEW, "agent/unit", "error", f"[{VERSION}] superseded by a newer head", None) in github.statuses
 
 
 def test_a_closed_pull_request_ends_its_checks_without_a_status(tmp_path: Path) -> None:

@@ -734,10 +734,11 @@ def check_run(urls: Urls, repo: Repo, item: CheckRun) -> dict[str, Any]:
 def commit_status(urls: Urls, repo: Repo, item: CommitStatus, *, creator: bool = False) -> dict[str, Any]:
     """A commit status (``GET …/commits/{ref}/status``, KOR-51); with ``creator`` as ``GET …/commits/{ref}/statuses``
     and ``POST …/statuses/{sha}`` answer it, with the account that posted it."""
-    found = {
+    found: dict[str, Any] = {
         "id": item.id,
         "state": item.state,
         "context": item.context,
+        "description": item.description,
         "url": f"{urls.api}/repos/{repo.full_name}/statuses/{item.sha}",
     }
     if creator:
