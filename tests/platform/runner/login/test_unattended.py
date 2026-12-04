@@ -63,6 +63,8 @@ class World:
         self.sandbox = Sandbox()
         self.pages: Callable[[Any], Awaitable[str]] | None = None
         self.plan: Plan | None = None
+        self.signed_in: str | None = None
+        """The address the login hands to `finish_full`: the one it signed in with."""
         self.job: Any = None
 
     def session(self, tmp_dir: Path, job_id: str, argv: tuple[str, ...], path: str, *, full: bool) -> Any:
@@ -79,8 +81,9 @@ class World:
                     raise world.start_error
                 return "https://auth.example.test/authorize?x=1"
 
-            async def finish_full(self, code: str, opts: LoginOptions) -> FullLogin:
+            async def finish_full(self, code: str, opts: LoginOptions, email: str | None = None) -> FullLogin:
                 assert code == CODE
+                world.signed_in = email
                 return FullLogin(
                     token=NEW_TOKEN,
                     refresh_token="renewed-refresh-token-0123456789",
@@ -154,6 +157,7 @@ def test_a_subscription_with_its_own_mailbox_is_logged_in_again_by_the_platform(
         assert world.argv[-2:] == ("--email", "team@example.test")
         assert world.plan is not None
         assert world.plan.email == "team@example.test"
+        assert world.signed_in == "team@example.test"  # the login is read only for the address it signed in with
         assert world.plan.mailbox.user == MAILBOX["imap_user"]
         assert world.sandbox.closed
         assert world.closed == 1

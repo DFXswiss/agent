@@ -8,7 +8,6 @@ import base64
 import builtins
 import dataclasses
 import imaplib
-import io
 import json
 import os
 from collections.abc import Callable
@@ -23,7 +22,6 @@ from agent_cli.account_login import MAX_MESSAGE_BYTES, Mailbox
 from agent_cli.store import StoreError
 from agent_runner.login import automation, mailcode, pages, requests, sandbox
 from agent_runner.login.automation import AutomationFailed, Driver, Plan
-from agent_runner.login.full_login import FullLogin
 from agent_runner.login.pages import Page
 from agent_runner.login.relay import LoginOptions
 from agent_runner.login.sandbox import HelperSandbox, Picture, ProcessSandbox, SandboxError
@@ -892,24 +890,6 @@ def test_a_failing_mailbox_raises_and_logs_out(failing: str) -> None:
     with pytest.raises(StoreError):
         newest(imap)
     assert imap.logged_out
-
-
-def test_an_automatic_login_reported_for_another_account_is_not_stored() -> None:
-    log = io.StringIO()
-    flow: Any = SimpleNamespace(id="request-1", context=SimpleNamespace(log=log))
-    login = FullLogin(
-        token="access",
-        refresh_token="refresh",
-        expires_at="2027-01-01T00:00:00.000Z",
-        scopes=("user:inference", "user:profile"),
-        subscription_type=None,
-        rate_limit_tier=None,
-        email="other@example.test",
-    )
-    with pytest.raises(requests.Failed) as failed:
-        asyncio.run(requests._store(flow, login, "seat@example.test", {"subscription_id": "record"}))
-    assert failed.value.code == "token_invalid"
-    assert log.getvalue() == "runner.login account_mismatch request_id=request-1\n"
 
 
 def test_a_message_without_text_part_has_no_code() -> None:

@@ -184,11 +184,12 @@ class LoginSession:
             raise LoginFailed("token_invalid", _shape(process))
         return token
 
-    async def finish_full(self, code: str, opts: LoginOptions) -> FullLogin:
-        """Type the code once the input field is shown; the login the program stored (`full_login.read_login`)."""
+    async def finish_full(self, code: str, opts: LoginOptions, email: str | None = None) -> FullLogin:
+        """Type the code once the input field is shown; the login the program stored (`full_login.read_login`, for
+        `email` when the mailbox automation signed in with it)."""
         process, _lines = await self._complete(code, opts)
         try:
-            return full_login.read_login(self.workdir / "config")
+            return full_login.read_login(self.workdir / "config", email)
         except LoginUnusable as unusable:
             raise LoginFailed(unusable.code, _shape(process)) from None
 

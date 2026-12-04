@@ -10,7 +10,8 @@ the address the record or the mailbox names) and drives the provider's pages wit
 
 - the code goes to the program at once; the login it stored is written as the record's next version
   (`credentials.subscriptions.store_login` without a request: the measuring device may write the record, ADR-092
-  section 2) - name, note, use and mailbox stay, `relogin` goes;
+  section 2) - name, note, use and mailbox stay, `relogin` goes; a login the program reports for another address
+  than the one the login signed in with is not written (`token_invalid`, `full_login.read_login`);
 - a check for humans is never answered here: the login gives up at once (`human_check`) and the owner is asked
   (`quota.need`); the owner's own next login (`claude.login`, `extended`) starts a new check and shows it;
 - any other failure (`LOGIN_AUTOMATION` off, no sandbox, a page that is not as expected, no mail in time, the program
@@ -129,7 +130,7 @@ async def _run(context: Any, item: Subscription, plan: Plan) -> str:
                 await sandbox.close()
             except Exception as error:  # a failed teardown is logged and swept (VMs), never the end of the login
                 _line(context, f"sandbox_close_failed id={item.id} error={type(error).__name__}")
-        done = await session.finish_full(code, opts)
+        done = await session.finish_full(code, opts, plan.email)
         fields = done.body()
         try:
             await subscriptions.store_login(context, item.owner, item.id, fields, None)

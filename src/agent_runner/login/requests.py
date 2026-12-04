@@ -380,17 +380,12 @@ async def _automate(
 
 
 async def _store(flow: Flow, login: str | FullLogin, email: str | None, target: Mapping[str, object]) -> None:
-    # a full login knows the address the program reports; the automation's login is stored only for the account it
-    # signed in for (`email`), never for another one the program reports
+    # a full login knows the address the program reports, unless the automation signed in with its own
     body = login.body() if isinstance(login, FullLogin) else {"token": login, "email": None, "kind": "setup_token"}
+    if email is not None:
+        body["email"] = email
     record_id = target.get("subscription_id")
     try:
-        if email is not None:
-            reported = body["email"]
-            if isinstance(reported, str) and reported.casefold() != email.casefold():
-                _line(flow, "account_mismatch")
-                raise Failed("token_invalid")
-            body["email"] = email
         if isinstance(record_id, str):
             fields = {**body, **{name: target[name] for name in ("name", "note") if name in target}}
             try:
@@ -482,7 +477,9 @@ async def _login(flow: Flow, session: LoginSession, opts: LoginOptions) -> None:
         assert plan is not None
         email = plan.email
     try:
-        login: str | FullLogin = await (session.finish_full(code, opts) if session.full else session.finish(code, opts))
+        login: str | FullLogin = await (
+            session.finish_full(code, opts, email) if session.full else session.finish(code, opts)
+        )
         await _store(flow, login, email, wanted)
     except LoginFailed as failed:
         await _fail(flow, failed.code, target, shape=failed.shape)
