@@ -59,9 +59,10 @@ Status: Accepted (2026-11-26)
   before (the primary record's login stays one at a time; a root without slot never replaces one with a slot and vice
   versa). The hub sets no further limit.
 - **Shared mailboxes** (aliases of one IMAP account): the sign-in mail is matched by sender and time only, so logins
-  that share a mailbox take turns from entering the address to `mail_turn_hold` (6 s) after reading the mail (one lock
+  that share a mailbox take turns from entering the address to `mail_turn_hold` (11 s) after reading the mail (one lock
   per mailbox on the device), so the next login's mail window, which starts 5 s before its address, begins after the
-  mail the previous login took was received; logins with different mailboxes are not held up.
+  mail the previous login took was received while the mail server's clock and the device's differ by less than 5 s
+  either way; logins with different mailboxes are not held up.
 - **Runner:** at most one flow per owner, kind and slot is active, and at most `MAX_SLOTS` (40, `MAX_SUBSCRIPTIONS`)
   slots per owner and kind (a further root is answered `busy`, so one user cannot queue unbounded logins on a
   device); the slot of `claude.login` is the

@@ -2099,8 +2099,9 @@ KOR-73, ADR-100. Same PTY start; instead of step 3 the runner drives the provide
   (`mail.anthropic.com`), and the mail server received it
   after the address was sent (its `INTERNALDATE`, never the `Date` header; at most `DATE_SLACK_SECONDS` = 5 s earlier
   counts as after, the tolerance for the mail server's clock against the device's, as the legacy poll allows); logins
-  that share a mailbox take turns until `mail_turn_hold` (6 s) after the mail read (ADR-100 §2), so that tolerance
-  never reaches back to the mail the previous login took; ≤ 1 MiB, newest first, poll 5 s, ≤ 10 min;
+  that share a mailbox take turns until `mail_turn_hold` (11 s: twice that tolerance and 1 s for the whole seconds)
+  after the mail read (ADR-100 §2), so while the two clocks differ by less than 5 s either way the window never
+  reaches back to the mail the previous login took; ≤ 1 MiB, newest first, poll 5 s, ≤ 10 min;
   the sign-in link (`https://` only), else – when the page has a code input – the six-digit code of the mail.
 - **Account:** the login is stored for the address the automation signed in with; a full login whose program reports
   no address or another address ends `token_invalid` and stores nothing.
