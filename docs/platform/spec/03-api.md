@@ -1057,7 +1057,7 @@ General: `params` schema in `contracts/ops/<type>.json`; violations → `params_
 `git check-ref-format --branch` rules (implemented without git: no `..`, no ASCII control chars, no `~^:?*[\`,
 no leading `-` or `/`, no trailing `/` or `.lock`, no `@{`, ≤ 200 chars). Workgroup settings (`settings.workgroup`
 event): `repositories` allow-list (exact `owner/name`, lowercased; optional: empty, the default, allows every
-repository the acting user's GitHub connection reaches, ADR-054), `protected_branches` patterns (default
+repository the task owner's GitHub connection reaches, ADR-054, ADR-628), `protected_branches` patterns (default
 `[]`: the platform protects no branch on its own, GitHub's branch protection of the repository applies, ADR-079 §3,
 interpretation A17), `pr_draft_default` (true), and optionally (KOR-51, ADR-094 §§5–6) `merge_criteria
 {passed_verdicts, verdict_profile, checks_green, github_approvals}` (defaults 0, `review`, false, 0: nothing beyond

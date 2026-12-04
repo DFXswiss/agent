@@ -82,8 +82,8 @@ MESSAGES = {
         " for the owner of the task's GitHub identity: request (or, as an owner, grant) the approval: {url}"
     ),
     "authorize_sso": (
-        "The organisation {owner} requires SAML single sign-on for {repo}. Next step for the person who gave this"
-        " instruction: authorise the GitHub connection for {owner}: {url}"
+        "The organisation {owner} requires SAML single sign-on for {repo}. Next step for the owner of the task's GitHub"
+        " identity: authorise the GitHub connection for {owner}: {url}"
     ),
     "new_token": (
         "The GitHub token of the owner of the task's GitHub identity does not reach {repo}. Next step for that person:"

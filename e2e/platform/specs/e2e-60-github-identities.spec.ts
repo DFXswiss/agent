@@ -12,9 +12,9 @@
 // - The owner's task lists its identities (`github.list_identities`), checks out and branches with the primary
 //   account, and two forged commits - a free-text author object and a `Co-authored-by` line in the message - are
 //   refused `params_invalid` before any call to GitHub.
-// - The member's prompt in the owner's task (another human instructs): no default, no own account of the member, so
-//   the operation is held and the connection card appears in the chat (E-05) - the owner's personal accounts are
-//   never used; once the workgroup's default names the company account the held operation goes on with it.
+// - The member's prompt in the owner's task (another human instructs, ADR-628): the member has connected an own
+//   account, but the task acts with the owner's primary account (no default yet) and nothing is held; the member's
+//   own account is never used for the owner's task. Then the workgroup's default names the company account.
 // - The owner's next prompt, with the workgroup's company account (ADR-113 section 3): the commit has the company
 //   account as author and committer, is signed with its key, and names the owner - the person who gave the
 //   instruction - first and the member as `Co-authored-by` (their own accounts; the double's stored commit has exactly
@@ -465,53 +465,36 @@ test('@E2E-60 @R-9.1 @R-9.4 @needs-vm several GitHub identities, company and ope
     expect(refused[1]!.error.pointers).toEqual(['/params/message']);
   });
 
-  // -- Another human instructs: held for a connection, never the owner's account; then the workgroup default -------
-  await test.step("the member's instruction waits for a connection, then acts as the workgroup's company account", async () => {
-    const before = (await githubRoutes(orchestrator)).length;
+  // -- Another human instructs: the task acts with the owner's identity, never the member's own account (ADR-628) ---
+  await test.step("the member's instruction acts with the owner's account, never with the member's own", async () => {
+    // the member has an own account (also named as a co-author below); it is never the identity of the owner's task
+    await connectGitHubToken(bob.page, tokenOf('bob'), ACCOUNTS.bob.login);
     await navigate(bob.page, taskPath);
     await bob.page.getByTestId('chat.composer.prompt').fill(BOB_PROMPT);
     await bob.page.getByTestId('chat.composer.send').click();
-    // the card asks the member (the acting user) to connect; the owner only sees whom it waits for
-    const card = bob.page.getByTestId('waiting.card');
-    await expect(card).toHaveAttribute('data-status', 'open', { timeout: 90_000 });
-    await expect(card).toHaveAttribute('data-reason', 'github_connection');
-    await expect(card).toHaveAttribute('data-owner', 'true');
-    await expect(card.getByTestId('waiting.operation')).toHaveAttribute('data-type', 'github.create_issue');
-    await expect(card.getByTestId('waiting.repo')).toHaveText(REPO);
-    const other = page.getByTestId('waiting.card');
-    await expect(other).toHaveAttribute('data-owner', 'false', { timeout: 60_000 });
-    await expect(other.getByTestId('waiting.other')).toHaveText(`Waiting for ${BOB} to connect GitHub.`);
-    const waiting = (await taskBodies(page, orchestrator, ada.onboarded, task, 'session.status')).filter(
-      (body) => body.state === 'waiting',
-    );
-    expect(waiting).toEqual([
-      expect.objectContaining({ waiting_for: 'github_connection', for_user: bob.user.userId, repo: REPO }),
-    ]);
-    // held on the device: unknown to the hub, no call to GitHub with any token
-    expect((await operations(orchestrator, task)).filter((row) => row.type === 'github.create_issue')).toEqual([]);
-    expect(await githubRoutes(orchestrator, before)).toEqual([]);
-
-    await setWorkgroupDefault(page, org, wg, company);
-    expect((await identities(ada.user)).defaults).toEqual([
-      expect.objectContaining({ scope: 'wg', scope_id: wg, identity_id: company }),
-    ]);
     await navigate(page, taskPath);
     await expectAnswerInChat(page, 'Issue #1 is filed kz53-answer-bob-m6x2.');
-    await expect(page.getByTestId('waiting.card')).toHaveAttribute('data-status', 'done', { timeout: 60_000 });
+    // nothing was held: the owner is connected, so nobody is asked to connect
+    await expect(page.getByTestId('waiting.card')).toHaveCount(0);
     const issues = (await githubRepo(orchestrator, REPO)).issues;
     expect(issues.map((issue) => [issue.number, issue.title, issue.user])).toEqual([
-      [1, 'Review the notes kz53-issue-bob-t5n1', ACCOUNTS.company.login],
+      [1, 'Review the notes kz53-issue-bob-t5n1', ACCOUNTS.adaMain.login],
     ]);
     const [issueOp] = (await operations(orchestrator, task)).filter((row) => row.type === 'github.create_issue');
     expect([issueOp!.state, issueOp!.github_identity, issueOp!.triggered_by]).toEqual([
       'succeeded',
-      company,
+      ids.main,
       bob.user.userId,
+    ]);
+
+    // the workgroup's default names the company account for the owner's next steps
+    await setWorkgroupDefault(page, org, wg, company);
+    expect((await identities(ada.user)).defaults).toEqual([
+      expect.objectContaining({ scope: 'wg', scope_id: wg, identity_id: company }),
     ]);
   });
 
-  // -- The member's own account (co-author), then the owner's commit, pull request and subagent --------------------
-  await connectGitHubToken(bob.page, tokenOf('bob'), ACCOUNTS.bob.login);
+  // -- The owner's commit (the member's own account named as co-author), pull request and subagent -------------------
   const commitFrom = (await githubJournal(orchestrator)).length;
   await page.getByTestId('chat.composer.prompt').fill(COMMIT_PROMPT);
   await page.getByTestId('chat.composer.send').click();
@@ -593,7 +576,9 @@ test('@E2E-60 @R-9.1 @R-9.4 @needs-vm several GitHub identities, company and ope
     const issue = page.locator(
       `[data-testid="operations.item"][data-operation="${(await operations(orchestrator, task))[5]!.id}"]`,
     );
-    await expect(issue.getByTestId('identities.name')).toHaveAttribute('data-kind', 'company');
+    // the member's issue: the owner's own account (ADR-628), triggered by the member
+    await expect(issue.getByTestId('identities.name')).toHaveAttribute('data-kind', 'login');
+    await expect(issue.getByTestId('identities.name')).toHaveText(ACCOUNTS.adaMain.login);
     await expect(issue.getByTestId('operations.triggered-by')).toHaveText(`triggered by ${BOB}`);
   });
 

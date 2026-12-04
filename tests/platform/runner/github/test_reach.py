@@ -510,6 +510,14 @@ def test_a_write_github_refuses_at_execution_names_the_step(
     with_env(store_dsn, github, body, token=APP)
 
 
+def test_every_step_names_the_owner_of_the_tasks_identity() -> None:
+    """ADR-628: the identity a step acts with is the task owner's (or a company account the owner may use), so every
+    next step addresses its owner, never the person who gave the instruction."""
+    for action, text in reach.MESSAGES.items():
+        assert "owner of the task's GitHub identity" in text, action
+        assert "person who gave" not in text, action
+
+
 def test_only_a_refused_access_of_a_repository_becomes_a_step() -> None:
     async def main() -> None:
         made = client(APP, oauth_client_id=OAUTH_ID)
