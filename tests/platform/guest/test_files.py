@@ -808,6 +808,20 @@ def test_an_unlink_that_meets_a_directory_is_a_state_conflict(tmp_path: Path) ->
     assert raised.value.code == "state_conflict"
 
 
+def test_an_unlink_whose_directory_the_session_removed_meanwhile_is_done(tmp_path: Path) -> None:
+    """A file to delete whose directory the session removed after the check is gone with it: nothing to do, no
+    conflict; the same for a file that is gone itself."""
+    target = tmp_path / "target"
+    target.mkdir()
+    fd = os.open(target, os.O_RDONLY | os.O_DIRECTORY)
+    try:
+        files._unlink(fd, "gone/d.txt")
+        files._unlink(fd, "d.txt")
+    finally:
+        os.close(fd)
+    assert list(target.iterdir()) == []
+
+
 @pytest.mark.parametrize("kind", ["link", "file"])
 def test_a_parent_the_session_replaced_during_the_moves_is_a_state_conflict(tmp_path: Path, kind: str) -> None:
     """Review 2 of the merge: a parent directory that became a link or a file after the check is `state_conflict`,

@@ -130,6 +130,7 @@ TEST_ROUTES = [
     Route("GET", "/slow-allowed", slow, body="none", timeout=3),
     Route("GET", "/blocked", blocked, body="none"),
     Route("GET", "/crash", crash, body="none"),
+    Route("GET", "/crash-closed", crash, body="none", on_timeout=lambda: json_response({"decision": "deny"})),
     Route("POST", "/refuse", refuse),
     Route("POST", "/items/{id}", echo, path_params={"id": "common.json#/$defs/uuid"}),
     Route("POST", "/model/*", echo),
@@ -316,6 +317,15 @@ def test_connections_are_bounded(
 def test_handler_crash_leaks_nothing(lab_port: int, capsys: pytest.CaptureFixture[str]) -> None:
     status, _, body = get(lab_port, "GET", "/crash")
     assert (status, json.loads(body)) == (503, {"error": "unavailable"})
+    assert "internal detail" in capsys.readouterr().err
+
+
+def test_a_crashing_handler_of_a_route_with_a_closed_answer_gives_that_answer(
+    lab_port: int, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """HOT-51 stage 2: a decision hook answers closed, never `503`, also when its handler fails."""
+    status, _, body = get(lab_port, "GET", "/crash-closed")
+    assert (status, json.loads(body)) == (200, {"decision": "deny"})
     assert "internal detail" in capsys.readouterr().err
 
 

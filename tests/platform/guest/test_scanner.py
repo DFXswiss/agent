@@ -385,6 +385,40 @@ def test_an_import_of_changes_that_fails_after_a_move_keeps_the_moved_file_known
     assert files(context) == []
 
 
+def test_an_index_write_failure_after_an_import_of_changes_keeps_the_known_state(
+    context: ControlContext,
+    base: Path,
+    work: Path,
+    tmp_path: Path,
+    *,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """The moves are done when the index cannot be written (the disk is full): the import stands, the known state in
+    memory is the new one, and the next scan reports nothing."""
+    repo = work / "repo"
+    repo.mkdir()
+    (repo / "a.txt").write_text("a\n")
+    found = make(context, base)
+    found.start()
+    tree = _staged(tmp_path, **{"a.txt": "A\n"})
+
+    def failing() -> None:
+        raise OSError("disk full")
+
+    try:
+        survey = found.survey_paths(tree, "repo", ["a.txt"])
+        monkeypatch.setattr(found, "_save_index", failing)
+        with found.changing("repo", survey, [], ["a.txt"]):
+            os.rename("a.txt", repo / "a.txt", src_dir_fd=tree)
+    finally:
+        os.close(tree)
+    assert "capture index not written after an import" in capsys.readouterr().err
+    monkeypatch.undo()
+    assert found.scan() == 0
+    assert files(context) == []
+
+
 def test_a_written_file_over_the_hash_limit_is_forgotten(
     context: ControlContext, base: Path, work: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

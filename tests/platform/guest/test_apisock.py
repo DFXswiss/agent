@@ -299,11 +299,16 @@ def test_a_send_that_fails_on_a_pooled_connection_goes_once_more(
         theirs.close()
 
 
-def test_a_new_connection_that_breaks_is_not_tried_again(sock_path: str, monkeypatch: pytest.MonkeyPatch) -> None:
+@pytest.mark.parametrize("failure", [BrokenPipeError, TimeoutError])
+def test_a_new_connection_that_breaks_is_not_tried_again(
+    sock_path: str, monkeypatch: pytest.MonkeyPatch, failure: type[OSError]
+) -> None:
+    """A send that broke on a new connection, or that did not finish in time (part of the request may have left), is
+    `unavailable` and never sent again."""
     client = ApiClient(sock_path, timeout=5)
 
     def broken(self: socket.socket, data: bytes) -> None:
-        raise BrokenPipeError
+        raise failure
 
     with monkeypatch.context() as patched:
         patched.setattr(socket.socket, "sendall", broken)

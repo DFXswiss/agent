@@ -142,6 +142,29 @@ def test_the_checkpoint_ticker_sleeps_between_checkpoints_and_ends_with_the_jour
     assert len(runs) == count  # none after the close
 
 
+def test_a_failing_checkpoint_is_logged_and_the_next_round_runs(
+    tmp_path: Path, clock: FakeClock, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    journal = Journal.open(str(tmp_path / "journal.db"), clock)
+    runs: list[int] = []
+
+    def busy_once() -> None:
+        runs.append(1)
+        if len(runs) == 1:
+            raise sqlite3.OperationalError("database is locked")
+
+    monkeypatch.setattr(journal, "checkpoint", busy_once)
+    ticker = threading.Thread(target=journal_checkpoint.tick, args=(journal, 0.02), daemon=True)
+    ticker.start()
+    deadline = time.monotonic() + 5
+    while len(runs) < 2:
+        assert time.monotonic() < deadline
+        time.sleep(0.01)
+    journal.close()
+    ticker.join(5)
+    assert "agent-guest-control: journal checkpoint failed: OperationalError\n" in capsys.readouterr().err
+
+
 def test_the_ticker_does_not_wake_with_commits(tmp_path: Path, clock: FakeClock) -> None:
     journal = Journal.open(str(tmp_path / "journal.db"), clock)
     try:
