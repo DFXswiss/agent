@@ -15,7 +15,11 @@ Code 2.1.330 (observed against the real TUI, KOR-09):
   the turn's input back in front of the input, after the restore delay (default 0) - Claude Code puts an interrupted
   prompt back into its input box.
 * A submission the UserPromptSubmit hook blocked is put back in front of the input as well: the test's stand-in
-  for the hook appends ``{"text": ..., "accepted": false}`` lines to ``<output file>.verdicts``.
+  for the hook appends ``{"text": ..., "accepted": false}`` lines to ``<output file>.verdicts``; an accepted line
+  with ``"ended": true`` ends the turn (the stand-in for the Stop hook).
+* While a turn runs, the line above the input box is Claude Code's running-turn line ``✻ Working… (<n>s · esc to
+  interrupt)`` (``control.BUSY_MARK``; the real TUI's line is checked in
+  ``test_real_claude_code_takes_the_prompt_after_an_interrupt``); a turn that waits for input shows none.
 
 Every submission and every ``Escape`` is appended to the output file as one JSON line: ``{"submit": text}`` or
 ``{"escape": true}``.
@@ -35,6 +39,7 @@ import tty
 from dataclasses import dataclass
 
 MARK = "\u276f"
+BUSY = "\u273b Working\u2026"
 RULE = "\u2500" * 60
 PASTE_START = "\x1b[200~"
 PASTE_END = "\x1b[201~"
@@ -57,6 +62,7 @@ class Dummy:
         self.restore_delay = restore_delay
         self.units: list[Unit] = []
         self.turn: list[Unit] | None = None
+        self.turn_started = 0.0
         self.submissions: list[list[Unit]] = []
         self.restore_at: float | None = None
         self.verdicts_seen = 0
@@ -89,7 +95,11 @@ class Dummy:
     def draw(self) -> None:
         rows = [text for _, text in self.rows()] or [""]
         body = "\r\n".join([f"{MARK} {rows[0]}", *(f"  {row}" for row in rows[1:])])
-        sys.stdout.write(f"\x1b[2J\x1b[HTUI dummy\r\n{RULE}\r\n{body}\r\n{RULE}\r\n")
+        running = ""
+        if self.turn is not None:
+            seconds = int(time.monotonic() - self.turn_started)
+            running = f"{BUSY} ({seconds}s · esc to interrupt)\r\n"
+        sys.stdout.write(f"\x1b[2J\x1b[HTUI dummy\r\n{running}{RULE}\r\n{body}\r\n{RULE}\r\n")
         sys.stdout.flush()
 
     def kill_row(self) -> None:
@@ -146,6 +156,7 @@ class Dummy:
         self.record({"submit": text})
         self.submissions.append(self.units)
         self.turn, self.units, self.restore_at = self.units, [], None
+        self.turn_started = time.monotonic()
 
     def paste(self, text: str) -> None:
         text = text.replace("\r", "\n")
@@ -170,6 +181,9 @@ class Dummy:
             with open(self.verdicts, encoding="utf-8") as handle:
                 verdicts = [json.loads(line) for line in handle.read().splitlines()]
             for verdict in verdicts[self.verdicts_seen :]:
+                if verdict["accepted"] and verdict.get("ended"):
+                    self.turn, self.restore_at = None, None  # the stand-in for the Stop hook ended the turn
+                    changed = True
                 if not verdict["accepted"]:
                     blocked = next(
                         (

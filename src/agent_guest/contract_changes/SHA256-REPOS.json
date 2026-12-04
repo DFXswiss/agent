@@ -1,0 +1,6 @@
+{
+  "summary": "Full object IDs of SHA-256 repositories (64 lower-case hex digits) in operation parameters and results, and in the expected blobs of an import of changes.",
+  "parts": [
+    "contracts/ops/objects.json#/$defs/sha"
+  ]
+}

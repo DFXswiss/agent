@@ -10,6 +10,7 @@ Lima is the fake of `guests.py` with real guest control processes, the store a r
 
 from __future__ import annotations
 
+import asyncio
 import uuid
 from types import SimpleNamespace
 from typing import Any
@@ -536,6 +537,33 @@ def test_the_pool_follows_the_current_size(harness: Harness) -> None:
     pool = [row for row in harness.sql("SELECT id, state, cpus, memory_mib FROM runner.vm") if row["state"] == "pool"]
     assert [(row["cpus"], row["memory_mib"]) for row in pool] == [(8, 16384)]
     assert ("vm.pool_resized", {"vm_id": old, "cpus": 4, "memory_mib": 8192}) in harness.logs
+
+
+def test_a_placement_that_waited_for_its_workgroup_says_how_long(harness: Harness) -> None:
+    """2026-12-04: a start's step `vm` took 11 minutes (`path=clone`). Every choice of a workgroup - with the clone or
+    restart it ends in - runs under the workgroup's lock, so a start waits behind the others of its workgroup; the
+    placement line names that wait (`wg_wait_ms`) from `WG_WAIT_NOTED_S` on, a short one is left out (tests above)."""
+    harness.add_golden()
+    harness.settings = settings(pool_size=0)
+    first = new_session(harness)
+
+    async def body(manager: VmManager) -> Any:
+        real = manager.env.clock
+        later = [0.0]
+        manager.env.clock = lambda: real() + later[0]
+        lock = manager.lock(WG_A)
+        await lock.acquire()  # another start of the workgroup holds it (its clone runs)
+        placing = asyncio.ensure_future(manager.ensure_vm(ORG, WG_A, session_id=first))
+        while not getattr(lock, "_waiters", None):
+            await asyncio.sleep(0.01)  # the placement asked and waits for the lock
+        later[0] = 2.5  # the other start took 2.5 s
+        lock.release()
+        return await placing
+
+    harness.run(body)
+    waited = placements(harness)[-1]["wg_wait_ms"]
+    assert isinstance(waited, int)
+    assert waited >= 2500
 
 
 def test_a_refused_placement_is_logged_and_counted(harness: Harness) -> None:

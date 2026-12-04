@@ -435,7 +435,8 @@ point 9).
   from its setting `GUEST_OPERATOR_ROOT` (§1.3; `on` by default only on platform devices); for exactly `on` the unit
   writes `sudoers-operator-root.in` (root), for anything else - `off`, an unknown value, no parameter - `sudoers.in`
   (only `systemctl restart` of `agent-guest-control` and `agent-guest-api`, plus Lima's two reads `cat
-  /mnt/lima-cidata/param.env` and `tail -n 20 /var/log/cloud-init-output.log`, HOT-34). Fail closed: on a boot that is
+  /mnt/lima-cidata/param.env` and `tail -n 20 /var/log/cloud-init-output.log`, HOT-34, and
+  `/usr/local/sbin/agent-guest-attach.sh`, the person's terminal on a session's pane of ADR-544, §11.3b). Fail closed: on a boot that is
   not `on` a full grant of an earlier boot is removed before anything can fail. Session users have no sudo rule in
   either case; nftables, the peer/UID checks, the turn check and TEST_MODE (its own grant, ADR-036) are unchanged.
 - Build: `agent-runner image build` → `limactl create --name=golden-build-<hex>` + `start` → provisioning →
@@ -536,7 +537,9 @@ point 9).
   `vm replace` that waits) takes no new session in any of these steps (§3.3.1 "Closed VMs").
 - Every placement is logged and counted (HOT-32): `runner.vm.placement wg_id= vm_id= reason= cpus= memory_mib=
   fits= available_mib= need_mib= load_pct= after_pct= passed_over= [from= via=] [stay=] [cordoned=] [session_id=]
-  [code=]` - the chosen VM, its size, the room measured there (with `disk_free_mib=` and, below the minimum,
+  [code=] [wg_wait_ms=]` - `wg_wait_ms` the wait for the workgroup's lock, from `WG_WAIT_NOTED_S` (1 s) on (every
+  choice of a workgroup, with the clone or restart it ends in, runs under that lock, one after the other) -, the chosen
+  VM, its size, the room measured there (with `disk_free_mib=` and, below the minimum,
   `disk=low`), the VMs passed over with their result
   (`<vm_id>:full|disk|unmeasured|size|golden|cordoned`, a preferred VM left without room or closed included), `cordoned=`
   when the chosen VM is closed for new sessions (a session tied to it, or the last resort) and the reason `preferred`, `room`
@@ -769,7 +772,8 @@ live channel announces `log.org_assign` and `vm.choice` (`Agent-Features`, ADR-0
 A live workgroup VM (`running` or `stopped`, not made for one task, §3.10) whose golden is not the newest `ready` one
 is *outdated*. An `idle` main session works no more than a suspended one (HOT-38): once nothing else holds the VM,
 the switch pauses it first (retire hook `pause`, the prompts area: the guest's `suspend` as after
-`SESSION_IDLE_SECONDS`; never a session with an open prompt or the main orchestrator's session) and judges again; one
+`SESSION_IDLE_SECONDS`; never a session with an open prompt, the main orchestrator's session or a session a person's
+terminal is attached to, ADR-544) and judges again; one
 that cannot be paused holds the VM as `session_active`. It **may
 move** when every session on it that is not `stopped`/`failed` is a main session in `suspended` whose newest context
 checkpoint is complete: not due, taken with workspace state `full` or `empty` (`runner.context_session.
@@ -779,7 +783,9 @@ has nothing to save (HOT-24): it never worked (no prompt accepted for it on this
 its newest request found no complete turn and it never had a checkpoint (`nothing`: guest `state_conflict`, archive
 `context_incomplete`).
 Otherwise it is *held*; each cause is reported with `since` (persisted, `runner.golden_switch_hold`):
-`session_active` (a session that is not paused, also the main orchestrator, which is never suspended), `subagent` (a
+`session_active` (a session that is not paused, also the main orchestrator, which is never suspended; at the last
+check before the stop also a paused session whose agent unit still runs, or without `session_id` a VM whose agent
+units cannot be read, step 3 below), `subagent` (a
 child on the VM that has not ended: it has its own workspace and no checkpoint; it ends with its turn,
 `subagent.stop`, its parent's end, the task's close or the runtime setting - and since ADR-075 addendum 9 no new
 subagent is placed on a VM of an older golden while another VM can be had, also when its parent works there, so the
@@ -827,7 +833,11 @@ its workgroup's lock (a session start waits meanwhile and then chooses the new V
    stopping another workgroup's VM; attempts 5 min apart, doubling, at most 3 until a new request by hand or until
    the VM ran for its sessions; kept across restarts in `runner.golden_switch_attempt`, HOT-24);
 3. a running VM is stopped – the retire hooks take the final checkpoints of its sessions – and judged again; a hold
-   then leaves it stopped as it is;
+   then leaves it stopped as it is. Right before `limactl stop` the agent units that run in a VM with live sessions
+   are read (`VmManager.active_agents`): a unit of a session on the VM that has not ended, or a VM that does not
+   answer the read (at most 3 passes in a row, then the store decides, `vm.golden_stop_unread`), leaves the VM
+   running and the switch `waiting` (`session_active`, `vm.golden_stop_held`); a unit of an ended session holds
+   nothing (`vm.golden_stop_strays`) and ends with the stop (ADR-093 addendum of 2026-12-04);
 4. a pool VM of the newest golden, else a clone (no other workgroup's VM is stopped for it), is assigned and
    running; then the old VM is deleted (`vm_state` `deleted` with `replaced_by`) and `runner.golden_switch` records
    it. A failure deletes nothing (`capacity`, `switch_failed`; next attempt after the backoff).
@@ -1427,7 +1437,15 @@ the pool whose binding ended, and for any other access. Deltas of different subs
   while its turn lasts, and step 6 carries it out once - never again after the hint did, never into a turn whose
   prompt the guest accepted since. Hints are handled one after the other while the socket is read on; beyond 256
   waiting hints they become one `reconcile`, as at the hub (`agent_runner.sync.ws`).
-- Idle: `idle` for `SESSION_IDLE_SECONDS` → `suspend`: stop the unit, keep directories and transcript →
+- End of a turn: the Stop hook reports `idle`, an interrupt ends the turn too. When the Stop hook never comes (resumed
+  sessions stood `working` for hours, 2026-12-03), the periodic checkpoint notices it (§6.6): a `working` session whose
+  conversation ends with a final answer and did not change between two exports gets the guest's control action
+  `end_turn` (a guest that has it), which reports `idle` only when the session waits for input there - quiet for a
+  minute, an input box, no running turn; no key into the pane -; the waiting instructions are then delivered as
+  after every end of a turn. A turn whose conversation ends with a prompt or a tool result is not noticed this way.
+- Idle: `idle` (or, since ADR-544 and on a guest with that change, `prompt_delivering` without an open prompt: a
+  session waiting in its terminal; an older guest's is not asked and keeps its VM) for
+  `SESSION_IDLE_SECONDS`, counted from when the last attached terminal left → `suspend`: stop the unit, keep directories and transcript →
   `suspended`. Next prompt → `resuming` → start with `--resume <claude_session_id>` → deliver. When the workgroup's
   VM is no longer the session's VM (deleted, replaced, another VM), the session moves to it and is restored from its
   newest checkpoint (§6.6) instead of failing `vm_start_failed`.
@@ -1523,8 +1541,11 @@ the pool whose binding ended, and for any other access. Deltas of different subs
   Export: guest `POST /v1/sessions/{id}/context/export` (workspace limit `CONTEXT_WORKSPACE_MIB`, transcript limit
   `CONTEXT_TRANSCRIPT_MIB`, 4096 each) into the runner's `tmp/`; untrusted-archive checks (`github.tarsafe`; links
   only inside `work/`; transcript lines are not refused); an archive whose transcript and workspace members are
-  unchanged ends there; gzip level 6, 2 MiB pieces sealed with `k_ctx` under the workgroup's current epoch
-  (`crypto.context`); signed manifest; local cache `<home>/contexts/` (`CONTEXT_CACHE_MIB`, 20480). No step blocks
+  unchanged ends there (and for a `working` session whose conversation ends with a final answer and did not change
+  since its export before, the guest is asked to end the turn, `end_turn`, §6.3); a refusal names the guest's cause in
+  the log (`detail.cause`; `unknown` from an older guest or for an error it does not name); gzip level 6, 2 MiB pieces
+  sealed with `k_ctx` under the workgroup's current epoch (`crypto.context`); signed manifest; local cache
+  `<home>/contexts/` (`CONTEXT_CACHE_MIB`, 20480). No step blocks
   the daemon's event loop (HOT-49): the archive walks (check, git reduction and expansion) run in worker processes
   (`contexts.offload`, two, HOT-40); every other CPU or disk bound step - writing the export as it streams in, in
   pieces of 1 MiB (`bulkio.FileSink`), sealing, cache reads and writes, decryption at a restore, removing the
@@ -1585,7 +1606,13 @@ the pool whose binding ended, and for any other access. Deltas of different subs
   when their results are needed; the work VM sentence. Log `context_restored … failover=true`. A malformed
   `failovers` entry is ignored; an old hub sends none. The interrupted instruction (ADR-087 §3.4): a prompt whose
   delivery row is `accepted` for the lost session is moved to the successor as `pending` when the hub routes it there
-  and delivered once more (`queue.route(..., failover_from=)`); every other final row stays final.
+  and delivered once more (`queue.route(..., failover_from=)`); every other final row stays final. The hub's attempt
+  after a failure of its own (ADR-371) names the session whose turn was interrupted as `from_session` as well, also
+  through a chain of attempts that delivered nothing; when that is not its `resume_from` (the attempt before it), the
+  restore waits for the final checkpoint of `resume_from` as for any source and writes no failover sentence - the
+  entry then only hands the interrupted instruction over. A routing that cannot take effect is logged once
+  (`route_elsewhere`, `route_waiting`) and repeated with every reconcile; every write of the delivery names the
+  session it acts for.
 - Lost VMs after a restart (ADR-087 §3.7): once the startup reconciliation of the VM area ran, the task `guestlink`
   fails every session that has not ended, is not `idle` or `suspended`, and whose VM row is `deleted` or missing (a
   host reboot took the instance) with `guest_unreachable` through the outbox (`SessionService.vms_lost`, log
@@ -1622,9 +1649,10 @@ the pool whose binding ended, and for any other access. Deltas of different subs
   growing (ADR-086 §3, `limits.TerminalLimits`) → journal `session.terminal` → runner → encrypted events (≤ 64 KiB).
   An event holds ≤ 16 KiB data, a record's body JSON ≤ 64 KiB − 16 bytes; the runner splits a well-formed record
   of an older guest whose sealed event would still be too large into several `session.terminal` events (KOR-02).
-- The platform's writers to the pane are the prompt delivery and interrupt of §6 (driven by verified prompt events
-  and authorised control requests); typing into the pane is no longer forbidden (KONZEPT E-52, §5.4), but no API
-  that carries keys is built. Latency target pane → browser p95 < 1 s.
+- The platform's writers to the pane are the prompt delivery and interrupt of §6 (driven by verified prompt events and
+  authorised control requests); typing into the pane is no longer forbidden (KONZEPT E-52, §5.4); the person's keys
+  reach the pane only through the window's `tmux attach` over SSH (ADR-544, §11.3b), no other API carries keys.
+  Latency target pane → browser p95 < 1 s.
 - History: all chunks are kept as events (full history); the web client replays them (`06-web.md`).
 
 ## 8. Harness
@@ -2131,6 +2159,30 @@ given up, the login or the browser session ended), `idle` (120 s without a recor
 `unpaired` (120 s), `timeout`, `broken` or `unreachable`; `workvm-vnc stop` on every path; final
 `{step:"done", reason}`. The password and the key are never logged.
 
+### 11.3b `terminal.attach` – the person's terminal on a session's pane (ADR-544, KONZEPT E-56)
+
+Root `{session, window, public_key}`, slot `window` (a reconnect of the same window replaces its former flow), no
+follow-ups, 12 hours (`requests.service.EXPIRY_BY_KIND`; `terminal/requests.py`). Sent by the person or the person's
+agent alike (E-49). The requester must be able to read the session's workgroup in the verified org log, and the session
+must be a main session (`depth = 0`), before the device wakes it or says anything about it (`terminal.readable`; else
+`failed no_terminal`, as for a session that is not there). The session must run on this device with its pane
+(`agent_starting`, `prompt_delivering`, `working`, `idle`) in a VM whose golden has the guest change `ADR-544`; a
+suspended main session is woken first without a prompt (`prompts.deliver.Deliverer.wake_session`) and its pane awaited
+(180 s); else `failed no_terminal`. The VM's host key (`agent-guest-attach.sh hostkey` over `limactl shell`; `failed
+upstream_error` when it cannot be read) and a fresh tunnel key go out as `{step:"terminal", key, host_key}`; the device
+joins `GET /v1/device/terminal/{request}` and waits up to 120 s for the hub's `{"type":"paired","session","access"}`
+(`unpaired`; another session or no access: `refused`; a closed socket: `closed`). Only then it runs
+`agent-guest-attach.sh sshd SESSION ACCESS KEY` in the VM - one `sshd -i` for this connection (its privilege separation
+directory `/run/sshd` made when missing), the forced command `tmux attach` to the session's pane, read-only for `read`
+(`agent_guest.attach`) - and joins its standard input and output with the tunnel (`vnc/tunnel.py`). It ends `closed`
+(the person detached or left, the pane ended, the tunnel went), `timeout`, `broken` or `unreachable`; the `sshd` ends
+with its input (killed after 5 s otherwise); final `{step:"done", reason}`. While a connection is joined the session is
+not suspended for idleness (`terminal.attached`), and its idle time counts from when the last terminal left, also for a
+connection that began and ended between two rounds of the idle suspension (`attached.touched`). Nothing of the stream is
+logged, only `runner.terminal attached|closed|failed` lines. A turn of text typed into a main session's pane (an
+accepted prompt the runner never delivered) is reported `working` with the reason `typed_prompt`
+(`sessions/journal.py`), which the hub does not count as a delivered prompt.
+
 ### 11.4 GitHub connect (ADR-015)
 
 Which device flow (KOR-65, ADR-077): `{}` runs the OAuth App's (`GITHUB_OAUTH_CLIENT_ID`, form field `scope=repo workflow`)
@@ -2388,10 +2440,10 @@ Pipeline for every `request_operation`:
 |---|---|
 | `github.list_repositories` | `GET /user/installations` → `GET /user/installations/{id}/repositories` (paginated); a token without the GitHub App (`403` on `/user/installations`, ADR-053) lists `GET /user/repos` (paginated, same limits) instead - the same for a connection with an existing token (§11.4); mark `allowed` from settings (every entry when the workgroup sets no list, ADR-054) |
 | `github.checkout` | resolve ref (`GET /repos/{r}/commits/{ref}`) → `GET /repos/{r}/tarball/{sha}` streamed to scratch → safe extraction (regular files/dirs only; reject absolute, `..`, links, devices; strip the top directory; size limits) → re-tar (files `0600`, `0700` for `100755`: the execute bit survives, HOT-62) → `files/import?dir=repos/<owner>/<name>&replace=true` (`<owner>/<name>` in lower case: GitHub names, the allow-list and the dedupe are case-insensitive; the result's `dir` names the path, KOR-10); remember base sha per (session, repo). The tree has no `.git` (files `0600`, `0700` for `100755`, HOT-62): for real Git a session uses `github.bundle` |
-| `github.bundle` | HOT-58. Resolve `ref` (default branch when absent) and `base` (`GET /repos/{r}/commits/{ref}`) → one Git fetch over smart HTTP, protocol version 2 (`POST <web>/<r>.git/git-upload-pack`, `command=fetch` with every `want` and `done`, the token as HTTP Basic credential to the configured web host only, no redirect, the only exception to "REST only"; still no `git` binary) streamed to scratch (≤ 512 MiB, `size_exceeded`) → read as untrusted (`gitwire`: pkt-line framing, side bands, `ERR` → `not_found`, pack header and SHA-1 trailer; the objects are not parsed) → v2 bundle (`refs/heads/head`, `refs/heads/base` when the base differs, `HEAD`) → plain tar with the one file → `files/import?dir=bundles/<owner>/<name>&replace=true`. GitHub serves every commit reachable from a ref of `repo`, pull-request heads included, so the head of a pull request from a fork - whatever the fork is called (HOT-56) - comes from the target repository. In the work VM `git clone /workspace/bundles/<owner>/<name>/git.bundle /root/pr` (outside the mirrored `/workspace`) gives a clean checkout of `ref` with its file modes and the base commit: the input of `agent a38 run` (`docs/a38.md`). No credential reaches the workspace or the work VM; the protected names of a checkout stay packed in the bundle |
+| `github.bundle` | HOT-58. Resolve `ref` (default branch when absent) and `base` (`GET /repos/{r}/commits/{ref}`) → one Git fetch over smart HTTP, protocol version 2 (`POST <web>/<r>.git/git-upload-pack`, `command=fetch` with every `want` and `done`, the token as HTTP Basic credential to the configured web host only, no redirect, the only exception to "REST only"; still no `git` binary) streamed to scratch (≤ 512 MiB, `size_exceeded`) → read as untrusted (`gitwire`: pkt-line framing, side bands, `ERR` → `not_found`, pack header and the trailer of the repository's object format, SHA-1 or SHA-256; the objects are not parsed) → v2 bundle (a v3 bundle with `@object-format=sha256` for a SHA-256 repository; `refs/heads/head`, `refs/heads/base` when the base differs, `HEAD`) → plain tar with the one file → `files/import?dir=bundles/<owner>/<name>&replace=true`. GitHub serves every commit reachable from a ref of `repo`, pull-request heads included, so the head of a pull request from a fork - whatever the fork is called (HOT-56) - comes from the target repository. In the work VM `git clone /workspace/bundles/<owner>/<name>/git.bundle /root/pr` (outside the mirrored `/workspace`) gives a clean checkout of `ref` with its file modes and the base commit: the input of `agent a38 run` (`docs/a38.md`). No credential reaches the workspace or the work VM; the protected names of a checkout stay packed in the bundle |
 | `github.get_pull_request` | `GET /repos/{r}/pulls/{n}` (an open pull request whose `mergeable` is `null` – GitHub computes it asynchronously – is read again after 1 s and 2 s, then `null` is passed on with `mergeable_state`; KOR-48), `/files` (paginated), `/issues/{n}/comments` |
 | `github.create_branch` | `GET /repos/{r}/git/ref/heads/{from}` (or commit sha) → `POST /repos/{r}/git/refs`; through the fork (HOT-33, below): `POST /repos/{r}/forks` when there is none yet → `POST /repos/{fork}/merge-upstream {branch: from}` (a `from` that names a branch) → `POST /repos/{fork}/git/refs` |
-| `github.commit` | uses the snapshot taken in step 3 (no second export) → parent = head of `branch` at GitHub at check time, or the checkout commit if the branch does not exist → compare with the parent tree (`GET /repos/{r}/git/trees/{parent_tree}?recursive=1`; blob and tree SHA-1 computed locally in git object format) → each file's mode from the snapshot (HOT-62: the workspace's `100644`/`100755` for new files, and for existing ones while the directory holds git's modes, `checkout.modes_kept`; a mode-only change is a change) → dedupe fields include the local tree SHA → after acceptance `POST /git/blobs` for changed files → `POST /git/trees` with `base_tree` (+ deletions) → verify returned tree SHA = local (`tree_mismatch`) → `POST /git/commits` (parent as determined) |
+| `github.commit` | uses the snapshot taken in step 3 (no second export) → parent = head of `branch` at GitHub at check time, or the checkout commit if the branch does not exist → compare with the parent tree (`GET /repos/{r}/git/trees/{parent_tree}?recursive=1`; blob and tree IDs computed locally in git object format, SHA-1 or - for a SHA-256 repository, the format of the parent's 64-digit ID - SHA-256) → each file's mode from the snapshot (HOT-62: the workspace's `100644`/`100755` for new files, and for existing ones while the directory holds git's modes, `checkout.modes_kept`; a mode-only change is a change) → dedupe fields include the local tree SHA → after acceptance `POST /git/blobs` for changed files → `POST /git/trees` with `base_tree` (+ deletions) → verify returned tree SHA = local (`tree_mismatch`) → `POST /git/commits` (parent as determined) |
 | `github.push` | check fast-forward (`GET /repos/{r}/compare/{head}...{sha}` status `ahead`/`identical`) → `PATCH /repos/{r}/git/refs/heads/{branch}` `force:false` or `POST /git/refs` if missing; the push of a merge commit marks its preparation `pushed` (KOR-48) |
 | `github.merge_base` (KOR-48, ADR-084 §4) | pre-check: `GET /repos/{r}/pulls/{n}` (open, head in the same repository) → base tip `GET /git/ref/heads/{base}` → merge base `GET /compare/{tip}...{head}` (`up_to_date` when equal) → workspace protection (one export, compared with the head's tree and the stored digest; `workspace_dirty`) · executor: the trees of merge base, head and tip (`GET /git/commits`, `GET /git/trees?recursive=1`) → `merge3.merge_entries` → contents from the head's, then the base's tarball, each member checked against its blob SHA (`GET /git/blobs/{sha}` for the rest, ≤ 1000) → line merges (diff3 style) → only what differs from the pre-check's export (`files/import?…&replace=true&changes=true`, HOT-52 stage 4; the whole tree when the guest refuses it or there was no export) → merged blobs of protected names `POST /git/blobs` → `runner.merge_prep` (migration `0027_merge_prep`) and `runner.workspace_state`; both pruned after 7 days by `retention` |
 | comment gate (ADR-382; pre-check of `github.comment`, `github.create_pull_request`, `github.update_pull_request` after the repository check, `github.text_gate`) | a comment's text (`body`) against the team rule (one English sentence visible, the rest in `<details>`), without a request; a pull request text against its repository's rule of the pull request text (labels also for one sentence): `GET /repos/{r}/pulls/{n}` (base branch; `404`: the default branch; a new pull request: `base`) → `GET /repos/{r}/contents/{.github/,,docs/}CONTRIBUTING.md?ref=<base>` until one exists → its `Visible summary:` rule, else the team rule; a comment first by its kind (`text_rules.shape`): report and review in one comment `review_mixed`, A38 review shape or review results (a result that belongs to the run named right before it, also in `<details>`) without machine block `review_unmarked`, local CI report block that `agent_cli.local_ci.parse_comment` refuses `local_ci_report_invalid`; an A38 review comment skips the visible rule, a valid report keeps the visible shape `agent a38 run` writes (`EN:`/`DE:`, a title and one sentence each) and review results in it are refused; a pull request text with a review block or review results is refused with `review_unmarked` (`text_rules.pull_shape`) before its visible rule. Refusal: `params_invalid`, pointer `/params/body`, message `comment_rules=<codes>: <rule and fix per code>`; a read failure `upstream_error` |

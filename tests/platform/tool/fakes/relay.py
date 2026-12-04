@@ -38,6 +38,7 @@ KINDS = (
     "vnc.open",
     "mac.restore",
     "process.profile",
+    "terminal.attach",
 )
 ACTIVE = ("pending", "delivered")
 

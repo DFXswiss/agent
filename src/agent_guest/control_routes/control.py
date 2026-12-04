@@ -8,9 +8,13 @@ other actions are this module's ``CONTROL_ACTIONS``:
   otherwise ``409 state_conflict``. Claude Code sends no Stop hook for an interrupted turn, so a ``working`` session
   becomes ``idle`` here. A second interrupt within ``INTERRUPT_GAP_SECONDS`` is answered without a key: two quick
   ``Escape`` presses open Claude Code's rewind dialog instead of interrupting.
-* ``suspend`` - only from ``idle`` (``suspended`` again answers ``{}``; every other state ``409 state_conflict``):
+* ``suspend`` - only from ``idle`` or ``prompt_delivering`` (``suspended`` again answers ``{}``; every other state
+  ``409 state_conflict``; ``prompt_delivering`` is a session that waits in its terminal for a first turn, KONZEPT
+  E-56, and the runner asks only when no prompt waits for it):
   stop the unit and close the window, keep directories and transcript (``sessions.stop_session(..., "suspended")``).
   Resume is a new ``POST /v1/sessions`` with ``resume_claude_session_id`` (GST-02, ``--resume``).
+* ``end_turn`` - a ``working`` session whose Stop hook never came: ``idle`` without a key, only when it waits for input
+  (``end_turn``); otherwise ``409 state_conflict``.
 
 api.sock op ``session.turn_ended {session_id, claude_session_id: string | null, failed: bool, stop_error?} -> {state}``
 (called by the ``hook_addons/idle.py`` addon for ``Stop`` and, with ``failed`` true and the error class
@@ -35,13 +39,19 @@ from collections.abc import Callable, Sequence
 from dataclasses import replace
 from typing import Any
 
-from agent_guest import delivery, registry, sessions, tmux
+from agent_guest import contexts, delivery, registry, sessions, tmux
 from agent_guest.clock import iso_ms
 from agent_guest.control import ControlContext
 from agent_guest.policy import STOP_ERRORS
 from agent_guest.state import StateError
 
 INTERRUPT_GAP_SECONDS = 2.0
+END_TURN_QUIET_SECONDS = 60.0
+"""How long the conversation of a session must be quiet before ``end_turn`` takes its last answer as final. Not
+``contexts.SETTLE_SECONDS`` (1 s): that waits for the last write of a turn whose end is known; this rules out a turn
+that still streams its next block, which can take far longer than a second."""
+BUSY_MARK = "esc to interrupt"
+"""What Claude Code shows under a running turn (lower case): a pane that shows it still works."""
 LIVE_STATES = frozenset({"agent_starting", "prompt_delivering", "working", "idle"})
 _CLAUDE_ID_RE = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
 _INTERRUPTS = "_interrupts"
@@ -80,20 +90,52 @@ def interrupt(context: ControlContext, session_id: str) -> None:
     mark_idle(context, session_id, None)
 
 
+SUSPENDABLE = frozenset({"idle", "prompt_delivering"})
+"""States from which `suspend` stops a session (module docstring)."""
+
+
 def suspend(context: ControlContext, session_id: str) -> None:
     state = _live(context, session_id)
     if state == "suspended":
         return
-    if state != "idle":
+    if state not in SUSPENDABLE:
         raise StateError("state_conflict")
     # Under the pane lock: a delivery never types into a session that is being suspended.
     with delivery.manager(context).pane_lock(session_id):
-        if _live(context, session_id) != "idle":
+        if _live(context, session_id) not in SUSPENDABLE:
             raise StateError("state_conflict")
         sessions.stop_session(context, session_id, "suspended")
 
 
-CONTROL_ACTIONS = {"interrupt": interrupt, "suspend": suspend}
+def end_turn(context: ControlContext, session_id: str) -> None:
+    """The runner noticed a ``working`` session whose conversation ended with a final answer and did not change for
+    its checkpoint interval: the Stop hook of that turn may never have come (2026-12-03, resumed sessions stood
+    ``working`` for hours). The turn is ended - ``idle`` journaled, nothing typed into the pane - only when, under the
+    pane's lock (no delivery types meanwhile), the session is ``working``, its conversation ends with a final answer
+    and was not written for ``END_TURN_QUIET_SECONDS`` (``contexts.waits_for_input``), and the pane shows an input
+    box and no running turn (``BUSY_MARK``) - both must hold, so a changed screen of the TUI ends nothing; otherwise
+    ``state_conflict``. Text in the box does not count: the TUI may show a hint in an empty box, nothing is typed
+    here, and a delivery empties the box before it types."""
+    if _live(context, session_id) != "working":
+        raise StateError("state_conflict")
+    manager = delivery.manager(context)
+    with manager.pane_lock(session_id):
+        session = context.state.session(session_id)
+        if session is None or session.state != "working":
+            raise StateError("state_conflict")
+        if not contexts.waits_for_input(session, END_TURN_QUIET_SECONDS):
+            raise StateError("state_conflict")
+        try:
+            screen = manager.pane.capture(tmux.session_name(session_id))
+        except (tmux.TmuxError, OSError, subprocess.SubprocessError):
+            raise StateError("state_conflict") from None
+        if delivery.input_box(screen) is None or BUSY_MARK in screen.lower():
+            raise StateError("state_conflict")  # no input box, or a turn still runs: nothing is ended
+        if not mark_idle(context, session_id, None):
+            raise StateError("state_conflict")  # its Stop hook came meanwhile: the turn ended on its own
+
+
+CONTROL_ACTIONS = {"interrupt": interrupt, "suspend": suspend, "end_turn": end_turn}
 
 
 def mark_idle(

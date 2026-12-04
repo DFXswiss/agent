@@ -154,7 +154,8 @@ def test_the_workspace_is_trusted_only_when_nothing_is_prepared_and_it_exports_c
             raise found
         return Guest()
 
-    async def take(*_args: Any) -> Any:
+    async def take(*_args: Any, fmt: str) -> Any:
+        assert fmt == "sha1"  # the format of the head's ID (`keeper.workspace_is_head`)
         return type("Snap", (), {"skipped": [{"path": "big.bin"}], "files": {}})()
 
     monkeypatch.setattr(merge_prep, "latest", latest)
@@ -317,7 +318,9 @@ class Stage:
         self.base = {**self.origin, "db/0002_theirs.sql": mig(b"theirs"), "docs/n.md": mig(b"base\n")}
         self.result = {**self.head, "db/0002_theirs.sql": self.base["db/0002_theirs.sql"]}
 
-    async def tree_files(self, _client: Any, _repo: str, _sha: str) -> dict[str, tuple[str, str]]:
+    async def tree_files(
+        self, _client: Any, _repo: str, _sha: str, _fmt: str | None = None
+    ) -> dict[str, tuple[str, str]]:
         return self.head
 
     async def compute(self, *_args: Any, **_kwargs: Any) -> keeper.Computed:
@@ -362,7 +365,8 @@ class Stage:
 def stage(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Stage:
     found = Stage(tmp_path)
 
-    async def yes(*_args: Any) -> bool:
+    async def yes(*_args: Any, fmt: str) -> bool:
+        assert fmt == "sha1"  # the format of the pull request head's ID
         return True
 
     async def declared(*_args: Any) -> tuple[Series, ...]:
@@ -489,7 +493,8 @@ def test_a_later_notice_names_the_conversion_from_the_trees(monkeypatch: pytest.
         B: {"db/0001_a.sql": mig(b"a"), "db/20261203101530_theirs.sql": mig(b"theirs")},
     }
 
-    async def tree_files(_client: Any, _repo: str, sha: str) -> dict[str, tuple[str, str]]:
+    async def tree_files(_client: Any, _repo: str, sha: str, fmt: str | None = None) -> dict[str, tuple[str, str]]:
+        assert fmt == "sha1"  # the format of the pull request head's ID (`merge_base.tree_files`)
         return trees[sha]
 
     async def with_ids(*_args: Any) -> tuple[Series, ...]:
