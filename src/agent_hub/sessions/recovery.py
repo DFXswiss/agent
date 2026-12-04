@@ -147,11 +147,12 @@ def _applies(connection: Connection, task: TaskRow, session_id: UUID, cause: str
 def cut_by_platform(connection: Connection, session_id: UUID) -> datetime | None:
     """When the platform cut off the newest turn of the session, None when that turn was not cut off: the transition
     right after its newest `working` is `idle` with a reason of `CUT_REASONS` (the runner found its VM stopped or gone
-    and paused it, `agent_runner.sessions.service`); the time the hub received that transition. Such a session fails
+    and paused it, `agent_runner.sessions.service`); the time the hub received that transition. A newest `working` with
+    no transition after it yet is a turn that runs: not cut (None). Such a session fails
     later (its resume, or the guest's report of its ended agent) in a state that is not `working`, and its interrupted
     instruction is still unanswered (module docstring)."""
     row = connection.execute(
-        "SELECT n.state, n.reason, n.received_at FROM hub.session_transition w JOIN hub.session_transition n"
+        "SELECT n.state, n.reason, n.received_at FROM hub.session_transition w LEFT JOIN hub.session_transition n"
         " ON n.session_id = w.session_id AND n.seq = w.seq + 1"
         " WHERE w.session_id = %s AND w.state = 'working' ORDER BY w.seq DESC LIMIT 1",
         (session_id,),

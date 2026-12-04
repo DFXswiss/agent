@@ -357,14 +357,21 @@ class GoldenSwitch:
                 return False
             row = started
         if row.state == "running":
-            await self._report(row, golden, "switching", verdict)
             busy: list[Hold] = []
-            row = await manager.stop_for_switch(row, still=lambda current: self._still_free(current, busy))
+
+            async def still(current: VmRow) -> bool:
+                # `switching` only once the last check let the stop go on: a VM held there keeps one `waiting` status
+                # (its holds and their `since`) from pass to pass instead of alternating with `switching`
+                free = await self._still_free(current, busy)
+                if free:
+                    await self._report(current, golden, "switching", verdict)
+                return free
+
+            row = await manager.stop_for_switch(row, still=still)
             verdict = await judge(env, manager.retire, row)
             if row.state == "running":
                 # an agent still runs on the VM: it keeps running, the switch waits (never ends a working session)
-                known = set(verdict.holds)
-                await self._report(row, golden, "waiting", verdict, *(hold for hold in busy if hold not in known))
+                await self._report(row, golden, "waiting", verdict, *busy)
                 return False
             if verdict.blocking(await self.covered(row, verdict), releasing=True):
                 await self._report(row, golden, "waiting", verdict)

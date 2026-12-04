@@ -177,6 +177,20 @@ def test_a_turn_the_platform_cut_off_is_repeated_when_the_session_fails_later(
     assert desk.rows("SELECT redeliver_event_id::text FROM hub.session WHERE id = %s", first) == [(ids[0],)]
 
 
+def test_a_turn_that_runs_again_after_the_cut_is_not_cut(desk: Desk) -> None:
+    """After a cut the session was resumed and works on a newer turn: the newest `working` has no transition after it
+    yet, so the turn that runs is not the cut one."""
+    _task, first = desk.started()
+    desk.walk(first, "vm_assigning", "prompt_delivering", "working")
+    desk.transition(first, "idle", "device_restart")
+    desk.transition(first, "suspended", "device_restart")
+    with desk.hub.pool.connection() as connection:
+        assert recovery.cut_by_platform(connection, UUID(first)) is not None
+    desk.walk(first, "resuming", "working")
+    with desk.hub.pool.connection() as connection:
+        assert recovery.cut_by_platform(connection, UUID(first)) is None
+
+
 def test_a_prompt_after_the_cut_replaces_the_cut_instruction(desk: Desk) -> None:
     """The person wrote again after the platform cut the turn off; the resume for that prompt failed. A successful
     resume would have handed over only the new prompt, so the attempt takes only that one - the cut instruction is not

@@ -468,8 +468,9 @@ follow-up's, without a new prompt; after a user's "Stop" or on a closed task the
   while the owner holds a model credential) gets the hub's next attempt, unless a user stopped it, it was `stopping`,
   the task is closed or nothing is to be continued: first transition `requested` with
   `platform_recovery`, `session_row.recovery_of`/`recovery_cause`/`recovery_attempt`, audit `session.recovered`. It
-  takes the undelivered prompts and, for a running turn, first the last accepted prompt again (`failover_of` the failed
-  session, as §4.6.5). Attempt n waits 30 s, 2 min, 10 min (task `scheduling`, reason `recovering`); a prompt of a
+  takes the undelivered prompts and, for a running turn - also one the platform cut off (`idle` with `device_restart`
+  or `vm_lost` right after the newest `working`) when no prompt reached the hub after the cut, ADR-371 addendum of
+  2026-12-04 -, first the last accepted prompt again (`failover_of` the failed session, as §4.6.5). Attempt n waits 30 s, 2 min, 10 min (task `scheduling`, reason `recovering`); a prompt of a
   person ends the wait. After three attempts in a row since the last session a person caused: audit
   `session.recovery_exhausted`, the task stays `failed`.
 - **Watchdog.** The job `failover.watchdog` (30 s) ends a session of an online device that stays longer than its

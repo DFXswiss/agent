@@ -7,6 +7,7 @@ switch moves it in a later pass; a unit left over from an ended session holds no
 
 from __future__ import annotations
 
+from datetime import timedelta
 from typing import Any
 
 from agent_runner.vm import golden_switch, records
@@ -82,6 +83,28 @@ def passes(harness: Harness, hook: Checkpoints, count: int, *, recovered: bool =
 
     result: Passes = harness.run(body)
     return result
+
+
+def test_a_vm_held_at_the_last_check_keeps_one_status_and_its_since(harness: Harness) -> None:
+    """Pass after pass the VM stays held by the same running agent: the hub gets its `waiting` status once (never a
+    `switching` in between), and the hold keeps the time it was first seen."""
+    row = outdated_running(harness)
+    paused = harness.session(row.id, WG_A, "suspended")
+    hook = Checkpoints(harness)
+    harness.fake.shell_answers["other"] = units(paused)
+
+    async def body(manager: VmManager) -> None:
+        manager.retire = hook.retire()
+        manager.golden_switch.hub_reads_status = True
+        await manager.golden_switch.run_pass()
+        harness.now += timedelta(minutes=5)
+        await manager.golden_switch.run_pass()
+
+    harness.run(body)
+    statuses = upgrades(harness, row.id)
+    assert [status["state"] for status in statuses] == ["waiting"]
+    assert statuses[0]["holds"] == [{"reason": "session_active", "session_id": paused, "since": SINCE}]
+    assert logged(harness, "vm.golden_stop_held") == [{"vm_id": row.id, "reason": "agent_running", "holds": 1}] * 2
 
 
 def test_a_vm_that_cannot_be_asked_for_its_agents_is_not_stopped_until_the_bound(harness: Harness) -> None:
