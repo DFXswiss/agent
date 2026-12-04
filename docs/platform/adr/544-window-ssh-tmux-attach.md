@@ -96,6 +96,12 @@ Decision for [E-56](../KONZEPT.md#e-56). (Numbered after its pull request, `adr/
   for whom, how long and how many bytes (`terminal.connect {session_id, access}`, `terminal.close`), never content.
   Nothing of the screen or the keys is stored anywhere ([E-46](../KONZEPT.md#e-46): only recording and storing are
   forbidden, clarified 2026-12-04; the live transmission of [E-56](../KONZEPT.md#e-56) stores nothing).
+- **Rights while the tunnel is open:** the hub checks the person's right again every minute
+  (`agent_hub.terminal.routes.RECHECK_SECONDS`) and closes the tunnel when the person may no longer read the task or
+  the access changed (a lost `task:write`, an ended support release); the window asks again and gets what the person
+  may do now.
+- **A mode left behind:** a person who scrolled leaves the pane in tmux's copy mode, where keys go to the mode; the
+  guest ends any mode before it types a prompt or an interrupt (`agent_guest.delivery.TmuxPane.leave_mode`).
 - **Keys:** a connection's private key exists only on the person's computer for the time of the connection; a stolen
   one is worthless afterwards (its `sshd` is gone). The host key never leaves the VM unsealed.
 - **The Lima user's new sudo rule** allows exactly `/usr/local/sbin/agent-guest-attach.sh`, which takes only the closed

@@ -1,4 +1,4 @@
 {
-  "summary": "The person's terminal on a session's pane: the helper agent_guest.attach (host key, one sshd -i per connection, the forced tmux attach) and its sudo rule; the runner offers terminal.attach only for a guest with it (ADR-544).",
+  "summary": "The person's terminal on a session's pane: the helper agent_guest.attach (host key, one sshd -i per connection, the forced tmux attach) and its sudo rule; suspend also from prompt_delivering (a session waiting in its terminal) and a mode left in the pane is ended before keys are typed; the runner offers terminal.attach only for a guest with it (ADR-544).",
   "parts": []
 }

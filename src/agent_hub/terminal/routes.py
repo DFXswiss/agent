@@ -19,6 +19,11 @@ device checks that it names the session of its request and attaches read-only fo
 a policy violation before anything is relayed: an unknown or ended request, another user's, another kind, a follow-up,
 a session that is unknown, ended or on another device, or a task the user may not read.
 
+The right is not only checked when the client end joins: every `RECHECK_SECONDS` the hub checks it again, and when the
+user may no longer read the task, or the access is no longer the one granted (a writer who lost `task:write`, a
+support release that ended), it closes the client end with a policy violation, which ends the tunnel. The window then
+asks again and gets what the user may do now.
+
 Audit (metadata only, `agent_hub.vnc.relay`): `terminal.connect {session_id, access}` and `terminal.close {reason,
 seconds, bytes}`.
 """
@@ -26,6 +31,7 @@ seconds, bytes}`.
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import json
 from datetime import datetime
 from typing import Any
@@ -48,6 +54,8 @@ from agent_hub.vnc.routes import addressed, auditor, hub_context, open_root
 router = HubRouter()
 KIND = "terminal.attach"
 PREFIX = "terminal"
+RECHECK_SECONDS = 60.0
+"""How often the hub checks the person's right again while a tunnel is open (module docstring)."""
 
 
 def client_side(
@@ -97,16 +105,40 @@ async def client_tunnel(websocket: WebSocket, principal: CurrentPrincipal, sessi
         await websocket.close(relay.POLICY_VIOLATION)
         return
     text = paired(session, access)
-    await relay.TUNNELS.run(
-        relay.CLIENT,
-        websocket,
-        row.id,
-        seconds=(row.expires_at - now).total_seconds(),
-        audit=auditor(context, row),
-        texts={relay.CLIENT: text, relay.DEVICE: text},
-        connect={"session_id": session, "access": access},
-        prefix=PREFIX,
-    )
+
+    def current() -> str | None:
+        with transaction(context.pool) as connection:
+            try:
+                return client_side(connection, user, session_id, row.id, context.clock())[1]
+            except HubError:
+                return None
+
+    watcher = asyncio.create_task(rechecked(websocket, current, access))
+    try:
+        await relay.TUNNELS.run(
+            relay.CLIENT,
+            websocket,
+            row.id,
+            seconds=(row.expires_at - now).total_seconds(),
+            audit=auditor(context, row),
+            texts={relay.CLIENT: text, relay.DEVICE: text},
+            connect={"session_id": session, "access": access},
+            prefix=PREFIX,
+        )
+    finally:
+        watcher.cancel()
+        with contextlib.suppress(asyncio.CancelledError):
+            await watcher
+
+
+async def rechecked(websocket: WebSocket, current: Any, access: str) -> None:
+    """Close the client end once the person's access is no longer `access` (module docstring)."""
+    while True:
+        await asyncio.sleep(RECHECK_SECONDS)
+        if await asyncio.to_thread(current) != access:
+            with contextlib.suppress(Exception):
+                await websocket.close(relay.POLICY_VIOLATION)
+            return
 
 
 @router.hub_websocket("/v1/device/terminal/{request}", auth="device", right="device_addressed")

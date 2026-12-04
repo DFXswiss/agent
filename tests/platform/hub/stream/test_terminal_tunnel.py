@@ -8,6 +8,7 @@ anything is relayed; the audit rows carry no content. A request the person's age
 from __future__ import annotations
 
 import json
+import time
 from typing import Any
 
 import pytest
@@ -172,6 +173,34 @@ def test_a_person_who_lost_the_right_on_the_task_is_refused(hub: HubHarness, liv
     with hub.pool.connection() as connection, connection.transaction():
         connection.execute("UPDATE hub.device_request SET state = 'answered' WHERE id = %s", (request_id,))
     _refused(live, _device(desk), f"/v1/device/terminal/{request_id}")  # closed
+
+
+def test_an_open_tunnel_ends_when_the_person_loses_the_right(
+    hub: HubHarness, live: LiveHub, desk: Desk, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The hub checks the person's right again while the tunnel is open: a reader removed from the workgroup is cut
+    off at the next check instead of keeping the tunnel until the request expires."""
+    monkeypatch.setattr(routes, "RECHECK_SECONDS", 0.2)
+    reader = desk.scene.reader
+    _task, session = desk.scene.start_session(desk.scene.device)
+    request_id = _request(desk, reader, session)
+    device_end = _connect(live, _device(desk), f"/v1/device/terminal/{request_id}")
+    client_end = _connect(live, _user(reader), f"/v1/sessions/{session}/terminal/{request_id}")
+    assert json.loads(client_end.recv(timeout=10))["access"] == "read"
+    assert json.loads(device_end.recv(timeout=10))["access"] == "read"
+    device_end.send(b"still-allowed")
+    assert client_end.recv(timeout=10) == b"still-allowed"
+    time.sleep(0.6)  # checks that find the right unchanged keep the tunnel
+    device_end.send(b"still-there")
+    assert client_end.recv(timeout=10) == b"still-there"
+    with hub.pool.connection() as connection, connection.transaction():
+        connection.execute(
+            "UPDATE hub.wg_access SET revoked_seq = 1 WHERE wg_id = %s AND user_id = %s", (desk.scene.wg, reader.id)
+        )
+    with pytest.raises(ConnectionClosed):
+        client_end.recv(timeout=10)
+    with pytest.raises(ConnectionClosed):
+        device_end.recv(timeout=10)
 
 
 def test_a_request_of_the_persons_agent_is_the_persons(hub: HubHarness, live: LiveHub, desk: Desk) -> None:

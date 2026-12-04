@@ -70,9 +70,10 @@
   (`terminal.attach`): it is resumed without a prompt, as for a prompt but with nothing to deliver; the person's
   terminal attaches once its pane is there.
 - **Controls** (`control`, from the hint `session.control`): `interrupt` -> guest `interrupt` (`Escape`); `stop` ->
-  the session area's stop. Nothing else of the runner reaches a pane (ADR-016); a person's terminal does (E-56). The hint may be lost (2026-12-03), so neither depends
-  on it: a stop the hub accepted lists the session `stopping`, which the session area's reconcile stops, and an
-  interrupt that has not taken effect is named in the device state (`interrupt_at`, `interrupts`) and carried out once.
+  the session area's stop. Nothing else of the runner reaches a pane (ADR-016); a person's terminal does (E-56). The
+  hint may be lost (2026-12-03), so neither depends on it: a stop the hub accepted lists the session `stopping`, which
+  the session area's reconcile stops, and an interrupt that has not taken effect is named in the device state
+  (`interrupt_at`, `interrupts`) and carried out once.
 """
 
 from __future__ import annotations
