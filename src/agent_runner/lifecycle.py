@@ -2,8 +2,8 @@
 
 `run_daemon`: report each retired setting that is still set (`runner.config_ignored name=POOL_SIZE pool_size=1`, once
 per start), prepare the home (0700; `log/`; `tmp/` wiped), start the own PostgreSQL cluster, apply the store
-migrations, open the pools (`store.pool.open_store`, sized by `STORE_CONNECTIONS` or the number of daemon tasks), run
-the supervisor with the discovered tasks and shutdown hooks, then cancel the asyncio tasks that outlived the supervisor,
+migrations, open the pools (`store.pool.open_store`, sized by `STORE_CONNECTIONS` or the number of daemon tasks), end
+an operations drain left by the stopped daemon (`operations.drain`), run the supervisor with the discovered tasks and shutdown hooks, then cancel the asyncio tasks that outlived the supervisor,
 close the pool and stop the cluster. Once the supervisor returned the process ends within `EXIT_GRACE_S` whatever still
 runs (`ExitWatchdog`, HOT-59). Every line the daemon logs carries its time as first field (`ts=`,
 `logstamp.Stamped`, HOT-42); while the event loop runs, the lines are written in a thread of their own
@@ -36,6 +36,7 @@ from agent_runner.failplace import describe
 from agent_runner.host import Host
 from agent_runner.identity import Identity, ensure_private_dir, remove_identity
 from agent_runner.logstamp import Background, Stamped
+from agent_runner.operations import drain
 from agent_runner.store.cluster import restart_inherited, start_store, stop_store, store_exists, store_owner
 from agent_runner.store.migrate import migrate
 from agent_runner.store.pool import open_store, server_connections, store_size
@@ -331,6 +332,7 @@ async def _serve(
                 " ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value",
                 (files.STATE_KEY, f"{open_files[0]} {open_files[1]}"),
             )
+            await drain.clear(conn)  # a drain prepares exactly the restart that started this daemon (`drain.py`)
         context = DaemonContext(config=config, identity=identity, host=host, dsn=dsn, pool=pool, log=log)
         supervisor = Supervisor(
             specs,

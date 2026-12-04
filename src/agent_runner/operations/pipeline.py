@@ -73,7 +73,8 @@
    without counting as an attempt, for at most `QUOTA_HOLD_S` together. Non-retryable failures end at
    once; an executor that raises anything else is `upstream_error`. An operation found `executing` when the pipeline
    starts (the daemon stopped during the executor) ends `failed` `timeout`, `retryable:true`: it is never executed
-   twice.
+   twice. A planned restart avoids that with a drain (`drain.py`): while its marker is set no executor starts, an
+   accepted operation stays `accepted` for the next daemon (`drain_held` in the log, once per operation).
 5. **Result** (`_finish`): in **one** transaction the outbox `event` `operation.result` (encrypted `{operation_id,
    status, connection_of?, result|error}`; `connection_of`: for a type that needs a personal connection, the acting user
    - the only person whose connection its checks and executor used or could use, HOT-14), then the
@@ -114,7 +115,7 @@ from agent_runner.github import identity, quota, reach
 from agent_runner.github.client import GitHubError
 from agent_runner.guestlink.errors import GuestError, GuestRefused
 from agent_runner.model import policy
-from agent_runner.operations import checks, records, register, results, rules
+from agent_runner.operations import checks, drain, records, register, results, rules
 from agent_runner.operations import settings as workgroup_settings
 from agent_runner.operations.extensions import (
     NEEDS_PRECHECK,
@@ -321,6 +322,8 @@ class Pipeline:
         """Operations whose `operation.finished` notifier ran in this daemon (at most once each)."""
         self.picked: dict[str, tuple[float, float]] = {}
         """operation ID -> (pipeline clock when picked up, seconds since the request at that time)."""
+        self.drain_held: set[str] = set()
+        """Accepted operations a drain kept from their executor in this daemon (logged once each, `_draining`)."""
 
     # -- small helpers -------------------------------------------------------------------------------------------
 
@@ -430,6 +433,8 @@ class Pipeline:
             op = await self._register(op)
         if op.state == "accepted" and op.age >= ACCEPTED_EXPIRY_S:
             op = await self._expire(op, "timeout")
+        elif op.state == "accepted" and await self._draining(op):
+            return
         elif op.state == "accepted":
             op = await self._execute(op)
         elif op.state == "executing":
@@ -438,6 +443,15 @@ class Pipeline:
             op = await self._duplicate(op)
         if op.answer is not None and op.answered_at is None:
             await self._deliver(op)
+
+    async def _draining(self, op: Operation) -> bool:
+        """Whether a drain holds the accepted operation for the next daemon (`drain.py`); logged once per operation."""
+        async with store_session(self.env.db) as conn:
+            held = await drain.draining(conn)
+        if held and op.id not in self.drain_held:
+            self.drain_held.add(op.id)
+            self.line(f"drain_held operation_id={op.id} type={op.type}")
+        return held
 
     # -- checks and registration ---------------------------------------------------------------------------------
 

@@ -1,0 +1,560 @@
+"""`scripts/release/runner_update.py`: the update of one platform runner device (runbooks/platform-release.md).
+
+The device is a fake (`FakeDevice`) that keeps the state the script changes: the release directories and `current` in
+a temporary directory, the LaunchDaemon (loaded, running, which release it started), the runner store, and the
+answers of `agent-runner` per release. Every command the script runs goes through it; nothing runs on the machine.
+
+| Case | Expected |
+|---|---|
+| `all` on a device that runs the previous release | prepare, drain, store clone, switch, new hub connection, images, cleanup; exit 0 |
+| a release before the drain command | `drain=unsupported`, the switch goes on |
+| busy operations at the end of the wait | named, the switch goes on |
+| new release never connects | way back: store clone, previous `current`, exit 2 |
+| way back fails or stays unhealthy | exit 3 |
+| image build fails | exit 4, the new runner keeps running |
+| inputs of the images unchanged / built already | no build |
+| configuration, plist, `current`, doctor, disk, hub connection wrong | red before anything changed, exit 1 |
+| usage | exit 64 |
+"""
+
+from __future__ import annotations
+
+import importlib.util
+import json
+import os
+import plistlib
+import runpy
+import shutil
+import sys
+from collections.abc import Sequence
+from pathlib import Path
+from types import ModuleType
+from typing import Any
+
+import pytest
+
+ROOT = Path(__file__).resolve().parents[3]
+SCRIPT = ROOT / "scripts" / "release" / "runner_update.py"
+OLD = "a" * 40
+NEW = "b" * 40
+OTHER = "c" * 40
+
+
+def load() -> ModuleType:
+    spec = importlib.util.spec_from_file_location("runner_update", SCRIPT)
+    assert spec is not None and spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    sys.modules["runner_update"] = module
+    spec.loader.exec_module(module)
+    return module
+
+
+ru = load()
+
+
+def document(ok: bool, *items: dict[str, Any]) -> str:
+    return json.dumps({"ok": ok, "facts": list(items)}) + "\n"
+
+
+class FakeDevice:
+    """The device as the script sees it (module docstring)."""
+
+    def __init__(self, base: Path, home: Path) -> None:
+        self.base = base
+        self.home = home
+        self.calls: list[list[str]] = []
+        self.lines: list[str] = []
+        self.now = 1000.0
+        self.loaded = True
+        self.stuck = False
+        """`bootout` does not stop the daemon."""
+        self.connects = 0
+        self.started: str | None = None
+        """The release the running daemon started from."""
+        self.healthy = {OLD: True, NEW: True, OTHER: True}
+        self.drain_help = 0
+        self.drain_state = "drained"
+        self.resumed: list[str] = []
+        self.image_rc = {"image": 0, "workvm": 0}
+        self.diff_rc = 1
+        self.fail: dict[str, int] = {}
+        """A command word (`fetch`, `cp`, `mv`, `bootstrap`, …) -> the return code it gives once."""
+        self.status_ok = True
+        self.doctor: list[dict[str, Any]] = [{"fact": "runner.doctor.check", "name": "os", "result": "ok"}]
+        self.free = 50.0
+        self.status_text: str | None = None
+
+    # -- System ---------------------------------------------------------------------------------------------------
+
+    def system(self) -> Any:
+        return ru.System(run=self.run, clock=self.clock, sleep=self.sleep, free_gib=lambda _p: self.free, out=self.out)
+
+    def clock(self) -> float:
+        return self.now
+
+    def sleep(self, seconds: float) -> None:
+        self.now += seconds
+
+    def out(self, line: str) -> None:
+        self.lines.append(line)
+
+    def once(self, argv: list[str]) -> int | None:
+        """The return code of a planned failure of this command (its program's name or one of its words), once."""
+        for word in list(self.fail):
+            if word == Path(argv[0]).name or word in argv:
+                return self.fail.pop(word)
+        return None
+
+    def run(self, argv: Sequence[str]) -> Any:
+        argv = list(argv)
+        self.calls.append(argv)
+        if argv[:2] == ["sudo", "-u"]:
+            assert argv[2:5] == ["runner", "-H", "--"]
+            return self.as_user(argv[5:])
+        assert argv[0] == "launchctl"
+        return self.launchctl(argv[1:])
+
+    def launchctl(self, args: list[str]) -> Any:
+        action = args[0]
+        failed = self.once(args)
+        if failed is not None:
+            return ru.Done(failed)
+        if action == "bootout":
+            self.loaded = self.stuck
+            return ru.Done(0)
+        if action == "print":
+            if not self.loaded:
+                return ru.Done(113, "", "not found")
+            return ru.Done(0, "state = running\n" if self.started is not None else "state = waiting\n")
+        assert args == ["bootstrap", "system", str(self.base / "plist")]
+        self.loaded = True
+        target = Path(os.readlink(self.base / "current")).name
+        self.started = target
+        if self.healthy[target]:
+            self.connects += 1
+        return ru.Done(0)
+
+    def as_user(self, argv: list[str]) -> Any:  # noqa: PLR0911, PLR0912 - one branch per command
+        word = Path(argv[0]).name
+        failed = self.once(argv)
+        if failed is not None:
+            return ru.Done(failed)
+        if word == "git":
+            sub = argv[3] if argv[1] == "-C" else argv[1]
+            if sub == "clone":
+                Path(argv[-1]).mkdir(parents=True)
+            elif sub == "worktree" and argv[4] == "add":
+                Path(argv[-2]).mkdir(parents=True)
+            elif sub == "diff":
+                return ru.Done(self.diff_rc)
+            return ru.Done(0)
+        if word == "rm":
+            path = Path(argv[-1])
+            if path.is_symlink() or path.is_file():
+                path.unlink()
+            elif path.is_dir():
+                shutil.rmtree(path)
+            return ru.Done(0)
+        if word == "cp":
+            shutil.copytree(argv[-2], argv[-1], symlinks=True)
+            return ru.Done(0)
+        if word == "mv":
+            os.rename(argv[-2], argv[-1])
+            return ru.Done(0)
+        if word == "touch":
+            Path(argv[-1]).touch()
+            return ru.Done(0)
+        if word == "env" and argv[1] == "-i":
+            return self.runner(argv)
+        if word == "env":  # Chromium of the login extra
+            assert argv[1] == f"PLAYWRIGHT_BROWSERS_PATH={self.home / 'ms-playwright'}"
+            return ru.Done(0)
+        assert word in ("python", "python3.12"), argv
+        if argv[1:3] == ["-m", "venv"]:
+            (Path(argv[3]) / "bin").mkdir(parents=True)
+        elif argv[1] == "-c":
+            os.symlink(argv[3], argv[4])
+            os.replace(argv[4], argv[5])
+        return ru.Done(0)
+
+    def runner(self, argv: list[str]) -> Any:
+        assert f"AGENT_RUNNER_HOME={self.home}" in argv
+        python = next(arg for arg in argv if arg.endswith("/.venv/bin/python"))
+        release = Path(python).parents[2].name
+        args = argv[argv.index("agent_runner") + 1 :]
+        if args[0] == "status":
+            if self.status_text is not None:
+                return ru.Done(0, self.status_text)
+            hub = {"fact": "runner.status.hub", "last_connect": "never" if self.connects == 0 else f"t{self.connects}"}
+            return ru.Done(0, document(self.status_ok, hub))
+        if args[0] == "doctor":
+            return ru.Done(0, document(True, *self.doctor))
+        if args[:2] == ["operations", "--help"]:
+            return ru.Done(self.drain_help)
+        if args[:2] == ["operations", "resume"]:
+            self.resumed.append(release)
+            return ru.Done(0)
+        if args[:2] == ["operations", "drain"]:
+            fact = {"fact": "runner.operations.drain", "state": self.drain_state}
+            if self.drain_state == "busy":
+                fact.update(executing=1, types="test.run")
+            return ru.Done(1 if self.drain_state == "busy" else 0, document(True, fact))
+        return ru.Done(self.image_rc[args[0]])
+
+
+@pytest.fixture
+def device(tmp_path: Path) -> FakeDevice:
+    base = tmp_path / "base"
+    home = tmp_path / "home"
+    (home / "pg" / "data").mkdir(parents=True)
+    (home / "pg" / "data" / "PG_VERSION").write_text("17\n", encoding="utf-8")
+    for sha in (OLD,):
+        (base / "releases" / sha / ".venv" / "bin").mkdir(parents=True)
+        (base / "releases" / sha / ru.MARKER).touch()
+    (base / "repo.git").mkdir()
+    os.symlink(base / "releases" / OLD, base / "current")
+    (base / "plist").write_bytes(
+        plistlib.dumps(
+            {
+                "UserName": "runner",
+                "EnvironmentVariables": {"AGENT_RUNNER_HOME": str(home), "PATH": "/usr/bin"},
+                "ProgramArguments": [str(base / "current/.venv/bin/python"), "-m", "agent_runner", "run"],
+            }
+        )
+    )
+    (tmp_path / "release.conf").write_text(
+        f'# device\n\nRELEASE_BASE="{base}"\nPYTHON=/opt/python3.12\nHEALTH_TIMEOUT_S=20\n', encoding="utf-8"
+    )
+    fake = FakeDevice(base, home)
+    fake.started = OLD
+    fake.connects = 1
+    return fake
+
+
+def main(device: FakeDevice, *args: str) -> int:
+    conf = str(device.base.parent / "release.conf")
+    code: int = ru.main([*args, "--conf", conf, "--plist", str(device.base / "plist")], device.system())
+    return code
+
+
+def current(device: FakeDevice) -> str:
+    return Path(os.readlink(device.base / "current")).name
+
+
+def line(device: FakeDevice, prefix: str) -> str:
+    return next(found for found in device.lines if found.startswith(prefix))
+
+
+# -- the whole update -------------------------------------------------------------------------------------------
+
+
+def test_all_updates_the_device_and_drains_before_the_restart(device: FakeDevice) -> None:
+    (device.base / "releases" / OTHER).mkdir()  # an older release that goes at the cleanup
+    assert main(device, "all", "--commit", NEW) == 0
+    assert current(device) == NEW
+    assert Path(os.readlink(device.base / "previous")).name == OLD
+    assert device.started == NEW
+    assert (device.base / "releases" / NEW / ru.MARKER).is_file()
+    assert (device.base / "releases" / NEW / ru.IMAGES_MARKER).is_file()
+    assert sorted(path.name for path in (device.base / "releases").iterdir()) == [OLD, NEW]
+    assert not (device.home / ru.STORE_CLONE).exists()  # dropped after the new connection
+    words = [" ".join(call[5:8]) if call[0] == "sudo" else " ".join(call[:2]) for call in device.calls]
+    drained = next(i for i, call in enumerate(device.calls) if "drain" in call)
+    stopped = words.index("launchctl bootout")
+    assert drained < stopped < words.index("launchctl bootstrap")
+    assert [found.split(" seconds=")[0] for found in device.lines] == [
+        f"release.preflight active={OLD[:12]} doctor_warn=0",
+        f"release.prepare commit={NEW[:12]} state=prepared",
+        f"release.switch commit={NEW[:12]} previous={OLD[:12]} drain=drained state=running",
+        "release.images.golden state=ready",
+        "release.images.workvm state=ready",
+        f"release.images commit={NEW[:12]} state=built",
+        "release.cleanup removed=1",
+        "release.green phase=all",
+    ]
+    # the same release again: nothing is prepared, switched or built twice
+    device.lines.clear()
+    assert main(device, "all", "--commit", NEW) == 0
+    assert f"release.prepare commit={NEW[:12]} state=ready" in [found.split(" seconds=")[0] for found in device.lines]
+    assert line(device, "release.switch").startswith(f"release.switch commit={NEW[:12]} state=current")
+    assert line(device, "release.images").startswith(f"release.images commit={NEW[:12]} state=ready")
+
+
+def test_a_release_before_the_drain_command_and_busy_operations_do_not_stop_the_switch(device: FakeDevice) -> None:
+    device.drain_help = 2
+    assert main(device, "prepare", "--commit", NEW) == 0
+    assert main(device, "switch", "--commit", NEW) == 0
+    assert "drain=unsupported" in line(device, "release.switch")
+    device.drain_help = 0
+    device.drain_state = "busy"
+    assert main(device, "prepare", "--commit", OTHER) == 0
+    assert main(device, "switch", "--commit", OTHER) == 0
+    assert "release.drain busy executing=1 types=test.run" in device.lines
+    assert "drain=busy" in line(device, f"release.switch commit={OTHER[:12]}")
+
+
+def test_a_new_release_without_hub_connection_goes_back_to_the_previous_one(device: FakeDevice) -> None:
+    store = device.home / "pg" / "data" / "PG_VERSION"
+    device.healthy[NEW] = False
+    assert main(device, "prepare", "--commit", NEW) == 0
+    assert main(device, "switch", "--commit", NEW) == 2
+    assert current(device) == OLD
+    assert device.started == OLD
+    assert store.read_text(encoding="utf-8") == "17\n"
+    assert not (device.home / ru.STORE_CLONE).exists()  # it became the store again
+    assert f"release.switch commit={NEW[:12]} state=unhealthy way_back={OLD[:12]}" in device.lines
+    assert device.lines[-1] == "release.red phase=switch reason=unhealthy exit=2"
+
+
+@pytest.mark.parametrize(
+    ("trouble", "reason"),
+    [("mv", "store_restore"), ("rm_store", "store_restore"), ("unhealthy", "way_back_unhealthy")],
+)
+def test_a_failed_way_back_exits_3(device: FakeDevice, trouble: str, reason: str) -> None:
+    device.healthy[NEW] = False
+    assert main(device, "prepare", "--commit", NEW) == 0
+    original = device.as_user
+
+    def as_user(argv: list[str]) -> Any:
+        is_store_rm = Path(argv[0]).name == "rm" and argv[-1] == str(device.home / "pg")
+        if trouble == "rm_store" and is_store_rm:
+            return ru.Done(1)
+        if trouble == "mv" and Path(argv[0]).name == "mv":
+            return ru.Done(1)
+        return original(argv)
+
+    device.as_user = as_user  # type: ignore[method-assign]
+    if trouble == "unhealthy":
+        device.healthy[OLD] = False
+    assert main(device, "switch", "--commit", NEW) == 3
+    assert device.lines[-1] == f"release.red phase=switch reason={reason} exit=3"
+
+
+def test_a_store_clone_that_fails_starts_the_old_release_again(device: FakeDevice) -> None:
+    assert main(device, "prepare", "--commit", NEW) == 0
+    device.fail["cp"] = 1
+    assert main(device, "switch", "--commit", NEW) == 1
+    assert (current(device), device.started, device.loaded) == (OLD, OLD, True)
+    assert device.lines[-1] == "release.red phase=switch reason=store_clone exit=1"
+
+
+def test_a_daemon_that_does_not_stop_and_a_failing_start_are_red(device: FakeDevice) -> None:
+    assert main(device, "prepare", "--commit", NEW) == 0
+    device.stuck = True
+    assert main(device, "switch", "--commit", NEW) == 1
+    assert device.lines[-1] == "release.red phase=switch reason=daemon_did_not_stop exit=1"
+    assert device.resumed == [OLD]  # the old daemon goes on and executes again
+    device.drain_help = 2
+    assert main(device, "switch", "--commit", NEW) == 1
+    assert device.resumed == [OLD]  # a release without the drain has nothing to resume
+    device.drain_help = 0
+    device.stuck = False
+    device.fail["bootstrap"] = 5
+    assert main(device, "switch", "--commit", NEW) == 3
+    assert device.lines[-1] == "release.red phase=switch reason=bootstrap exit=3"
+
+
+def test_switch_needs_a_prepared_release(device: FakeDevice) -> None:
+    assert main(device, "switch", "--commit", NEW) == 1
+    assert device.lines[-1] == "release.red phase=switch reason=not_prepared exit=1"
+
+
+def test_health_waits_through_a_daemon_that_is_not_running_yet_and_an_unreadable_status(device: FakeDevice) -> None:
+    assert main(device, "prepare", "--commit", NEW) == 0
+    conf = ru.load_conf(device.base.parent / "release.conf")
+    target = ru.load_device(device.system(), conf, device.base / "plist")
+    device.started = None  # `state = waiting`
+    assert ru.healthy(target, NEW, "t1") is False
+    device.started = NEW
+    device.status_text = "no json\n"
+    assert ru.healthy(target, NEW, "t1") is False
+    device.status_text = None
+    device.connects = 2
+    assert ru.healthy(target, NEW, "t1") is True
+
+
+# -- images -----------------------------------------------------------------------------------------------------
+
+
+def test_images_are_built_only_when_their_inputs_changed(device: FakeDevice) -> None:
+    assert main(device, "prepare", "--commit", NEW) == 0
+    device.diff_rc = 0
+    assert main(device, "images", "--commit", NEW, "--previous", OLD) == 0
+    assert line(device, "release.images").startswith(f"release.images commit={NEW[:12]} state=unchanged")
+    assert not any("image" in call and "build" in call for call in device.calls)
+    assert (device.base / "releases" / NEW / ru.IMAGES_MARKER).is_file()
+
+
+def test_a_failed_image_build_is_exit_4_and_builds_nothing_after_it(device: FakeDevice) -> None:
+    assert main(device, "prepare", "--commit", NEW) == 0
+    device.image_rc["image"] = 1
+    assert main(device, "images", "--commit", NEW) == 4
+    assert "release.images.golden state=failed" in [found.split(" seconds=")[0] for found in device.lines]
+    assert not any("workvm" in call for call in device.calls)
+    assert not (device.base / "releases" / NEW / ru.IMAGES_MARKER).exists()
+    assert device.lines[-1] == "release.red phase=images reason=image_golden_failed exit=4"
+
+
+# -- prepare ----------------------------------------------------------------------------------------------------
+
+
+def test_prepare_clones_once_redoes_an_unfinished_release_and_installs_without_extras(device: FakeDevice) -> None:
+    shutil.rmtree(device.base / "repo.git")
+    (device.base / "releases" / NEW).mkdir()  # an earlier prepare that ended halfway
+    conf = device.base.parent / "release.conf"
+    conf.write_text(conf.read_text(encoding="utf-8") + "EXTRAS=\n", encoding="utf-8")
+    assert main(device, "prepare", "--commit", NEW) == 0
+    assert (device.base / "repo.git").is_dir()
+    pip = next(call for call in device.calls if "pip" in call)
+    assert pip[-1] == str(device.base / "releases" / NEW)
+    assert not any("playwright" in call for call in device.calls)
+    assert any(call[5:8] == ["git", "-C", str(device.base / "repo.git")] and "remove" in call for call in device.calls)
+
+
+@pytest.mark.parametrize("word", ["fetch", "cat-file", "pip", "rm"])
+def test_a_failing_prepare_step_is_red_and_leaves_no_marker(device: FakeDevice, word: str) -> None:
+    if word == "rm":
+        (device.base / "releases" / NEW).mkdir()
+    device.fail[word] = 1
+    assert main(device, "prepare", "--commit", NEW) == 1
+    assert not (device.base / "releases" / NEW / ru.MARKER).exists()
+    reason = {"fetch": "fetch", "cat-file": "commit_unknown", "pip": "pip", "rm": "stale_release"}[word]
+    assert device.lines[-1] == f"release.red phase=prepare reason={reason} exit=1"
+
+
+# -- preflight --------------------------------------------------------------------------------------------------
+
+
+def test_preflight_counts_warnings_and_stops_on_a_failed_check(device: FakeDevice) -> None:
+    device.doctor.append({"fact": "runner.doctor.check", "name": "golden_disk", "result": "warn"})
+    assert main(device, "preflight", "--commit", NEW) == 0
+    assert line(device, "release.preflight").startswith(f"release.preflight active={OLD[:12]} doctor_warn=1")
+    device.doctor.append({"fact": "runner.doctor.check", "name": "hub", "result": "fail"})
+    assert main(device, "preflight", "--commit", NEW) == 1
+    assert "release.preflight doctor_fail=hub" in device.lines
+    assert device.lines[-1] == "release.red phase=preflight reason=doctor_failed exit=1"
+
+
+@pytest.mark.parametrize(
+    ("change", "reason"),
+    [
+        ("disk", "disk_low"),
+        ("never", "hub_never_connected"),
+        ("status_not_ok", "runner_status_failed"),
+        ("status_empty", "runner_status_unreadable"),
+        ("status_garbage", "runner_status_unreadable"),
+        ("status_no_facts", "runner_status_unreadable"),
+        ("no_current", "current_missing"),
+        ("bad_current", "current_invalid"),
+    ],
+)
+def test_preflight_is_red_before_anything_changed(device: FakeDevice, change: str, reason: str) -> None:
+    if change == "disk":
+        device.free = 1.0
+    elif change == "never":
+        device.connects = 0
+    elif change == "status_not_ok":
+        device.status_ok = False
+    elif change.startswith("status_"):
+        device.status_text = {"status_empty": "", "status_garbage": "{\n", "status_no_facts": '{"ok": true}\n'}[change]
+    elif change == "no_current":
+        (device.base / "current").unlink()
+    else:
+        (device.base / "current").unlink()
+        os.symlink(device.base / "releases" / "elsewhere", device.base / "current")
+    assert main(device, "preflight", "--commit", NEW) == 1
+    assert device.lines[-1] == f"release.red phase=preflight reason={reason} exit=1"
+
+
+# -- configuration and plist ------------------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("text", "reason"),
+    [
+        (None, "conf_missing"),
+        ("RELEASE_BASE=/x\nnot a line\n", "conf_invalid"),
+        ("release_base=/x\nPYTHON=p\n", "conf_invalid"),
+        ("RELEASE_BASE=/x\n", "conf_invalid"),
+        ("RELEASE_BASE=/x\nPYTHON=p\nIMAGES=golden other\n", "conf_invalid"),
+        ("RELEASE_BASE=/x\nPYTHON=p\nDRAIN_WAIT_S=soon\n", "conf_invalid"),
+    ],
+)
+def test_a_wrong_configuration_is_red(device: FakeDevice, text: str | None, reason: str) -> None:
+    conf = device.base.parent / "release.conf"
+    if text is None:
+        conf.unlink()
+    else:
+        conf.write_text(text, encoding="utf-8")
+    assert main(device, "preflight", "--commit", NEW) == 1
+    assert device.lines[-1] == f"release.red phase=preflight reason={reason} exit=1"
+
+
+@pytest.mark.parametrize(
+    ("data", "reason"),
+    [
+        (None, "plist_missing"),
+        (b"not a plist", "plist_missing"),
+        ({"UserName": 5}, "plist_invalid"),
+        ({"UserName": "runner", "EnvironmentVariables": {}, "ProgramArguments": ["x"]}, "plist_invalid"),
+        (
+            {"UserName": "runner", "EnvironmentVariables": {"AGENT_RUNNER_HOME": "/h"}, "ProgramArguments": []},
+            "plist_invalid",
+        ),
+        (
+            {"UserName": "runner", "EnvironmentVariables": {"AGENT_RUNNER_HOME": "/h"}, "ProgramArguments": ["/v/py"]},
+            "not_switched_over",
+        ),
+    ],
+)
+def test_a_daemon_not_installed_from_current_is_red(device: FakeDevice, data: Any, reason: str) -> None:
+    plist = device.base / "plist"
+    if data is None:
+        plist.unlink()
+    elif isinstance(data, bytes):
+        plist.write_bytes(data)
+    else:
+        plist.write_bytes(plistlib.dumps(data))
+    assert main(device, "preflight", "--commit", NEW) == 1
+    assert device.lines[-1] == f"release.red phase=preflight reason={reason} exit=1"
+
+
+# -- cleanup, usage and the entry point -------------------------------------------------------------------------
+
+
+def test_cleanup_keeps_current_and_previous_and_needs_no_release_directory(device: FakeDevice) -> None:
+    (device.base / "releases" / NEW).mkdir()
+    (device.base / "releases" / OTHER).mkdir()
+    os.symlink(device.base / "releases" / NEW, device.base / "previous")
+    assert main(device, "cleanup", "--commit", OLD) == 0
+    assert sorted(path.name for path in (device.base / "releases").iterdir()) == [OLD, NEW]
+    assert line(device, "release.cleanup").startswith("release.cleanup removed=1")
+    (device.base / "previous").unlink()
+    os.symlink(device.base / "elsewhere", device.base / "previous")  # not a release: keeps nothing
+    shutil.rmtree(device.base / "releases")
+    device.lines.clear()
+    assert main(device, "cleanup", "--commit", OLD) == 0
+    assert line(device, "release.cleanup").startswith("release.cleanup removed=0")
+
+
+@pytest.mark.parametrize(
+    "argv",
+    [[], ["deploy", "--commit", NEW], ["all"], ["all", "--commit", "HEAD"], ["images", "--commit", NEW, "--previous", "x"]],
+)
+def test_usage_errors_exit_64(device: FakeDevice, argv: list[str]) -> None:
+    assert ru.main(argv, device.system()) == 64
+
+
+def test_the_script_runs_as_a_program(monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
+    monkeypatch.setattr(sys, "argv", ["runner_update.py", "preflight", "--commit", NEW, "--conf", "/nonexistent"])
+    with pytest.raises(SystemExit) as ended:
+        runpy.run_path(str(SCRIPT), run_name="__main__")
+    assert ended.value.code == 1
+    assert capsys.readouterr().out == "release.red phase=preflight reason=conf_missing exit=1\n"
+
+
+def test_the_real_system_runs_commands_and_reads_the_disk(tmp_path: Path) -> None:
+    system = ru.System()
+    done = system.run([sys.executable, "-c", "import sys; print(sys.stdin.read() or 'ok')"])
+    assert (done.returncode, done.stdout) == (0, "ok\n")
+    assert system.free_gib(tmp_path) > 0

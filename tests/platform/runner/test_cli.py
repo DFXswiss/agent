@@ -37,7 +37,7 @@ from agent_runner.identity import Device, generate_keys, load_identity, write_de
 from agent_runner.logstamp import Background
 from agent_runner.profiling import install as profiling_install
 from agent_runner.store.cluster import ClusterTools, lock_path
-from agent_runner.store.migrate import load_migrations
+from agent_runner.store.migrate import load_migrations, migrate
 
 SECRET = "sk-or-v1-" + "0" * 8 + "-not-a-real-value"
 
@@ -482,6 +482,37 @@ def test_run_until_sigterm(
     assert alone == [True]
     assert "runner.store waiting" not in err  # nobody used the cluster at the start
     assert err.index("runner.files limit=") < err.index("runner.store restarted reason=inherited")
+
+
+def test_run_ends_the_operations_drain_the_stopped_daemon_left(
+    make_host: Callable[..., Any],
+    *,
+    env_for: Callable[..., dict[str, str]],
+    runner_home: Path,
+    area_package: Callable[[dict[str, str]], str],
+    store_tools: tuple[ClusterTools, list[str]],
+    runner_dsn: str,
+    tmp_path: Path,
+) -> None:
+    """A release drains the operations before it restarts the daemon (`operations.drain`); the new daemon executes
+    them again, so its start removes the marker."""
+    assert migrate(runner_dsn).status == "applied"
+    with psycopg.connect(runner_dsn, autocommit=True) as conn:
+        conn.execute("INSERT INTO runner.sync_state (key, value) VALUES ('operations_drain', '2026-12-04T13:00:00Z')")
+    tools, _ = store_tools
+    captured = make_host(
+        run_env(env_for, runner_home, tmp_path / "marker", runner_dsn),
+        cluster=tools,
+        package=area_package({"probe/tasks.py": STOP_TASK}),
+        install_signals=True,
+    )
+    previous = signal.getsignal(signal.SIGTERM)
+    try:
+        assert run_cli(["run"], captured.host) == 0
+    finally:
+        signal.signal(signal.SIGTERM, previous)
+    with psycopg.connect(runner_dsn) as conn:
+        assert conn.execute("SELECT value FROM runner.sync_state WHERE key = 'operations_drain'").fetchall() == []
 
 
 @pytest.mark.parametrize("left_over", ["0", "4"])
