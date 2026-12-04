@@ -62,7 +62,9 @@ def main(argv: Sequence[str] | None = None, env: Mapping[str, str] | None = None
         return 2
     paths = changed_paths(os.environ if env is None else env, root)
     plan = affected_tests.plan(paths, root)
-    for name, value in outputs(args[0], plan, paths is None, root).items():
+    # the whole coverage gate whenever the whole suite runs (a push, or a change the selection cannot narrow)
+    full = paths is None or plan["targets"] == [affected_tests.TESTS]
+    for name, value in outputs(args[0], plan, full, root).items():
         print(f"{name}={value}")
     return 0
 

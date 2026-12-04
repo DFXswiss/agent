@@ -98,5 +98,11 @@ def test_the_command_reads_the_change_against_the_target_branch(
     assert capsys.readouterr().out == "run=true\n"
     assert PLAN.main(["platform"], {"EVENT": "push"}, root) == 0
     assert "targets=tests/platform\n" in capsys.readouterr().out
+    # a pull request the selection cannot narrow runs everything, with the whole coverage gate
+    (root / "pyproject.toml").write_text("")
+    _git(root, "add", ".")
+    _git(root, "-c", "user.email=t@t", "-c", "user.name=t", "commit", "-q", "-m", "c")
+    assert PLAN.main(["platform"], env, root) == 0
+    assert "cover=\n" in capsys.readouterr().out
     assert PLAN.main(["nonsense"], env, root) == 2
     assert PLAN.main([], env, root) == 2

@@ -70,8 +70,12 @@ CONTRACT_TESTS = (
 )
 QUIET = ("docs/", "web/", "e2e/", "README.md", "KONZEPT.md", "CHANGELOG.md")
 """Prefixes whose changes need no target of their own (module docstring)."""
-MIGRATION_TESTS = "tests/platform/migrations"
-"""The tests that replay every hub and runner migration in order (ADR-504 section 4)."""
+PACKAGE_READERS = {
+    "tests/platform/migrations": ("agent_hub", "agent_runner"),
+    "tests/platform/images": ("agent_platform", "agent_runner", "agent_guest", "agent_cli"),
+}
+"""Tests that read every source file of some packages (`test_positions.py`: no `SELECT *` in the hub's or runner's
+code, ADR-504 section 4; `test_provisioning.py`: the third-party imports of the agent tool's import closure)."""
 WHOLE_READ = ("contracts", "images")
 """Top-level directories that tests read as a whole by their bare name (module docstring, `references`)."""
 DATA_SUFFIXES = (".json", ".md", ".txt", ".toml", ".yaml", ".yml", ".sql", ".sh", ".in")
@@ -97,6 +101,7 @@ WEB = ("web/", "contracts/", "tests/vectors/", "src/agent_platform/guide.md", ".
 """What the web client's tests read (`web/tests`): the client, the contracts, the test vectors and the guide."""
 GUEST_LINUX = (
     "src/agent_guest/",
+    "contracts/",
     "images/",
     "tests/platform/guest_linux/",
     ".github/workflows/platform-guest-linux.yml",
@@ -133,11 +138,11 @@ def target(root: Path, path: str) -> list[str]:
     parts = path.split("/")
     if path.startswith(TESTS + "/"):
         return _test_targets(root, path)
-    if parts[0] == "src" and len(parts) > 2 and parts[1] in PACKAGES:
-        # the package's tests: its registries load its areas at run time, so one area reaches the others
-        return [PACKAGES[parts[1]], *([MIGRATION_TESTS] if "migrations" in parts else [])]
-    if parts[0] == "src" and len(parts) > 2 and parts[1] in LEGACY_PACKAGES:
-        return []  # a legacy module: only the platform tests that use it (`dependents`, `references`)
+    if parts[0] == "src" and len(parts) > 2 and parts[1] in (*PACKAGES, *LEGACY_PACKAGES):
+        # the package's tests (its registries load its areas at run time, so one area reaches the others; a legacy
+        # module has none of its own) and the tests that read a whole package's sources (`PACKAGE_READERS`)
+        own = [PACKAGES[parts[1]]] if parts[1] in PACKAGES else []
+        return [*own, *(reader for reader, packages in PACKAGE_READERS.items() if parts[1] in packages)]
     if parts[0] == "scripts" and len(parts) == 2 and path.endswith(".py"):
         return _script_tests(root, parts[1])
     # the contract tests for a contract; nothing of its own for a document; everything for anything else
@@ -184,7 +189,11 @@ def _readers(root: Path) -> tuple[tuple[str, str], ...]:
     for file in sorted((root / TESTS).rglob("*.py")):
         found.append((str(file.relative_to(root)), _strings(file.read_text("utf-8", "replace"))))
     for file in sorted((root / "src").rglob("*")):
-        if file.is_file() and file.suffix in DATA_SUFFIXES and file.stat().st_size <= DATA_LIMIT:
+        if not file.is_file() or file.stat().st_size > DATA_LIMIT:
+            continue
+        if file.suffix == ".py":
+            found.append((str(file.relative_to(root)), _strings(file.read_text("utf-8", "replace"))))
+        elif file.suffix in DATA_SUFFIXES:
             found.append((str(file.relative_to(root)), file.read_text("utf-8", "replace")))
     return tuple(found)
 
@@ -206,6 +215,10 @@ def references(paths: Iterable[str], root: Path = REPO_ROOT) -> set[str]:
                 needles.add(prefix)
             elif count == 1 and prefix in WHOLE_READ:  # a directory tests read as a whole (`ROOT / "contracts"`)
                 needles.add(f'"{prefix}"')
+        module = module_of(path) if path.startswith("src/") else None
+        if module is not None and module.count(".") >= 1:  # loaded by its name (`import_module("pkg.area.mod")`)
+            names = module.split(".")
+            needles |= {f'"{".".join(names[:count])}' for count in range(2, len(names) + 1)}
     return {path for path, text in _readers(root) if any(needle in text for needle in needles)}
 
 
@@ -316,8 +329,13 @@ def affected(paths: Iterable[str], root: Path = REPO_ROOT) -> list[str]:
         wanted.update(target(root, path))
     for path in dependents(paths, root):
         wanted.update(_dependent_targets(root, path))
-    for path in references(paths, root):
+    readers = references(paths, root)
+    for path in readers:
         wanted.update(_reader_targets(root, path))
+    # a source module that names a changed one (`import_module`, a path) reaches it: so do the tests that use it
+    named = [reader for reader in readers if reader.startswith("src/") and reader.endswith(".py")]
+    for path in dependents(named, root):
+        wanted.update(_dependent_targets(root, path))
     if TESTS in wanted:
         return [TESTS]
     kept = sorted(wanted)
@@ -373,7 +391,11 @@ def plan(paths: list[str] | None, root: Path = REPO_ROOT) -> dict[str, object]:
     shards = SHARDS if targets == [TESTS] else min(SHARDS, max(1, math.ceil(_count(root, targets) / FILES_PER_SHARD)))
     cover = [] if targets == [TESTS] else _cover(paths, root)
     used = dependents(paths, root)
-    guest_linux = targets == [TESTS] or any(path.startswith(GUEST_LINUX) for path in [*paths, *used])
+    linux = "tests/platform/guest_linux"
+    guest_linux = (
+        any(path.startswith(GUEST_LINUX) for path in [*paths, *used])
+        or any(item == linux or item.startswith(linux + "/") or linux.startswith(item + "/") for item in targets)
+    )
     web = any(path.startswith(WEB) for path in paths)
     return {
         "targets": targets,
