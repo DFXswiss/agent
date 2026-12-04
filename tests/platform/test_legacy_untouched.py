@@ -45,6 +45,18 @@ PLATFORM_PREFIXES = (
     ".github/workflows/platform-",
 )
 PLATFORM_FILES = frozenset({"Makefile", ".coveragerc-platform"})
+# The installation of the A38 guard in this repository: its workflow, the example `tests/test_a38_action.py` keeps it
+# equal to, the guide that describes both and the test that pins their concurrency. The owner ordered on 4 December
+# that the guard keep at most one waiting run per pull request (the Actions queue of the organization was blocked by
+# guard runs), which cannot change without these files; they may change, the rest of the legacy side stays untouched.
+GUARD_INSTALLATION_FILES = frozenset(
+    {
+        ".github/workflows/a38-guard.yml",
+        "examples/a38-guard.yml",
+        "docs/a38-guard.md",
+        "tests/test_a38_adopter_docs.py",
+    }
+)
 # Tables of pyproject.toml that may gain keys; every key that exists on develop keeps its value.
 # Where whole new tables may appear (e.g. `[tool.mypy]`, `[tool.ruff]`).
 NEW_TABLE_PARENTS = ((), ("tool",))
@@ -312,7 +324,7 @@ def problems(root: Path = REPO_ROOT, core_ref: str = CORE_BASE) -> list[str]:
     agent_paths, core_paths = paths_of(origin, root), paths_of(core, root)
     found = []
     for path in sorted(set(agent_rows) | set(core_rows)):
-        if is_platform_path(path):
+        if is_platform_path(path) or path in GUARD_INSTALLATION_FILES:
             continue
         if path in agent_paths and path in core_paths:
             found += united_problems(path, agent_base, core, root)

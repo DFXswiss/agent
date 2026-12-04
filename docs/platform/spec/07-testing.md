@@ -417,8 +417,9 @@ All jobs run on GitHub-hosted runners (this repository is public: its tests run 
 [ADR-552](../adr/552-tests-of-public-repositories-run-on-github-actions.md)); the execution of every run stays under
 ten minutes: a suite that takes longer runs as a matrix of shards (`scripts/pytest_shard.py`,
 `PYTEST_SHARD=<index>/<count>`, the tests of every test file on one shard), the jobs another job waits for have at
-most 7 minutes and that job at most 2, and a newer head of a pull request (or a newer push to the same branch)
-cancels the run of the older one in the same workflow. The guard keeps at most one waiting run per pull request
+most 7 minutes and that job at most 2, and a newer head of a pull request cancels the run of the older one in the
+same workflow; in `platform-static`, `platform-runner` and `platform-web` a newer push to the same branch also cancels
+the older run, while `test` keeps one group per pushed commit. The guard keeps at most one waiting run per pull request
 (`docs/a38-guard.md`). One head
 starts about 20 jobs at once; waiting for runners beyond the organization's concurrent-job limit of its GitHub plan is
 not bounded by these limits (ADR-552, Consequences).

@@ -83,5 +83,9 @@ def test_the_guard_keeps_one_group_per_pull_request(relative: str) -> None:
     )
     assert "head.sha" not in group
     assert guard["concurrency"]["cancel-in-progress"] is False
-    # a completed CI run of a push belongs to no pull request and starts no guard run
-    assert "!(github.event_name == 'workflow_run' && github.event.workflow_run.event == 'push')" in guard["if"]
+    # a completed CI run of a push to the default branch is the head of no pull request and starts no guard run;
+    # a push run on another branch (a pull request's head) still does
+    assert (
+        "!(github.event_name == 'workflow_run' && github.event.workflow_run.event == 'push'"
+        " && github.event.workflow_run.head_branch == github.event.repository.default_branch)"
+    ) in guard["if"]

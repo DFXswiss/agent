@@ -471,9 +471,9 @@ names no number, by its head commit) and one repository-wide `sweep` group, so
 PR events cannot starve all-open reconciliation. Per pull request one run works
 and at most one waits: GitHub replaces the waiting run by the newest, which reads
 the pull request's state when it starts, so a burst of CI completions and
-comments costs two runs instead of one each. A completed CI run of a push (for
-example to `develop`) belongs to no pull request and starts no guard run; the
-sweep reconciles pull requests whose base moved.
+comments costs two runs instead of one each. A completed CI run of a push to
+the default branch is the head of no pull request and starts no guard run; a
+push run on a pull request's head branch still reconciles that pull request.
 The example skips the job for Bot comments containing the guard marker before
 job-level concurrency is entered, so those self-triggered runs cannot occupy a
 per-PR pending slot or cancel a pending human-comment run. Human `User` comments
