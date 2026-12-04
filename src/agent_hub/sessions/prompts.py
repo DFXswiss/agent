@@ -175,17 +175,25 @@ def main_sessions(connection: Connection, task_ids: Sequence[UUID | str]) -> dic
 def route(prompts: Sequence[Prompt], sessions: Sequence[Main], task_id: str) -> list[Routed]:
     """Split the prompts of one task among its main sessions (module docstring)."""
     routed: list[Routed] = []
-    carried: tuple[Prompt, ...] = ()
+    handed: tuple[Prompt, ...] = ()
     for index, main in enumerate(sessions):
         follower = sessions[index + 1] if index + 1 < len(sessions) else None
         until = None if follower is None else follower.created_at
         own = [p for p in prompts if p.received_at >= main.created_at and (until is None or p.received_at < until)]
-        mine = [*carried, *own]
+        mine = [*handed, *own]
         item = Routed(task_id, main.session_id, tuple(mine[: main.done]), tuple(mine[main.done :]))
         routed.append(item)
-        again = tuple(prompt for prompt in item.delivered if prompt.event_id == main.redeliver)
-        carried = (*again, *item.pending) if main.state in CARRIED or (follower is not None and follower.retry) else ()
+        handed = (
+            carried(item, main.redeliver) if main.state in CARRIED or (follower is not None and follower.retry) else ()
+        )
     return routed
+
+
+def carried(ended: Routed, redeliver: str | None) -> tuple[Prompt, ...]:
+    """The list an ended main session hands to its next one (`route`, `carry_over`): the delivered prompt named by its
+    `redeliver_event_id` first (a turn interrupted by a device failure, or cut on a device short of room), then its
+    undelivered prompts in event order."""
+    return (*(prompt for prompt in ended.delivered if prompt.event_id == redeliver), *ended.pending)
 
 
 def routing(connection: Connection, task_ids: Sequence[UUID | str]) -> dict[str, Routed]:
@@ -350,15 +358,16 @@ def carry_over(
       keeps refusing a workgroup cannot cause a chain of sessions) and prompts are pending there; the scheduler places
       the session like a follow-up's.
     - **The end of a session a move released** (`released`; ADR-631 section 3 step 4) - also the watchdog's end and a
-      device failure's end of such a session, which pass `by_device` False: its mark is cleared, and the next session
-      takes the undelivered prompts, also when the session never delivered one; after `cutting` first the cut turn's
-      prompt again (`redeliver_event_id`), and the next session continues the cut one (`failover_of`; the device state
-      marks it `cut`, `agent_hub.failover.device_state`). It is placed on the stored target with its room checked
-      again, else on the next device with room, else by the scheduler (`_moved_to`), with the first transition's
-      reason `device_short` and `moved_from`; a placement on another device starts the job's cooldown
+      device failure's end of such a session, which pass `by_device` False: its mark is cleared; for an end with `cut`
+      the cut turn's prompt is set as the session's `redeliver_event_id` before routing; and the next session is
+      created whenever the carried list (`carried`: that prompt, then the undelivered ones) is not empty - also when the
+      session never delivered a prompt, and for a plain cut with nothing else pending. After a cut it continues the cut
+      session (`failover_of`; read as `cut`, `derive.failover_cut_sql`). It is placed on the stored target with its
+      room checked again, else on the next device with room, else by the scheduler (`_moved_to`), with the first
+      transition's reason `device_short` and `moved_from`; a placement on another device starts the job's cooldown
       (`task.moved_at`) and writes the audit row `task.moved`.
-    Every next session is created after the end and after every prompt it takes, so `resume_from` names the ended
-    session and its restore waits for the final checkpoint."""
+    Every next session is created after the end and after the last carried prompt, with `triggered_by` the author of
+    the first carried one, so `resume_from` names the ended session and its restore waits for the final checkpoint."""
     move = released(connection, session_id, now)
     if task.state == "closed" or not create:
         return None
@@ -379,17 +388,19 @@ def carry_over(
     )[0]
     if str(newest[0]) != str(session_id) or held or (move is None and not by_device):
         return None
+    if move is not None and move.cut_prompt is not None:
+        # an end with `cut`: the prompt to deliver again is set before routing (ADR-631 section 3 step 4)
+        connection.execute(
+            "UPDATE hub.session SET redeliver_event_id = %s WHERE id = %s", (move.cut_prompt, session_id)
+        )
     ended = routing(connection, [task.id])[str(session_id)]
-    again = () if move is None else tuple(p for p in ended.delivered if p.event_id == move.cut_prompt)
-    takes = (*again, *ended.pending)
+    takes = carried(ended, None if move is None else move.cut_prompt)
     if not takes or (move is None and not ended.delivered):
         return None
-    if again:
-        connection.execute(
-            "UPDATE hub.session SET redeliver_event_id = %s WHERE id = %s", (again[0].event_id, session_id)
-        )
-    # after every prompt of the task (all of them belong to the ended session, the newest), so they stay carried ones
-    created = max(now, takes[-1].received_at + TICK)
+    again = takes[: len(takes) - len(ended.pending)]
+    # after every carried prompt of the task (all of them belong to the ended session, the newest), so they stay
+    # carried ones; `triggered_by` is the author of the first carried one
+    created = max(now, *(prompt.received_at + TICK for prompt in takes))
     decision = (
         _moved_to(connection, task, move, created)
         if move is not None

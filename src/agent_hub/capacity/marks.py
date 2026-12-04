@@ -25,10 +25,16 @@ keep the mark until the end.
 
 **What keeps a task on its device** (sections 2 and 5, as far as the hub knows it): `bound_to_device` (pinned, a
 dedicated Mac, the main orchestrator's session) and `busy` (a subagent's turn runs, a child of the task on another
-device works or has a routed instruction not yet accepted - `remote_child_busy` -, an operation is `accepted` or
-`executing`, a mark is open). The device checks the rest when it decides (05-runner.md, ADR-631 section 3 step 2).
+device works, has a running job or a routed instruction not yet accepted - `remote_child_busy` -, an operation is
+`accepted` or `executing`, a mark is open). The device checks the rest when it decides (05-runner.md, ADR-631
+section 3 step 2).
 
-**The bound of a cut** (`cut_prompt`, section 6 step 2, at the hub; no clocks of two machines are compared): the turn
+**The hub's pre-filter of a cut** (`cut_prompt`, section 6 step 2). It is not the guarantee of the bound: an operation
+is registered by a direct call while the transition to `working` reaches the hub through the device's outbox, so an
+operation requested right after the turn began can be registered before the hub records the delivery and pass this
+check. The device's check by its own journal order is what guarantees the bound: it answers `busy` to such a cut,
+and the task then moves after its turn (`settle`, `move_after_turn`). The check (no clocks of two machines are
+compared): the turn
 began when the hub recorded the delivery of the prompt that started it - the hub time (`received_at`) of the main
 session's newest `working` transition, which must have been started by a queue prompt (not `platform_prompt` or
 `typed_prompt`) that the routing counts as delivered; no other session of the task has a turn running and no child on
@@ -269,18 +275,21 @@ def bound_to_device(connection: Connection, task_id: UUID | str, session_id: UUI
     return None
 
 
-def routed_unaccepted(connection: Connection, task_id: UUID | str) -> bool:
-    """A child of the task on another device has a routed instruction its device has not accepted yet (ADR-631
-    section 2). The hub routes no instruction to a child on another device before implementation step 4 (section 7),
-    which adds those rows and answers here from them; until then there is none."""
+def remote_child_reported_busy(connection: Connection, task_id: UUID | str) -> bool:
+    """The hook of implementation step 4 (ADR-631 sections 2, 5 and 7): a child of the task on another device has a
+    routed instruction its device has not accepted yet, or a job runs in one of its work VMs - which the child's device
+    reports with the child's state, so it counts also while the child is `idle`. Neither exists before step 4 (no
+    child is placed on another device, no instruction routed to one, no job reported with a child's state), which adds
+    those rows and answers here from them; until then there is none."""
     del connection, task_id
     return False
 
 
 def remote_child_busy(connection: Connection, task_id: UUID | str) -> bool:
     """A child of the task on another device than the task's main session is listed in a state other than `idle`,
-    `suspended` or final, or has a routed instruction not yet accepted (`routed_unaccepted`): the main device cannot
-    see its turn, so it keeps the task from a release and from a cut (ADR-631 sections 2 and 5)."""
+    `suspended` or final, or the hook of step 4 reports it busy (`remote_child_reported_busy`: a routed instruction not
+    yet accepted, a running job): the main device cannot see its turn, jobs or operations, so it keeps the task from a
+    release and from a cut (ADR-631 sections 2 and 5)."""
     row = connection.execute(
         "SELECT EXISTS (SELECT 1 FROM hub.session c WHERE c.task_id = %s AND c.depth > 0"
         " AND c.state NOT IN ('idle', 'suspended', 'stopped', 'failed') AND c.device_id IS DISTINCT FROM"
@@ -288,7 +297,7 @@ def remote_child_busy(connection: Connection, task_id: UUID | str) -> bool:
         " ORDER BY m.created_at DESC, m.id DESC LIMIT 1))",
         (task_id,),
     ).fetchone()
-    return bool(cast(tuple[bool], row)[0]) or routed_unaccepted(connection, task_id)
+    return bool(cast(tuple[bool], row)[0]) or remote_child_reported_busy(connection, task_id)
 
 
 def busy(connection: Connection, task_id: UUID | str) -> str | None:
@@ -312,8 +321,8 @@ def busy(connection: Connection, task_id: UUID | str) -> str | None:
 
 
 def cut_prompt(connection: Connection, task_id: UUID | str, session_id: UUID | str) -> str | None:
-    """The queue prompt to deliver again when the main session's running turn may be cut, None when the bound does not
-    hold (module docstring, section 6 step 2)."""
+    """The queue prompt to deliver again when the hub's pre-filter lets the main session's running turn be cut, None
+    when it does not (module docstring, section 6 step 2; the device's check guarantees the bound)."""
     turn = connection.execute(
         "SELECT received_at, reason FROM hub.session_transition WHERE session_id = %s AND state = 'working'"
         " ORDER BY seq DESC LIMIT 1",

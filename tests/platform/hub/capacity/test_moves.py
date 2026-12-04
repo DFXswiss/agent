@@ -840,17 +840,99 @@ def test_an_end_without_a_move_is_left_to_carry_over(moves: Moves) -> None:
 
 
 def test_a_cut_prompt_that_is_no_longer_delivered_is_not_repeated(moves: Moves) -> None:
-    """The prompt the mark names is not among the session's delivered prompts (withdrawn meanwhile): the next session
-    takes the undelivered prompts only."""
+    """The prompt the mark names is not among the session's delivered prompts (withdrawn meanwhile): it is set as
+    `redeliver_event_id` before routing, but the routing carries only delivered prompts, so the next session takes the
+    undelivered ones only and continues no cut session."""
     task, session, _prompt = _cut_scene(moves)
     assert moves.run() == 1
-    moves.desk.execute("UPDATE hub.session SET release_event_id = %s WHERE id = %s", new_id(), session)
+    unknown = new_id()
+    moves.desk.execute("UPDATE hub.session SET release_event_id = %s WHERE id = %s", unknown, session)
     follow = moves.prompt(task)
     moves.answer(session, "cutting")
     moves.end(session)
     successor = moves.mains(task)[1][0]
     assert [p.event_id for p in moves.routed(task)[successor].pending] == [follow]
-    assert moves.desk.rows("SELECT redeliver_event_id FROM hub.session WHERE id = %s", session) == [(None,)]
+    assert moves.desk.rows("SELECT redeliver_event_id::text FROM hub.session WHERE id = %s", session) == [(unknown,)]
+    assert moves.desk.rows("SELECT failover_of FROM hub.session WHERE id = %s", successor) == [(None,)]
+
+
+def test_a_plain_cut_with_nothing_else_pending_creates_exactly_one_next_session(moves: Moves) -> None:
+    """Only the cut prompt is carried: `carry_over` still creates the next session, on the target, after that prompt,
+    triggered by its author, and it continues the cut session (ADR-631 section 3 step 4)."""
+    task, session, prompt = _cut_scene(moves)
+    assert moves.routed(task)[session].pending == ()
+    assert moves.run() == 1
+    moves.answer(session, "cutting")
+    moves.end(session)
+    found = moves.mains(task)
+    assert [(row[1], row[2], row[3]) for row in found] == [
+        ("stopped", moves.short.id, None),
+        ("requested", moves.room.id, session),
+    ]
+    successor = found[1][0]
+    assert [p.event_id for p in moves.routed(task)[successor].pending] == [prompt]
+    assert moves.desk.rows("SELECT triggered_by::text FROM hub.session WHERE id = %s", successor) == [
+        (moves.desk.scene.writer.id,)
+    ]
+    row = moves.desk.session(successor)
+    assert (row["failover_of"], row["failover_cut"]) == (session, True)
+    assert moves.desk.session(session)["failover_cut"] is False
+
+
+def test_the_next_attempt_of_a_refused_start_keeps_the_cut(moves: Moves) -> None:
+    """The next session of a cut is refused for lack of capacity: the hub's attempt (`agent_hub.sessions.retry`) keeps
+    `failover_of`, so it still repeats the cut turn (`failover_cut`, `failovers` with `cut`)."""
+    task, session, prompt = _cut_scene(moves)
+    assert moves.run() == 1
+    moves.answer(session, "cutting")
+    moves.end(session)
+    successor = moves.mains(task)[1][0]
+    moves.desk.transition(successor, "failed", "capacity_exhausted", device=moves.room)
+    found = moves.mains(task)
+    assert len(found) == 3
+    attempt = found[2][0]
+    row = moves.desk.session(attempt)
+    assert (row["failover_of"], row["failover_cut"]) == (session, True)
+    if found[2][2] == moves.room.id:
+        assert moves.state(moves.room)["failovers"][0]["cut"] is True
+    assert [p.event_id for p in moves.routed(task)[attempt].pending] == [prompt]
+
+
+def test_the_next_attempt_of_a_failed_start_keeps_the_cut(moves: Moves) -> None:
+    """The next session of a cut fails its start for a reason the platform is responsible for, before it delivered
+    anything: the platform's attempt (`agent_hub.sessions.recovery`) carries `failover_of` along, so it still repeats
+    the cut turn."""
+    task, session, prompt = _cut_scene(moves)
+    assert moves.run() == 1
+    moves.answer(session, "cutting")
+    moves.end(session)
+    successor = moves.mains(task)[1][0]
+    moves.desk.transition(successor, "failed", "vm_start_failed", device=moves.room)
+    found = moves.mains(task)
+    assert len(found) == 3
+    row = moves.desk.session(found[2][0])
+    assert (row["recovery_of"], row["failover_of"], row["failover_cut"]) == (successor, session, True)
+    assert [p.event_id for p in moves.routed(task)[found[2][0]].pending] == [prompt]
+
+
+def test_the_hubs_check_is_a_pre_filter_and_the_device_refuses_the_cut(moves: Moves) -> None:
+    """An operation of the turn registered before the hub recorded the turn's delivery (the transition reaches the hub
+    late through the device's outbox) passes the hub's pre-filter; the device's own check refuses the cut (`busy`),
+    and the task moves after its turn instead."""
+    task, session = moves.task()
+    moves.desk.hub.clock.advance(1)
+    second = moves.prompt(task)
+    moves.ops.decide(session, "github.comment")  # registered at once, before the outbox brings the transition
+    moves.desk.hub.clock.advance(1)
+    moves.desk.transition(session, "working")
+    moves.ops.decide(session, "workvm.request")
+    moves.make_short(task=task)
+    assert moves.run() == 1
+    assert moves.mark(session).prompt_event_id == second
+    moves.answer(session, "busy")
+    assert not moves.mark(session).open
+    assert moves.desk.rows("SELECT move_after_turn IS NOT NULL FROM hub.task WHERE id = %s", task) == [(True,)]
+    assert len(moves.mains(task)) == 1
 
 
 # --- the cut of a waiting turn (section 6) ---
@@ -1165,7 +1247,7 @@ def test_a_child_on_another_device_that_works_keeps_the_task_from_a_release_and_
     assert moves.run() == 0
     with moves.desk.hub.pool.connection() as connection:
         assert marks.busy(connection, task) == "remote_child"
-        assert marks.routed_unaccepted(connection, task) is False
+        assert marks.remote_child_reported_busy(connection, task) is False
     moves.desk.execute("UPDATE hub.session SET state = 'idle' WHERE id = %s", child)
     assert moves.run() == 1
     cut_task, cut_session, _prompt = _cut_scene(moves)
@@ -1176,6 +1258,20 @@ def test_a_child_on_another_device_that_works_keeps_the_task_from_a_release_and_
     moves.desk.execute("UPDATE hub.session SET state = 'suspended' WHERE id = %s", other)
     assert moves.run() == 1
     assert moves.mark(cut_session).cut
+
+
+def test_an_idle_remote_child_with_a_running_job_keeps_the_task(moves: Moves, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The hook of step 4 (`marks.remote_child_reported_busy`): the child's device reports a running job, or a routed
+    instruction is not yet accepted - the task is neither released nor cut, also while the child is idle."""
+    task, session = moves.task()
+    _remote_child(moves, task, session, "idle")
+    moves.make_short()
+    monkeypatch.setattr(marks, "remote_child_reported_busy", lambda _connection, found: str(found) == task)
+    assert moves.run() == 0
+    with moves.desk.hub.pool.connection() as connection:
+        assert marks.busy(connection, task) == "remote_child"
+    monkeypatch.undo()
+    assert moves.run() == 1
 
 
 def test_a_start_handed_to_a_device_and_not_yet_started_books_its_room(

@@ -21,7 +21,7 @@ from collections.abc import Mapping
 from typing import Any
 
 from agent_hub.device.state import Section, StateRequest
-from agent_hub.sessions.derive import DEVICE_FAILED
+from agent_hub.sessions.derive import DEVICE_FAILED, failover_cut_sql
 
 
 def provide(request: StateRequest) -> Mapping[str, Any]:
@@ -29,7 +29,7 @@ def provide(request: StateRequest) -> Mapping[str, Any]:
     rows = request.connection.execute(
         "SELECT s.id, s.failover_of, s.wg_id, (SELECT count(*) FROM hub.operation o WHERE o.session_id = s.failover_of"
         " AND o.type = 'test.run' AND o.state = 'failed' AND o.error_code = %s),"
-        " EXISTS (SELECT 1 FROM hub.session f WHERE f.id = s.failover_of AND f.release_outcome = 'cutting')"
+        f" {failover_cut_sql('s.failover_of')}"
         " FROM hub.session s"
         " WHERE s.device_id = %s AND s.depth = 0 AND s.failover_of IS NOT NULL AND s.state NOT IN ('stopped', 'failed')"
         " ORDER BY s.created_at, s.id",

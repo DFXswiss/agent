@@ -287,7 +287,9 @@ def start(
         pinned = contexts.newest(connection, str(task.id))
         marks: failover.Marks = (failed, None if pinned is None else pinned["object_id"])
     else:
-        marks = plan.carried  # a chain of attempts: the instruction is still the earlier session's (module docstring)
+        # a chain of attempts: the instruction is still the earlier session's (module docstring); `failover_of` carries
+        # the cut of ADR-631 along (`derive.failover_cut_sql` reads it from the session it names)
+        marks = plan.carried
     connection.execute(
         "UPDATE hub.session SET not_before = %s, recovery_of = %s, recovery_cause = %s, recovery_attempt = %s,"
         " failover_of = %s, restore_object = %s WHERE id = %s",
