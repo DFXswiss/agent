@@ -1165,10 +1165,10 @@ class VmManager:
         """`running` -> `stopping` -> `limactl stop` -> `stopped` (caller holds the workgroup lock); `still` (the
         switch's last check, `stop_for_switch`) False after the retire hooks leaves the VM running."""
         env = self.env
-        self._recovered.discard(row.id)
         await self.retire.flush(row)
         if still is not None and not await still(row):
-            return row
+            return row  # left running: its mark of an unhealthy restart (`_recovered`) stays as it is
+        self._recovered.discard(row.id)
         stopping = await env.set_state(row, "stopping")
         try:
             await env.blocking(env.lima.stop, row.lima_name)

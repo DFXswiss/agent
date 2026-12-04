@@ -51,8 +51,9 @@ no session start chooses the VM meanwhile:
    counts a request still listed as new (HOT-24);
 3. a running VM is stopped first (`VmManager._stop`: the retire hooks take the final checkpoints of its sessions) and
    judged again; a hold now leaves it stopped and as it is. Right before `limactl stop`, after those checkpoints, the
-   switch reads the agent units that run in the VM (`_still_free`, `VmManager.active_agents`): a unit of a session on
-   the VM that has not ended, or a VM that cannot be asked, leaves the VM **running** - reported `waiting` with
+   switch reads the agent units that run in a VM with live sessions (`_still_free`, `VmManager.active_agents`): a unit
+   of a session on the VM that has not ended, or a VM that cannot be asked (at most `MAX_UNREAD` passes in a row, then
+   `vm.golden_stop_unread` and the store decides), leaves the VM **running** - reported `waiting` with
    `session_active`, logged `vm.golden_stop_held {vm_id, reason: agent_running|agent_unknown, holds}` - and the next
    pass tries again; a unit of an ended session holds nothing (`vm.golden_stop_strays {vm_id, units}`) and ends with
    the stop. The switch never ends a running agent of a live session, also one the store shows paused (2026-12-04);
@@ -118,6 +119,9 @@ MAX_REFRESHES = 3
 """Starts of a stopped VM for fresh checkpoints before the switch gives up until a new request by hand (a checkpoint
 that keeps being dropped never becomes complete; the VM is not started and stopped forever, also not across
 restarts)."""
+MAX_UNREAD = 3
+"""Passes in a row in which the last check before the stop may fail to read the agent units of a VM with live
+sessions and keep it running (`GoldenSwitch._still_free`); the next one stops it on the store's judgement."""
 RETRY_BASE_S = 300.0
 RETRY_CAP_S = 3600.0
 _VM_ID_RE = re.compile(r"^vm-[0-9a-f]{8}$")
@@ -220,6 +224,8 @@ class GoldenSwitch:
     hub_reads_impossible: bool = False
     """The hub knows `checkpoint_impossible` and `checkpoint_at` (its desired state has `vm_upgrade_version` >= 2)."""
     _reported: dict[str, dict[str, Any] | None] = field(default_factory=dict)
+    _unread: dict[str, int] = field(default_factory=dict)
+    """VM ID -> passes in a row whose last check could not read the agent units (`_still_free`, `MAX_UNREAD`)."""
     _loaded: bool = False
 
     @property
@@ -376,15 +382,28 @@ class GoldenSwitch:
         """The last check before the switch stops the running VM, after its final checkpoints (`stop_for_switch`): no
         agent of a session on the VM that has not ended runs in it (`VmManager.active_agents`, read past the session
         store, which follows the guest's journal: an agent the store shows paused still runs there; a VM that cannot be
-        asked counts as busy). The store's own judgement needs no second look: every start or resume on the VM waits
-        for the workgroup lock the switch holds. A unit of an ended (or unknown) session holds nothing - it outlived a
-        stop of its guest session that nobody waited for - and ends with the stop (`vm.golden_stop_strays`). What keeps
-        the VM goes to `busy`; False leaves it running (ADR-093 addendum of 2026-12-04)."""
+        asked counts as busy, at most `MAX_UNREAD` passes in a row). The store's own judgement needs no second look:
+        every start or resume on the VM waits for the workgroup lock the switch holds. A VM without a live session is
+        not asked at all: no unit there could hold it. A unit of an ended (or unknown) session holds nothing - it
+        outlived a stop of its guest session that nobody waited for - and ends with the stop (`vm.golden_stop_strays`).
+        A VM whose units cannot be read `MAX_UNREAD` passes in a row is stopped on the store's judgement alone
+        (`vm.golden_stop_unread`): a read that keeps failing must not keep a VM on its old golden for ever, also not
+        against a request by hand. What keeps the VM goes to `busy`; False leaves it running (ADR-093 addendum of
+        2026-12-04)."""
+        live = {session.id for session in await records.sessions_on(self.env.db, row.id)}
+        if not live:
+            self._unread.pop(row.id, None)
+            return True
         units = await self.manager.active_agents(row)
         if units is None:
+            unread = self._unread[row.id] = self._unread.get(row.id, 0) + 1
+            if unread > MAX_UNREAD:
+                self._unread.pop(row.id, None)
+                self.env.log("vm.golden_stop_unread", {"vm_id": row.id, "passes": unread})
+                return True
             why, held = "agent_unknown", [Hold("session_active")]
         else:
-            live = {session.id for session in await records.sessions_on(self.env.db, row.id)}
+            self._unread.pop(row.id, None)
             strays = sorted(units - live)
             if strays:
                 self.env.log("vm.golden_stop_strays", {"vm_id": row.id, "units": len(strays)})
@@ -541,6 +560,7 @@ class GoldenSwitch:
 
     async def _forget(self, vm_id: str) -> None:
         self._reported.pop(vm_id, None)
+        self._unread.pop(vm_id, None)
         await records.forget_attempts(self.env.db, vm_id)
         await records.forget_holds(self.env.db, vm_id)
 

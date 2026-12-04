@@ -459,6 +459,10 @@ its session paused would be ended by `limactl stop`.
    logs `vm.golden_stop_held {vm_id, reason: agent_running|agent_unknown, holds}`, and the next pass of task `vm-pool`
    tries again. Idle sessions paused before stay paused (their next prompt resumes them); nothing is ended. The store
    itself is not judged again there: every start or resume on the VM waits for the workgroup lock the switch holds.
+   A VM without a live session is not read at all. A read that fails is counted per VM: after `MAX_UNREAD` (3) passes
+   in a row the next pass stops the VM on the store's judgement alone (`vm.golden_stop_unread {vm_id, passes}`), so a
+   probe that keeps failing never pins a VM on its old golden, also not against a request by hand. A VM left running
+   keeps its mark of an unhealthy restart (the health pass still stops it for good the next time).
 2. **Units of ended sessions hold nothing.** A unit can outlive its session (`vm_unreachable` fails sessions without
    stopping their guest sessions; other stops are not waited for). Such a unit, or one of a session the store does not
    know, is logged `vm.golden_stop_strays {vm_id, units}` and ends with the stop, so it never keeps a VM for ever.
@@ -469,4 +473,5 @@ its session paused would be ended by `limactl stop`.
 - A retired VM is stopped only when no agent of a live session runs in it; the switch may take one pass (60 s) longer.
 - No contract change: `session_active` without `session_id` is allowed by `vm_upgrade_hold`.
 - Tests (`tests/platform/runner/vm/test_golden_switch_busy.py`): an agent unit the store shows paused, a VM that
-  cannot be asked, units of a failed and of an unknown session, and a resting child that does not hold.
+  cannot be asked (held `MAX_UNREAD` passes, then stopped), a VM without live sessions that is not asked, units of a
+  failed and of an unknown session, the kept mark of an unhealthy restart, and a resting child that does not hold.
