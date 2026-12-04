@@ -42,6 +42,8 @@ LaunchDaemon, checking it with `doctor`, and the faults that need an operator
   only together with the golden: after a pin change passed the
   [Claude Code upgrade gate](claude-code-upgrade-gate.md), install the new version on the host when the new golden is
   released ([golden-image-release.md](golden-image-release.md)); doctor warns `version_mismatch` while they differ.
+  On a platform device the release command does it after the golden
+  ([platform-release.md §2](platform-release.md#2-a-runner-devices-side)), as the administrator it signs in as.
 
 ## 2. Configuration
 

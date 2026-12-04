@@ -35,6 +35,7 @@ build by hand on a platform device makes that device's record wrong: remove the 
 5. When the Claude Code pin changed, install the same version on the host too
    ([runner-installation.md §1](runner-installation.md#1-prerequisites)): the subscription login runs it there;
    doctor's `login_cli` line then reads `result=ok detail=version` instead of `result=warn detail=version_mismatch`.
+   A release on a platform device does this step as well, after the golden (`release.host … claude=…`).
 
 ## Operational test
 

@@ -49,7 +49,10 @@ Phases (`all` runs them in this order; each prints `release.<phase> … seconds=
   command, each only when the plan builds it, then recorded in `BUILT`; only once `current` is the release (its switch
   ended; a switch left unfinished is refused) or when the release keeps the runner (`not_switched`). The daemon serves
   with the ready golden meanwhile; a failed build keeps it and records nothing, so the next release builds it again
-  (exit 4).
+  (exit 4). Then the host parts (`host`, only on a device the plan changes): `workvm install` as root with the
+  daemon's settings when the device has work VMs and `current` is not the release it last ran with, and Claude Code
+  on the host (`npm install -g` as the administrator `sudo` names) when its version is not the release's pin; a
+  failure is exit 4.
 - `cleanup`: release directories other than `current`, `previous`, `--previous` and `--commit` go.
 
 One run at a time on a device (`LOCK_PATH`): another run while one goes on is red `busy` (exit 1) and changes nothing.
@@ -93,6 +96,13 @@ IMAGE_COMMANDS = {"golden": ("image", "build"), "workvm": ("workvm", "image", "b
 TEMPLATES = {"GOLDEN_TEMPLATE": "golden.yaml", "WORKVM_TEMPLATE": "workvm.yaml"}
 """The runner settings (`AGENT_RUNNER_<key>`) that name the templates an image is built from; `images` sets them to the
 release's own `images/`, so a build is the one `BUILT` records."""
+WORKVM_QUOTA = "AGENT_RUNNER_WORKVM_DISK_QUOTA_GIB"
+"""Set in the daemon's settings on a device with work VMs (work-vms.md §3 step 4): `host` runs `workvm install`."""
+WORKVM_INSTALLED = ".workvm-installed"
+"""Below the base: the release `workvm install` last ran with (`host`)."""
+CLAUDE_PACKAGE = "@anthropic-ai/claude-code"
+VERSION = re.compile(r"[0-9]+(\.[0-9]+){1,3}")
+ACCOUNT = re.compile(r"[a-z_][a-z0-9_.-]*")
 MARKER = ".release-prepared"
 DRAIN_MODULE = "src/agent_runner/operations/drain.py"
 """A release that has the operations drain (`drain_supported`)."""
@@ -237,6 +247,8 @@ class System:
     free_gib: Callable[[Path], float] = lambda path: shutil.disk_usage(path).free / 1024**3
     out: Callable[[str], None] = _out
     lock: Callable[[], None] = lock
+    admin: Callable[[], str | None] = lambda: os.environ.get("SUDO_USER")
+    """The administrator the release command signs in as (`sudo` names it): Claude Code on the host is theirs."""
 
 
 @dataclass
@@ -962,6 +974,81 @@ def images(device: Device, sha: str) -> None:
     device.say("images", started, commit=sha[:12], state="built")
 
 
+def host(device: Device, sha: str) -> None:
+    """The host parts that follow the runner and the golden (no step by hand, KONZEPT E-50), each only when it differs:
+    the work VM installation (`workvm install`, work-vms.md §3: after a runner update) when the release `current`
+    names is not the one it last ran with (`WORKVM_INSTALLED`) on a device with work VMs (`WORKVM_QUOTA`), and Claude
+    Code on the host (runner-installation.md §1) when its version is not the golden's pin of the release. A failure
+    is exit 4: the runner runs."""
+    started = device.system.clock()
+    wanted = plan(device, sha)
+    if not wanted.needed:  # a device the release does not change: its host is not touched either
+        device.say("host", started, state="not_needed")
+        return
+    if wanted.runner and active(device) != sha:
+        raise Red("not_switched")  # the host follows the runner the release switches to
+    quota = device.env.get(WORKVM_QUOTA, "")
+    running = active(device)
+    if quota in ("", "0"):
+        workvm = "not_installed"
+    elif recorded(device, WORKVM_INSTALLED) == running:
+        workvm = "current"
+    else:
+        argv = [str(device.release(running) / ".venv/bin/python"), "-m", "agent_runner", "workvm", "install"]
+        argv += ["--runner-account", device.user, "--quota-gib", quota]
+        assignments = [f"{key}={value}" for key, value in sorted(device.env.items())]
+        device.must(["/usr/bin/env", "-i", *assignments, *argv], "workvm_install", EXIT_IMAGES)  # as root
+        record(device, WORKVM_INSTALLED, running)
+        workvm = "installed"
+    claude = claude_code(device, sha)
+    device.say("host", started, workvm=workvm, claude=claude)
+
+
+def claude_code(device: Device, sha: str) -> str:
+    """Claude Code on the host at the pin of the release's `images/versions.json` (the golden's): `current` when the
+    daemon's `claude` already is that version, else `npm install -g` as the administrator (`System.admin`) into the
+    daemon's `PATH`, checked afterwards."""
+    try:
+        pin = json.loads((device.release(sha) / "images/versions.json").read_text(encoding="utf-8"))["claude_code"]
+    except (OSError, ValueError, KeyError, TypeError):
+        raise Red("claude_pin_unreadable", EXIT_IMAGES) from None
+    if not isinstance(pin, str) or not VERSION.fullmatch(pin):
+        raise Red("claude_pin_unreadable", EXIT_IMAGES)
+    if host_claude(device) == pin:
+        return "current"
+    admin = device.system.admin()
+    if not admin or admin == "root" or not ACCOUNT.fullmatch(admin):
+        raise Red("claude_admin_unknown", EXIT_IMAGES)
+    install = ["/usr/bin/env", f"PATH={device.env.get('PATH', '')}", "npm", "install", "-g", f"{CLAUDE_PACKAGE}@{pin}"]
+    device.must(["sudo", "-u", admin, "-H", "--", *install], "claude_install", EXIT_IMAGES)
+    if host_claude(device) != pin:
+        raise Red("claude_install", EXIT_IMAGES)
+    return f"installed_{pin}"
+
+
+def host_claude(device: Device) -> str:
+    """The version of the `claude` the daemon's `PATH` finds (as the runner account), empty when there is none."""
+    done = device.system.run(device.with_env(["claude", "--version"]))
+    words = done.stdout.split()
+    return words[0] if done.returncode == 0 and words else ""
+
+
+def recorded(device: Device, name: str) -> str:
+    """A commit recorded below the base (`record`); empty when there is none or it cannot be read."""
+    try:
+        text = (device.base / name).read_text(encoding="utf-8").strip()
+    except (OSError, UnicodeDecodeError):
+        return ""
+    return text if SHA.fullmatch(text) else ""
+
+
+def record(device: Device, name: str, sha: str) -> None:
+    """Note `sha` below the base (as the runner account, written beside and renamed)."""
+    script = "import os,sys; open(sys.argv[1],'w').write(sys.argv[2]); os.replace(sys.argv[1],sys.argv[3])"
+    argv = [device.python, "-c", script, str(device.base / f".{name}.new"), sha, str(device.base / name)]
+    device.must(device.as_user(argv), f"{name.strip('.')}_record", EXIT_IMAGES)
+
+
 def cleanup(device: Device, keep: Sequence[str]) -> None:
     started = device.system.clock()
     removed = 0
@@ -1034,6 +1121,7 @@ def main(argv: Sequence[str], system: System | None = None) -> int:
             raise Red("switch_unfinished", EXIT_BROKEN)
         if args.phase in ("images", "all"):
             images(device, sha)
+            host(device, sha)
         if args.phase in ("cleanup", "all"):
             keep = (sha, active(device), recorded_previous(device), previous, args.previous)
             cleanup(device, [name for name in keep if name])

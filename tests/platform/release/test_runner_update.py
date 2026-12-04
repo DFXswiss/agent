@@ -136,6 +136,17 @@ class FakeDevice:
         self.source_dirty = ""
         self.hang: str | None = None
         """The `status` of this release does not end: a call without a timeout would hang, a probe ends with 124."""
+        self.pin = "2.1.0"
+        """`claude_code` of `images/versions.json` in every release tree the fake makes."""
+        self.claude: str | None = "2.1.0"
+        """The version of Claude Code on the host (None: not installed)."""
+        self.npm_rc = 0
+        self.npm_installs = True
+        """A green `npm install -g` installs the version it names."""
+        self.admin: str | None = "admin"
+        self.installs: list[list[str]] = []
+        """Every `workvm install` (as root)."""
+        self.workvm_rc = 0
 
     @property
     def pid(self) -> Path:
@@ -164,6 +175,7 @@ class FakeDevice:
             out=self.out,
             lock=self.lock,
             probe=self.probe,
+            admin=lambda: self.admin,
         )
 
     def probe(self, argv: Sequence[str], timeout: float) -> Any:
@@ -196,9 +208,22 @@ class FakeDevice:
     def run(self, argv: Sequence[str]) -> Any:
         argv = list(argv)
         self.calls.append(argv)
+        if argv[:2] == ["sudo", "-u"] and argv[2] != "runner":  # the administrator: Claude Code on the host
+            assert argv[2:5] == [self.admin, "-H", "--"]
+            assert argv[5:7] == ["/usr/bin/env", "PATH=/usr/bin"]  # into the daemon's PATH
+            assert argv[7:10] == ["npm", "install", "-g"]
+            package, _, version = argv[10].rpartition("@")
+            assert package == ru.CLAUDE_PACKAGE
+            if self.npm_rc == 0 and self.npm_installs:
+                self.claude = version
+            return ru.Done(self.npm_rc)
         if argv[:2] == ["sudo", "-u"]:
             assert argv[2:5] == ["runner", "-H", "--"]
             return self.as_user(argv[5:])
+        if argv[:2] == ["/usr/bin/env", "-i"]:  # `workvm install` as root with the daemon's settings
+            assert f"AGENT_RUNNER_HOME={self.home}" in argv
+            self.installs.append(argv[argv.index("agent_runner") + 1 :])
+            return ru.Done(self.workvm_rc)
         assert argv[0] == "launchctl"
         return self.launchctl(argv[1:])
 
@@ -228,7 +253,7 @@ class FakeDevice:
             self.connect()
         return ru.Done(0)
 
-    def as_user(self, argv: list[str]) -> Any:  # noqa: PLR0911, PLR0912 - one branch per command
+    def as_user(self, argv: list[str]) -> Any:  # noqa: PLR0911, PLR0912, PLR0915 - one branch per command
         word = Path(argv[0]).name
         failed = self.once(argv)
         if failed is not None:
@@ -240,6 +265,7 @@ class FakeDevice:
             elif sub == "worktree" and argv[4] == "add":  # a release of this change: it has the drain
                 (Path(argv[-2]) / ru.DRAIN_MODULE).parent.mkdir(parents=True)
                 (Path(argv[-2]) / ru.DRAIN_MODULE).touch()
+                self.versions(Path(argv[-2]))
             elif sub == "fetch" and self.fetch_delivers:
                 self.known.add(argv[-1])
             elif sub == "cat-file":
@@ -320,10 +346,17 @@ class FakeDevice:
         }
         return ru.Done(0, json.dumps(answer) + "\n")
 
+    def versions(self, tree: Path) -> None:
+        """`images/versions.json` of a release tree with the fake's pin."""
+        (tree / "images").mkdir(parents=True, exist_ok=True)
+        (tree / "images/versions.json").write_text(json.dumps({"claude_code": self.pin}), encoding="utf-8")
+
     def runner(self, argv: list[str]) -> Any:  # noqa: PLR0911 - one answer per runner command
         assert f"AGENT_RUNNER_HOME={self.home}" in argv
         if any("agent_runner.__file__" in arg for arg in argv):  # where the legacy daemon loads the runner from
             return ru.Done(0 if self.source else 1, self.source)
+        if argv[-2:] == ["claude", "--version"]:  # Claude Code on the host, found in the daemon's PATH
+            return ru.Done(0, f"{self.claude} (Claude Code)\n") if self.claude else ru.Done(127, "", "not found")
         python = next(arg for arg in argv if arg.endswith("/.venv/bin/python"))
         release = Path(python).parents[2].name
         args = argv[argv.index("agent_runner") + 1 :]
@@ -382,6 +415,7 @@ def device(tmp_path: Path) -> FakeDevice:
         f'# device\n\nRELEASE_BASE="{base}"\nPYTHON=/opt/python3.12\nHEALTH_TIMEOUT_S=20\n', encoding="utf-8"
     )
     fake = FakeDevice(base, home)
+    fake.versions(base / "releases" / OLD)
     fake.started = OLD
     fake.connect()  # the running daemon's connection: `t1`
     fake.pid.write_text("1\n", encoding="utf-8")  # the running daemon's cluster
@@ -449,6 +483,7 @@ def test_all_updates_the_device_and_drains_before_the_restart(device: FakeDevice
         "release.images.golden state=ready",
         "release.images.workvm state=ready",
         f"release.images commit={NEW[:12]} state=built",
+        "release.host workvm=not_installed claude=current",
         "release.cleanup removed=1",
         "release.green phase=all",
     ]
@@ -504,6 +539,104 @@ def test_a_release_touches_only_what_it_changes(
             # the plan, which every release runs on every device, says so before anything else
             assert main(device, "plan", "--commit", NEW) == 3
             assert device.lines[-1] == "release.red phase=plan reason=current_not_running exit=3"
+
+
+def with_workvms(device: FakeDevice, quota: str = "400") -> None:
+    """The device has work VMs: its daemon's settings carry the quota of their volume (work-vms.md §3 step 4)."""
+    data = plistlib.loads(device.plist.read_bytes())
+    data["EnvironmentVariables"][ru.WORKVM_QUOTA] = quota
+    device.plist.write_bytes(plistlib.dumps(data))
+
+
+def test_the_host_follows_the_runner_and_the_pin(device: FakeDevice) -> None:
+    with_workvms(device)
+    device.claude = "2.0.9"  # the host still runs the version of the previous golden
+    assert main(device, "all", "--commit", NEW) == 0
+    assert device.installs == [["workvm", "install", "--runner-account", "runner", "--quota-gib", "400"]]
+    install = next(call for call in device.calls if call[:2] == ["/usr/bin/env", "-i"])
+    assert str(device.base / "releases" / NEW / ".venv/bin/python") in install  # the switched runner's command
+    assert (device.base / ru.WORKVM_INSTALLED).read_text(encoding="utf-8") == NEW
+    assert device.claude == "2.1.0"
+    assert "release.host workvm=installed claude=installed_2.1.0" in stripped(device)
+    # the next release keeps the runner: the installation and Claude Code are current, nothing runs
+    device.lines.clear()
+    device.changes = {"runner": False, "golden": True, "workvm": False}
+    assert main(device, "all", "--commit", OTHER) == 0
+    assert len(device.installs) == 1
+    assert "release.host workvm=current claude=current" in stripped(device)
+    # a device the release does not change: its host is not even looked at
+    device.lines.clear()
+    device.changes = {}
+    assert main(device, "images", "--commit", OTHER) == 0
+    assert "release.host state=not_needed" in stripped(device)
+
+
+def test_a_device_without_work_vms_installs_none(device: FakeDevice) -> None:
+    assert main(device, "all", "--commit", NEW) == 0
+    assert device.installs == []
+    assert "release.host workvm=not_installed claude=current" in stripped(device)
+    with_workvms(device, "0")  # a quota of 0: no work VM volume either
+    device.lines.clear()
+    device.changes = {"runner": False, "golden": True, "workvm": False}
+    assert main(device, "all", "--commit", OTHER) == 0
+    assert device.installs == []
+    assert "release.host workvm=not_installed claude=current" in stripped(device)
+
+
+@pytest.mark.parametrize(
+    ("trouble", "reason"),
+    [
+        ("workvm", "workvm_install"),
+        ("record", "workvm-installed_record"),
+        ("npm", "claude_install"),
+        ("npm_no_effect", "claude_install"),
+        ("admin_none", "claude_admin_unknown"),
+        ("admin_root", "claude_admin_unknown"),
+        ("pin_missing", "claude_pin_unreadable"),
+        ("pin_bad", "claude_pin_unreadable"),
+    ],
+)
+def test_a_failed_host_step_is_exit_4_and_the_runner_runs(device: FakeDevice, trouble: str, reason: str) -> None:
+    with_workvms(device)
+    device.claude = None  # not installed yet: installed like any other version
+    assert main(device, "prepare", "--commit", NEW) == 0
+    assert main(device, "switch", "--commit", NEW) == 0
+    versions = device.base / "releases" / NEW / "images/versions.json"
+    if trouble == "workvm":
+        device.workvm_rc = 1
+    elif trouble == "record":
+        device.fail[str(device.base / ru.WORKVM_INSTALLED)] = 1  # writing the record of the installation
+    elif trouble == "npm":
+        device.npm_rc = 1
+    elif trouble == "npm_no_effect":
+        device.npm_installs = False
+    elif trouble == "admin_none":
+        device.admin = None
+    elif trouble == "admin_root":
+        device.admin = "root"
+    elif trouble == "pin_missing":
+        versions.unlink()
+    else:
+        versions.write_text(json.dumps({"claude_code": "latest; rm"}), encoding="utf-8")
+    assert main(device, "images", "--commit", NEW) == 4
+    assert device.lines[-1] == f"release.red phase=images reason={reason} exit=4"
+    assert current(device) == NEW  # the new runner runs
+    assert device.started == NEW
+
+
+def test_a_host_step_follows_only_a_switched_runner(device: FakeDevice) -> None:
+    device.changes = {"runner": True, "golden": False, "workvm": False}
+    assert main(device, "images", "--commit", NEW) == 1
+    assert device.lines[-1] == "release.red phase=images reason=not_switched exit=1"
+
+
+def test_an_unreadable_installation_record_installs_again(device: FakeDevice) -> None:
+    with_workvms(device)
+    assert main(device, "all", "--commit", NEW) == 0
+    (device.base / ru.WORKVM_INSTALLED).write_text("garbage", encoding="utf-8")
+    device.changes = {"runner": False, "golden": True, "workvm": False}
+    assert main(device, "all", "--commit", OTHER) == 0
+    assert len(device.installs) == 2
 
 
 def stripped(device: FakeDevice) -> list[str]:
