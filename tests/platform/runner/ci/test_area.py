@@ -141,6 +141,49 @@ def test_a_pull_request_counts_only_when_a_session_of_the_device_created_it(worl
     _run(world, body)
 
 
+async def _review_comment(
+    area: Area, repo: str, *, run: str = "first", head: str = SHA, state: str = "succeeded", n: int = 1
+) -> None:
+    """A `github.comment` with `a38_review` of the platform whose result names `run` on `head` (ADR-655)."""
+    async with area.db.connection() as conn:
+        await conn.execute(
+            "INSERT INTO runner.operation (id, session_id, task_id, wg_id, org_id, type, state, params, result)"
+            " VALUES (%s, %s, %s, %s, %s, 'github.comment', %s, %s, %s)",
+            (
+                f"0193000d-0000-7000-8000-{n:012d}",
+                PR_SESSION,
+                PR_TASK,
+                WG,
+                ORG,
+                state,
+                Jsonb({"repo": repo, "number": 7, "body": "x", "a38_review": True}),
+                Jsonb({"comment_id": n, "url": "https://github.test/c", "a38": {"run": run, "head": head}}),
+            ),
+        )
+
+
+def test_review_answers_whether_the_defect_free_review_1_comment_of_the_head_was_posted(world: World) -> None:
+    async def body(area: Area, _audits: list[Mapping[str, Any]]) -> list[bool]:
+        found = [(await area.handle("review", {"repo": REPO, "sha": SHA}))["first"]]
+        await _review_comment(area, REPO, run="second", n=1)
+        await _review_comment(area, REPO, state="failed", n=2)
+        await _review_comment(area, REPO, head="c" * 40, n=3)
+        found.append((await area.handle("review", {"repo": REPO, "sha": SHA}))["first"])
+        await _review_comment(area, "Example-Org/Example-Repo", n=4)  # the repository in any case
+        found.append((await area.handle("review", {"repo": REPO, "sha": SHA}))["first"])
+        for bad in (
+            {"repo": REPO, "sha": "abc"},
+            {"repo": REPO, "sha": SHA.upper()},
+            {"repo": REPO},
+            {"repo": "no-slash", "sha": SHA},
+        ):
+            with pytest.raises(LinkRefused, match="request_invalid"):
+                await area.handle("review", bad)
+        return found
+
+    assert _run(world, body) == [False, False, True]
+
+
 def test_a_check_runs_on_the_head_in_a_fresh_ci_vm_billed_to_the_pull_request(world: World, spool: Path) -> None:
     world.scripts[PASSING] = (TAIL, "exited", 0)
     logs: list[tuple[str, str, int, str]] = []

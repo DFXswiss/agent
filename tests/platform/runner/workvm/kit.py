@@ -33,6 +33,46 @@ VM_ID = "vm-0000000a"
 START = datetime(2026, 11, 23, 10, 0, tzinfo=UTC)
 
 
+async def operation(
+    vms: WorkVms,
+    kind: str,
+    params: dict[str, Any],
+    result: dict[str, Any] | None,
+    *,
+    state: str = "succeeded",
+    task_id: str = TASK,
+    at: str = "2026-12-04T10:00:00Z",
+) -> None:
+    """One `runner.operation` row of the task's session (created and updated at `at`)."""
+    async with vms.deps.db.connection() as conn:
+        await conn.execute(
+            "INSERT INTO runner.operation (id, session_id, task_id, wg_id, type, state, params, result, created_at,"
+            " updated_at) VALUES (gen_random_uuid(), %s, %s, %s, %s, %s, %s::jsonb, %s::jsonb, %s, %s)",
+            (
+                SESSION,
+                task_id,
+                WG,
+                kind,
+                state,
+                json.dumps(params),
+                None if result is None else json.dumps(result),
+                at,
+                at,
+            ),
+        )
+
+
+async def bundled(vms: WorkVms, repo: str, head: str, **changes: Any) -> None:
+    """A `github.bundle` of `repo` at `head` by the task (its result names `head_sha`; ADR-655)."""
+    await operation(vms, "github.bundle", {"repo": repo, "ref": head}, {"repo": repo, "head_sha": head}, **changes)
+
+
+async def reviewed(vms: WorkVms, repo: str, head: str, *, run: str = "first", **changes: Any) -> None:
+    """A `github.comment` with `a38_review` whose result names `run` on `head` (ADR-655)."""
+    params = {"repo": repo, "number": 7, "body": "x", "a38_review": True}
+    await operation(vms, "github.comment", params, {"comment_id": 1, "a38": {"run": run, "head": head}}, **changes)
+
+
 def session(
     session_id: str = SESSION,
     *,

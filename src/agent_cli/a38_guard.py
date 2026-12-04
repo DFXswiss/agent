@@ -2766,6 +2766,50 @@ def _report_body_outcome(
     return True, status, reasons
 
 
+REVIEW1_MISSING = (
+    "local CI report needs the defect-free Review 1 comment of this head before its run;"
+    " run the full suite again after that comment"
+)
+REVIEW1_LATER = (
+    "local CI run started before the defect-free Review 1 comment of this head;"
+    " run the full suite again after that comment"
+)
+
+
+def report_review_order_reason(body: str, first_on_head_at: str) -> str | None:
+    """Why a local CI report is no Ready evidence because of its order to Review 1; None when the order holds.
+
+    The full suite runs only after the defect-free Review 1 comment of the
+    same head (``first_on_head_at``, from ``first_review_on_head_at``). The
+    report does not record when its run started, only ``recorded_at`` when
+    it ended (truncated to the second) and each job's duration. Every job
+    ran between the start and the end, so the start was at the latest
+    ``recorded_at`` plus one second minus the longest duration. The report
+    is refused only when that latest possible start is before the comment:
+    a run that started after the comment is never refused. A body that does
+    not parse is left to the report gate, which already refuses it.
+    """
+    from .a38_review import _utc
+
+    review_at = _utc(first_on_head_at) if first_on_head_at else None
+    if review_at is None:
+        return REVIEW1_MISSING
+    try:
+        report = parse_comment(body)
+    except LocalCiError:
+        return None
+    recorded = _utc(report.recorded_at)
+    if recorded is None:
+        return REVIEW1_LATER
+    longest = max((run.duration_s for run in report.runs), default=0.0)
+    if not math.isfinite(longest) or longest < 0:
+        return REVIEW1_LATER
+    latest_start = recorded.timestamp() + 1.0 - longest
+    if latest_start < review_at.timestamp():
+        return REVIEW1_LATER
+    return None
+
+
 def assess_from_parts(
     *,
     pull: PullSnapshot,
@@ -2783,7 +2827,13 @@ def assess_from_parts(
     write_ready_reason: str = "",
     changed_paths: Sequence[str] | None = None,
     missing_report_reason: str | None = None,
+    report_order_reason: str | None = None,
 ) -> Assessment:
+    """The report gate of one pull request. ``report_order_reason`` (from
+    ``report_review_order_reason``) refuses a report that otherwise meets
+    the gate because its run did not start after the defect-free Review 1
+    comment of this head; a report waiver still applies. In observe mode it
+    is advisory, like the review gate it depends on."""
     active_policy_repo = policy_repo or pull.repo
     active_policy_sha = policy_sha or pull.base_sha
     trusted_runtime_revision = (
@@ -2891,6 +2941,9 @@ def assess_from_parts(
         api=api,
         changed_paths=changed_paths,
     )
+    if ok and report_order_reason is not None and mode == "enforce":
+        # Observe keeps the review gate advisory, and this order depends on it.
+        ok, status, reasons = False, "fail", [report_order_reason]
     assessment.report_status = status
     if ok:
         assessment.ok = True
@@ -3509,6 +3562,29 @@ def assess_pull(
     ):
         write_ready = True
         write_ready_reason = PUBLIC_WAIVER
+    from .a38_review import evaluate_review_gate
+
+    # Read before the report gate: a report counts only when its run started
+    # after the defect-free Review 1 comment of this head.
+    review_record: dict[str, Any] = {}
+    review_ok, review_reasons = evaluate_review_gate(
+        api,
+        repo=snap.repo,
+        number=snap.number,
+        head=snap.head_sha,
+        base_sha=snap.base_sha,
+        author_id=snap.author_id,
+        comments=comments,
+        markdown_only=markdown_only,
+        one_review_author=one_review_for(trusted.config, snap.author_login),
+        record=review_record,
+    )
+    report_body = author_comment.get("body") if author_comment is not None else None
+    order_reason = (
+        report_review_order_reason(report_body, str(review_record.get("first_on_head_at") or ""))
+        if isinstance(report_body, str)
+        else None
+    )
     assessment = assess_from_parts(
         pull=snap,
         policy=policy,
@@ -3525,6 +3601,7 @@ def assess_pull(
         write_ready_reason=write_ready_reason,
         changed_paths=paths,
         missing_report_reason=absence,
+        report_order_reason=order_reason,
     )
     assessment.approval_fingerprint = approval
     assessment.event_actor = event_actor
@@ -3554,23 +3631,8 @@ def assess_pull(
         assessment.hard_fail = True
         _status_bits(assessment)
         assessment.comment_body = build_comment_body(assessment)
-    from .a38_review import evaluate_review_gate
-
     assessment.report_gate_ok = (
         assessment.ok and assessment.status == "pass" and not assessment.hard_fail
-    )
-    review_record: dict[str, Any] = {}
-    review_ok, review_reasons = evaluate_review_gate(
-        api,
-        repo=snap.repo,
-        number=snap.number,
-        head=snap.head_sha,
-        base_sha=snap.base_sha,
-        author_id=snap.author_id,
-        comments=comments,
-        markdown_only=markdown_only,
-        one_review_author=one_review_for(trusted.config, snap.author_login),
-        record=review_record,
     )
     _apply_review_result(assessment, review_ok, review_reasons)
     _apply_review_record(assessment, review_record)

@@ -1629,6 +1629,27 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   des Hubs (das Relais der VNC-Tunnel von [ADR-106](adr/106-vnc-when-a-human-is-needed.md)), je Verbindung ein
   `sshd -i` in der VM mit erzwungenem `tmux attach`, `window new` mit einer Hauptsession ohne ersten Prompt.
 
+<a id="e-57"></a>
+
+### E-57 – Die ganze Testsuite eines Pull Requests läuft erst nach dem mängelfreien Review 1
+
+- **Datum:** 2026-12-04
+- **Regel:** Die ganze Testsuite eines Pull Requests (der lokale A38-Lauf, ein Job des A38-Manifests, ein CI-Skript
+  unter beliebigem Namen, die CI-Prüfungen des Pull Requests) läuft erst, wenn der Kommentar von Review 1 für
+  denselben Head veröffentlicht ist und keine Mängel meldet. Vorher laufen nur gezielte Tests der geänderten Dateien.
+  Ein neuer Head braucht vor seinem nächsten ganzen Lauf einen neuen mängelfreien Review 1. Review 2 darf parallel zur
+  Testsuite oder danach laufen. Ein Pull Request, der nur Markdown ändert, braucht keine Testsuite; die Regeln für
+  zurückgehaltene Läufe von Forks bleiben. Zwingend, nicht nur als Text: der A38-Guard weist einen lokalen CI-Bericht
+  zurück, dessen Lauf vor dem Review-1-Kommentar begann, und die Plattform hält ihre eigenen ganzen Läufe bis dahin an.
+- **Wortlaut:** „Ich bin der Meinung, muss so sein. Also nur wenn der Review 1 Comment fertig ist und das Ding
+  mängelfrei ist, erst dann laufen die Tests, vorher nicht.“ Auf die Rückfrage zum Umfang: „Ja, zwingend so umsetzen.
+  Zwingend.“ (Vorgabe des Auftraggebers)
+- **Bezug:** ändert die Reihenfolge von `docs/a38.md`, das den lokalen CI-Bericht und den Review-Kommentar „in either
+  order“ zuliess. Steht neben [E-54](#e-54): dort geht es darum, wo die Tests eines öffentlichen Repositories laufen,
+  hier darum, wann die ganze Testsuite eines Pull Requests läuft.
+- **Umsetzung:** gebaut – [ADR-655](adr/655-full-suite-after-review-1.md): Grund des Guards, Halt von
+  `agent a38 run` und `agent a38 job` in `workvm_exec` und `test.run`, Halt der CI-Prüfungen eines Heads.
+
 ## Teil C – Auslegungen, bis der Auftraggeber anders entscheidet
 
 **Dies sind Auslegungen, keine Entscheide des Auftraggebers.** Sie lösen Widersprüche zwischen Konzept und Regeln und
