@@ -117,6 +117,6 @@ Small decisions of the runner-core package (05-runner.md §1.1–§1.4, 02-data-
     outside the package's ownership list but inside its area; no other package owns them. The runner store no longer
     inherits `initdb --auth=trust` from `agent_cli.pg`: it accepts only the role `agent` with the cluster's own
     password (`scram-sha-256`, `pg/pgpass`), older clusters get it at their next start, and `doctor` fails
-    `postgresql` with `store_auth` otherwise (05 §1.4, `store.cluster.ensure_device_cluster`). A daemon whose tasks
-    have all finished keeps running idle (item 21): tasks are loops by contract, and launchd would restart an
+    `postgresql` with `store_auth` when the running store lets the role in without it (05 §1.4,
+    `store.cluster.ensure_device_cluster`). A daemon whose tasks have all finished keeps running idle (item 21): tasks are loops by contract, and launchd would restart an
     exiting daemon into the same state.

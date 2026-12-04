@@ -1159,10 +1159,10 @@ def test_a_new_store_accepts_only_its_role_with_the_password(tmp_path: Path) -> 
         dsn = start_store(pg_dir)
         info = psycopg.conninfo.conninfo_to_dict(dsn)
         assert (info["passfile"], info["user"], info["dbname"]) == (str(pg_dir / PASSFILE), ROLE, DATABASE)
-        assert "password" not in info
+        assert info["password"] == ""
         assert (_mode(pg_dir), _mode(pg_dir / PASSFILE)) == (0o700, 0o600)
         assert (pg_dir / "data" / HBA_FILE).read_text(encoding="utf-8") == HBA
-        assert store_auth(pg_dir) == AUTH_METHOD
+        assert store_auth(pg_dir, dsn) == AUTH_METHOD
         hidden = [entry.name for entry in (*pg_dir.iterdir(), *(pg_dir / "data").iterdir()) if entry.name[0] == "."]
         assert hidden == []
         with psycopg.connect(dsn, autocommit=True) as conn:
@@ -1204,22 +1204,23 @@ def test_a_store_of_an_older_runner_needs_the_password_after_its_next_start(tmp_
         with psycopg.connect(pg.create_database(admin, DATABASE), autocommit=True) as conn:
             conn.execute("CREATE TABLE kept (value text)")
             conn.execute("INSERT INTO kept VALUES ('row')")
-        assert (_logs_in(pg_dir), store_auth(pg_dir)) == (True, "other")
+        assert (_logs_in(pg_dir), store_auth(pg_dir, admin)) == (True, "none")
         with psycopg.connect(admin) as open_before:
             dsn = start_store(pg_dir)
             assert open_before.execute("SELECT 1").fetchone() == (1,)  # reloaded, not restarted
-        assert (_logs_in(pg_dir), store_auth(pg_dir)) == (False, AUTH_METHOD)
+        assert (_logs_in(pg_dir), store_auth(pg_dir, dsn)) == (False, AUTH_METHOD)
         with psycopg.connect(dsn) as conn:
             assert conn.execute("SELECT value FROM kept").fetchall() == [("row",)]
         (pg_dir / "data" / HBA_FILE).write_text("host all all 127.0.0.1/32 trust\n", encoding="utf-8")
         reload_config(dsn)
+        assert (_logs_in(pg_dir), store_auth(pg_dir, dsn)) == (True, "none")
         assert start_store(pg_dir) == dsn
-        assert (_logs_in(pg_dir), store_auth(pg_dir)) == (False, AUTH_METHOD)
+        assert (_logs_in(pg_dir), store_auth(pg_dir, dsn)) == (False, AUTH_METHOD)
         # a rule file that is not text (here a comment) is not the rule either
         (pg_dir / "data" / HBA_FILE).write_bytes(b"# \xff\nhost all all 127.0.0.1/32 trust\n")
-        assert store_auth(pg_dir) == "unreadable"
         assert start_store(pg_dir) == dsn
-        assert (_logs_in(pg_dir), store_auth(pg_dir)) == (False, AUTH_METHOD)
+        assert (pg_dir / "data" / HBA_FILE).read_text(encoding="utf-8") == HBA
+        assert (_logs_in(pg_dir), store_auth(pg_dir, dsn)) == (False, AUTH_METHOD)
         stop_store(pg_dir)
         assert start_store(pg_dir) == dsn
         assert _logs_in(pg_dir) is False
@@ -1236,7 +1237,9 @@ def test_a_rule_the_server_does_not_load_fails_the_start_and_the_next_start_load
     try:
         with pytest.raises(PgError, match="did not load"):
             require_password(pg_dir, admin, store_password(pg_dir), reload=lambda _dsn: None, wait_s=0.2)
-        assert (_logs_in(pg_dir), store_auth(pg_dir)) == (True, AUTH_METHOD)
+        # the rule file is the new one, the server still admits: `doctor` reports what the server admits
+        assert (pg_dir / "data" / HBA_FILE).read_text(encoding="utf-8") == HBA
+        assert (_logs_in(pg_dir), store_auth(pg_dir, admin)) == (True, "none")
         start_store(pg_dir)
         assert _logs_in(pg_dir) is False
     finally:
@@ -1254,10 +1257,31 @@ def test_a_failure_that_is_not_the_password_question_decides_nothing(tmp_path: P
     nowhere = f"host=127.0.0.1 port={port} user={ROLE} dbname=postgres"
     with pytest.raises(PgError):
         admits_without_password(pg_dir, nowhere)
+    assert store_auth(pg_dir, nowhere) == "unknown"
     (pg_dir / "data").mkdir()
     (pg_dir / "data" / HBA_FILE).write_text(HBA, encoding="utf-8")
     with pytest.raises(PgError):
         require_password(pg_dir, nowhere, "0" * 64)
+
+
+def test_a_password_in_the_environment_changes_no_login_to_the_store(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The store's logins use its password file whatever `PGPASSWORD` holds: another value does not keep the store
+    from starting, and the store's own value does not turn the question for a login without the password into a
+    login."""
+    pg_dir = tmp_path / "pg"
+    monkeypatch.setenv("PGPASSWORD", "another-password")
+    try:
+        dsn = start_store(pg_dir)
+        stop_store(pg_dir)
+        assert start_store(pg_dir) == dsn
+        monkeypatch.setenv("PGPASSWORD", store_password(pg_dir, create=False))
+        assert admits_without_password(pg_dir, dsn) is False
+        assert store_auth(pg_dir, dsn) == AUTH_METHOD
+        assert start_store(pg_dir) == dsn
+    finally:
+        stop_store(pg_dir)
 
 
 def test_a_start_waits_for_the_server_before_asking_it_about_the_password(
@@ -1375,15 +1399,3 @@ def test_a_failing_initdb_leaves_no_cluster_and_no_copy_of_the_password(
     with pytest.raises(RunnerError) as caught:
         start_store(pg_dir)
     assert caught.value.code == "store_unavailable"
-
-
-def test_the_store_auth_of_a_cluster_directory(tmp_path: Path) -> None:
-    data = tmp_path / "pg" / "data"
-    assert store_auth(tmp_path / "pg") == "unreadable"
-    data.mkdir(parents=True)
-    (data / HBA_FILE).write_bytes(b"\xff")
-    assert store_auth(tmp_path / "pg") == "unreadable"
-    (data / HBA_FILE).write_text("host all all 127.0.0.1/32 trust\n", encoding="utf-8")
-    assert store_auth(tmp_path / "pg") == "other"
-    (data / HBA_FILE).write_text(HBA, encoding="utf-8")
-    assert store_auth(tmp_path / "pg") == AUTH_METHOD

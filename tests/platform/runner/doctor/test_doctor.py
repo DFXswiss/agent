@@ -23,6 +23,7 @@ import httpx
 import psycopg
 import pytest
 
+from agent_cli.pg import PgError
 from agent_runner import admission
 from agent_runner.cli import run_cli
 from agent_runner.config import load_config
@@ -32,7 +33,9 @@ from agent_runner.encoding import b64u_encode
 from agent_runner.errors import RunnerError
 from agent_runner.identity import Device, ensure_private_dir, write_device, write_keys
 from agent_runner.login.relay import login_env
-from agent_runner.store.cluster import HBA, HBA_FILE
+from agent_runner.store import cluster as cluster_module
+from agent_runner.store.cluster import device_tools, start_store, stop_store
+from agent_runner.store.migrate import migrate
 from agent_runner.sync import outbox
 from agent_runner.vm import capacity as capacity_module
 from agent_runner.vm import golden as golden_module
@@ -48,6 +51,8 @@ URL = f"http://{HOST}"
 DEVICE_ID = pid("rdev")
 PIN = golden_module.load_source().claude_version
 """The Claude Code pin of the golden build (`images/versions.json` of this checkout)."""
+ASKED_SERVER = cluster_module.admits_without_password
+"""The real question to the running server (the fixture `case` answers it for the shared test server)."""
 
 
 @dataclass
@@ -155,10 +160,9 @@ def case(
     hub.wall = lambda: WALL
     built = Case(runner_home, store_dsn, env, make_host, hub, Limactl(), [], tools)
     built.claude()
-    # the rule `store.cluster.ensure_device_cluster` gives the device's own cluster (the store itself is the test's)
-    for directory in (runner_home, runner_home / "pg", runner_home / "pg" / "data"):
-        ensure_private_dir(directory)
-    (runner_home / "pg" / "data" / HBA_FILE).write_text(HBA, encoding="utf-8")
+    # the shared test server admits every login; here it stands for a device's own cluster, which asks for the
+    # password (the doctor with a real one: `test_the_store_check_asks_the_running_server`)
+    monkeypatch.setattr(cluster_module, "admits_without_password", lambda _pg_dir, _dsn: False)
     monkeypatch.setattr(
         doctor_cli,
         "default_options",
@@ -483,18 +487,31 @@ def test_store_states(case: Case, monkeypatch: pytest.MonkeyPatch) -> None:
     assert checks.read_store("host=127.0.0.1 port=1 dbname=none connect_timeout=1") == checks.StoreFacts()
 
 
-def test_the_store_check_fails_unless_the_store_needs_its_password(case: Case) -> None:
-    """A store whose `pg_hba.conf` admits more than the role with its password (an older runner's `trust`) fails
-    `postgresql` (`store_auth`), as does one whose rule cannot be read."""
+def test_the_store_check_asks_the_running_server(case: Case, monkeypatch: pytest.MonkeyPatch) -> None:
+    """`postgresql` is the running server's answer to a login of the role without the password: ok for the device's
+    own cluster, which asks for it; fail `store_auth` for a server that lets the role in (here the shared test server,
+    like an older runner's `trust`) and for one that gives neither answer."""
+    monkeypatch.setattr(cluster_module, "admits_without_password", ASKED_SERVER)
+    pg_dir = case.home / "pg"
+    try:
+        ensure_private_dir(case.home)
+        assert migrate(start_store(pg_dir)).status == "applied"
+        captured = case.make_host(case.env, cluster=device_tools())
+        run_cli(["doctor"], captured.host)
+        assert check_map(captured.stdout.getvalue())["postgresql"] == [("ok", "reachable", "auth=scram-sha-256")]
+    finally:
+        stop_store(pg_dir)
     case.enroll()
     case.golden()
-    hba = case.home / "pg" / "data" / HBA_FILE
-    hba.write_text("host all all 127.0.0.1/32 trust\n", encoding="utf-8")
     code, out, _err = case.cli("doctor")
-    assert check_map(out)["postgresql"] == [("fail", "store_auth", "auth=other")]
+    assert check_map(out)["postgresql"] == [("fail", "store_auth", "auth=none")]
     assert (code, out.splitlines()[-1]) == (1, "runner.doctor result=fail")
-    hba.unlink()
-    assert check_map(case.cli("doctor")[1])["postgresql"] == [("fail", "store_auth", "auth=unreadable")]
+
+    def unanswered(_pg_dir: Path, _dsn: str) -> bool:
+        raise PgError("no answer")
+
+    monkeypatch.setattr(cluster_module, "admits_without_password", unanswered)
+    assert check_map(case.cli("doctor")[1])["postgresql"] == [("fail", "store_auth", "auth=unknown")]
 
 
 def test_a_golden_without_a_build_record(case: Case) -> None:

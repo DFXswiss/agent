@@ -372,13 +372,16 @@ def cmd_doctor(args: argparse.Namespace, ctx: Any) -> int:
     limactl = options.limactl or functools.partial(lima.run_limactl, env=dict(ctx.host.env))
     identity = ctx.identity(config)
     found: list[checks.Check] = [system, checks.check_lima(limactl), checks.check_vz(limactl)]
+    auth = "unknown"
     try:
         with store_cli.existing_store(config, ctx) as dsn:
             facts = checks.read_store(dsn, Path(lima_home(ctx.host.env)))
+            if dsn is not None:  # the running server's answer, while the store is open
+                auth = store_auth(config.pg_dir, dsn)
     except RunnerError:
         facts = checks.StoreFacts()
     found += [
-        checks.check_store(facts, store_auth(config.pg_dir)),
+        checks.check_store(facts, auth),
         checks.check_store_connections(facts),
         checks.check_golden(facts),
         checks.check_guest_stand(facts),

@@ -7,7 +7,8 @@ The runner keeps its data in the database `agent_runner` of that cluster.
 Authentication (`ensure_device_cluster`, the `ensure` of `device_tools()`): the store accepts exactly one login, the
 role `agent` with the cluster's own password over 127.0.0.1 (`scram-sha-256`; `pg_hba.conf` is `HBA` and nothing
 else). The password is random per cluster and kept in `pg/pgpass` (libpq's password file, 0600, in the 0700 `pg/`);
-the DSN names that file (`passfile`), never the password. The file and its directory entry are on the drive
+the DSN names that file (`passfile`), never the password (`password=''`, so a `PGPASSWORD` of the environment is
+never used instead of the file). The file and its directory entry are on the drive
 (`_write_through`, as the durability below requires) before the cluster depends on the password. A new cluster is
 created that way (`initdb --auth=scram-sha-256` with the password, then `HBA`), so it never runs without the password.
 A cluster of an older runner (created by `agent_cli.pg` with `--auth=trust`) is changed at its next start: the role
@@ -193,10 +194,11 @@ def _create_cluster(pg_dir: Path, password: str) -> None:
 
 def admits_without_password(pg_dir: Path, dsn: str) -> bool:
     """Whether the running server lets the role in without any password (the rules it has loaded, not the file): a
-    login over `dsn` with a password file that does not exist. True when it succeeds, False only when the server asks
-    for a password (libpq's `PQconnectionNeedsPassword`, independent of the server's language); `PgError` for every
-    other failure (not reachable, starting up, no free connection), so nothing is decided from it."""
-    conninfo = make_conninfo(dsn, passfile=str(pg_dir / f"{PASSFILE}.none"), connect_timeout=5)
+    login over `dsn` with no password (`password=''`, so libpq also leaves out `PGPASSWORD`) and a password file that
+    does not exist. True when it succeeds, False only when the server asks for a password (libpq's
+    `PQconnectionNeedsPassword`, independent of the server's language); `PgError` for every other failure (not
+    reachable, starting up, no free connection), so nothing is decided from it."""
+    conninfo = make_conninfo(dsn, password="", passfile=str(pg_dir / f"{PASSFILE}.none"), connect_timeout=5)
     conn = pq.PGconn.connect(conninfo.encode())
     try:
         if conn.status == pq.ConnStatus.OK:
@@ -238,12 +240,13 @@ def require_password(
 
 def ensure_device_cluster(pg_dir: Path) -> str:
     """Start (and on first use create) the device's own cluster with its password (module docstring); return the DSN
-    of its database `postgres`, which names the password file."""
+    of its database `postgres`, which names the password file (and `password=''`: libpq then reads the file and
+    leaves out a `PGPASSWORD` of the environment)."""
     pg_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
     os.chmod(pg_dir, 0o700)
     if not pg.cluster_exists(pg_dir):
         _create_cluster(pg_dir, store_password(pg_dir))
-    dsn = make_conninfo(pg.start_cluster(pg_dir), passfile=str(pg_dir / PASSFILE))
+    dsn = make_conninfo(pg.start_cluster(pg_dir), password="", passfile=str(pg_dir / PASSFILE))
     # a server that another process is still starting answers no login yet: wait for it before asking it anything
     pg.wait_ready(dsn)
     # a new password only for a cluster whose server still admits the role without one (`store_password`)
@@ -252,15 +255,14 @@ def ensure_device_cluster(pg_dir: Path) -> str:
     return dsn
 
 
-def store_auth(pg_dir: Path) -> str:
-    """`AUTH_METHOD` when the cluster's `pg_hba.conf` is `HBA`; `other` for any other content, `unreadable` when it
-    cannot be read. `doctor` (check `postgresql`) reads it after opening the store through `start_store`, whose
-    `require_password` made the running server refuse a login without the password or failed."""
+def store_auth(pg_dir: Path, dsn: str) -> str:
+    """What the running server answers a login of the role over `dsn` without the password (`admits_without_password`):
+    `AUTH_METHOD` when it asks for the password, `none` when it lets the role in, `unknown` when it gives neither
+    answer. `doctor` (check `postgresql`) asks it over the DSN of the store it opened."""
     try:
-        text = (pg_dir / "data" / HBA_FILE).read_text(encoding="utf-8")
-    except (OSError, UnicodeError):
-        return "unreadable"
-    return AUTH_METHOD if text == HBA else "other"
+        return "none" if admits_without_password(pg_dir, dsn) else AUTH_METHOD
+    except pg.PgError:
+        return "unknown"
 
 
 @dataclass(frozen=True)
