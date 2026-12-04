@@ -411,7 +411,7 @@
   },
   "src/agent_hub/http/limits.py": {
    "MAX_BUCKETS": "rate",
-   "MAX_STREAMS_PER_USER": "rate"
+   "MAX_STREAMS_PER_USER": "open"
   },
   "src/agent_hub/http/readlog.py": {
    "MAX_KEYS": "answer"
