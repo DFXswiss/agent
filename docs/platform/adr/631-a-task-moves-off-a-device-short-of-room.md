@@ -155,7 +155,10 @@ A move therefore uses a request of its own:
 4. Every end of a session that carries the mark or is `stopping` with reason `device_short` - the device's
    `stopped`/`device_short`, the watchdog's `stopped`/`stalled` after 600 s (`agent_hub/failover/watchdog.py:69`), or
    a device failure while it is `stopping` (where `failover.successor` makes none,
-   `agent_hub/sessions/failover.py:109`), clears the mark and creates at most one next main session (section 4). It comes after the session's `ended_at`,
+   `agent_hub/sessions/failover.py:109`), clears the mark and creates at most one next main session (section 4) -
+   none for a task that was closed meanwhile or after a person's `session.control` stop of the session, the two
+   guards of `carry_over` (`agent_hub/sessions/prompts.py:275` and `:284-291`); its prompts then wait for the next
+   follow-up as today. It comes after the session's `ended_at`,
    so `resume_from` names it and the restore waits for its final checkpoint (`agent_runner/contexts/restore.py:451`
    `wait_final`, at most 180 s). Carry-over does not run for these ends: its stop query
    (`agent_hub/sessions/prompts.py:284-291`) also leaves out the reason `device_short`, so there is never a second
@@ -236,8 +239,9 @@ These still wait while another device has room, and the owner is asked about eac
 2. Hub: the mark `release_requested` with its target, `RELEASE_TIMEOUT`, held-back prompts and refused operations,
    carry-over's stop query leaving out `device_short`, `short` / `room` in #626's terms from VM-QUEUE and the work VM
    samples with every open mark and every moved session without a VM booked under the audit lock, the job
-   `capacity.rebalance`, the prompt path of section 4, the next session created by the `stopped`/`device_short`
-   transition on the stored target, the cooldown; tests: a three-device simulation (one short, two with room, one
+   `capacity.rebalance`, the prompt path of section 4, the next session created by every end of
+   section 3 step 4 on the stored target (none for a closed task or after a person's stop), the cooldown; tests: a
+   task closed and a session stopped by a person during a release create no next session; a three-device simulation (one short, two with room, one
    pinned) for section 4 in which the second candidate takes a task when the best one is booked; a working session,
    a job, an operation, a waiting subagent, an attached terminal, a held continuation and a dedicated Mac each keep
    the task; `busy` and a timeout deliver the held-back prompt to the old session; a prompt during the request starts
