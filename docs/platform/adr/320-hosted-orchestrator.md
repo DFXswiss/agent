@@ -144,17 +144,19 @@ The mode routes judge the orchestrator's agent as every agent inside a platform 
   (`RequestAmender(on_resume=True)`); before, a resumed session's guest lost it.
 - The profile can never be changed or cleared on this task (`PUT /v1/tasks/{task}/agent-profile` → `403 forbidden`,
   reason `orchestrator`, also for the user's agent), and no other task gets the built-in profile `orchestrator` by a
-  change (the same refusal). The task's own snapshot decides (`hosted.locked`), not `hub.hosted_orchestrator`, so the
-  lock holds also after a newer hosted task replaced that row. A previous hub decided the lock by that row and let a
-  writer assign the built-in `orchestrator` to any task; migration `0078_orchestrator_profile_hosted_only` aligns the
-  stored snapshots (decision of this change): it gives the built-in `orchestrator` back to every task created as a
-  hosted orchestrator whose snapshot a writer changed or cleared (possible once a newer hosted task had replaced its
-  row), so the lock and every limit below apply to it again, and renames that snapshot to `orchestrator_assigned` on
-  every task not created as a hosted orchestrator. A task counts
-  as created so when its `task.create` audit row carries `orchestrator: true` (complete, because the audit is never
-  shortened) or `hub.hosted_orchestrator` names it. The rename keeps the snapshot's operation types (none) and read
-  reach. It lifts every limit bound to the name `orchestrator` alone: the lock of the profile (its writers change it as
-  any other profile), the hub's limit of the session agents to `ORCHESTRATION_WRITES`, the runner relay's limit
+  change (the same refusal); no session gets it as the profile of a child either (`subagent.request` with
+  `child_profile` `orchestrator` is `denied` with `rights_denied`, H2b of `agent_hub.operations.register`). The task's
+  own snapshot decides (`hosted.locked`), not `hub.hosted_orchestrator`, so the lock holds also after a newer hosted
+  task replaced that row. A previous hub decided the lock by that row and let a writer assign the built-in
+  `orchestrator` to any task or child session; migration `0078_orchestrator_profile_hosted_only` aligns the stored
+  snapshots (decision of this change): it gives the built-in `orchestrator` back to every task created as a hosted
+  orchestrator whose snapshot a writer changed or cleared (possible once a newer hosted task had replaced its row), so
+  the lock and every limit below apply to it again, and renames that snapshot to `orchestrator_assigned` on every task
+  not created as a hosted orchestrator and on every child session of such a task. A task counts as created so when its
+  `task.create` audit row carries `orchestrator: true` (complete, because the audit is never shortened) or
+  `hub.hosted_orchestrator` names it. The rename keeps the snapshot's operation types (none) and read reach. It lifts
+  every limit bound to the name `orchestrator` alone: the lock of the profile (its writers change it as any other
+  profile), the hub's limit of the session agents to `ORCHESTRATION_WRITES`, the runner relay's limit
   (`agent_runner.orchestrator.scope`), and in the guest the withheld tools (`Read`, `Glob`, `Grep`, `Edit`, `Write`,
   `NotebookEdit`, `AskUserQuestion`), the withheld web search, the reduced platform reads (`agent_guest.profiles`) and
   the harness block of the hosted orchestrator. Such a task's sessions are wider than before in these points and still
@@ -230,9 +232,10 @@ maintained by the owner; the lines for it are named in the pull request.
   with the profile `orchestrator`; their agents follow the older rules (revoked at the next suspend).
 - Migration `0078_orchestrator_profile_hosted_only` changes data only (§3): it gives the built-in `orchestrator` back
   to tasks created as a hosted orchestrator whose snapshot was changed or cleared, and renames it on tasks not created
-  as a hosted orchestrator to `orchestrator_assigned`: that keeps their operation types (none) and read reach and
-  lifts the limits bound to the name `orchestrator` (§3 lists them); a rollback keeps both snapshots, which the older
-  hub, runner and guest apply as before (the renamed one as the same profile without those limits).
+  as a hosted orchestrator and their child sessions to `orchestrator_assigned`: that keeps their operation types (none)
+  and read reach and lifts the limits bound to the name `orchestrator` (§3 lists them); a rollback keeps both
+  snapshots, which the older hub, runner and guest apply as before (the renamed one as the same profile without those
+  limits).
 
 ## Alternatives considered
 - A checkpoint of the whole conversation sealed under `CK` and stored at the hub: the hub would hold an object only the

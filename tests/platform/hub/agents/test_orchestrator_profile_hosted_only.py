@@ -2,8 +2,8 @@
 with data. A task created as a hosted orchestrator (its `task.create` audit row with `orchestrator: true`, also one
 whose row of `hub.hosted_orchestrator` a newer hosted task replaced, or one that row names) keeps its snapshot of the
 built-in profile `orchestrator`, or gets it back when a writer changed or cleared it; any other task with that
-snapshot keeps its operation types and read reach under the name `orchestrator_assigned`, which is not locked; other
-profiles stay."""
+snapshot, and a child session of such a task started with it, keeps its operation types and read reach under the name
+`orchestrator_assigned`, which is not locked; other profiles stay."""
 
 from __future__ import annotations
 
@@ -49,6 +49,18 @@ def _task(writer: psycopg.Connection[Any], profile: dict[str, Any] | None, *, ho
     return task
 
 
+def _child_session(writer: psycopg.Connection[Any], task: UUID, profile: dict[str, Any]) -> UUID:
+    """A main session of `task` and a child of it started with the snapshot `profile`; the child's ID."""
+    main, child = uuid7(), uuid7()
+    for session, parent, depth, snapshot in ((main, None, 0, None), (child, main, 1, Jsonb(profile))):
+        writer.execute(
+            "INSERT INTO hub.session (id, task_id, org_id, wg_id, owner_id, parent_session_id, depth, state,"
+            " created_at, agent_profile) VALUES (%s, %s, %s, %s, %s, %s, %s, 'stopped', %s, %s)",
+            (session, task, ORG, WG, OWNER, parent, depth, AT, snapshot),
+        )
+    return child
+
+
 def test_the_migration_keeps_the_orchestrator_profile_only_on_hosted_tasks(hub_db: HubDatabase, tmp_path: Path) -> None:
     previous = tmp_path / "previous"
     previous.mkdir()
@@ -76,9 +88,18 @@ def test_the_migration_keeps_the_orchestrator_profile_only_on_hosted_tasks(hub_d
         narrow = _task(writer, {**SNAPSHOT, "reads": "task"}, hosted=False)
         review = _task(writer, REVIEW, hosted=False)
         plain = _task(writer, None, hosted=False)
+        assigned_child = _child_session(writer, review, SNAPSHOT)  # a child a writer's session gave the profile
+        hosted_child = _child_session(writer, current, SNAPSHOT)
     assert run_migrate(hub_db.migrate_env()) == (f"applied {len(load_migrations())}", 0)
     with hub_db.connect(hub_db.writer_role, autocommit=True) as writer:
         profiles = {row[0]: row[1] for row in writer.execute("SELECT id, agent_profile FROM hub.task").fetchall()}
+        children = {
+            row[0]: row[1]
+            for row in writer.execute(
+                "SELECT id, agent_profile FROM hub.session WHERE id IN (%s, %s)", (assigned_child, hosted_child)
+            ).fetchall()
+        }
+    assert children == {assigned_child: {"name": RENAMED, "operations": [], "reads": "all"}, hosted_child: SNAPSHOT}
     restored = (replaced, current, named, changed, cleared)
     assert [profiles[task] for task in restored] == [SNAPSHOT] * len(restored)
     renamed = {"name": RENAMED, "operations": [], "reads": "all"}

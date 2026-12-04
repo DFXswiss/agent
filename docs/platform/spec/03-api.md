@@ -1046,7 +1046,8 @@ task's workgroup or organization exists, so an old runner never acts with anothe
 `subagent.request`: the child session gets the registration's `github_identity`, else its parent's.
 Rights profiles (KOR-51, ADR-094 §3): check **H2b**, right after H2a, denies (`rights_denied`) a type the session's
 effective profile (§4.13) does not allow, and for `subagent.request` a `child_profile` (the profile name of the
-request, plaintext) that does not resolve in the task's workgroup or allows more than the requesting session. An
+request, plaintext) that does not resolve in the task's workgroup, allows more than the requesting session or names the
+built-in `orchestrator` (only the creation of a hosted orchestrator gives it, §4.13). An
 accepted request that named a `child_profile` stores its snapshot on the child and answers the child's effective
 profile as `child_profile` (`null` = every right); without one the answer has no such field and the child has its
 parent's rights.
