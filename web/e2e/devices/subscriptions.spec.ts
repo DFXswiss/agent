@@ -1,7 +1,7 @@
 // "My subscriptions" with readings (KOR-68, ADR-091, rule E-30) against the real hub and the device double: the device
 // logs the user's subscription in (relay, it stores the record) and reports its windows; the card on the home page
 // and the page show what is left in three levels – the total, a click the subscription with its one line, a click its
-// 5 hours and week with their resets –, "Fable" on and off and "least free first" – on the desktop
+// 5 hours and week with their resets –, "Fable" on and off and "Sorted by" – on the desktop
 // and on both phones (layout, touch targets and accessibility). The page shows every subscription once (06-web.md
 // section 12.3b): in its category ("DFX Workspace" by its use), with what the former table showed on its third level and
 // an (i) at every figure. The pictures of the card and the page – light and with a dark colour scheme requested – are
@@ -225,7 +225,8 @@ test('"net free" over time stands at the top: a line per category and provider, 
     await history.getByTestId('monitoring.chart.table-toggle').click();
     await expect(rows).toHaveCount(steps);
     await expect(rows.first()).toContainText('%');
-    await expect(history.getByTestId('subscriptions.history.failed')).toHaveCount(0);
+    // the summary with the course of the range was read without a refusal
+    await expect(page.getByTestId('subscriptions.load-failed')).toHaveCount(0);
   }
   // the range switch: the week in half-hour steps
   await history.getByTestId('subscriptions.history.range.7d').click();
@@ -435,7 +436,12 @@ test('the readings show once, in their category on three levels, sorted, with an
   await expect(page.getByTestId('subscriptions.account.fact.status')).toHaveText('logged in');
   await expect(page.getByTestId('subscriptions.account.fact.use')).toHaveText('own sessions');
   await expect(page.getByTestId('subscriptions.account.manage')).toHaveAttribute('href', '/settings#credentials');
-  await page.getByTestId('subscriptions.sort').check();
+  // "Sorted by" (2026-12-04): alphabetical by default, then the hub's order "least free"
+  const sort = page.getByRole('combobox', { name: 'Sorted by' });
+  await expect(sort).toHaveValue('name');
+  await sort.selectOption('least-free');
+  await expect(sort).toHaveValue('least-free');
+  await expect(page.getByTestId('subscriptions.account')).toHaveCount(1);
   await page.screenshot({ path: info.outputPath('page.png'), fullPage: true });
   expect(await layoutProblems(page)).toEqual([]);
   // the (i) of the subscription: the product of its two windows with the numbers, the week per model not counted

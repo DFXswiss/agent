@@ -29,6 +29,7 @@ import { FIRST_TILE, isTile, type Tile, tileList, tileSplit } from '../../../cor
 import { selectNoTask } from '../../../core/attention/view';
 import { formatNumber } from '../../../core/i18n';
 import { ownerRequests } from '../../../core/subscriptions/subscriptions';
+import { withFiles } from '../../../core/subscriptions/summary';
 import { writableWorkgroups } from '../../../core/tasks/send';
 import { useNow } from '../../countdown/useNow';
 import { useStore } from '../../hooks/useStore';
@@ -43,7 +44,7 @@ import { type GroupBy, Overview, useOrgs } from './Overview';
 import { PeopleView } from './people/PeopleView';
 import { SubscriptionsCard } from '../../subscriptions/SubscriptionsCard';
 import { SubscriptionRequests } from '../../subscriptions/SubscriptionRequests';
-import { useSubscriptions } from '../../subscriptions/useSubscriptions';
+import { useSubscriptions, useSummary } from '../../subscriptions/useSubscriptions';
 
 /** The tile whose tasks are shown (`?show=`; anything else: the first tile). */
 /** The tiles of before HOT-53 that an old address or bookmark may name, and the tile that holds their tasks now. */
@@ -66,8 +67,14 @@ export function HomeScreen() {
     app.store,
   );
   const now = useNow(true, 30_000);
-  // loaded once for the card "My subscriptions" and for "Needs a decision"
+  // loaded once for the card "My subscriptions" and for "Needs a decision": the own records and, from the hub's
+  // summary, its figures and the token files of an operator (`withFiles`)
   const subscriptions = useSubscriptions();
+  const summary = useSummary(subscriptions.rows, null);
+  const owned = useMemo(
+    () => (subscriptions.rows === null ? null : withFiles(subscriptions.rows, summary.summary)),
+    [subscriptions.rows, summary.summary],
+  );
   const [chosen, setChosen] = useState<string | null>(null);
   const [chips, setChips] = useState(false);
   const [search, setSearch] = useSearchParams();
@@ -101,7 +108,7 @@ export function HomeScreen() {
     directory.workgroups.get(id) ?? (id === state.defaultWg ? t('home.wg.default') : t('home.wg.unnamed'));
   const list = tileList(show, userId, now);
   // the subscriptions that need their owner: first in the list of "Needs a decision" and counted in its tile
-  const requests = subscriptions.rows === null ? 0 : ownerRequests(subscriptions.rows).length;
+  const requests = owned === null ? 0 : ownerRequests(owned).length;
   // the tile counts every org, the list only this one: where they differ the list names the split right at its head
   // (the subscriptions stand in both, so they count on both sides)
   const split = tileSplit(show, org, orgs, summaries, show === 'decision' ? requests : 0);
@@ -142,7 +149,7 @@ export function HomeScreen() {
           scope={scope}
           {...(show === 'done' && { extra: allTasks })}
           {...(show === 'decision' && {
-            lead: <SubscriptionRequests rows={subscriptions.rows} now={now} />,
+            lead: <SubscriptionRequests rows={owned} now={now} />,
             leading: requests,
           })}
         />
@@ -192,7 +199,7 @@ export function HomeScreen() {
           <Composer org={org} wg={wg} suggestions={empty || chips} />
         )}
       </section>
-      <SubscriptionsCard state={subscriptions} />
+      <SubscriptionsCard state={subscriptions} summary={summary} />
     </main>
   );
 }

@@ -1,0 +1,579 @@
+// U-WEB-subscriptions-summary (ADR-091 sections 3b-3d as of 2026-12-04, 03-api.md section 4.8): the figures of "My
+// subscriptions" are the hub's (`GET /v1/me/subscriptions/summary`). The query brings what only the browser knows of the
+// own records (the ones that do not verify, the ones it could not load, the keys of the sealed names – the first 16 hex
+// digits of the SHA-256 of the lower-case name, as `name_key` of the hub) and the window of the chart's range; the
+// parser is strict (an answer without its parts is `unavailable`, a malformed item is left out); the page joins the
+// figures with its rows by key and sorts them by "Sorted by".
+import { describe, expect, it } from 'vitest';
+import { formatTime } from '../../../src/core/encoding/time';
+import { seriesWindow } from '../../../src/core/monitoring/series';
+import { HubError } from '../../../src/core/net/signedFetch';
+import type { SubscriptionRow } from '../../../src/core/subscriptions/subscriptions';
+import {
+  entries,
+  historyRange,
+  HISTORY_RANGES,
+  lineOf,
+  lineParts,
+  loadSummary,
+  nameKey,
+  parseAccount,
+  parseSummary,
+  parseTotals,
+  sorted,
+  summaryTarget,
+  SUMMARY,
+  type Variant,
+  withFiles,
+  withPreview,
+} from '../../../src/core/subscriptions/summary';
+import {
+  account,
+  answer,
+  entry,
+  factor,
+  figure,
+  headline,
+  iso,
+  part,
+  preview,
+  section,
+  totals,
+  variant,
+  window,
+} from './answer';
+import { FakeClient } from '../tasks/world';
+
+const NOW = Date.parse('2026-12-04T10:00:00.000Z');
+const DAY = 86_400_000;
+const id = (n: number) => `0190f000-0000-7000-8000-0000000005${String(n).padStart(2, '0')}`;
+
+const codeOf = (run: () => unknown) => {
+  try {
+    run();
+  } catch (error) {
+    expect(error).toBeInstanceOf(HubError);
+    return (error as HubError).code;
+  }
+  return 'none';
+};
+
+/** A row of the page as `loadSubscriptions` gives it. */
+const row = (key: string, overrides: Partial<SubscriptionRow> = {}): SubscriptionRow => ({
+  key,
+  provider: 'claude',
+  source: 'record',
+  primary: false,
+  name: null,
+  note: null,
+  email: null,
+  status: 'logged_in',
+  code: null,
+  use: null,
+  state: null,
+  reading: null,
+  changedAt: null,
+  need: null,
+  mailbox: false,
+  ...overrides,
+});
+
+describe('the query', () => {
+  it('names a line by its category and provider and reads them back', () => {
+    expect(lineOf('view', 'claude')).toBe('view:claude');
+    expect(lineParts('workspace:openai')).toEqual({ category: 'workspace', provider: 'openai' });
+    expect(historyRange('5h')).toEqual({ id: '5h', seconds: 18_000, step: 300, rollup: true });
+    // an unknown range is the default one
+    expect(historyRange('nope').id).toBe('24h');
+    expect(HISTORY_RANGES.map((range) => range.id)).toEqual(['1h', '5h', '24h', '7d', '30d', '90d']);
+  });
+
+  it('keys a name as the hub does: the first 16 hex digits of the SHA-256 of the lower-case name', async () => {
+    // the values of `name_key` of `agent_hub.subscriptions.summary`
+    expect(await nameKey('Team')).toBe('ca8b22d0db83a22d');
+    expect(await nameKey('team')).toBe('ca8b22d0db83a22d');
+    expect(await nameKey('KUNO')).toBe('a960335d314304e1');
+    expect(await nameKey('Ä Zürich')).toBe('d51c15f7fc80816b');
+  });
+
+  it('asks for nothing but the figures without anything to tell', async () => {
+    expect(await summaryTarget([], null)).toBe(SUMMARY);
+    // a token file and a record without a name have nothing to tell
+    expect(await summaryTarget([row(id(1)), row('operator:a', { source: 'operator', name: 'a' })], null)).toBe(SUMMARY);
+  });
+
+  it('names the records that do not verify, the ones not loaded now and the keys of the names it opened', async () => {
+    const rows = [
+      row(id(1), { name: 'Team' }),
+      row(id(2), { status: 'unverifiable', code: 'author_not_writer' }),
+      // not loaded now: no verdict, and its name (none) is not sent
+      row(id(3), { status: 'measured', code: 'forbidden' }),
+      row(id(4), { status: 'unverifiable', code: 'header_invalid' }),
+      row(id(5), { name: 'KUNO', primary: true }),
+      row('operator:kuno', { source: 'operator', name: 'kuno' }),
+    ];
+    const target = await summaryTarget(rows, null);
+    const query = new URLSearchParams(target.split('?')[1]);
+    expect(target.startsWith(`${SUMMARY}?`)).toBe(true);
+    expect(Object.fromEntries(query)).toEqual({
+      skip: `${id(2)},${id(4)}`,
+      unloaded: id(3),
+      names: `${id(1)}:ca8b22d0db83a22d,${id(5)}:a960335d314304e1`,
+    });
+  });
+
+  it('asks for the course of the window of the chosen range', async () => {
+    const window = seriesWindow(historyRange('1h'), NOW);
+    const query = new URLSearchParams((await summaryTarget([], window)).split('?')[1]);
+    expect(Object.fromEntries(query)).toEqual({
+      since: formatTime(window.from),
+      until: formatTime(window.to),
+      step: '300',
+    });
+  });
+
+  it('reads the summary with and without the course', async () => {
+    const client = new FakeClient();
+    client.on(`GET ${SUMMARY}`, () => answer(NOW, variant(NOW, [])));
+    const context = { client } as never;
+    const found = await loadSummary(context, [row(id(1), { name: 'Team' })], null, NOW);
+    expect(found.at).toBe(NOW);
+    expect(client.calls[0]!.target).toBe(`${SUMMARY}?names=${encodeURIComponent(`${id(1)}:ca8b22d0db83a22d`)}`);
+    await loadSummary(context, [], historyRange('24h'), NOW);
+    const window = seriesWindow(historyRange('24h'), NOW);
+    expect(new URLSearchParams(client.calls[1]!.target.split('?')[1]).get('since')).toBe(formatTime(window.from));
+  });
+});
+
+describe('the answer', () => {
+  const good = () =>
+    answer(
+      NOW,
+      variant(
+        NOW,
+        [
+          account(id(1), {
+            measured_at: iso(NOW - 60_000),
+            state: 'usable',
+            figure: figure(40, true, NOW + DAY),
+            factors: [factor('seven_day', 50, NOW + DAY, 50), factor('five_hour', 20, NOW - 1, 100, { reset: true })],
+            uncounted: [window('weekly:opus', 70)],
+          }),
+          account('operator:team-a', {
+            source: 'operator',
+            measured_at: iso(NOW),
+            state: 'exhausted',
+            release: iso(NOW + 3600_000),
+            figure: figure(0, false, NOW + 3600_000),
+            factors: [factor('fullest', 100, NOW + 3600_000, 0)],
+            entry: entry('team-a', { state: 'exhausted', used_percent: 100, fetched_at: iso(NOW) }),
+          }),
+        ],
+        {
+          orders: { least_free: ['operator:team-a', id(1)], usable_again: [id(1), 'operator:team-a', 5] },
+          sections: [
+            section('workspace', [part(id(1), 40), part('operator:team-a', 0)], {
+              headline: headline(20, 2, NOW - 60_000),
+              counted: 2,
+              usable: 1,
+              next_release: iso(NOW + 3600_000),
+            }),
+          ],
+          providers: [
+            { provider: 'claude', ...totals([part(id(1), 40)], { headline: headline(40, 1, NOW), counted: 1 }) },
+          ],
+          preview: preview(
+            NOW,
+            [
+              {
+                category: 'workspace',
+                provider: 'claude',
+                values: [20, 70, 100],
+                milestones: [
+                  { mark: 50, at: iso(NOW + 3600_000) },
+                  { mark: 75, at: iso(NOW + 7 * DAY) },
+                  { mark: 100, at: null },
+                ],
+              },
+            ],
+            [NOW, NOW + 3600_000, NOW + 7 * DAY],
+          ),
+          history: {
+            since: iso(NOW - 3600_000),
+            until: iso(NOW + 300_000),
+            step: 1800,
+            x: [iso(NOW - 3600_000), iso(NOW - 1800_000)],
+            lines: [{ category: 'workspace', provider: 'claude', values: [null, 20] }],
+          },
+        },
+      ),
+      variant(NOW, []),
+    );
+
+  /** A copy of the good answer to break (any shape: the parser sees the hub's JSON). */
+  const copy = () => JSON.parse(JSON.stringify(good()));
+
+  it('reads every figure of a good answer', () => {
+    const found = parseSummary(good());
+    expect(found.at).toBe(NOW);
+    expect(found.fable.accounts).toEqual([]);
+    const general = found.general;
+    expect(general.accounts[0]).toEqual({
+      key: id(1),
+      source: 'record',
+      category: 'workspace',
+      provider: 'claude',
+      verdict: 'verified',
+      measuredAt: NOW - 60_000,
+      unreadable: false,
+      state: 'usable',
+      release: null,
+      figure: { freePercent: 40, usable: true, at: NOW + DAY },
+      // ordered as the page shows windows: 5 hours, week, per model
+      factors: [
+        { window: 'five_hour', usedPercent: 20, resetsAt: NOW - 1, free: 100, reset: true, binds: true },
+        { window: 'seven_day', usedPercent: 50, resetsAt: NOW + DAY, free: 50, reset: false, binds: true },
+      ],
+      uncounted: [{ window: 'weekly:opus', usedPercent: 70, resetsAt: null }],
+      entry: null,
+    });
+    expect(general.accounts[1]).toMatchObject({
+      key: 'operator:team-a',
+      source: 'operator',
+      release: NOW + 3600_000,
+      entry: { label: 'team-a', state: 'exhausted', usedPercent: 100, fetchedAt: NOW },
+    });
+    // a key that is no text is left out of an order
+    expect(general.orders).toEqual({
+      leastFree: ['operator:team-a', id(1)],
+      usableAgain: [id(1), 'operator:team-a'],
+    });
+    expect(general.sections).toEqual([
+      {
+        category: 'workspace',
+        headline: { freePercent: 20, accounts: 2, measuredAt: NOW - 60_000 },
+        unreadable: 0,
+        counted: 2,
+        viewOnly: 0,
+        unverifiable: 0,
+        usable: 1,
+        nextRelease: NOW + 3600_000,
+        parts: [
+          { key: id(1), freePercent: 40, left: null },
+          { key: 'operator:team-a', freePercent: 0, left: null },
+        ],
+        groups: [expect.objectContaining({ provider: 'claude', counted: 2 })],
+      },
+    ]);
+    expect(general.providers.map((group) => [group.provider, group.headline?.freePercent])).toEqual([['claude', 40]]);
+    expect(general.preview).toEqual({
+      from: NOW,
+      to: NOW + 7 * DAY,
+      x: [NOW, NOW + 3600_000, NOW + 7 * DAY],
+      lines: new Map([['workspace:claude', [20, 70, 100]]]),
+      milestones: new Map([
+        [
+          'workspace:claude',
+          [
+            { mark: 50, at: NOW + 3600_000 },
+            { mark: 75, at: NOW + 7 * DAY },
+            { mark: 100, at: null },
+          ],
+        ],
+      ]),
+    });
+    // the course as chart data: x the start of each step in Unix seconds
+    expect(general.history).toEqual({
+      x: [(NOW - 3600_000) / 1000, (NOW - 1800_000) / 1000],
+      series: [{ metric: 'workspace:claude', values: [null, 20] }],
+    });
+  });
+
+  it('refuses an answer without its parts', () => {
+    const broken = (change: (body: ReturnType<typeof copy>) => void) => {
+      const body = copy();
+      change(body);
+      return codeOf(() => parseSummary(body));
+    };
+    expect(codeOf(() => parseSummary(null))).toBe('unavailable');
+    expect(broken((body) => (body.at = 'soon'))).toBe('unavailable');
+    expect(broken((body) => (body.general = 'x'))).toBe('unavailable');
+    expect(broken((body) => (body.fable.orders = null))).toBe('unavailable');
+    expect(broken((body) => (body.general.subscriptions = {}))).toBe('unavailable');
+    expect(broken((body) => (body.general.orders.least_free = 'x'))).toBe('unavailable');
+    expect(broken((body) => (body.general.sections = null))).toBe('unavailable');
+    expect(broken((body) => (body.general.providers = null))).toBe('unavailable');
+    expect(broken((body) => (body.general.preview = null))).toBe('unavailable');
+    expect(broken((body) => (body.general.preview.from = 'x'))).toBe('unavailable');
+    expect(broken((body) => (body.general.preview.to = null))).toBe('unavailable');
+    expect(broken((body) => (body.general.preview.x = 'x'))).toBe('unavailable');
+    expect(broken((body) => (body.general.preview.x = ['soon']))).toBe('unavailable');
+    expect(broken((body) => (body.general.preview.lines = null))).toBe('unavailable');
+    expect(broken((body) => (body.general.history = 'x'))).toBe('unavailable');
+    expect(broken((body) => (body.general.history.x = [5]))).toBe('unavailable');
+    expect(broken((body) => (body.general.history.lines = null))).toBe('unavailable');
+    expect(broken((body) => (body.general.sections[0].subscriptions = 'x'))).toBe('none');
+  });
+
+  it('leaves a malformed line of the preview or the course out', () => {
+    const body = copy();
+    const good_ = body.general.preview.lines[0];
+    body.general.preview.lines = [
+      'x',
+      { ...good_, category: 'other' },
+      { ...good_, provider: 'Claude' },
+      { ...good_, values: 'x' },
+      { ...good_, values: [1, 2] },
+      { ...good_, values: [1, 2, 101] },
+      { ...good_, milestones: 'x' },
+      { ...good_, milestones: [] },
+      { ...good_, milestones: [good_.milestones[1], good_.milestones[0], good_.milestones[2]] },
+      { ...good_, milestones: ['x', good_.milestones[1], good_.milestones[2]] },
+      { ...good_, milestones: [{ mark: 50, at: 'soon' }, good_.milestones[1], good_.milestones[2]] },
+      // a line without a figure in the whole preview has no milestones
+      { ...good_, provider: 'openai', values: [null, null, null], milestones: null },
+    ];
+    const line = body.general.history.lines[0];
+    body.general.history.lines = [
+      'x',
+      { ...line, category: 5 },
+      { ...line, provider: 'x y' },
+      { ...line, values: [1] },
+      { ...line, provider: 'openai' },
+    ];
+    const found = parseSummary(body).general;
+    expect([...found.preview.lines.keys()]).toEqual(['workspace:openai']);
+    expect(found.preview.milestones.get('workspace:openai')).toBeNull();
+    expect(found.history!.series.map((series) => series.metric)).toEqual(['workspace:openai']);
+  });
+
+  it('leaves a malformed subscription out', () => {
+    const good_ = account(id(1), {
+      measured_at: iso(NOW),
+      figure: figure(10, true, null),
+      factors: [factor('five_hour', 90, null, 10)],
+    });
+    const file = account('operator:a', { source: 'operator', entry: entry('a') });
+    const malformed: unknown[] = [
+      'x',
+      { ...good_, key: 5 },
+      { ...good_, key: '' },
+      { ...good_, source: 'file' },
+      { ...good_, category: 'other' },
+      { ...good_, provider: 'Claude' },
+      { ...good_, verdict: 'maybe' },
+      { ...good_, verdict: 5 },
+      { ...good_, unreadable: 'no' },
+      { ...good_, state: 'later' },
+      { ...good_, measured_at: 'soon' },
+      { ...good_, release: 5 },
+      { ...good_, figure: 'x' },
+      { ...good_, figure: { free_percent: 101, usable: true, at: null } },
+      { ...good_, figure: { free_percent: 10, usable: 'yes', at: null } },
+      { ...good_, figure: { free_percent: 10, usable: true, at: 'soon' } },
+      { ...good_, factors: 'x' },
+      { ...good_, uncounted: null },
+      // a record has no entry; a token file needs one, of its own label
+      { ...good_, entry: entry('a') },
+      { ...file, entry: undefined },
+      { ...file, entry: { label: '' } },
+      { ...file, key: 'operator:b' },
+    ];
+    expect(malformed.map(parseAccount)).toEqual(malformed.map(() => null));
+    expect(parseAccount(file)).toMatchObject({ key: 'operator:a', entry: { label: 'a' }, figure: null });
+    expect(parseAccount({ ...good_, state: 'other' })?.state).toBe('other');
+    expect(parseAccount({ ...good_, release: null, measured_at: null })).toMatchObject({
+      release: null,
+      measuredAt: null,
+    });
+  });
+
+  it('leaves a malformed factor or window out', () => {
+    const found = parseAccount(
+      account(id(1), {
+        factors: [
+          'x',
+          { ...factor('five_hour', 10, null, 90), window: 5 },
+          { ...factor('five_hour', 10, null, 90), window: 'monthly' },
+          { ...factor('five_hour', 10, null, 90), used_percent: -1 },
+          { ...factor('five_hour', 10, null, 90), used_percent: 'x' },
+          { ...factor('five_hour', 10, null, 90), used_percent: Infinity },
+          { ...factor('five_hour', 10, null, 90), resets_at: 'soon' },
+          { ...factor('five_hour', 10, null, 90), free: 120 },
+          { ...factor('five_hour', 10, null, 90), reset: 'no' },
+          { ...factor('five_hour', 10, null, 90), binds: null },
+          // more than 100 % used is kept as measured
+          factor('weekly:Fable', 130, NOW, 0, { binds: false }),
+          factor('fullest', 10, null, 90),
+        ],
+        uncounted: ['x', window('weekly:sonnet', 1), { ...window('x', 1), window: 'daily' }],
+      }),
+    )!;
+    expect(found.factors).toEqual([
+      { window: 'fullest', usedPercent: 10, resetsAt: null, free: 90, reset: false, binds: true },
+      { window: 'weekly:Fable', usedPercent: 130, resetsAt: NOW, free: 0, reset: false, binds: false },
+    ]);
+    expect(found.uncounted).toEqual([{ window: 'weekly:sonnet', usedPercent: 1, resetsAt: null }]);
+  });
+
+  it('leaves malformed totals, parts, groups and sections out', () => {
+    const good_ = totals([part(id(1), 40)], { headline: headline(40, 1, NOW), counted: 1, usable: 1 });
+    const malformed: unknown[] = [
+      'x',
+      { ...good_, subscriptions: 'x' },
+      { ...good_, headline: 'x' },
+      { ...good_, headline: { ...headline(40, 1, NOW), accounts: 0 } },
+      { ...good_, headline: { ...headline(40, 1, NOW), accounts: 1.5 } },
+      { ...good_, headline: { ...headline(40, 1, NOW), free_percent: -1 } },
+      { ...good_, headline: { ...headline(40, 1, NOW), measured_at: null } },
+      { ...good_, next_release: 'soon' },
+      { ...good_, counted: -1 },
+      { ...good_, usable: 'x' },
+      { ...good_, view_only: 0.5 },
+    ];
+    expect(malformed.map(parseTotals)).toEqual(malformed.map(() => null));
+    expect(
+      parseTotals({
+        ...good_,
+        subscriptions: [
+          'x',
+          part('k', 10),
+          { key: 5, free_percent: 1, left: null },
+          part('k2', null),
+          part('k3', 10, 'unmeasured'),
+          part('k4', null, 'later'),
+          part('k5', null, 'no-figure'),
+        ],
+      })!.parts,
+    ).toEqual([
+      { key: 'k', freePercent: 10, left: null },
+      { key: 'k5', freePercent: null, left: 'no-figure' },
+    ]);
+    const body = copy();
+    const sec = body.general.sections[0];
+    body.general.sections = [
+      'x',
+      { ...sec, counted: 'x' },
+      { ...sec, category: 'other' },
+      { ...sec, groups: 'x' },
+      // no provider left: no section
+      { ...sec, groups: ['x', { ...sec.groups[0], provider: 5 }] },
+      { ...sec, category: 'view', groups: [{ ...sec.groups[0], counted: 'x' }, sec.groups[0]] },
+    ];
+    body.general.providers = ['x', { ...body.general.providers[0], provider: '' }, body.general.providers[0]];
+    const found = parseSummary(body).general;
+    expect(found.sections.map((found_) => [found_.category, found_.groups.length])).toEqual([['view', 1]]);
+    expect(found.providers).toHaveLength(1);
+  });
+});
+
+describe('what the page shows', () => {
+  const general = (): Variant =>
+    parseSummary(
+      answer(
+        NOW,
+        variant(
+          NOW,
+          [
+            account(id(1), { figure: figure(70, true) }),
+            account(id(2), { figure: figure(10, true) }),
+            account(id(3)),
+            account('operator:zed', {
+              source: 'operator',
+              figure: figure(0, false, NOW + 60_000),
+              entry: entry('zed'),
+            }),
+            account(id(9)),
+          ],
+          {
+            orders: {
+              least_free: ['operator:zed', id(2), id(1), id(3)],
+              usable_again: [id(2), id(1), 'operator:zed', id(3)],
+            },
+          },
+        ),
+      ),
+    ).general;
+  const rows = [
+    row(id(3), { name: 'Beta' }),
+    row(id(1), { name: 'alpha' }),
+    row(id(2), { primary: true, name: 'Own' }),
+    // a row the summary does not name yet
+    row(id(8), { name: 'New' }),
+  ];
+
+  it('joins the rows with the figures by key, a token file from its entry, in the order of the hub', () => {
+    const found = entries(rows, general());
+    // a key the browser did not list (yet) is left out, as is a row the hub did not count (yet)
+    expect([...found.keys()]).toEqual([id(1), id(2), id(3), 'operator:zed']);
+    expect(found.get(id(1))!.row.name).toBe('alpha');
+    expect(found.get(id(1))!.account.figure).toEqual({ freePercent: 70, usable: true, at: null });
+    expect(found.get('operator:zed')!.row).toMatchObject({ key: 'operator:zed', source: 'operator', name: 'zed' });
+  });
+
+  it('sorts by name, least free first or usable again; it never leaves one out', () => {
+    const variant_ = general();
+    const found = entries(rows, variant_);
+    const keys = [id(3), 'operator:zed', id(1), id(2), id(7)];
+    const order = (name: 'name' | 'least-free' | 'usable-again') =>
+      sorted(found, keys, name, variant_.orders).map((entry_) => entry_.row.key);
+    // alphabetical: the own subscription first, then by name (case-insensitive as the locale compares)
+    expect(order('name')).toEqual([id(2), id(1), id(3), 'operator:zed']);
+    expect(order('least-free')).toEqual(['operator:zed', id(2), id(1), id(3)]);
+    expect(order('usable-again')).toEqual([id(2), id(1), 'operator:zed', id(3)]);
+    // a key the hub's order does not name comes last, in the order given
+    const partial = { leastFree: [id(1)], usableAgain: [] };
+    expect(sorted(found, keys, 'least-free', partial).map((entry_) => entry_.row.key)).toEqual([
+      id(1),
+      id(3),
+      'operator:zed',
+      id(2),
+    ]);
+    // the same name: by key
+    const twins = entries([row(id(2), { name: 'Same' }), row(id(1), { name: 'same' })], variant_);
+    expect(sorted(twins, [id(2), id(1)], 'name', partial).map((entry_) => entry_.row.key)).toEqual([id(1), id(2)]);
+  });
+
+  it('adds the token files of the summary to the records for "Needs your decision"', () => {
+    const records = [row(id(1))];
+    expect(withFiles(records, null)).toEqual(records);
+    const summary = parseSummary(
+      answer(
+        NOW,
+        variant(NOW, [
+          account(id(1)),
+          account('operator:x', { source: 'operator', entry: entry('x', { readable: false }) }),
+        ]),
+      ),
+    );
+    expect(withFiles(records, summary).map((found) => [found.key, found.status])).toEqual([
+      [id(1), 'logged_in'],
+      ['operator:x', 'login_needed'],
+    ]);
+  });
+
+  it('continues the course by the preview on the same time axis', () => {
+    const chart = {
+      x: [(NOW - 600_000) / 1000, (NOW - 300_000) / 1000, NOW / 1000],
+      series: [
+        { metric: 'workspace:claude', values: [10, 20, 30] },
+        { metric: 'view:claude', values: [null, 5, 6] },
+      ],
+    };
+    const ahead = {
+      from: NOW,
+      to: NOW + 7 * DAY,
+      x: [NOW, NOW + DAY],
+      lines: new Map([['workspace:claude', [40, 100]]]),
+      milestones: new Map(),
+    };
+    expect(withPreview(chart, ahead)).toEqual({
+      x: [(NOW - 600_000) / 1000, (NOW - 300_000) / 1000, NOW / 1000, (NOW + DAY) / 1000],
+      series: [
+        { metric: 'workspace:claude', values: [10, 20, 40, 100] },
+        // a line the preview does not name has no foreseen value
+        { metric: 'view:claude', values: [null, 5, null, null] },
+      ],
+    });
+  });
+});

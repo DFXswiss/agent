@@ -1,22 +1,21 @@
 // The (i) of every figure of "My subscriptions" (2026-12-02): a button next to "net x% free" of a total (a category or
 // a provider), of a subscription and next to "x% free" of each of its windows; a click or a tap opens the responsive
 // sheet (`responsive/Explain.tsx`) with how exactly that figure is computed from the measurements, with the numbers of
-// that line. The texts follow the functions that compute the figure – `factors` and `windowProduct` (`accountFree`)
-// for a subscription and its windows, `headlineParts` (`headlineOf`) for a total – so they show the same numbers the
-// line shows.
+// that line. The numbers are the hub's (`core/subscriptions/summary.ts`, ADR-091 sections 3b-3d as of 2026-12-04): the
+// factors of a subscription (`factors`; the windows that are no factor, `uncounted`) and its figure, the part of every
+// subscription in the mean of a total (`parts`: its figure, or why it is left out) – so the sheet shows the same
+// numbers the line shows.
 import type { ReactNode } from 'react';
+import { FULLEST, isFable, type SubscriptionRow } from '../../core/subscriptions/subscriptions';
 import {
-  type AccountFree,
-  factors,
+  type Account,
+  type Entry,
   type Factor,
-  headlineParts,
-  type HeadlinePart,
-  isFable,
+  type Figure,
+  LEFT_OUT,
   type LeftOut,
-  type SubscriptionRow,
-  uncountedWindows,
-  viewOnly,
-} from '../../core/subscriptions/subscriptions';
+  type Totals,
+} from '../../core/subscriptions/summary';
 import { Explain as ExplainSheet } from '../responsive/Explain';
 import { percent, useTexts } from './texts';
 
@@ -56,13 +55,21 @@ function Item({ children, testId }: { readonly children: ReactNode; readonly tes
 }
 
 /** The measurement behind a figure: its age and where it comes from. */
-function Measured({ row, now }: { readonly row: SubscriptionRow; readonly now: number }) {
+function Measured({
+  row,
+  account,
+  now,
+}: {
+  readonly row: SubscriptionRow;
+  readonly account: Account;
+  readonly now: number;
+}) {
   const { t, age } = useTexts();
-  if (row.reading === null) return null;
+  if (account.measuredAt === null) return null;
   return (
     <p className="text-gray-700" data-testid="subscriptions.why.measured">
       {t('subscriptions.why.measured', {
-        age: age(row.reading.fetchedAt, now),
+        age: age(account.measuredAt, now),
         source: t(row.source === 'operator' ? 'subscriptions.by.file' : 'subscriptions.by.device'),
       })}
     </p>
@@ -88,28 +95,28 @@ function useFactorText() {
 }
 
 /**
- * The (i) of "net x% free" of a subscription (`accountFree`): usable, the product of what is left of its counted
- * windows (`factors`, `windowProduct`) with the windows that are no factor (`uncountedWindows`); used up by the hub's
- * state, 0 % until its release; a token file the hub counts as neither, 0 %.
+ * The (i) of "net x% free" of a subscription (the hub's figure): usable, the product of what is left of its counted
+ * windows (`factors`) with the windows that are no factor (`uncounted`); used up by the hub's state, 0 % until its
+ * release; a token file the hub counts as neither, 0 %.
  */
 export function WhyAccount({
-  row,
+  entry,
   figure,
   fable,
   now,
 }: {
-  readonly row: SubscriptionRow;
-  readonly figure: AccountFree;
+  readonly entry: Entry;
+  readonly figure: Figure;
   /** The switch "Fable": which windows the figure combines. */
   readonly fable: boolean;
   readonly now: number;
 }) {
   const { t, rowName, netText, windowName, release } = useTexts();
   const factorText = useFactorText();
-  const windows = row.reading?.windows ?? [];
-  const counted = factors(windows, now);
-  const uncounted = uncountedWindows(windows);
-  const state = row.usage?.state;
+  const { row, account } = entry;
+  const counted = account.factors;
+  const uncounted = account.uncounted;
+  const state = account.state;
   const shown = netText(figure.freePercent);
   return (
     <Explain
@@ -155,10 +162,9 @@ export function WhyAccount({
           })}
         </p>
       )}
-      {/* which windows this view combines (the switch "Fable", ADR-091 section 3a): a token file – also the one a
-          record of its name is measured by (it brings its windows for Fable, `fileFable`), also without a window –
-          names its one fullest window */}
-      {byFile(row) ? (
+      {/* which windows this view combines (the switch "Fable", ADR-091 section 3a): a token file – also without a
+          window – and a record measured by a token file of its name (its fullest window) name the one fullest window */}
+      {byFile(account) ? (
         <p data-testid="subscriptions.why.file">
           {t(fable ? 'subscriptions.why.file.fable' : 'subscriptions.why.file')}
         </p>
@@ -174,8 +180,8 @@ export function WhyAccount({
           {t('subscriptions.why.uncounted', { windows: uncounted.map((found) => windowName(found.window)).join(', ') })}
         </p>
       )}
-      {viewOnly(row) && <p data-testid="subscriptions.why.view">{t('subscriptions.why.view')}</p>}
-      <Measured row={row} now={now} />
+      {account.category === 'view' && <p data-testid="subscriptions.why.view">{t('subscriptions.why.view')}</p>}
+      <Measured row={row} account={account} now={now} />
     </Explain>
   );
 }
@@ -183,15 +189,16 @@ export function WhyAccount({
 /** The (i) of "x% free" of one counted window of a subscription: 100 % less the used share, at least 0 %, free again
  *  once its reset passed (`freePercent`); a factor of the subscription's figure. */
 export function WhyWindow({
-  row,
+  entry,
   factor,
   now,
 }: {
-  readonly row: SubscriptionRow;
+  readonly entry: Entry;
   readonly factor: Factor;
   readonly now: number;
 }) {
   const { t, rowName, freeText, windowName, clock } = useTexts();
+  const { row, account } = entry;
   const shown = freeText(factor.free);
   return (
     <Explain
@@ -215,54 +222,57 @@ export function WhyWindow({
       <p data-testid="subscriptions.why.window.role">
         {t(factor.binds ? 'subscriptions.why.window.factor' : 'subscriptions.why.window.within')}
       </p>
-      <Measured row={row} now={now} />
+      <Measured row={row} account={account} now={now} />
     </Explain>
   );
 }
 
-const LEFT: readonly LeftOut[] = ['category', 'unverifiable', 'unmeasured', 'unreadable', 'no-figure'];
-
 /**
- * Measured by a token file – the file itself or a record of its name (it brings the file's windows for Fable,
- * `fileFable`): its figure is the one fullest window the file names, never a product of windows.
+ * Measured by a token file – the file itself or a record of its name (the hub gives it the file's fullest window): its
+ * figure is the one fullest window the file names, never a product of windows.
  */
-function byFile(row: SubscriptionRow): boolean {
-  return row.source === 'operator' || row.fableWindows !== null;
+function byFile(account: Account): boolean {
+  return account.source === 'operator' || account.factors.some((factor) => factor.window === FULLEST);
 }
 
 /**
- * The (i) of "net x% free" of a total – a category of the page or a provider (`headlineOf`): the mean of the figures of
- * the subscriptions it counts, each weighted equally, with every figure, the sum and the count, and the subscriptions
- * left out and why (`headlineParts`). `view`: the total of the subscriptions only to look at.
+ * The (i) of "net x% free" of a total – a category of the page or a provider: the mean of the figures of the
+ * subscriptions it counts, each weighted equally, with every figure, the sum and the count, and the subscriptions left
+ * out and why (`parts` of the hub's totals). `view`: the total of the subscriptions only to look at.
  */
 export function WhyTotal({
   name,
-  rows,
+  totals,
+  entries,
   free,
   view,
   fable,
-  now,
   testId,
 }: {
   readonly name: string;
-  readonly rows: readonly SubscriptionRow[];
+  readonly totals: Totals;
+  /** The subscriptions of the page by key (`entries` of the summary). */
+  readonly entries: ReadonlyMap<string, Entry>;
   /** The total as the line shows it. */
   readonly free: number;
   readonly view: boolean;
   /** The switch "Fable": which windows every figure combines. */
   readonly fable: boolean;
-  readonly now: number;
   readonly testId: string;
 }) {
   const { t, rowName, netText } = useTexts();
-  const parts = headlineParts(rows, now, view);
-  const counted = parts.flatMap((part) => (part.left === null ? [part] : []));
-  const left = (reason: LeftOut): HeadlinePart[] => parts.filter((part) => part.left === reason);
+  // every part of a subscription the page lists (a key the browser has not listed yet has nothing to name it by)
+  const parts = totals.parts.flatMap((part) => {
+    const entry = entries.get(part.key);
+    return entry === undefined ? [] : [{ ...part, entry }];
+  });
+  const counted = parts.flatMap((part) => (part.left === null ? [{ ...part, free: part.freePercent! }] : []));
+  const left = (reason: LeftOut) => parts.filter((part) => part.left === reason);
   const shown = netText(free);
   // which windows the figures combine: a reading's figure is a product, a token file's its one fullest window – each
-  // rule named only for the figures it made (a total stands only when it counts a figure, `headlineOf`)
-  const files = counted.some((part) => byFile(part.row));
-  const readings = counted.some((part) => !byFile(part.row));
+  // rule named only for the figures it made (a total stands only when it counts a figure)
+  const files = counted.some((part) => byFile(part.entry.account));
+  const readings = counted.some((part) => !byFile(part.entry.account));
   return (
     <Explain figure={shown} title={t('subscriptions.why.title', { figure: shown, name })} testId={testId}>
       {readings && (
@@ -278,8 +288,8 @@ export function WhyTotal({
       <p>{t('subscriptions.why.mean')}</p>
       <ul className="list-disc pl-5">
         {counted.map((part) => (
-          <Item key={part.row.key} testId="subscriptions.why.item">
-            {t('subscriptions.why.item', { name: rowName(part.row), p: percent(part.free) })}
+          <Item key={part.key} testId="subscriptions.why.item">
+            {t('subscriptions.why.item', { name: rowName(part.entry.row), p: percent(part.free) })}
           </Item>
         ))}
       </ul>
@@ -294,13 +304,13 @@ export function WhyTotal({
         <>
           <p>{t('subscriptions.why.left')}</p>
           <ul className="list-disc pl-5">
-            {LEFT.flatMap((reason) =>
+            {LEFT_OUT.flatMap((reason) =>
               left(reason).map((part) => (
-                <Item key={part.row.key} testId="subscriptions.why.left">
+                <Item key={part.key} testId="subscriptions.why.left">
                   {/* never "not readable" (2026-12-01): one without a measurement says what it needs */}
                   {t(`subscriptions.why.left.${reason}`, {
-                    name: rowName(part.row),
-                    status: t(`subscriptions.status.${part.row.status}`, { code: part.row.code ?? '' }),
+                    name: rowName(part.entry.row),
+                    status: t(`subscriptions.status.${part.entry.row.status}`, { code: part.entry.row.code ?? '' }),
                   })}
                 </Item>
               )),

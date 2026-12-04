@@ -1,31 +1,51 @@
 // The card "My subscriptions" on the home page and in the settings section "Model access and quotas" (rule E-30,
 // KOR-68): the provider rows of every subscription of the user, measured centrally, collapsed and opened per provider;
-// a link to the full page. Its provider line is the one count of the subscriptions (ADR-091 section 3b). Without any subscription it
-// shows the way to add one. Hidden while the first load runs and when the hub cannot answer (an older release has no
-// such route): the situation view stays as it was. A subscription that needs something says what, with the link to its
-// login and since when (`NeedLine`), never "not readable".
+// a link to the full page. Its provider line is the one count of the subscriptions (ADR-091 section 3b): the hub's
+// `providers` of the summary with the switch "Fable" off (`useSummary`, `core/subscriptions/summary.ts`), its
+// subscriptions in the page's alphabetical order. Without any subscription it shows the way to add one. Hidden while the
+// first load runs and when the hub cannot answer (an older release has no such route): the situation view stays as it
+// was. A subscription that needs something says what, with the link to its login and since when (`NeedLine`), never
+// "not readable".
+import { useMemo } from 'react';
 import { Link } from 'react-router-dom';
-import { forFable, providerGroups } from '../../core/subscriptions/subscriptions';
+import { entries } from '../../core/subscriptions/summary';
 import { useNow } from '../countdown/useNow';
 import { ProviderList } from './ProviderList';
 import { TICK_MS, useTexts } from './texts';
-import { type SubscriptionsState, useSubscriptions } from './useSubscriptions';
+import { type SubscriptionsState, type SummaryState, useSubscriptions, useSummary } from './useSubscriptions';
 
-/** `state`: the subscriptions the home page loads once for the card and for "Needs your decision"; without it the
+/** `state` and `summary`: what the home page loads once for the card and for "Needs your decision"; without them the
  *  card loads them itself. */
-export function SubscriptionsCard({ state }: { readonly state?: SubscriptionsState }) {
-  return state === undefined ? <OwnCard /> : <Card state={state} />;
+export function SubscriptionsCard({
+  state,
+  summary,
+}: {
+  readonly state?: SubscriptionsState;
+  readonly summary?: SummaryState;
+}) {
+  return state === undefined || summary === undefined ? <OwnCard /> : <Card state={state} summary={summary} />;
 }
 
 function OwnCard() {
-  return <Card state={useSubscriptions()} />;
+  const state = useSubscriptions();
+  return <Card state={state} summary={useSummary(state.rows, null)} />;
 }
 
-function Card({ state }: { readonly state: SubscriptionsState }) {
+function Card({ state, summary }: { readonly state: SubscriptionsState; readonly summary: SummaryState }) {
   const { t } = useTexts();
   const { rows } = state;
   const now = useNow(true, TICK_MS);
-  if (rows === null) return null;
+  // the card has no switch "Fable": it shows what the page shows with it off (ADR-091 section 3a)
+  const general = summary.summary?.general ?? null;
+  const view = useMemo(
+    () =>
+      rows === null || general === null
+        ? null
+        : { general, shown: { entries: entries(rows, general), order: 'name' as const, orders: general.orders } },
+    [rows, general],
+  );
+  if (view === null) return null;
+  const { shown } = view;
   return (
     <section
       className="flex flex-col gap-2 rounded border border-gray-200 bg-gray-50 p-3"
@@ -40,7 +60,7 @@ function Card({ state }: { readonly state: SubscriptionsState }) {
           {t('subscriptions.all')}
         </Link>
       </div>
-      {rows.length === 0 ? (
+      {shown.entries.size === 0 ? (
         <div className="flex flex-col gap-1 text-gray-700" data-testid="subscriptions.card.empty">
           <p>{t('subscriptions.empty')}</p>
           {/* a full touch target on a phone, not a link inside the sentence */}
@@ -53,8 +73,7 @@ function Card({ state }: { readonly state: SubscriptionsState }) {
           </Link>
         </div>
       ) : (
-        // the card has no switch "Fable": it shows what the page shows with it off (ADR-091 section 3a)
-        <ProviderList groups={providerGroups(forFable(rows, false), now)} now={now} />
+        <ProviderList groups={view.general.providers} shown={shown} now={now} />
       )}
     </section>
   );
