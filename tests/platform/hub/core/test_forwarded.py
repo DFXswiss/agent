@@ -206,7 +206,7 @@ def test_recovery_begin_counts_an_ipv6_client_by_its_64_network(
 
     def begin(address: str) -> int:
         body = {"recovery_id": "A" * 22}
-        return proxy.post("/v1/recovery/begin", json=body, headers={"x-forwarded-for": address}).status_code
+        return int(proxy.post("/v1/recovery/begin", json=body, headers={"x-forwarded-for": address}).status_code)
 
     assert [begin("2001:db8:28:6::1"), begin("2001:db8:28:6::2")] == [404, 404]
     assert begin("2001:db8:28:6::3") == 429
