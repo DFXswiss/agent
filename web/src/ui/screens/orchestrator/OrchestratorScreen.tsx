@@ -22,44 +22,21 @@ import '../../../core/i18n/lazy/hosted';
 const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
 /** How often a held page reads the orchestrator's status again. */
 export const HELD_POLL_MS = 15_000;
-/** The reasons with words of their own (`hosted.reason.<reason>`): every session failure reason
- * (`contracts/enums/session-failure-reasons.json`), every scheduling reason of a task (`task-states.json`) and the
- * pause reasons of a session; a reason a later platform adds is named by its code until it gets words. */
-export const REASONS: ReadonlySet<string> = new Set([
-  'model_access_unavailable',
-  'vm_start_failed',
-  'guest_unreachable',
-  'sandbox_failed',
-  'agent_start_failed',
-  'agent_exited',
-  'prompt_refused',
-  'delivery_failed',
-  'device_offline',
-  'device_shutdown',
-  'capacity_exhausted',
-  'runtime_exceeded',
-  'budget_exceeded',
-  'credit_exhausted',
-  'oom',
-  'unassigned',
-  'hook_unavailable',
-  'model_quota_exhausted',
-  'device_failed',
-  'vm_set_aside',
-  'stalled',
-  'local_unreachable',
-  'local_session_removed',
-  'no_device',
-  'platform_access_required',
-  'wg_vm_limit',
-  'placement_full',
-  'placement_offline',
-  'keys_pending',
-  'recovering',
-  'model_switched',
-  'vm_lost',
-  'device_restart',
-]);
+/** The pause reasons of a session that the error catalog (`core/i18n/errors.*.json`) has no words for; they have their
+ * own (`hosted.reason.<reason>`). Every other reason - each session failure reason and each scheduling reason of a
+ * task - is said with the error catalog's words (`error(code)`, as the session and countdown views say them); a code
+ * it does not know is named by its code there. */
+export const OWN_REASONS: ReadonlySet<string> = new Set(['model_switched', 'vm_lost', 'device_restart']);
+
+/** The reason of a status in plain words (`OWN_REASONS`, else the error catalog's title and text). */
+function useReasonText(): (reason: string) => string {
+  const { t, error } = useI18n();
+  return (reason) => {
+    if (OWN_REASONS.has(reason)) return t(`hosted.reason.${reason}`);
+    const message = error(reason);
+    return `${message.title}: ${message.body}`;
+  };
+}
 
 /** Whether the held page goes on by itself: the status changed its phase, or it became resumable before the page sent
  * a prompt (after one, "Continue now" is the person's choice). */
@@ -71,7 +48,7 @@ function StatusLines({ status }: { readonly status: HostedStatus }) {
   const { t, locale } = useI18n();
   const now = useNow(false);
   const options = { locale, timeZone: localTimeZone(), now };
-  const reason = status.reason === null ? null : REASONS.has(status.reason) ? status.reason : 'other';
+  const reasonText = useReasonText();
   return (
     <>
       <p className="font-medium" data-testid="hosted.phase" data-phase={status.phase}>
@@ -82,9 +59,9 @@ function StatusLines({ status }: { readonly status: HostedStatus }) {
           {t(`hosted.session.${status.step}`)}
         </p>
       )}
-      {reason !== null && (
+      {status.reason !== null && (
         <p className="text-sm text-gray-700" data-testid="hosted.reason" data-reason={status.reason}>
-          {t(`hosted.reason.${reason}`, { code: String(status.reason) })}
+          {reasonText(status.reason)}
         </p>
       )}
       {status.promptWaiting && (

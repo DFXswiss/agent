@@ -15,7 +15,7 @@ import {
   goesOn,
   HELD_POLL_MS,
   OrchestratorScreen,
-  REASONS,
+  OWN_REASONS,
 } from '../../src/ui/screens/orchestrator/OrchestratorScreen';
 import { AppEnvProvider } from '../../src/ui/shell/context';
 import { WEB_DIR } from '../helpers';
@@ -101,7 +101,8 @@ describe('OrchestratorScreen', () => {
     expect(screen.getByTestId('hosted.phase')).toHaveTextContent('Orchestrator wird gestartet …');
     expect(screen.getByTestId('hosted.step')).toHaveTextContent('Die Sitzung des Orchestrators wird verfolgt');
     expect(screen.getByTestId('hosted.state.step')).toHaveTextContent('Eine virtuelle Maschine wird zugeteilt');
-    expect(screen.getByTestId('hosted.reason')).toHaveTextContent('Wartet auf einen freien Platz');
+    // the error catalog's words, as the session and countdown views say them
+    expect(screen.getByTestId('hosted.reason')).toHaveTextContent('Geräte ausgelastet: Kein Ausführungsgerät');
     expect(screen.getByTestId('hosted.since')).toHaveTextContent('Seit');
     await act(async () => finish({ orgId: ORG, taskId: TASK, sessionId: 's' }));
     await waitFor(() => expect(screen.getByTestId('task.page')).toBeVisible());
@@ -116,7 +117,7 @@ describe('OrchestratorScreen', () => {
     show();
     await waitFor(() => expect(screen.getByTestId('hosted.held')).toBeVisible());
     expect(screen.getByTestId('hosted.phase')).toHaveTextContent('Der Orchestrator ist pausiert');
-    expect(screen.getByTestId('hosted.reason')).toHaveTextContent('Weil das Kontingent der Abos erschöpft war.');
+    expect(screen.getByTestId('hosted.reason')).toHaveTextContent('Modellkontingent erschöpft');
     expect(screen.getByTestId('hosted.until')).toHaveTextContent('Setzt um');
     expect(screen.getByTestId('hosted.screen')).not.toHaveTextContent('wird gestartet');
     expect(screen.queryByTestId('hosted.step')).toBeNull();
@@ -171,7 +172,7 @@ describe('OrchestratorScreen', () => {
     show('en');
     await waitFor(() => expect(screen.getByTestId('hosted.error')).toHaveAttribute('data-code', 'unavailable'));
     fireEvent.click(screen.getByTestId('hosted.retry'));
-    await waitFor(() => expect(screen.getByTestId('hosted.reason')).toHaveTextContent('Reason: future_reason'));
+    await waitFor(() => expect(screen.getByTestId('hosted.reason')).toHaveTextContent('future_reason'));
   });
 
   it('goes on when the phase changed, or the pause became resumable before any resume prompt', () => {
@@ -189,11 +190,37 @@ describe('OrchestratorScreen', () => {
   it('has words for every reason the platform reports, in both languages', () => {
     const failures = enumOf('session-failure-reasons.json').reasons as string[];
     const scheduling = enumOf('task-states.json').scheduling_reasons as string[];
-    for (const reason of [...failures, ...scheduling]) expect(REASONS.has(reason)).toBe(true);
-    for (const locale of ['de', 'en']) {
+    for (const locale of ['de', 'en'] as const) {
+      // the error catalog says every failure and scheduling reason; the page adds only what it does not know
+      const { error } = createI18n(locale);
+      for (const reason of [...failures, ...scheduling]) expect(error(reason).known, `${locale} ${reason}`).toBe(true);
       const texts = catalog(locale);
-      for (const reason of REASONS) expect(texts[`reason.${reason}`], `${locale} ${reason}`).toBeTruthy();
+      for (const reason of OWN_REASONS) {
+        expect(error(reason).known, `${locale} ${reason}`).toBe(false);
+        expect(texts[`reason.${reason}`], `${locale} ${reason}`).toBeTruthy();
+      }
     }
+  });
+
+  it('says the approval only once', async () => {
+    mocks.startHosted.mockImplementationOnce(async (_env: unknown, progress: Progress) => {
+      progress('pairing', status({ phase: 'connecting' }));
+      return new Promise(() => undefined);
+    });
+    show();
+    await waitFor(() =>
+      expect(screen.getByTestId('hosted.step')).toHaveTextContent('Der Orchestrator wird freigegeben'),
+    );
+    expect(screen.getByTestId('hosted.phase')).toHaveTextContent('Die Sitzung des Orchestrators läuft');
+    expect(screen.getByTestId('hosted.phase')).not.toHaveTextContent('freigegeben');
+  });
+
+  it('says a pause reason the error catalog does not know with words of its own', async () => {
+    mocks.startHosted.mockResolvedValueOnce({ held: status({ reason: 'model_switched' }), resumed: false });
+    show('en');
+    await waitFor(() =>
+      expect(screen.getByTestId('hosted.reason')).toHaveTextContent('The model access is being switched.'),
+    );
   });
 
   it('names a prompt that already waits for the orchestrator', async () => {
@@ -204,7 +231,7 @@ describe('OrchestratorScreen', () => {
       expect(screen.getByTestId('hosted.prompt-waiting')).toHaveTextContent('Deine Nachricht wartet'),
     );
     expect(screen.queryByTestId('hosted.resume')).toBeNull();
-    expect(screen.getByTestId('hosted.reason')).toHaveTextContent('Weil das Kontingent der Abos erschöpft war.');
+    expect(screen.getByTestId('hosted.reason')).toHaveTextContent('Modellkontingent erschöpft');
   });
 
   it('ignores the answers of a start the page left', async () => {
