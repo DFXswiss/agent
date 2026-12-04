@@ -21,11 +21,12 @@ workgroup exists (the former `AGENT_HUB_VMS_PER_WG` is ignored): the free resour
   and a VM there runs on a host that is out of room: every VM of the workgroup there with room counts only as
   `LAST_RESORT` (after a refusal only a running one, as above; the estimate stays that of its own level, `Fit.base`),
   so any device with room goes first (DFX queue of 2026-12-04: a device with 0 of 28 slots free and 101 sessions kept
-  getting the workgroup's sessions while a device with 36 free slots was there). A full device on which a session of the workgroup failed
-  during its start for a cause of the platform within `load.START_FAILED_SECONDS`, with no session of the workgroup
-  working there since (`Candidate.start_failed`: a start the hub's watchdog ended `stalled`, a guest that answered 503
-  `sandbox_failed`, ...), takes no session of the workgroup at all: the session goes to another device or waits with
-  `capacity_exhausted` (`placement_full` for a chosen device) until that window ended or the device reports room.
+  getting the workgroup's sessions while a device with 36 free slots was there).
+  A full device on which a session of the workgroup failed during its start for a cause of the platform within
+  `load.START_FAILED_SECONDS`, with no session of the workgroup working there since (`Candidate.start_failed`: a start
+  the hub's watchdog ended `stalled`, a guest that answered 503 `sandbox_failed`, ...), takes no session of the
+  workgroup at all: the session goes to another device or waits with `capacity_exhausted` (`placement_full` for a
+  chosen device) until that window ended or the device reports room.
 - A device assigned only through the organization whose wrap of the workgroup's current key is missing
   (`Candidate.keys` False) is skipped as well (it could not open the task).
 - A platform device of an org whose credit is used up (`Candidate.unpaid`, KOR-31, ADR-062) is never chosen; own
