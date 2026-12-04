@@ -541,6 +541,12 @@ def test_ping_ack_pushed_by_the_recipient_device_keeps_the_sender_row(hub: TestC
     assert (
         hub.post("/sync/push", headers={"Authorization": f"Bearer {alice}"}, json={"events": [sent]}).status_code == 200
     )
+    ping_payload = {**ping_payload, "body": "hi again"}
+    edited = {**sent, "origin_seq": 2, "op": "update", "payload": ping_payload}
+    assert (
+        hub.post("/sync/push", headers={"Authorization": f"Bearer {alice}"}, json={"events": [edited]}).status_code
+        == 200
+    )
     ack = {
         **sent,
         "origin_device_id": bob_dev,
@@ -556,6 +562,7 @@ def test_ping_ack_pushed_by_the_recipient_device_keeps_the_sender_row(hub: TestC
     )
     assert replica["origin_device_id"] == alice_dev
     assert replica["github_login"] == "alice"
+    assert loads(replica["payload"])["body"] == "hi again"
     assert loads(replica["payload"])["acked_at"] == "2026-08-13T12:01:00Z"
 
 

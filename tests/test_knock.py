@@ -4,6 +4,7 @@ from pathlib import Path
 
 import pytest
 
+from agent_cli import knock as knock_mod
 from agent_cli import main as main_mod
 from agent_cli.knock import deliver, drain, knock_text, listen_once
 from agent_cli.runtime import Completed, Runtime
@@ -346,6 +347,48 @@ def test_deliver_assigned_non_head_queues(tmp_path: Path) -> None:
     calls: list[list[str]] = []
     assert deliver(store, _runtime(calls), ASG_2) == "queued"
     assert all(ASG_2 not in " ".join(c) for c in calls)
+
+
+def test_deliver_assigned_queues_the_head_while_another_knock_types_an_assignment(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    store = Store(tmp_path)
+    store.write(
+        "session",
+        "insert",
+        "s1",
+        {
+            "id": "s1",
+            "kind": "runner",
+            "status": "active",
+            "runtime": {"control": "attached", "tmux_session": "agent-s1", "tmux_pane": "agent-s1:0.0"},
+        },
+    )
+    for aid, assigned_at in ((ASG_1, "2026-01-01T00:00:00Z"), (ASG_2, "2026-02-01T00:00:00Z")):
+        store.write(
+            "activity",
+            "insert",
+            aid,
+            {
+                "id": aid,
+                "session_id": "s1",
+                "type": "issue.assigned",
+                "payload": {"assigned_at": assigned_at},
+                "execution_status": "done",
+            },
+        )
+    queue_before_the_other_knock = knock_mod.pending_assigned
+
+    def other_knock_types_asg_2(store: Store, session_id: str) -> list[dict[str, object]]:
+        pending = queue_before_the_other_knock(store, session_id)
+        assert store.claim_wake(ASG_2) is True
+        return pending
+
+    monkeypatch.setattr(knock_mod, "pending_assigned", other_knock_types_asg_2)
+    calls: list[list[str]] = []
+    assert deliver(store, _runtime(calls), ASG_1) == "queued"
+    assert not any(c[:2] == ["tmux", "send-keys"] for c in calls)
+    assert store.pending_wakes() == [{"activity_id": ASG_1, "session_id": "s1"}]
 
 
 def test_deliver_assigned_acked_does_not_send(tmp_path: Path) -> None:
