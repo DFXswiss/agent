@@ -39,8 +39,8 @@ KVM): `ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub` prints `256 SHA256:... 
 stays `failed`.
 
 ## 4a. After every erase
-An erase creates a new host key. The erase pass does not pin it: the box goes to `setup` with the problem "new host
-key: …" and its screen is offered. Read the fingerprint on the box as above, then run `agent-runner mac ready <box>
+An erase creates a new host key. The erase pass does not pin it: the box goes to `setup` with the problem "set the box
+up, read its host key's fingerprint on the box …" and its screen is offered. Read the fingerprint on the box as above, then run `agent-runner mac ready <box>
 --host-key SHA256:...`; the box becomes `free` when the whole check holds.
 
 ## 5. MDM connector

@@ -19,11 +19,11 @@ from agent_runner.github import snapshot
 from agent_runner.mac import records
 from agent_runner.mac.box import CONTROL_USER, SshControl, fingerprint
 from agent_runner.mac.manager import (
-    CONFIRM_HOST_KEY,
     NO_MAC,
     NO_STOCK,
     PREPARE_FAILED,
     RELEASING,
+    SET_UP,
     TIMEOUT,
     UNREADY,
     Macs,
@@ -263,18 +263,18 @@ def test_release_erases_and_verifies_before_the_box_is_free_again(world: MacWorl
         released = await macs.release(session(), {})
         nothing = await macs.release(session(), {})
         before = world.box_rows()["mini-01"]["state"]
-        freed = await macs.erase_pass()
+        await macs.erase_pass()
         waiting = world.box_rows()["mini-01"]
         ready = await macs.ready("mini-01", on_the_box(world, "mini-01"))
         second = await ask(macs, local=session(task_id=TASK_B, session_id=CHILD))
-        return first, released, nothing, before, freed, waiting, ready.state, second
+        return first, released, nothing, before, waiting, ready.state, second
 
-    first, released, nothing, before, freed, waiting, ready, second = world.run(body)
+    first, released, nothing, before, waiting, ready, second = world.run(body)
     assert released == {"released": True, "mac_id": first["mac_id"]}
     assert nothing == {"released": False}
     assert before == "erasing"
-    problem = CONFIRM_HOST_KEY.format(name="mini-01")
-    assert (freed, waiting["state"], waiting["problem"], waiting["host_key"]) == ([], "setup", problem, KEY_A)
+    problem = SET_UP.format(name="mini-01")
+    assert (waiting["state"], waiting["problem"], waiting["host_key"]) == ("setup", problem, KEY_A)
     assert world.offers == [("mini-01", problem)]
     assert "runner.mac host_key_unconfirmed box=mini-01" in world.logs
     assert ready == "free"
@@ -319,7 +319,7 @@ def test_a_box_that_was_not_erased_is_never_handed_out(world: MacWorld, change: 
                 return found
 
             world.erasers["mdm"].status = status  # type: ignore[method-assign]
-        assert await macs.erase_pass() == []
+        await macs.erase_pass()
         if "erase_really" not in change:  # a new host key: the operator confirms it, then the rest is checked
             assert world.box_rows()["mini-01"]["state"] == "setup"
             assert (await macs.ready("mini-01", on_the_box(world, "mini-01"))).state == "failed"
@@ -337,7 +337,7 @@ def test_a_box_that_was_not_erased_is_never_handed_out(world: MacWorld, change: 
 def test_an_unreachable_box_after_the_erase_fails(world: MacWorld) -> None:
     world.add("mini-01", state="erasing")
     world.boxes["mini-01"].reachable = False
-    assert world.run(lambda macs: macs.erase_pass()) == []
+    world.run(lambda macs: macs.erase_pass())
     assert world.box_rows()["mini-01"]["problem"] == "not reachable after the erase (mac_unreachable)"
 
 
@@ -367,7 +367,7 @@ def test_a_host_key_is_pinned_only_from_the_fingerprint_the_operator_confirmed(w
     async def body(macs: Macs) -> list[tuple[str, str | None, str | None]]:
         macs.deps.control = control
         await macs.erase("mini-01")
-        assert await macs.erase_pass() == []  # the erase is done, the new key is not confirmed
+        await macs.erase_pass()  # the erase is done, the new key is not confirmed
         seen = [_row(world)]
         assert not known_hosts.exists()
         seen.append(((await macs.ready("mini-01", fingerprint(real))).state, *_row(world)[1:]))
@@ -379,7 +379,7 @@ def test_a_host_key_is_pinned_only_from_the_fingerprint_the_operator_confirmed(w
 
     seen = world.run(body)
     assert seen == [
-        ("setup", CONFIRM_HOST_KEY.format(name="mini-01"), KEY_A),
+        ("setup", SET_UP.format(name="mini-01"), KEY_A),
         ("failed", "host key does not match the confirmed fingerprint", KEY_A),
         ("failed", "not reachable after the erase (OSError)", KEY_A),
         ("free", None, real),
@@ -401,21 +401,21 @@ def test_erase_states_running_failed_setup_and_broken_status(world: MacWorld) ->
     world.erasers["restore"].script = {"mini-02": ["setup"]}
 
     async def body(macs: Macs) -> None:
-        assert await macs.erase_pass() == []
+        await macs.erase_pass()
         assert world.box_rows()["mini-01"]["state"] == "erasing"
         assert world.box_rows()["mini-02"]["state"] == "setup"
-        assert await macs.erase_pass() == []
+        await macs.erase_pass()
         world.erasers["mdm"].status_crash = RuntimeError("down")
-        assert await macs.erase_pass() == []
+        await macs.erase_pass()
 
     world.run(body)
     rows = world.box_rows()
     assert (rows["mini-01"]["state"], rows["mini-01"]["problem"]) == ("failed", "MDM refused")
-    assert rows["mini-02"]["problem"] == "set the box up, then run agent-runner mac ready mini-02"
+    assert rows["mini-02"]["problem"] == SET_UP.format(name="mini-02")
     assert rows["mini-03"]["state"] == "erasing"
     assert "runner.mac erase_status_failed box=mini-03 error=RuntimeError" in world.logs
     assert "runner.mac setup_needed box=mini-02" in world.logs
-    assert world.offers == [("mini-02", "set the box up, then run agent-runner mac ready mini-02")]
+    assert world.offers == [("mini-02", SET_UP.format(name="mini-02"))]
 
 
 def test_a_screen_that_cannot_be_offered_is_logged(world: MacWorld) -> None:
@@ -490,9 +490,9 @@ def test_a_failed_mdm_erase_of_a_cabled_box_falls_back_to_the_dfu_restore(world:
         world.erasers["mdm"].script = {"mini-02": ["failed"], "mini-03": ["failed"]}
         await macs.erase("mini-02")
         await macs.erase("mini-03")
-        assert await macs.erase_pass() == []  # the restore of mini-01 is done; mini-02 falls back now
+        await macs.erase_pass()  # the restore of mini-01 is done; mini-02 falls back now
         assert world.box_rows()["mini-01"]["state"] == "setup"
-        assert await macs.erase_pass() == []
+        await macs.erase_pass()
         return [(await macs.ready(name, on_the_box(world, name))).state for name in ("mini-01", "mini-02")]
 
     assert world.run(body) == ["free", "free"]
@@ -534,7 +534,7 @@ def test_restore_by_the_operator_or_the_device_request(world: MacWorld) -> None:
         await macs.erase("mini-05")
         world.erasers["restore"].fail_start = True
         assert (await macs.restore("mini-05")).state == "failed"
-        assert await macs.erase_pass() == []
+        await macs.erase_pass()
         rows = world.box_rows()
         assert (rows["mini-01"]["state"], rows["mini-02"]["state"]) == ("setup", "setup")  # new host keys to confirm
 

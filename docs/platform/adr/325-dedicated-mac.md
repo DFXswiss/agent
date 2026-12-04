@@ -118,7 +118,7 @@ expected at **15–30 minutes** per box (to be measured in the live test; `mac e
 
 **Way 2 – without MDM, and the emergency path**: **DFU restore from the controller** (§6b). Duration: restore 20–40
 minutes; without an MDM the operator then finishes Setup Assistant (about 5 minutes) and runs
-`agent-runner mac ready <box>`, with an MDM the box enrolls by ADE and continues like way 1.
+`agent-runner mac ready <box> --host-key SHA256:...` (§7), with an MDM the box enrolls by ADE and continues like way 1.
 
 ### 6a. The platform's MDM interface (addendum of the client, 2026-11-26)
 DFX has neither ABM nor an MDM today; only Apple Configurator (`cfgutil`) is in use (dfx256 was set up again by DFU on
@@ -175,7 +175,8 @@ re-enrolls during Setup Assistant and advances through it – the ADE profile of
 the platform offers the box's screen to the owner of the stock over the VNC block (`Deps.offer_screen`, ADR-106). The
 box's own Screen Sharing does not run during Setup Assistant, so that screen needs a KVM over IP on the box's HDMI
 port (e.g. PiKVM) – named in the hardware list; until the KVM is there the operator clicks locally and runs
-`agent-runner mac ready`.
+`agent-runner mac ready <box> --host-key SHA256:...`. Even a set-up without any click ends with that one operator step:
+the confirmation of the box's new host key (§7).
 
 ### 6b. Emergency path: DFU restore from the controller
 For a box that no longer starts or whose MDM erase failed, the controller – an Apple-silicon Mac with a USB-C cable to
@@ -190,14 +191,16 @@ works whatever an administrator did on the box. The way exists without MDM (Appl
 - **Automatic**: a failed MDM erase of a box cabled for DFU (`agent-runner mac add --ecid`) falls back to the restore
   by itself.
 - After the restore, with an MDM the box enrolls by ADE and continues like way 1; without one the operator finishes
-  Setup Assistant and runs `agent-runner mac ready`. Either way the verification of §7 decides.
+  Setup Assistant; either way the operator then runs `agent-runner mac ready <box> --host-key SHA256:...` and the
+  verification of §7 decides.
 
 Rejected as erase: a fresh account per allocation alone (an administrator can leave launch daemons, profiles,
 keychain items and files outside its home), deleting the account, a "reset script" on the box (runs under the control
 of what it should remove).
 
 ### 7. Verification before the next allocation
-The box becomes `free` only when all of these hold, else it stays `failed` with the reason for the operator:
+The box becomes `free` only when all of these hold, else it stays `failed` with the reason for the operator (or
+`setup` while its new host key waits for the operator's confirmation, below):
 - the erase was confirmed by its source: the MDM's command status `Acknowledged` and a new enrollment after it (way 1),
   or the runner's own restore exit status (way 2);
 - the box's SSH host key differs from the one before the erase (an erase creates new host keys), and the operator

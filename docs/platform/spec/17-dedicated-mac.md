@@ -138,12 +138,14 @@ physical Mac mini of a stock of boxes the operator released for it. This chapter
   `agent-runner mac restore <box>`.
 - **Verification** before `free` (`Macs.verify`): the host key read with `ssh-keyscan` differs from the pinned one, the
   `generation` differs from the recorded one, no account with UID ≥ 501 but `agentctl`, no `/workspace`, the helper
-  answers. Otherwise `failed` with the list of what did not hold (`problem`), and the erase is recorded `failed`. Every
+  answers. Otherwise `failed` with the list of what did not hold (`problem`), and the erase is recorded `failed`; a new
+  host key without the operator's confirmation leaves the box in `setup` instead (next point). Every
   erase is a row of `runner.mac_erase` (method, start, end, outcome).
 - **Host key**: a key read with `ssh-keyscan` is pinned (`known_hosts/<box>`, `runner.mac_box.host_key`) only when it is
   the pinned key or its SHA256 fingerprint matches the one the operator read on the box itself and passed with
   `agent-runner mac ready <box> --host-key SHA256:...`. A new key the erase pass reads is not pinned: the box goes to
-  `setup` ("new host key: …", log `runner.mac host_key_unconfirmed`), its screen is offered and nothing is sent to it
+  `setup` (the `setup` problem names the command, log `runner.mac host_key_unconfirmed`), its screen is offered and
+  nothing is sent to it
   over SSH; a key that does not match the confirmed fingerprint leaves the box `failed` ("host key does not match the
   confirmed fingerprint").
 

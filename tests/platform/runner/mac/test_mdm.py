@@ -443,23 +443,21 @@ def test_the_full_cycle_over_the_mdm_double(world: MacWorld) -> None:
             if command.kind == "erase" and before[command_id] == "queued" and command.state == "acknowledged":
                 world.boxes["mini-01"].erased()
 
-    async def body(macs: Macs) -> list[str]:
+    async def body(macs: Macs) -> None:
         eraser = MdmEraser(mdm, StoreState(macs.deps.db), lambda: world.now)
         macs.deps.erasers = {"mdm": eraser}
         first = await macs.request(session(), {"purpose": "Xcode build"})
         await macs.release(session(), {})
         assert world.box_rows()["mini-01"]["state"] == "erasing"
-        freed: list[str] = []
         for _ in range(4):
-            freed += await macs.erase_pass()
+            await macs.erase_pass()
             check_in()
         assert world.box_rows()["mini-01"]["state"] == "setup"  # the new host key waits for the operator
         assert (await macs.ready("mini-01", fingerprint(world.boxes["mini-01"].host_key))).state == "free"
         second = await macs.request(session(other, task_id=other), {"purpose": "next"})
         assert second["box"] == first["box"]
-        return freed
 
-    assert world.run(body) == []
+    world.run(body)
     assert [command.kind for command in mdm.commands.values()] == ["erase", "install"]
     assert mdm.cleared == [box.serial]
     rows = world.box_rows()["mini-01"]

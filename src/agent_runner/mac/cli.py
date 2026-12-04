@@ -35,7 +35,7 @@ from agent_runner.identity import ensure_private_dir
 from agent_runner.mac import records
 from agent_runner.mac.box import FINGERPRINT_RE, SshControl
 from agent_runner.mac.erase import Eraser
-from agent_runner.mac.manager import Deps, Macs, Settings
+from agent_runner.mac.manager import SET_UP, Deps, Macs, Settings
 from agent_runner.mac.mdm import CommandMdm, MdmEraser, StoreState, device_facts
 from agent_runner.mac.records import Box
 from agent_runner.mac.restore import Handover
@@ -134,7 +134,7 @@ def cmd_add(args: argparse.Namespace, ctx: Any) -> int:
         state_since=now,
         host_key=None,
         generation=None,
-        problem="set the box up, then run agent-runner mac ready " + args.name,
+        problem=SET_UP.format(name=args.name),
         added_at=now,
         ecid=args.ecid,
     )

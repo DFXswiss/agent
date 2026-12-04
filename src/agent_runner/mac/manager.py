@@ -85,10 +85,11 @@ TIMEOUT = (
 )
 PREPARE_FAILED = "The dedicated Mac could not be prepared; it is erased. Request again."
 WAIT_REASONS = ("all_assigned", "erasing", "no_stock")
-CONFIRM_HOST_KEY = (
-    "new host key: read its fingerprint on the box (ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub), then run"
-    " agent-runner mac ready {name} --host-key SHA256:..."
+SET_UP = (
+    "set the box up, read its host key's fingerprint on the box (ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub),"
+    " then run agent-runner mac ready {name} --host-key SHA256:..."
 )
+"""What a box in `setup` waits for: the operator's set-up (if any) and confirmation of its host key (ADR-325 §7)."""
 UNASSIGNED = ("free", "setup", "failed")
 """The states of a box no task holds and no erase runs on: the operator may erase or restore it."""
 
@@ -387,9 +388,9 @@ class Macs:
         await records.erase_ended(self.deps.db, box.id, "failed", now)
         self.deps.log(f"runner.mac erase_failed box={box.name}")
 
-    async def erase_pass(self) -> list[str]:
-        """Advance every erase (module docstring); returns the names of the boxes that became free."""
-        freed: list[str] = []
+    async def erase_pass(self) -> None:
+        """Advance every erase (module docstring). A done erase is verified without a confirmed host key, so it never
+        frees a box: a new key waits in `setup` for the operator's `agent-runner mac ready`, an unchanged one fails."""
         for box in await records.boxes(self.deps.db, "erasing"):
             way = await self._method(box)
             try:
@@ -401,13 +402,12 @@ class Macs:
                 if not await self._fall_back(box, way, status.detail or "erase failed"):
                     await self._fail(box, status.detail or "erase failed")
             elif status.state == "setup":
-                problem = status.detail or "set the box up, then run agent-runner mac ready " + box.name
+                problem = status.detail or SET_UP.format(name=box.name)
                 await records.set_box(self.deps.db, box.id, state="setup", state_since=self.deps.now(), problem=problem)
                 self.deps.log(f"runner.mac setup_needed box={box.name}")
                 await self._offer_screen(box, problem)
-            elif status.state == "done" and await self.verify(box):
-                freed.append(box.name)
-        return freed
+            elif status.state == "done":
+                await self.verify(box)
 
     async def _offer_screen(self, box: Box, problem: str) -> None:
         """A click is needed in Setup Assistant: offer the box's screen to the person responsible for the stock
@@ -440,9 +440,9 @@ class Macs:
         return found
 
     async def verify(self, box: Box, confirmed: str | None = None) -> bool:
-        """Free the box only when its new installation is proven (ADR-325 section 7); else it is `failed`. The host
-        key is pinned only when it is the box's stored key or matches `confirmed`, the fingerprint the operator read
-        on the box itself; any other key waits in `setup` for that confirmation (`agent-runner mac ready`)."""
+        """Free the box only when its new installation is proven (ADR-325 section 7); else it is `failed`, or `setup`
+        while a new host key waits for its confirmation. The host key is pinned only when it is the box's stored key
+        or matches `confirmed`, the fingerprint the operator read on the box itself (`agent-runner mac ready`)."""
         try:
             host_key = await self.deps.control.host_key(box)
         except (RunnerError, OSError) as error:
@@ -492,7 +492,7 @@ class Macs:
     async def _await_confirmation(self, box: Box) -> None:
         """A host key the runner has not pinned before: the box waits in `setup` until the operator confirms the
         key's fingerprint read on the box itself; its screen is offered for that (ADR-325 section 7)."""
-        problem = CONFIRM_HOST_KEY.format(name=box.name)
+        problem = SET_UP.format(name=box.name)
         await records.set_box(self.deps.db, box.id, state="setup", state_since=self.deps.now(), problem=problem)
         self.deps.log(f"runner.mac host_key_unconfirmed box={box.name}")
         await self._offer_screen(box, problem)
