@@ -36,6 +36,7 @@ def _entry(
     seq: int,
     kind: str,
     by: UUID,
+    *,
     subject: UUID | None = None,
     **fields: str,
 ) -> None:
@@ -78,7 +79,7 @@ def test_the_migration_ends_the_open_invitations_of_a_former_admin(hub_db: HubDa
     assert run_migrate(hub_db.migrate_env(), directory=previous) == (f"applied {len(files)}", 0)
     early = _at(4)
     with hub_db.connect(hub_db.writer_role, autocommit=True) as writer:
-        _entry(writer, ORG, 0, "genesis", FOUNDER, FOUNDER)
+        _entry(writer, ORG, 0, "genesis", FOUNDER, subject=FOUNDER)
         _entry(writer, ORG, 1, "invite", ADMIN, invite_id="demoted")
         _invite(writer, "demoted", ORG, 1, ADMIN)  # open when its creator was demoted at 5
         _entry(writer, ORG, 2, "invite", FOUNDER, invite_id="founder")
@@ -87,12 +88,12 @@ def test_the_migration_ends_the_open_invitations_of_a_former_admin(hub_db: HubDa
         _invite(writer, "used", ORG, 3, ADMIN, used=True)
         _entry(writer, ORG, 4, "invite_revoke", FOUNDER, invite_id="revoked")
         _invite(writer, "revoked", ORG, 0, ADMIN, revoked=early)  # keeps its own revocation
-        _entry(writer, ORG, 5, "role", FOUNDER, ADMIN, role="member")
-        _entry(writer, ORG, 6, "role", FOUNDER, ADMIN, role="admin")
+        _entry(writer, ORG, 5, "role", FOUNDER, subject=ADMIN, role="member")
+        _entry(writer, ORG, 6, "role", FOUNDER, subject=ADMIN, role="admin")
         _entry(writer, ORG, 7, "invite", ADMIN, invite_id="removed")
         _invite(writer, "removed", ORG, 7, ADMIN)  # created after the promotion, open when its creator left at 8
-        _entry(writer, ORG, 8, "remove", ADMIN, ADMIN)
-        _entry(writer, OTHER_ORG, 0, "genesis", ADMIN, ADMIN)
+        _entry(writer, ORG, 8, "remove", ADMIN, subject=ADMIN)
+        _entry(writer, OTHER_ORG, 0, "genesis", ADMIN, subject=ADMIN)
         _entry(writer, OTHER_ORG, 1, "invite", ADMIN, invite_id="elsewhere")
         _invite(writer, "elsewhere", OTHER_ORG, 1, ADMIN)  # its creator is still an admin of that org
         _invite(writer, "platform", None, None, ADMIN)
