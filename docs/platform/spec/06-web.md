@@ -1653,8 +1653,9 @@ stored credentials (§8.2) shows the record with its length.
   devices at 10 000 (`devices_truncated`) it says "Showing the first N devices; the hub has more".
 - Charts (uPlot) via `GET /v1/monitoring/series?range=`: ranges 15 min, 1 h, 6 h, 24 h, 7 d, 30 d, 90 d; the hub
   answers each range's window and whether it read raw samples or rollups, which the line under the range switch names
-  once the first chart is loaded; the network chart shows the hub's rate metrics; legend and
-  tooltips; values with units; accessible data table toggle. The data table shows at most the bucket count of the
+  once the first chart is loaded; a chart with two metrics reads the second with the window (`from`, `to`, `step`)
+  the hub answered for the first, so both have the same buckets; the network chart shows the hub's rate metrics;
+  legend and tooltips; values with units; accessible data table toggle. The data table shows at most the bucket count of the
   longest range (360 rows, newest first) and says how many points it shows when a series has more.
 
 ### 9.2 Audit

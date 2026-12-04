@@ -5,6 +5,7 @@
 // layout (sparklines; the uPlot chart itself is covered in the browser).
 import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import figures from '../../../contracts/fixtures/api/monitoring-overview.response/valid/figures.json';
 import { putEvents } from '../../src/core/store/slices/events';
 import { setActiveOrg } from '../../src/core/store/slices/session';
 import { frames, RELOAD_MS } from '../../src/core/store/slices/monitoring';
@@ -206,6 +207,38 @@ describe('monitoring screen', () => {
     expect(screen.getByTestId('monitoring.devices')).toHaveAttribute('data-total', '5');
   });
 
+  it('shows the hub figures of the shared overview fixture: warnings, low capacity, rates, tree and unassigned', async () => {
+    // contracts/fixtures/api/monitoring-overview.response/valid/figures.json: the hub tests produce it, the agent tool
+    // prints it
+    const t = await setup({ body: () => figures });
+    await screen.findAllByTestId('monitoring.device');
+    const [low, ok] = figures.devices.map((item) => item.device_id);
+    expect(screen.getByTestId('monitoring.capacity-warning')).toHaveTextContent('Capacity low on 1 device(s)');
+    expect(screen.getByTestId('monitoring.memory-warning')).toHaveTextContent(/^1 VM\(s\) need attention/);
+    // the hub's reason `cpu`: the device with the load above its bound carries the badge, the other one none
+    expect(within(device(low!)).getByTestId('monitoring.device.capacity-low')).toHaveTextContent('Capacity low');
+    expect(within(device(ok!)).queryByTestId('monitoring.device.capacity-low')).toBeNull();
+    // the hub's rates of the newest sample; without them the totals
+    expect(within(device(low!)).getByTestId('monitoring.device.network')).toHaveTextContent('↓ 1,000 B/s ↑ 2.0 KiB/s');
+    expect(within(device(ok!)).getByTestId('monitoring.device.network')).toHaveTextContent('↓ 100 B ↑ 200 B total');
+    // the session below the VM its row names
+    fireEvent.click(within(device(low!)).getByTestId('monitoring.device.vms-toggle'));
+    expect(screen.getAllByTestId('monitoring.vm').map((node) => node.dataset.vm)).toEqual(['vm-0a000071']);
+    fireEvent.click(within(vm('vm-0a000071')).getByTestId('monitoring.vm.sessions-toggle'));
+    expect(vm('vm-0a000071').nextElementSibling).toBe(session(figures.sessions[0]!.session_id));
+    // the hub's count of the unassigned entries, and on the subpage exactly those two
+    const link = await screen.findByTestId('monitoring.unassigned.link');
+    expect(link).toHaveTextContent('Not assigned (2)');
+    fireEvent.click(link);
+    await screen.findByTestId('monitoring.unassigned.screen');
+    expect(t.router.state.location.pathname).toBe(unassignedPath(t.w));
+    await screen.findAllByTestId('monitoring.session');
+    expect(screen.getAllByTestId('monitoring.vm').map((node) => node.dataset.vm)).toEqual(['vm-0a000079']);
+    expect(screen.getAllByTestId('monitoring.session').map((node) => node.dataset.session)).toEqual([
+      figures.sessions[1]!.session_id,
+    ]);
+  });
+
   it('shows the unassigned entries on their subpage with the same rows, charts and live values', async () => {
     vi.useFakeTimers({ shouldAdvanceTime: false, toFake: ['Date'] });
     const t = await setup();
@@ -405,7 +438,13 @@ describe('chart panel', () => {
     t.w.client.on('GET /v1/monitoring/series', (_body, target) => {
       const query = new URL(target, 'https://hub.example').searchParams;
       const metric = query.get('metric');
-      const window = { from: iso(t.now - 3_600_000), to: iso(t.now), ...windows[query.get('range')!]! };
+      const range = query.get('range');
+      // a further metric of a chart comes with the window the hub answered for the first one
+      const step = Number(query.get('step'));
+      const window =
+        range === null
+          ? { from: query.get('from')!, to: query.get('to')!, step, rollup: step >= 300 }
+          : { from: iso(t.now - 3_600_000), to: iso(t.now), ...windows[range]! };
       if (metric === 'mem_used_bytes' && failMemory) throw new HubError('request_invalid', 400);
       if (metric === 'disk_used_bytes') return new Promise(() => undefined);
       if (metric === 'net_rx_rate' || metric === 'net_tx_rate') return { points: [], ...window };
@@ -454,14 +493,24 @@ describe('chart panel', () => {
       expect(panel.getByTestId('monitoring.range.source')).toHaveTextContent('5-minute averages, one point per 2 h'),
     );
     await waitFor(() => expect(panel.queryByTestId('monitoring.chart.error')).toBeNull());
-    // the client asks for ranges; the hub chooses the windows
+    // the client asks for the first metric of a chart by range (the hub chooses the window), a further metric with the
+    // window the hub answered for the first one, so both have the same buckets
     const asked = t.w.client.of('GET /v1/monitoring/series').map((call) => {
       const query = new URL(call.target, 'https://hub.example').searchParams;
-      return [query.get('range'), query.get('from'), query.get('step')];
+      return [query.get('metric'), query.get('range'), query.get('from'), query.get('step')];
     });
+    const byRange = asked.filter(([, range]) => range !== null);
+    const byWindow = asked.filter(([, range]) => range === null);
     // the arrow keys passed 15 min and 90 days on their way: each asked once while it was shown
-    expect(new Set(asked.map(([range]) => range))).toEqual(new Set(['1h', '15m', '90d', '30d']));
-    expect(asked.every(([, from, step]) => from === null && step === null)).toBe(true);
+    expect(new Set(byRange.map(([, range]) => range))).toEqual(new Set(['1h', '15m', '90d', '30d']));
+    expect(byRange.every(([, , from, step]) => from === null && step === null)).toBe(true);
+    expect(new Set(byRange.map(([metric]) => metric))).toEqual(
+      new Set(['cpu_ratio', 'mem_used_bytes', 'disk_used_bytes', 'net_rx_rate']),
+    );
+    // memory failed or was not read yet, disk never answered: their second metric waits; the network's second metric
+    // came with the hub's window of its first
+    expect(byWindow).toContainEqual(['net_tx_rate', null, iso(t.now - 3_600_000), '7200']);
+    expect(new Set(byWindow.map(([metric]) => metric))).toEqual(new Set(['net_tx_rate', 'mem_limit_bytes']));
     fireEvent.click(first.getAllByTestId('monitoring.device.charts-toggle')[0]!);
     expect(first.queryByTestId('monitoring.charts')).toBeNull();
     expect(Object.keys(t.w.store.getState().monitoring.series).filter((key) => key.includes(DEV))).toEqual([]);
@@ -479,7 +528,12 @@ describe('chart panel', () => {
     await waitFor(() => expect(session(S3)).toBeDefined());
     const s3 = within(session(S3));
     fireEvent.click(s3.getByTestId('monitoring.session.charts-toggle'));
-    const disk = await waitFor(() => s3.getAllByTestId('monitoring.chart').find((n) => n.dataset.chart === 'disk')!);
+    // the disk chart once both its series are loaded (the second with the window of the first)
+    const disk = await waitFor(() => {
+      const found = s3.queryAllByTestId('monitoring.chart').find((n) => n.dataset.chart === 'disk');
+      expect(found).toBeDefined();
+      return found!;
+    });
     expect(within(disk).getByRole('heading')).toHaveTextContent('Workspace');
     expect(within(disk).getByTestId('monitoring.chart.sparkline')).toHaveTextContent('Used: 3.0 GiB');
   });

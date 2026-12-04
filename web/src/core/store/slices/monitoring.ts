@@ -134,24 +134,61 @@ export async function loadOverview(context: MonitoringContext, org: string): Pro
   }
 }
 
-/** Reads one series (`GET /v1/monitoring/series`) into the slice under `seriesKey(request)`. */
-export async function loadSeries(context: MonitoringContext, request: SeriesRequest): Promise<void> {
+/** The series reads in flight per store and key (a second load of a key waits for the first). */
+const loading = new WeakMap<Store, Map<string, Promise<void>>>();
+
+/**
+ * Reads one series (`GET /v1/monitoring/series`) into the slice under `seriesKey(request)`: by its range, or with
+ * `window` (a further metric of a chart, `loadChart`). A key that is loaded already is not read again; one that is
+ * loading is waited for.
+ */
+export function loadSeries(
+  context: MonitoringContext,
+  request: SeriesRequest,
+  window: HubWindow | null = null,
+): Promise<void> {
   const { store } = context;
-  const generation = store.generation;
   const key = seriesKey(request);
+  const reading = loading.get(store) ?? new Map<string, Promise<void>>();
+  loading.set(store, reading);
+  const previous = store.getState().monitoring.series[key];
+  if (previous?.status === 'ready') return Promise.resolve();
+  // an entry is `loading` only while its read is in flight (the read ends with `ready`, `error` or no entry)
+  if (previous?.status === 'loading') return reading.get(key)!;
+  const generation = store.generation;
   const put = (entry: SeriesEntry) =>
     store.update('monitoring', (state) => ({ ...state, series: { ...state.series, [key]: entry } }));
-  const previous = store.getState().monitoring.series[key];
-  if (previous?.status === 'ready' || previous?.status === 'loading') return;
-  put({ status: 'loading', code: null, points: [], window: null });
-  // a chart that closed meanwhile dropped its entry: the answer is not stored again
-  const wanted = () => store.generation === generation && Object.hasOwn(store.getState().monitoring.series, key);
-  try {
-    const { points, window } = parseSeries(await context.client.request('GET', seriesTarget(request)));
-    if (wanted()) put({ status: 'ready', code: null, points, window });
-  } catch (error) {
-    if (wanted()) put({ status: 'error', code: sendErrorCode(error), points: [], window: null });
-  }
+  const pending: SeriesEntry = { status: 'loading', code: null, points: [], window: null };
+  put(pending);
+  // a chart that closed meanwhile dropped its entry (and one that opened again made a new one): the answer is not stored
+  const wanted = () => store.generation === generation && store.getState().monitoring.series[key] === pending;
+  const run = async (): Promise<void> => {
+    try {
+      const answer = parseSeries(await context.client.request('GET', seriesTarget(request, window)));
+      if (wanted()) put({ status: 'ready', code: null, points: answer.points, window: answer.window });
+    } catch (error) {
+      if (wanted()) put({ status: 'error', code: sendErrorCode(error), points: [], window: null });
+    }
+  };
+  const read: Promise<void> = run().finally(() => {
+    if (reading.get(key) === read) reading.delete(key);
+  });
+  reading.set(key, read);
+  return read;
+}
+
+/**
+ * Reads the series of one chart (one request per metric, same range): the first by its range, every further one with
+ * the window the hub answered for the first, so all metrics of the chart have the same buckets (a range read at a step
+ * boundary would otherwise answer the next window for one of them). Without the first series none of the others.
+ */
+export async function loadChart(context: MonitoringContext, requests: readonly SeriesRequest[]): Promise<void> {
+  const [first, ...rest] = requests;
+  if (first === undefined) return;
+  await loadSeries(context, first);
+  const entry = context.store.getState().monitoring.series[seriesKey(first)];
+  if (entry?.status !== 'ready') return;
+  await Promise.all(rest.map((request) => loadSeries(context, request, entry.window)));
 }
 
 /** Drops the series under `keys` (a chart panel closed or moved to another window). */

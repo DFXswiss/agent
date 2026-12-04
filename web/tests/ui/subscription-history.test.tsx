@@ -7,10 +7,9 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createI18n } from '../../src/core/i18n';
-import { seriesWindow } from '../../src/core/monitoring/series';
 import { HubError } from '../../src/core/net/signedFetch';
 import { setPhase } from '../../src/core/store/slices/session';
-import { historyRange, historyTarget } from '../../src/core/subscriptions/history';
+import { historyRange, historyTarget, historyWindow } from '../../src/core/subscriptions/history';
 import { PREVIEW_MS } from '../../src/core/subscriptions/preview';
 import { KIND } from '../../src/core/subscriptions/subscriptions';
 import { I18nProvider } from '../../src/ui/i18n';
@@ -41,7 +40,7 @@ const iso = (at: number) => new Date(at).toISOString();
 const HISTORY = 'GET /v1/me/subscriptions/history';
 const SUB = '0190f000-0000-7000-8000-000000000501';
 /** The range read at the time of the app's clock (`T0` in the test world). */
-const DAY = seriesWindow(historyRange('24h'), T0);
+const DAY = historyWindow(historyRange('24h'), T0);
 /** In the step before the newest: it counts there and, half an hour at most, in the newest one too. */
 const MEASURED = DAY.to - 2 * DAY.step * 1000 + 60_000;
 
@@ -272,7 +271,7 @@ describe('the course of "net free"', () => {
     ).toEqual(['1 h', '5 h', '24 h', '7 days', '30 days', '90 days']);
     // the default stays 24 h
     expect(section).toHaveAttribute('data-range', '24h');
-    const hour = seriesWindow(historyRange('1h'), T0);
+    const hour = historyWindow(historyRange('1h'), T0);
     expect(historyTarget(hour)).toContain('&step=300');
     fireEvent.click(within(section).getByTestId('subscriptions.history.range.1h'));
     await waitFor(() => expect(t.client.of(HISTORY).at(-1)!.target).toBe(historyTarget(hour)));
@@ -286,7 +285,7 @@ describe('the course of "net free"', () => {
     fireEvent.keyDown(switcher, { key: 'ArrowRight' });
     expect(section).toHaveAttribute('data-range', '5h');
     expect(within(section).getByTestId('subscriptions.history.range.5h')).toHaveFocus();
-    const five = seriesWindow(historyRange('5h'), T0);
+    const five = historyWindow(historyRange('5h'), T0);
     await waitFor(() => expect(t.client.of(HISTORY).at(-1)!.target).toBe(historyTarget(five)));
     fireEvent.click(await within(section).findByTestId('monitoring.chart.table-toggle'));
     expect(within(section).getAllByTestId('monitoring.chart.table.row')).toHaveLength(60);

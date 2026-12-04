@@ -319,7 +319,7 @@ def history(account: Account, range_id: str, fable: bool, ahead: bool) -> dict[s
         raise PlatformError("invalid_argument", reason="range")
     seconds, step = RANGES[range_id]
     now = now_ms()
-    # the window ends with the step that holds now, as the web's `seriesWindow`
+    # the window ends with the step that holds now, as the web's `historyWindow`
     until = (now // (step * 1000) + 1) * step * 1000
     since = until - seconds * 1000
     query = urlencode({"since": _text(since), "until": _text(until), "step": str(step)})

@@ -1,6 +1,7 @@
 // U-WEB-monitoring-overview: shapes, live samples, freshness (stale > 60 s), the hub's network rates, the VM of each
 // session and the summary, and the tree device → VM → session (06-web.md section 9.1, 08-monitoring.md section 6).
 import { describe, expect, it } from 'vitest';
+import figures from '../../../../contracts/fixtures/api/monitoring-overview.response/valid/figures.json';
 import {
   applySamples,
   buildTree,
@@ -256,6 +257,38 @@ describe('derived values', () => {
     expect(contextShare(usage())).toBe(0.25);
     expect(contextShare(usage({ context_window_tokens: 0 }))).toBeNull();
     expect(costUsd(usage())).toBeCloseTo(0.012345);
+  });
+});
+
+describe('the hub figures of the overview (shared fixture)', () => {
+  it('takes the summary, the low reasons, the rates and the VM of each session as the hub serves them', () => {
+    // contracts/fixtures/api/monitoring-overview.response/valid/figures.json: the hub tests produce it, the agent tool
+    // prints it
+    const overview = parseOverview(figures);
+    expect(overview.summary).toEqual({ capacity_low: 1, memory_alarms: 1, unassigned: 2 });
+    const [low, ok] = overview.devices;
+    expect([low!.capacity_low, low!.capacity_low_reasons, low!.cpu_use!.short, low!.memory_use.short]).toEqual([
+      true,
+      ['cpu'],
+      true,
+      false,
+    ]);
+    expect([ok!.capacity_low, ok!.capacity_low_reasons]).toEqual([false, []]);
+    expect(netRates(low!)).toEqual({ rx: 1000, tx: 2000 });
+    expect(netRates(ok!)).toBeNull();
+    const tree = buildTree(overview);
+    expect(tree.devices.map((node) => [node.device.device_id, node.vms.map((item) => item.vm.vm_id)])).toEqual([
+      ['01930014-0000-7000-8000-000000000071', ['vm-0a000071']],
+      ['01930014-0000-7000-8000-000000000072', []],
+    ]);
+    expect(tree.devices[0]!.vms[0]!.sessions.map((item) => item.session_id)).toEqual([
+      '01930005-0000-7000-8000-000000000071',
+    ]);
+    // unassigned (the hub's 2): the VM of an unlisted device and the suspended session without a VM
+    expect(tree.vms.map((node) => node.vm.vm_id)).toEqual(['vm-0a000079']);
+    expect(tree.sessions.map((item) => [item.session_id, item.vm_id])).toEqual([
+      ['01930005-0000-7000-8000-000000000072', null],
+    ]);
   });
 });
 

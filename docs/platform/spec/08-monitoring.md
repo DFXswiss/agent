@@ -289,7 +289,8 @@ no alert rule watches the others, which are read in the audit log and the runner
 A platform device is shared between orgs: other orgs' VMs and sessions are never shown, only device totals.
 API: `GET /v1/monitoring/overview`, `GET /v1/monitoring/series` (`03-api.md` §4.11), SSE `metrics` frames while the
 monitoring screen is open. Ranges offered: 15 min, 1 h, 6 h (raw), 24 h, 7 d, 30 d, 90 d (rollups); the client asks
-by range (`range=`) and the hub answers the window, its step and its source (`agent_hub.monitoring.read.RANGES`).
+by range (`range=`) and the hub answers the window, its step and its source (`agent_hub.monitoring.read.RANGES`);
+the further metric of a chart is read with that window, so both metrics have the same buckets.
 Every figure the screen shows is the hub's: the capacity reasons and use of a device (`03-api.md` §4.6.2), the
 network rates of a sample (`net_rx_rate`/`net_tx_rate`, bytes per second since the entity's sample before, null
 without one or after a counter reset; computed when a sample is read, never stored, so samples stored before them get

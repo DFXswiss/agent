@@ -1,52 +1,28 @@
 // Time series of the monitoring charts (03-api.md section 4.11, 08-monitoring.md section 6): the charts ask the hub for a
 // range by its ID (`range=`, the ranges 15 min, 1 h, 6 h, 24 h, 7, 30, 90 days) and the hub answers the window of that
 // range – its step, its start and end, and whether it read the raw samples or the 5-minute rollups – with the points. A
-// chart shows one or two metrics of one entity, each read with its own request; the network chart reads the hub's rate
-// metrics (`net_rx_rate`, `net_tx_rate`: bytes per second between buckets). `RANGES` with its steps and `seriesWindow`
-// remain for the history of "My subscriptions" (`core/subscriptions/history.ts`), which reads its own route.
+// chart shows one or two metrics of one entity: the first metric is read by the range, every further one with the
+// window the hub answered for the first (`from`/`to`/`step`), so all metrics of a chart share its buckets
+// (`chartRequests`). The network chart reads the hub's rate metrics (`net_rx_rate`, `net_tx_rate`: bytes per second
+// between buckets). The client knows a range only by its ID (`RANGES`, the buttons of the range switch); its length,
+// step and source are the hub's (`agent_hub.monitoring.read.RANGES`).
+import { formatTime } from '../encoding/time';
 import { HubError } from '../net/signedFetch';
 import { isRecord } from '../registry';
 import type { EntityKind } from './overview';
 
+/** A range of a chart switch: its ID (the label `monitoring.range.<id>`). */
 export interface Range {
   readonly id: string;
-  readonly seconds: number;
-  /** Bucket size in seconds. */
-  readonly step: number;
-  /** Read from the rollups (older than the raw retention). */
-  readonly rollup: boolean;
 }
 
-export const RANGES: readonly Range[] = [
-  { id: '15m', seconds: 900, step: 15, rollup: false },
-  { id: '1h', seconds: 3600, step: 15, rollup: false },
-  { id: '6h', seconds: 21_600, step: 60, rollup: false },
-  { id: '24h', seconds: 86_400, step: 300, rollup: true },
-  { id: '7d', seconds: 604_800, step: 1800, rollup: true },
-  { id: '30d', seconds: 2_592_000, step: 7200, rollup: true },
-  { id: '90d', seconds: 7_776_000, step: 21_600, rollup: true },
-];
+export const RANGES: readonly Range[] = ['15m', '1h', '6h', '24h', '7d', '30d', '90d'].map((id) => ({ id }));
 
 export const DEFAULT_RANGE = '1h';
 
 /** The range with `id` (the default range for an unknown one). */
 export function rangeOf(id: string | null): Range {
   return RANGES.find((range) => range.id === id) ?? RANGES.find((range) => range.id === DEFAULT_RANGE)!;
-}
-
-export interface SeriesWindow {
-  /** Unix ms, inclusive. */
-  readonly from: number;
-  /** Unix ms, exclusive. */
-  readonly to: number;
-  readonly step: number;
-}
-
-/** The window of `range` that ends with the bucket holding `now`. */
-export function seriesWindow(range: Range, now: number): SeriesWindow {
-  const stepMs = range.step * 1000;
-  const to = (Math.floor(now / stepMs) + 1) * stepMs;
-  return { from: to - range.seconds * 1000, to, step: range.step };
 }
 
 export type Metric =
@@ -85,24 +61,32 @@ export interface SeriesRequest {
 export const seriesKey = (request: SeriesRequest): string =>
   [request.kind, request.id, request.metric, request.range].join(' ');
 
-export function seriesTarget(request: SeriesRequest): string {
-  const query = new URLSearchParams({
-    entity_kind: request.kind,
-    entity_id: request.id,
-    metric: request.metric,
-    range: request.range,
-  });
+/** The window the hub answered for a range: its start and end (unix ms), its step (s) and whether it was read from the
+ *  5-minute rollups. */
+export interface HubWindow {
+  /** Unix ms, inclusive. */
+  readonly from: number;
+  /** Unix ms, exclusive. */
+  readonly to: number;
+  readonly step: number;
+  readonly rollup: boolean;
+}
+
+/** The target of a series request: by its range, or – for a further metric of a chart – with the window the hub
+ *  answered for the chart's first metric, so that both have the same buckets. */
+export function seriesTarget(request: SeriesRequest, window: HubWindow | null = null): string {
+  const query = new URLSearchParams({ entity_kind: request.kind, entity_id: request.id, metric: request.metric });
+  if (window === null) query.set('range', request.range);
+  else {
+    query.set('from', formatTime(window.from));
+    query.set('to', formatTime(window.to));
+    query.set('step', String(window.step));
+  }
   return `/v1/monitoring/series?${query.toString()}`;
 }
 
 /** `[unix ms, value]`. */
 export type Point = readonly [number, number | null];
-
-/** The window the hub answered for a range: its start and end (unix ms), its step (s) and whether it was read from the
- *  5-minute rollups. */
-export interface HubWindow extends SeriesWindow {
-  readonly rollup: boolean;
-}
 
 /** The points of a series response; a malformed body is `unavailable`, malformed points are left out. */
 export function parsePoints(body: unknown): Point[] {

@@ -14,41 +14,19 @@ import {
   rangeOf,
   seriesKey,
   seriesTarget,
-  seriesWindow,
 } from '../../../src/core/monitoring/series';
 import { HubError } from '../../../src/core/net/signedFetch';
 import { DEV, iso, T0 } from './fixtures';
 
-const RAW_RETENTION_S = 7 * 3600; // the hub's raw retention (HOT-37)
-/** A raw window ends up to one step after the browser's clock and reaches the hub later; the hub's clock may run ahead. */
-const RAW_MARGIN_S = 30 * 60;
-
-describe('ranges and windows', () => {
-  it('offers the ranges of 08 section 6 within the hub limits', () => {
-    expect(RANGES.map((range) => range.id)).toEqual(['15m', '1h', '6h', '24h', '7d', '30d', '90d']);
-    for (const range of RANGES) {
-      expect(range.rollup).toBe(range.seconds > RAW_RETENTION_S - RAW_MARGIN_S);
-      if (!range.rollup) expect(range.seconds + range.step + RAW_MARGIN_S).toBeLessThanOrEqual(RAW_RETENTION_S);
-      expect(range.step).toBeGreaterThanOrEqual(range.rollup ? 300 : 15);
-      if (range.rollup) expect(range.step % 300).toBe(0);
-      expect(range.seconds / range.step).toBeLessThanOrEqual(400);
-    }
-    expect(rangeOf('7d').id).toBe('7d');
+describe('ranges and requests', () => {
+  it('knows the ranges of 08 section 6 by their IDs only (the hub owns length, step and source)', () => {
+    expect(RANGES).toEqual(['15m', '1h', '6h', '24h', '7d', '30d', '90d'].map((id) => ({ id })));
+    expect(rangeOf('7d')).toBe(RANGES[4]);
     expect(rangeOf(null).id).toBe(DEFAULT_RANGE);
     expect(rangeOf('2y').id).toBe(DEFAULT_RANGE);
   });
 
-  it('aligns the window to the step and ends after now', () => {
-    const range = rangeOf('1h');
-    const now = T0 + 7_500;
-    const window = seriesWindow(range, now);
-    expect(window.to).toBe(T0 + 15_000);
-    expect(window.to - window.from).toBe(3600_000);
-    expect(window.step).toBe(15);
-    expect(seriesWindow(range, T0 + 14_999)).toEqual(window);
-  });
-
-  it('asks the hub for a range by its ID', () => {
+  it('asks the hub for a range by its ID, a further metric with the window of the first', () => {
     const request = { kind: 'device' as const, id: DEV, metric: 'cpu_ratio' as const, range: '15m' };
     const url = new URL(seriesTarget(request), 'https://hub.example');
     expect(url.pathname).toBe('/v1/monitoring/series');
@@ -59,6 +37,16 @@ describe('ranges and windows', () => {
       range: '15m',
     });
     expect(seriesKey(request)).toBe(`device ${DEV} cpu_ratio 15m`);
+    const window = { from: T0 - 900_000, to: T0, step: 15, rollup: false };
+    const second = new URL(seriesTarget({ ...request, metric: 'net_tx_rate' }, window), 'https://hub.example');
+    expect(Object.fromEntries(second.searchParams)).toEqual({
+      entity_kind: 'device',
+      entity_id: DEV,
+      metric: 'net_tx_rate',
+      from: iso(T0 - 900_000),
+      to: iso(T0),
+      step: '15',
+    });
   });
 });
 

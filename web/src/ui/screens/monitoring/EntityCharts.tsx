@@ -1,7 +1,8 @@
 // The charts of one device, VM or session (06-web.md section 9.1, 08-monitoring.md section 6): a range switch (15 min,
 // 1 h, 6 h, 24 h, 7, 30, 90 days) and the charts CPU, memory, disk (workspace for a session) and network, each with
 // legend, tooltip and data table. The series are read by range when the panel opens or the range changes; the hub
-// answers the window of the range, and the line under the switch says what it read (raw samples or 5-minute rollups,
+// answers the window of the range (a chart's further metric is read with the window of its first, `loadChart`), and
+// the line under the switch says what it read (raw samples or 5-minute rollups,
 // one point per step) once the first chart is loaded. The slice keeps only the series of the shown range.
 import { useEffect, useMemo, useState } from 'react';
 import type { EntityKind } from '../../../core/monitoring/overview';
@@ -14,7 +15,7 @@ import {
   seriesKey,
   type SeriesRequest,
 } from '../../../core/monitoring/series';
-import { dropSeries, loadSeries, selectChart } from '../../../core/store/slices/monitoring';
+import { dropSeries, loadChart, selectChart } from '../../../core/store/slices/monitoring';
 import { useStore } from '../../hooks/useStore';
 import { useI18n } from '../../i18n';
 import { useAppEnv } from '../../shell/context';
@@ -84,7 +85,8 @@ export function EntityCharts(props: { readonly kind: EntityKind; readonly id: st
   );
   useEffect(() => {
     const all = requests.flatMap((chart) => chart.requests);
-    for (const request of all) void loadSeries(app.tasks, request);
+    // per chart the first metric by range, the others with the window the hub answered for it (same buckets)
+    for (const chart of requests) void loadChart(app.tasks, chart.requests);
     return () => dropSeries(app.store, all.map(seriesKey));
   }, [app, requests]);
   return (

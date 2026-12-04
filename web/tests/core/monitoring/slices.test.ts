@@ -19,6 +19,7 @@ import {
 import {
   dropSeries,
   frames,
+  loadChart,
   loadOverview,
   loadSeries,
   orgMonitoring,
@@ -214,7 +215,8 @@ describe('monitoring slice', () => {
     const gate = deferred<unknown>();
     t.client.on('GET /v1/monitoring/series', () => gate.promise);
     const first = loadSeries(t.context, request);
-    await loadSeries(t.context, request);
+    // a second load of the key waits for the read in flight
+    expect(loadSeries(t.context, request)).toBe(first);
     expect(t.client.calls).toHaveLength(1);
     t.store.reset();
     gate.resolve({ points: [], ...WINDOW });
@@ -251,6 +253,74 @@ describe('monitoring slice', () => {
     expect(ready.data!.series.map((item) => item.values)).toEqual([[5], [8]]);
     t.store.update('monitoring', (state) => ({ ...state, orgs: { ...state.orgs } }));
     expect(select(t.store.getState())).toBe(ready);
+  });
+
+  it('reads the further metric of a chart with the window the hub answered for the first (same buckets)', async () => {
+    const t = setup();
+    const network = CHARTS.find((chart) => chart.id === 'network')!;
+    const requests = network.metrics.map((metric) => ({ kind: 'device' as const, id: DEV, metric, range: '15m' }));
+    // the first read lands in one window; a later read by range would already answer the next one
+    let next = { ...WINDOW };
+    t.client.on('GET /v1/monitoring/series', (_body, target) => {
+      const query = new URL(target, 'https://hub.example').searchParams;
+      const window = query.has('range')
+        ? next
+        : { from: query.get('from')!, to: query.get('to')!, step: Number(query.get('step')), rollup: false };
+      next = { ...WINDOW, from: iso(T0), to: iso(T0 + 900_000) };
+      const at = Date.parse(window.from);
+      return { points: [[iso(at), query.get('metric') === 'net_rx_rate' ? 1000 : 2000]], ...window };
+    });
+    await loadChart(t.context, requests);
+    const targets = t.client.of('GET /v1/monitoring/series').map((call) => call.target);
+    expect(targets).toHaveLength(2);
+    expect(targets[0]).toContain('metric=net_rx_rate&range=15m');
+    expect(Object.fromEntries(new URL(targets[1]!, 'https://hub.example').searchParams)).toEqual({
+      entity_kind: 'device',
+      entity_id: DEV,
+      metric: 'net_tx_rate',
+      from: WINDOW.from,
+      to: WINDOW.to,
+      step: '15',
+    });
+    const chart = selectChart(network, requests)(t.store.getState());
+    expect(chart.window).toEqual(HUB_WINDOW);
+    expect(chart.data).toEqual({
+      x: [(T0 - 900_000) / 1000],
+      series: [
+        { metric: 'net_rx_rate', values: [1000] },
+        { metric: 'net_tx_rate', values: [2000] },
+      ],
+    });
+    // loaded already: no read again; no requests: nothing
+    await loadChart(t.context, requests);
+    await loadChart(t.context, []);
+    expect(t.client.of('GET /v1/monitoring/series')).toHaveLength(2);
+  });
+
+  it('reads no further metric of a chart whose first series failed or was dropped', async () => {
+    const t = setup();
+    const memory = CHARTS.find((chart) => chart.id === 'memory')!;
+    const requests = memory.metrics.map((metric) => ({ kind: 'vm' as const, id: 'vm-1', metric, range: '24h' }));
+    t.client.on('GET /v1/monitoring/series', () => {
+      throw new HubError('not_found', 404);
+    });
+    await loadChart(t.context, requests);
+    expect(t.client.calls).toHaveLength(1);
+    expect(selectChart(memory, requests)(t.store.getState())).toMatchObject({ status: 'error', code: 'not_found' });
+    // dropped while the first loaded, and opened again: only the new read goes on to the second metric
+    dropSeries(t.store, requests.map(seriesKey));
+    const gates = [deferred<unknown>(), deferred<unknown>()];
+    const answers = [...gates.map((gate) => () => gate.promise), () => ({ points: [], ...WINDOW })];
+    t.client.on('GET /v1/monitoring/series', () => answers.shift()!());
+    const closed = loadChart(t.context, requests);
+    dropSeries(t.store, requests.map(seriesKey));
+    const opened = loadChart(t.context, requests);
+    gates[0]!.resolve({ points: [], ...WINDOW });
+    await closed;
+    gates[1]!.resolve({ points: [], ...WINDOW });
+    await opened;
+    expect(t.client.calls.map((call) => call.target.includes('range=24h'))).toEqual([true, true, true, false]);
+    expect(selectChart(memory, requests)(t.store.getState()).status).toBe('ready');
   });
 
   it('follows the VM of a listed session from session frames', async () => {

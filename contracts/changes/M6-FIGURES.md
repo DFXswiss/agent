@@ -26,8 +26,11 @@ web client and the agent tool refuse an answer without them (the old form, see t
   `api/org-devices.response/valid/capacity-figures.json`, `api/monitoring-overview.response/valid/figures.json`,
   `api/platform-fleet.response/valid/figures.json`, `api/monitoring-series.response/valid/range.json`.
 - The old forms are refused: `org-devices.response/invalid/without-capacity-figures.json` and
-  `low-reason-unknown.json`, `monitoring-overview.response/invalid/without-summary.json`, `session-without-vm.json`
-  and `sample-without-rates.json`, `platform-fleet.response/invalid/without-groups-and-summary.json`,
+  `low-reason-unknown.json`, a device row without the capacity figures in every other device list
+  (`invalid/device-without-capacity-figures.json` of `monitoring-overview.response`, `platform-fleet.response`,
+  `workgroup-get.response` and `workgroup-device-candidates.response`),
+  `monitoring-overview.response/invalid/without-summary.json`, `session-without-vm.json` and
+  `sample-without-rates.json`, `platform-fleet.response/invalid/without-groups-and-summary.json`,
   `monitoring-series.response/invalid/without-window.json`, `monitoring-series.request/invalid/range-unknown.json`,
   `ws/sse/metrics/invalid/sample-without-rates.json`.
 
