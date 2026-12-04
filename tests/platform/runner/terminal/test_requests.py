@@ -213,6 +213,9 @@ def test_a_session_without_its_pane_here_fails_no_terminal() -> None:
     flow.context.terminal_options = options(Wire())
     asyncio.run(terminal.terminal_attach(flow))  # type: ignore[arg-type]
     assert flow.responses == [({"step": "failed", "code": "no_terminal"}, True)]
+    # the session counted as attached from the right check on, so a suspension never races the connecting person
+    assert "0193a000-0000-7000-8000-0000000000ff" in attached.touched()
+    assert attached.sessions() == frozenset()
 
 
 @pytest.mark.parametrize(("status", "out"), [(1, HOST.encode()), (0, b"ssh-rsa AAAA"), (124, b"")])
@@ -430,8 +433,9 @@ def test_a_requester_without_the_right_wakes_nothing_and_learns_nothing() -> Non
 
 def test_readable_reads_the_right_from_the_verified_log(monkeypatch: pytest.MonkeyPatch) -> None:
     rows = {
-        "a": SimpleNamespace(org_id="org-1", wg_id="wg-1"),
-        "b": SimpleNamespace(org_id="org-gone", wg_id="wg-1"),
+        "a": SimpleNamespace(org_id="org-1", wg_id="wg-1", depth=0),
+        "b": SimpleNamespace(org_id="org-gone", wg_id="wg-1", depth=0),
+        "c": SimpleNamespace(org_id="org-1", wg_id="wg-1", depth=1),  # a subagent's pane is never the window's
     }
 
     async def get(_conn: Any, session: str) -> Any:
@@ -470,9 +474,10 @@ def test_readable_reads_the_right_from_the_verified_log(monkeypatch: pytest.Monk
             await terminal.readable(context, "a", "mallory"),
             await terminal.readable(context, "b", "alice"),
             await terminal.readable(context, "unknown", "alice"),
+            await terminal.readable(context, "c", "alice"),
         ]
 
-    assert asyncio.run(main()) == [True, False, False, False]
+    assert asyncio.run(main()) == [True, False, False, False, False]
     assert Book.loaded == 3
 
 

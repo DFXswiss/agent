@@ -6,9 +6,12 @@ The window of the agent tool asks for the person's terminal on the tmux pane of 
 per window, a reconnect of the same window replaces its former one, `requests.service.SLOTS`) and the Ed25519 key the
 tool made for this one connection.
 
-1. The session must run here with its pane (`PANE_STATES`) in a VM of this device, else `failed` `no_terminal`. A main
-   session suspended for idleness is woken first, without a prompt (`prompts.deliver.Deliverer.wake_session`), and its
-   pane is awaited for at most `wake_wait`. While a terminal is attached, the session is never suspended for idleness
+1. The requester must be able to read the session's workgroup in the verified org log and the session must be a main
+   session (`readable`), checked before anything else, else `failed` `no_terminal` (as for a session that is not
+   there: nothing is woken, nothing is said). The session must run here with its pane (`PANE_STATES`) in a VM of this
+   device, else `failed` `no_terminal`. A main session suspended for idleness is woken first, without a prompt
+   (`prompts.deliver.Deliverer.wake_session`), and its pane is awaited for at most `wake_wait`. While a terminal is
+   attached, the session is never suspended for idleness, and its idle time restarts when it leaves
    (`terminal.attached`).
 2. The VM's host key for these connections (`agent-guest-attach.sh hostkey`, `agent_guest.attach`) and a fresh tunnel
    key go to the requester: `{step: "terminal", key, host_key}` (sealed to the requester like every response, never
@@ -106,7 +109,7 @@ async def readable(context: Any, session_id: str, user: str) -> bool:
     a person without the right causes no resume and learns nothing (the hub checks again at the pairing)."""
     async with context.pool.connection() as conn:
         local = await records.get(conn, session_id)
-    if local is None:
+    if local is None or local.depth != 0:  # only the main session's pane (KONZEPT E-56)
         return False
     book = book_for(context)
     async with org_session(context.pool) as conn:
@@ -299,6 +302,12 @@ async def terminal_attach(flow: Flow) -> None:
     if not await opts.readable(flow.context, session, flow.user):
         await _fail(flow, "no_terminal")
         return
+    # from here on a person is connecting: the idle suspension leaves the session alone (wake, host key, pairing)
+    with attached.held(session):
+        await _attach(flow, session, public_key, opts)
+
+
+async def _attach(flow: Flow, session: str, public_key: str, opts: TerminalOptions) -> None:
     vm = await ready(flow, session, opts)
     if vm is None:
         await _fail(flow, "no_terminal")

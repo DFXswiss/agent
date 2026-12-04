@@ -55,7 +55,9 @@ Status: Accepted (2026-11-26)
 - **Tunnel through the hub over the existing signed connection**: both ends open a WebSocket at the hub, signed like
   the device WebSocket – the client `GET /v1/vnc/{request}` (right `owner`; the request must be an active `vnc.open`
   root of the user signed by the user, and the connecting key acts with the user's own identity), the device `GET /v1/device/vnc/{request}` (right `device_addressed`). The hub
-  pairs them (at most 120 s), sends each `{"type":"paired"}` and then copies binary records unchanged until one end
+  pairs them (at most 120 s), sends each `{"type":"paired"}` (changed by ADR-544: the same relay carries the terminal
+  tunnels, whose ends get the pairing message named for them; an end that leaves or sends before the other one joined
+  is let go, a record sent right after its pairing is handed on) and then copies binary records unchanged until one end
   leaves or the request expires. The pairing lives in the memory of the hub process (the hub runs as one process).
 - **End to end encrypted**: each direction has its own key `HKDF-SHA256(key, salt = request ID, "agent-vnc-v1\0" ‖
   c2d|d2c)`; a record is `AES-256-GCM` of a chunk of at most 16 KiB of the RFB stream with the record's number as

@@ -58,7 +58,11 @@ from tests.platform.hub.stream.support import LiveHub, signed_headers
 SRC = Path(__file__).resolve().parents[4] / "src"
 NEEDED = ("sshd", "ssh", "ssh-keygen", "tmux")
 REAL = sys.platform.startswith("linux") and os.geteuid() == 0 and all(shutil.which(name) for name in NEEDED)
-pytestmark = [pytest.mark.linux, pytest.mark.skipif(not REAL, reason="needs root, sshd, ssh, ssh-keygen and tmux")]
+pytestmark = [
+    pytest.mark.linux,
+    pytest.mark.timing,  # it asserts a bound on the time from a key to its echo (CONTRIBUTING: `timing`)
+    pytest.mark.skipif(not REAL, reason="needs root, sshd, ssh, ssh-keygen and tmux"),
+]
 
 TUI = r"""
 import curses, sys
