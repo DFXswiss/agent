@@ -1137,6 +1137,11 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   terminal` aus #329 (HOT-37 Teil 2); lokale Sessions waren nach [E-47](#e-47) Text (Textprotokoll und Texteingabe,
   [ADR-308](adr/308-local-agent-desktop-launcher.md); entfernt nach [E-51](#e-51)); die Prüfung gegen Rückfall ist
   `tests/platform/test_text_only.py` ([contracts/changes/E-46.md](../../contracts/changes/E-46.md)).
+- **Klarstellung (2026-12-04):** Verboten sind nur das Aufzeichnen und das Speichern von Bildschirm-, Terminal- oder
+  Videoinhalten. Die Live-Übertragung von Terminaltext (Zeichen und Farben, etwa tmux über SSH), die nirgends
+  gespeichert wird, ist erlaubt. Auf die Erklärung, dass tmux den Bildschirm als Text überträgt und nie speichert,
+  sagte der Auftraggeber: „ja mach, pr ohne review“. REVIEW.md („Text only (E-46)“) hatte die Regel auf
+  „records, transmits or stores“ ausgeweitet und folgt wieder diesem Wortlaut.
 
 <a id="e-47"></a>
 
