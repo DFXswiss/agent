@@ -2042,10 +2042,13 @@ rename or copy contributes both its old and new path, matching the guard.
 Coordinator A38 mode does not implement policy migrations; a changed
 `.github/a38.json`, `.github/pr-guard.json`, or any path below
 `.github/workflows/` fails loudly before a suite or inventory waiver can publish
-evidence against old base policy. The sole exception is
-`.github/workflows/a38-guard.yml` in an independently confirmed guard-docs change
-set; the guard still requires maintainer policy approval on the current head for
-a bytes change of that file. This blocker is non-recoverable and has no reply checkpoint. A
+evidence against old base policy. The coordinator lets only
+`.github/workflows/a38-guard.yml` through, and only in an independently confirmed
+guard-docs change set, because that set publishes no evidence, only the inventory
+waiver. A bytes change of that file is still a policy migration: the guard
+reports no success, marks nothing Ready and approves no workflow run until a
+maintainer approves the current head, and the coordinator waits for that like
+for any other Ready condition. This blocker is non-recoverable and has no reply checkpoint. A
 legacy same-head report without `base_sha` or `policy_revision` is invalidated
 at readiness and routes the task back to `tests` for current base-bound
 measurement and publication.
