@@ -133,10 +133,12 @@ class FilesError(Exception):
     """A refused import or export; ``code`` is a guest error code (``guest/error.response.json``); ``link`` marks a
     ``path_invalid`` caused by a symbolic link (rather than a file where a directory was expected)."""
 
-    def __init__(self, code: str, *, link: bool = False) -> None:
+    def __init__(self, code: str, *, link: bool = False, cause: str | None = None) -> None:
         super().__init__(code)
         self.code = code
         self.link = link
+        self.cause = cause
+        """Why, as a code, where the code alone does not tell (`unavailable`: `file_changed`, ...)."""
 
 
 @dataclass(frozen=True)
@@ -150,7 +152,7 @@ def owner_of(session: Session) -> Owner:
     try:
         return Owner(session.uid, pwd.getpwuid(session.uid).pw_gid)
     except KeyError:
-        raise FilesError("unavailable") from None
+        raise FilesError("unavailable", cause="owner_unknown") from None
 
 
 def known_key(path: str, sha256: str) -> str:

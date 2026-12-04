@@ -157,6 +157,9 @@ VERIFICATION = Change("FIX-03")
 
 WAITING = Change("HOT-52-waiting")
 """The guest change that knows `waiting` in a `pending` operation answer (HOT-52)."""
+END_TURN = Change("CHECKPOINT-CAUSE")
+"""The guest change that knows the control action `end_turn` and names the cause of a failed export
+(`contexts.checkpoint`)."""
 
 _VERSION_RE = re.compile(r"^(\d+)\.(\d+)\.(\d+)")
 _QUERY = (
