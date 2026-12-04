@@ -791,7 +791,8 @@ pair.
    stays on `readiness` and does not run the command; a different valid head
    raises `PR head does not match clean signed head` without discarding
    evidence; a moved base is reconciled or invalidated and returns to `tests`.
-   Then run `readiness_argv` (cwd = worktree, the check environment below).
+   Then run `readiness_argv` (cwd = worktree, the allow-listed check environment
+   described under the environment context above).
    Stdout must be the fixed JSON readiness contract below (trusted operator
    script output — not model/repo input). After the command, first re-verify
    the clean signed head (`verify_signed_clean_head`): a different head
