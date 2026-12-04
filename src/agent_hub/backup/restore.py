@@ -464,14 +464,55 @@ _PARAMETER = re.compile(r"%\((\w+)\)s")
 _HUB_TABLE = re.compile(r"\bhub\.(\w+)")
 
 
-def _selected_by(rule: TableRule) -> str:
-    """The rule's condition for the file of the selection row `f`: its parameters are that file's ID sets, its
-    subqueries read the staged rows."""
-    where = _HUB_TABLE.sub(lambda found: staging_name(found.group(1)), rule.where)
-    return _PARAMETER.sub(lambda found: f"f.restore_{found.group(1)}", where)
+_SUBQUERY = re.compile(r"(\w+) IN \(SELECT id FROM hub\.(\w+) WHERE ((?:[^()]|\((?:[^()]|\([^()]*\))*\))*)\)")
+"""`<column> IN (SELECT id FROM hub.<table> WHERE <condition>)`, the condition with up to two levels of parentheses
+(`ANY(%(users)s)`)."""
+SUBSET = "pg_temp.restore_subset"
+"""Per subquery of a compared rule: the IDs it selects for each file (`restore_file`, `id`), filled once."""
 
 
-def _missing_sql(table: Table, rule: TableRule) -> str:
+@dataclass(frozen=True)
+class _Selected:
+    """A rule's condition for the file of the selection row `f` (`where`), and the subqueries it reads from `SUBSET`
+    tables: per table index, the staged table and its condition for `f`."""
+
+    where: str
+    subsets: tuple[tuple[str, str], ...]
+
+
+def _for_file(condition: str) -> str:
+    """`condition` with its parameters as the ID sets of the selection row `f` and its tables staged."""
+    staged = _HUB_TABLE.sub(lambda found: staging_name(found.group(1)), condition)
+    return _PARAMETER.sub(lambda found: f"f.restore_{found.group(1)}", staged)
+
+
+def _selected_by(rule: TableRule) -> _Selected:
+    """The rule's condition for the file of the selection row `f`. A subquery `<column> IN (SELECT id FROM hub.<t>
+    WHERE ...)` becomes a test of `(file, column)` against a `SUBSET` table filled once for all files, so no part of
+    the condition is run again per row and file."""
+    subsets: list[tuple[str, str]] = []
+
+    def subset(found: re.Match[str]) -> str:
+        name = f"{SUBSET}_{len(subsets)}"
+        subsets.append((found.group(2), _for_file(found.group(3))))
+        return f"(f.restore_file, {_quoted(found.group(1))}) IN (SELECT restore_file, id FROM {name})"
+
+    return _Selected(where=_for_file(_SUBQUERY.sub(subset, rule.where)), subsets=tuple(subsets))
+
+
+def _fill_subsets(connection: Connection, selected: _Selected) -> None:
+    """Fill the `SUBSET` tables of one rule: one join of the staged table with all selection rows, analysed."""
+    for index, (table, condition) in enumerate(selected.subsets):
+        name = f"restore_subset_{index}"
+        connection.execute(f"DROP TABLE IF EXISTS pg_temp.{name}")
+        connection.execute(
+            f"CREATE TEMPORARY TABLE {name} ON COMMIT DROP AS SELECT DISTINCT f.restore_file, s.id"
+            f" FROM {staging_name(table)} s JOIN {SELECTIONS} f ON ({condition})"
+        )
+        connection.execute(f"ANALYZE pg_temp.{name}")
+
+
+def _missing_sql(table: Table, selected: _Selected) -> str:
     """A query that returns a row when a file lacks a row its export would hold: per key the row of the oldest file
     that holds it (`exported_at`), a file not older than that one whose selection the rule selects it with, and no
     row of that key in that file. One pass over the keys of the table for all files."""
@@ -482,7 +523,7 @@ def _missing_sql(table: Table, rule: TableRule) -> str:
     return (
         f'WITH k AS (SELECT DISTINCT ON ({keys}) * FROM {staging} ORDER BY {keys}, {STAGING_STAMP} COLLATE "C")'
         f' SELECT 1 FROM k JOIN {SELECTIONS} f ON f.restore_stamp COLLATE "C" >= k.{STAGING_STAMP} COLLATE "C"'
-        f" WHERE ({_selected_by(rule)})"
+        f" WHERE ({selected.where})"
         f" AND NOT EXISTS (SELECT 1 FROM {staging} h WHERE h.{STAGING_FILE} = f.restore_file AND {same_key}) LIMIT 1"
     )
 
@@ -529,7 +570,7 @@ def _check_one_state(connection: Connection, files: Sequence[ExportFile], tables
       selects but lacks while an older file (or one of the same moment) holds it was deleted between the exports
       without an audit row (an ended nonce, a removed push subscription), and the merge would bring it back. A row only
       newer files hold was added after the older export and stays. Rules of `OWN_ORG_ROWS` select a row in one file
-      only and are not compared (their per-org subqueries would be evaluated per row and file)."""
+      only and are not compared; the subqueries of the compared rules are filled once per rule (`_fill_subsets`)."""
     if len(files) < 2:
         return  # one file is one state
     heads = {json.dumps([parsed.header["platform_head"], parsed.header["audit_head"]]) for parsed in files}
@@ -541,7 +582,9 @@ def _check_one_state(connection: Connection, files: Sequence[ExportFile], tables
             continue  # in one file only: the head comparison covers its audited changes
         table = tables[rule.table]
         connection.execute(f"ANALYZE {staging_name(table.name)}")  # temporary tables get no automatic statistics
-        if connection.execute(_missing_sql(table, rule)).fetchone() is not None:
+        selected = _selected_by(rule)
+        _fill_subsets(connection, selected)
+        if connection.execute(_missing_sql(table, selected)).fetchone() is not None:
             raise RestoreFailed("conflict")
 
 

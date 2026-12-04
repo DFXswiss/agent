@@ -615,14 +615,30 @@ def test_a_row_added_without_audit_between_two_exports_is_kept(estate: Estate, t
 
 def test_the_conditions_of_one_org_name_only_the_org_and_its_workgroups() -> None:
     """A condition of `OWN_ORG_ROWS` is not compared across files, so it must select by the org alone: no user,
-    device or principal set and no constant alternative; and every rule that reads its task, session or operation
-    through a subquery is one of them."""
+    device or principal set and no constant alternative."""
     for condition in OWN_ORG_ROWS:
         assert set(re.findall(r"%\((\w+)\)s", condition)) <= {"org", "wgs"}
         assert " OR " not in condition
+
+
+SUBSET_TEST = re.compile(r"\(SELECT restore_file, id FROM pg_temp\.restore_subset_[0-9]+\)")
+
+
+def test_no_compared_condition_runs_a_subquery_per_row_and_file() -> None:
+    """Every subquery of a compared rule is read from a table filled once for all files: what remains of the condition
+    for a row and a file holds no other subquery, and the fill itself has none (`device_response` reads its requests
+    so)."""
+    subsets = {}
     for rule in RULES:
-        if "hub.task" in rule.where or "hub.session" in rule.where or "hub.operation" in rule.where:
-            assert rule.where in OWN_ORG_ROWS
+        if rule.where in OWN_ORG_ROWS:
+            continue
+        selected = restore_module._selected_by(rule)
+        assert "SELECT" not in SUBSET_TEST.sub("", selected.where), rule.table
+        assert "hub." not in selected.where, rule.table
+        assert all("SELECT" not in condition for _table, condition in selected.subsets), rule.table
+        subsets[rule.table] = [table for table, _condition in selected.subsets]
+    assert subsets["device_response"] == ["device_request"]
+    assert {name for name, tables in subsets.items() if tables} == {"device_response"}
 
 
 def test_the_owner_connection_string_belongs_to_the_same_database(target: HubDatabase) -> None:
