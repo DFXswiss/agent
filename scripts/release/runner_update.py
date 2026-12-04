@@ -31,8 +31,8 @@ Phases (`all` runs them in this order; each prints `release.<phase> … seconds=
   Red before the clone is done (drain, stop, store): the old release runs on, started again if needed, its drain ended;
   exit 1 (3 when the daemon did not stop or cannot be started again). Red after it (link, start, health): the way back
   - old `current`, start, health, drain ended - and exit 2; the store goes back to the clone only when the new daemon
-  was never started (else it stays: forward-only, the clone kept for a restore by hand; a release that changes the
-  runner store's migrations then has no way back - exit 3 `way_back_migrated`, the new daemon stopped while its drain
+  was never started (else it stays: forward-only, the clone kept for a restore by hand; a release that adds runner
+  store migrations then has no way back - exit 3 `way_back_migrated`, the new daemon stopped while its drain
   holds); a failed way back exits 3. A
   switch to the commit `current` already names is green only when the daemon runs and its store records a hub
   connection (it then ends a drain left behind); otherwise exit 3 (`current_not_running`). From the store clone until
@@ -467,7 +467,7 @@ class Plan:
     runner: bool
     images: dict[str, bool]
     store: bool
-    """The release changes the runner store's migrations (`runner_migrations`): a daemon of the release that started
+    """The release adds runner store migrations (`runner_migrations`): a daemon of the release that started
     migrated the store, and the previous release cannot run on it."""
 
     @property
@@ -712,7 +712,9 @@ def switch(device: Device, sha: str) -> None:
         # still drained: green only for a running, connected daemon, and the drain is ended
         if not loaded(device) or not healthy(device, sha, "never"):
             raise Red("current_not_running", EXIT_BROKEN)
-        resume(device, device.release(sha), "unknown")
+        # a release from before the drain has no `operations resume` (and nothing to end)
+        release = device.release(sha)
+        resume(device, release, "unknown" if drain_supported(device, release) else "unsupported")
         device.say("switch", started, commit=sha[:12], state="current")
         return
     migrates = plan(device, sha).store  # read before the switch record exists (`plan` refuses it)

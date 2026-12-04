@@ -543,6 +543,17 @@ def test_a_release_before_the_drain_command_and_busy_operations_do_not_stop_the_
     assert main(device, "switch", "--commit", NEW) == 0
     assert "drain=unsupported" in line(device, "release.switch")
     assert device.resumed == []  # no drain, nothing to end
+    os.symlink(device.base / "releases" / OLD, device.base / "current.new")
+    os.replace(device.base / "current.new", device.base / "current")  # the old release runs again (by hand)
+    device.started = OLD
+    device.lines.clear()
+    assert main(device, "switch", "--commit", OLD) == 0  # the commit `current` names: no resume it does not have
+    assert line(device, "release.switch").startswith(f"release.switch commit={OLD[:12]} state=current")
+    assert device.resumed == []
+    assert not any("resume_failed" in text for text in device.lines)
+    os.symlink(device.base / "releases" / NEW, device.base / "current.new")
+    os.replace(device.base / "current.new", device.base / "current")
+    device.started = NEW
     device.drain_state = "busy"
     assert main(device, "prepare", "--commit", OTHER) == 0
     assert main(device, "switch", "--commit", OTHER) == 0
