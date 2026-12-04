@@ -177,7 +177,7 @@ def test_the_controller_runs_the_gate_for_every_repository(tmp_path: Path) -> No
         async def open_pulls(self, repository: Repository) -> list[Pull]:
             return [Pull(9, OTHER, "develop")]
 
-        async def definition(self, repository: Repository, sha: str) -> bytes | None:
+        async def definition(self, repository: Repository, ref: str) -> bytes | None:
             return None
 
     class Link:

@@ -10,27 +10,38 @@ Every `poll_seconds` (`poll`), per repository of the configuration:
 2. **A new head** is attributed (`attribution.attribute`, the runner's records): a pull request that no session of the
    platform created is refused - audited once per head (`ci.job` `refused` under the repository's fixed task, result
    `denied`), counted, and nothing runs, no status is written.
-3. **Definition**: `.agent/ci.json` at the head (`definition.parse`). Without the file nothing runs. A file that does
-   not fit gets the status `error` on the context `agent/ci` with the JSON pointer of the problem.
+3. **Definition**: `.agent/ci.json` on the base branch of the pull request (`definition.parse`): the checks and their
+   commands are those the base defines, so a change of the file in a pull request takes effect after its merge.
+   Without the file nothing runs. A file that does not fit gets the status `error` on the context `agent/ci` with the
+   JSON pointer of the problem. The file is read again on every poll for each head the controller follows
+   (conditional requests): when the base changed it, the head's unfinished checks end (`superseded`, their statuses
+   `error` "superseded by a changed .agent/ci.json on the base") and the head is checked again as a new one. The key
+   of each check carries a digest of the definition (`Head.version`), so the runner never joins a check of an
+   earlier definition. Statuses an earlier definition left on the head stay until its next head; the merge gate does
+   not count them.
 4. **Archive**: the head's tarball into the spool (`<spool>/<random>.tar.gz`, `AppGitHub.archive`), deleted when every
    check of the head has ended. Each check gets the status `pending` ("queued") and the head is audited `accepted`.
 5. **Migration numbers** (HOT-54, `migrations.MigrationGate`): every open pull request of a base that declares
    `.agent/migrations.json` gets the status `agent/migrations` - also one refused in step 2, since this reads names
    and runs nothing.
 
-Every `TICK_S` seconds (`advance`), for every check:
+Every `TICK_S` seconds (`advance`), the controller first names its app to the runner (`announce`, op `app`: the slug
+read once with `GET /app`), so the merge gate counts only the statuses of `<slug>[bot]`; then, for every check:
 
 - **queued**: started only while a CI VM of its size would start now (`capacity`, the device's admission): the
   controller takes a check only for capacity it has (spec 16 section 6.6); otherwise it waits
-  (`agent_ci_checks_deferred_total`). Started (`check`, with a key of repository, pull request, head and name, so a
-  restarted controller joins a check that still runs), its status says "running".
+  (`agent_ci_checks_deferred_total`). Started (`check`, with a key of repository, pull request, head, digest of the
+  definition and name, so a restarted controller joins a check that still runs), its status says "running".
 - **running**: `result`; once final, the status becomes `success` (`passed`), `failure` (`failed`, `timed_out`) or
   `error` (`cancelled`, `error`) with a short description (state, duration, counts of the summary) and the link of
   the task (`task_url`); the check is audited `ended` with the state, the reason, the size, the duration and the VM.
   The output stays in the encrypted log of the task; GitHub gets no line of it. A check the runner no longer knows
   (`not_found`: the runner restarted) ends `error` (`runner_restarted`) and is never repeated silently.
 
-A status that GitHub did not take is posted again on the next tick (the migration status on the next poll). Statuses
+Every status of a check, and the `error` on `agent/ci`, starts with the digest of the definition it belongs to
+(`[<digest>] queued`, `definition.stamped`): the merge gate counts a check's `success` only under the digest of the
+base's current file, and leaves out the statuses of an earlier definition. A
+status that GitHub did not take is posted again on the next tick (the migration status on the next poll). Statuses
 are only ever written by the app on the commit of the head: the app has no other write right.
 
 Metrics: `<textfile dir>/agent_ci.prom` every tick (`Metrics.render`), labels are closed codes only - no repository,
@@ -53,14 +64,14 @@ import secrets
 import tempfile
 import time
 from collections import Counter
-from collections.abc import Callable, Coroutine, Mapping, Sequence
+from collections.abc import Awaitable, Callable, Coroutine, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Protocol
 
 from agent_runner.ci.area import Owner
 from agent_runner.ci.attribution import Attribution, Pulls, Refusal, attribute
-from agent_runner.ci.definition import PATH, Check, DefinitionError, parse
+from agent_runner.ci.definition import PATH, Check, DefinitionError, parse, stamped, version_of
 from agent_runner.ci.github import GitHubUnavailable, Pull
 from agent_runner.ci.link import LinkDown, LinkRefused
 from agent_runner.ci.migrations import MigrationGate
@@ -71,6 +82,8 @@ TICK_S = 10.0
 ARCHIVE_KEEP_S = 6 * 3600.0
 METRICS_FILE = "agent_ci.prom"
 DEFINITION_CONTEXT = "agent/ci"
+NEWER_HEAD = "superseded by a newer head"
+NEW_DEFINITION = f"superseded by a changed {PATH} on the base"
 EVENT = "pull_request"
 STATUS_OF = {"passed": "success", "failed": "failure", "timed_out": "failure", "cancelled": "error", "error": "error"}
 FINAL = frozenset(STATUS_OF)
@@ -83,7 +96,7 @@ class Link(Protocol):
 class GitHub(Protocol):
     async def open_pulls(self, repository: Repository) -> list[Pull]: ...
 
-    async def definition(self, repository: Repository, sha: str) -> bytes | None: ...
+    async def definition(self, repository: Repository, ref: str) -> bytes | None: ...
 
     async def archive(self, repository: Repository, sha: str, target: Path) -> int: ...
 
@@ -127,10 +140,18 @@ class Head:
     archive: Path | None = None
     extra: list[tuple[str, str, str]] = field(default_factory=list)
     """Statuses of other contexts still to post: `(context, state, description)`."""
+    definition: bytes | None = None
+    """The base's `.agent/ci.json` the checks come from (None: the base has none)."""
 
     @property
     def done(self) -> bool:
         return all(run.state in FINAL for run in self.runs)
+
+    @property
+    def version(self) -> str:
+        """The digest of `definition` (`definition.version_of`): part of each check's key, so a changed definition
+        never joins a check of the earlier one in the runner, and in front of each check's status description."""
+        return version_of(self.definition)
 
 
 @dataclass
@@ -250,6 +271,9 @@ class Controller:
     metrics: Metrics = field(default_factory=Metrics)
     migrations: MigrationGate | None = None
     """Step 5 of the module docstring (None: not checked)."""
+    app: Callable[[], Awaitable[str]] | None = None
+    """Reads the app's slug at GitHub (`AppGitHub.app_slug`) for `announce` (None: the runner gets no app named)."""
+    slug: str | None = None
 
     @property
     def pulls(self) -> Pulls:
@@ -317,8 +341,9 @@ class Controller:
         for key in [key for key in self.refused if key[0] == repository.key and key[1] not in open_numbers]:
             del self.refused[key]
 
-    async def _end_head(self, head: Head, reason: str) -> None:
-        """Cancel the checks of a head that is no longer the head of an open pull request."""
+    async def _end_head(self, head: Head, reason: str, note: str | None = None) -> None:
+        """Cancel the checks of a head that is no longer the head of an open pull request, or whose base changed its
+        definition; with `note`, each cancelled check's status becomes `error` with it."""
         for run in head.runs:
             if run.state in FINAL:
                 continue
@@ -327,26 +352,39 @@ class Controller:
                     await self.link.call("cancel", check_id=run.check_id, reason=reason)
             run.state, run.reason = "cancelled", reason
             self.metrics.ended["cancelled"] += 1
-            if reason == "superseded":
+            if note is not None:
                 with contextlib.suppress(GitHubUnavailable):
                     await self.github.status(
                         head.repository,
                         head.sha,
                         state="error",
                         context=run.check.context,
-                        description="superseded by a newer head",
+                        description=stamped(head.version, note),
                     )
             await self._audit_end(head, run, duration_ms=None, workvm_id=None)
         self._drop_archive(head)
         self.log(f"ci.head_ended number={head.number} reason={reason}")
+
+    async def _definition(self, repository: Repository, ref: str) -> tuple[bool, bytes | None]:
+        """`(read, file)`: `.agent/ci.json` on `ref`; a failed read is `(False, None)`, counted and asked again."""
+        try:
+            return True, await self.github.definition(repository, ref)
+        except GitHubUnavailable as error:
+            self.metrics.github["definition"] += 1
+            self.log(f"ci.github_failed call=definition error={error.kind}")
+            return False, None
 
     async def _pull(self, repository: Repository, pull: Pull) -> None:
         key = (repository.key, pull.number)
         head = self.heads.get(key)
         if head is not None:
             if head.sha == pull.head_sha:
-                return
-            await self._end_head(head, "superseded")
+                read, raw = await self._definition(repository, pull.base_ref)
+                if not read or raw == head.definition:
+                    return
+                await self._end_head(head, "superseded", NEW_DEFINITION)
+            else:
+                await self._end_head(head, "superseded", NEWER_HEAD)
             del self.heads[key]
         if self.refused.get(key) == pull.head_sha:
             return
@@ -370,13 +408,10 @@ class Controller:
         await self._accept(repository, pull, decision)
 
     async def _accept(self, repository: Repository, pull: Pull, attribution: Attribution) -> None:
-        try:
-            raw = await self.github.definition(repository, pull.head_sha)
-        except GitHubUnavailable as error:
-            self.metrics.github["definition"] += 1
-            self.log(f"ci.github_failed call=definition error={error.kind}")
+        read, raw = await self._definition(repository, pull.base_ref)
+        if not read:
             return
-        head = Head(repository, pull.number, pull.head_sha, attribution)
+        head = Head(repository, pull.number, pull.head_sha, attribution, definition=raw)
         if raw is None:
             self.heads[(repository.key, pull.number)] = head  # nothing to check
             self.log(f"ci.head_without_checks number={pull.number}")
@@ -385,7 +420,7 @@ class Controller:
             checks = parse(raw, repository.size)
         except DefinitionError as error:
             self.metrics.invalid += 1
-            head.extra.append((DEFINITION_CONTEXT, "error", str(error)))
+            head.extra.append((DEFINITION_CONTEXT, "error", stamped(head.version, str(error))))
             self.heads[(repository.key, pull.number)] = head
             self.log(f"ci.definition_invalid number={pull.number} pointer={error.pointer or '/'}")
             await self._post(head)
@@ -408,8 +443,26 @@ class Controller:
 
     # -- checks ----------------------------------------------------------------------------------------------------
 
+    async def announce(self) -> None:
+        """Name the app to the runner (`app`): the merge gate counts only the statuses of `<slug>[bot]`. The slug is
+        read at GitHub once; the runner keeps it in memory only, so it is named again on every tick."""
+        if self.app is None:
+            return
+        if self.slug is None:
+            try:
+                self.slug = await self.app()
+            except GitHubUnavailable as error:
+                self.metrics.github["app"] += 1
+                self.log(f"ci.github_failed call=app error={error.kind}")
+                return
+        try:
+            await self.link.call("app", slug=self.slug)
+        except (LinkDown, LinkRefused):
+            return  # the runner is away or refuses: the gate refuses until a later tick names the app
+
     async def advance(self) -> None:
-        """Start queued checks while there is capacity, read the running ones, post the statuses."""
+        """Name the app, start queued checks while there is capacity, read the running ones, post the statuses."""
+        await self.announce()
         fits: dict[str, bool] = {}
         for head in list(self.heads.values()):
             for run in head.runs:
@@ -438,7 +491,7 @@ class Controller:
                 "check",
                 owner=head.attribution.owner.body(),
                 archive=head.archive.name,
-                key=f"{head.repository.key}#{head.number}@{head.sha}/{check.name}",
+                key=f"{head.repository.key}#{head.number}@{head.sha}/{head.version}/{check.name}",
                 check={
                     "name": check.name,
                     "command": check.command,
@@ -510,7 +563,7 @@ class Controller:
         for run in head.runs:
             if run.want is not None and run.want != run.posted:
                 state, description = run.want
-                if await self._status(head, run.check.context, state, description, link):
+                if await self._status(head, run.check.context, state, stamped(head.version, description), link):
                     run.posted = run.want
 
     async def _status(self, head: Head, context: str, state: str, description: str, link: str | None) -> bool:
@@ -647,7 +700,7 @@ def main(argv: Sequence[str] | None = None, *, run: Callable[[Coroutine[Any, Any
         return 2
 
     github = AppGitHub(config, config.key_file.read_bytes)
-    controller = Controller(config, RunnerLink(config.socket), github, line)
+    controller = Controller(config, RunnerLink(config.socket), github, line, app=github.app_slug)
     controller.migrations = MigrationGate(github, line, failed=lambda call: controller.metrics.github.update([call]))
 
     async def service() -> None:

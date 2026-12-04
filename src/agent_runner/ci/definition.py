@@ -1,4 +1,5 @@
-"""The checks of a repository: `.agent/ci.json` at the head of a pull request (spec 16 section 18.1 step 2).
+"""The checks of a repository: `.agent/ci.json` on the base branch of a pull request (spec 16 section 18.1 step 3);
+the checks run on the head's code, and the merge gate requires each of them (step 7).
 
 ```json
 {"checks": [
@@ -9,7 +10,7 @@
 
 - `name`: 1-40 of `[a-z0-9_-]`, unique; the commit status context is `agent/<name>`.
 - `command`: 1-4096 characters, run with `bash -lc` as root in a fresh VM, in `/workspace/<cwd>` (the repository at
-  the head; `cwd` a relative path without `..`, default the root).
+  the head of the pull request; `cwd` a relative path without `..`, default the root).
 - `size`: `standard`, `large` or `xlarge` (default: the repository's size of the configuration).
 - `timeout_seconds`: 60-21600 (default 3600), measured on the host.
 
@@ -19,6 +20,7 @@ then and the status says so. `.github/workflows/` is never read.
 
 from __future__ import annotations
 
+import hashlib
 import json
 import re
 from dataclasses import dataclass
@@ -73,6 +75,27 @@ def _check(data: object, pointer: str, default_size: str) -> Check:
     if not isinstance(cwd, str) or CWD.fullmatch(cwd) is None or cwd.startswith("/") or ".." in cwd.split("/"):
         raise DefinitionError(f"{pointer}/cwd")
     return Check(name, command, str(size), timeout, cwd)
+
+
+def version_of(raw: bytes | None) -> str:
+    """A short digest of a definition document (None: the base has none). The controller puts it into the key of each
+    check and in front of each check's status description (`stamped`); the merge gate counts a status only with the
+    digest of the definition it reads on the base (spec 16 section 18.1 steps 6 and 7)."""
+    return hashlib.sha256(raw or b"").hexdigest()[:12]
+
+
+def stamped(version: str, description: str) -> str:
+    """A status description of a check, or of `agent/ci`, under the definition of `version`."""
+    return f"[{version}] {description}"
+
+
+STAMP = re.compile(r"\[([0-9a-f]{12})\] ")
+
+
+def version_in(description: str) -> str | None:
+    """The digest in front of a status description (`stamped`), None without one."""
+    found = STAMP.match(description)
+    return None if found is None else found.group(1)
 
 
 def parse(raw: bytes, default_size: str = "standard") -> tuple[Check, ...]:

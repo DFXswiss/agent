@@ -13,12 +13,18 @@ runner runs itself in a fresh work VM of scope `ci`, like a `test.run` (ADR-080)
 | `audit` | `task_id`, `target_id`, `result`, `detail` | an audit row `ci.job` through the outbox |
 | `vms` | - | `vms`: the CI VMs that are not deleted, with their state |
 | `browser` | `owner`, `tool`, `arguments` | `url`, `title`, `ok`, `error` of one platform browser action (setup) |
+| `app` | `slug` | the app "agent CI" whose statuses the merge gate counts (`app_login`, `<slug>[bot]`) |
+
+- **app**: the controller reads its app's slug from GitHub (`GET /app` with the app's JWT) and names it every tick;
+  the area keeps `<slug>[bot]` in memory, so after a restart of the runner the merge gate refuses until the next tick
+  names it again. No device file carries it.
 
 - **pull**: a pull request counts only when a session of this device created it: a succeeded
   `github.create_pull_request` of `runner.operation` with that repository (case-insensitive) and number. The owner
   is that operation's task, workgroup and organization, and its session bears the runtime.
 - **check** answers at once; a check with the same `key` that runs or ran within `KEEP_S` is joined (a restarted
-  controller asks again), else the new check runs in its own task of the area:
+  controller asks again) unless the controller cancelled it as `superseded` (the head or the base's definition came
+  back, so the check is wanted again), else the new check runs in its own task of the area:
   1. a fresh VM (`WorkVms.obtain` with scope `ci` and kind `ci`: the warm pool, else the device's queue and admission
      and a cold clone; an organization without credit gets none). Its row names the owner, so its runtime is billed
      along the pull request's chain (decision D-13). The bearer is a stand-in of the owner's session (`bearer`);
@@ -57,6 +63,7 @@ from agent_runner.admission import CI
 from agent_runner.ci.definition import COMMAND_MAX, CWD, NAME, TIMEOUT_MAX, TIMEOUT_MIN
 from agent_runner.ci.link import LinkRefused
 from agent_runner.ci.repos import repo_name
+from agent_runner.ci.setup import SLUG
 from agent_runner.operations.extensions import OperationFailed
 from agent_runner.sessions.records import LocalSession
 from agent_runner.workvm import jobs, records
@@ -73,10 +80,12 @@ UNPACK_SCRIPT = 'umask 022 && mkdir -p "$1" && exec tar -xz --no-same-owner --st
 ARCHIVE = re.compile(r"[A-Za-z0-9_-]{1,120}\.tar\.gz")
 CHECK_ID = re.compile(r"ck-[0-9a-f]{12}")
 KEY = re.compile(r"[A-Za-z0-9._/#@-]{1,400}")
-"""The controller's key of a check (repository, pull request, head, name): a second `check` with it joins."""
+"""The controller's key of a check (repository, pull request, head, digest of the definition, name): a second `check`
+with it joins."""
 UUID = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}")
 TARGET = re.compile(r"[A-Za-z0-9_.:-]{1,128}")
-CANCEL_REASONS = frozenset({"superseded", "closed", "stopped"})
+SUPERSEDED = "superseded"
+CANCEL_REASONS = frozenset({SUPERSEDED, "closed", "stopped"})
 RESULTS = frozenset({"ok", "denied", "failed"})
 DETAIL_KEYS = ("stage", "event", "basis", "reason", "result", "size", "duration_ms", "workvm_id")
 REFUSALS = frozenset({"workvm_unavailable", "timeout", "limit_exceeded", "credit_exhausted"})
@@ -218,6 +227,8 @@ class Area:
     """The device's platform browser (`workvm.browser.Browsers`) for `agent-ci setup`; None: not offered."""
     env: Any = None
     """The session environment the browser calls run with."""
+    app_login: str | None = None
+    """`<slug>[bot]` of the app "agent CI" the controller named (`app`); None until it did."""
 
     @property
     def db(self) -> Any:
@@ -233,6 +244,7 @@ class Area:
             "audit": self.audit,
             "vms": self.vms,
             "browser": self.browser,
+            "app": self.app,
         }
         handler = handlers.get(op)
         if handler is None:
@@ -265,6 +277,13 @@ class Area:
         if size not in SIZES:
             raise LinkRefused("request_invalid")
         return {"fits": await self.workvms.can_start(str(size), kind=CI)}
+
+    async def app(self, body: Mapping[str, Any]) -> Mapping[str, Any]:
+        slug = body.get("slug")
+        if not isinstance(slug, str) or SLUG.fullmatch(slug) is None:
+            raise LinkRefused("request_invalid")
+        self.app_login = f"{slug}[bot]"
+        return {}
 
     async def vms(self, _body: Mapping[str, Any]) -> Mapping[str, Any]:
         found = [vm for vm in await records.live(self.db) if vm.scope == CI_SCOPE]
@@ -300,8 +319,11 @@ class Area:
         if self.spool is None:
             raise LinkRefused("checks_unavailable")
         self._prune()
-        joined = next((found for found in self.checks.values() if found.key == key), None)
-        if joined is not None:  # a restarted controller asks again for a check that runs or ran
+        # a restarted controller asks again for a check that runs or ran; one it superseded is wanted again (the head
+        # or the base's definition came back) and runs anew
+        kept = (found for found in self.checks.values() if found.key == key and found.cancel != SUPERSEDED)
+        joined = next(kept, None)
+        if joined is not None:
             return {"check_id": joined.check_id}
         path = self.spool / archive
         if not path.is_file():

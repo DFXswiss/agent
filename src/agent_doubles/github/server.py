@@ -233,6 +233,7 @@ ROUTES = (
     Route("POST", "/repos/{owner}/{repo}/merge-upstream", "api", "merge_upstream"),
     Route("GET", "/repos/{owner}/{repo}/commits/{ref}/check-runs", "api", "list_check_runs"),
     Route("GET", "/repos/{owner}/{repo}/commits/{ref}/status", "api", "combined_status"),
+    Route("GET", "/repos/{owner}/{repo}/commits/{ref}/statuses", "api", "list_statuses"),
     Route("GET", "/repos/{owner}/{repo}/commits/{ref}", "api", "commit"),
     Route("GET", "/repos/{owner}/{repo}/tarball/{ref}", "api", "tarball"),
     Route("GET", "/repos/{owner}/{repo}/contents/{path}", "api", "contents"),
@@ -1673,14 +1674,23 @@ class _Handler(DoubleHandler):
         statuses = [render.commit_status(self.double.urls, repo, item) for item in found]
         return 200, {"state": state, "sha": sha, "total_count": len(statuses), "statuses": statuses}, []
 
+    def _r_list_statuses(self, call: Call) -> Result:
+        """``GET …/commits/{ref}/statuses``: every status of the commit, newest first, with its creator."""
+        repo, sha = call.the_repo, self._commit_of(call)
+        found = [item for item in reversed(repo.statuses) if item.sha == sha]
+        page, headers = self._paginate(call, found)
+        return 200, [render.commit_status(self.double.urls, repo, item, creator=True) for item in page], headers
+
     def _r_create_status(self, call: Call) -> Result:
         body, repo, sha = call.json_body(), call.the_repo, call.params["sha"]
-        state, context = body.get("state"), body.get("context", "default")
+        state, context, description = body.get("state"), body.get("context", "default"), body.get("description")
         if state not in STATUS_STATES or not isinstance(context, str) or repo.objects.kind(sha) != "commit":
             raise invalid("Status", "state")
-        created = CommitStatus(self.double.world.new_id(), sha, context, state)
+        if description is not None and not isinstance(description, str):
+            raise invalid("Status", "description")
+        created = CommitStatus(self.double.world.new_id(), sha, context, state, call.the_user.login, description)
         repo.statuses.append(created)
-        return 201, render.commit_status(self.double.urls, repo, created), []
+        return 201, render.commit_status(self.double.urls, repo, created, creator=True), []
 
     def _issue_number(self, call: Call) -> int:
         """The number of an existing issue or pull request; issue comments of a repository without issues are
