@@ -12,7 +12,8 @@ CPython 3.11 to 3.13 (`Popen._execute_child`) start through `os.posix_spawn` onl
 - `close_fds` is false (3.13 also accepts true where `posix_spawn_file_actions_addclosefrom_np` exists);
 - no `preexec_fn`, `pass_fds`, `cwd`, `start_new_session`, `process_group`, `user`, `group`, `extra_groups`, `umask`;
 - every redirected standard stream of the child is a descriptor above 2 (a redirect to the parent's own 0, 1 or 2,
-  `stderr=STDOUT` without a captured `stdout`, or a pipe that lands on 0-2 because the parent has one of them closed).
+  `STDOUT` for `stdin` or `stdout`, `stderr=STDOUT` without a `stdout` of its own, or a pipe that lands on 0-2 because
+  the parent has one of them closed).
 
 `run(argv, **options)` (blocking, `subprocess.run`) and `start(argv, **options)` (asyncio,
 `asyncio.create_subprocess_exec`) check these conditions before anything starts and refuse a call that would fall back
@@ -67,7 +68,8 @@ def executable(program: str, env: Mapping[str, str] | None = None) -> str:
 
 def seal(fd_dir: str = FD_DIR) -> int:
     """Mark every open descriptor above 2 non-inheritable; the number of descriptors that were inheritable. A listing
-    that cannot be read refuses the start (`descriptors_unreadable`): the child could inherit what it must not."""
+    that cannot be read, or a descriptor that is open but cannot be marked, refuses the start
+    (`descriptors_unreadable`): the child could inherit what it must not."""
     try:
         names = os.listdir(fd_dir)
     except OSError:
@@ -81,8 +83,10 @@ def seal(fd_dir: str = FD_DIR) -> int:
             if os.get_inheritable(descriptor):
                 os.set_inheritable(descriptor, False)
                 sealed += 1
-        except OSError:  # closed in the meantime, such as the descriptor of the listing itself
-            continue
+        except OSError as error:
+            if error.errno == errno.EBADF:  # closed in the meantime, such as the descriptor of the listing itself
+                continue
+            raise SpawnRefused("descriptors_unreadable") from error
     return sealed
 
 
@@ -115,8 +119,9 @@ def prepare(argv: Sequence[str], options: Mapping[str, Any], allowed: frozenset[
     if not argv:
         raise SpawnRefused("argv")
     for name in STREAMS:
-        descriptor = _stream_descriptor(options.get(name))
-        if descriptor is not None and descriptor <= 2:
+        value = options.get(name)
+        descriptor = _stream_descriptor(value)
+        if (descriptor is not None and descriptor <= 2) or (name != "stderr" and value == subprocess.STDOUT):
             raise SpawnRefused(name)
     if options.get("stderr") == subprocess.STDOUT and options.get("stdout") is None:
         raise SpawnRefused("stderr")

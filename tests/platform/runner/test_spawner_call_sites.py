@@ -152,7 +152,11 @@ def test_store_watch_probe(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, no_f
     pg_ctl.write_text("#!/bin/sh\necho 'pg_ctl: not a cluster' >&2\nexit 4\n", encoding="utf-8")
     with pytest.raises(pg.PgError, match="not a cluster"):
         running(data)
+    pg_ctl.write_text("#!/bin/sh\necho 'pg_ctl: only on stdout'\nexit 4\n", encoding="utf-8")
+    with pytest.raises(pg.PgError) as caught:
+        running(data)
+    assert str(caught.value) == "pg_ctl: only on stdout"
     pg_ctl.write_text("#!/bin/sh\nexit 4\n", encoding="utf-8")
     with pytest.raises(pg.PgError, match="exit code 4"):
         running(data)
-    assert no_fork == [str(pg_ctl)] * 4
+    assert no_fork == [str(pg_ctl)] * 5
