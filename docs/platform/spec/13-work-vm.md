@@ -690,7 +690,7 @@ and exit code are kept outside the VM. The work VM stays unrestricted (E-08).
   repository (or with `--public`) is the tool error `params_invalid` by the same rule; every other command stays allowed.
 - Full suite before Review 1 (E-57, ADR-655, `workvm/full_suite.py`): a run whose command runs `agent a38 run` or
   `agent a38 job` (every form `public_ci` recognises) is refused `params_invalid` by its pre-check before any VM while
-  no `github.comment` with `a38_review` of the platform posted the first review run for the head the task fetched with
+  no `github.comment` of the platform posted the first review run naming exactly the head the task fetched with
   `github.bundle` (the run's `--repository`, else the bundled repository the command names, else the newest bundle);
   without a known head as well. `workvm_exec` of such a command is the tool error `params_invalid` by the same rule.
   Every other command is a targeted run and stays allowed.

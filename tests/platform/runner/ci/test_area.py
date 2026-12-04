@@ -24,7 +24,7 @@ from agent_runner.workvm.billing_vms import work_vms
 from agent_runner.workvm.jobs import ShellResult, WorkVmError
 from agent_runner.workvm.manager import CallFailed, WorkVms
 
-from ..workvm.kit import START, World
+from ..workvm.kit import START, World, review_body
 from .kit import ORG, PR_OWNER, PR_SESSION, PR_TASK, REPO, SHA, WG
 
 OWNER = {"org_id": ORG, "wg_id": WG, "task_id": PR_TASK, "session_id": PR_SESSION}
@@ -156,7 +156,7 @@ async def _review_comment(
                 WG,
                 ORG,
                 state,
-                Jsonb({"repo": repo, "number": 7, "body": "x", "a38_review": True}),
+                Jsonb({"repo": repo, "number": 7, "body": review_body(head), "a38_review": True}),
                 Jsonb({"comment_id": n, "url": "https://github.test/c", "a38": {"run": run, "head": head}}),
             ),
         )

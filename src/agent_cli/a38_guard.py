@@ -2832,8 +2832,9 @@ def assess_from_parts(
     """The report gate of one pull request. ``report_order_reason`` (from
     ``report_review_order_reason``) refuses a report that otherwise meets
     the gate because its run did not start after the defect-free Review 1
-    comment of this head; a report waiver still applies. In observe mode it
-    is advisory, like the review gate it depends on."""
+    comment of this head; a report waiver still applies. Observe mode does
+    not check it: it depends on the review gate, which does not fail an
+    observe assessment either."""
     active_policy_repo = policy_repo or pull.repo
     active_policy_sha = policy_sha or pull.base_sha
     trusted_runtime_revision = (
@@ -2942,7 +2943,7 @@ def assess_from_parts(
         changed_paths=changed_paths,
     )
     if ok and report_order_reason is not None and mode == "enforce":
-        # Observe keeps the review gate advisory, and this order depends on it.
+        # Observe does not check the order: the review gate it depends on does not fail observe either.
         ok, status, reasons = False, "fail", [report_order_reason]
     assessment.report_status = status
     if ok:

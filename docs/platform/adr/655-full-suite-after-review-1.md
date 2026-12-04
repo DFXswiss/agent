@@ -52,7 +52,8 @@ never refused, and a run that provably started before it always is. The reasons:
 The check is part of the report gate (`assess_from_parts`, `report_order_reason`): the selection of the report and its
 fingerprint stay as they were, so the guard's change detection (`reload_gate_report`) is unchanged; a report waiver
 (write collaborator, markdown-only, guard-docs, public repository) still applies, because then no report is needed;
-in `observe` mode the refusal is advisory, like the review gate it depends on.
+in `observe` mode the order is not checked, because it depends on the review gate, which does not fail an `observe`
+assessment either.
 The review gate is read before the report gate for this (`assess_pull`); it reads nothing new. Evidence reuse after
 approval keeps the original measurement time, so a proposal or bootstrap run measured before the Review 1 comment of
 its head cannot be reused.
@@ -69,9 +70,11 @@ its head cannot be reused.
    the bundled repositories the command or its working directory names, else the task's newest bundle; its head is
    the `head_sha` of the newest succeeded bundle of it. Without a known head the run is refused (`NO_HEAD`): the
    platform does not let a full suite through on data it cannot read.
-3. **Review 1** (`reviewed`): a succeeded `github.comment` with `a38_review` whose result names run `first` and
-   `head` equal to that head (the pull request head the guard's parser read when the platform posted the comment), in
-   any task of the runner.
+3. **Review 1** (`reviewed`): a succeeded `github.comment` whose result names run `first` and `head` equal to that
+   head (the pull request head the guard's parser read when the platform posted the comment), and whose machine block
+   names exactly that head (`declared_head`; the check also accepts a first run on an ancestor when only markdown
+   changed after it, which is no Review 1 of the new head), in any task of the runner. `github.comment` runs the
+   check for `a38_review` true and for every body with the review marker, so both count.
 4. **Where**: the pre-check of `test.run` (`op_prechecks.py`) and `WorkVms.call` for `workvm_exec`, after the public
    repository rule of ADR-552, before any VM is used. Both refuse `params_invalid` with a message that names the
    repository, the short head and what to do; no contract changes, both already carry a message.
@@ -102,5 +105,9 @@ status is `pending` "waiting for the defect-free Review 1 comment of this head" 
 - A session that posts its Review 1 comment outside the platform cannot start a full suite through the platform; the
   message says to post it with `github.comment` and `a38_review`.
 - GitHub Actions that a repository starts on every push are no run of the author and are not held by this rule.
+- The script-owned issue coordinator (`agent_cli`, `docs/issue-coordinator.md`) still runs its suite (phase `tests`)
+  before the first review pair and comment. Reordering it touches every phase transition of the coordinator and is a
+  change of its own; until then the guard refuses the report it publishes before the first review comment, so its A38
+  tasks reach Ready only with a report waiver of the target repository.
 - A Review 1 that finds defects now costs no full run; the cost of a defect-free Review 1 is that the full suite starts
   after it instead of in parallel.

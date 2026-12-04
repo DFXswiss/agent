@@ -17,7 +17,7 @@ from agent_runner.store.migrate import migrate
 from agent_runner.workvm import full_suite, op_prechecks
 from agent_runner.workvm.manager import CallFailed, WorkVms
 
-from .kit import TASK, TASK_B, World, bundled, operation, reviewed, session
+from .kit import TASK, TASK_B, World, bundled, operation, review_body, reviewed, session
 from .test_public_ci import fetched, guest, request
 
 REPO = "example-org/private-api"
@@ -130,12 +130,32 @@ def test_reviewed_needs_a_succeeded_first_run_on_exactly_that_head(world: World)
         await operation(vms, "github.comment", {"repo": REPO, "number": 7, "body": "x"}, {"comment_id": 2})
         async with vms.deps.db.connection() as conn:
             found.append(await full_suite.reviewed(conn, REPO, HEAD))
-        await reviewed(vms, "Example-Org/Private-API", HEAD, task_id=TASK_B)  # any task, any case
+        # the check counted it while HEAD was the head, but the comment names an ancestor (markdown changed after it)
+        await reviewed(vms, REPO, HEAD, declared=NEWER)
+        await operation(
+            vms, "github.comment", {"repo": REPO, "number": 7, "body": 5}, {"a38": {"run": "first", "head": HEAD}}
+        )
+        async with vms.deps.db.connection() as conn:
+            found.append(await full_suite.reviewed(conn, REPO, HEAD))
+        await reviewed(vms, "Example-Org/Private-API", HEAD, task_id=TASK_B, flag=False)  # any task, case, marker
         async with vms.deps.db.connection() as conn:
             found.append(await full_suite.reviewed(conn, REPO, HEAD))
         return found
 
-    assert world.run(body) == [False, True]
+    assert world.run(body) == [False, False, True]
+
+
+@pytest.mark.parametrize(
+    ("body", "head"),
+    [
+        (review_body(HEAD), HEAD),
+        ("no block", None),
+        (None, None),
+        ('<!-- A38-REVIEW:v1 -->\n```json\n{"head": 5}\n```\n<!-- /A38-REVIEW:v1 -->\n', None),
+    ],
+)
+def test_declared_head(body: object, head: str | None) -> None:
+    assert full_suite.declared_head(body) == head
 
 
 # -- the decision ------------------------------------------------------------------------------------------------------

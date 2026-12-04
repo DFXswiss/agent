@@ -1355,11 +1355,11 @@ of `agent-runner` behind the local socket. No GitHub Actions, no GitHub runner, 
    after 6 h.
 5. **Run** (`area.py`, op `check`). A check starts only once the defect-free Review 1 comment of its head was posted
    through the platform ([E-57](../KONZEPT.md#e-57), [ADR-655](../adr/655-full-suite-after-review-1.md)): the
-   controller asks the runner's `review` (repository, head SHA; a succeeded `github.comment` with `a38_review` whose
-   result names the first run on that head) once per tick while a check of the head is queued and the answer was no;
+   controller asks the runner's `review` (repository, head SHA; a succeeded `github.comment` whose result names the
+   first run on that head and whose machine block names exactly that head) once per tick while a check of the head is queued and the answer was no;
    until then the status is `pending` "waiting for the defect-free Review 1 comment of this head" and
-   `agent_ci_checks_held_total` counts the ticks. It then starts only while a CI VM of its size would start now (`capacity`, the
-   device's admission, kind `ci`, §6.6); otherwise it waits in the controller. The area then obtains a fresh work VM of
+   `agent_ci_checks_held_total` counts the ticks. It then starts only while a CI VM of its size would start now
+   (`capacity`, the device's admission, kind `ci`, §6.6); otherwise it waits in the controller. The area then obtains a fresh work VM of
    scope `ci` whose row names the pull request's task and creating session (D-13), unpacks the head archive into
    `/workspace` (`sudo -n /bin/sh -c 'tar -xz --strip-components=1 …'`), runs the command as a job of the VM's job
    helper (`bash -lc` as root in `/workspace/<cwd>`) and follows it like a test run

@@ -67,9 +67,26 @@ async def bundled(vms: WorkVms, repo: str, head: str, **changes: Any) -> None:
     await operation(vms, "github.bundle", {"repo": repo, "ref": head}, {"repo": repo, "head_sha": head}, **changes)
 
 
-async def reviewed(vms: WorkVms, repo: str, head: str, *, run: str = "first", **changes: Any) -> None:
-    """A `github.comment` with `a38_review` whose result names `run` on `head` (ADR-655)."""
-    params = {"repo": repo, "number": 7, "body": "x", "a38_review": True}
+def review_body(declared: str) -> str:
+    """A review comment whose machine block names `declared` (the rest of the comment does not matter here)."""
+    return f'x\n<!-- A38-REVIEW:v1 -->\n```json\n{{"head": "{declared}"}}\n```\n<!-- /A38-REVIEW:v1 -->\n'
+
+
+async def reviewed(
+    vms: WorkVms,
+    repo: str,
+    head: str,
+    *,
+    run: str = "first",
+    declared: str | None = None,
+    flag: bool = True,
+    **changes: Any,
+) -> None:
+    """A `github.comment` (with `a38_review` unless `flag` is false) whose result names `run` on the pull request head
+    `head` and whose machine block names `declared` (default `head`; ADR-655)."""
+    params: dict[str, Any] = {"repo": repo, "number": 7, "body": review_body(declared or head)}
+    if flag:
+        params["a38_review"] = True
     await operation(vms, "github.comment", params, {"comment_id": 1, "a38": {"run": run, "head": head}}, **changes)
 
 

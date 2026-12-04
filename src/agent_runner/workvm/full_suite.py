@@ -26,11 +26,13 @@ fetched as a bundle, else the repository of the task's newest bundle. The head o
 the task's newest succeeded `github.bundle` of it. A run for which no head is known is refused with `NO_HEAD`: the
 platform never lets a full suite through on data it cannot read.
 
-**Review 1** (`reviewed`): a succeeded `github.comment` with `a38_review` true whose result says the guard counted a
-first run (`a38.run` `first`) on exactly that head (`a38.head`, the pull request head the guard's parser read when it
-posted the comment), in any task of this runner. A first run counts only with `defects` 0 (`docs/a38.md`, "Review
-completion"), so the comment is the defect-free Review 1. A Review 1 comment posted outside the platform is unknown
-here; the message says to post it through `github.comment`.
+**Review 1** (`reviewed`): a succeeded `github.comment` whose result says the guard's check counted a first run
+(`a38.run` `first`) while that head was the pull request's head (`a38.head`), and whose machine block names exactly
+that head (`declared_head`: the check also accepts a first run on an ancestor when only markdown changed after it,
+which is no Review 1 of the new head), in any task of this runner. `github.comment` runs that check for
+`a38_review` true and for every body with the review marker, so both count. A first run counts only with `defects` 0
+(`docs/a38.md`, "Review completion"), so the comment is the defect-free Review 1. A Review 1 comment posted outside
+the platform is unknown here; the message says to post it through `github.comment`.
 """
 
 from __future__ import annotations
@@ -38,6 +40,7 @@ from __future__ import annotations
 from collections.abc import Mapping, Sequence
 from typing import Any
 
+from agent_cli.a38_review import ReviewError, parse_review_block
 from agent_runner.workvm import public_ci
 
 FULL_SUITE = frozenset({"run", "job"})
@@ -80,15 +83,27 @@ async def bundle_heads(conn: Any, task_id: str) -> dict[str, str]:
 
 async def reviewed(conn: Any, repo: str, head: str) -> bool:
     """Whether the defect-free Review 1 comment of `head` in `repo` was posted through the platform (module
-    docstring)."""
+    docstring): the guard's check counted a first run while `head` was the pull request's head (`a38.head`), and the
+    comment's machine block names exactly `head` (not an ancestor the check still accepts after markdown changes)."""
     cursor = await conn.execute(
-        "SELECT 1 FROM runner.operation WHERE type = 'github.comment' AND state = 'succeeded'"
-        " AND params->'a38_review' = 'true'::jsonb AND jsonb_typeof(params->'repo') = 'string'"
-        " AND lower(params->>'repo') = lower(%s) AND result->'a38'->>'run' = 'first' AND result->'a38'->>'head' = %s"
-        " LIMIT 1",
+        "SELECT params->>'body' FROM runner.operation WHERE type = 'github.comment' AND state = 'succeeded'"
+        " AND jsonb_typeof(params->'repo') = 'string' AND lower(params->>'repo') = lower(%s)"
+        " AND result->'a38'->>'run' = 'first' AND result->'a38'->>'head' = %s",
         (repo, head),
     )
-    return await cursor.fetchone() is not None
+    return any(declared_head(body) == head for (body,) in await cursor.fetchall())
+
+
+def declared_head(body: object) -> str | None:
+    """The head the machine block of a review comment names, or None."""
+    if not isinstance(body, str):
+        return None
+    try:
+        payload = parse_review_block(body)
+    except ReviewError:
+        return None
+    head = payload.get("head")
+    return head if isinstance(head, str) else None
 
 
 def targets(command: str, cwd: str, heads: Mapping[str, str]) -> list[str]:

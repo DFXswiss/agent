@@ -2416,7 +2416,7 @@ class A38GuardE2ETests(unittest.TestCase):
         # The same report from a run that started after the comment counts.
         fake.first_review_at = "2026-09-05T11:51:00Z"
         self.assertTrue(assess_pull(fake.api(), REPO, 1).ok)
-        # Observe keeps the order advisory, like the review gate it depends on.
+        # Observe does not check the order, like the review gate it depends on (no reason, a pass).
         fake.first_review_at = "2026-09-05T11:55:00Z"
         fake.files[(BASE, ".github/a38.json")] = json.dumps(_policy(mode="observe")).encode()
         self.assertTrue(assess_pull(fake.api(), REPO, 1).ok)
