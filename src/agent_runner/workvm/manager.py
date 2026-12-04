@@ -34,8 +34,8 @@
   holds (owner, 2026-12-03). A VM taken up after a restart keeps its real last use (`_adopt`).
 - **release** (`workvm.release` executor) and `delete`: `limactl delete -f`, row `deleted`. A subagent releases only
   its own session VM; the task VM stays while another session of the task has a job running in it. A job that was
-  still running when its VM was deleted or stopped keeps why (`lost_jobs`): its `workvm_output` / `workvm_kill` names the
-  VM, the reason and the releasing session, and the log has `runner.workvm job_lost`.
+  still running when its VM was deleted or stopped keeps why (`lost_jobs`): its `workvm_output` / `workvm_kill` names
+  the VM, the reason and the releasing session, and the log has `runner.workvm job_lost`.
 - **calls** of the five tools (`journal.py`): the VM is always resolved from the session of the journal that carried
   the call (its own session VM, else the task VM), never from arguments; a stopped VM is started on the way.
 - **implicit start in flight**: the start of an implicit VM runs as its own asyncio task, remembered per scope (the
@@ -1526,7 +1526,8 @@ class WorkVms:
         failed deletion leaves the row `deleting` for the sweep). With `unless_busy` (a VM replaced by a larger one,
         ADR-390) only a running VM without a call or a job in progress, or a stopped one, goes - checked under the
         VM's lock before it is marked `deleting`, and the calls again after, as `stop` does; else `InUse` and the VM
-        stays as it was. A job still running ends with the VM and keeps why (`lost_jobs`; `by`: the releasing session)."""
+        stays as it was. A job still running ends with the VM and keeps why (`lost_jobs`; `by`: the releasing
+        session)."""
         return await asyncio.shield(
             asyncio.create_task(
                 self._delete(vm, reason=reason, unless_busy=unless_busy, by=by), name=f"{TEARDOWN}{vm.id}"

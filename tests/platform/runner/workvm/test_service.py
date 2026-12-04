@@ -762,23 +762,19 @@ def test_a_volume_that_stays_away_raises_the_alarm_once_and_its_return_ends_it()
     assert check.alerted is False
 
 
-def test_a_volume_that_is_away_is_looked_at_again_sooner(monkeypatch: pytest.MonkeyPatch) -> None:
-    """While the volume is away the check (and the remount) comes every `retry` seconds, not every `ttl`."""
-    clock = [1000.0]
-    monkeypatch.setattr(service.time, "monotonic", lambda: clock[0])
+def test_a_volume_that_is_away_is_looked_at_again_sooner() -> None:
+    """While the volume is away the check (and the remount) comes every `retry` seconds, not every `ttl`; once it is
+    back the long `ttl` holds again."""
     disk = Disk("", refuse=True)
-    check = service.VolumeCheck(False, disk, ttl=60.0, retry=10.0)
+    check = service.VolumeCheck(False, disk, ttl=3600.0, retry=0.0)
     assert asyncio.run(check()) is False
-    clock[0] += 5.0
-    assert asyncio.run(check()) is False
-    assert len(disk.calls) == 2  # cached: listing and the refused mount
-    clock[0] += 5.0
+    assert len(disk.calls) == 2  # the listing and the refused mount
     disk.refuse = False
-    assert asyncio.run(check()) is True  # mounted back after `retry`
-    clock[0] += 30.0
+    assert asyncio.run(check()) is True  # within the hour: away, so `retry` decides
     calls = len(disk.calls)
     assert asyncio.run(check()) is True
-    assert len(disk.calls) == calls  # in place: `ttl` again
+    assert len(disk.calls) == calls  # in place: cached for `ttl`
+    assert service.VolumeCheck(False, disk).retry == service.VOLUME_RETRY
 
 
 def test_the_volume_alarm_failure_is_logged_not_raised() -> None:

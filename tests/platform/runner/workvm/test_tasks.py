@@ -13,6 +13,18 @@ from agent_runner.failplace import PassAlarm
 from agent_runner.registry import TaskSpec
 from agent_runner.workvm import tasks
 
+ROUND = [
+    "volume_pass",
+    "guard_pass",
+    "browser_idle_pass",
+    "idle_pass",
+    "pressure_pass",
+    "slot_pass",
+    "sweep",
+    "pool_pass",
+]
+"""The passes of one round of the task `workvm`, in their order."""
+
 
 class FakeWorkVms:
     def __init__(self, stopping: asyncio.Event, passes: int) -> None:
@@ -153,7 +165,7 @@ def test_reconcile_then_idle_passes_until_stopping(monkeypatch: pytest.MonkeyPat
         "left_over",
         "runs",
         "reconcile",
-        *["volume_pass", "guard_pass", "browser_idle_pass", "idle_pass", "pressure_pass", "slot_pass", "sweep", "pool_pass"] * 3,
+        *ROUND * 3,
     ]
 
 
@@ -279,5 +291,5 @@ def test_an_assigned_pool_entry_refills_at_once(monkeypatch: pytest.MonkeyPatch)
         "left_over",
         "runs",
         "reconcile",
-        *["volume_pass", "guard_pass", "browser_idle_pass", "idle_pass", "pressure_pass", "slot_pass", "sweep", "pool_pass"] * 2,
+        *ROUND * 2,
     ]
