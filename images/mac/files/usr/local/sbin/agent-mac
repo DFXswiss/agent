@@ -11,8 +11,8 @@ the controller account `agentctl`. Every answer is one JSON line (the runner che
   agent-mac screen-start       reads a one-time password (8 letters or digits) on stdin, enables Screen Sharing for
                                the allocation's account with that VNC password, on the box's loopback only
                                (`VNCOnlyLocalConnections` of com.apple.RemoteManagement, set before the start);
-                               when the start fails, or `netstat` then shows a listener of it on another address
-                               or cannot run, switches it off again and fails; {"ok": true}
+                               when the start fails, or `netstat` then shows no listener of it, a listener of it on
+                               another address, or cannot run, switches it off again and fails; {"ok": true}
   agent-mac screen-stop        disables Screen Sharing again; {"ok": true}
 
 `generation` is written once by the bootstrap package at the first boot after an erase (`uuidgen`), so a new value
@@ -81,16 +81,17 @@ def loopback(address: str) -> bool:
         return False
 
 
-def screen_local() -> bool:
-    """False when a TCP listener on the Screen Sharing port is bound to an address other than the loopback."""
+def screen_listeners() -> list[str]:
+    """The local addresses of the TCP listeners on the Screen Sharing port (`netstat -an -p tcp`)."""
+    hosts = []
     for line in run([NETSTAT, "-an", "-p", "tcp"]).splitlines():
         fields = line.split()
         if len(fields) < 6 or not fields[0].startswith("tcp") or fields[5] != "LISTEN":
             continue
         host, _, port = fields[3].rpartition(".")
-        if port == SCREEN_PORT and not loopback(host):
-            return False
-    return True
+        if port == SCREEN_PORT:
+            hosts.append(host)
+    return hosts
 
 
 def cmd_probe() -> None:
@@ -105,7 +106,7 @@ def cmd_probe() -> None:
             "accounts": people(),
             "workspace": os.path.lexists(WORKSPACE),
             "helper": os.access(HELPER, os.X_OK) and os.path.isfile(CORE),
-            "screen_local": screen_local(),
+            "screen_local": all(loopback(host) for host in screen_listeners()),
         }
     )
 
@@ -134,8 +135,8 @@ def cmd_screen_start() -> None:
     with open(ACCOUNT_FILE, encoding="utf-8") as handle:
         name = handle.read().strip()
     run([DEFAULTS, "write", REMOTE_MANAGEMENT, "VNCOnlyLocalConnections", "-bool", "yes"])
-    # Whatever the setting did: a start that fails, a listener off the loopback, or a check that cannot run switches
-    # the screen off again.
+    # Whatever the setting did: a start that fails, no listener, a listener off the loopback, or a check that cannot
+    # run switches the screen off again.
     local = False
     try:
         run(
@@ -160,7 +161,8 @@ def cmd_screen_start() -> None:
                 "-agent",
             ]
         )
-        local = screen_local()
+        hosts = screen_listeners()
+        local = bool(hosts) and all(loopback(host) for host in hosts)
     finally:
         if not local:
             screen_off()

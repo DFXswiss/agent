@@ -46,7 +46,8 @@ def entry(name: str, uid: int, gid: int = 20) -> pwd.struct_passwd:
 
 class Runs:
     """`subprocess.run` of a helper: records argv and input; `code` is the exit and `stdout` the output of every
-    call, except that the program `failing` (an `argv[0]`) exits 1."""
+    call, except that a call whose argv starts with `failing` (a program, or a program and its first arguments, joined
+    by spaces) exits 1."""
 
     def __init__(self, code: int = 0, stdout: str = "", failing: str | None = None) -> None:
         self.code = code
@@ -56,7 +57,8 @@ class Runs:
 
     def __call__(self, argv: list[str], *, input: str | None = None, **kwargs: Any) -> Any:
         self.calls.append((list(argv), input, kwargs))
-        return types.SimpleNamespace(returncode=1 if argv[0] == self.failing else self.code, stdout=self.stdout)
+        failed = self.failing is not None and argv[: len(self.failing.split())] == self.failing.split()
+        return types.SimpleNamespace(returncode=1 if failed else self.code, stdout=self.stdout)
 
 
 def listening(*addresses: str, state: str = "LISTEN", proto: str = "tcp4") -> str:
@@ -244,9 +246,18 @@ OFF = ["-deactivate", "-configure", "-access", "-off"]
             "screen sharing not on loopback only",
             ["/usr/bin/defaults", "kickstart", "/usr/sbin/netstat", "kickstart off"],
         ),
+        # No listener on the port after the start: switched off again.
+        (
+            {"stdout": listening()},
+            "screen sharing not on loopback only",
+            ["/usr/bin/defaults", "kickstart", "/usr/sbin/netstat", "kickstart off"],
+        ),
         # The start itself fails (perhaps after switching Screen Sharing on): switched off again.
         (
-            {"failing": "/System/Library/CoreServices/RemoteManagement/ARDAgent.app/Contents/Resources/kickstart"},
+            {
+                "failing": "/System/Library/CoreServices/RemoteManagement/ARDAgent.app/Contents/Resources/kickstart"
+                " -activate"
+            },
             "/System/Library/CoreServices/RemoteManagement/ARDAgent.app/Contents/Resources/kickstart exit 1",
             ["/usr/bin/defaults", "kickstart", "kickstart off"],
         ),

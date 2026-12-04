@@ -72,8 +72,9 @@ physical Mac mini of a stock of boxes the operator released for it. This chapter
   other than the box's loopback), `account-add NAME` (`sysadminctl -addUser … -admin`, random password never printed,
   `/workspace` owned by the account, `/etc/sudoers.d/NAME`, `/var/db/agent-mac/account`), `screen-start` (the one-time
   VNC password on stdin; `VNCOnlyLocalConnections` of `com.apple.RemoteManagement` set first, then Screen Sharing for
-  the account, on the box's loopback only: when the start fails, or `netstat` then shows a listener on port 5900 on
-  another address or cannot run, Screen Sharing is switched off again and the command fails), `screen-stop`.
+  the account, on the box's loopback only: when the start fails, or `netstat` then shows no listener on port 5900, a
+  listener on port 5900 on another address, or cannot run, Screen Sharing is switched off again and the command
+  fails), `screen-stop`.
 - **SSH**: `ssh -i <home>/mac/id_ed25519 -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o
   UserKnownHostsFile=<home>/mac/known_hosts/<box> -o ForwardAgent=no -o ClearAllForwardings=yes agentctl@<host>`;
   the host key is pinned at each verification (§6).
