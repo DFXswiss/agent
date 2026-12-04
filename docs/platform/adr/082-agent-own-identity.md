@@ -439,7 +439,8 @@ ADR-071 §3; the recovering agent then holds the identity again.
       epoch above the bound is `unjudged` (a missing log may name an active agent whose newer epoch raises the bound):
       it opens nothing, and the tool's rotation waits while there is one (`cred_epoch_unjudged`; nothing is deleted,
       re-signed or sealed under a new epoch that would raise the bound above it). The web client deletes a record
-      under a `beyond` epoch only while the log of every org of the user is verified and not blocked
+      under a `beyond` epoch, and builds on a current epoch only an agent of the user wrapped above the user's own
+      newest one (`userEpoch`), only while the log of every org of the user is verified and not blocked
       (`logsIncomplete`); else its rotation waits for a later run. The key of an epoch
       within the bound comes from its most trusted wrap: the user's or the actor's (the web: the user's or its active
       agent's), else an active agent's, else a former agent's. An epoch only a former agent wrapped is never the

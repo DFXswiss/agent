@@ -48,8 +48,9 @@
 // Written by a device that has lost eligibility → deleted (re-signing them as the user's would launder whatever that
 // device or a colluding hub wrote; the user connects again). Under an epoch only a former agent of the user wrapped
 // above the newest own epoch (`beyond`, ADR-082 section 9.15) → deleted, whoever wrote it: that epoch opens for no
-// reader; while the log of an org of the user is missing or blocked (`logsIncomplete`) that is no verdict yet and the
-// rotation waits for a later run. A rotation runs silently (ADR-058 section 4). Any other record the browser cannot open (signature, body,
+// reader; while the log of an org of the user is missing or blocked (`logsIncomplete`) that is no verdict yet, nor is a
+// current epoch only an agent of the user wrapped above the user's own newest (`userEpoch`), and the rotation waits for
+// a later run. A rotation runs silently (ADR-058 section 4). Any other record the browser cannot open (signature, body,
 // epoch) blocks the rotation – nothing else is deleted on the browser's own doubt – and a notice asks the user to
 // delete or replace it (shown once per sign-in).
 //

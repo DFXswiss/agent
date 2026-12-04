@@ -626,6 +626,7 @@ describe('credential-key epochs created by an agent of the user (ADR-082 section
       opening: [],
       beyond: [],
       listed: 0,
+      userEpoch: 0,
     });
     // a blocked log names no former agent
     blockOrg(t.store, t.org, { code: 'log_chain', stored: null, served: null, lh: null });
@@ -642,6 +643,29 @@ describe('credential-key epochs created by an agent of the user (ADR-082 section
     expect(await listOwnKeys(t.context, t.me.id, t.me.identity)).toMatchObject({ keys: [], opening: [], beyond: [2] });
     expect(await rotateCredentialKey(t.context)).toBeNull();
     expect(t.hub.rotations).toEqual([]);
+  });
+
+  it("waits while a log is blocked when the current epoch is one only the user's agent wrapped", async () => {
+    const { t, bot } = await withAgent();
+    const key2 = Secret.of(new Uint8Array(32).fill(2));
+    t.hub.wraps.push(await agentSelfWrap(t, bot, 2, key2));
+    await seed(t, 'anthropic_api_key', API_KEY);
+    t.hub.epoch = 2;
+    const holder = await actor('holder of the agent epoch');
+    const me = (orgs: { org_id: string }[]) => () => ({
+      user_id: t.me.id,
+      orgs,
+      cred_holders: { epoch: 2, devices: [holder.id] },
+    });
+    // the log of another org of the user is blocked: it may revoke the agent, so its epoch 2 is no verdict yet
+    blockOrg(t.store, 'a blocked org', { code: 'log_chain', stored: null, served: null, lh: null });
+    t.client.on('GET /v1/me', me([{ org_id: t.org }, { org_id: 'a blocked org' }]));
+    expect(await listOwnKeys(t.context, t.me.id, t.me.identity)).toMatchObject({ beyond: [], userEpoch: 1 });
+    expect(await rotateCredentialKey(t.context)).toBeNull();
+    expect(t.hub.rotations).toEqual([]);
+    // with every log verified the agent is active: the rotation builds on its epoch
+    t.client.on('GET /v1/me', me([{ org_id: t.org }]));
+    expect(await rotateCredentialKey(t.context)).toMatchObject({ status: 'rotated', epoch: 3 });
   });
 
   it("deletes a record under an epoch a removed agent wrapped above the user's newest, never re-signs it", async () => {

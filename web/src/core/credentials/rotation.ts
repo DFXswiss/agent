@@ -272,7 +272,7 @@ export async function rotateCredentialKey(
   ]);
   const fromHolders = holderLosses(orgs, me.orgs, me.holders, userId, context.now());
   if (fromLogs.size === 0 && fromHolders.size === 0) return null;
-  const { keys, opening, beyond, listed } = await listOwnKeys(context, userId, identity);
+  const { keys, opening, beyond, listed, userEpoch } = await listOwnKeys(context, userId, identity);
   // the current epoch is one the browser builds on: an epoch a former agent wrapped never is (ADR-082 section 9.15)
   const latest = keys[0];
   if (latest === undefined) return null;
@@ -286,6 +286,8 @@ export async function rotateCredentialKey(
   // `beyond` is a verdict only over the logs of every org of the user: a missing or blocked one may name an active
   // agent whose epoch raises the bound (ADR-082 section 9.15)
   const judged = !logsIncomplete(orgs, [...member]);
+  // a current epoch only an agent of the user wrapped is the bound only while that agent is judged active: wait
+  if (!judged && latest.epoch > userEpoch) return null;
   const opened: Opened[] = [];
   const dropped: CredentialKind[] = [];
   const blocked: CredentialKind[] = [];

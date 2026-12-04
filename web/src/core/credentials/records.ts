@@ -298,6 +298,9 @@ export interface OwnKeys {
   readonly beyond: readonly number[];
   /** The newest epoch of any self-wrap the hub lists (also one this browser does not take; 0 without one). */
   readonly listed: number;
+  /** The newest epoch of `keys` the user itself wrapped (0 without one): an epoch above it only an active agent wrapped,
+   *  and whether that agent is active is a verdict only over the logs of every org of the user (ADR-082 section 9.15). */
+  readonly userEpoch: number;
 }
 
 /** The user's `CK` self-wraps that verify and open, by their wrapper (module comment). */
@@ -310,6 +313,7 @@ export async function listOwnKeys(context: RequestsContext, userId: string, iden
     .sort((a, b) => (b.epoch as number) - (a.epoch as number));
   const found = new Map<number, OwnKey>();
   const former = new Map<number, OwnKey>();
+  let userEpoch = 0;
   for (const wrap of own) {
     const epoch = wrap.epoch as number;
     if (found.has(epoch)) continue;
@@ -324,6 +328,7 @@ export async function listOwnKeys(context: RequestsContext, userId: string, iden
         createdAt: createdAt(wrap.created_at),
       };
       (trusted === null ? former : found).set(epoch, key);
+      if (wrap.wrapped_by === userId) userEpoch = Math.max(userEpoch, epoch);
     } catch {
       // a wrap that does not verify or open is skipped (another one of the epoch may)
     }
@@ -334,7 +339,7 @@ export async function listOwnKeys(context: RequestsContext, userId: string, iden
   const formerOnly = [...former.values()].filter((key) => !found.has(key.epoch));
   const opening = [...keys, ...formerOnly.filter((key) => key.epoch <= bound)].sort((a, b) => b.epoch - a.epoch);
   const beyond = formerOnly.filter((key) => key.epoch > bound).map((key) => key.epoch);
-  return { keys, opening, beyond, listed: (own[0]?.epoch as number | undefined) ?? 0 };
+  return { keys, opening, beyond, listed: (own[0]?.epoch as number | undefined) ?? 0, userEpoch };
 }
 
 /** The user's own `CK`s the browser builds on, newest epoch first (`listOwnKeys`). */
