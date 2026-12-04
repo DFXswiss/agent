@@ -442,10 +442,11 @@ def test_a_ck_wrap_of_the_active_agent_raises_the_bound_in_user_mode() -> None:
     account._former = None
     assert account.cred_keys() == {1: v.scope_key("cred", ALICE, 1)}
     assert account.cred_split().beyond == {2}
-    # a revocation in a log at hand stands also while another log is missing
+    # while another log is missing, also a revoked agent's epoch is unjudged: that log may name an active agent whose
+    # wrap of a newer epoch verifies only with it
     account.me = missing  # type: ignore[method-assign]
     split = account.cred_split()
-    assert (split.beyond, split.unjudged) == ({2}, set())
+    assert (set(split.kept), split.beyond, split.unjudged) == ({1}, set(), {2})
 
 
 def former_record(kind: str, body: Json, epoch: int, version: int) -> Json:

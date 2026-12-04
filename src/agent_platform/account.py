@@ -83,11 +83,11 @@ class CredEpochs:
     kept: dict[int, tuple[bytes, bool]]
     """Epoch -> (key, sealable) of every epoch that opens."""
     beyond: set[int]
-    """Epochs above the bound only former agents of the user wrapped, also with every log at hand: they open nothing,
-    a record under one is deleted by the rotation."""
+    """Epochs above the bound only former agents of the user wrapped, judged with every log of the user's orgs at hand:
+    they open nothing, a record under one is deleted by the rotation."""
     unjudged: set[int]
-    """Epochs above the bound up to the newest epoch of an agent of the user that a missing log might revoke (with
-    every log at hand the bound could reach them): they open nothing, a record under one blocks the rotation."""
+    """Epochs above the bound while a log of the user's orgs is missing (an active agent only that log lists could
+    raise the bound): they open nothing, a record under one blocks the rotation."""
 
 
 def _entries(page: Mapping[str, Any]) -> list[object]:
@@ -487,10 +487,10 @@ class Account:
     def cred_split(self) -> CredEpochs:
         """The user's `CK` epochs from the wraps to the actor, split at the bound in one read (ADR-082 section 9.15):
         the newest epoch the user, the actor or an active agent of the user wrapped. An agent is active when no
-        verified log of the user's orgs revokes it; an agent no log at hand revokes is judged only while every log of
-        the user's orgs is at hand, else every epoch above the bound up to its newest one is `unjudged` (with every log
-        at hand the bound could reach it). The key of an epoch comes from its most trusted wrap: the user's or the
-        actor's, else an active agent's, else a former agent's."""
+        verified log of the user's orgs revokes it. The bound is judged only while every log of the user's orgs is at
+        hand, else every epoch above the bound is `unjudged`: a missing log may name an active agent the logs at hand do
+        not list, whose newer epoch would raise the bound. The key of an epoch comes from its most trusted wrap: the
+        user's or the actor's, else an active agent's, else a former agent's."""
         wraps = self._cred_wraps()
         own = (self.user_id, self.actor)
         bound = max((epoch for epoch, _key, wrapper in wraps if wrapper in own), default=0)
@@ -509,8 +509,9 @@ class Account:
         unjudged: set[int] = set()
         if complete:
             bound = max([bound, *above])
-        elif above:
-            unjudged = {epoch for epoch in foreign if bound < epoch <= max(above)}
+        else:
+            # a missing log may name an active agent whose wrap verifies only with it: every epoch above may open
+            unjudged = {epoch for epoch in foreign if epoch > bound}
         kept: dict[int, tuple[bytes, bool]] = {}
         trust: dict[int, int] = {}
         for epoch, key, wrapper in wraps:

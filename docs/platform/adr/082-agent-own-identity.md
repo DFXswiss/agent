@@ -435,10 +435,9 @@ ADR-071 §3; the recovering agent then holds the identity again.
       them reads, the user, the actor or an active agent of the user (the tool: wraps to the actor) or the user or its
       active agent (the web: the user's self-wraps) wrapped; an epoch above it opens nothing (`CredEpochs.beyond`,
       `beyond`). The tool takes the split once per rotation (`cred_split`). An agent revoked in a verified log it holds
-      is a former agent; whether any other agent of the user is active it judges only while it holds the verified log
-      of every org of the user, else every epoch above the bound up to that agent's newest one is `unjudged` (the
-      bound could reach it): it opens nothing and a record under it blocks the tool's rotation instead of being
-      deleted. The key of an epoch within the bound comes from its most trusted wrap: the user's or the actor's (the
+      is a former agent; it judges the bound only while it holds the verified log of every org of the user, else every
+      epoch above the bound is `unjudged` (a missing log may name an active agent whose newer epoch raises the bound):
+      it opens nothing and a record under it blocks the tool's rotation instead of being deleted. The key of an epoch within the bound comes from its most trusted wrap: the user's or the actor's (the
       web: the user's or its active agent's), else an active agent's, else a former agent's. An epoch only a former
       agent wrapped is never the current one and makes no rotation owed by itself (the tool's trigger "the newest
       epoch only another agent wrapped" now covers only an active agent's epoch within the bound; the web takes its
