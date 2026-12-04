@@ -59,11 +59,14 @@ def test_run_keeps_check_bytes_and_the_environment(no_fork: list[str]) -> None:
         spawner.run([SH, "-c", "exit 2"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=True)
 
 
-def test_run_times_out_and_kills_the_child(no_fork: list[str]) -> None:
-    """`subprocess.run` kills the child at the time limit and raises; a child left running would hold the test until
-    the suite's own time limit (no wall-clock assertion here)."""
+def test_run_times_out_and_kills_the_child(tmp_path: Path, no_fork: list[str]) -> None:
+    """`subprocess.run` kills the child at the time limit and raises. The child writes a marker only after its sleep:
+    a child that was not killed would have written it before `run` returned (it waits for the child), so the marker
+    is absent exactly when the kill happened (no wall-clock assertion)."""
+    marker = tmp_path / "survived"
     with pytest.raises(subprocess.TimeoutExpired):
-        spawner.run([SH, "-c", "exec sleep 30"], capture_output=True, timeout=0.3)
+        spawner.run([SH, "-c", f"sleep 2 >/dev/null 2>&1; : > '{marker}'"], capture_output=True, timeout=0.3)
+    assert not marker.exists()
     assert no_fork == [SH]
 
 
