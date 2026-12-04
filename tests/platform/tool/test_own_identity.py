@@ -14,7 +14,7 @@ from typing import Any, cast
 import pytest
 
 from agent_platform import convert, credentials, credkey, delegate, membership, revoke, selfadd, trust, upkeep
-from agent_platform.account import Account
+from agent_platform.account import Account, LogUnverifiable
 from agent_platform.batch import build_batch
 from agent_platform.errors import PlatformError
 from agent_platform.hub import AgentClient
@@ -527,6 +527,18 @@ def test_a_record_under_an_epoch_only_a_former_agent_wrapped_is_dropped_and_neve
     assert credkey.rotate_if_owed(account)["status"] == "not_owed"
     assert posted == []
     assert deleted == []
+
+    # while the log of another org of the user does not verify, the record under epoch 7 blocks: nothing is deleted
+    def org_log(org: str) -> VerifiedLog:
+        if org != v.ORG:
+            raise LogUnverifiable("hub_refused", reason="log_chain")
+        return superseded_log()
+
+    account.me = lambda: {"orgs": [{"org_id": v.ORG}, {"org_id": v.ORG_B}]}  # type: ignore[method-assign]
+    account.org_log = org_log  # type: ignore[method-assign]
+    assert credkey.rotate_credentials(account, force=True) == {"status": "blocked", "kinds": ["personal_rules"]}
+    assert (posted, deleted) == ([], [])
+    del account.me, account.org_log
     # a rotation drops the record under epoch 7 and re-signs the former agent's record under the user's epoch 1
     result = credkey.rotate_credentials(account, force=True)
     assert {key: result[key] for key in ("status", "epoch", "records", "dropped")} == {

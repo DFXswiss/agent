@@ -38,7 +38,8 @@ a revoked one, is re-signed, ADR-082 section 9.5), all in one `POST /v1/me/crede
 the newest one the tool knows (also one only a former agent wrapped above that bound). A record written by a device
 that lost eligibility is deleted first (re-signing it would launder what that device wrote), and so is a record under
 an epoch only a former agent wrapped above that bound (it opens for no reader; the result names it under `dropped`,
-the person enters that credential again, ADR-082 section 9.15); any other record
+the person enters that credential again, ADR-082 section 9.15; while the log of one of the user's orgs is missing or
+does not verify, no agent counts as active and such a record blocks instead); any other record
 that cannot be opened (signature, epoch, body as `contracts/credentials/<kind>.json` allows) blocks the rotation and
 nothing is deleted. A `409 version_conflict` is retried once from the start. The primary `github` record is one of
 these records; the user's further GitHub identities (ADR-078 section 1) are re-sealed right after the rotation
@@ -355,7 +356,9 @@ def _attempt(account: Account, force: bool, former: Sequence[VerifiedLog]) -> di
     if not force and not _owed(account, latest, groups, now):
         return {"status": "not_owed", "lost_devices": _devices(groups)}
     beyond = account.cred_epochs_beyond()
-    opened, dropped, blocked = _open_records(account, view, keys, lost_holders, beyond)
+    # without every log of the user's orgs no agent counted as active: a record under such an epoch blocks, never drops
+    judged = not beyond or account.all_user_logs() is not None
+    opened, dropped, blocked = _open_records(account, view, keys, lost_holders, beyond, judged)
     if blocked:
         return {"status": "blocked", "kinds": blocked}
     for kind in dropped:
@@ -392,11 +395,16 @@ def _attempt(account: Account, force: bool, former: Sequence[VerifiedLog]) -> di
 
 
 def _open_records(
-    account: Account, view: _View, keys: Sequence[OwnKey], lost_holders: Mapping[str, Loss], beyond: Collection[int]
+    account: Account,
+    view: _View,
+    keys: Sequence[OwnKey],
+    lost_holders: Mapping[str, Loss],
+    beyond: Collection[int],
+    judged: bool,
 ) -> tuple[list[tuple[dict[str, Any], object]], list[str], list[str]]:
     """Every primary record of the user: opened (header and body), dropped (written by a device that lost eligibility,
-    or under an epoch only a former agent wrapped above the own ones, `beyond`: it opens for no reader) or blocking
-    (module docstring)."""
+    or under an epoch only a former agent wrapped above the own ones, `beyond`: it opens for no reader; only when
+    `judged`, every log of the user's orgs at hand, else it blocks) or blocking (module docstring)."""
     opened: list[tuple[dict[str, Any], object]] = []
     dropped: list[str] = []
     blocked: list[str] = []
@@ -407,7 +415,7 @@ def _open_records(
         header = record.get("header")
         fields = header if isinstance(header, dict) else {}
         if fields.get("epoch") in beyond:
-            dropped.append(kind)
+            (dropped if judged else blocked).append(kind)
             continue
         try:
             sig_key = _author_key(account, view, fields.get("author"), lost_holders)
