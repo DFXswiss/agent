@@ -249,14 +249,15 @@ These still wait while another device has room, and the owner is asked about eac
    session stopped by a person during a release create no next session; a four-device simulation (one short, two
    with room, one pinned) for section 4 in which the second candidate takes a task when the best one is booked; a
    working session, a job, an operation, a waiting subagent, an attached terminal, a held continuation and a
-   dedicated Mac each keep the task; `busy` and a timeout deliver the held-back prompt to the old session; a prompt during the request starts
-   the new main session at the end, also for a session that never delivered a prompt; a follow-up between `releasing`
-   and `stopped` yields exactly one next session, on the target, with `resume_from`; the watchdog's `stalled` end and
-   a device failure while `stopping` each clear the mark and create the next session; a late `releasing` and a late
-   end after the timeout still create it, with the prompts handed back meanwhile; at most one next session per
-   release; two hub processes never book the same room; a prompt path and a concurrent transition of the same task
-   do not deadlock; the room is computed before the audit lock is taken, on both paths; the next session is
-   placed on the target and waits for the final checkpoint; a task moves at most once in 30 minutes.
+   dedicated Mac each keep the task; `busy` and a timeout deliver the held-back prompt to the old session; a prompt
+   during the request starts the new main session at the end, also for a session that never delivered a prompt; a
+   follow-up between `releasing` and `stopped` yields exactly one next session, on the target, with `resume_from`;
+   the watchdog's `stalled` end and a device failure while `stopping` each clear the mark and create the next
+   session; a late `releasing` and a late end after the timeout still create it, with the prompts handed back
+   meanwhile; at most one next session per release; two hub processes never book the same room; a prompt path and a
+   concurrent transition of the same task do not deadlock; the room is computed before the audit lock is taken, on
+   both paths; the next session is placed on the target and waits for the final checkpoint; a task moves at most
+   once in 30 minutes.
 3. Docs: 02-data-model.md (the mark, the reason), 03-api.md sections 4.6.2, 4.6.3 (held-back prompts, carry-over)
    and 4.6.5, 05-runner.md (delivery and the release), 06-web (the note on the task page), 13-work-vm.md, the runbook
    work-vms.md, and an addendum to ADR-087 (a task now also moves off a device that is short of room).
