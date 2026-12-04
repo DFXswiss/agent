@@ -331,10 +331,12 @@ def test_list_shows_the_first_lookup_of_each_invitation(world: World) -> None:
     assert opened() == {first.invite_id: None, second.invite_id: None}
     world.hub.clock.advance(60)
     looked = format_time(world.hub.clock())
-    assert world.hub.anon.post("/v1/invites/lookup", json={"invite_id": first.invite_id}).status_code == 200
+    assert world.hub.anon.post("/v1/invites/lookup", json=first.lookup_body).status_code == 200
     world.hub.clock.advance(60)
-    assert world.hub.anon.post("/v1/invites/lookup", json={"invite_id": first.invite_id}).status_code == 200
-    assert world.hub.anon.post("/v1/invites/lookup", json={"invite_id": foreign.invite_id}).status_code == 200
+    assert world.hub.anon.post("/v1/invites/lookup", json=first.lookup_body).status_code == 200
+    assert world.hub.anon.post("/v1/invites/lookup", json=foreign.lookup_body).status_code == 200
+    # a lookup without the proof of the code is not answered and does not open the invitation
+    assert world.hub.anon.post("/v1/invites/lookup", json={"invite_id": second.invite_id}).status_code == 404
     assert opened() == {first.invite_id: looked, second.invite_id: None}
 
 
@@ -397,7 +399,7 @@ def test_revoke_appends_the_entry_and_deletes_the_package(world: World, publishe
     assert [row[4] for row in audit(world, "log.invite_revoke")] == [invitation.invite_id]
     assert [item.frame for item in published.items()].count("log") == 1
     # the lookup no longer knows it (R-1.12)
-    lookup = world.hub.anon.post("/v1/invites/lookup", json={"invite_id": invitation.invite_id})
+    lookup = world.hub.anon.post("/v1/invites/lookup", json=invitation.lookup_body)
     assert (lookup.status_code, lookup.json()) == (404, {"error": "invite_unknown"})
     # an identical repeat answers the same seq; another revocation is refused by the log rules
     again = draft.founder.browser.post(

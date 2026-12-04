@@ -17,7 +17,7 @@ import pytest
 
 from agent_runner.cli import run_cli
 from agent_runner.config import Config, load_config
-from agent_runner.crypto.invite import seal_package
+from agent_runner.crypto.invite import seal_package, sign_lookup
 from agent_runner.crypto.log import vectors as v
 from agent_runner.crypto.log.entries import entry_hash, sign_log_entry
 from agent_runner.crypto.log.verify import verify_log
@@ -595,8 +595,17 @@ def test_entitled_keys_skip_unknown_epochs() -> None:
 def test_lookup_body_is_canonical(case: Case) -> None:
     hub = OrgHub(OrgWorld())
     enroll(case.config, case.host, hub)
-    assert hub.requests[0].body == {"invite_id": v.secrets(ODEV).invite_id}
+    secrets = v.secrets(ODEV)
+    assert hub.requests[0].body == {"invite_id": secrets.invite_id, "lookup_sig": sign_lookup(secrets)}
     assert hub.requests[0].raw == b"" or json.loads(hub.requests[0].raw or b"{}") is not None
+
+
+def test_a_code_the_hub_does_not_answer_is_unknown(case: Case) -> None:
+    hub = OrgHub(OrgWorld(lookup_codes=("other",)))
+    with pytest.raises(RunnerError, match=r"^invite_unknown$"):
+        enroll(case.config, case.host, hub)
+    assert targets(hub) == ["/v1/invites/lookup"]
+    assert nothing_left(case.config, case.dsn)
 
 
 def test_a_package_naming_another_org_than_the_log(case: Case) -> None:

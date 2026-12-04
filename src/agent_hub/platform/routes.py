@@ -33,6 +33,7 @@ from agent_hub import signals
 from agent_hub.agents import orchestrator
 from agent_hub.agents.keys import key_id_of as agent_key_id
 from agent_hub.agents.notify import account_change
+from agent_hub.auth.fields import B64u64
 from agent_hub.db.pool import transaction
 from agent_hub.errors import HubError
 from agent_hub.events import paging
@@ -81,6 +82,7 @@ class EmptyRequest(Closed):
 
 class LookupRequest(Closed):
     invite_id: StrictStr = Field(pattern=INVITE_ID_PATTERN)
+    lookup_sig: B64u64 | None = None
 
 
 async def in_transaction[T](context: HubContext, work: Callable[[Any], T]) -> T:
@@ -225,4 +227,4 @@ async def get_fleet(context: Context, principal: CurrentPrincipal) -> dict[str, 
 @router.post("/v1/invites/lookup", auth="anon", right="anon")
 async def lookup_invite(body: LookupRequest, context: Context) -> dict[str, Any]:
     now = context.clock()
-    return await in_transaction(context, lambda c: invite_lookup.lookup(c, body.invite_id, now))
+    return await in_transaction(context, lambda c: invite_lookup.lookup(c, body.invite_id, now, body.lookup_sig))

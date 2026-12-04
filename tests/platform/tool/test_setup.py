@@ -1020,7 +1020,11 @@ def test_join_a_device_invitation_is_refused(tool: Tool, hub: HubFake, account: 
         "hub_key": hub.r_config(None, None)[1]["hub_key"],  # type: ignore[arg-type]
         "v": 1,
     }
-    hub.invites[secrets_of.invite_id] = {"org": org, "package_ct": invite_format.seal_package(secrets_of, package)}
+    hub.invites[secrets_of.invite_id] = {
+        "org": org,
+        "package_ct": invite_format.seal_package(secrets_of, package),
+        "pk_inv": secrets_of.pk_inv,
+    }
     other_tool = make_tool(tmp_path / "other")
     pair_user(other_tool, hub, hub.add_user(display_name="Bob"))
     link = f"{hub.origin}/invite#{invite_format.format_code(code)}"

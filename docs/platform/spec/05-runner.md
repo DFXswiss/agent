@@ -252,7 +252,8 @@ capped reconnect backoff, supervisor restart limits, env allow-list from `spikes
 ### 2.1 Enrollment
 
 `enroll` (org device, `04-crypto.md` §5.8): parse code → derive `invite_id`, `package_key`, `sk_inv` →
-`POST /v1/invites/lookup` → open package (failure `invite_code_invalid`) → `GET /v1/device/logs` is not yet
+`POST /v1/invites/lookup` with the proof `lookup_sig` (`03-api.md` §4.1) → open package (failure
+`invite_code_invalid`) → `GET /v1/device/logs` is not yet
 possible, so the package `head` and the log returned by lookup (`log_head`) are verified with the anonymous
 `GET /v1/orgs/{org}/log`-equivalent included in the lookup response for device invites → generate X25519 +
 Ed25519, write `device.key` → build `accept` (`sig`, `inv_sig`) → `POST /v1/device/enroll` signed with the new
