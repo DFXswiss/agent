@@ -1337,7 +1337,9 @@ of `agent-runner` behind the local socket. No GitHub Actions, no GitHub runner, 
    request (`github.create_pull_request` succeeded, the runner's own `runner.operation`, as in §17.3). Every other
    pull request is not checked, gets no status and is audited once per head (`ci.job` `refused` under the
    repository's fixed task, reason `pull_request_not_from_agent` or `repository_not_served`).
-3. **Definition** (`definition.py`): `.agent/ci.json` at the head, read through the app (contents API):
+3. **Definition** (`definition.py`): `.agent/ci.json` on the base branch of the pull request, read through the app
+   (contents API) once per head. The checks and their commands are those the base defines; they run on the head's
+   code (step 4). A change of the file in a pull request takes effect after its merge:
 
    ```json
    {"checks": [{"name": "unit", "command": "pip install -e . && pytest", "size": "standard",
@@ -1371,7 +1373,9 @@ of `agent-runner` behind the local socket. No GitHub Actions, no GitHub runner, 
    GitHub did not take is posted again on the next tick (10 s).
 7. **Merge gate** (`github/merge.py`, `ci/tasks.py`): per repository in `<HOME>/ci/area.json`, key `merge_gate` (list
    of repositories, default empty). For a gated repository `github.merge` needs the checks of `head_sha` `success`
-   (`rights_denied` otherwise), whatever the workgroup's criteria say; GitHub's required checks are not available on
+   and among them a status `success` on `agent/<name>` of every check that `.agent/ci.json` on the base branch of the
+   pull request defines, read at the merge (`merge.required_checks`); a base without a valid definition is a refusal.
+   Otherwise `rights_denied`, whatever the workgroup's criteria say; GitHub's required checks are not available on
    the Free plan for private repositories (D-9), so the gate is the platform's. **The gate stays off until R3 holds**;
    until then the owner's rule applies: one review is enough, green checks are not required.
 8. **Migration numbers** (`migrations.py`, HOT-54, [ADR-386](../adr/386-migration-numbers-of-parallel-pull-requests.md)

@@ -96,7 +96,9 @@ class FakeGitHub:
     def __init__(self, spool: Path) -> None:
         self.spool = spool
         self.open: list[Pull] = [Pull(7, SHA, "develop")]
-        self.files: dict[str, bytes | None] = {SHA: DEFINITION, NEW: DEFINITION}
+        self.files: dict[str, bytes | None] = {"develop": DEFINITION}
+        """`.agent/ci.json` by ref (a branch or a head SHA)."""
+        self.asked: list[str] = []
         self.statuses: list[tuple[str, str, str, str, str | None]] = []
         self.fail: dict[str, list[str]] = {}
         self.archives: list[Path] = []
@@ -110,9 +112,10 @@ class FakeGitHub:
         self._fail("open_pulls")
         return list(self.open)
 
-    async def definition(self, repository: Repository, sha: str) -> bytes | None:
+    async def definition(self, repository: Repository, ref: str) -> bytes | None:
         self._fail("definition")
-        return self.files.get(sha)
+        self.asked.append(ref)
+        return self.files.get(ref)
 
     async def archive(self, repository: Repository, sha: str, target: Path) -> int:
         self._fail("archive")
@@ -232,6 +235,27 @@ def test_a_pull_request_a_person_opened_is_refused_once_under_the_fixed_task(tmp
     assert "ci.head_refused number=9 reason=pull_request_not_from_agent" in logs
 
 
+def test_the_checks_are_those_of_the_base_branch_not_of_the_head(tmp_path: Path) -> None:
+    """Spec 16 section 18.1 step 3: the definition comes from the base branch; the head's own file is not read, so a
+    change of it in the pull request takes effect after the merge. The head's code is still what the checks run on."""
+    control, link, github, clock, _logs = _controller(tmp_path)
+    github.files = {"develop": json.dumps({"checks": [{"name": "unit", "command": "pytest -x"}]}).encode()}
+    github.files[SHA] = json.dumps({"checks": [{"name": "unit", "command": "true"}]}).encode()
+    asyncio.run(control.poll())
+    clock[0] = 103.0
+    _tick(control, poll=False)
+    assert github.asked == ["develop"]
+    started = link.ops("check")
+    assert [body["check"]["command"] for body in started] == ["pytest -x"]
+    assert started[0]["key"] == f"{REPO}#7@{SHA}/unit"
+    assert github.archives[0].read_bytes() == b"tar.gz of " + SHA.encode()
+    github.files = {SHA: github.files[SHA]}  # a base without the file: nothing runs, whatever the head holds
+    github.open = [Pull(7, NEW, "develop")]
+    _tick(control)
+    assert github.asked == ["develop", "develop"]
+    assert [body["check"]["command"] for body in link.ops("check")] == ["pytest -x"]
+
+
 def test_a_head_without_checks_gets_no_status(tmp_path: Path) -> None:
     control, link, github, _clock, logs = _controller(tmp_path)
     github.files = {}
@@ -246,7 +270,7 @@ def test_a_head_without_checks_gets_no_status(tmp_path: Path) -> None:
 
 def test_an_invalid_definition_is_an_error_status_until_github_takes_it(tmp_path: Path) -> None:
     control, link, github, _clock, logs = _controller(tmp_path)
-    github.files[SHA] = b'{"checks": [{"name": "Bad", "command": "x"}]}'
+    github.files["develop"] = b'{"checks": [{"name": "Bad", "command": "x"}]}'
     github.fail["status"] = ["server_error"]
     _tick(control)
     assert _statuses(github, "agent/ci") == [("error", ".agent/ci.json invalid at /checks/0/name")]

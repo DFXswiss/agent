@@ -97,10 +97,12 @@ def test_the_open_pull_requests_are_listed() -> None:
     assert [path for method, path in double.journal if method == "POST"] == ["/app/installations/11/access_tokens"]
 
 
-def test_the_definition_is_read_at_the_head() -> None:
+def test_the_definition_is_read_at_the_ref_asked_for() -> None:
     double = _github()
+    double.files[(REPO, "develop", ".agent/ci.json")] = b'{"checks": []}'
     app = _app(double)
     repository = config().repositories[0]
+    assert asyncio.run(app.definition(repository, "develop")) == b'{"checks": []}'
     assert asyncio.run(app.definition(repository, SHA)) == DEFINITION
     assert asyncio.run(app.definition(repository, "c" * 40)) is None
 

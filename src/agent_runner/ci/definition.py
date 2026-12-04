@@ -1,4 +1,5 @@
-"""The checks of a repository: `.agent/ci.json` at the head of a pull request (spec 16 section 18.1 step 2).
+"""The checks of a repository: `.agent/ci.json` on the base branch of a pull request (spec 16 section 18.1 step 3);
+the checks run on the head's code, and the merge gate requires each of them (step 7).
 
 ```json
 {"checks": [
@@ -9,7 +10,7 @@
 
 - `name`: 1-40 of `[a-z0-9_-]`, unique; the commit status context is `agent/<name>`.
 - `command`: 1-4096 characters, run with `bash -lc` as root in a fresh VM, in `/workspace/<cwd>` (the repository at
-  the head; `cwd` a relative path without `..`, default the root).
+  the head of the pull request; `cwd` a relative path without `..`, default the root).
 - `size`: `standard`, `large` or `xlarge` (default: the repository's size of the configuration).
 - `timeout_seconds`: 60-21600 (default 3600), measured on the host.
 

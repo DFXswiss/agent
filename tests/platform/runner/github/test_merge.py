@@ -8,6 +8,7 @@ import json
 from pathlib import Path
 from typing import Any
 
+import pytest
 from psycopg.types.json import Jsonb
 
 from agent_doubles.github.repos import CheckRun, CommitStatus, Review
@@ -21,7 +22,7 @@ from agent_runner.reviews.op_prechecks import PRECHECKS as REVIEW_PRECHECKS
 
 from ..sessions.kit import WG
 from . import run10_kit
-from .conftest import REPO
+from .conftest import REPO, seed
 from .run10_kit import R10, refused, run10
 
 REVIEW = {"name": "review", "operations": ["review.verdict", "github.list_reviews"], "reads": "all"}
@@ -151,29 +152,84 @@ def test_without_criteria_github_decides(store_dsn: str, start_github: Any, tmp_
     run10(store_dsn, github, tmp_path, body)
 
 
-def test_the_merge_gate_of_agent_ci_needs_green_checks_per_repository(
+BASE_CHECKS = json.dumps({"checks": [{"name": "unit", "command": "pytest"}, {"name": "lint", "command": "ruff"}]})
+
+
+def with_base_checks(definition: str | None) -> dict[str, Any]:
+    """The seeded world with `.agent/ci.json` on `main`, the base of pull request #1 (None: without the file); the
+    branch `feature` holds a file of its own that names no check, which the gate must not read."""
+    world = seed()
+    branches = world["repositories"][0]["branches"]
+    if definition is not None:
+        branches[0]["commits"].append({"message": "Checks.", "files": {".agent/ci.json": definition}})
+    branches[1]["commits"][0]["files"][".agent/ci.json"] = json.dumps({"checks": [{"name": "noop", "command": "true"}]})
+    return world
+
+
+async def gated_on(r: R10, tmp_path: Path) -> str:
+    await r.ok.settings([REPO], protected=[])
+    home = tmp_path / "home"
+    r.ok.env.context.config.home = home  # the harness's daemon configuration has no home of its own
+    (home / "ci").mkdir(parents=True, exist_ok=True)
+    area = {"socket": "/run/agent-ci/ci.sock", "gid": 0, "merge_gate": [REPO.upper()]}
+    (home / "ci" / "area.json").write_text(json.dumps(area), encoding="utf-8")
+    return await r.session()
+
+
+def message(op: records.Operation) -> str:
+    return str(op.answer["error"]["message"])  # type: ignore[index]
+
+
+def test_the_merge_gate_of_agent_ci_needs_the_checks_of_the_base_green_per_repository(
     store_dsn: str, start_github: Any, tmp_path: Path
 ) -> None:
-    """Spec 16 section 18.5: off by default (one review is enough, green checks are not required); switched on per
-    repository in `<HOME>/ci/area.json`, `github.merge` then needs the checks of the head `success`."""
-    github = start_github()
+    """Spec 16 section 18.1 step 7: off by default (one review is enough, green checks are not required); switched on
+    per repository in `<HOME>/ci/area.json`, `github.merge` then needs the checks of the head `success` and among them
+    `agent/<name>` of every check `.agent/ci.json` on the base branch defines. Other statuses alone do not count."""
+    github = start_github(world=with_base_checks(BASE_CHECKS))
     head = feature(github)
+    statuses = repo(github).statuses
 
     async def body(r: R10) -> None:
-        await r.ok.settings([REPO], protected=[])
-        home = tmp_path / "home"
-        r.ok.env.context.config.home = home  # the harness's daemon configuration has no home of its own
-        (home / "ci").mkdir(parents=True, exist_ok=True)
-        area = {"socket": "/run/agent-ci/ci.sock", "gid": 0, "merge_gate": [REPO.upper()]}
-        (home / "ci" / "area.json").write_text(json.dumps(area), encoding="utf-8")
-        sid = await r.session()
+        sid = await gated_on(r, tmp_path)
         gated = await r.run(sid, "github.merge", merge(head))
         assert refused(gated) == "rights_denied"
-        assert "green checks of agent CI" in gated.answer["error"]["message"]  # type: ignore[index]
-        assert "they are none" in gated.answer["error"]["message"]  # type: ignore[index]
-        repo(github).statuses.append(CommitStatus(904, head, "agent/unit", "success"))
+        assert "green checks of agent CI" in message(gated)
+        assert "they are none" in message(gated)
+        statuses.append(CommitStatus(904, head, "agent/migrations", "success"))
+        statuses.append(CommitStatus(905, head, "agent/noop", "success"))  # a check only the head defines
+        other = await r.run(sid, "github.merge", merge(head), key="other")
+        assert refused(other) == "rights_denied"
+        assert "they are missing agent/lint, agent/unit" in message(other)
+        statuses.append(CommitStatus(906, head, "agent/unit", "success"))
+        statuses.append(CommitStatus(907, head, "agent/lint", "pending"))
+        waiting = await r.run(sid, "github.merge", merge(head), key="waiting")
+        assert refused(waiting) == "rights_denied"
+        assert "they are pending" in message(waiting)
+        statuses.append(CommitStatus(908, head, "agent/lint", "success"))
         op = await r.run(sid, "github.merge", merge(head), key="green")
         assert op.state == "succeeded", op.answer
+
+    run10(store_dsn, github, tmp_path, body)
+
+
+@pytest.mark.parametrize("definition", [None, json.dumps({"checks": []})], ids=["missing", "invalid"])
+def test_the_merge_gate_refuses_a_base_that_defines_no_checks(
+    store_dsn: str, start_github: Any, tmp_path: Path, definition: str | None
+) -> None:
+    """A gated repository whose base branch has no valid `.agent/ci.json` merges nothing, whatever statuses the head
+    carries."""
+    github = start_github(world=with_base_checks(definition))
+    head = feature(github)
+    repo(github).statuses.append(CommitStatus(904, head, "agent/migrations", "success"))
+    repo(github).statuses.append(CommitStatus(905, head, "agent/noop", "success"))
+
+    async def body(r: R10) -> None:
+        sid = await gated_on(r, tmp_path)
+        gated = await r.run(sid, "github.merge", merge(head))
+        assert refused(gated) == "rights_denied"
+        assert "its base branch defines none" in message(gated)
+        assert repo(github).pulls[1].state == "open"
 
     run10(store_dsn, github, tmp_path, body)
 

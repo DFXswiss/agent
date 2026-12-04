@@ -10,8 +10,10 @@ Every `poll_seconds` (`poll`), per repository of the configuration:
 2. **A new head** is attributed (`attribution.attribute`, the runner's records): a pull request that no session of the
    platform created is refused - audited once per head (`ci.job` `refused` under the repository's fixed task, result
    `denied`), counted, and nothing runs, no status is written.
-3. **Definition**: `.agent/ci.json` at the head (`definition.parse`). Without the file nothing runs. A file that does
-   not fit gets the status `error` on the context `agent/ci` with the JSON pointer of the problem.
+3. **Definition**: `.agent/ci.json` on the base branch of the pull request (`definition.parse`), read once per head:
+   the checks and their commands are those the base defines, so a change of the file in a pull request takes effect
+   after its merge. Without the file nothing runs. A file that does not fit gets the status `error` on the context
+   `agent/ci` with the JSON pointer of the problem.
 4. **Archive**: the head's tarball into the spool (`<spool>/<random>.tar.gz`, `AppGitHub.archive`), deleted when every
    check of the head has ended. Each check gets the status `pending` ("queued") and the head is audited `accepted`.
 5. **Migration numbers** (HOT-54, `migrations.MigrationGate`): every open pull request of a base that declares
@@ -83,7 +85,7 @@ class Link(Protocol):
 class GitHub(Protocol):
     async def open_pulls(self, repository: Repository) -> list[Pull]: ...
 
-    async def definition(self, repository: Repository, sha: str) -> bytes | None: ...
+    async def definition(self, repository: Repository, ref: str) -> bytes | None: ...
 
     async def archive(self, repository: Repository, sha: str, target: Path) -> int: ...
 
@@ -371,7 +373,7 @@ class Controller:
 
     async def _accept(self, repository: Repository, pull: Pull, attribution: Attribution) -> None:
         try:
-            raw = await self.github.definition(repository, pull.head_sha)
+            raw = await self.github.definition(repository, pull.base_ref)
         except GitHubUnavailable as error:
             self.metrics.github["definition"] += 1
             self.log(f"ci.github_failed call=definition error={error.kind}")

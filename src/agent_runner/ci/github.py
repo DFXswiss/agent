@@ -7,7 +7,8 @@ repository's installation (`POST /app/installations/{id}/access_tokens`), kept u
 JWT and the tokens are never written anywhere and never leave the controller.
 
 - `open_pulls`: `GET /repos/{repo}/pulls?state=open` -> `Pull(number, head_sha, base_ref, draft)`;
-- `definition`: `GET /repos/{repo}/contents/.agent/ci.json?ref=<sha>` -> the file's bytes, None when it is missing;
+- `definition`: `GET /repos/{repo}/contents/.agent/ci.json?ref=<ref>` -> the file's bytes, None when it is missing
+  (`read_definition`; the controller asks for the base branch of the pull request);
 - `archive`: `GET /repos/{repo}/tarball/<sha>` (one redirect to codeload, without the token) into a file of the spool
   (mode 0640), at most `ARCHIVE_MAX` bytes;
 - `status`: `POST /repos/{repo}/statuses/<sha>` with `state` (`pending`, `success`, `failure`, `error`), `context`,
@@ -110,6 +111,25 @@ def _pull(item: object) -> Pull | None:
     return Pull(number, sha, ref, item.get("draft") is True)
 
 
+async def read_definition(client: GitHubClient, repo: str, ref: str) -> bytes | None:
+    """`.agent/ci.json` at `ref` (module docstring, `definition`); also the merge gate's read of the base branch
+    (`agent_runner.github.merge`). None when the file is missing; a failure is the client's `GitHubError`."""
+    try:
+        answer = await client.request("GET", f"/repos/{repo}/contents/{PATH}", params={"ref": ref})
+    except GitHubError as error:
+        if error.kind == "not_found":
+            return None
+        raise
+    data = answer.data
+    content = data.get("content") if isinstance(data, dict) else None
+    if not isinstance(content, str) or data.get("encoding") != "base64":
+        raise GitHubError("invalid_response", status=answer.status)
+    try:
+        return base64.b64decode(content, validate=False)
+    except (binascii.Error, ValueError):
+        raise GitHubError("invalid_response", status=answer.status) from None
+
+
 @dataclass
 class AppGitHub:
     config: CiConfig
@@ -173,24 +193,8 @@ class AppGitHub:
         )
         return [pull for pull in (_pull(item) for item in items) if pull is not None]
 
-    async def definition(self, repository: Repository, sha: str) -> bytes | None:
-        async def read(client: GitHubClient) -> bytes | None:
-            try:
-                answer = await client.request("GET", f"/repos/{repository.repo}/contents/{PATH}", params={"ref": sha})
-            except GitHubError as error:
-                if error.kind == "not_found":
-                    return None
-                raise
-            data = answer.data
-            content = data.get("content") if isinstance(data, dict) else None
-            if not isinstance(content, str) or data.get("encoding") != "base64":
-                raise GitHubError("invalid_response", status=answer.status)
-            try:
-                return base64.b64decode(content, validate=False)
-            except (binascii.Error, ValueError):
-                raise GitHubError("invalid_response", status=answer.status) from None
-
-        found: bytes | None = await self._call(repository, read)
+    async def definition(self, repository: Repository, ref: str) -> bytes | None:
+        found: bytes | None = await self._call(repository, lambda client: read_definition(client, repository.repo, ref))
         return found
 
     async def archive(self, repository: Repository, sha: str, target: Path) -> int:

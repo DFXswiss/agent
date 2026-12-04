@@ -16,9 +16,11 @@
   `rejected` or a failed check that arrived while the operation waited is not missed), then `PUT …/pulls/{n}/merge`
   with `sha` = `head_sha` and the method (default `merge`): GitHub merges only exactly that head. A repository named
   in the merge gate of agent CI on this device (`ci.tasks.gated`, off by default, spec 16 section 18.5) also needs
-  the checks of `head_sha` `success` (`rights_denied` otherwise), whatever the workgroup's criteria say. GitHub's
-  refusals are passed on: `405` (not mergeable by GitHub's own rules - protection, required reviews or checks,
-  conflicts) is `rights_denied` with GitHub's message, `409` (the head moved) `merge_outdated`.
+  the checks of `head_sha` `success` and among them a status `success` on `agent/<name>` of every check that
+  `.agent/ci.json` on the base branch defines (`required_checks`; none defined is a refusal), `rights_denied`
+  otherwise, whatever the workgroup's criteria say. GitHub's refusals are passed on: `405` (not mergeable by GitHub's
+  own rules - protection, required reviews or checks, conflicts) is `rights_denied` with GitHub's message, `409` (the
+  head moved) `merge_outdated`.
 - `github.push` (`guarded_push`): with any merge rule of the workgroup a push onto the repository's default branch is
   refused (`branch_protected`): the default branch changes only through `github.merge`, so the rules cannot be bypassed.
 """
@@ -211,7 +213,8 @@ async def _decide(
         async with store_session(pool) as conn:
             committers = frozenset(await store.committers(conn, session.wg_id, shas))
             verdicts = tuple(await store.verdicts(conn, session.wg_id, repo, number))
-    state = (await checks_of(github, repo, head))["state"] if wanted.checks_green or gate else None
+    checks = await checks_of(github, repo, head) if wanted.checks_green or gate else None
+    state = None if checks is None else checks["state"]
     approvals: frozenset[str] = frozenset()
     if wanted.github_approvals > 0:
         approvals = criteria.approvals_of((key for _entry, key in await _reviews(github, repo, number)), head)
@@ -226,14 +229,41 @@ async def _decide(
     refused = criteria.refusal(wanted, separate, facts)
     if refused is not None:
         raise failure("rights_denied", message=refused)
-    if gate and state != "success":
-        raise failure("rights_denied", message=GATE.format(state=state))
+    if checks is not None and gate:
+        required = await required_checks(github, repo, pull["base_ref"])
+        if not required:
+            raise failure("rights_denied", message=GATE_UNDEFINED)
+        if state != "success":
+            raise failure("rights_denied", message=GATE.format(state=state))
+        green = {status["context"] for status in checks["statuses"] if status["state"] == "success"}
+        missing = sorted(required - green)
+        if missing:
+            raise failure("rights_denied", message=GATE.format(state=f"missing {', '.join(missing)}"))
     return str(pull["base_ref"])
+
+
+async def required_checks(github: GitHubClient, repo: str, base_ref: str) -> frozenset[str]:
+    """The status contexts the merge gate requires: `agent/<name>` of every check that `.agent/ci.json` on the base
+    branch defines (`ci.definition`); empty when the base has no such file or one that does not fit."""
+    from agent_runner.ci.definition import DefinitionError, parse  # noqa: PLC0415 - the CI area imports the work VMs
+    from agent_runner.ci.github import read_definition  # noqa: PLC0415
+
+    raw = await read_definition(github, repo, base_ref)
+    if raw is None:
+        return frozenset()
+    try:
+        return frozenset(check.context for check in parse(raw))
+    except DefinitionError:
+        return frozenset()
 
 
 GATE = (
     "This repository's merges need green checks of agent CI on head_sha, and they are {state}; wait for the checks or"
     " fix them."
+)
+GATE_UNDEFINED = (
+    "This repository's merges need green checks of agent CI, and its base branch defines none in a valid"
+    " .agent/ci.json; define them there first."
 )
 
 
