@@ -61,6 +61,8 @@ there is no ADR.
     any other page (human-verification, error page), browser error, missing mail within `mail_wait` (10 min, polled
     every 5 s with the unchanged legacy `newest_magic_link`) or a code of the wrong form falls back to the relay.
     Progress responses `browser_started`, `email_entered`, `magic_link_received`, `authorized` are sent on the way.
+    Later replaced: the mail is polled with the runner's own reader `login/mailcode.py` (decision 12), not with the
+    legacy `newest_magic_link`.
 12. Magic-link pattern: `<origin of the authorize URL>/magic-link#<token>`; sender filter `anthropic.com` (IMAP
     `SEARCH FROM` substring). The auth-page double is started with a matching sender in the tests; SCN-05 must do the
     same (`--mail-from`). Later replaced: the runner reads the mail with its own reader (`login/mailcode.py`, not the

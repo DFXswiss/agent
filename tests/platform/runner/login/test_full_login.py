@@ -163,10 +163,17 @@ def test_a_login_for_another_address_than_the_automation_signed_in_with_is_refus
     with pytest.raises(LoginUnusable) as refused:
         read_login(tmp_path, "team@example.com")
     assert refused.value.code == "token_invalid"
-    # the same address in another case, or a login that reports none, is the account signed in with
+    # the same address in another case is the account signed in with
     assert read_login(tmp_path, "Other@Example.com").email == "other@example.com"
+
+
+def test_a_login_without_an_address_is_refused_when_the_automation_signed_in(tmp_path: Path) -> None:
     store(tmp_path / "silent")
-    assert read_login(tmp_path / "silent", "team@example.com").email is None
+    with pytest.raises(LoginUnusable) as refused:
+        read_login(tmp_path / "silent", "team@example.com")
+    assert refused.value.code == "token_invalid"
+    # without an address of the automation (a code a person entered) the login stays readable
+    assert read_login(tmp_path / "silent").email is None
 
 
 def test_a_malformed_settings_file_gives_no_address(tmp_path: Path) -> None:

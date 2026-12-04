@@ -2099,7 +2099,7 @@ KOR-73, ADR-100. Same PTY start; instead of step 3 the runner drives the provide
   after the address was sent (its `INTERNALDATE`, never the `Date` header); ≤ 1 MiB, newest first, poll 5 s, ≤ 10 min;
   the sign-in link (`https://` only), else – when the page has a code input – the six-digit code of the mail.
 - **Account:** the login is stored for the address the automation signed in with; a full login whose program reports
-  another address ends `token_invalid` and stores nothing.
+  no address or another address ends `token_invalid` and stores nothing.
 - **Registration:** `account {name, birth_date?, consents?}` of the root (never stored or logged): name and date of
   birth are filled, only boxes whose consent was given are ticked (`account_missing`, `consent_missing` otherwise).
 - **Check for humans** (never circumvented): responses `verify {frame, image}` – the sandbox's picture, sealed to the
@@ -2264,8 +2264,8 @@ environment, `BROWSER` capture helper (so the device never opens a browser), PTY
 - **Login.** After the code the program must end with status 0 within `token_wait`. The runner reads
   `$CLAUDE_CONFIG_DIR/.credentials.json` (`claudeAiOauth`; regular file of the runner account, not a link, ≤ 64 KiB)
   and the address of `.claude.json` (`oauthAccount.emailAddress`, optional). Missing or malformed → `token_invalid`;
-  `scopes` without `user:profile` and `user:inference` → `scope_missing`; after the automation of §11.3 or §11.7, a
-  reported address other than the one it signed in with → `token_invalid`. The record gets `{token, refresh_token,
+  `scopes` without `user:profile` and `user:inference` → `scope_missing`; after the automation of §11.3 or §11.7, no
+  reported address or one other than the one it signed in with → `token_invalid`. The record gets `{token, refresh_token,
   expires_at, scopes, subscription_type?, rate_limit_tier?, email, kind:"oauth_login"}` plus the kept `name`, `note`,
   `use` (no `relogin`). The tokens never reach a log, a response or a guest (sessions get `token` only, §10.1).
 
@@ -2276,8 +2276,8 @@ person - when it is not measurable or will not be soon (§10.6a) and the platfor
 (KOR-73), else the owner's single mailbox of §11.3 (`login/unattended.py`). It runs the full login of §11.6 with
 `--email` (the record's address, else the mailbox's) and the automation of §11.3 in the login's own sandbox (§11.3,
 `LOGIN_SANDBOX`), types the code and writes the login as the record's next version without a request (the measuring
-device may write the record, ADR-092 §2; `name`, `note`, `use` and `mailbox` stay, `relogin` goes) - never a login the
-program reports for another address than the one it signed in with (§11.6, `token_invalid`). A check for humans
+device may write the record, ADR-092 §2; `name`, `note`, `use` and `mailbox` stay, `relogin` goes) - never a login for
+which the program reports no address or another address than the one it signed in with (§11.6, `token_invalid`). A check for humans
 is never answered: the login gives up at once (`human_check`) and the owner is asked (§10.6a); the owner's next
 `claude.login` (`extended`) starts a new check and shows it - also when the provider's check has run out meanwhile.
 Every other failure (`LOGIN_AUTOMATION` off, no sandbox, an unknown page, no mail in time, the program, the write) is

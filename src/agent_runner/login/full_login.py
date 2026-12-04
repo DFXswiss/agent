@@ -17,8 +17,8 @@ on 2026-11-30:
   (`claudeAiOauth`: `accessToken`, `refreshToken`, `expiresAt` in ms, `scopes`, `subscriptionType`, `rateLimitTier`)
   and the address of `$CLAUDE_CONFIG_DIR/.claude.json` (`oauthAccount.emailAddress`, optional): regular files of
   this account, opened without following links, at most `MAX_FILE` bytes. A login without `user:profile` and
-  `user:inference` is `scope_missing`; a missing or malformed store is `token_invalid`, and so is a login the program
-  reports for another address than the one the mailbox automation signed in with.
+  `user:inference` is `scope_missing`; a missing or malformed store is `token_invalid`, and so is - when the mailbox
+  automation signed in - a login for which the program reports no address or another address than that one.
 
 The tokens are kept in memory only; nothing here logs or returns text of the screen.
 """
@@ -203,7 +203,8 @@ def scopes_of(value: object) -> tuple[str, ...]:
 
 def read_login(config_dir: Path, email: str | None = None) -> FullLogin:
     """The login the program stored (module docstring). With `email` - the address the mailbox automation signed in
-    with - a login the program reports for another address is `token_invalid`: it is never stored for that account."""
+    with - a login for which the program reports no address or another address is `token_invalid`: it is stored only
+    for the account it signed in with."""
     found = _read(config_dir / STORE)
     data = found.get(STORE_KEY) if isinstance(found, Mapping) else None
     if not isinstance(data, Mapping):
@@ -218,7 +219,7 @@ def read_login(config_dir: Path, email: str | None = None) -> FullLogin:
     if not set(scopes) >= REQUIRED_SCOPES:
         raise LoginUnusable("scope_missing")
     reported = _email(config_dir)
-    if email is not None and reported is not None and reported.casefold() != email.casefold():
+    if email is not None and (reported is None or reported.casefold() != email.casefold()):
         raise LoginUnusable("token_invalid")
     return FullLogin(
         token=token,

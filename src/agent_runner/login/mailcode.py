@@ -6,8 +6,8 @@ untouched): IMAPS with certificate verification, INBOX only and read-only (never
 `MAX_MESSAGES` newest messages that the server finds for the sender domain, of at most `MAX_MESSAGE_BYTES`. A mail
 counts only when the address of its single `From` header - never its display name - is at exactly the sender domain
 `mail_from`, and only when the mail server received it (its `INTERNALDATE`, never the sender's `Date` header) after
-`since` minus `ARRIVAL_SLACK`; the search stops at the first mail received earlier, and a mail without a receive time
-is skipped. A link is the first `https://` match of the pattern (`newest_link`); a code is six digits within 40
+`since` minus `DATE_SLACK_SECONDS` (the legacy poll's slack for the mail server's clock); a mail received earlier and a
+mail without a receive time are skipped. The messages are read from the highest sequence number down. A link is the first `https://` match of the pattern (`newest_link`); a code is six digits within 40
 characters after the word "code" in a text part (`newest_code`). The link and the code are never logged.
 """
 
@@ -26,6 +26,7 @@ from typing import Any, cast
 
 from agent_cli.account_login import (
     _EMAIL,
+    DATE_SLACK_SECONDS,
     IMAP_TIMEOUT_SECONDS,
     MAX_MESSAGE_BYTES,
     MAX_MESSAGES,
@@ -37,8 +38,6 @@ from agent_cli.store import StoreError
 from agent_runner.mail.reader import _arrival as internal_date
 
 CODE_RE = re.compile(r"code[^0-9]{0,40}?\b([0-9]{6})\b", re.IGNORECASE)
-ARRIVAL_SLACK = 5.0
-"""Seconds the mail server's clock may lag behind the device's when the sign-in was requested."""
 INTERNALDATE_RE = re.compile(rb'INTERNALDATE "([^"]+)"')
 
 
@@ -92,10 +91,8 @@ def _newest(conn: Any, since: float, mail_from: str, read: Callable[[Message], s
             raise StoreError("mailbox fetch failed")
         raw = _message_bytes(fetched)
         received = arrival(fetched) if raw is not None else None
-        if raw is None or len(raw) > MAX_MESSAGE_BYTES or received is None:
+        if raw is None or len(raw) > MAX_MESSAGE_BYTES or received is None or received < since - DATE_SLACK_SECONDS:
             continue
-        if received < since - ARRIVAL_SLACK:
-            return None
         message = message_from_bytes(raw, policy=email_policy.compat32)
         if sender_domain(message) != mail_from.casefold():
             continue

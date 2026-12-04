@@ -830,9 +830,12 @@ def test_the_code_of_the_newest_sign_in_mail_is_found_in_the_inbox_only() -> Non
 
 def test_the_servers_receive_time_decides_never_the_date_header() -> None:
     old, new = mail("Your login code is 111111."), mail("Your login code is 222222.")
-    # Received before `since` (minus the slack): the search ends there.
+    # Received before `since` (minus the slack): the mail is skipped.
     assert newest(Imap({"INBOX": [old]}), since=RECEIVED + 3600) is None
-    assert newest(Imap({"INBOX": [old]}), since=RECEIVED + mailcode.ARRIVAL_SLACK) == "111111"
+    assert newest(Imap({"INBOX": [old]}), since=RECEIVED + mailcode.DATE_SLACK_SECONDS) == "111111"
+    # A mail put into INBOX later with an earlier receive time does not hide a newer one below it.
+    moved = Imap({"INBOX": [new, old]}, received=[RECEIVED, RECEIVED - 3600])
+    assert newest(moved, since=RECEIVED - 60) == "222222"
     # The mail received last wins, whatever its Date header says; one without a receive time is skipped.
     assert newest(Imap({"INBOX": [new, old]}, received=[RECEIVED - 60, RECEIVED])) == "111111"
     assert newest(Imap({"INBOX": [old, new]}, received=[RECEIVED, None])) == "111111"
