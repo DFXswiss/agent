@@ -13,15 +13,29 @@ push to develop, a manual run) tests everything. One suite per call:
 
 from __future__ import annotations
 
+import importlib.util
 import json
 import os
 import subprocess
 import sys
 from collections.abc import Mapping, Sequence
 from pathlib import Path
+from types import ModuleType
 from typing import cast
 
-import affected_tests
+
+def _sibling(name: str) -> ModuleType:
+    """A script next to this one (`scripts/` is no package and not on mypy's path)."""
+    spec = importlib.util.spec_from_file_location(name, Path(__file__).with_name(f"{name}.py"))
+    assert spec is not None
+    assert spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[name] = module
+    spec.loader.exec_module(module)
+    return module
+
+
+affected_tests = _sibling("affected_tests")
 
 REPO_ROOT = affected_tests.REPO_ROOT
 
@@ -34,7 +48,7 @@ def changed_paths(env: Mapping[str, str], root: Path = REPO_ROOT) -> list[str] |
     done = subprocess.run(["git", "merge-base", base, "HEAD"], cwd=root, capture_output=True, text=True, check=False)
     if done.returncode != 0:
         return None
-    return affected_tests.changed(done.stdout.strip(), root)
+    return cast(list[str] | None, affected_tests.changed(done.stdout.strip(), root))
 
 
 def outputs(suite: str, plan: Mapping[str, object], full: bool, root: Path = REPO_ROOT) -> dict[str, str]:
