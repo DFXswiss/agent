@@ -59,7 +59,10 @@ READS = 4
 TASKS = 21
 """Daemon tasks of a platform device (the default size is one per task plus the sessions' share)."""
 POOL_TIMEOUT_S = 3.0
-READ_MAX_S = 1.0
+READ_MAX_S = 2.0
+"""The longest a session's read may take. Below the pool timeout, so a read that waits for a pooled connection until
+`PoolTimeout` (the failure before HOT-40) still exceeds it; above the scheduling delays of a loaded test machine (one
+read of 120 took 1.42 s and 1.56 s with 12 xdist workers beside the suite's servers, the next ones below 0.1 s)."""
 HOLD_MAX_S = 1.0
 """The longest a transaction may hold the outbox lock (it writes its items right before its commit)."""
 AT = "2026-11-21T12:00:02.000Z"
