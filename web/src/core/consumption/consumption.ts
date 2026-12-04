@@ -208,7 +208,14 @@ export function sessionSubscriptions(value: unknown): SessionSubscriptions | nul
   if (value === undefined) return null;
   if (!isRecord(value) || !Array.isArray(value.served)) return undefined;
   const access = textOrNull(value.access);
-  const current = value.current === null ? null : isRecord(value.current) ? value.current.subscription_id : undefined;
+  // `current` names the record by its ID, owner and flag, as the agent tool checks it (`_served_valid`)
+  const now = value.current;
+  const current =
+    now === null
+      ? null
+      : isRecord(now) && typeof now.owner_id === 'string' && typeof now.primary === 'boolean'
+        ? now.subscription_id
+        : undefined;
   const unattributedTokens = count(value.unattributed_tokens);
   const served = value.served.map(servedBy);
   if (access === undefined || unattributedTokens === null || served.includes(null)) return undefined;

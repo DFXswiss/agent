@@ -45,7 +45,7 @@ describe('the subscriptions of a session', () => {
   it('names the subscription in use now with its figures', async () => {
     await page({
       access: 'subscription',
-      current: { ...served, primary: false },
+      current: { subscription_id: SUB, owner_id: OWNER, primary: false },
       served: [served],
       unattributed_tokens: 0,
     });

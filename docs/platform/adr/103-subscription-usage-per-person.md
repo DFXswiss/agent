@@ -99,7 +99,8 @@ although `hub.subscription_usage` keeps every row per session.
   `unattributed_tokens` the session's tokens no row holds. Right `task:read`: every reader of the task sees the record
   IDs and figures, never a name or a token.
 - **Per person and session**: `GET /v1/me/subscriptions/usage` adds per person `by_session` (session and task ID,
-  `readable` with the `wg_id` when the caller reads the session's workgroup, first and last use, requests and tokens;
+  `readable` with the `wg_id` and `org_id` (else null) when the caller reads the session's workgroup, first and last
+  use, requests and tokens;
   at most 500, the latest first, `by_session_truncated`) and the filters `session` and `task`, which narrow the
   breakdown and leave out people and subscriptions without such use; the figures stay those of the whole span.
 - **Names**: the hub has none. The agent tool and the web client name an own record as "My subscriptions" /

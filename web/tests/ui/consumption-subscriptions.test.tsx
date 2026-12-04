@@ -199,7 +199,8 @@ describe('reading the answer', () => {
   it('reads the subscriptions of a session, null from an older hub', () => {
     expect(sessionSubscriptions(undefined)).toBeNull();
     expect(sessionSubscriptions(good)).toMatchObject({ access: 'subscription', current: null, unattributedTokens: 1 });
-    expect(sessionSubscriptions({ ...good, current: { subscription_id: SUB } })?.current).toBe(SUB);
+    const current = { subscription_id: SUB, owner_id: STRANGER, primary: false };
+    expect(sessionSubscriptions({ ...good, current })?.current).toBe(SUB);
     expect(sessionSubscriptions(good)?.served[0]).toMatchObject({ subscriptionId: SUB, ownerId: STRANGER, tokens: 1 });
   });
 
@@ -208,7 +209,9 @@ describe('reading the answer', () => {
     ['no list', { ...good, served: 'x' }],
     ['an access that is no text', { ...good, access: 7 }],
     ['no count', { ...good, unattributed_tokens: -1 }],
-    ['a current without its ID', { ...good, current: { owner_id: STRANGER } }],
+    ['a current without its ID', { ...good, current: { owner_id: STRANGER, primary: false } }],
+    ['a current without its owner', { ...good, current: { subscription_id: SUB, primary: false } }],
+    ['a current without its flag', { ...good, current: { subscription_id: SUB, owner_id: STRANGER } }],
     ['a current that is no object', { ...good, current: 'x' }],
     ['an entry that is no object', { ...good, served: ['x'] }],
     ['an entry without IDs', { ...good, served: [{ ...served(SUB, STRANGER, 1, 1), owner_id: 7 }] }],
