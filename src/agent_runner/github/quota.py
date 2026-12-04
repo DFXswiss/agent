@@ -41,6 +41,8 @@ from contextvars import ContextVar
 from dataclasses import dataclass, field
 from typing import Any
 
+from agent_runner.github import gitobj
+
 RESERVE_SHARE = 0.2
 """Below this share of its limit a budget is `low` (alarm, background work waits)."""
 CACHE_BYTES = 256 * 1024 * 1024
@@ -49,8 +51,8 @@ SESSIONS_KEPT = 2000
 """Sessions the meter keeps counts of (the oldest are dropped beyond)."""
 OUTCOMES = ("counted", "not_modified", "cached")
 RESOURCES = ("core", "graphql", "search", "code_search")
-SHA_RE = re.compile(r"^(?:[0-9a-f]{40}|[0-9a-f]{64})$")
-_IMMUTABLE_RE = re.compile(r"^/repos/[^/]+/[^/]+/(git/(blobs|trees|commits)|commits)/(?:[0-9a-f]{40}|[0-9a-f]{64})$")
+SHA_RE = gitobj.OID_RE
+_IMMUTABLE_RE = re.compile(rf"^/repos/[^/]+/[^/]+/(git/(blobs|trees|commits)|commits)/{gitobj.OID}$")
 _REPO_RE = re.compile(r"^/repos/[^/]+/[^/]+")
 WORDS = frozenset(
     {

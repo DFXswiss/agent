@@ -9,16 +9,18 @@ from __future__ import annotations
 
 import asyncio
 import base64
+from collections.abc import Callable
 from pathlib import Path
 from types import SimpleNamespace
-from typing import Any
+from typing import Any, cast
 
 import pytest
 
 from agent_doubles.github import gitpack
 from agent_guest.schema import SchemaSet
-from agent_runner.github import gitobj, gitwire, merge_base, signing
+from agent_runner.github import commit, gitobj, gitwire, merge3, merge_base, rebase, signing
 from agent_runner.github.client import GitHubError
+from agent_runner.operations.extensions import OperationFailed
 
 from ..sync.fakehub import CONTRACTS
 from .conftest import REPO, TOKEN, GitHub
@@ -146,6 +148,72 @@ def test_a_blob_answer_is_checked_in_the_format_of_its_id() -> None:
     for sha in (good[:63], gitobj.blob_sha(b"y\n", gitobj.SHA256), "X" * 64):
         with pytest.raises(GitHubError):
             asyncio.run(merge_base.blob(client, REPO, sha))
+
+
+class TreeAnswers:
+    """A client answering a commit with the tree `tree` and that tree's recursive listing with `entries`."""
+
+    def __init__(self, tree: str, entries: list[dict[str, str]]) -> None:
+        self.tree, self.entries = tree, entries
+
+    async def request(self, method: str, path: str, **_: Any) -> Any:
+        if "/git/commits/" in path:
+            return SimpleNamespace(data={"tree": {"sha": self.tree}})
+        return SimpleNamespace(data={"tree": self.entries, "truncated": False})
+
+
+def test_a_listing_of_another_object_format_is_an_invalid_answer() -> None:
+    """The tree and every entry of a commit's listing have the commit's format; anything else is GitHub's fault
+    (`upstream_error`), never a conflict of the person's content."""
+    head, tree = "c" * 64, "d" * 64
+    blob = gitobj.blob_sha(b"x\n", gitobj.SHA256)
+    good = [{"path": "a", "mode": "100644", "type": "blob", "sha": blob}]
+    client: Any = TreeAnswers(tree, good)
+    assert asyncio.run(merge_base.tree_files(client, REPO, head)) == {"a": ("100644", blob)}
+    assert asyncio.run(commit._parent_files(client, REPO, head)) == (tree, {"a": ("100644", blob)})
+    for wrong in (TreeAnswers("d" * 40, good), TreeAnswers(tree, [{**good[0], "sha": gitobj.blob_sha(b"x\n")}])):
+        with pytest.raises(GitHubError, match="invalid_response"):
+            asyncio.run(merge_base.tree_files(cast(Any, wrong), REPO, head))
+        with pytest.raises(GitHubError, match="invalid_response"):
+            asyncio.run(commit._parent_files(cast(Any, wrong), REPO, head))
+
+
+class BlobStore:
+    """A client that serves `contents` by blob ID and answers a created blob with `answer(content)`."""
+
+    def __init__(self, contents: dict[str, bytes], answer: Callable[[bytes], str]) -> None:
+        self.contents, self.answer = contents, answer
+
+    async def request(self, method: str, path: str, body: Any = None, **_: Any) -> Any:
+        if method == "POST":
+            return SimpleNamespace(data={"sha": self.answer(base64.b64decode(body["content"]))})
+        content = self.contents[path.rsplit("/", 1)[1]]
+        return SimpleNamespace(data={"encoding": "base64", "content": base64.b64encode(content).decode()})
+
+
+def test_a_replayed_text_merge_is_checked_in_the_repository_s_format() -> None:
+    """`rebase._merged` checks GitHub's blob against the SHA-256 of the merged text: a 40-digit answer is
+    `tree_mismatch`, whatever length GitHub chose."""
+
+    def blob256(data: bytes) -> str:
+        return gitobj.blob_sha(data, gitobj.SHA256)
+
+    base, ours, theirs = b"1\n2\n3\n4\n5\n", b"ONE\n2\n3\n4\n5\n", b"1\n2\n3\n4\nFIVE\n"
+    contents = {blob256(text): text for text in (base, ours, theirs)}
+    labels = merge3.Labels(head="main", base="work")
+
+    def files(text: bytes) -> dict[str, tuple[str, str]]:
+        return {"f": ("100644", blob256(text))}
+
+    async def merged(answer: Callable[[bytes], str]) -> Any:
+        reads = rebase._Reads(cast(Any, BlobStore(contents, answer)), REPO)
+        return await rebase._merged(reads, labels, files(base), files(ours), files(theirs), fmt=gitobj.SHA256)
+
+    result, conflicts = asyncio.run(merged(blob256))
+    assert (result["f"][1], conflicts) == (blob256(b"ONE\n2\n3\n4\nFIVE\n"), [])
+    with pytest.raises(OperationFailed) as failed:
+        asyncio.run(merged(gitobj.blob_sha))
+    assert failed.value.code == "tree_mismatch"
 
 
 def test_the_double_refuses_a_fetch_in_another_object_format(start_github: Any) -> None:

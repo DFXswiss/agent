@@ -164,16 +164,20 @@ async def _merge_base(github: GitHubClient, repo: str, base: str, head: str) -> 
 
 
 async def tree_files(github: GitHubClient, repo: str, commit: str) -> Files:
-    """The leaf entries of a commit's tree (`size_exceeded` when GitHub truncates the listing)."""
+    """The leaf entries of a commit's tree (`size_exceeded` when GitHub truncates the listing); a tree or entry ID of
+    another object format than the commit's is an invalid answer (`upstream_error`)."""
+    fmt = gitobj.object_format(commit)
     answer = await github.request("GET", f"/repos/{repo}/git/commits/{commit}")
     tree = ops.text(ops.obj(ops.obj(answer.data).get("tree")).get("sha"), ops.SHA_RE)
+    if gitobj.object_format(tree) != fmt:
+        raise ops.invalid()
     answer = await github.request("GET", f"/repos/{repo}/git/trees/{tree}", params={"recursive": "1"})
     listing = ops.obj(answer.data)
     if listing.get("truncated") is True:
         raise OperationFailed("size_exceeded", message=TREE_TOO_LARGE)
     items = listing.get("tree")
     try:
-        return gitobj.flatten(items if isinstance(items, list) else [None])
+        return gitobj.flatten(items if isinstance(items, list) else [None], fmt)
     except ValueError:
         raise ops.invalid() from None
 

@@ -176,3 +176,9 @@ def test_flatten_reads_a_listing_of_a_sha256_repository() -> None:
     assert gitobj.flatten(listing) == {"hello": (gitobj.FILE_MODE, HELLO_256)}
     with pytest.raises(ValueError, match="tree sha"):
         gitobj.flatten([{**listing[0], "sha": HELLO_256[:63]}])
+    # with the repository's format, an entry of the other format is refused (and SHA-1 stays SHA-1)
+    assert gitobj.flatten(listing, gitobj.SHA256) == {"hello": (gitobj.FILE_MODE, HELLO_256)}
+    with pytest.raises(ValueError, match="another object format"):
+        gitobj.flatten(listing, gitobj.SHA1)
+    with pytest.raises(ValueError, match="another object format"):
+        gitobj.flatten([{**listing[0], "sha": HELLO}], gitobj.SHA256)

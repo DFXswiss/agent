@@ -38,7 +38,9 @@ LEAF_MODES = frozenset({FILE_MODE, EXEC_MODE, LINK_MODE, SUBMODULE_MODE})
 SHA1 = "sha1"
 SHA256 = "sha256"
 OID_LENGTHS = {SHA1: 40, SHA256: 64}
-OID_RE = re.compile(r"^(?:[0-9a-f]{40}|[0-9a-f]{64})$")
+OID = r"(?:[0-9a-f]{40}|[0-9a-f]{64})"
+"""The pattern of a full object ID of either format, without anchors (to build routes and searches from)."""
+OID_RE = re.compile(rf"^{OID}$")
 """A full object ID of either format: exactly 40 or exactly 64 lower-case hex digits."""
 EMPTY_TREES = {
     SHA1: "4b825dc642cb6eb9a060e54bf8d69288fbee4904",
@@ -152,9 +154,10 @@ def _listing_path(value: object) -> str:
     return value
 
 
-def flatten(listing: Iterable[object]) -> dict[str, tuple[str, str]]:
+def flatten(listing: Iterable[object], fmt: str | None = None) -> dict[str, tuple[str, str]]:
     """The leaf entries of a recursive tree listing (`GET /repos/{r}/git/trees/{sha}?recursive=1`, member `tree`);
-    subtrees are implied by the paths. Anything outside the git format is a `ValueError`."""
+    subtrees are implied by the paths. Anything outside the git format is a `ValueError`, and so is an entry whose ID
+    is not of the repository's object format `fmt` (when given)."""
     found: dict[str, tuple[str, str]] = {}
     for item in listing:
         if not isinstance(item, dict):
@@ -162,6 +165,8 @@ def flatten(listing: Iterable[object]) -> dict[str, tuple[str, str]]:
         mode, kind, sha = item.get("mode"), item.get("type"), item.get("sha")
         if not isinstance(sha, str) or not OID_RE.fullmatch(sha):
             raise ValueError("tree sha")
+        if fmt is not None and object_format(sha) != fmt:
+            raise ValueError("tree sha of another object format")
         if kind == "tree" and mode in (TREE_MODE, "040000"):
             _listing_path(item.get("path"))
             continue

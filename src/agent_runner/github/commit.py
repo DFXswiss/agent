@@ -311,15 +311,20 @@ async def _parent(github: GitHubClient, request: PrecheckRequest, source: str, b
 
 
 async def _parent_files(github: GitHubClient, repo: str, parent: str) -> tuple[str, dict[str, tuple[str, str]]]:
+    """The parent's tree and its leaf entries; a tree or entry ID of another object format than the parent's is an
+    invalid answer (`upstream_error`)."""
+    fmt = gitobj.object_format(parent)
     answer = await github.request("GET", f"/repos/{repo}/git/commits/{parent}")
     tree = ops.text(ops.obj(ops.obj(answer.data).get("tree")).get("sha"), ops.SHA_RE)
+    if gitobj.object_format(tree) != fmt:
+        raise ops.invalid()
     answer = await github.request("GET", f"/repos/{repo}/git/trees/{tree}", params={"recursive": "1"})
     listing = ops.obj(answer.data)
     if listing.get("truncated") is True:
         raise CheckFailed("size_exceeded", message="The parent tree is too large to compare.")
     items = listing.get("tree")
     try:
-        return tree, gitobj.flatten(items if isinstance(items, list) else [None])
+        return tree, gitobj.flatten(items if isinstance(items, list) else [None], fmt)
     except ValueError:
         raise ops.invalid() from None
 
