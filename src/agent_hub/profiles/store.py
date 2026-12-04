@@ -15,7 +15,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Iterable, Mapping
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime
 from typing import Any, cast
@@ -83,18 +83,33 @@ def resolve(connection: Connection, org_id: UUID | str, wg_id: UUID | str, name:
 
 def effective(connection: Connection, session_id: UUID | str) -> Profile | None:
     """The effective profile of a session (module docstring)."""
+    return effective_many(connection, [session_id]).get(str(session_id))
+
+
+def effective_many(connection: Connection, session_ids: Sequence[UUID | str]) -> dict[str, Profile | None]:
+    """The effective profile of each of `session_ids` (module docstring) in one query, by session ID as text; an
+    unknown session is left out."""
     rows = connection.execute(
         "WITH RECURSIVE chain AS ("
-        " SELECT id, parent_session_id, task_id, agent_profile, 0 AS up FROM hub.session WHERE id = %s"
-        " UNION ALL SELECT p.id, p.parent_session_id, p.task_id, p.agent_profile, c.up + 1"
+        " SELECT id AS start, id, parent_session_id, task_id, agent_profile, 0 AS up FROM hub.session"
+        " WHERE id = ANY(%s::uuid[])"
+        " UNION ALL SELECT c.start, p.id, p.parent_session_id, p.task_id, p.agent_profile, c.up + 1"
         " FROM hub.session p JOIN chain c ON p.id = c.parent_session_id)"
-        " SELECT c.agent_profile, t.agent_profile FROM chain c JOIN hub.task t ON t.id = c.task_id ORDER BY c.up",
-        (session_id,),
+        " SELECT c.start, c.agent_profile, t.agent_profile FROM chain c JOIN hub.task t ON t.id = c.task_id"
+        " ORDER BY c.start, c.up",
+        ([str(item) for item in session_ids],),
     ).fetchall()
-    snapshots: list[Mapping[str, Any]] = [row[0] for row in rows if row[0] is not None]
-    if rows and rows[0][1] is not None:
-        snapshots.append(rows[0][1])
-    return intersect(profile for profile in map(from_json, snapshots) if profile is not None)
+    chains: dict[str, list[tuple[Any, Any]]] = {}
+    for start, own, task in rows:
+        chains.setdefault(str(start), []).append((own, task))
+    found: dict[str, Profile | None] = {}
+    for start, chain in chains.items():
+        # every snapshot along the chain (innermost first), then the snapshot of the session's own task
+        snapshots: list[Mapping[str, Any]] = [own for own, _task in chain if own is not None]
+        if chain[0][1] is not None:
+            snapshots.append(chain[0][1])
+        found[start] = intersect(profile for profile in map(from_json, snapshots) if profile is not None)
+    return found
 
 
 def for_task(connection: Connection, task_id: UUID | str, profile: Profile) -> Profile:

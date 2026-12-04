@@ -148,7 +148,7 @@ export function candidate(
 /**
  * The facts the hub serves on a task row by its state (`agent_hub.sessions.rows.task_actions`,
  * contracts/changes/TASK-SESSION-FACTS.md); the shared fixture `task-get.response/valid/facts.json` holds the hub's
- * own values for both clients (`tests/core/sessions/facts.test.tsx`).
+ * own values for both clients (`tests/ui/session-facts.test.tsx`).
  */
 export function taskFacts(row: Record<string, unknown>): Record<string, unknown> {
   const times = [row.state_at, row.last_activity_at].filter((value): value is string => typeof value === 'string');

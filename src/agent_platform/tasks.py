@@ -36,9 +36,10 @@ reason (`waiting`, a code of the closed list of `diagnose`).
 
 ADR-087 (device failure; twin of `web/src/core/sessions/failover.ts`): `task show` prints `device_failure` when the
 main session's row reports one - `interrupted_since` while the session's device failed (the hub sends `interrupted_at`
-null once the session ended; contracts/changes/TASK-SESSION-FACTS.md) (the task waits `scheduling/device_failed` and continues there or on another device by itself), `continued_from` when
-the session continues a session lost to a device failure (from the last synchronised checkpoint), and `text` saying
-both. Older hubs send neither field, and a malformed value counts as missing.
+null once the session ended; contracts/changes/TASK-SESSION-FACTS.md; the task waits `scheduling/device_failed` and
+continues there or on another device by itself), `continued_from` when the session continues a session lost to a
+device failure (from the last synchronised checkpoint), and `text` saying both. Older hubs send neither field,
+and a malformed value counts as missing.
 
 The queue (ADR-083 section 3; twin of `web/src/core/chat/queue.ts`): `task queue` lists the task's prompts not yet
 delivered to a live main session in event order (`GET /v1/tasks/{task}/queue`) - position, prompt event, author,

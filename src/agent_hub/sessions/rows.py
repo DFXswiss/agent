@@ -12,9 +12,10 @@ a main session was created for, the triggering person of a child session's `suba
 ADR-083 section 2). `interrupted_at` is set while the session's device has failed (ADR-087 section 2, null otherwise
 and once the session ended: an ended session is no longer interrupted), `failover_of` names, for a session the hub
 started on another device after a device failure, the lost session it continues (ADR-087 section 3); `recovery_of`,
-`recovery_cause` and `recovery_attempt` name, for the hub's automatic next attempt after a failure the platform is responsible for, the failed session, its
-failure reason and the number of the attempt (ADR-371). `agent_profile` is the rights profile snapshot of a task
-(for its main sessions) or of a child started with a profile of its own (`{name, operations, reads}`, null without;
+`recovery_cause` and `recovery_attempt` name, for the hub's automatic next attempt after a failure the platform is
+responsible for, the failed session, its failure reason and the number of the attempt (ADR-371). `agent_profile` is
+the rights profile snapshot of a task (for its main sessions) or of a child started with a profile of its own
+(`{name, operations, reads}`, null without;
 ADR-094 section 1): a child without one works with what its parent has. The handles of ADR-095 section 1 (KOR-52): a
 task row names the task's `number` in its organization and `name_event_id`, the newest `task.agent_name` event of the
 task (the main agent's name, null without one); a session row its `agent_path` (null for a main session).
@@ -47,8 +48,10 @@ TASK-SESSION-FACTS.md); web client and agent tool show them and compute none of 
 - `running` of a session: it has not ended (`derive.FINAL`); `controls`: `interrupt` while a turn runs
   (`controls.INTERRUPTIBLE`) and `stop` until it begins to end (`derive.ENDING`), the two actions of
   `POST /v1/sessions/{session}/control`.
-- `effective_profile` of a session: the profile it works with (`agent_hub.profiles.store.effective`: its own, its
-  ancestors' and its task's snapshot intersected, named after the innermost), null without any (every right).
+- `effective_profile` of a session: the profile it works with (`agent_hub.profiles.store.effective_many`, one query for
+  all rows of an answer: its own, its ancestors' and its task's snapshot intersected, named after the innermost), null
+  without any (every right). A change of the task's profile sends the `session` frame of each of its sessions
+  (`agent_hub.profiles.routes.set_task_profile`).
 """
 
 from __future__ import annotations
@@ -276,29 +279,36 @@ def session_facts(state: str) -> dict[str, Any]:
     return {"running": state not in FINAL, "controls": controls}
 
 
-def _session(connection: Connection, row: tuple[Any, ...]) -> dict[str, Any]:
-    found = _zip(SESSION_FIELDS, row)
-    state, created, first_working, ended = (row[SESSION_FIELDS.index(name)] for name in _SESSION_TIMES)
-    found.update(session_facts(state))
-    clock = state not in FINAL and state != SUSPENDED
-    found.update(runtime(created if first_working is None else first_working, ended, clock))
-    effective = profiles.effective(connection, found["session_id"])
-    found["effective_profile"] = None if effective is None else effective.as_json()
-    return found
+def _sessions(connection: Connection, found_rows: list[tuple[Any, ...]]) -> list[dict[str, Any]]:
+    """Raw session rows (`SESSION_COLUMNS`) in the API form, the effective profiles of all of them in one query."""
+    ids = [str(row[0]) for row in found_rows]
+    effective = profiles.effective_many(connection, ids) if ids else {}
+    result = []
+    for session_id, row in zip(ids, found_rows, strict=True):
+        found = _zip(SESSION_FIELDS, row)
+        state, created, first_working, ended = (row[SESSION_FIELDS.index(name)] for name in _SESSION_TIMES)
+        found.update(session_facts(state))
+        clock = state not in FINAL and state != SUSPENDED
+        found.update(runtime(created if first_working is None else first_working, ended, clock))
+        profile = effective.get(session_id)
+        found["effective_profile"] = None if profile is None else profile.as_json()
+        result.append(found)
+    return result
 
 
 def session_json(connection: Connection, session_id: UUID | str) -> dict[str, Any] | None:
     """The session row in the API form, None for an unknown session."""
     row = connection.execute(f"SELECT {SESSION_COLUMNS} FROM hub.session WHERE id = %s", (session_id,)).fetchone()
-    return None if row is None else _session(connection, row)
+    return None if row is None else _sessions(connection, [row])[0]
 
 
-def task_sessions(connection: Connection, task_id: UUID | str) -> list[dict[str, Any]]:
-    """The sessions of a task as a tree order: by depth, then creation."""
-    rows = connection.execute(
-        f"SELECT {SESSION_COLUMNS} FROM hub.session WHERE task_id = %s ORDER BY depth, created_at, id", (task_id,)
+def task_sessions(connection: Connection, task_id: UUID | str, limit: int) -> list[dict[str, Any]]:
+    """The first `limit` sessions of a task as a tree order: by depth, then creation."""
+    found_rows = connection.execute(
+        f"SELECT {SESSION_COLUMNS} FROM hub.session WHERE task_id = %s ORDER BY depth, created_at, id LIMIT %s",
+        (task_id, limit),
     ).fetchall()
-    return [_session(connection, row) for row in rows]
+    return _sessions(connection, found_rows)
 
 
 def session_transitions(connection: Connection, session_id: UUID | str, limit: int) -> list[dict[str, Any]]:

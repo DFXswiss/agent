@@ -12,6 +12,7 @@ from pathlib import Path
 from typing import Any
 from uuid import UUID
 
+import pytest
 from psycopg.types.json import Jsonb
 
 from agent_hub.audit.chain import AuditRow, append_audit
@@ -19,6 +20,7 @@ from agent_hub.crypto.encoding import format_time, parse_time
 from agent_hub.profiles import model, store
 from agent_hub.sessions import rows
 from agent_hub.stream.publish import MemoryPublisher
+from agent_hub.tasks import read
 from tests.platform.hub.conftest import contracts_registry
 from tests.platform.hub.orgs.support import new_id
 from tests.platform.hub.tasks.support import Desk, frames
@@ -164,7 +166,15 @@ def test_an_ended_session_is_no_longer_interrupted(desk: Desk) -> None:
     assert answer(desk, task)["sessions"][0]["session"]["interrupted_at"] is None
 
 
-def test_the_effective_profile_is_served_for_every_session(desk: Desk) -> None:
+def test_the_effective_profile_is_served_for_every_session(desk: Desk, monkeypatch: pytest.MonkeyPatch) -> None:
+    calls: list[int] = []
+    many = store.effective_many
+
+    def counted(connection: Any, ids: Any) -> Any:
+        calls.append(len(ids))
+        return many(connection, ids)
+
+    monkeypatch.setattr(rows.profiles, "effective_many", counted)
     desk.online(desk.scene.device)
     task, main = desk.started()
     # the task's snapshot as `PUT /v1/tasks/{task}/agent-profile` stores it (tests/platform/hub/profiles)
@@ -183,12 +193,48 @@ def test_the_effective_profile_is_served_for_every_session(desk: Desk) -> None:
         desk.hub.clock(),
         Jsonb(MERGE),
     )
+    calls.clear()
     sessions = {item["session"]["session_id"]: item["session"] for item in answer(desk, task)["sessions"]}
+    # one query for the effective profiles of all the task's sessions
+    assert calls == [2]
     assert sessions[main]["effective_profile"] == REVIEW
     # the child is named after its own snapshot and has no more than its task
     expected = {"name": "merge", "operations": ["review.verdict"], "reads": "task"}
     assert sessions[str(child)]["effective_profile"] == expected
     assert session_answer(desk, str(child))["session"]["effective_profile"] == expected
+    with desk.hub.pool.connection() as connection:
+        # the limit applies before anything is computed; a task without sessions asks nothing
+        calls.clear()
+        assert [item["session_id"] for item in rows.task_sessions(connection, task, 1)] == [main]
+        assert calls == [1]
+        assert rows.task_sessions(connection, new_id(), 5) == []
+        assert calls == [1]
+        # an unknown session is left out; the single read is the same rule
+        found = store.effective_many(connection, [main, str(child), str(new_id())])
+        assert {key: value.as_json() for key, value in found.items() if value is not None} == {
+            main: REVIEW,
+            str(child): expected,
+        }
+        assert store.effective(connection, new_id()) is None
+
+
+def test_get_task_reads_at_most_sessions_max_sessions(desk: Desk, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(read, "SESSIONS_MAX", 1)
+    desk.online(desk.scene.device)
+    task, main = desk.started()
+    desk.execute(
+        "INSERT INTO hub.session (id, task_id, org_id, wg_id, owner_id, device_id, parent_session_id, depth, state,"
+        " created_at) VALUES (%s, %s, %s, %s, %s, %s, %s, 1, 'working', %s)",
+        new_id(),
+        task,
+        desk.org,
+        desk.wg,
+        desk.scene.writer.id,
+        desk.scene.device.id,
+        main,
+        desk.hub.clock(),
+    )
+    assert [item["session"]["session_id"] for item in answer(desk, task)["sessions"]] == [main]
 
 
 def test_the_task_names_its_newest_model_switch(desk: Desk) -> None:

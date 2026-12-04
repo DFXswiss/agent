@@ -348,7 +348,7 @@ def get_task(connection: Connection, task: UUID) -> dict[str, Any]:
             "usage": rows.usage_json(connection, session["session_id"]),
             "transitions": rows.session_transitions(connection, session["session_id"], TASK_TRANSITIONS),
         }
-        for session in rows.task_sessions(connection, task)[:SESSIONS_MAX]
+        for session in rows.task_sessions(connection, task, SESSIONS_MAX)
     ]
     return {
         "task": rows.task_json(connection, task),
