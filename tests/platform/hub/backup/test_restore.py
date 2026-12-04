@@ -5,8 +5,10 @@ verified logs, events and audit chains, only projections that equal their source
 from __future__ import annotations
 
 import json
+import secrets
 from collections.abc import Callable, Sequence
 from pathlib import Path
+from uuid import UUID
 
 import pytest
 
@@ -22,7 +24,9 @@ from agent_hub.backup.restore import (
     verify_platform,
 )
 from agent_hub.backup.tables import Column, Table
+from agent_hub.community import store as community
 from agent_hub.config import load_config
+from agent_hub.credentials import records
 from agent_hub.crypto.encoding import b64u_encode
 from agent_hub.db.migrate import OWNER_VARIABLE, WRITER_VARIABLE, run_migrate
 from agent_hub.log.entries import entry_hash
@@ -403,6 +407,52 @@ def test_the_newest_export_wins_for_a_changed_row(estate: Estate, target: HubDat
     with target.admin() as admin:
         cursor = admin.execute("SELECT received_through = '2026-11-22T00:00:00Z' FROM hub.metric_rollup_cursor")
         assert cursor.fetchall() == [(True,)]
+
+
+def test_exports_of_different_states_of_the_hub_are_refused(estate: Estate, target: HubDatabase) -> None:
+    """DR-01 5: a moderator role revoked and a credential record deleted between two exports are missing only from the
+    newer file; the files name different audit heads, so the restore refuses them instead of merging the older rows
+    back."""
+    scene = estate.scene
+    moderator = UUID(str(scene.reader.id))
+    owner = scene.stranger
+    scene.world.join(scene.draft, owner)  # a member of both orgs: its credential rows are in both files
+    record = UUID("01930028-0000-7000-8000-0000000007e1")
+    with estate.hub.pool.connection() as connection, connection.transaction():
+        assert community.set_moderator(connection, moderator, True, estate.hub.clock())
+        now = estate.hub.clock()
+        connection.execute(
+            "INSERT INTO hub.credential (id, owner_id, kind, version, epoch, header_text, ct, sig, updated_at,"
+            " created_at, is_primary) VALUES (%s, %s, 'github', 1, 1, '{}', %s, %s, %s, %s, false)",
+            (record, owner.id, secrets.token_bytes(40), secrets.token_bytes(64), now, now),
+        )
+    first = estate.export()
+    estate.hub.clock.advance(60)
+    with estate.hub.pool.connection() as connection, connection.transaction():
+        assert community.set_moderator(connection, moderator, False, estate.hub.clock())
+        identity = records.load_identity(connection, record)
+        assert identity is not None
+        records.delete_identity(
+            connection,
+            identity,
+            actor=records.Author(id=UUID(str(owner.id)), kind="user", sig_public=b""),
+            now=estate.hub.clock(),
+            root_key=estate.hub.config.platform_root_key,
+        )
+    second = estate.export(estate.other_org)
+    assert any(row["id"] == str(record) for row in rows_of(first, "credential"))
+    assert all(row["id"] != str(record) for row in rows_of(second, "credential"))
+    assert any(row["user_id"] == str(moderator) for row in rows_of(first, "community_moderator"))
+    assert all(row["user_id"] != str(moderator) for row in rows_of(second, "community_moderator"))
+    assert run(target, [first, second]) == "failed conflict:state"
+    assert run(target, [second, first]) == "failed conflict:state"
+    assert empty(target)
+    assert table_rows(target, "community_moderator") == []
+    assert table_rows(target, "credential") == []
+    assert run(target, [second, estate.export()]).startswith("restored ")  # one state: the newer one
+    with target.admin() as admin:
+        assert not community.is_moderator(admin, moderator)
+        assert records.load_identity(admin, record) is None
 
 
 def test_the_owner_connection_string_belongs_to_the_same_database(target: HubDatabase) -> None:

@@ -28,7 +28,10 @@ with the same care and the same access as a database backup.
 written with mode 0600 under a temporary name and renamed when complete; an existing file is never overwritten.
 Output `exported <rows>`. Exit codes: 0 ok, 1 refused, 2 configuration error, 3 database unreachable.
 Export every organization (one file each) and keep a database dump of the whole `agent_hub` database beside it
-(the dump is the primary backup; the export is the verified, per-org portable form).
+(the dump is the primary backup; the export is the verified, per-org portable form). The files of one restore must
+come from one state of the hub: export every organization while the hub is stopped, so all files name the same
+platform-log and audit heads. A restore of files with different heads is refused (`failed conflict:state`), because
+a row deleted between two exports would come back.
 
 Export right before every `agent-hub migrate` of a release ([ADR-504](../adr/504-migration-ids-instead-of-numbers.md)
 §8): the way back from a release with a migration is not a redeploy, since the older release refuses an applied

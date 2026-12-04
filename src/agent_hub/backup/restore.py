@@ -18,10 +18,11 @@ section 5.6) in a single transaction, and only into an empty, migrated database.
 5. `signature`: the trailer is signed by the configured hub key (`hub_key_id` equal to `AGENT_HUB_HUB_KEY_ID`);
 6. `not_empty`: every hub table except `schema_version` and the tables a migration seeds (`TableRule.seeded`: the
    rollup cursor and the market prices of ADR-477) is empty; the seeded rows are replaced by the exported ones;
-7. `conflict`: no org appears twice (`file:duplicate_org`); the rows of all files are merged by primary key -
-   identical rows are one row; for an append-only table two different rows with one key refuse the restore; for any
-   other table the row of the newest export (`exported_at`) wins (exports of one restore should come from one state of
-   the hub, see decision DR-01 1);
+7. `conflict`: no org appears twice (`file:duplicate_org`); every file comes from one state of the hub - all headers
+   name the same platform-log and audit heads (`conflict:state`, decision DR-01 5), since a row deleted between two
+   exports is missing only from the newer file and the merge would bring it back; the rows of all files are merged by
+   primary key - identical rows are one row; for an append-only table two different rows with one key refuse the
+   restore; for any other table the row of the newest export (`exported_at`) wins;
 8. `verify`: the merged rows are checked before anything is inserted - the platform log (chain, signatures, P1-P4
    against the configured root key, stored hashes), every membership log (L1-L8 against the founder's registered
    key, stored hashes, the org's head), every event (canonical header, the extracted columns, the author's
@@ -454,11 +455,15 @@ def _conflict_sql(table: Table, *, append_only: bool) -> str:
 
 
 def merge(connection: Connection, files: Sequence[ExportFile], tables: Mapping[str, Table]) -> None:
-    """Step `conflict`: no org twice, and no two staged rows of one key that the merge refuses (module docstring);
-    the merged rows themselves are `merged_sql`."""
+    """Step `conflict`: no org twice, every file of one state of the hub (`conflict:state`: equal platform-log and
+    audit heads, else a row deleted between two exports would come back through the union of the files), and no two
+    staged rows of one key that the merge refuses (module docstring); the merged rows themselves are `merged_sql`."""
     orgs = [parsed.header["org_id"] for parsed in files]
     if len(set(orgs)) != len(orgs):
         raise RestoreFailed("file:duplicate_org")
+    states = {json.dumps([parsed.header["platform_head"], parsed.header["audit_head"]]) for parsed in files}
+    if len(states) > 1:
+        raise RestoreFailed("conflict:state")
     for rule in RULES:
         table = tables[rule.table]
         keys = ", ".join(_key_expressions(table))
