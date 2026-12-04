@@ -77,6 +77,7 @@ from agent_hub.backup.export import HEADER_ORDER, TRAILER_ORDER, Selection, line
 from agent_hub.backup.tables import (
     EXCLUDED,
     FORMAT,
+    OWN_ORG_ROWS,
     RULE_BY_TABLE,
     RULES,
     Table,
@@ -527,7 +528,8 @@ def _check_one_state(connection: Connection, files: Sequence[ExportFile], tables
     - the rows more than one file would hold (hub-wide rows, rows of a principal of several orgs): a row a file
       selects but lacks while an older file (or one of the same moment) holds it was deleted between the exports
       without an audit row (an ended nonce, a removed push subscription), and the merge would bring it back. A row only
-      newer files hold was added after the older export and stays."""
+      newer files hold was added after the older export and stays. Rules of `OWN_ORG_ROWS` select a row in one file
+      only and are not compared (their per-org subqueries would be evaluated per row and file)."""
     if len(files) < 2:
         return  # one file is one state
     heads = {json.dumps([parsed.header["platform_head"], parsed.header["audit_head"]]) for parsed in files}
@@ -535,6 +537,8 @@ def _check_one_state(connection: Connection, files: Sequence[ExportFile], tables
         raise RestoreFailed("conflict")
     _store_selections(connection, files)
     for rule in RULES:
+        if rule.where in OWN_ORG_ROWS:
+            continue  # in one file only: the head comparison covers its audited changes
         table = tables[rule.table]
         connection.execute(f"ANALYZE {staging_name(table.name)}")  # temporary tables get no automatic statistics
         if connection.execute(_missing_sql(table, rule)).fetchone() is not None:

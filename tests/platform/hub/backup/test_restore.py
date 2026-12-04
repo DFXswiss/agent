@@ -5,6 +5,7 @@ verified logs, events and audit chains, only projections that equal their source
 from __future__ import annotations
 
 import json
+import re
 import secrets
 from collections.abc import Callable, Sequence
 from pathlib import Path
@@ -23,7 +24,7 @@ from agent_hub.backup.restore import (
     restore,
     verify_platform,
 )
-from agent_hub.backup.tables import Column, Table
+from agent_hub.backup.tables import OWN_ORG_ROWS, RULES, Column, Table
 from agent_hub.community import store as community
 from agent_hub.config import load_config
 from agent_hub.credentials import records
@@ -610,6 +611,18 @@ def test_a_row_added_without_audit_between_two_exports_is_kept(estate: Estate, t
         assert admin.execute("SELECT nonce FROM hub.request_nonce WHERE key_id = %s", (NONCE_KEY,)).fetchall() == [
             ("n-2",)
         ]
+
+
+def test_the_conditions_of_one_org_name_only_the_org_and_its_workgroups() -> None:
+    """A condition of `OWN_ORG_ROWS` is not compared across files, so it must select by the org alone: no user,
+    device or principal set and no constant alternative; and every rule that reads its task, session or operation
+    through a subquery is one of them."""
+    for condition in OWN_ORG_ROWS:
+        assert set(re.findall(r"%\((\w+)\)s", condition)) <= {"org", "wgs"}
+        assert " OR " not in condition
+    for rule in RULES:
+        if "hub.task" in rule.where or "hub.session" in rule.where or "hub.operation" in rule.where:
+            assert rule.where in OWN_ORG_ROWS
 
 
 def test_the_owner_connection_string_belongs_to_the_same_database(target: HubDatabase) -> None:
