@@ -22,10 +22,11 @@ OPAQUE module; see "Amendment" below)
 ## Amendment 2026-12-04 (ADR-563 §11.2, rule E-55)
 - `script-src 'self' 'wasm-unsafe-eval'`. The password and passphrase methods use OPAQUE in the browser through
   `@serenity-kit/opaque`, a WebAssembly build; a page cannot compile WebAssembly under `script-src 'self'` alone.
-  `'wasm-unsafe-eval'` admits WebAssembly compilation only; inline script and `eval` stay forbidden, and every other
-  directive of `03-api.md` §1 is unchanged.
-- The module is a content-hashed asset of the build, fetched with `integrity` against the hash in the build manifest
-  before it is instantiated, so the reproducible-build and SRI guarantees above extend to it.
+  `'wasm-unsafe-eval'` lets the permitted (same-origin) scripts compile WebAssembly, nothing more; inline script and
+  `eval` stay forbidden, and every other directive of `03-api.md` §1 is unchanged.
+- The library carries its WebAssembly inside its JavaScript and compiles it itself; it arrives in a lazily loaded,
+  content-hashed chunk of the build that SRI covers like every other script, so the reproducible-build and SRI
+  guarantees above extend to it. There is no separate `.wasm` request.
 - "No JS crypto dependency" above has this one exception, the OPAQUE module (`04-crypto.md` §1).
 - The header (`agent_hub/http/headers.py`) and its test (`tests/platform/hub/core/test_static_headers.py`) change
   with AUTH-02, together with the first use of the module.

@@ -43,6 +43,12 @@ whoever can open it; *entitled* = the verified log makes a principal a reader of
 | **Support person** ([idea 29](KONZEPT.md#k-idee-29), [ADR-096](adr/096-support-release.md)) | user ID with the root-signed platform role `support`, bound to the root certification of its identity keys (`user_certify`) | its user identity (passkey, PRF) | its own identity, in person only (its agent is no support principal) | yes |
 | **Community member** ([E-20](KONZEPT.md#e-20)) | the user | the user identity; community key `CMK_e` | the user's identity | designed in KOR-26 (not on `develop`) |
 
+**One account model ([E-55](KONZEPT.md#e-55), [ADR-563](adr/563-one-account-model.md); built by AUTH-02 … AUTH-07).**
+The rows "Human user" and "Agent of the user" describe the built state. ADR-563 supersedes the distinction they draw:
+the principal is the **user** (an account), whoever or whatever operates it, with any of its sign-in methods; "the
+registering agent of an account without a person" becomes the holder of an access key of that account (KM-46, KM-50),
+and "Agent of the user" means only the delegated agent.
+
 A **subagent** is a platform session like its parent ([A1](KONZEPT.md#a-1)): same workgroup, same device, same rights,
 no keys. A **human that instructs another user's session** ([idea 36](KONZEPT.md#k-idee-36)) acts with its own
 identity (its prompt is an event signed by itself); the session reads with the rights of the task owner
@@ -54,7 +60,7 @@ identity (its prompt is an event signed by itself); the session reads with the r
 |---|---|---|---|
 | PRF output `prf_i`, `KEK_i` | browser, per passkey and login; bound to the relying-party ID (a domain change loses every passkey slot, [ADR-004](adr/004-invitation-identity-without-keys-file.md)) | memory only | hub, device, agent |
 | Recovery code, `KEK_rec` | the user (written down); browser at use | – | hub (only `recovery_id`) |
-| User identity (private) | browser memory after unlock; the agent of an account without a person (it is the account's holder) | hub: only sealed bundle slots (passkey, recovery); **a remembered browser**: IndexedDB under a non-extractable key; **the agent tool of an account without a person**: its state holds the sealed identity and the handover secret next to the agent key | device, VM, the agent of a person (since ADR-082; agents paired before are converted and delete their copy) |
+| User identity (private) | browser memory after unlock; the agent of an account without a person (it is the account's holder; with ADR-563: the client of any sign-in method after unlock, the access-key holder included) | hub: only sealed bundle slots (passkey, recovery); **a remembered browser**: IndexedDB under a non-extractable key; **the agent tool of an account without a person**: its state holds the sealed identity and the handover secret next to the agent key | device, VM, the agent of a person (since ADR-082; agents paired before are converted and delete their copy) |
 | Browser session key | browser | IndexedDB, non-extractable | anywhere else |
 | Support person's wraps of a released `WK_e` ([ADR-096](adr/096-support-release.md)) | the person (its own identity) | wraps at the hub, sealed to the key of its root certification | `OK`, any `CK`, an unreleased workgroup |
 | Device identity, storage key | the runner of that device | `keys/device.key` 0600; storage key derived, memory only | hub (public keys only), VM |
@@ -395,6 +401,8 @@ bearing on keys).
 | [E-50](KONZEPT.md#e-50) | Every person's credentials are usable on every platform device without a step per device: the platform key gives every certified platform device every user's `CK` (KM-42); devices of an organization keep receiving `CK` by W2 and only with consent. | carried | KM-42, [ADR-470](adr/470-platform-key.md) |
 | [E-51](KONZEPT.md#e-51) | The cloud task window: the agent tool reads the task's text log and seals prompts with the keys of the paired agent as `task follow` and `task prompt` do; no new key, no new key holder. | none | – |
 | [E-52](KONZEPT.md#e-52) | Typing into a session's terminal is allowed: a typed turn is no signed event and opens nothing; prompts of the platform stay sealed and signed; no new key. | none | – |
+| [E-53](KONZEPT.md#e-53) | The landing page is first built with Opus 5.5 and then improved with Fable 5.2; no key. | none | – |
+| [E-54](KONZEPT.md#e-54) | Tests of public repositories run on GitHub Actions, never in a work VM; no key of the platform reaches those runners. | none | – |
 | [E-55](KONZEPT.md#e-55) | One account model ([ADR-563](adr/563-one-account-model.md)): one identity per account, one slot per sign-in method (passkey with PRF, passphrase of a passkey without PRF, password through OPAQUE, access key), every slot written only with the identity's `method_sig`; no account type, a delegated agent never holds the identity; nothing on the hub opens a slot without a secret of the account; the platform key stays a named exception for `CK` (AUTH-X1). | gap → AUTH-02, AUTH-03, AUTH-04, AUTH-05, AUTH-06, AUTH-07 | KM-43, KM-44, KM-45, KM-46, KM-47, KM-48, KM-49, KM-50 |
 | [A1](KONZEPT.md#a-1) | Subagents have the parent's rights and no keys. | carried | [§1](#1-principals) |
 | [A2](KONZEPT.md#a-2) | Conflict fix by merge commit. | none | – |

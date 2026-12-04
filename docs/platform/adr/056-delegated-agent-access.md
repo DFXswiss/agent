@@ -163,6 +163,9 @@ inside the registration (§6).
   confirms the pairing and hands over to the loopback.
 - The screens are those of KOR-22 (no recovery-code step); a pairing parameter only removes the name field and adds
   the agent block and the handover.
+- *Superseded in part by ADR-563 §1 (rule E-55, built by AUTH-04 … AUTH-06):* the user creates a sign-in method of
+  their choice – a passkey, an email and password, or a key file – and nothing else; the pairing is confirmed by the
+  fresh proof of that method.
 
 ### 7. The Claude subscription: transfer of the local login token
 - The agent tool reads the access token of the local Claude Code login **read-only** (macOS: the login keychain item

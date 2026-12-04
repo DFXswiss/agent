@@ -40,6 +40,13 @@ Location: `agent-core/e2e/platform/specs/e2e-NN-<slug>.spec.ts` (browser parts) 
 the end: no outbound connection except to the doubles (egress log of the orchestrator proxy), model double
 `state.ok`, no unconsumed GitHub/mail double expectations, hub audit chain verifies.
 
+One account model ([ADR-563](../adr/563-one-account-model.md), rule E-55): the rows below describe the built state.
+E2E-30 (a PRF-less passkey refused when added), E2E-54 (an account of an agent alone) and E2E-63 (the main
+orchestrator, confirmed by a passkey gesture) change with AUTH-06 and AUTH-07: a passkey without PRF is kept with a
+passphrase, the account an agent registers is an ordinary account with an access key, a pairing is confirmed by the
+fresh proof of any sign-in method, and the parity matrix of ADR-563 §14 (AUTH-08) runs every sign-in method through the web client
+and the agent tool.
+
 | ID | Name | Topology | Steps (summary) | Asserted outcomes |
 |---|---|---|---|---|
 | E2E-01 | Platform invitation → private org | both | Operator CLI grants `inviter`; inviter creates platform invitation; new browser opens link, registers passkey (PRF), lands in private org without a code screen (KOR-22; the spec then creates a recovery code in the settings to open the identity); a passkey without PRF is refused at registration, leaves no account and the same link registers with another passkey (browser spec `invite-platform.spec.ts`) | Private org + default workgroup exist; genesis verified; suggestion cards shown; hub holds no code/PRF/plaintext Negative: `register/begin` without an invitation and with a consumed invitation → refused; second `POST /v1/orgs {private:true}` without a fresh platform invitation → `platform_invite_required`; the private org has `platform_access`. |

@@ -29,7 +29,7 @@ this document for semantics. Both implementations validate inbound messages agai
 | Read log | Every authenticated `GET` appends an `audit` row `read.<resource>` before its answer leaves the hub (a read that cannot be recorded is `503 unavailable`); repeats of the same read key (actor, target, scope IDs, result, query) within 300 s are counted in one `audit.repeat` row at the end of the window; `GET /v1/stream` writes `read.stream` and `read.stream.terminal` per watched session (ADR-063 §3). |
 | Write audit | Every `POST`/`PUT`/`PATCH`/`DELETE` that reached its route leaves a committed audit row: the route's own, else `request.write` (generic routes, unchanged repeats); a refusal without an own refusal row gets `request.refused` in a transaction of its own, after the rollback; refusals before a principal is known and `429` are not audited per request (ADR-063 §1). |
 | Rate limits | Anonymous endpoints: 30/min per source address; recovery as in `04-crypto.md` §5.5; password login and passphrase unlock (ADR-563 §3.6) like the recovery: 5 per hour per source and 20 per day per handle or credential, every `begin` counting and a successful `finish` returning its count; signed endpoints: 600/min per browser session key and 6000/min per device key (runners start an outbox push at most every 100 ms and send a late push once more at most every 2 s; the outbox paces each device on its own, §6.1, ADR-048, ADR-050). `429 rate_limited` with `Retry-After`. |
-| Security headers | `Content-Security-Policy: default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; font-src 'self'; manifest-src 'self'; worker-src 'self'; base-uri 'none'; form-action 'self' http://127.0.0.1:*; frame-ancestors 'none'`, `X-Content-Type-Options: nosniff`, `Referrer-Policy: no-referrer`, `Cross-Origin-Opener-Policy: same-origin`, `Permissions-Policy: publickey-credentials-get=(self), publickey-credentials-create=(self)`. **Amended by ADR-563 §11.2 (ADR-019; the header and its test change with AUTH-02):** `script-src 'self' 'wasm-unsafe-eval'` – same-origin WebAssembly (the OPAQUE module) may be compiled; inline script and `eval` stay forbidden; every other directive is unchanged. |
+| Security headers | `Content-Security-Policy: default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; font-src 'self'; manifest-src 'self'; worker-src 'self'; base-uri 'none'; form-action 'self' http://127.0.0.1:*; frame-ancestors 'none'`, `X-Content-Type-Options: nosniff`, `Referrer-Policy: no-referrer`, `Cross-Origin-Opener-Policy: same-origin`, `Permissions-Policy: publickey-credentials-get=(self), publickey-credentials-create=(self)`. **Amended by ADR-563 §11.2 (ADR-019; the header and its test change with AUTH-02):** `script-src 'self' 'wasm-unsafe-eval'` – the same-origin scripts may compile WebAssembly (the OPAQUE module, which travels inside an SRI-covered chunk of the build); inline script and `eval` stay forbidden; every other directive is unchanged. |
 
 ## 2. Configuration of the hub (`AGENT_HUB_*`, fail-closed like `agent_core.config`)
 
@@ -124,17 +124,19 @@ request signed by an access key (`key.<hex>`). Formats and steps: `04-crypto.md`
 | `POST /v1/keys/login/finish` | anon | `{ceremony_id,session_pub,sig}` → `{user_id,key_id,expires_at,bundle_ct}`; `401 signature_invalid` |
 | `POST /v1/passphrase/register/begin` / `…/finish` | user (a session of the account, identity unlocked) | `{credential_id,request}` → `{ceremony_id,response}` / `{ceremony_id,record,bundle_ct,method_sig}` → `{}` (fresh proof unless at registration) |
 | `POST /v1/passphrase/unlock/begin` / `…/finish` | user (the session this passkey created) | `{credential_id,ke1}` → `{ceremony_id,ke2}` / `{ceremony_id,ke3}` → `{bundle_ct}`; limits of §1 |
-| `POST /v1/me/proof/begin` | user | `{method_id,ke1?}` → `{ceremony_id,challenge,options?,ke2?}`; generalises `POST /v1/me/recovery/begin` (KOR-01), which stays as its alias for one release |
-| `GET /v1/me/methods` | user | → `{methods:[{method_id,kind,created_at,last_used_at,method_sig,handle?,verified?,prf_seen?,passphrase?,fingerprint?}]}` |
-| `POST /v1/me/methods/password/begin` / `…/finish` | user, fresh proof | `{handle,request}` → `{ceremony_id,response}` / `{ceremony_id,record,method:{id,bundle_ct,method_sig},proof?}` → `{method_id}` (adds a password or changes the handle) |
+| `POST /v1/me/proof/begin` | user | `{method_id,ke1?}` → `{ceremony_id,challenge,options?,ke2?}`; generalises `POST /v1/me/recovery/begin` (KOR-01), which stays as its alias for one release; with `ke1` it counts against the password limits of §1 |
+| `POST /v1/me/methods/password/begin` / `…/finish` | user, fresh proof | `{handle,request,method_id?}` → `{ceremony_id,response}` / `{ceremony_id,record,method:{id,bundle_ct,method_sig},proof?}` → `{method_id}` (adds a password; with the `method_id` of the account's password a new handle, held pending until it is verified, `04-crypto.md` §5.14.3) |
 | `POST /v1/me/methods/key` | user, fresh proof | `{key:{id,pub,bundle_ct},method_sig,pop,proof?}` → `{method_id}` |
 | `DELETE /v1/me/methods/{method_id}` | user, fresh proof | → `{}`; `409 last_method` for the last sign-in method (generalises `last_passkey`) |
 | `GET /v1/me/bundles/{slot}` | user | → `{bundle_ct}` of an own slot of the calling method or of `recovery` (generalises `GET /v1/me/bundles/recovery`) |
 
-Changed with these packages: `PUT /v1/me/bundles/{slot}` takes every slot of `04-crypto.md` §4.1 and requires
-`method_sig` and a fresh proof (AUTH-03); `POST /v1/recovery/finish` takes an optional `method` (a password or an access
-key instead of a new passkey, `04-crypto.md` §5.14.6); a session row names its method (`method_id`) instead of
-requiring a passkey; `DELETE /v1/me/registration` is no longer used for a passkey without PRF (AUTH-06). New error codes,
+Changed with these packages (each reuses the existing endpoint): `GET /v1/me` gains `methods`
+(`[{method_id,kind,created_at,last_used_at,method_sig,handle?,verified?,prf_seen?,passphrase?,fingerprint?}]`; `passkeys`
+stays for one release); `PUT /v1/me/bundles/{slot}` takes every slot of `04-crypto.md` §4.1 and requires `method_sig`
+and a fresh proof (AUTH-03); `POST /v1/passkeys/register/finish` takes `method_id` and `method_sig` (and
+`recovery.method_sig` for a first passkey); `POST /v1/recovery/finish` takes an optional `session_pub` and then answers
+`{key_id,expires_at}`, a session that adds the new method through the endpoints above (`04-crypto.md` §5.14.6); a
+session row names its method (`method_id`) instead of requiring a passkey; `DELETE /v1/me/registration` is no longer used for a passkey without PRF (AUTH-06). New error codes,
 added to §11 and the contracts with their packages: `login_failed`, `handle_invalid`, `handle_taken`, `code_invalid`,
 `last_method`, `fresh_proof_required`, `key_file_invalid` (client only). New audit actions: `auth.method_add`,
 `auth.method_remove`, `auth.email_verify`; `auth.register` and `auth.login` carry the method kind and, for a passkey,

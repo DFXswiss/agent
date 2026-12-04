@@ -322,6 +322,8 @@ entry is deleted and a reload is `locked` as before.
 Enter code → `POST /v1/recovery/begin` → decrypt recovery bundle → sign proof → `POST /v1/recovery/finish` → create a
 new passkey (gesture 1) → login (gesture 2) → upload passkey slot (a new passkey without PRF is refused, §3.3) → **new
 recovery code** (§3.2: stored at once, shown with one "Continue", no re-typing) → home. Rate-limit responses (`429`) show the retry time.
+With ADR-563 (AUTH-04 … AUTH-06) the new method after the code is the user's choice among all three (§3.7), and a new
+passkey without PRF is kept with a passphrase instead of refused.
 
 ### 3.6 Passkeys in `/settings`
 

@@ -1399,24 +1399,161 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   öffnet die Identität ohne ein gültiges Geheimnis des Kontos. Ein Wiederherstellungscode ist für kein Konto Pflicht;
   wer ein Passwort oder eine Passphrase setzt, liest einen schlichten Hinweis, dass das Konto bei Verlust nicht
   wiederhergestellt werden kann – nichts weiter. Die Einladung bleibt Voraussetzung jeder Registrierung.
-- **Wortlaut:** aus den Anforderungen „DFX Agent – Anforderungen an Authentifizierung und Verschlüsselung“
-  (2026-12-04): „Ein einheitliches Account-Modell mit drei gleichermassen verfügbaren Authentifizierungsmethoden. PRF
-  bleibt der bevorzugte Weg zur clientseitigen Entschlüsselung. Fehlende PRF-Unterstützung darf eine Registrierung oder
-  Anmeldung nicht verhindern.“ – „Alle drei Authentifizierungsmethoden sind vollständig gleichberechtigt und
-  eigenständig nutzbar. Keine Methode ist Voraussetzung für eine andere (die Passphrase bei fehlendem PRF ist
-  Bestandteil der Passkey-Methode).“ – „Die Unterscheidung zwischen menschlichen Accounts und Agenten-Accounts wird
-  vollständig eliminiert.“ – „Die Unterscheidung ist repositoryweit aus Implementierung, Datenmodell, API-Verträgen,
-  Tests, Spezifikationen, ADRs und sämtlichen weiteren Dokumenten zu entfernen beziehungsweise historisch überholte
-  Regeln ausdrücklich zu ersetzen.“ – „Frontend und API müssen jederzeit denselben vollständigen Funktionsumfang für
-  alle drei Authentifizierungsmethoden anbieten: Registrierung, Anmeldung, Verwaltung der Zugangsmethoden und
-  Wiederherstellung.“ – „Kein serverseitiger Passwort-Reset, keine E-Mail-Kontoübernahme und kein Hinzufügen einer
-  Authentifizierungsmethode darf die Entschlüsselung bestehender Daten ohne gültiges kryptografisches Geheimnis
-  ermöglichen.“ Dazu die Entscheide vom selben Tag (englisch): „NO mandatory recovery code for accounts without a
-  passkey. When the user sets a password, show a plain text notice that the account cannot be recovered if the
-  password is lost. Nothing more (no extra step, no confirmation, no forced recovery code).“ – „Invitation stays
-  required for registration.“ Die übrigen Entscheide (OPAQUE, E-Mail als Login-Handle, Stärke der Passphrase,
-  Plattform-Schlüssel als benannte Ausnahme, E-39 als Regel über den handelnden Client, Schlüsseldatei mit zwei Seeds,
-  die zwei Regeländerungen) stehen im Wortlaut in [ADR-563](adr/563-one-account-model.md) (Kontext).
+- **Wortlaut:** die Anforderungen vollständig (2026-12-04), danach die Entscheide des Auftraggebers vom selben Tag
+  (englisch, „[…]“ kürzt die Namen von Repositories anderer Produkte):
+  > # DFX Agent – Anforderungen an Authentifizierung und Verschlüsselung
+  >
+  > ## 1. Ziel
+  >
+  > Ein einheitliches Account-Modell mit drei gleichermassen verfügbaren Authentifizierungsmethoden. PRF bleibt der
+  > bevorzugte Weg zur clientseitigen Entschlüsselung. Fehlende PRF-Unterstützung darf eine Registrierung oder
+  > Anmeldung nicht verhindern.
+  >
+  > ## 2. Authentifizierungsmethoden
+  >
+  > ### 2.1 E-Mail und Passwort
+  >
+  > - Die E-Mail-Adresse dient als Account-Identifier.
+  > - Kein Magic Link und kein E-Mail-Einmalcode sind für den Login erforderlich.
+  > - Das Passwort ist zugleich die Passphrase zur clientseitigen Entschlüsselung des individuellen Benutzerschlüssels.
+  > - Die Authentifizierung muss den Besitz des Passworts nachweisen, ohne die Passphrase oder den
+  >   Entschlüsselungsschlüssel dauerhaft serverseitig zu speichern.
+  >
+  > ### 2.2 Public-Key Authentication
+  >
+  > - Authentifizierung durch Besitz eines privaten kryptografischen Schlüssels, auf Basis der bestehenden
+  >   Ed25519-Signatur-Authentifizierung.
+  > - Der öffentliche Schlüssel wird registriert; der private Schlüssel verbleibt beim Client.
+  > - Diese Methode steht jedem Account offen, unabhängig davon, wer oder was ihn verwendet.
+  > - Die bestehende clientseitige Schlüsselverwaltung und Entschlüsselung bleiben erhalten.
+  >
+  > ### 2.3 Passkey (empfohlen)
+  >
+  > - Passkey ist stets die vorgeschlagene und bevorzugte Methode und wird als besonders sicher gekennzeichnet.
+  > - Bei Registrierung und Login wird geprüft, ob tatsächlich ein PRF-Ergebnis verfügbar ist.
+  > - Mit PRF erfolgt die Entschlüsselung wie bisher, ohne zusätzliches Passwort.
+  > - Ohne PRF funktionieren Registrierung und Login ebenfalls: Bei der erstmaligen Einrichtung wird eine Passphrase
+  >   gesetzt; bei einer späteren Anmeldung wird sie eingegeben, sofern kein bereits autorisierter
+  >   Entschlüsselungszustand besteht.
+  > - Der Nutzer wird ausdrücklich informiert, dass der Passkey kein PRF liefert und diese Kombination nicht die höchste
+  >   Sicherheitsstufe erreicht. Die Information darf den regulären Ablauf nicht blockieren.
+  > - Bei bestehenden Accounts darf ein neuer Passphrase-Zugang erst eingerichtet werden, nachdem die bestehende
+  >   Identität auf einem gültigen Weg entschlüsselt und autorisiert wurde.
+  >
+  > ## 3. Einheitliches Account-Modell
+  >
+  > - Alle drei Authentifizierungsmethoden sind vollständig gleichberechtigt und eigenständig nutzbar. Keine Methode ist
+  >   Voraussetzung für eine andere (die Passphrase bei fehlendem PRF ist Bestandteil der Passkey-Methode).
+  > - Die Wahl der Authentifizierungsmethode darf weder den Funktionsumfang noch Rollen, Berechtigungen,
+  >   Account-Verwaltung oder API-Zugriff einschränken. Die Empfehlung für Passkey und die Sicherheitskennzeichnung sind
+  >   rein informativ und begründen keine funktionale Bevorzugung.
+  >
+  > - Die Unterscheidung zwischen menschlichen Accounts und Agenten-Accounts wird vollständig eliminiert.
+  > - Alle drei Authentifizierungsmethoden stehen allen Accounts zur Verfügung, sowohl im Frontend als auch über die API.
+  > - Keine Registrierung, Anmeldung, Berechtigung oder Wiederherstellung darf allein aufgrund einer Klassifizierung als
+  >   Mensch oder Agent eingeschränkt werden.
+  > - Die Unterscheidung ist repositoryweit aus Implementierung, Datenmodell, API-Verträgen, Tests, Spezifikationen,
+  >   ADRs und sämtlichen weiteren Dokumenten zu entfernen beziehungsweise historisch überholte Regeln ausdrücklich zu
+  >   ersetzen.
+  > - Technische Unterschiede zwischen Clients, delegierten Schlüsseln und Berechtigungen bleiben zulässig, sofern sie
+  >   nicht an eine Mensch/Agent-Klassifizierung gebunden sind.
+  >
+  > ## 4. Verbindliche Frontend-/API-Parität
+  >
+  > - Frontend und API müssen jederzeit denselben vollständigen Funktionsumfang für alle drei
+  >   Authentifizierungsmethoden anbieten: Registrierung, Anmeldung, Verwaltung der Zugangsmethoden und
+  >   Wiederherstellung.
+  > - Es darf keine ausschliesslich im Frontend oder ausschliesslich über die API verfügbare Authentifizierungsmethode
+  >   geben. Identische fachliche Regeln, Sicherheitsanforderungen und Berechtigungen gelten unabhängig vom Zugangsweg.
+  > - Es gibt keinerlei Unterscheidung zwischen Menschen und Agenten als Account-Typ, weder im Frontend noch in der API
+  >   oder an anderer Stelle im Repository.
+  > - Die Parität ist durch entsprechende Tests für beide Zugangswege sicherzustellen.
+  >
+  >
+  > - Bei Erstregistrierung und Login werden alle drei Optionen angezeigt: E-Mail und Passwort, Public-Key
+  >   Authentication, Passkey.
+  > - Passkey wird visuell bevorzugt und als besonders sicher empfohlen.
+  > - Public-Key Authentication darf nicht ausschliesslich über CLI oder Agenten-Schnittstellen verfügbar sein.
+  > - Der PRF-Fallback erfolgt innerhalb des normalen Passkey-Ablaufs mit verständlichem Sicherheitshinweis und
+  >   Passphrase-Eingabe beziehungsweise -Einrichtung.
+  >
+  > ## 5. Sicherheitsanforderungen
+  >
+  > - Authentifizierung und Entschlüsselung sind getrennte Funktionen. Eine erfolgreiche serverseitige
+  >   Authentifizierung allein darf keine Entschlüsselung ermöglichen.
+  > - Jeder Account besitzt einen individuellen kryptografischen Identitätsschlüssel. Die verschiedenen
+  >   Entschlüsselungsmethoden sollen denselben Schlüssel schützen, statt separate Identitäten zu erzeugen.
+  > - Passphrasen müssen ausreichend stark sein; kurze PINs genügen ohne unabhängige hardwareseitige Versuchslimits
+  >   nicht. Argon2id ist die vorgesehene Schlüsselableitung mit individuellem Salt und geeigneten Parametern.
+  > - Passphrase und daraus abgeleitete Entschlüsselungsschlüssel werden nicht dauerhaft serverseitig gespeichert.
+  >   Entschlüsselung erfolgt clientseitig.
+  > - Bei einem vollständigen Root-Zugriff auf den Server darf ein Angreifer nicht allein aufgrund des Serverzugriffs
+  >   die Schlüssel inaktiver Accounts entschlüsseln. Aktive beziehungsweise während des Angriffs interagierende Clients
+  >   dürfen im definierten Bedrohungsmodell kompromittierbar sein. Bereits abgegriffene Geheimnisse und
+  >   Offline-Angriffe auf schwache Passphrasen sind gesondert zu berücksichtigen.
+  > - Kein serverseitiger Passwort-Reset, keine E-Mail-Kontoübernahme und kein Hinzufügen einer
+  >   Authentifizierungsmethode darf die Entschlüsselung bestehender Daten ohne gültiges kryptografisches Geheimnis
+  >   ermöglichen.
+  > - Keine zusätzliche Hardware (Mac mini, YubiKey, HSM) und kein externer Dienst wie Turnkey sind für die gewählte
+  >   Lösung erforderlich.
+  > - Die bestehende PRF- und Recovery-Architektur soll soweit möglich wiederverwendet werden.
+  >
+  > ## 6. Abnahmekriterien
+  >
+  > - Alle drei Methoden ermöglichen eigenständige Erstregistrierung und Anmeldung sowie denselben Funktionsumfang und
+  >   dieselben Berechtigungen bei gleicher Rolle; keine Methode verlangt die vorherige Einrichtung einer anderen. Die
+  >   Passkey-Empfehlung verändert diese Gleichberechtigung nicht.
+  >
+  > - Jede der drei Methoden ist sowohl über das Frontend als auch über die API vollständig und mit identischen
+  >   fachlichen Regeln nutzbar. Keine Mensch/Agent-Klassifizierung beeinflusst die verfügbaren Funktionen.
+  >
+  > - Alle drei Methoden sind bei Registrierung und Anmeldung im Frontend sichtbar und nutzbar.
+  > - Passkey mit PRF funktioniert ohne zusätzliche Passphrase; Passkey ohne PRF funktioniert mit Passphrase und
+  >   Sicherheitshinweis.
+  > - E-Mail und Passwort funktionieren ohne Magic Link oder Einmalcode.
+  > - Public-Key Authentication funktioniert ohne Passkey und ohne Mensch/Agent-Sonderbehandlung.
+  > - Bestehende Accounts behalten ihre Identität und ihren Datenzugriff bei der Migration.
+  > - Tests decken die drei Methoden, PRF-Fallback, unautorisierte Änderungen von Zugangsmethoden, Recovery und den
+  >   Schutz inaktiver Accounts ab.
+  > - Repositoryweite Dokumentation und Implementierung verwenden ein einheitliches Account-Modell.
+  >
+  > ## 7. Noch technisch zu spezifizieren
+  >
+  > Die konkrete Passwort-Authentifizierung (z. B. ein geeignetes PAKE-Protokoll), E-Mail-Eindeutigkeit,
+  > Public-Key-Frontend-Interaktion, Argon2id-Parameter, Migration und Recovery sind im Implementierungsdesign
+  > festzulegen. Die E-Mail-Adresse ist ohne separate Verifikation kein Nachweis über den Besitz des Postfachs. Diese
+  > technischen Entscheidungen sind nicht Gegenstand der bisherigen Festlegung.
+
+  Entscheide (2026-12-04):
+  > - 2026-12-04, decision 5 (recovery code): NO mandatory recovery code for accounts without a passkey. When the user
+  >   sets a password, show a plain text notice that the account cannot be recovered if the password is lost. Nothing
+  >   more (no extra step, no confirmation, no forced recovery code).
+  > - 2026-12-04, decision 7 ([…]): encrypted wallet seeds MAY be stored in […] (required for the system to work); the
+  >   […] CONTRIBUTING rule "seeds or private keys never move into the service" must be amended accordingly (encrypted
+  >   only, never plaintext). The password method is offered for all wallets, including wallets holding funds; no
+  >   restriction by balance.
+  > - 2026-12-04, remaining decisions: the owner accepted all recommendations of the design report:
+  >   1. Password protocol: OPAQUE (RFC 9807), ristretto255 + 3DH + Argon2id; OPRF seed outside the database as a hub
+  >      environment secret.
+  >   2. Python OPAQUE binding: own minimal PyO3/maturin binding of opaque-ke kept in the repo (not opaque-ke-py).
+  >   3. Email: login handle for the password method, verified once when added (verification is not a login factor),
+  >      uniqueness only for verified handles, unverified reservations expire after 24 h, fake OPAQUE records for
+  >      unknown handles, email never opens anything and is never a recovery path.
+  >   4. Invitation stays required for registration.
+  >   6. Passphrase/password strength: at least ~60 bits estimated entropy (e.g. zxcvbn score 4) or a generated
+  >      passphrase of >= 5 words; same check in web and tool; online attempts rate-limited like recovery.
+  >
+  >   Platform key (ADR-470) vs. requirement 5: documented as an explicit, named exception (not redesigned now).
+  >   E-39 (person-only VNC): restated as a rule about the acting client (a delegated agent key cannot take over the
+  >   screen), not about the account type.
+  >   Key file format: two seeds (existing X25519 kem + Ed25519 sig form, fingerprint over both).
+  >   Rule changes accepted: ADR exception to 04-crypto.md:20 (library allow-list) and ADR-019 / 03-api.md:32 CSP
+  >   amendment for 'wasm-unsafe-eval'.
+  >
+  > Specific wording for the recovery decision: when a user sets a password (or a passphrase for a passkey without
+  > PRF), the UI shows a plain text notice that the account cannot be recovered if the password is lost. Nothing more:
+  > no mandatory recovery code, no confirmation step, no extra screen. A recovery code stays available as an optional
+  > method.
 - **Bezug:** ersetzt [E-12](#e-12) (ein Passkey ohne PRF wird nicht mehr abgewiesen, er öffnet die Daten mit einer
   Passphrase); fasst [E-27](#e-27) neu (jedes Konto kann alles ohne Passkey und ohne Browser; das „Konto eines Agenten
   allein“ ist ein gewöhnliches Konto mit der Public-Key-Methode); ändert [E-03](#e-03) („nur seinen Passkey“ heißt

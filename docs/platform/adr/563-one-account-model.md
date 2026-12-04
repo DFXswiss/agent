@@ -34,7 +34,8 @@ Status: Accepted (2026-12-04, AUTH-01; the owner's rule E-55 and the owner's dec
   - Decision 7: "encrypted wallet seeds MAY be stored in […] (required for the system to work) […] The password
     method is offered for all wallets, including wallets holding funds; no restriction by balance." (§17; "[…]"
     shortens the name of a wallet service of another product)
-  - The remaining decisions accept the recommendations of the design report: OPAQUE (RFC 9807) with ristretto255,
+  - The remaining decisions (quoted in full in [E-55](../KONZEPT.md#e-55), together with the requirements) accept the
+    recommendations of the design report: OPAQUE (RFC 9807) with ristretto255,
     3DH and Argon2id and the OPRF seed outside the database as a hub environment secret; an own minimal PyO3/maturin
     binding of `opaque-ke` in this repository; email as a login handle verified once when it is added, unique only
     when verified, unverified reservations expiring after 24 h, fake OPAQUE records for unknown handles, email never
@@ -88,11 +89,19 @@ Status: Accepted (2026-12-04, AUTH-01; the owner's rule E-55 and the owner's dec
 5. **Unknown handles** get a fake answer (RFC 9807 §10.9) that has the same form and timing class as a real one, so a
    login does not tell whether an account exists.
 6. **Online attempts** are limited like the recovery: 5 per hour per source address and 20 per day per handle (every
-   `begin` counts, a successful `finish` returns its count), on top of the anonymous limit (`03-api.md` §1).
+   `begin` counts, a successful `finish` returns its count), on top of the anonymous limit (`03-api.md` §1). Every
+   OPAQUE login counts against these limits, whatever endpoint carries it: `password/login/begin`, a proof ceremony
+   with a password (`me/proof/begin` with `ke1`, §7.2) and the passphrase unlock (per credential, §6.2). A signed-in
+   session therefore cannot test passwords faster than an anonymous caller.
 7. **Argon2id with an individual salt.** In OPAQUE the KSF salt is fixed (RFC 9807); the per-account individuality
    comes from the OPRF output, which is keyed by the hub's secret and the account's handle. This meets the purpose of
    "Argon2id mit individuellem Salt" (no precomputation across accounts, one Argon2id run per guess and account) and is
    recorded here as the way the requirement is met.
+8. **Changing the handle or the KSF parameters** registers the password anew: a new record, a new export key, a new
+   `KEK_pw` and a new `password` slot. For a new handle the hub keeps the current record and slot and holds the new
+   record, slot and `method_sig` as pending until the new handle is verified, then swaps both in one transaction; an
+   unverified new handle expires after 24 h and leaves the current method untouched. A KSF upgrade (same handle) swaps
+   record and slot in the request that brings them (`04-crypto.md` §5.14.3, §5.14.5).
 
 ### 4. Email: the login handle of the password method
 
@@ -130,7 +139,11 @@ Status: Accepted (2026-12-04, AUTH-01; the owner's rule E-55 and the owner's dec
    for every method (ADR-102).
 5. **Registration** `POST /v1/keys/register` replaces `POST /v1/agent-accounts` (deprecated for one release, then
    `410`): the key-register text is signed by `sk_inv` of the invitation, the new identity and the access key
-   (`04-crypto.md` §4.16) – the three proofs of ADR-071 §1, now for any account.
+   (`04-crypto.md` §4.16) – the three proofs of ADR-071 §1, now for any account. *Deviation from "use what already
+   exists" (REVIEW.md):* `POST /v1/agent-accounts` has a different job – it registers an account **and** an active
+   delegated agent row (agent key, identity sealed with the handover secret `r`, label, claim hash) and names an
+   "agent account" in the API contract, which [E-55](../KONZEPT.md#e-55) removes from the contracts. The new endpoint
+   registers an account with a sign-in method and creates no agent; its proof structure is reused unchanged.
 
 ### 6. Passkey with and without PRF
 
@@ -174,9 +187,13 @@ Status: Accepted (2026-12-04, AUTH-01; the owner's rule E-55 and the owner's dec
 1. A password or passphrase is accepted only when its estimated number of guesses is at least 2^60 (zxcvbn
    `guesses_log10` ≥ 18.07, which implies score 4), or when it is a passphrase the client generated with at least five
    words drawn uniformly from a list of 7776 words (the EFF large list; 5 words ≈ 64.6 bits). Short PINs never pass.
-2. The same check runs in the web client and in the agent tool; shared vectors (`contracts/vectors/strength.json`,
-   AUTH-05) pin accept and refuse for both. The hub never sees the secret and cannot check it; the online limits of
-   §3.6 and the Argon2id cost per guess carry the server side.
+2. The same check runs in the web client and in the agent tool: the estimator is zxcvbn 4.4.2 with its own frequency
+   lists – in the web client the original JavaScript library (`zxcvbn` 4.4.2 on npm), in the agent tool its Python
+   port (`zxcvbn` 4.4.28 on PyPI, a port of 4.4.2 with the same lists) –, both pinned, without user inputs, on the
+   NFC form of the secret. Shared vectors (`contracts/vectors/strength.json`, AUTH-05) pin accept and refuse for both,
+   with cases within one order of magnitude on either side of the threshold; a vector on which the two disagree fails
+   AUTH-05, which then uses one implementation for both instead. The hub never sees the secret and cannot check it; the
+   online limits of §3.6 and the Argon2id cost per guess carry the server side.
 3. The offer to generate a passphrase is shown next to every password and passphrase field.
 
 ### 9. Recovery
@@ -188,9 +205,10 @@ Status: Accepted (2026-12-04, AUTH-01; the owner's rule E-55 and the owner's dec
 2. The recovery code stays available as an optional means of every account, created in the settings or by the tool
    (`recovery new`) and replaced after every recovery (unchanged, `04-crypto.md` §5.5).
 3. A recovery (code entered, identity opened, proof signed) ends by adding **one new method of any kind** – a passkey,
-   a password or an access key – in the web client and in the tool alike. The agent variant of `recovery/finish`
-   (ADR-071 §3) becomes this generic form: the new method is added with `method_sig`; a delegated agent is paired
-   afterwards like any pairing.
+   a password or an access key – in the web client and in the tool alike: `recovery/finish` either starts a new
+   passkey (as today) or opens a session of the account that adds the new method through the ordinary method
+   endpoints, the recovery counting as the fresh proof (`04-crypto.md` §5.14.6). The agent variant of
+   `recovery/finish` (ADR-071 §3) becomes this generic form; a delegated agent is paired afterwards like any pairing.
 4. Loss of every method and of the recovery code loses the identity (unchanged, `04-crypto.md` §5.5 step 4).
 
 ### 10. No human/agent account distinction; what stays
@@ -226,10 +244,12 @@ Status: Accepted (2026-12-04, AUTH-01; the owner's rule E-55 and the owner's dec
    through `@serenity-kit/opaque` (a WASM build of `opaque-ke`); both pinned by version and hash. Argon2id outside
    OPAQUE – the KSF cross-check of the vectors – uses pyca `cryptography` (`Argon2id`, OpenSSL ≥ 3.2). The zxcvbn
    estimators of §8 are no cryptographic libraries. Nothing else is added.
-2. **CSP (ADR-019, `03-api.md` §1).** `script-src 'self' 'wasm-unsafe-eval'`: the page may compile WebAssembly from
-   same-origin modules; inline script and `eval` stay forbidden. The `.wasm` module is a content-hashed asset fetched
-   with `integrity` against the hash of the build manifest before it is instantiated. The header and its test change
-   in AUTH-02 (`http/headers.py`, `tests/platform/hub/core/test_static_headers.py`), not in this documentation change.
+2. **CSP (ADR-019, `03-api.md` §1).** `script-src 'self' 'wasm-unsafe-eval'`: only same-origin scripts run, as
+   before, and `'wasm-unsafe-eval'` lets those scripts compile WebAssembly; inline script and `eval` stay forbidden.
+   `@serenity-kit/opaque` carries its WebAssembly inside its JavaScript (base64) and compiles it itself, so the module
+   arrives in a lazily loaded, content-hashed JS chunk of the build that the existing SRI covers (`06-web.md` §10.2);
+   there is no separate `.wasm` request. The header and its test change in AUTH-02 (`http/headers.py`,
+   `tests/platform/hub/core/test_static_headers.py`), not in this documentation change.
 
 ### 12. Platform key: a named exception
 
@@ -246,7 +266,7 @@ operator ever holds an identity or a slot key.
 |---|---|---|
 | Copy of the database or of a backup | OPAQUE records need the OPRF key, which is outside the database; slots need a KEK the hub never had | Metadata (`04-crypto.md` §7), email handles in clear |
 | Full root on the hub device (database **and** `AGENT_HUB_OPAQUE_SETUP`) | One Argon2id run (64 MiB, t = 3, p = 4) per guess and account; the strength minimum of §8 | **No software-only scheme stops offline guessing here.** Strong passwords and passphrases hold; weak ones fall (the requirement asks to consider this separately; §8 is the control). Passkey (PRF) and access-key slots are not guessable. |
-| Active hub during the attack | – | It serves the JavaScript (ADR-019): every client that loads the page while the hub is controlled is compromised – inside "active clients may be compromised" of the requirement |
+| Active hub during the attack | SRI and the reproducible build (ADR-019) | It serves the JavaScript (ADR-019): every client that loads the page while the hub is controlled is compromised – inside "active clients may be compromised" of the requirement |
 | Inactive accounts under full root | Nothing on the hub opens a slot without a secret of the account | The platform-key exception (§12) for credential records; offline guessing of weak passwords (row above) |
 | Email takeover | The handle opens nothing and is no recovery path (§4.4) | – |
 | Server-side "reset" or method add | `method_sig` of the identity, no reset endpoint (§7) | Denial: a hub can delete records or slots |
@@ -307,7 +327,7 @@ same and what differs:
    it adds, a PRF method included.
 3. **Different – the domain prefix.** Every label is used under the product's own prefix: `P_product = "<product>/v1/"`,
    a protocol constant of that product (not a host name of a deployment), in every HKDF info, AAD, signature text, the
-   OPAQUE context and the OPAQUE server identity. A signature, ciphertext or OPAQUE record made for one product is never
+   OPAQUE credential identifier and the OPAQUE server identity (the OPAQUE context stays empty, `04-crypto.md` §4.17). A signature, ciphertext or OPAQUE record made for one product is never
    accepted by another. This platform's prefix stays `agent.dfx.swiss/v1/`.
 4. **Storage of encrypted secrets.** A service that stores the slots stores ciphertexts only, never a seed, a private
    key or a KEK in plaintext (owner's decision 7: encrypted wallet seeds may be stored; such a service's own rule that
@@ -325,7 +345,7 @@ rule is never deleted):
 
 | Statement | Where | Replaced by |
 |---|---|---|
-| Registration only with a PRF passkey; a passkey without PRF is refused at registration, when added and in a recovery | [E-12](../KONZEPT.md#e-12), ADR-055 decisions 1–2, `decisions/KOR-22.md` decision 6, `04-crypto.md` §5.1 step 6, §5.5 step 3, §5.6, `06-web.md` §3.2, §3.3, §3.5, §3.6, `key-model.md` KM-02 | §6 |
+| Registration only with a PRF passkey; a passkey without PRF is refused at registration, when added and in a recovery | [E-12](../KONZEPT.md#e-12), ADR-055 decisions 1–2, `decisions/KOR-22.md` decision 6, `04-crypto.md` §5.1 step 6, §5.4 step 4, §5.5 step 3, §5.6, `06-web.md` §3.2, §3.3, §3.5, §3.6, `key-model.md` KM-02 | §6 |
 | The user creates only a passkey | [E-03](../KONZEPT.md#e-03) | §1: only a sign-in method of the user's choice |
 | An agent alone has an account without a passkey; idea 34 stays for accounts of persons | [E-27](../KONZEPT.md#e-27), [A3](../KONZEPT.md#a-3), ADR-071 §4, `11-agent-access.md` §1, §5.5, §6 | §10.2, §10.4 |
 | Mandatory real recovery code for an account of an agent alone | ADR-071 §2 | §9.1 |
@@ -334,11 +354,17 @@ rule is never deleted):
 | The written exceptions of E-49 | [E-49](../KONZEPT.md#e-49) | §10.5 |
 | Clicking in the remote control only by "the human" | [E-39](../KONZEPT.md#e-39) | §10.5 (c) |
 | `script-src 'self'` without exceptions; WebCrypto and pyca only | ADR-019, `03-api.md` §1, `04-crypto.md` §1 | §11 |
+| Users set up a passkey (PRF required); an agent alone with `register --own-account`, a recovery code at registration, the person's approval for accounts of persons | `spec/01-requirements.md` R-1.6, R-1.14 | §1, §6, §9, §10 |
+| The user creates the passkey and nothing else | ADR-056 §6 | §1 |
+| "Human user" and "the registering agent of an account without a person" as principals | `key-model.md` §1, §2 | §10 |
+| Rows that tell an account of an agent alone from an account of a person; the kind `person` | `agent-parity.md` (Actions, Without a person) | §10, §14 |
+| E2E-30, E2E-54, E2E-63 | `spec/07-testing.md` §2.1 | §6, §10, §14 |
+| Invitation and first login: passkey with PRF, PRF required | `spec/00-overview.md` §8, `PLATFORM-DESIGN.md` §4 | §1, §6 |
 
-The remaining texts that state the split or the PRF requirement – the agent guide `src/agent_platform/guide.md`,
-`agent-parity.md`, `spec/00-overview.md`, `PLATFORM-DESIGN.md`, the tests that encode the split – change with the code
-that changes the behaviour (AUTH-06, AUTH-07). The legacy documents of the old hub (`*-PROTOCOL.md`) stay unchanged
-([README](../README.md)).
+Each of these places carries a pointer here. The texts that describe the built behaviour to its users or encode it –
+the agent guide `src/agent_platform/guide.md` (served as `/agents.md`) and the tests that encode the split – change
+with the code that changes the behaviour (AUTH-06, AUTH-07), so the guide never describes a tool that does not exist
+yet. The legacy documents of the old hub (`*-PROTOCOL.md`) stay unchanged ([README](../README.md)).
 
 ## Consequences
 

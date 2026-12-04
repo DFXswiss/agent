@@ -8,7 +8,7 @@ browser, unchanged), E-25 (no protections nobody ordered). §2 (the mandatory re
 consequences superseded by ADR-563 §9, §10.2 and §10.4 (rule E-55, 2026-12-04; built by AUTH-04 and AUTH-07): the
 account an agent registers is an ordinary account with an access key, no recovery code is mandatory, and a new main
 orchestrator is confirmed by a fresh proof of a sign-in method of the account for every account alike; §1 and §3
-become the access-key registration and the `method` form of the recovery.
+become the access-key registration and the `session_pub` form of the recovery.
 
 - [KONZEPT](../KONZEPT.md): [§5](../KONZEPT.md#k-5), [§8](../KONZEPT.md#k-8), [E-04](../KONZEPT.md#e-04), [E-27](../KONZEPT.md#e-27)
 - Deviates from DESIGN.md: no
