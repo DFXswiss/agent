@@ -42,6 +42,26 @@ def test_constants_equal_the_contract() -> None:
     ]
 
 
+@pytest.mark.parametrize("value", ["a" * 40, "0" * 64])
+def test_full_object_ids_of_both_formats(value: str) -> None:
+    """A full object ID is 40 (SHA-1) or 64 (SHA-256) lower-case hex digits; both are also refs (7-64 digits)."""
+    assert rules.FULL_SHA_RE.fullmatch(value) is not None
+    assert rules.SHA_RE.fullmatch(value) is not None
+    assert rules.ref_valid(value)
+
+
+@pytest.mark.parametrize("value", ["a" * 39, "a" * 41, "a" * 63, "a" * 65, "A" * 40, "A" * 64, "g" * 40])
+def test_no_other_full_object_id(value: str) -> None:
+    assert rules.FULL_SHA_RE.fullmatch(value) is None
+
+
+@pytest.mark.parametrize(("value", "short"), [("a" * 7, True), ("a" * 41, True), ("a" * 63, True), ("a" * 6, False)])
+def test_abbreviated_object_ids(value: str, short: bool) -> None:
+    assert (rules.SHA_RE.fullmatch(value) is not None) is short
+    assert rules.SHA_RE.fullmatch("a" * 65) is None
+    assert rules.SHA_RE.fullmatch("A" * 7) is None
+
+
 @pytest.mark.parametrize("value", RULES["repo"]["valid"])
 def test_valid_repositories(value: str) -> None:
     assert rules.repo_valid(value)

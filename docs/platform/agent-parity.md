@@ -30,6 +30,14 @@ delivers the action in the web client and the tool (the row names it: "package K
 for an agent (the row gives the reason, for example a passkey ceremony or the sign-out of a browser session).
 Alternatives in a command are written `a\|b` (an escaped bar, as a table cell needs).
 
+**One account model ([E-55](KONZEPT.md#e-55), [ADR-563](adr/563-one-account-model.md); built by AUTH-04 … AUTH-08).**
+The rows below describe the built state. ADR-563 supersedes every row that tells an account of an agent alone from an
+account of a person (the rows register-own, recover, agents-confirm, login-unlock and the rows of
+[Without a person](#without-a-person) that name an account without a passkey or the person's passkey approval): every
+sign-in method – passkey, email and password, access key – gets its rows for registration, sign-in, method management
+and recovery in the web client and in the tool, a passkey ceremony stays `n/a` for the tool with its reason, and a new
+main orchestrator needs the fresh proof of a sign-in method of the account for every account alike (ADR-563 §10, §14).
+
 ## Actions
 
 | Action | Screen | Command | State |
@@ -419,6 +427,11 @@ capturing a task and managing other sessions it does as its person does in the w
 | every other action (organizations, members, workgroups, devices, whiteboards, credentials, billing, GitHub, tests, community, task-fields after the capture, task-agent-profile, the generic `api`) | refused (`not_in_session`, hub `403 forbidden`) | ADR-320 §3 |
 
 ## Without a person
+
+Superseded by [ADR-563](adr/563-one-account-model.md) §10 (rule [E-55](KONZEPT.md#e-55); built by AUTH-07): there is no
+account "without a person" any more and no step that concerns "only accounts of persons"; the kind `person` below
+becomes the fresh proof of a sign-in method of the account, which an access-key holder gives with its key. The table
+stays the built state until AUTH-07.
 
 Rule E-27 (KOR-62): an AI agent can use the platform completely without a person. Every step of the agent tool that
 needs a person – a fixed `next` text of the tool (`agent_platform.errors`, `diagnose.REASONS`, the `NEXT_*` texts of

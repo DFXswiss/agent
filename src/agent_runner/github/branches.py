@@ -1,6 +1,7 @@
 """Executor `github.create_branch` (05-runner.md section 12.1, 03-api.md section 9).
 
-`from` is resolved to a commit: a full SHA is used as it is; a branch name through
+`from` is resolved to a commit: a full SHA (40 or 64 digits, `rules.FULL_SHA_RE`) is used as it is - also 40 digits in a
+SHA-256 repository, where they are no full ID and `POST .../git/refs` refuses them; a branch name through
 `GET /repos/{r}/git/ref/heads/{from}`; a short SHA through `GET /repos/{r}/commits/{from}` (an unknown name or SHA is
 `not_found`). Then `POST /repos/{r}/git/refs {ref: refs/heads/<branch>, sha}`. A branch that exists already (GitHub:
 `409`, or `422` "Reference already exists") is `branch_exists` (not retryable) - except on a retry of this operation

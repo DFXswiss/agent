@@ -24,6 +24,10 @@ Distinguish a requirement (DESIGN §19.7), an implemented module, and a verified
 deployment. This document does not invent evidence that a device is running the
 coordinator.
 
+Commit SHAs: wherever this document says 40-hex, a 40-digit number or a
+40-character SHA, a full object id of a SHA-256 repository (64 lower-case hex
+digits) is accepted the same way; any other length stays refused.
+
 ## Explicit configuration
 
 `$AGENT_HOME/coordinator.json` starts absent. A missing file, `{}`, or
@@ -950,8 +954,8 @@ explicitly. Required shape (exact HEAD + base binding):
 
 ```json
 {
-  "head": "<40-hex current clean signed HEAD>",
-  "base": "<40-hex pinned base_sha>",
+  "head": "<40/64-hex current clean signed HEAD>",
+  "base": "<40/64-hex pinned base_sha>",
   "contributing_ok": true,
   "deviation": { "declared": false }
 }
@@ -961,8 +965,8 @@ When a human-authorized exception exists (never inferred):
 
 ```json
 {
-  "head": "<40-hex>",
-  "base": "<40-hex pinned base_sha>",
+  "head": "<40/64-hex>",
+  "base": "<40/64-hex pinned base_sha>",
   "contributing_ok": true,
   "deviation": {
     "declared": true,
@@ -2123,7 +2127,7 @@ PR visibility differs from the stored A38 report; a merged PR cannot be
 remeasured`). An inventory waiver without a report body has nothing to
 revalidate. A later valid merge
 timestamp always replaces a fallback anchor. Merge commit ids must be
-40-character hexadecimal SHAs and merge times must be parseable timezone-aware
+40- or 64-character hexadecimal SHAs and merge times must be parseable timezone-aware
 timestamps. Invalid values are missing. For A38, merged-head/base validation and
 the merged-head second-review outcome are evaluated before retrying a missing or
 non-SHA merge commit, and that retry still happens before visibility, CI, merge

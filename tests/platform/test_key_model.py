@@ -31,8 +31,10 @@ VECTORS = REPO_ROOT / "contracts" / "vectors"
 RULE_ROW_RE = re.compile(r"^\| (KM-(\d{2})) \| (.+) \| (.+) \| (.+) \|$", re.MULTILINE)
 VECTOR_RE = re.compile(r"`([a-z0-9-]+\.json)#([A-Za-z0-9_]+)`")
 TEST_RE = re.compile(r"test:`([^`]+?)(?:::([^`]+))?`")
-GAP_RE = re.compile(r"\bgap (KOR-\d+)\b")
-GAP_HEADING_RE = re.compile(r"^### (KOR-\d+) ", re.MULTILINE)
+# A gap names the package that closes it: a KOR package or, since ADR-563, an AUTH package of the one account model.
+PACKAGE = r"(?:KOR|AUTH)-\d+"
+GAP_RE = re.compile(rf"\bgap ({PACKAGE})\b")
+GAP_HEADING_RE = re.compile(rf"^### ({PACKAGE}) ", re.MULTILINE)
 KM_RE = re.compile(r"\bKM-\d{2}\b")
 CONCEPT_ANCHOR_RE = re.compile(r'<a id="((?:k-(?:gp|\d+|idee-\d+))|e-\d{2}|a-\d)"></a>')
 CONCEPT_LINK_RE = re.compile(r"\]\(KONZEPT\.md#([a-z0-9-]+)\)")
@@ -54,7 +56,9 @@ KEY_POINTS = (
     "k-13-1",
     "k-16-b7",
 )
-STATUS_RE = re.compile(r"^(carried|none|decision needed|carried \(pending KOR-\d+\)|gap → (KOR-\d+)(, KOR-\d+)*)$")
+STATUS_RE = re.compile(
+    rf"^(carried|none|decision needed|carried \(pending {PACKAGE}\)|gap → ({PACKAGE})(, {PACKAGE})*)$"
+)
 DASH = "\N{EN DASH}"
 TARGET_RE = re.compile(r"\]\(#[a-z0-9-]+\)|\bKM-\d{2}\b|^this (document|section)$")
 # The vectors KOR-54 added for rules that had none (KM-06, KM-10, KM-15), with their positive controls.
@@ -145,7 +149,7 @@ def row_problems(cells: list[str], known: dict[str, str], gap_packages: set[str]
     if value.startswith("carried"):
         problems += [f"carried but {rule} is a gap: {name}" for rule in cited if only_gap(known.get(rule, ""))]
     if value.startswith("gap"):
-        packages = re.findall(r"KOR-\d+", value)
+        packages = re.findall(PACKAGE, value)
         problems += [f"gap {package} has no section in 11" for package in packages if package not in gap_packages]
         named = {package for rule in cited for package in GAP_RE.findall(known.get(rule, ""))}
         if cited and not named & set(packages):
@@ -221,6 +225,13 @@ def test_checker_accepts_a_complete_sample(tmp_path: Path) -> None:
     assert concordance_problems(SAMPLE, CONCEPT_SAMPLE) == []
 
 
+def test_checker_accepts_an_auth_package_as_gap(tmp_path: Path) -> None:
+    """ADR-563: the packages of the one account model (AUTH-NN) close gaps like the KOR packages."""
+    sample = SAMPLE.replace("KOR-90", "AUTH-90")
+    assert rule_problems(sample, _tree(tmp_path)) == []
+    assert concordance_problems(sample, CONCEPT_SAMPLE) == []
+
+
 @pytest.mark.parametrize(
     ("change", "expected"),
     [
@@ -230,6 +241,7 @@ def test_checker_accepts_a_complete_sample(tmp_path: Path) -> None:
         (("test:`t.py::test_one`", "test:`t.py`"), "KM-01: no test name for t.py"),
         (("test:`t.py::test_one`", "test:`t.py::test_two`"), "KM-01: no test test_two in t.py"),
         (("gap KOR-90 |", "gap KOR-91 |"), "KM-02: gap KOR-91 has no section in 11"),
+        (("gap KOR-90 |", "gap AUTH-91 |"), "KM-02: gap AUTH-91 has no section in 11"),
         (("gap KOR-90 |", "nothing |"), "KM-02: no evidence"),
         (("| KM-02 |", "| KM-03 |"), "rules not numbered KM-01 …"),
     ],
