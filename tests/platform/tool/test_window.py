@@ -364,6 +364,18 @@ def test_new_looks_a_lost_task_up_before_it_sends_it_again(
     again = window.window_new(signed_in(tool), Mac(tmp_path, tty=False, present=set()).make(), wg)
     assert len(set(sent)) == 1
     assert again["task_id"] == sent[0]
+    # stored, and the hub away at the first lookup: looked up again, never sent again (no conflict with itself)
+    plan[:] = ["lost"]
+    sent.clear()
+    lookups = iter([PlatformError("hub_unreachable"), None])
+    stored = window.window_new(signed_in(tool), Mac(tmp_path, tty=False, present=set()).make(), wg)
+    assert sent == [stored["task_id"]]
+    # a lookup the hub refuses for another reason is the person's to see
+    plan[:] = ["away"]
+    lookups = iter([PlatformError("hub_refused")])
+    with pytest.raises(PlatformError) as looked:
+        window.window_new(signed_in(tool), Mac(tmp_path, tty=False, present=set()).make(), wg)
+    assert looked.value.code == "hub_refused"
 
     # any other refusal is the person's to see
     def refuse(*_args: Any, **_options: Any) -> dict[str, Any]:
@@ -519,6 +531,8 @@ def test_a_refused_attach_reads_the_task_again_and_attaches_to_its_next_session(
     local = mac.make()
     local.attach = person.attach
     assert window.window_open(signed_in_stub(), local, task)["opened"] == "attached"
+    assert window.NO_TERMINAL.format(task=task) in mac.text()  # said in words, not as an error code
+    assert "refused it: device_request_failed" not in mac.text()
     assert [session for session, _slot, _target, _ssh in person.attached] == [
         "0193a000-0000-7000-8000-0000000000e1",
         "0193a000-0000-7000-8000-0000000000e1",

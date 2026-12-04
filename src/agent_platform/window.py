@@ -265,6 +265,10 @@ OPENED = (
 LOST = "The connection to Claude Code broke ({why}); it keeps running there. Connecting again ...\n"
 GONE = "Claude Code of this task ended there. This window attaches to the next session of the task.\n"
 AGAIN = "This window attaches as soon as a session of the task runs again."
+NO_TERMINAL = (
+    "Claude Code of this session has no terminal there yet (its VM may run an older image, or it is still starting);"
+    " this window tries again. `agent-platform window log {task}` shows the task's text log meanwhile.\n"
+)
 OUTDATED = (
     "The device of this session runs an older runner without the terminal of this window; it attaches once the device"
     " is updated. `agent-platform window log {task}` shows the task's text log meanwhile.\n"
@@ -334,7 +338,8 @@ def window_new(account: Account, local: Local, wg: str | None) -> dict[str, Any]
 
 def _create(account: Account, local: Local, wg: str, title: str) -> dict[str, Any]:
     """`task_create` under one task ID chosen here: after a lost answer (`hub_unreachable`) the window looks the task
-    up before it sends it again, so a retry never starts a second task with a second session (ADR-484)."""
+    up before it sends it again, and sends it again only when the hub answers that it does not have it (`not_found`):
+    a retry never starts a second task with a second session, and never meets the first one as a conflict (ADR-484)."""
     task = uuid7()
     told = False
     while True:
@@ -346,10 +351,23 @@ def _create(account: Account, local: Local, wg: str, title: str) -> dict[str, An
             if not told:
                 local.say(f"{problem(error)}\n")
                 told = True
-        local.sleep(RETRY_S)
-        with contextlib.suppress(PlatformError):  # not there, or the hub is still away: it is sent again
-            tasks.task_answer(account, task)
+        if _stored(account, local, task):
             return {"task_id": task}
+
+
+def _stored(account: Account, local: Local, task: str) -> bool:
+    """Whether the hub has `task`, asked until it answers (`hub_unreachable` is asked again, never taken as no)."""
+    while True:
+        local.sleep(RETRY_S)
+        try:
+            tasks.task_answer(account, task)
+        except PlatformError as error:
+            if error.code == "hub_unreachable":
+                continue
+            if error.fields.get("hub_error") == "not_found":
+                return False
+            raise
+        return True
 
 
 # --- the window ---
@@ -406,7 +424,10 @@ class Window:
                     self.local.sleep(RETRY_S)
                 answer = tasks.task_answer(self.account, self.task)
             except PlatformError as error:
-                self.say(f"{problem(error)} Claude Code goes on there; this window tries again.\n")
+                if error.code == "device_request_failed" and error.fields.get("failure") == "no_terminal":
+                    self.say(NO_TERMINAL.format(task=self.task))
+                else:
+                    self.say(f"{problem(error)} Claude Code goes on there; this window tries again.\n")
                 self.local.sleep(RETRY_S)
                 # read the task again: the refused session may have ended and the task have a next one
                 with contextlib.suppress(PlatformError):

@@ -4,7 +4,8 @@ A tunnel belongs to one active `vnc.open` device request: its two ends are the W
 (`GET /v1/vnc/{request}`) and the WebSocket of the request's device (`GET /v1/device/vnc/{request}`). A terminal
 tunnel belongs to a `terminal.attach` request in the same way (`agent_hub.terminal.routes`); its client end names the
 pairing message each side gets (`texts`). `Tunnels.run`
-holds one end until the other one joins (at most `PAIR_SECONDS`; an end that leaves or sends before is let go at once),
+holds one end until the other one joins (at most `PAIR_SECONDS`; an end that leaves before is let go at once; a record
+an end sends right after its pairing message is handed on, ADR-544),
 then tells both ends `{"type":"paired"}` or the message named for them (the waiting end first, before any record is
 copied) and copies
 the binary records of each end to the other unchanged until one end leaves, a record breaks the form (text, or more

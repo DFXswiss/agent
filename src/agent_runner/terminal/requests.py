@@ -6,9 +6,12 @@ The window of the agent tool asks for the person's terminal on the tmux pane of 
 per window, a reconnect of the same window replaces its former one, `requests.service.SLOTS`) and the Ed25519 key the
 tool made for this one connection.
 
-1. The session must run here with its pane (`PANE_STATES`) in a VM of this device, else `failed` `no_terminal`. A main
-   session suspended for idleness is woken first, without a prompt (`prompts.deliver.Deliverer.wake_session`), and its
-   pane is awaited for at most `wake_wait`. While a terminal is attached, the session is never suspended for idleness
+1. The requester must be able to read the session's workgroup in the verified org log and the session must be a main
+   session (`readable`), checked before anything else, else `failed` `no_terminal` (as for a session that is not
+   there: nothing is woken, nothing is said). The session must run here with its pane (`PANE_STATES`) in a VM of this
+   device, else `failed` `no_terminal`. A main session suspended for idleness is woken first, without a prompt
+   (`prompts.deliver.Deliverer.wake_session`), and its pane is awaited for at most `wake_wait`. While a terminal is
+   attached, the session is never suspended for idleness, and its idle time restarts when it leaves
    (`terminal.attached`).
 2. The VM's host key for these connections (`agent-guest-attach.sh hostkey`, `agent_guest.attach`) and a fresh tunnel
    key go to the requester: `{step: "terminal", key, host_key}` (sealed to the requester like every response, never
