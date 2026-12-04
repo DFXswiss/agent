@@ -6,9 +6,9 @@ instructing human is captured when the read arrives (`credentials.acting.stamp` 
 transaction, `QueryCall.actor_id`) and never re-read while the read is answered; None when the turn has instructions
 of several people or none.
 
-- organization level (workgroup names, members of the org, org whiteboard): the owner is an active user of the org,
-  and so is the instructing human when it is known (`ReadScope.require_org`, `OrgState.can_read` of the organization
-  key); a support person of a released workgroup (ADR-096) reads no organization level;
+- organization level (workgroup names, member and device names of either `list_members` scope, org whiteboard): the
+  owner is an active user of the org, and so is the instructing human when it is known (`ReadScope.require_org`,
+  `OrgState.can_read` of the organization key); a support person of a released workgroup (ADR-096) has none;
 - the session's own workgroup (tasks, chat messages, workgroup and task whiteboards, operations, workgroup members):
   additionally the owner has explicit `read` or `write` access to it (`OrgState.explicit_access`; a session is never
   started for an owner who cannot write there, and every instructing human has `write` there by the prompt check);
@@ -20,10 +20,11 @@ of several people or none.
   Such a workgroup is read with `read` access.
 
 An owner who was removed from the org is `forbidden` for every read; one who lost the own workgroup access keeps the
-organization level and is `forbidden` on the workgroup level. An instructing human who is no longer an active member
-with access to the session's workgroup makes every read `forbidden`. A device that cannot act for the org right now
-(copy not verified, org stopped, decertified) or is no longer assigned to the session's workgroup answers
-`unavailable`. Credentials are no workgroup and stay out of reach (ADR-058 section 1).
+organization level and is `forbidden` on the workgroup level. An instructing human who no longer reads the session's
+workgroup (as an active member with access to it, or as a support person while it is released to support, ADR-096)
+makes every read `forbidden`. A device that cannot act for the org right now (copy not verified, org stopped,
+decertified) or is no longer assigned to the session's workgroup answers `unavailable`. Credentials are no workgroup
+and stay out of reach (ADR-058 section 1).
 """
 
 from __future__ import annotations

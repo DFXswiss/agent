@@ -496,14 +496,15 @@ def test_a_child_reads_with_the_human_of_the_instruction_it_works_on(rig: Rig) -
 
 def test_a_support_person_instructs_reads_only_the_released_workgroup(rig: Rig) -> None:
     """ADR-096: a support person of the verified platform log instructs a session of a workgroup released to support:
-    the session reads that workgroup (owner ∩ support), never another and never the organization level (org whiteboard,
-    members of the organization, workgroup names); without the release every read is forbidden."""
+    the session reads that workgroup (owner ∩ support), never another and nothing under the organization key (org
+    whiteboard, `list_members` of either scope, `list_workgroups`); without the release every read is forbidden."""
     from agent_runner.crypto.log import vectors as v  # noqa: PLC0415 - only this test needs the vector identities
 
     sam = pid("sam")
     org_reads: tuple[tuple[str, dict[str, Any]], ...] = (
         ("get_whiteboard", {"level": "org"}),
         ("list_members", {"scope": "org"}),
+        ("list_members", {"scope": "workgroup"}),
         ("list_workgroups", {}),
     )
 
@@ -520,7 +521,6 @@ def test_a_support_person_instructs_reads_only_the_released_workgroup(rig: Rig) 
         await k.extend(lambda log: log.add("support_grant", "alice", wg=WG, access="write"))
         assert (await k.read(sid, "list_tasks", {}))["status"] == "ok"
         assert (await k.read(sid, "list_tasks", {"workgroup_id": WG_ONE}))["status"] == "error"
-        assert (await k.read(sid, "list_members", {"scope": "workgroup"}))["status"] == "ok"
         for tool, arguments in org_reads:
             answer = await k.read(sid, tool, arguments)
             assert answer["error"] == {"error": "forbidden", "message": NOT_ORG_READER.message}, tool

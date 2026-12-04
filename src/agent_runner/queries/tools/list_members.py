@@ -1,7 +1,6 @@
 """`list_members {scope: "org" | "workgroup", workgroup_id?}` (03-api.md section 8.1, ADR-089).
 
-- `org` (organization level, `ReadScope.require_org`): every active user (`role` admin/member) and device (`role`
-  device) of the org;
+- `org` (organization level): every active user (`role` admin/member) and device (`role` device) of the org;
 - `workgroup` (workgroup level): the users with explicit access to the session's workgroup or to another workgroup
   the session may read (`workgroup_id`, allowed only for this scope; `ReadScope.readable`) (`access` read/write;
   default workgroup: every user writes; an admin's inherited read is not listed, it is no membership of the
@@ -9,9 +8,11 @@
   workgroup).
 
 Platform devices whose certification has ended are left out (no readers, no authors), and so are agents (ADR-082: an
-agent acts as its user and is no member of its own). Names come from the verified
-`member.profile` (users) and `device.profile` (devices) events; sorted by kind (users first), then name, and cut
-to the members that fit into one answer (`projection.BUDGET`; the tool has no paging).
+agent acts as its user and is no member of its own). Names come from the verified `member.profile` (users) and
+`device.profile` (devices) events, sealed under the organization key: both scopes need the organization level of the
+read scope (`ReadScope.require_org`; a support person of a released workgroup has none, ADR-096). Sorted by kind
+(users first), then name, and cut to the members that fit into one answer (`projection.BUDGET`; the tool has no
+paging).
 """
 
 from __future__ import annotations
@@ -49,12 +50,11 @@ async def list_members(call: QueryCall) -> QueryOutcome:
         ):
             raise common.PARAMS_INVALID
         scope = common.scope_of(call)
+        scope.require_org()
         wg_id: str | None = None
         if level == "workgroup":
             scope.require_workgroup()
             wg_id = await common.workgroup(call, scope, found_args)
-        else:
-            scope.require_org()
         target = wg_id or scope.org_id
         state = scope.state
         members: list[dict[str, Any]] = []

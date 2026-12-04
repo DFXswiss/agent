@@ -39,12 +39,12 @@ KM-34) and uses "triggered by" of [ADR-083](083-who-speaks-in-a-shared-session.m
   the tool with the call. The answer never re-reads it, so a prompt of another person accepted while the read is
   answered cannot lend its rights to the earlier turn.
 - At the moment of the read the instructing human must still be an active member with access to the session's
-  workgroup; otherwise every read is `forbidden` ("The person whose instruction this session works on is no longer a
+  workgroup, or a support person while that workgroup is released to support (ADR-096); otherwise every read is `forbidden` ("The person whose instruction this session works on is no longer a
   member of this workgroup.").
-- The **organization level** (workgroup names, members of the org, org whiteboard: content under the org key) needs
-  a known instructing human to be an active user of the org as well (`ReadScope.require_org`); a support person who
-  instructs a session of a released workgroup (ADR-096 §4) reads only that workgroup, every organization-level read
-  answers `forbidden`.
+- The **organization level** (workgroup names, member and device names of `list_members` in either scope, org
+  whiteboard: content under the org key) needs a known instructing human to be an active user of the org as well
+  (`ReadScope.require_org`); a support person who instructs a session of a released workgroup (ADR-096 §4) reads
+  only that workgroup, and these reads answer `forbidden`.
 - A workgroup W other than the session's own is **readable** when, on the verified membership log at call time,
   - the owner and the instructing human both have **effective** access to W (`wg_access`: explicit `read`/`write`,
     or the inherited read of an admin, ADR-058) - what each of the two may read as a person (E-11). An archived

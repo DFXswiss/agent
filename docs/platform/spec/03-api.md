@@ -924,8 +924,8 @@ as `workvm.call` and are not reads (no `platform.read`, no read audit).
 Read scope (ADR-089): a session reads what both the task owner and the instructing human of the read's turn may
 read, evaluated on the verified membership log at call time (`agent_runner.queries.rights`). The instructing human
 (the turn's acting user; for a child the acting user of the instruction it accepted last) is captured when the
-`platform.query` record is journaled and handed to the tool with the call. Own org (workgroup names, members, org
-whiteboard; a known instructing human must be an active user of the org as well, otherwise `forbidden` "The person
+`platform.query` record is journaled and handed to the tool with the call. Own org (workgroup names, members of
+either `list_members` scope, org whiteboard; a known instructing human must be an active user of the org as well, otherwise `forbidden` "The person
 whose instruction this session works on is no member of this organization, so only this workgroup can be read." - a
 support person of a released workgroup, ADR-096) and own workgroup (tasks, messages, whiteboards, operations; the
 owner's explicit access). Another
@@ -935,7 +935,8 @@ through the organization); otherwise `forbidden` "This turn has instructions of 
 this workgroup can be read. Ask one person to give the instruction." (human unknown, every other W alike),
 `not_found` "There is no such workgroup you can read." (the people may not read W, or W does not exist) or
 `unavailable` naming W and that an admin can assign the device to it or to the organization. An instructing human
-who is no longer an active member with access to the own workgroup makes every read `forbidden`. Content is taken
+who is no longer an active member with access to the own workgroup (nor a support person while it is released to
+support, ADR-096) makes every read `forbidden`. Content is taken
 only from events sealed in the checked workgroup's scope, so a hub naming a wrong workgroup for a task cannot widen a
 read. `get_operation` and `list_operations` stay with the own task; credentials stay out of reach. Writes stay in
 the own workgroup and task; a task owner who lost write access turns `request_operation` into `denied`. The audit
