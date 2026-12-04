@@ -680,9 +680,17 @@ describe('read position, deletion and moderation', () => {
     expect(pulls()).toEqual(['GET /v1/community/messages?after=0&limit=100']);
     expect(state(B).moderator).toBe(false);
     expect(actions()).toEqual([[], []]);
-    // a grant again: every loaded row gets them back
+    // a grant whose reading fails: the role is shown, the rows stay stale and the next refresh reads them again
     hub.moderators.add(b.id);
+    hub.failWith('GET /v1/community/messages', new HubError('unavailable', 503));
+    hub.calls.length = 0;
     await B.engine.refresh();
+    expect(state(B).moderator).toBe(true);
+    expect(actions()).toEqual([[], []]);
+    expect(pulls()).toEqual(['GET /v1/community/messages?after=0&limit=100']);
+    hub.calls.length = 0;
+    await B.engine.refresh();
+    expect(pulls()).toEqual(['GET /v1/community/messages?after=0&limit=100']);
     expect(actions()).toEqual([
       ['remove', 'mute'],
       ['remove', 'mute'],

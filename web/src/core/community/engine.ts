@@ -254,6 +254,8 @@ export class Community {
   #refreshing: Promise<void> = Promise.resolve();
   #serving: Promise<void> | null = null;
   #kept: Kept | null = null;
+  /** The loaded rows carry the actions of a moderator role the reader no longer has (`#refresh`). */
+  #stale = false;
 
   constructor(deps: CommunityDeps) {
     this.#deps = deps;
@@ -346,11 +348,19 @@ export class Community {
   async #refresh(): Promise<void> {
     const overview = parseOverview(await this.#call('GET', '/v1/community'));
     if (!this.#current) return;
-    // the actions of the loaded rows follow the reader's moderator role: a changed role reads them again
-    const roleChanged = this.#state.loaded && overview.patch.moderator !== this.#state.moderator;
+    // the actions of the loaded rows follow the reader's moderator role: a changed role reads them again, and the rows
+    // stay stale until a reading succeeded (a failed one is repeated by the next refresh; the key flow runs anyway)
+    if (this.#state.loaded && overview.patch.moderator !== this.#state.moderator) this.#stale = true;
     this.#patch({ ...overview.patch, phase: 'ready', code: null, me: this.#me });
     this.#figures(overview.figures);
-    if (roleChanged) await this.#reload();
+    if (this.#stale) {
+      await this.#reload().then(
+        () => {
+          this.#stale = false;
+        },
+        () => undefined,
+      );
+    }
     const identity = this.#store.getState().me.identity;
     if (identity !== null) await this.#ensureKey(identity, overview);
   }
