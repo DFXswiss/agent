@@ -28,6 +28,13 @@ columns and tables stay unused.
 
 ## 2. The provider's management key (DFX access on own hardware)
 
+**Central procedure (rule [E-55](../KONZEPT.md#e-55), [ADR-538](../adr/538-a-runner-is-only-hardware.md)).** The
+management key and the platform key of the provider do not belong on a runner device: they become records sealed to
+the platform key, the DFX key issuer runs in the central executor, and no key file and no setting exists on any device.
+The steps below are the **legacy path** until the central executor runs the issuer (ADR-538 P3); a device installed
+from the release of step P6 on refuses them, and the strip
+([runner-installation.md §7](runner-installation.md#7-strip-an-existing-runner-device)) removes the files and settings.
+
 Billing must be active (a price list in force, [credit.md](credit.md)), so that every key's spend can be booked.
 
 1. In the model provider's account of the **organization** kind (a personal account's management key is refused by

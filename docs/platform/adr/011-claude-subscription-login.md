@@ -1,6 +1,7 @@
 # ADR-011: Claude subscription login
 
 Status: Accepted (2026-11-21); the relay reads the program's screen (ADR-051, 2026-11-23)
+Superseded in part by [ADR-538](538-a-runner-is-only-hardware.md) (2026-12-03, rule E-55): both ways run in the central executor, never on a runner device.
 
 - [KONZEPT](../KONZEPT.md): §4
 - Deviates from DESIGN.md: no

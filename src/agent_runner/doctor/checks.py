@@ -28,7 +28,16 @@ and an optional value (versions, counts, seconds; never a secret). The order is 
   (`images/versions.json` through `golden.load_source`); warn `version_mismatch` (value: the version found),
   `version_unknown` (no answer within the limit, or no version in the output) or `pin_missing` (the pin cannot be
   read; value: the version found). A different `LOGIN_ARGV` (a test double) is only checked for being executable: ok
-  `executable`.
+  `executable`. It stays until the strip of ADR-538 (step P6), while the login still runs on the device.
+- `hardware_only` (rule E-55, ADR-538 section 6): a runner device is only hardware. Ok `clean` when none of the items
+  below is left on the device; warn `credential_functions` otherwise, the value naming each item left
+  (never a value of it): `setting:<NAME>` for every setting of `CREDENTIAL_SETTINGS` set in the caller's environment or
+  in the installed LaunchDaemon plist, `program:<name>` for every login program of `LOGIN_PROGRAMS` in the daemon's
+  `PATH` (the plist's, without a plist the caller's), `extra:login` while the `login` extra is importable,
+  `browser:chromium` while `<home>/ms-playwright` (`login.profile.BROWSERS_DIR`) exists, and `store:<table>` for every
+  table of `CREDENTIAL_TABLES` with a row and `store:scope_key` for a held credential or platform key. It warns until
+  the strip of ADR-538 step P6. It does not see a file whose setting is gone, a Chromium elsewhere or a login program
+  outside that `PATH`; the strip procedure checks those by hand (runner-installation.md section 7).
 - `hub`: ok when a signed `GET /v1/device/state` verifies with the pinned hub key (value `active` or
   `pending_certification`); not enrolled: warn `not_enrolled` when `GET /v1/config` answers; fail with the closed code
   otherwise (`hub_unreachable`, `response_unsigned`, `key_revoked`, ...).
@@ -86,6 +95,7 @@ import json
 import os
 import re
 import secrets
+import shutil
 import signal
 import subprocess
 import tempfile
@@ -99,15 +109,17 @@ from typing import Any
 
 import httpx
 import psycopg
+from psycopg import sql
 
 from agent_runner import files
-from agent_runner.config import DEFAULT_LOGIN_ARGV, Config
+from agent_runner.config import DEFAULT_LOGIN_ARGV, PREFIX, Config
 from agent_runner.encoding import b64u_decode
 from agent_runner.enroll.platform import fetch_hub_config
 from agent_runner.errors import RunnerError
 from agent_runner.github import operator as operator_github
 from agent_runner.identity import Identity
 from agent_runner.install.layout import RUNNER_PROCESS_TYPE
+from agent_runner.login.profile import BROWSERS_DIR, extra_installed
 from agent_runner.login.relay import LoginFailed, login_env, resolve
 from agent_runner.model.operator import IGNORED, USABLE, Pool, configured
 from agent_runner.store import pool as store_pool
@@ -140,6 +152,52 @@ _CLI_VERSION_RE = re.compile(r"(?<![\w.])(\d+\.\d+\.\d+(?:-[0-9A-Za-z]+(?:\.[0-9
 """The first `X.Y.Z[-pre]` of `claude --version` (`2.1.330 (Claude Code)`)."""
 FAILED_EXIT = "failed"
 """`login_cli_version`: the command ended with a failure exit."""
+HARDWARE_ONLY = "hardware_only"
+CREDENTIAL_SETTINGS = (
+    "OPENROUTER_KEY_FILE",
+    "OPENROUTER_MANAGEMENT_KEY_FILE",
+    "DFX_KEY_MAX_HEADROOM_USD",
+    "DFX_KEY_MAX_PER_ORG",
+    "OPERATOR_SUBSCRIPTION_DIR",
+    "OPERATOR_SUBSCRIPTION_ORGS",
+    "OPERATOR_GITHUB_TOKEN_FILE",
+    "OPERATOR_GITHUB_USERS",
+    "OPERATOR_GITHUB_ORG",
+    "LOGIN_ARGV",
+    "SUBSCRIPTION_LOGIN_ARGV",
+    "LOGIN_AUTOMATION",
+    "LOGIN_SANDBOX",
+    "CLAUDE_TOKEN_URL",
+    "CLAUDE_OAUTH_CLIENT_ID",
+    "ANTHROPIC_USAGE_URL",
+    "GITHUB_CLIENT_ID",
+    "GITHUB_OAUTH_CLIENT_ID",
+    "GITHUB_APP_SLUG",
+    "MODEL_UPSTREAM_ANTHROPIC",
+    "MODEL_UPSTREAM_OPENROUTER",
+    "GITHUB_API_URL",
+    "GITHUB_WEB_URL",
+)
+"""The settings of credential functions that ADR-538 section 6 moves to the central executor."""
+LOGIN_PROGRAMS = ("claude",)
+"""Login programs a runner device does not need (ADR-538 section 1)."""
+CREDENTIAL_TABLES = (
+    "credential_cache",
+    "github_identity_cache",
+    "github_minted",
+    "subscription_cache",
+    "subscription_renewal",
+    "operator_binding",
+    "operator_origin",
+    "operator_github_user",
+    "mailbox_seen",
+    "access_limit",
+    "dfx_key",
+    "dfx_key_issued",
+)
+"""Store tables that hold credentials or the state of a credential function (tokens, records, bindings and origins of
+the operator pool, the operator's GitHub users, the seen mailbox records, used-up and blocked accesses, DFX keys); with
+them the `scope_key` rows of the scopes `cred` and `platform` (ADR-538 section 6)."""
 _MS_TIME_RE = re.compile(r"(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2}):(\d{2})\.(\d{3})Z")
 
 
@@ -154,12 +212,13 @@ class Check:
 @dataclass
 class DoctorOptions:
     """Injectable parts (tests): hub transport, wall clock, `limactl` runner (default: the one on `PATH`), time limit
-    of the login command's version query."""
+    of the login command's version query, whether the `login` extra is importable."""
 
     transport: httpx.AsyncBaseTransport | None = None
     wall: Callable[[], float] = time.time
     limactl: lima_module.LimactlRun | None = None
     login_timeout: float = LOGIN_VERSION_TIMEOUT_S
+    login_extra: Callable[[], bool] = extra_installed
     volume: Callable[[], volume.Volume | None] = field(default_factory=lambda: find_volume)
     fstab: Callable[[], str | None] = field(default_factory=lambda: read_fstab)
     watcher_state: Callable[[], str | None] = field(default_factory=lambda: firewall.read_state)
@@ -197,6 +256,8 @@ class StoreFacts:
     workvm_waiting: tuple[int, int] = (0, 0)
     """The work VM requests waiting in the queue now (`runner.workvm_wait` without a hold) and the seconds the oldest of
     them has waited."""
+    credentials: list[str] = field(default_factory=list)
+    """The credential tables with a row (`CREDENTIAL_TABLES`, then `scope_key`), rule E-55."""
 
 
 WORKVM_QUEUE = "workvm_queue"
@@ -276,6 +337,7 @@ def read_store(dsn: str | None, lima_home: Path | None = None) -> StoreFacts:
                 "SELECT count(*), COALESCE(EXTRACT(EPOCH FROM now() - min(since)), 0)::bigint"
                 " FROM runner.workvm_wait WHERE until IS NULL AND kind <> 'session'"
             ).fetchone()
+            credentials = held_credentials(conn)
     except psycopg.Error:
         return StoreFacts()
     assert waiting is not None  # an aggregate always has its row
@@ -286,7 +348,26 @@ def read_store(dsn: str | None, lima_home: Path | None = None) -> StoreFacts:
         connections=connections,
         goldens=goldens,
         workvm_waiting=(int(waiting[0]), int(waiting[1])),
+        credentials=credentials,
     )
+
+
+def held_credentials(conn: psycopg.Connection[Any]) -> list[str]:
+    """The credential tables of the store that hold a row (`CREDENTIAL_TABLES`), then `scope_key` when a credential key
+    or a platform key is held (rule E-55)."""
+    held = []
+    for table in CREDENTIAL_TABLES:
+        query = sql.SQL("SELECT EXISTS (SELECT 1 FROM runner.{})").format(sql.Identifier(table))
+        if _exists(conn.execute(query).fetchone()):
+            held.append(table)
+    keys = conn.execute("SELECT EXISTS (SELECT 1 FROM runner.scope_key WHERE scope IN ('cred', 'platform'))")
+    if _exists(keys.fetchone()):
+        held.append("scope_key")
+    return held
+
+
+def _exists(row: tuple[Any, ...] | None) -> bool:
+    return bool(row and row[0])
 
 
 def check_store(facts: StoreFacts) -> Check:
@@ -415,6 +496,33 @@ def check_login_cli(config: Config, search_path: str, timeout: float) -> Check:
     if pin is None:
         return Check(LOGIN_CLI, WARN, "pin_missing", found)
     return Check(LOGIN_CLI, OK, "version", found) if found == pin else Check(LOGIN_CLI, WARN, "version_mismatch", found)
+
+
+def _present(path: Path) -> bool:
+    """Whether `path` exists; a path that cannot be examined counts as present (it may still hold the browser)."""
+    try:
+        path.lstat()
+    except FileNotFoundError:
+        return False
+    except OSError:
+        return True
+    return True
+
+
+def check_hardware_only(
+    env: Mapping[str, str], search_path: str, home: Path, facts: StoreFacts, login_extra: Callable[[], bool]
+) -> Check:
+    """Rule E-55: what of a credential function is left on this device (module docstring)."""
+    left = [f"setting:{name}" for name in CREDENTIAL_SETTINGS if env.get(PREFIX + name, "")]
+    left += [f"program:{name}" for name in LOGIN_PROGRAMS if shutil.which(name, path=search_path) is not None]
+    if login_extra():
+        left.append("extra:login")
+    if _present(home / BROWSERS_DIR):
+        left.append("browser:chromium")
+    left += [f"store:{table}" for table in facts.credentials]
+    if left:
+        return Check(HARDWARE_ONLY, WARN, "credential_functions", ",".join(left))
+    return Check(HARDWARE_ONLY, OK, "clean")
 
 
 def _ms_time(text: object) -> float | None:

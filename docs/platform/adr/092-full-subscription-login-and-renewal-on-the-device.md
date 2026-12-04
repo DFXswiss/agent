@@ -1,6 +1,7 @@
 # ADR-092: Further Claude subscriptions sign in with the full login – renewal by the measuring device
 
 Status: Accepted (2026-11-25)
+Superseded in part by [ADR-538](538-a-runner-is-only-hardware.md) (2026-12-03, rule E-55): login and renewal run in the central executor, not on the device.
 
 - [KONZEPT](../KONZEPT.md): [E-30](../KONZEPT.md#e-30), [E-31](../KONZEPT.md#e-31), [E-25](../KONZEPT.md#e-25)
 - Deviates from DESIGN.md: no

@@ -1,6 +1,7 @@
 # ADR-099: Sessions read mailboxes through the platform – many mailboxes per member, released to workgroups, read by the device itself with `mail.find`, never in a VM and never with the password in the session
 
 Status: Accepted (2026-11-26)
+Superseded in part by [ADR-538](538-a-runner-is-only-hardware.md) (2026-12-03, rule E-55): `mail.find` is executed by the central executor, not by the runner on the device (§4, P4).
 
 - [KONZEPT](../KONZEPT.md): [§10 Punkt 3](../KONZEPT.md#k-10-b3), [E-04](../KONZEPT.md#e-04), [E-05](../KONZEPT.md#e-05), [E-25](../KONZEPT.md#e-25), [E-26](../KONZEPT.md#e-26), [E-31](../KONZEPT.md#e-31)
 - Deviates from DESIGN.md: no
