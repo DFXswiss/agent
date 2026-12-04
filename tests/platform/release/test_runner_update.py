@@ -12,8 +12,10 @@ answers of `agent-runner` per release. Every command the script runs goes throug
 | the drain ends only once the new release is healthy, or after the way back | `operations resume` then |
 | drain, daemon stop, cluster stop or store clone fails | old release runs on (started again), drain ended, exit 1 |
 | the daemon does not stop, or cannot be started again | exit 3 |
-| new link, new start or hub connection fails | way back: cluster stopped, store clone, previous `current`, exit 2 |
-| way back fails or stays unhealthy | exit 3 |
+| new link fails (the new daemon never ran) | way back: cluster stopped, the clone as the store, old `current`; 2 |
+| new start or hub connection fails | way back on the store the new daemon left (clone kept), old `current`; 2 |
+| the same, the release with a runner store migration | no way back: `way_back_migrated`, the new release stays; 3 |
+| way back fails, stays unhealthy or reads no hub connection | exit 3 |
 | image build fails | exit 4, the new runner keeps running |
 | inputs of the images unchanged / built already | no build |
 | configuration, plist, `current`, doctor, disk, hub connection wrong | red before anything changed, exit 1 |

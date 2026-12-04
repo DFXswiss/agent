@@ -121,6 +121,10 @@ enough for the way back - `STOP_S` + `PG_STOP_S` + this - to stop the new daemon
 (`switch`)."""
 PROBE_S = MARGIN_S / 2
 """The longest one health probe may take (`healthy`), bounded further by the time left before the deadline."""
+HEALTH_POLL_S = 5
+"""The pause between two health probes of a switch. The own-device updater waits 30 s (`install/update.py`
+`HEALTH_POLL_S`) in a nightly window when no session works; here the drained operations of every session on the
+device wait for the first good probe, so a shorter pause ends the drain up to 25 s earlier per device."""
 SHA = re.compile(r"^[0-9a-f]{40}$")
 EXIT_OK, EXIT_RED, EXIT_ROLLED_BACK, EXIT_BROKEN, EXIT_IMAGES, EXIT_USAGE = 0, 1, 2, 3, 4, 64
 DEFAULTS = {
@@ -671,7 +675,7 @@ def healthy(device: Device, sha: str, before: str, until: float | None = None) -
                 pass
         if device.system.clock() >= deadline:
             return False
-        device.system.sleep(5)
+        device.system.sleep(HEALTH_POLL_S)
 
 
 def unchanged(device: Device, sha: str, previous: str, started: float) -> None:
