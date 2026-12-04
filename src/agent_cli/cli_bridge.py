@@ -6,6 +6,7 @@ device owner) runs; other processes on the host cannot read the file.
 
 from __future__ import annotations
 
+import contextlib
 import hmac
 import json
 import os
@@ -19,7 +20,8 @@ from typing import Any
 
 from .daemon import agent_argv
 from .keys import _ensure_home, _write_new_file
-from .runtime import Completed, run_argv as _default_run_argv
+from .runtime import Completed
+from .runtime import run_argv as _default_run_argv
 from .store import StoreError
 from .stub import TOKEN_FILE_NAME
 
@@ -36,10 +38,8 @@ def load_or_create_token(agent_home: Path) -> str:
     """
     _ensure_home(agent_home)
     path = agent_home / TOKEN_FILE_NAME
-    try:
+    with contextlib.suppress(FileExistsError):
         _write_new_file(path, secrets.token_hex(32).encode("ascii"))
-    except FileExistsError:
-        pass
     info = path.lstat()
     if not stat.S_ISREG(info.st_mode) or info.st_uid != os.geteuid() or info.st_mode & 0o077:
         raise StoreError(f"cli-bridge token {path} must be a regular file of this user with mode 0600")
@@ -47,6 +47,7 @@ def load_or_create_token(agent_home: Path) -> str:
     if not _TOKEN_SHAPE.fullmatch(token):
         raise StoreError(f"cli-bridge token {path} is malformed; remove it and restart the bridge")
     return token
+
 
 _STORE_COMMANDS = frozenset(
     {
@@ -98,9 +99,7 @@ def handle_request(
     if not isinstance(body, dict):
         return {"exit_code": 2, "stdout": "", "stderr": "cli-bridge: request must be an object"}
     supplied = body.get("token")
-    if not isinstance(supplied, str) or not hmac.compare_digest(
-        supplied.encode("utf-8"), token.encode("utf-8")
-    ):
+    if not isinstance(supplied, str) or not hmac.compare_digest(supplied.encode("utf-8"), token.encode("utf-8")):
         return {"exit_code": 2, "stdout": "", "stderr": "cli-bridge: token missing or wrong"}
     argv = body.get("argv")
     if not isinstance(argv, list) or not all(isinstance(item, str) and item != "" for item in argv):
@@ -148,27 +147,13 @@ def serve(
         except OSError:
             continue
         except Exception as exc:
-            try:
-                conn.sendall(
-                    (
-                        json.dumps(
-                            {
-                                "exit_code": 2,
-                                "stdout": "",
-                                "stderr": f"cli-bridge: {type(exc).__name__}",
-                            }
-                        )
-                        + "\n"
-                    ).encode("utf-8")
-                )
-            except OSError:
-                pass
+            failure = {"exit_code": 2, "stdout": "", "stderr": f"cli-bridge: {type(exc).__name__}"}
+            with contextlib.suppress(OSError):
+                conn.sendall((json.dumps(failure) + "\n").encode("utf-8"))
             continue
         finally:
-            try:
+            with contextlib.suppress(OSError):
                 conn.close()
-            except OSError:
-                pass
 
 
 def _read_request(conn: socket.socket) -> bytes:

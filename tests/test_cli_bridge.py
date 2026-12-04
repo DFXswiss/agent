@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import contextlib
 import json
 import os
 import socket
@@ -11,7 +12,8 @@ from typing import Any
 
 import pytest
 
-from agent_cli import stub
+from agent_cli import main as agent_main
+from agent_cli import cli_bridge, stub
 from agent_cli.cli_bridge import allowed, handle_request, load_or_create_token, serve
 from agent_cli.runtime import Completed
 from agent_cli.store import StoreError
@@ -126,7 +128,8 @@ def test_load_or_create_token_creates_a_private_file(tmp_path: Path) -> None:
     agent_home = tmp_path / "missing" / "home"
     token = load_or_create_token(agent_home)
     path = agent_home / "cli-bridge.token"
-    assert len(token) == 64 and int(token, 16) >= 0
+    assert len(token) == 64
+    assert int(token, 16) >= 0
     assert stat.S_IMODE(path.stat().st_mode) == 0o600
     assert stat.S_IMODE(agent_home.stat().st_mode) == 0o700
     assert path.read_text(encoding="ascii") == token
@@ -161,9 +164,7 @@ def test_load_or_create_token_refuses_a_symlink(tmp_path: Path) -> None:
 
 
 @pytest.mark.no_pg
-def test_load_or_create_token_refuses_a_file_of_another_user(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
+def test_load_or_create_token_refuses_a_file_of_another_user(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     load_or_create_token(tmp_path)
     owner = os.geteuid()
     monkeypatch.setattr("agent_cli.cli_bridge.os.geteuid", lambda: owner + 1)
@@ -260,9 +261,7 @@ def _stub_with(monkeypatch: pytest.MonkeyPatch, reply: bytes) -> tuple[_FakeSock
 
 
 @pytest.mark.no_pg
-def test_stub_call_sends_the_token_first(
-    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
-) -> None:
+def test_stub_call_sends_the_token_first(monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
     reply = json.dumps({"exit_code": 0, "stdout": "hi\n", "stderr": ""}) + "\n"
     fake, targets = _stub_with(monkeypatch, reply.encode("utf-8"))
     code = stub.call(["task", "list"], endpoint="127.0.0.1:7846")
@@ -275,9 +274,7 @@ def test_stub_call_sends_the_token_first(
 
 
 @pytest.mark.no_pg
-def test_stub_call_default_endpoint(
-    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
-) -> None:
+def test_stub_call_default_endpoint(monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
     reply = json.dumps({"exit_code": 3, "stdout": "out", "stderr": "err"}) + "\n" + "tail"
     _fake, targets = _stub_with(monkeypatch, reply.encode("utf-8"))
     monkeypatch.setenv("AGENT_CLI_BRIDGE", "")
@@ -354,7 +351,7 @@ def test_stub_main(monkeypatch: pytest.MonkeyPatch) -> None:
 
 @pytest.mark.no_pg
 def test_serve_rejects_non_loopback() -> None:
-    with pytest.raises(StoreError, match="127.0.0.1"):
+    with pytest.raises(StoreError, match=r"127\.0\.0\.1"):
         serve(host="0.0.0.0", port=7846, token=TOKEN)
 
 
@@ -456,7 +453,9 @@ def test_serve_answers_each_connection(monkeypatch: pytest.MonkeyPatch) -> None:
     broken = _Conn(recv_error=True, close_error=True)
     failing = _Conn(_request(["check", "boom"]))
     failing_silent = _Conn(_request(["check", "boom"]), send_error=True)
-    listener = _Listener([OSError("accept"), good, anonymous, broken, failing, failing_silent])
+    empty = _Conn(b"")
+    oversized = _Conn(b"x" * (cli_bridge.MAX_REQUEST_BYTES + 1))
+    listener = _Listener([OSError("accept"), good, anonymous, broken, failing, failing_silent, empty, oversized])
     _serve_fake(listener, "127.0.0.1", runner)
 
     assert listener.family == socket.AF_INET
@@ -468,8 +467,11 @@ def test_serve_answers_each_connection(monkeypatch: pytest.MonkeyPatch) -> None:
     assert broken.sent == b""
     assert json.loads(failing.sent) == {"exit_code": 2, "stdout": "", "stderr": "cli-bridge: RuntimeError"}
     assert failing_silent.sent == b""
+    assert json.loads(empty.sent)["stderr"] == "cli-bridge: invalid JSON"
+    assert json.loads(oversized.sent)["stderr"] == "cli-bridge: invalid JSON"
     assert seen == [["agent", "task", "list"], ["agent", "check", "boom"], ["agent", "check", "boom"]]
-    assert all(c.closed and c.timeout == 30 for c in (good, anonymous, broken, failing, failing_silent))
+    connections = (good, anonymous, broken, failing, failing_silent, empty, oversized)
+    assert all(c.closed and c.timeout == 30 for c in connections)
 
 
 @pytest.mark.no_pg
@@ -570,18 +572,14 @@ def test_bridge_over_loopback_runs_only_requests_with_the_owner_token(
         assert seen == [["agent", "session", "list"]]
     finally:
         sockets[0].stop.set()
-        try:
+        with contextlib.suppress(OSError):
             socket.create_connection(("127.0.0.1", port), timeout=5).close()
-        except OSError:
-            pass
         thread.join(timeout=10)
     assert not thread.is_alive()
 
 
 @pytest.mark.no_pg
 def test_cmd_cli_bridge_serves_with_the_owner_token(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    from agent_cli import main as agent_main
-
     calls: list[dict[str, Any]] = []
     monkeypatch.setattr("agent_cli.cli_bridge.serve", lambda **kw: calls.append(kw))
     monkeypatch.setenv("AGENT_HOME", str(tmp_path))
@@ -610,8 +608,6 @@ def test_cmd_cli_bridge_serves_with_the_owner_token(tmp_path: Path, monkeypatch:
 def test_cmd_cli_bridge_refuses_bad_arguments(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, args: list[str], bind: str | None, expected: str
 ) -> None:
-    from agent_cli import main as agent_main
-
     monkeypatch.setattr("agent_cli.cli_bridge.serve", lambda **_kw: pytest.fail("serve must not run"))
     monkeypatch.setenv("AGENT_HOME", str(tmp_path))
     if bind is None:
@@ -625,8 +621,6 @@ def test_cmd_cli_bridge_refuses_bad_arguments(
 
 @pytest.mark.no_pg
 def test_cmd_cli_bridge_stops_when_the_token_is_unusable(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    from agent_cli import main as agent_main
-
     monkeypatch.setattr("agent_cli.cli_bridge.serve", lambda **_kw: pytest.fail("serve must not run"))
     monkeypatch.delenv("AGENT_CLI_BRIDGE_BIND", raising=False)
     token_file = tmp_path / "cli-bridge.token"

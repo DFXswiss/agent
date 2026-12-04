@@ -61,29 +61,7 @@ def call(argv: list[str], *, endpoint: str | None = None) -> int:
         host, port = DEFAULT_HOST, DEFAULT_PORT
     else:
         host, port = parse_endpoint(raw)
-    token = read_token()
-    sock = None
-    try:
-        sock = socket.create_connection((host, port), timeout=30)
-        sock.sendall((json.dumps({"token": token, "argv": argv}) + "\n").encode("utf-8"))
-        chunks: list[bytes] = []
-        total = 0
-        while True:
-            piece = sock.recv(4096)
-            if not piece:
-                break
-            chunks.append(piece)
-            total += len(piece)
-            if total > MAX_REQUEST_BYTES:
-                raise SystemExit("cli-bridge response too large")
-            if b"\n" in piece:
-                break
-        payload = json.loads(b"".join(chunks).split(b"\n", 1)[0].decode("utf-8"))
-    except (OSError, UnicodeDecodeError, json.JSONDecodeError) as exc:
-        raise SystemExit("cli-bridge: invalid response") from exc
-    finally:
-        if sock is not None:
-            sock.close()
+    payload = _exchange(host, port, {"token": read_token(), "argv": argv})
     if not isinstance(payload, dict):
         raise SystemExit("cli-bridge: invalid response")
     stdout = payload.get("stdout")
@@ -100,6 +78,33 @@ def call(argv: list[str], *, endpoint: str | None = None) -> int:
     if not isinstance(code, int):
         return 2
     return code
+
+
+def _exchange(host: str, port: int, request: dict[str, object]) -> object:
+    """Send one request line to the bridge and return its decoded answer line."""
+    sock = None
+    try:
+        sock = socket.create_connection((host, port), timeout=30)
+        sock.sendall((json.dumps(request) + "\n").encode("utf-8"))
+        chunks: list[bytes] = []
+        total = 0
+        while True:
+            piece = sock.recv(4096)
+            if not piece:
+                break
+            chunks.append(piece)
+            total += len(piece)
+            if total > MAX_REQUEST_BYTES:
+                raise SystemExit("cli-bridge response too large")
+            if b"\n" in piece:
+                break
+        answer: object = json.loads(b"".join(chunks).split(b"\n", 1)[0].decode("utf-8"))
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError) as exc:
+        raise SystemExit("cli-bridge: invalid response") from exc
+    finally:
+        if sock is not None:
+            sock.close()
+    return answer
 
 
 def main(argv: list[str] | None = None) -> None:
