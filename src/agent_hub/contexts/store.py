@@ -85,6 +85,7 @@ import psycopg
 
 from agent_hub.audit import recorder
 from agent_hub.audit.chain import AuditRow, DetailValue, append_audit
+from agent_hub.contexts import watch
 from agent_hub.crypto import context, runlog
 from agent_hub.crypto.encoding import b64u_decode, b64u_encode, canonical, format_time
 from agent_hub.crypto.errors import CryptoError
@@ -635,6 +636,7 @@ def pr_link(connection: Connection, wg_id: UUID, epoch: int, tag: str) -> dict[s
         raise HubError("not_found")
     found = _link_row(row)
     del found["epoch"], found["tag"]
+    found["watch"] = watch.watches(connection, wg_id, [(epoch, tag)]).get((epoch, tag))
     return found
 
 
@@ -673,8 +675,9 @@ def list_links(
         f"SELECT {_LINK_COLUMNS} FROM hub.pr_link WHERE {where}{_LINK_ORDER} LIMIT %s", (*params, limit + 1)
     ).fetchall()
     last = rows[limit - 1] if len(rows) > limit else None
+    found = watch.watches(connection, wg_id, [(row[0], row[1]) for row in rows[:limit]])
     return {
-        "items": [_link_row(row) for row in rows[:limit]],
+        "items": [{**_link_row(row), "watch": found.get((row[0], row[1]))} for row in rows[:limit]],
         "next_cursor": None if last is None else _cursor(last[6], last[0], last[1]),
     }
 

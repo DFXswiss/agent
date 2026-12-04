@@ -1,0 +1,133 @@
+# ADR-608: Every session working on a pull request learns of its merge conflict
+
+Status: Accepted (2026-12-04); amends [ADR-352](352-base-into-task-branches-in-seconds.md) ("Which pull requests") and
+[ADR-497](497-a-moved-target-branch-is-never-a-reason-to-wait.md) (the keeper's notices)
+
+- [KONZEPT](../KONZEPT.md): [E-19](../KONZEPT.md#e-19), [E-50](../KONZEPT.md#e-50)
+- Deviates from DESIGN.md: no
+- Summary: The hub assigns every linked pull request of every open task - whatever opened or linked it - to the device
+  of the task's newest main session, in whatever state that session is. That device reads the pull request's merge
+  state every keeper tick, reports it to the hub (`pr_link_watch`, shown by `pr list`/`pr show`), and tells the
+  session of a new conflict: through the keeper while it is idle or suspended, held by the guest until the next step
+  while it works, and - for a session that failed or stopped - through the hub, which keeps the sealed notice and
+  starts a new main session of the open task to take it. A closed task is never reopened.
+
+The owner, 2026-12-04: "stelle bitte sicher dass alle claude sessions die an einem pr arbeiten der conflicts hat
+darüber informiert werden. diese informierung soll vollautomatisch mittels geeigneter mechanismen zentral auf
+agent.dfx.swiss erfolgen. vollautomatisch sobald ein conflict auftritt muss das agent direkt sehen und die session
+direkt darüber informieren". (Numbered after its pull request, `adr/README.md`.)
+
+## Context
+
+On 2026-12-04 at about 10:10 CET, 16 open pull requests of DFXswiss/agent were `CONFLICTING`; 14 were linked to tasks,
+and none of their sessions had been told (#433 and #524: no keeper notice in the last 400 events of their chats). The
+causes, each verified in the code of `develop` at 82a11ea and in production:
+
+1. **Only pull requests this device opened.** The keeper's `CANDIDATES` read `runner.operation` rows of type
+   `github.create_pull_request` of the same runner. A task that continues a pull request another task or a person
+   opened (task "Finish DFXswiss/agent#544…" has only `github.get_pull_request`, `github.checkout` and
+   `github.merge_base` operations), a pull request a person linked with `pr link`, and a task whose session moved to
+   another device are never candidates.
+2. **Only a live main session.** The candidate is the newest main session of the task with `ended_at IS NULL`. A task
+   whose main session `failed` (#384, #396, #403, #455, #472, #528, #529, #537, #538 on 2026-12-04) has no candidate,
+   and HOT-51 restarts a failed session only when an instruction is unanswered.
+3. **Only while idle or suspended.** `keep` returns at once for any other state: a session that works for hours in one
+   turn (or starts) gets no notice until that turn ends, and the round does not even read the state.
+4. **Once per base tip.** `runner.branch_keeper` is keyed by session, pull request and base tip, and after a told
+   conflict the keeper only watches the base ref (`Seen`): a later head that conflicts differently on the same tip is
+   never told.
+5. **Runner-local and invisible.** Detection lived only in the runner; the hub knew nothing, so `pr list` read every
+   state live through one device - 500 links in ten sequential requests of 50, whose first failure turned every link
+   into `status_error: timeout`.
+6. **No event source.** Neither the hub nor the runner receives GitHub webhooks (only the CI controller does), and the
+   hub cannot read which pull request a link names (04-crypto.md section 4.11a): it cannot ask GitHub itself.
+
+## Decision
+
+### 1. The hub decides who watches what (`agent_hub.contexts.watch`)
+
+`GET /v1/device/pr-watch` gives a device every link (`hub.pr_link`, any origin) with a sealed body and no final outcome
+of an open task in a workgroup it serves, whose task's **newest main session** is on that device - in any state. That
+device holds the session's records, the person of its last turn and the workgroup key: it can open the link and read the
+pull request with the identity the task's operations use (ADR-078). When the task gets a new main session on another
+device, the next read assigns the link there. The hub stays blind: links are opened on the device.
+
+### 2. The device reads and tells (`agent_runner.github.watch`, in the keeper's tick before the keeper)
+
+Each tick (`keeper.TICK_S`, 120 s) the device reads each assigned pull request (`GET /pulls/{n}`, `304` while
+unchanged, under the keeper's quota rules of HOT-52) and its base tip. GitHub's `mergeable` false or `dirty` is a
+conflict; its opaque key is an HMAC under a key of the workgroup over base tip, head and tag (04-crypto.md section
+4.11b). A new conflict - a base tip without a keeper row, or a new head whose conflicting files differ - gets a
+`conflict` row in `runner.branch_keeper` with the files of the keeper's own merge (cause 4; the same files on a new
+head are the same conflict and are not told again). It is told:
+
+- **idle, suspended**: by the keeper in the same tick (its candidates now include the assigned links: cause 1), as
+  before, resuming a suspended session for it;
+- **working, agent_starting, prompt_delivering**: handed to the guest at once. The guest holds a prompt of a working
+  session until the turn ends and meanwhile tells the agent with every tool answer to end its turn (#498): the turn is
+  never interrupted, the notice arrives at its next step (cause 3). A person's prompt that waits comes first;
+- **failed, stopped**: sealed for the hub with the person of the session's last turn (cause 2, section 3).
+
+Every state goes to the hub (`POST /v1/device/pr-watch`) with the session told, if any.
+
+### 3. A conflict without a live session (`hub.pr_link_notice`)
+
+The hub keeps the sealed notice for the task (one per link; a newer conflict replaces it; it goes when told or when the
+conflict ends) and, when the task is open and its newest main session ended `failed` or `stopped` without a person's
+stop, starts a new main session like a follow-up, first transition `requested` with the reason `platform_branch`. The
+device it is placed on gets the notice in `notices` of its next read and hands it over as a platform prompt (sender
+line `speaker.PLATFORM_BRANCH`) acting for the person sealed into it - the hub never chooses who a session acts for. A
+notice that cannot be delivered now (a person stopped the session, no device free) waits for the next main session of
+the task and is never dropped.
+
+### 4. Closed tasks
+
+A closed task is never reopened by the watch: its links are not assigned, a report of one is `found: false`. Its
+conflict stays visible as the last stored `watch` of the link and in `pr list`/`pr show`, which read a stored state
+older than 15 minutes fresh through a device. A person who writes into the task reopens it as always; its next session
+is told by the watch.
+
+### 5. Visibility
+
+`GET /v1/workgroups/{wg}/pr-links` carries `watch {state, checked_at, conflict_since, told_at}` per link.
+`agent-platform pr list`/`pr show` use it (`state_source: platform`) and read through a device only links without a
+recent stored state or with `--fresh`, in batches whose failure names only their own links (cause 5).
+
+### 6. What stays
+
+The keeper keeps everything ADR-352 and ADR-497 gave it: its own merges for migration renumbering, `findings` and
+`behind` notices, the fork watch and its `runner.branch_keeper` rows. The watch writes its conflicts into the same rows,
+so a conflict is told once - by whichever of the two reaches the session first - and the hub's `told_key` keeps a
+session started later from being told again a conflict its predecessor took.
+
+## Worst-case delay
+
+There is no event source (cause 6), so detection is a bounded poll: at most one keeper tick (120 s) plus the round,
+and one more tick when GitHub has not computed `mergeable` yet. Then:
+
+- idle or suspended session: told in the same tick (a resume adds the VM start);
+- working session: the notice is held at once; the agent learns it with its next tool answer;
+- failed or stopped session: the hub starts the session on the report; it is told in the first tick of its device
+  after it reached `prompt_delivering` (start time plus at most 120 s).
+
+So at most about four minutes from the conflict to the notice for a live session, plus the session start for one that
+must be started. The stored state reaches `pr list` with the same report.
+
+## Alternatives
+
+- **GitHub webhooks to the hub**: the hub cannot read which pull request a link names and holds no GitHub credential
+  of the workgroup (KONZEPT E-50 keeps credentials central but sealed); a webhook would have to name repositories in
+  clear. Rejected for now; a device-side webhook could shorten the poll later without changing the hub's part.
+- **The hub polls through device requests** (`github.pull_status`, as `pr list` did): one request per 50 links, with
+  timeouts that blank every link; it also needs a person's session. Rejected.
+- **Keep the watch per runner and add a lease per workgroup**: a device without the task's session cannot resolve the
+  identity of its person and cannot hand a notice over. The device of the newest main session is the natural owner.
+
+## Consequences
+
+- Two hub tables (`pr_link_watch`, `pr_link_notice`, migration `0077_pr_watch`), two device routes, the read audit
+  `read.device.pr_watch`, the runner module `github.watch` and the crypto module `crypto.prnotice`.
+- A failed task with a conflicting pull request gets a session started by the platform; that session's turn is the
+  platform's (`platform_prompt`) and acts for the person of the last turn of its predecessor.
+- The GitHub cost is one conditional pull-request read and one ref read per assigned link and tick (both `304` while
+  unchanged) and one merge computation per new conflict.

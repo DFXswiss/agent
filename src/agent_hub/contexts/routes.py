@@ -5,6 +5,7 @@
 | `PUT /v1/device/contexts/{object}/chunks/{index}`, `POST /v1/device/contexts/{object}/commit` | `device:session` |
 | `GET /v1/device/contexts/{object}`, `GET /v1/device/contexts/{object}/chunks/{index}` | `device:wg` |
 | `POST /v1/device/pr-links` | `device:session` |
+| `GET /v1/device/pr-watch`, `POST /v1/device/pr-watch` (ADR-608, `agent_hub.contexts.watch`) | `device:wg` |
 | `GET /v1/tasks/{task}/contexts` | `task:read` |
 | `GET /v1/tasks/{task}/logs/{object}`, `GET /v1/tasks/{task}/logs/{object}/chunks/{index}` (KOR-43) | `task:read` |
 | `GET /v1/workgroups/{wg}/pr-links/{epoch}/{tag}`, `GET /v1/workgroups/{wg}/pr-links` | `wg:read` |
@@ -33,7 +34,7 @@ from uuid import UUID
 from fastapi import Response
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints
 
-from agent_hub.contexts import store
+from agent_hub.contexts import store, watch
 from agent_hub.crypto.encoding import b64u_decode
 from agent_hub.crypto.errors import CryptoError
 from agent_hub.db.pool import transaction
@@ -59,6 +60,8 @@ Uuid7 = Annotated[str, StringConstraints(pattern=f"^{UUID7_RE.pattern}$")]
 Tag = Annotated[str, StringConstraints(pattern=r"^[A-Za-z0-9_-]{42}[AEIMQUYcgkosw048]$")]
 Sealed = Annotated[str, StringConstraints(pattern=r"^[A-Za-z0-9_-]{378}[AEIMQUYcgkosw048]$")]
 """b64u of the 284 bytes of a sealed link body (04-crypto.md section 4.11a)."""
+Notice = Annotated[str, StringConstraints(pattern=r"^[A-Za-z0-9_-]{1,24000}$")]
+"""b64u of a sealed conflict notice (04-crypto.md section 4.11b; its exact length is the device's)."""
 
 
 class ChunkRequest(BaseModel):
@@ -86,6 +89,26 @@ class PrLinkRequest(BaseModel):
     epoch: int = Field(ge=1, le=MAX_EPOCH)
     tag: Tag
     sealed: Sealed | None = None
+
+
+class WatchItem(BaseModel):
+    """One item of `POST /v1/device/pr-watch` (`agent_hub.contexts.watch`)."""
+
+    model_config = ConfigDict(extra="forbid", strict=True)
+    wg_id: Uuid7
+    epoch: int = Field(ge=1, le=MAX_EPOCH)
+    tag: Tag
+    state: Literal["clean", "conflict", "checking"]
+    conflict_key: Tag | None = None
+    told_session_id: Uuid7 | None = None
+    notice: Notice | None = None
+
+
+class WatchRequest(BaseModel):
+    """Body of `POST /v1/device/pr-watch`."""
+
+    model_config = ConfigDict(extra="forbid", strict=True)
+    items: list[WatchItem] = Field(min_length=1, max_length=watch.ITEMS_MAX)
 
 
 class LinkRequest(BaseModel):
@@ -237,6 +260,34 @@ async def post_pr_link(context: Context, principal: ActiveDevice, body: PrLinkRe
     )
     effects.flush()
     return {"replayed": replayed}
+
+
+@router.get("/v1/device/pr-watch", auth="device", right="device:wg", read_resource="device.pr_watch")
+async def get_pr_watch(context: Context, principal: ActiveDevice) -> dict[str, Any]:
+    return await _device_work(context, principal, watch.assigned, read=True)
+
+
+@router.post("/v1/device/pr-watch", auth="device", right="device:wg")
+async def post_pr_watch(context: Context, principal: ActiveDevice, body: WatchRequest) -> dict[str, Any]:
+    now, effects, online = context.clock(), Effects(), context.config.device_online_seconds
+    items = [
+        watch.Item(item.wg_id, item.epoch, item.tag, item.state, item.conflict_key, item.told_session_id, item.notice)
+        for item in body.items
+    ]
+    for index, item in enumerate(items):
+        if (item.state == "conflict") != (item.conflict_key is not None):
+            raise HubError("request_invalid", detail={"pointers": [f"/items/{index}/conflict_key"]})
+        if item.state != "conflict" and (item.notice is not None or item.told_session_id is not None):
+            raise HubError("request_invalid", detail={"pointers": [f"/items/{index}/state"]})
+    answer = await _device_work(
+        context,
+        principal,
+        lambda connection, view, device: watch.report(
+            connection, view, device, items, now=now, online_seconds=online, effects=effects
+        ),
+    )
+    effects.flush()
+    return answer
 
 
 def _task_contexts(context: HubContext, user: UUID, task: UUID) -> dict[str, Any]:

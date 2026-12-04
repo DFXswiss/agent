@@ -6,7 +6,11 @@ in the branch's own lines; amended by [ADR-497](497-a-moved-target-branch-is-nev
 the keeper no longer merges a clean base nor tells a session about it - only a conflict or a migration number the base
 took gives a merge or a notice - and §5 runs the tests a new head needs at once, never "once the base stands still".
 in the branch's own lines; amended by [ADR-491](491-guest-contract-changes-without-conflicts.md) (2026-12-02): section
-4 "Guest version" is replaced, each guest contract change is one file and the guest version is derived from them.
+4 "Guest version" is replaced, each guest contract change is one file and the guest version is derived from them;
+amended by [ADR-608](608-every-session-on-a-pull-request-learns-of-its-conflict.md) (2026-12-04): the hub assigns
+every linked pull request of an open task to the device of the task's newest main session, whatever opened it, and
+a conflict is told to that session in any state - held for the next step of a turn, relayed through the hub for a
+session that failed or stopped.
 
 - [KONZEPT](../KONZEPT.md): [E-19](../KONZEPT.md#e-19), [E-25](../KONZEPT.md#e-25)
 - Deviates from DESIGN.md: no

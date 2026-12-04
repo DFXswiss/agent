@@ -424,6 +424,24 @@ a device link into a person's link. Implementations: `seal_pr_link`/`open_pr_lin
 its runner copy), `sealPrLink`/`openPrLink` of `web/src/core/crypto/context.ts`; vectors `pr_link_bodies` and the
 `pr_body_*` negatives of `contracts/vectors/context.json`.
 
+### 4.11b Conflict key and sealed conflict notice of a link **(new, ADR-608)**
+
+The central conflict watch keeps the merge state of a link at the hub without the pull request, its base or its head,
+and relays a conflict notice to the device of a task's next session (`agent_runner.crypto.prnotice`):
+
+- `k_notice = HKDF(WK_e, info=P‖"pr-notice")` of the link's epoch;
+- `conflict_key = b64u(HMAC-SHA256(k_notice, canonical({"base": base_sha, "head": head_sha, "tag": tag})))` (43
+  characters; SHAs of 40 or 64 lower-case hex digits): equal keys are the same conflict state of the same link;
+- `sealed = b64u(nonce12‖AES-256-GCM(k_notice, padded, AAD))` with the plaintext
+  `canonical({"actor": actor, "key": conflict_key, "text": text})` (`actor` the UUID of the person the notice's turn
+  acts for, or null; `text` 1 to 12000 characters) padded with zero bytes to 16384 bytes, and
+  `AAD = P‖"pr-notice\0"‖wg_id‖"\0"‖epoch‖"\0"‖tag‖"\0"‖task_id` (epoch in decimal).
+
+A reader opens it with the row's workgroup, epoch, tag and task and compares the key with the row's `conflict_key`.
+Refused: another length or malformed b64u (`header_invalid`), a body that does not open (`decrypt_failed`), a padding
+or plaintext that is not exactly the canonical form (`header_invalid`). The hub can move a notice to no other link or
+task and cannot choose the person a session acts for.
+
 ### 4.12 Log of a test run or work VM job **(new, KOR-43)**
 
 A log (ADR-080 §3) is the kept output of one `test.run` or one long work VM job: at most `LOG_MAX_MIB` (the last part

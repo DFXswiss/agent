@@ -1,0 +1,128 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/api/device-pr-watch.response.json",
+  "title": "GET /v1/device/pr-watch response",
+  "description": "Body of a successful response to GET /v1/device/pr-watch (03-api.md section 6.1, ADR-608): the links of open tasks whose newest main session is on the calling device, in the workgroups it serves (any origin, with a sealed body and no final outcome; newest first), with that session, the stored state and the conflict its session was told of; and the conflict notices that wait for a live newest main session on the device (oldest first).",
+  "type": "object",
+  "properties": {
+    "items": {
+      "type": "array",
+      "maxItems": 500,
+      "items": {
+        "type": "object",
+        "properties": {
+          "wg_id": {
+            "$ref": "../common.json#/$defs/uuid"
+          },
+          "epoch": {
+            "$ref": "../common.json#/$defs/epoch"
+          },
+          "tag": {
+            "$ref": "../common.json#/$defs/b64u_32"
+          },
+          "sealed": {
+            "$ref": "objects.json#/$defs/pr_link_sealed"
+          },
+          "task_id": {
+            "$ref": "../common.json#/$defs/uuid"
+          },
+          "origin": {
+            "type": "string",
+            "pattern": "^(device|user):[0-9a-f-]{36}$"
+          },
+          "session_id": {
+            "$ref": "../common.json#/$defs/uuid"
+          },
+          "session_state": {
+            "type": "string",
+            "pattern": "^[a-z_]{1,32}$"
+          },
+          "state": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "clean",
+                  "conflict",
+                  "checking"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "told_key": {
+            "anyOf": [
+              {
+                "$ref": "../common.json#/$defs/b64u_32"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "wg_id",
+          "epoch",
+          "tag",
+          "sealed",
+          "task_id",
+          "origin",
+          "session_id",
+          "session_state",
+          "state",
+          "told_key"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "notices": {
+      "type": "array",
+      "maxItems": 50,
+      "items": {
+        "type": "object",
+        "properties": {
+          "wg_id": {
+            "$ref": "../common.json#/$defs/uuid"
+          },
+          "epoch": {
+            "$ref": "../common.json#/$defs/epoch"
+          },
+          "tag": {
+            "$ref": "../common.json#/$defs/b64u_32"
+          },
+          "task_id": {
+            "$ref": "../common.json#/$defs/uuid"
+          },
+          "conflict_key": {
+            "$ref": "../common.json#/$defs/b64u_32"
+          },
+          "sealed": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9_-]{1,24000}$"
+          },
+          "session_id": {
+            "$ref": "../common.json#/$defs/uuid"
+          }
+        },
+        "required": [
+          "wg_id",
+          "epoch",
+          "tag",
+          "task_id",
+          "conflict_key",
+          "sealed",
+          "session_id"
+        ],
+        "additionalProperties": false
+      }
+    }
+  },
+  "required": [
+    "items",
+    "notices"
+  ],
+  "additionalProperties": false
+}

@@ -1911,6 +1911,40 @@
       "owner": "HOT-53"
     },
     {
+      "method": "GET",
+      "path": "/v1/device/pr-watch",
+      "name": "device-pr-watch",
+      "section": "6.1",
+      "auth": "device",
+      "rights": [
+        "device:wg"
+      ],
+      "path_params": {},
+      "request_kind": "query",
+      "request": "api/device-pr-watch.request.json",
+      "response": "api/device-pr-watch.response.json",
+      "read_resource": "device.pr_watch",
+      "streaming": false,
+      "owner": "ADR-608"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/device/pr-watch",
+      "name": "device-pr-watch-post",
+      "section": "6.1",
+      "auth": "device",
+      "rights": [
+        "device:wg"
+      ],
+      "path_params": {},
+      "request_kind": "body",
+      "request": "api/device-pr-watch-post.request.json",
+      "response": "api/device-pr-watch-post.response.json",
+      "read_resource": null,
+      "streaming": false,
+      "owner": "ADR-608"
+    },
+    {
       "method": "POST",
       "path": "/v1/device/platform-join",
       "name": "device-platform-join-post",

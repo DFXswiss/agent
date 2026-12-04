@@ -37,7 +37,8 @@ def test_a_pull_request_leads_to_its_task(checkpoints: Checkpoints) -> None:
     # one row of its own for the registration; the repeat changed nothing (ADR-063: the generic row)
     linked = audit_rows(checkpoints.outbox.desk, "session.pr_linked")
     assert [(row[0], row[2], row[3]) for row in linked] == [("device", TAG, {"epoch": 1})]
-    found = {"task_id": task, "session_id": session, "linked_by": None, "sealed": None, "created_at": at}
+    # `watch`: the merge state the platform keeps (ADR-608), null before the first report
+    found = {"task_id": task, "session_id": session, "linked_by": None, "sealed": None, "created_at": at, "watch": None}
     for client in (scene.writer.browser, scene.reader.browser, agent_client(hub, UUID(scene.reader.id))):
         assert error(client.get(path)) == (200, found)
     for client in (scene.stranger.browser, agent_client(hub, UUID(scene.stranger.id))):
@@ -114,6 +115,7 @@ def test_a_device_link_carries_its_sealed_body_and_is_listed(checkpoints: Checkp
         "session_id": session,
         "linked_by": None,
         "created_at": at,
+        "watch": None,
     }
     single = {key: value for key, value in row.items() if key not in ("epoch", "tag")}
     assert error(scene.reader.browser.get(f"{links(checkpoints)}/1/{TAG}")) == (200, single)
@@ -201,7 +203,14 @@ def test_the_device_link_replaces_a_persons_link(checkpoints: Checkpoints) -> No
     at = format_time(hub.clock())
     body = sealed(task, f"device:{session}")
     assert post(checkpoints, session, sealed=body) == (200, {"replayed": False})
-    single = {"task_id": task, "session_id": session, "linked_by": None, "sealed": body, "created_at": at}
+    single = {
+        "task_id": task,
+        "session_id": session,
+        "linked_by": None,
+        "sealed": body,
+        "created_at": at,
+        "watch": None,
+    }
     assert error(scene.writer.browser.get(f"{links(checkpoints)}/1/{TAG}")) == (200, single)
     assert [(r[0], r[1], r[2], r[3]) for r in audit_rows(desk, "pr.linked")][1:] == [
         ("device", UUID(checkpoints.outbox.device.id), TAG, {"epoch": 1, "replaced": True})

@@ -504,7 +504,7 @@ first.
 **Pull requests** (the pull requests your user's tasks created, and those linked to a task by their address):
 
 ```sh
-agent-platform pr list --wg <wg_id>                    # or --task <task_id>, --org <org_id>; --no-status: no device read
+agent-platform pr list --wg <wg_id>                    # or --task <task_id>, --org <org_id>; --no-status, --fresh
 agent-platform pr show https://github.com/<owner>/<name>/pull/<n>          # task, session and state; also owner/name#n
 agent-platform pr link https://github.com/<owner>/<name>/pull/<n> --task <task_id>
 agent-platform pr unlink https://github.com/<owner>/<name>/pull/<n>        # only links a person made
@@ -513,11 +513,16 @@ agent-platform pr fix-conflicts https://github.com/<owner>/<name>/pull/<n> # the
 
 The platform keeps no readable list of pull requests: each link is encrypted with the workgroup's key, and the tool
 opens it on this computer. `details: unavailable` is a link an older runner registered (its task is known, the pull
-request is not), `locked` one under a key your user does not hold. The state (`pull`) comes fresh from an execution
-device that reads GitHub with your user's connection. `merge_state` is `conflict`, `clean`, `checking` (GitHub is
-still computing it: ask again in a few seconds), `closed` or `merged`; `status_error` names a failed read
-(`github_not_connected`: connect GitHub first, `no_device`, `timeout`). `pr link` never moves a pull request that is
-linked already: it reports the task it belongs to (`created: false`).
+request is not), `locked` one under a key your user does not hold. `watch` is the merge state the platform keeps for
+a link of an open task (ADR-608): the device of the task's session reads it every two minutes and tells that session
+of a new conflict by itself - `checked_at` is the time of the last read, `conflict_since` the start of the current
+conflict and `told_at` when a session of the task was told of it. While it is at most 15 minutes old, `merge_state`
+comes from it (`state_source: platform`, no device read); otherwise, and always with `--fresh`, the state (`pull`) comes
+fresh from an execution device that reads GitHub with your user's connection (`state_source: device`). `merge_state` is
+`conflict`, `clean`, `checking` (GitHub is still computing it: ask again in a few seconds), `closed` or `merged`;
+`status_error` names a failed read of that link's batch of 50 (`github_not_connected`: connect GitHub first,
+`no_device`, `timeout`). `pr link` never moves a pull request that is linked already: it reports the task it belongs
+to (`created: false`).
 
 `pr fix-conflicts` sends one fixed instruction as an ordinary prompt to the task the pull request belongs to (the
 same text the web client's "Fix conflicts" button sends). The task's own session then merges the base branch into
