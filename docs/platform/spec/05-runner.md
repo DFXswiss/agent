@@ -2575,8 +2575,9 @@ A new need of sessions is checked against this rule before a VM tool is offered 
   counting from when the last one left) and resumed with its conversation by the next instruction or by a person's
   window (section 11.3b; a child woken so is `idle` once its agent is ready and is suspended again the same way). A
   turn a person types into its pane is no instruction's turn: the result of an instruction is the message its turn
-  ended with, kept on the instruction when the journal reports the end (`result_message`, runner migration
-  `0070_subagent_result_message`), and the parent's ping for it does not wait for a typed turn that followed at once.
+  ended with, kept on the instruction (`result_message`, runner migration `0070_subagent_result_message`) when the
+  turn's end is handled or, earlier, when the child accepts its next prompt, and the parent's ping for it does not
+  wait for a typed turn that followed at once.
 - **Instructions.** `subagent.instruct {session_id, prompt}` gives a child of the requesting session its next
   instruction (runner pre-check: a child of this session in the same task that has not ended, else `not_found`; a
   suspended child is resumed, so the VM's measured room is checked, `limit_exceeded`).

@@ -547,8 +547,9 @@ def test_a_turn_typed_at_once_after_the_instruction_neither_replaces_nor_holds_b
     async def body(env: Any) -> None:
         found = await setup(env)
         parent, child, first = await full_child(found)
-        await found.output(child, "Answer.", "msg_a")
+        await found.output(child, "Looking.", "msg_0")
         await turn_ends(found, child)
+        await found.output(child, "Answer.", "msg_a")  # the guest writes the last message once the transcript is quiet
         await found.state(child, "prompt_accepted", prompt_id=str(uuid7()))  # typed at once
         await found.output(child, "Typed answer, still running.", "msg_b")
         assert (await found.stored(child)).state == "working"
@@ -560,6 +561,30 @@ def test_a_turn_typed_at_once_after_the_instruction_neither_replaces_nor_holds_b
         assert (await result(found, parent, child))["final_text"] == "Answer."
         await settle_turn(found)  # handled once: no second ping while the typed turn runs on
         assert len(found.pinged) == 1
+
+    run(rig, body)
+
+
+def test_a_last_message_that_comes_after_the_turns_end_is_its_result(rig: Rig) -> None:
+    """The guest writes a turn's last assistant message only after the transcript was quiet, so it may come after the
+    `idle` record: the result is fixed once the turn's records settled, from that last message - not from the one
+    before it."""
+
+    async def body(env: Any) -> None:
+        found = await setup(env)
+        parent, child, first = await full_child(found)
+        await found.output(child, "Looking.", "msg_0")
+        await turn_ends(found, child)
+        await found.output(child, "The answer.", "msg_a")
+        await settle_turn(found)
+        found.controller.turns.texts.clear()
+        answer = await result(found, parent, child)
+        assert (answer["final_text"], answer["instruction_id"]) == ("The answer.", first)
+        async with env.pool.connection() as conn:
+            cur = await conn.execute(
+                "SELECT result_message FROM runner.subagent_instruction WHERE operation_id = %s", (first,)
+            )
+            assert await cur.fetchone() == ("msg_a",)
 
     run(rig, body)
 
