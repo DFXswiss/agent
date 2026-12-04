@@ -33,8 +33,9 @@ decided here) and [CUTOVER.md](../CUTOVER.md) §7 (preconditions for retiring th
 
 Which modes a mode needs, transitively, is computed once, by the hub (rule E-57 of the concept,
 `KONZEPT.md#e-57`: a business figure, state or rule is computed by the hub and served on a route). `GET /v1/modes`
-lists each entry with `needs_all` (every mode it needs, directly or through another, in the order found); the web
-shows the modes of `needs_all` that are not chosen and offers them in one step (§2), and `agent-platform modes list`
+lists each entry with `needs_all` (every mode it needs, directly or through another, in dependency order: each mode
+after the modes it needs); the web shows the modes of `needs_all` that are not chosen and offers them in one step
+(§2), switching them on in that order and then the entry, and `agent-platform modes list`
 prints the same list. Neither computes it any more. The rule of §2 (a mode whose direct needs are off is refused with
 `mode_needs`) is unchanged.
 

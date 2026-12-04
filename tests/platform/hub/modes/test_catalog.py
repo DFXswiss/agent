@@ -43,24 +43,37 @@ def test_needs_all_is_the_transitive_closure(monkeypatch: pytest.MonkeyPatch) ->
         (
             entry("a38"),
             entry("merge_lane", "a38"),
-            entry("train", "merge_lane", "a38"),
+            entry("train", "merge_lane"),
+            entry("x", "a38", "merge_lane"),
+            entry("y", "merge_lane", "a38"),
             entry("loop", "loop", "ghost", "back"),
             entry("back", "loop", "a38"),
         ),
     )
     assert catalog.needs_all("a38") == []
-    assert catalog.needs_all("train") == ["merge_lane", "a38"]
-    # a cycle ends at a mode found before and never names the mode itself; an unknown name needs nothing further
-    assert catalog.needs_all("loop") == ["ghost", "back", "a38"]
-    assert catalog.needs_all("back") == ["loop", "ghost", "a38"]
+    # dependency order: each mode after the modes it needs, so switching on in this order meets every need
+    assert catalog.needs_all("train") == ["a38", "merge_lane"]
+    assert catalog.needs_all("x") == ["a38", "merge_lane"]  # X needs [A, B], B needs A
+    assert catalog.needs_all("y") == ["a38", "merge_lane"]
+    # a cycle ends at a mode reached before and never names the mode itself; an unknown name needs nothing further
+    assert catalog.needs_all("loop") == ["ghost", "a38", "back"]
+    assert catalog.needs_all("back") == ["ghost", "loop", "a38"]
     assert catalog.needs_all("unknown") == []
-    assert [item["needs_all"] for item in catalog.offered(False)] == [
+    listed = catalog.offered(False)
+    assert [item["needs_all"] for item in listed] == [
         [],
         ["a38"],
-        ["merge_lane", "a38"],
-        ["ghost", "back", "a38"],
-        ["loop", "ghost", "a38"],
+        ["a38", "merge_lane"],
+        ["a38", "merge_lane"],
+        ["a38", "merge_lane"],
+        ["ghost", "a38", "back"],
+        ["ghost", "loop", "a38"],
     ]
+    # outside a cycle, every listed mode comes after the modes it needs
+    for item in listed[:5]:
+        order = item["needs_all"]
+        for position, need in enumerate(order):
+            assert set(catalog.needs_all(need)) <= set(order[:position]), (item["name"], need)
 
 
 def test_offered_and_found_only_where_configured() -> None:

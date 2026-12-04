@@ -91,8 +91,8 @@
       "passes_on": false,
       "test": false,
       "needs_all": [
-        "merge_lane",
-        "a38"
+        "a38",
+        "merge_lane"
       ]
     }
   ]

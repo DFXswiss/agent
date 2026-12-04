@@ -9,7 +9,7 @@ tool of this repository change in the same release.
 
 | Contract | Change |
 | --- | --- |
-| `modes/mode.json` | new `$defs/listed`: every field of `$defs/mode` and the required `needs_all` (mode names, at most 64): every mode the entry needs, directly or through another, each once in the order found (depth first, the direct needs in their order). `$defs/mode`, the schema of the data files, is unchanged: they never carry `needs_all`. |
+| `modes/mode.json` | new `$defs/listed`: every field of `$defs/mode` and the required `needs_all` (mode names, at most 64): every mode the entry needs, directly or through another, each once in dependency order (depth first, the direct needs in their order, each mode after the modes it needs: switching them on in this order and then the entry meets every need). `$defs/mode`, the schema of the data files, is unchanged: they never carry `needs_all`. |
 | `api/modes-list.response.json` | `modes` items are `modes/mode.json#/$defs/listed` (before: `$defs/mode`), so every listed entry carries `needs_all`. |
 
 The web client no longer derives the needed modes from `needs.modes` of the catalogue; it names the modes of

@@ -73,17 +73,20 @@ def offered(test: bool) -> list[dict[str, Any]]:
 
 
 def needs_all(name: str) -> list[str]:
-    """Every mode `name` needs, directly or through another, each once in the order found: depth first, the direct
-    needs in their order. A name the catalogue does not list needs nothing further; a cycle ends at a mode found
-    before and never names `name` itself."""
+    """Every mode `name` needs, directly or through another, each once in dependency order: depth first, the direct
+    needs in their order, each mode after the modes it needs (switching them on in this order, then `name`, meets
+    every need). A name the catalogue does not list needs nothing further; a cycle ends at a mode reached before and
+    never names `name` itself."""
     direct = {str(entry["name"]): tuple(entry["needs"]["modes"]) for entry in CATALOG}
+    reached: set[str] = {name}
     found: list[str] = []
 
     def visit(current: str) -> None:
         for need in direct.get(current, ()):
-            if need != name and need not in found:
-                found.append(need)
+            if need not in reached:
+                reached.add(need)
                 visit(need)
+                found.append(need)
 
     visit(name)
     return found

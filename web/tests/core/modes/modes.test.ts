@@ -54,7 +54,7 @@ const mode = (name: string, overrides: Record<string, unknown> = {}) => ({
 const CATALOGUE: ModeEntry[] = [
   catalogueEntry(entry('a38'))!,
   catalogueEntry(entry('merge_lane', ['a38']))!,
-  catalogueEntry(entry('train', ['merge_lane'], ['merge_lane', 'a38']))!,
+  catalogueEntry(entry('train', ['merge_lane'], ['a38', 'merge_lane']))!,
 ];
 
 describe('the catalogue and the modes of a task', () => {
@@ -67,8 +67,8 @@ describe('the catalogue and the modes of a task', () => {
       needsAll: [],
     });
     // the web reads the hub's needs_all, never the direct needs
-    expect(catalogueEntry({ ...entry('train', ['merge_lane'], ['merge_lane', 'a38']), needs: null })!.needsAll).toEqual(
-      ['merge_lane', 'a38'],
+    expect(catalogueEntry({ ...entry('train', ['merge_lane'], ['a38', 'merge_lane']), needs: null })!.needsAll).toEqual(
+      ['a38', 'merge_lane'],
     );
     for (const bad of [
       null,
@@ -125,18 +125,18 @@ describe('the catalogue and the modes of a task', () => {
 
   it('takes the needed modes that are not chosen from the hub and adds them in one step', () => {
     expect(missingNeeds(CATALOGUE, [], 'a38')).toEqual([]);
-    expect(missingNeeds(CATALOGUE, [], 'train')).toEqual(['merge_lane', 'a38']);
+    expect(missingNeeds(CATALOGUE, [], 'train')).toEqual(['a38', 'merge_lane']);
     expect(missingNeeds(CATALOGUE, ['a38'], 'train')).toEqual(['merge_lane']);
     expect(missingNeeds(CATALOGUE, ['merge_lane'], 'train')).toEqual(['a38']);
     expect(missingNeeds(CATALOGUE, [], 'unknown')).toEqual([]);
-    expect(withNeeds(CATALOGUE, [], 'train')).toEqual(['merge_lane', 'a38', 'train']);
+    expect(withNeeds(CATALOGUE, [], 'train')).toEqual(['a38', 'merge_lane', 'train']);
     expect(withNeeds(CATALOGUE, ['a38', 'merge_lane'], 'merge_lane')).toEqual(['a38', 'merge_lane']);
   });
 
   it('names what a 409 mode_needs asks for', () => {
     const named = new HubError('mode_needs', 409, { modes: ['a38', 'Bad'] });
     expect(neededModes(named, CATALOGUE, [], 'merge_lane')).toEqual(['a38']);
-    expect(neededModes(new HubError('mode_needs', 409), CATALOGUE, [], 'train')).toEqual(['merge_lane', 'a38']);
+    expect(neededModes(new HubError('mode_needs', 409), CATALOGUE, [], 'train')).toEqual(['a38', 'merge_lane']);
     expect(neededModes(new HubError('mode_needs', 409, { modes: 'a38' }), CATALOGUE, [], 'merge_lane')).toEqual([
       'a38',
     ]);

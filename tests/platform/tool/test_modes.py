@@ -106,7 +106,7 @@ def test_modes_list_prints_what_the_web_shows(tool: Tool, hub: HubFake, account:
     assert listed["lines"] == [
         "a38  A38  needs: nothing",
         "merge_lane  Merge lane  needs: a38",
-        "train  Train  needs: merge_lane, a38, GH-01",
+        "train  Train  needs: a38, merge_lane, GH-01",
     ]
     assert account.id
 
