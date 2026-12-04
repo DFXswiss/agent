@@ -15,12 +15,14 @@
 //   (`pattern_invalid`); duplicates (after lower-casing repositories) are dropped; at most 500 repositories and 100
 //   patterns (`too_many`).
 // - `selectCurrent`: the newest verified `settings.workgroup` of the workgroup in the store, its `scope_seq`, its
-//   signed `ts` and the body (a body that does not fit the contract is reported, the defaults are shown instead).
+//   signed `ts` and ID and the body (a body that does not fit the contract is reported, the defaults are shown
+//   instead); `orderOf` its signed order, which decides "newer" everywhere, also for the form.
 // - `saveSettings`: seals the body with the workgroup's current key (`lh` = verified head), signed now but at least one
 //   millisecond after the newest event (so it wins also when this browser's clock is behind the one that wrote it),
-//   and sends it with `POST /v1/events`. `base` is the `scope_seq` the form started from: when a newer event arrived
+//   and sends it with `POST /v1/events`. `base` is the signed order the form started from: when a newer event arrived
 //   meanwhile the save is refused with `settings_conflict` unless `overwrite` is set (the concurrent-edit warning of
-//   section 8.1). The own event is read back through the reader at the position the hub gave it.
+//   section 8.1). The own event is read back through the reader at the position the hub gave it; the save returns its
+//   signed order.
 import { bodyJson } from '../encoding/json';
 import { uuid7 } from '../encoding/ids';
 import { formatTime, parseTime } from '../encoding/time';
@@ -255,28 +257,34 @@ export type Current =
       readonly status: 'set';
       readonly seq: number;
       readonly ts: string;
+      readonly id: string;
       readonly settings: WorkgroupSettings;
       readonly author: string;
     }
-  | { readonly status: 'invalid'; readonly seq: number; readonly ts: string };
+  | { readonly status: 'invalid'; readonly seq: number; readonly ts: string; readonly id: string };
 
 const NONE: Current = { status: 'none' };
 
+/** The signed order (`ts`, then the event ID) of a header as one text: `ts` of a verified header has one fixed length,
+ *  so comparing these texts compares the pairs. */
+const orderKey = (ts: string, id: string): string => `${ts} ${id}`;
+
+/** The signed order of a `Current` (`orderKey`; the empty text, before every event, when none). */
+export const orderOf = (current: Current): string =>
+  current.status === 'none' ? '' : orderKey(current.ts, current.id);
+
 const currentOf = memoize((scope: ScopeEvents): Current => {
   let newest: Current = NONE;
-  // `ts` of a verified header has one fixed length, so this text orders by (`ts`, event ID)
-  let order = '';
   for (const entry of scope.entries.values()) {
     if (entry.status !== 'verified' || entry.header!.kind !== KIND) continue;
     const ts = entry.header!.ts as string;
-    const key = `${ts} ${entry.header!.id as string}`;
-    if (key <= order) continue;
-    order = key;
+    const id = entry.header!.id as string;
+    if (orderKey(ts, id) <= orderOf(newest)) continue;
     const settings = checkBody(entry.body);
     newest =
       settings === null
-        ? { status: 'invalid', seq: entry.scopeSeq, ts }
-        : { status: 'set', seq: entry.scopeSeq, ts, settings, author: entry.header!.author as string };
+        ? { status: 'invalid', seq: entry.scopeSeq, ts, id }
+        : { status: 'set', seq: entry.scopeSeq, ts, id, settings, author: entry.header!.author as string };
   }
   return newest;
 });
@@ -293,9 +301,6 @@ export const selectCurrent =
 export const settingsOf = (current: Current): WorkgroupSettings =>
   current.status === 'set' ? current.settings : DEFAULTS;
 
-/** The `scope_seq` of a `Current` (0 when none). */
-export const seqOf = (current: Current): number => (current.status === 'none' ? 0 : current.seq);
-
 /** A refused save with a catalog code. */
 export class SettingsError extends Error {
   readonly code: string;
@@ -311,17 +316,17 @@ function refuse(code: string): never {
   throw new SettingsError(code);
 }
 
-/** Seals and sends the settings (module comment); returns the event's `scope_seq`. */
+/** Seals and sends the settings (module comment); returns the signed order of the own event (`orderOf`). */
 export async function saveSettings(
   context: TasksContext,
   input: {
     readonly org: string;
     readonly wg: string;
     readonly settings: WorkgroupSettings;
-    readonly base: number;
+    readonly base: string;
     readonly overwrite?: boolean;
   },
-): Promise<number> {
+): Promise<string> {
   const { store } = context;
   const { userId, identity } = store.getState().me;
   const entry = orgEntry(store.getState().orgs, input.org);
@@ -331,19 +336,21 @@ export async function saveSettings(
   if (!log.state.canWriteWg(userId, input.wg)) refuse('forbidden');
   if (checkBody(input.settings) === null) refuse('params_invalid');
   const current = selectCurrent(input.wg)(store.getState());
-  if (!input.overwrite && seqOf(current) > input.base) refuse('settings_conflict');
+  if (!input.overwrite && orderOf(current) > input.base) refuse('settings_conflict');
   const epoch = log.state.epoch(WG, input.wg);
   const key = entry.keys.get(epochKey(WG, input.wg, epoch)) ?? refuse('epoch_stale');
   const now = current.status === 'none' ? context.now() : Math.max(context.now(), parseTime(current.ts) + 1);
+  const id = uuid7(now);
+  const ts = formatTime(now);
   const header = newHeader({
-    id: uuid7(now),
+    id,
     org: input.org,
     scope: WG,
     scope_id: input.wg,
     epoch,
     author: userId,
     kind: KIND,
-    ts: formatTime(now),
+    ts,
     lh: log.head.seq,
     wg: input.wg,
   });
@@ -354,5 +361,5 @@ export async function saveSettings(
     throw new HubError('unavailable', 200);
   }
   await context.ingest(input.org, input.wg, [{ scope_seq: result.scope_seq as number, received_at: null, event }]);
-  return result.scope_seq as number;
+  return orderKey(ts, id);
 }
