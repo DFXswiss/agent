@@ -702,7 +702,8 @@ requests and `GET /v1/me/devices` keep the eligibility of §4.10.
 active org), optional `terminal=<session_id>` (repeatable, max 3), `browser=<session_id>` (repeatable, max 3, with `browser_kbps=100…10000`, default 1000; KOR-44, `13-work-vm.md` §13.6), `cursors=<scope_id>:<seq>,…`, `monitoring=1` (adds `metrics` frames). Response frames
 `event: <type>\ndata: <json>\n\n`; heartbeat comment every 15 s. A user holds at most 8 open streams in one hub
 process (over all their keys); a further one is refused with `429 rate_limited` and `Retry-After: 15` (a stream whose
-client is gone ends at its next heartbeat at the latest).
+client closed its connection ends by its next heartbeat; one whose connection was lost without a close keeps its place
+until the transport gives the connection up, and the client's backoff covers that time).
 
 | Frame | Data |
 |---|---|

@@ -384,8 +384,9 @@ def test_a_closing_hub_refuses_new_streams(scene: Scene, live: LiveHub) -> None:
 def test_the_open_streams_of_one_user_are_bounded(scene: Scene, live: LiveHub) -> None:
     key = _key(scene.reader)
     user = uuid.UUID(scene.reader.id)
+    second = live.keys.session(user)  # a second browser session of the same user shares the count
     bound = MAX_STREAMS_PER_USER
-    streams = [live.stream(key, org=scene.org) for _ in range(bound)]
+    streams = [live.stream(key, org=scene.org) for _ in range(bound - 1)] + [live.stream(second, org=scene.org)]
     assert [stream.frame().event for stream in streams] == ["hello"] * bound  # type: ignore[union-attr]
     with pytest.raises(Refused) as refused:
         live.stream(key, org=scene.org)
@@ -394,8 +395,8 @@ def test_the_open_streams_of_one_user_are_bounded(scene: Scene, live: LiveHub) -
     assert len(live.service.by_user[user]) == bound
     live.service.heartbeat_seconds = 0.2  # a fraction of a second still waits one whole second
     with pytest.raises(Refused) as again:
-        live.stream(key, org=scene.org)
-    assert again.value.headers["retry-after"] == "1"
+        live.stream(second, org=scene.org)
+    assert (again.value.status, again.value.headers["retry-after"]) == (429, "1")
     other = live.stream(_key(scene.writer), org=scene.org)  # another member of the org keeps opening streams
     assert other.frame().event == "hello"  # type: ignore[union-attr]
     streams[0].close()  # an ended stream frees its place
