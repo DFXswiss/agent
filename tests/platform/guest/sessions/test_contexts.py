@@ -947,7 +947,16 @@ def sandbox(tmp_path: Path) -> tuple[Path, Path]:
     return base, outside
 
 
-@pytest.mark.parametrize("linked", ["home/.claude", "home/.claude/todos", "home/.claude/projects/KEY"])
+def listing(base: Path) -> list[str]:
+    """Every entry below ``base`` (links not followed)."""
+    return sorted(
+        os.path.relpath(os.path.join(directory, name), base)
+        for directory, names, file_names in os.walk(base)
+        for name in names + file_names
+    )
+
+
+@pytest.mark.parametrize("linked",["home/.claude", "home/.claude/todos", "home/.claude/projects/KEY"])
 def test_the_restore_refuses_a_link_where_it_needs_a_directory(tmp_path: Path, linked: str) -> None:
     """The session user owns ``home``: a link in place of a directory the restore writes into fails the restore, and
     nothing is created, moved or handed over through it."""
@@ -958,12 +967,14 @@ def test_the_restore_refuses_a_link_where_it_needs_a_directory(tmp_path: Path, l
     if path.is_dir():
         path.rmdir()
     path.symlink_to(outside)
+    before = listing(base)
     seen: list[Entry] = []
     with pytest.raises(NotADirectoryError):
         contexts.restore(found, str(base), recorder(seen))
     assert sorted(os.listdir(outside)) == ["kept.conf"]
     assert seen == []
-    # refused before the first move: everything is still staged
+    # refused before the first directory is made and the first entry moves: the sandbox is as it was, all is staged
+    assert listing(base) == before
     staged = Path(found.path)
     assert (staged / "transcript" / "projects" / cwd_key(str(base / "work")) / f"{CID}.jsonl").is_file()
     assert (staged / "transcript" / "todos" / f"{CID}-agent.json").is_file()
@@ -973,7 +984,7 @@ def test_the_restore_refuses_a_link_where_it_needs_a_directory(tmp_path: Path, l
 def test_the_restore_refuses_a_missing_claude_directory(tmp_path: Path) -> None:
     base, _ = sandbox(tmp_path)
     (base / "home" / ".claude").rmdir()
-    with pytest.raises(NotADirectoryError):
+    with pytest.raises(FileNotFoundError):
         contexts.restore(link_staging(tmp_path, base), str(base), recorder([]))
     assert not (base / "home" / ".claude").exists()
 

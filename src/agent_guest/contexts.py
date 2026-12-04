@@ -760,28 +760,40 @@ following a link."""
 
 def _open_dir(parent: int, name: str, *, create: bool = False) -> int:
     """``name`` below ``parent`` as a directory descriptor, never through a link (``files.open_dir``); with ``create``
-    a missing one is made (``0700``, root's until the hand-over). A link, a file or a missing directory there is an
-    ``OSError``: the restore fails and the caller fails the sandbox."""
+    a missing one is made (``0700``, root's until the hand-over). A link or a file there is ``NotADirectoryError``, a
+    missing directory ``FileNotFoundError``: the restore fails and the caller fails the sandbox."""
     if create:
         with contextlib.suppress(FileExistsError):
             os.mkdir(name, 0o700, dir_fd=parent)
     try:
         return files.open_dir(parent, name)
     except FilesError as error:
+        if error.code == "not_found":
+            raise FileNotFoundError(errno.ENOENT, error.code, name) from None
         raise NotADirectoryError(errno.ENOTDIR, error.code, name) from None
 
 
-def _target(claude: int, inner: Sequence[str]) -> int:
-    """The directory ``inner`` below the open Claude directory (a new descriptor), each missing part created."""
+def _target(claude: int, inner: Sequence[str], *, create: bool) -> int:
+    """The directory ``inner`` below the open Claude directory (a new descriptor), with ``create`` each missing part
+    created."""
     current = os.dup(claude)
     try:
         for part in inner:
-            parent, current = current, _open_dir(current, part, create=True)
+            parent, current = current, _open_dir(current, part, create=create)
             os.close(parent)
     except BaseException:
         os.close(current)
         raise
     return current
+
+
+def _check(claude: int, inner: Sequence[str]) -> None:
+    """Refuse a link or a file at a part of ``inner`` below the open Claude directory without creating anything; a
+    missing part is created later."""
+    try:
+        os.close(_target(claude, inner, create=False))
+    except FileNotFoundError:
+        pass
 
 
 def _move_into(source: str, target: int, name: str, trash: str) -> None:
@@ -822,7 +834,7 @@ def _enter(parent: int, name: str, levels: list[tuple[int, list[str]]]) -> None:
     anything else that is no directory is not entered."""
     try:
         opened = _open_dir(parent, name)
-    except NotADirectoryError:
+    except (NotADirectoryError, FileNotFoundError):
         return
     levels.append((opened, []))
     levels[-1][1].extend(sorted(os.listdir(opened), reverse=True))
@@ -842,10 +854,14 @@ def restore(found: Staged, base: str, chown: Chown) -> None:
             claude = _open_dir(home, ".claude")
             targets: list[tuple[str, int]] = []
             try:
-                # every target directory is opened before the first move: a refused one leaves the sandbox as it was
-                for top in sorted(os.listdir(transcript_dir)) if os.path.isdir(transcript_dir) else ():
-                    inner = ["projects", cwd_key(f"{base}/{WORK}")] if top == "projects" else [top]
-                    targets.append(("/".join([transcript_dir, *inner]), _target(claude, inner)))
+                # every target is checked before the first directory is made and the first entry moves: a refused
+                # one leaves the sandbox as it was
+                tops = sorted(os.listdir(transcript_dir)) if os.path.isdir(transcript_dir) else []
+                inners = [["projects", cwd_key(f"{base}/{WORK}")] if top == "projects" else [top] for top in tops]
+                for inner in inners:
+                    _check(claude, inner)
+                for inner in inners:
+                    targets.append(("/".join([transcript_dir, *inner]), _target(claude, inner, create=True)))
                 for source, target in targets:
                     for name in sorted(os.listdir(source)) if os.path.isdir(source) else ():
                         _move_into(f"{source}/{name}", target, name, trash)
