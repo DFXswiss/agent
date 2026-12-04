@@ -348,10 +348,11 @@ async def erased_since_use(db: Any, box_id: str) -> bool:
 
 
 async def open_erase(db: Any, box_id: str) -> dict[str, Any] | None:
-    """The running erase of the box (`method`, `started_at`, `mdm_command`, `mdm_sent_at`, `package_command`)."""
+    """The running erase of the box (`method`, `started_at`, `mdm_command`, `mdm_sent_at`, `package_command`,
+    `confirmed_at`)."""
     rows = await _rows(
         db,
-        "SELECT method, started_at, mdm_command, mdm_sent_at, package_command FROM runner.mac_erase"
+        "SELECT method, started_at, mdm_command, mdm_sent_at, package_command, confirmed_at FROM runner.mac_erase"
         " WHERE box_id = %s AND ended_at IS NULL",
         (box_id,),
     )

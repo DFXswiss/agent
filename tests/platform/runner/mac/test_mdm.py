@@ -287,6 +287,8 @@ def test_the_mdm_erase_runs_through_without_a_click() -> None:
 
     seen = asyncio.run(body())
     assert [status.state for status in seen] == ["running", "running", "running", "running", "done"]
+    # confirmed by the MDM from the new enrollment after the acknowledged erase on, the package still pending
+    assert [status.confirmed for status in seen] == [False, False, True, True, True]
     assert [status.detail for status in seen[:3]] == [
         "EraseDevice sent",
         "EraseDevice queued",
@@ -377,7 +379,7 @@ def test_a_package_that_does_not_install_fails_the_erase() -> None:
         advance(clock, mdm)
         return await erase.status(box)
 
-    assert asyncio.run(body()) == Status("failed", "the agent package did not install")
+    assert asyncio.run(body()) == Status("failed", "the agent package did not install", confirmed=True)
 
 
 def test_after_erase_without_keeping_the_state() -> None:
@@ -386,7 +388,9 @@ def test_after_erase_without_keeping_the_state() -> None:
     erasing = Erasing("dfu", clock.at)
     clock.at += timedelta(minutes=30)
     mdm.devices_by_serial[SERIAL] = Device(SERIAL, True, clock.at, clock.at, True)
-    assert asyncio.run(erase.after_erase(box, erasing, keep=False)).detail == "installing the agent package"
+    assert asyncio.run(erase.after_erase(box, erasing, keep=False)) == Status(
+        "running", "installing the agent package", confirmed=True
+    )
     assert erasing.package_command == "cmd-1"
     assert state.saves == 0
 

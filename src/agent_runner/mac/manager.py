@@ -15,7 +15,7 @@
   (`verify`: new host key, new generation, no account but the controller's, no `/workspace`, the helper answers) and
   only then becomes `free`; anything else leaves it `failed` with the reason for the operator. A box that waits for a
   click in Setup Assistant goes to `setup` and its screen is offered (`Deps.offer_screen`) until `agent-runner mac
-  ready`. `done` and `setup` are the eraser's confirmation of the erase, recorded with it
+  ready`. An answer that the erase's source confirmed the erase (`erase.Status.confirmed`) is recorded with it
   (`runner.mac_erase.confirmed_at`); `ready` verifies a box that a task used only after such a confirmed erase since
   that use. A failed MDM erase of a box cabled for DFU falls back to the DFU restore from the controller (`restore`,
   also requested by `restore(name)`: the device request `mac.restore` and `agent-runner mac restore`).
@@ -393,19 +393,18 @@ class Macs:
             except Exception as error:  # a status that cannot be read is asked again next round
                 self.deps.log(f"runner.mac erase_status_failed box={box.name} error={type(error).__name__}")
                 continue
+            if status.confirmed:
+                await records.erase_confirmed(self.deps.db, box.id, self.deps.now())
             if status.state == "failed":
                 if not await self._fall_back(box, way, status.detail or "erase failed"):
                     await self._fail(box, status.detail or "erase failed")
             elif status.state == "setup":
-                await records.erase_confirmed(self.deps.db, box.id, self.deps.now())
                 problem = status.detail or "set the box up, then run agent-runner mac ready " + box.name
                 await records.set_box(self.deps.db, box.id, state="setup", state_since=self.deps.now(), problem=problem)
                 self.deps.log(f"runner.mac setup_needed box={box.name}")
                 await self._offer_screen(box, problem)
-            elif status.state == "done":
-                await records.erase_confirmed(self.deps.db, box.id, self.deps.now())
-                if await self.verify(box):
-                    freed.append(box.name)
+            elif status.state == "done" and await self.verify(box):
+                freed.append(box.name)
         return freed
 
     async def _offer_screen(self, box: Box, problem: str) -> None:
@@ -475,6 +474,20 @@ class Macs:
         self.deps.log(f"runner.mac erased box={box.name} seconds={'-' if seconds is None else seconds}")
         return True
 
+    async def _confirm(self, box: Box) -> None:
+        """An MDM erase that waited for a click in Setup Assistant: the MDM confirms the erase only once it sees the
+        box enroll again, which the click allows. Ask it again; a DFU restore confirmed its erase when it ended."""
+        row = await records.open_erase(self.deps.db, box.id)
+        if row is None or row["confirmed_at"] is not None or row["method"] != "mdm":
+            return
+        try:
+            status = await self.deps.erasers["mdm"].status(box)
+        except Exception as error:  # an MDM that cannot be read confirms nothing; `ready` refuses with the reason
+            self.deps.log(f"runner.mac erase_status_failed box={box.name} error={type(error).__name__}")
+            return
+        if status.confirmed:
+            await records.erase_confirmed(self.deps.db, box.id, self.deps.now())
+
     async def ready(self, name: str) -> Box:
         """The operator finished the set-up of a box (a new box, a restore, a failed one checked): verify it. A box
         that a task used is verified only after an erase its source confirmed since that use (ADR-325 section 7); the
@@ -484,6 +497,8 @@ class Macs:
             raise RunnerError("mac_box_unknown", name)
         if box.state not in ("setup", "failed"):
             raise RunnerError("mac_box_busy", box.state)
+        if box.state == "setup":
+            await self._confirm(box)
         if await records.erased_since_use(self.deps.db, box.id):
             await self.verify(box)
         else:

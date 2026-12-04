@@ -138,8 +138,11 @@ physical Mac mini of a stock of boxes the operator released for it. This chapter
   `generation` differs from the recorded one, no account with UID ≥ 501 but `agentctl`, no `/workspace`, the helper
   answers. Otherwise `failed` with the list of what did not hold (`problem`), and the erase is recorded `failed`. Every
   erase is a row of `runner.mac_erase` (method, start, end, outcome, `confirmed_at`).
-- **Confirmation by the source** (ADR-325 §7): the eraser's `done` or `setup` (MDM: `EraseDevice` acknowledged;
-  restore: `cfgutil restore` exit 0) sets `confirmed_at` of the running erase. The operator's `agent-runner mac ready`
+- **Confirmation by the source** (ADR-325 §7): an eraser answer with `confirmed` (`erase.Status`) sets `confirmed_at`
+  of the running erase, whatever its state. The MDM erase confirms once `EraseDevice` is acknowledged and the box
+  enrolled again after it (also while the package is pending or when it fails); the DFU restore confirms when
+  `cfgutil restore` ended with exit 0 (whatever the MDM follow-up answers). An MDM erase that waits on a Setup Assistant
+  pane is not confirmed yet: `agent-runner mac ready` of a box in `setup` asks the MDM again after the click. `ready`
   verifies a box in `setup` or `failed` only when every allocation of the box was followed by an erase with
   `confirmed_at` that started at or after its release (a box never assigned needs none); otherwise the box keeps its
   state with the problem "no erase confirmed by its source since the last task: run agent-runner mac erase <box>" and

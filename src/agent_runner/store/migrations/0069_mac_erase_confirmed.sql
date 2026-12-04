@@ -1,7 +1,7 @@
 -- The erase of a dedicated Mac confirmed by its source (ADR-325 section 7; 17-dedicated-mac.md section 7).
 --
--- `confirmed_at`: when the eraser first answered that the erase happened - `done` or `setup` of the MDM erase
--- (`EraseDevice` acknowledged) or of the DFU restore (`cfgutil restore` exit 0). The operator's `mac ready` frees a
+-- `confirmed_at`: when the erase's source first confirmed the erase - the MDM acknowledged `EraseDevice` and saw the
+-- box enroll again after it, or the DFU restore ended with exit status 0. The operator's `mac ready` frees a
 -- box that a task used only when an erase started after that use carries it; the box's own answers alone never
 -- suffice. NULL: not confirmed (an erase that never started, failed or still runs).
 --
