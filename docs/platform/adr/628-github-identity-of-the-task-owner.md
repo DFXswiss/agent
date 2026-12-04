@@ -27,12 +27,13 @@ last instruction, not on whose task it is.
    owner is not known on the device acts with no identity (`identity_forbidden`, `identity.OWNER_UNKNOWN`).
 3. **Resolution** (`github.identity.resolve`): the order of ADR-078 section 3 stays; H is the owner. An explicit choice
    (parameter, session, task), the commit's `author`/`committer` and a `subagent.request`'s `github_identity` that name
-   another person's personal record are refused with `identity_forbidden` and the message `identity.FOREIGN`; nothing
-   falls through to another identity.
+   another person's personal record are refused with `identity_forbidden` and the existing message
+   `identity.FORBIDDEN`, as `identity.usable` refused such a record before; nothing falls through to another identity.
 4. **Alarm**: each such refusal of a session's step counts `agent_runner_github_identity_foreign_total` and writes
    `runner.alert github_identity_foreign operation_id= task_id= session_id= source=`; the Grafana rule
-   `agent-runner-github-identity-foreign` (critical, no `for`) fires on any increase within 15 minutes. A stand-in read
-   of a person's own device (pull request status for that person) is refused without the alarm.
+   `agent-runner-github-identity-foreign` (critical, no `for`) fires on any increase within 15 minutes. The rounds of
+   the branch keeper and the outcome reads act for a task and count as well; only a person's own read on their own
+   device (pull request status for that person, `pull_status.Reader.own_read`) is refused without the alarm.
 5. **Hub** (backstop): H2a of the operation registration checks `github_identity` against the task owner, not
    `triggered_by`; `PUT /v1/tasks/{task}/github-identity` requires that the task owner may use the chosen identity, in
    addition to the caller.
@@ -47,6 +48,9 @@ last instruction, not on whose task it is.
   `for_user`).
 - Operations held before the update carry pre-check data resolved for the instructing person; their executor opens
   only the owner's records, so such data no longer opens and the step fails instead of acting.
+- A task or child-session choice stored before the update that names the own account of a person who is not the task
+  owner stays stored: every GitHub step of that task is refused with `FORBIDDEN` and raises the alarm until the owner
+  chooses another identity or Automatic on the task page (`test_owner_identity.py`, the task choice case).
 - Tests: `tests/platform/runner/github/test_owner_identity.py`, `tests/platform/hub/operations/test_github_identity.py`,
   `tests/platform/hub/github/test_tasks.py`; the alert rule's promtool test in
   `deploy/monitoring/alerting/agent-platform.test.yaml`.

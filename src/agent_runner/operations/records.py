@@ -20,7 +20,7 @@ A **held** operation (KOR-25, migration 0015, 05-runner.md section 12 step 3) st
 (`github_connection`, or `github_access` with its next step `held_next`: migration 0019, KOR-65), `held_repo` (the
 checked repository of its `session.status` `waiting` event, if any),
 `held_until` (the request plus 15 min), `held_notified_at` (when its `waiting` event was written), `held_ended_at`
-(when the hold ended: the acting user connected, the session ended, or `held_until` passed) and `held_credential`
+(when the hold ended: the task owner connected, the session ended, or `held_until` passed) and `held_credential`
 (the GitHub generation of the device the last check refused, `credentials.identities.generation`, KOR-47). `actor_id`
 is the acting user stamped at the receipt (migration 0016, HOT-14). It is held while
 `held_until` is set and `held_ended_at` is not (`held`). `owner_id` is read with the row: the task owner of the
@@ -120,8 +120,8 @@ class Operation:
     held_next: dict[str, Any] | None
     """The next step of an operation held for repository access (`github_access`, migration 0019, KOR-65)."""
     actor_id: str | None
-    """The acting user stamped at the receipt (`credentials.acting`): whose personal connection the operation may use;
-    None: nobody's."""
+    """The acting user stamped at the receipt (`credentials.acting`): the person whose instruction the operation
+    carries out, required for any personal connection; None: nobody's."""
     age: float
     """Seconds since the row was written (store clock)."""
     owner_id: str | None = None
@@ -130,7 +130,7 @@ class Operation:
 
     @property
     def held(self) -> bool:
-        """The operation is held for its acting user's GitHub connection (KOR-25, HOT-14)."""
+        """The operation is held for its task owner's GitHub connection (KOR-25, HOT-14, ADR-628)."""
         return self.held_until is not None and self.held_ended_at is None
 
 

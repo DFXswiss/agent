@@ -12,8 +12,9 @@ from typing import Any
 
 import pytest
 
+from agent_runner.contexts import outcomes
 from agent_runner.credentials import acting, cache, identities
-from agent_runner.github import identity, ops, pull_status
+from agent_runner.github import identity, keeper, ops, pull_status
 from agent_runner.metrics import counters
 from agent_runner.operations import register
 from agent_runner.operations.extensions import CheckFailed, PrecheckRequest
@@ -99,11 +100,11 @@ def test_a_choice_of_another_persons_own_account_is_refused_counted_and_logged(s
         await env.add_ck(owner=BOB)
         bobs = hub.add(identity_body(login="bob-two", user_id=302), owner=BOB, author="bob")
         failed = await refusal(request_of(env, params={"github_identity": bobs}))
-        assert (failed.code, failed.message) == ("identity_forbidden", identity.FOREIGN)
+        assert (failed.code, failed.message) == ("identity_forbidden", identity.FORBIDDEN)
         await choose(env.pool, session_choice=bobs)
-        assert (await refusal(request_of(env))).message == identity.FOREIGN
+        assert (await refusal(request_of(env))).message == identity.FORBIDDEN
         await choose(env.pool, task_choice=bobs)
-        assert (await refusal(request_of(env, actor=ALICE))).message == identity.FOREIGN
+        assert (await refusal(request_of(env, actor=ALICE))).message == identity.FORBIDDEN
         assert foreign_total(env) == 3
         lines = [line for line in env.log().splitlines() if "github_identity_foreign" in line]
         assert [line.rsplit("source=", 1)[1] for line in lines] == ["param", "session", "task"]
@@ -147,15 +148,19 @@ def test_an_unknown_owner_or_no_instruction_acts_with_no_identity(store_dsn: str
     run(store_dsn, body)
 
 
-def test_a_stand_in_read_of_a_persons_own_device_is_refused_without_the_alarm() -> None:
+def test_only_a_persons_own_read_is_refused_without_the_alarm() -> None:
+    """The pull status a person reads on their own device raises no alarm; the stand-ins of the branch keeper and of
+    the outcome reads act for a task and are counted like every step."""
     context = SimpleNamespace()
-    stand_in = pull_status.Reader(BOB)
-    assert stand_in.owner_id == BOB
-    refused = identity.foreign(context, stand_in, "task")
-    assert (refused.code, refused.message) == ("identity_forbidden", identity.FOREIGN)
+    own_read = pull_status.Reader(BOB)
+    assert (own_read.owner_id, own_read.own_read) == (BOB, True)
+    refused = identity.foreign(context, own_read, "task")
+    assert (refused.code, refused.message) == ("identity_forbidden", identity.FORBIDDEN)
     assert identity.foreign_total(context, 0) == 0
+    for stand_in in (keeper.Stand(BOB, owner_id=ALICE), outcomes.Reader(BOB, owner_id=ALICE)):
+        assert identity.foreign(context, stand_in, "task").message == identity.FORBIDDEN
     refused = identity.foreign(context, SimpleNamespace(id="op-1"), "param")  # no log stream: counted only
-    assert identity.foreign_total(context, 0) == 1
+    assert identity.foreign_total(context, 0) == 3
 
 
 def test_a_subagent_may_not_be_given_another_persons_own_account(store_dsn: str) -> None:
@@ -168,7 +173,7 @@ def test_a_subagent_may_not_be_given_another_persons_own_account(store_dsn: str)
         session = session_of(ALICE)
         with pytest.raises(CheckFailed) as failed:
             await register.attribution(env.context, session, operation, {"github_identity": bobs})
-        assert failed.value.message == identity.FOREIGN
+        assert failed.value.message == identity.FORBIDDEN
         assert foreign_total(env) == 1
         assert await register.attribution(env.context, session, operation, {"github_identity": alices}) == {
             "github_identity": alices

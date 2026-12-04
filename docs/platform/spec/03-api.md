@@ -1081,8 +1081,11 @@ choice (parameter, session, task) the human may not use is `identity_forbidden` 
 does not open is `github_not_connected` and held below; without any usable identity the operation is held for the
 connection - on a device that may hold the acting human's credential key (a `cred` reader of that human in the
 verified logs); on any other device that connection can never arrive, and the operation is rejected at once with
-`identity_unavailable` naming the cause and the repair (ADR-082 section 9.1). The acting human is the acting user of ADR-070 (stamped at receipt; without one the operation is rejected
-with `github_not_connected`); a default whose record does not open holds the operation.
+`identity_unavailable` naming the cause and the repair (ADR-082 section 9.1). The acting human is the task owner
+(ADR-628); the operation still needs the acting user of ADR-070 (stamped at receipt; without one the operation is
+rejected with `github_not_connected`), whose own account it never uses when that person is not the owner: an explicit
+choice of another person's own account is `identity_forbidden`, counted and alerted
+(`runner.alert github_identity_foreign`); a default whose record does not open holds the operation.
 Idempotency key (KOR-28): the dedupe fields of a type apply whether or not the session passes a key, so a new key
 never repeats an operation. The key only marks a repetition as the same request: the same key with the same content
 is a duplicate by the fields; for a type with dedupe fields, the same key for other content of the same task and
@@ -1111,7 +1114,7 @@ original released its slot (`failed`, `expired`), or with other content (e.g. an
 | `github.update_issue` | `{repo,number,state?,state_reason?,title?,body?,labels?}` | allow-list (when set); number ≥ 1; at least one of `state`, `title`, `body`, `labels` (`params_invalid`); `state` `open`/`closed`; `state_reason` only together with a fitting `state` (`reopened` with `open`, `completed`/`not_planned` with `closed`); title 1–256; body ≤ 65536; `labels` replaces every label of the issue (`[]` removes all) | – (setting values is idempotent) | – | `{number,url,state,state_reason,title,labels}` |
 | `github.update_pull_request` | `{repo,number,title?,body?,draft?,labels?}` | allow-list (when set); number ≥ 1; at least one of `title`, `body`, `draft`, `labels` (`params_invalid`); title 1–256; body ≤ 65536 and the comment gate's visible rule (ADR-382, as for `github.create_pull_request`); `draft` `true` turns the pull request into a draft, `false` marks it ready for review; `labels` as for `github.update_issue` (replaces every label); no field closes, merges or approves – every other key is `params_invalid` (HOT-30) | – (setting values is idempotent) | – | `{number,url,title,state,draft,labels}`: the pull request after the change |
 | `github.list_pull_requests` | `{repo,state?,base?,sort?,direction?,per_page?,page?}` | allow-list (when set); `state` `open`(default)/`closed`/`all`; `base` branch syntax; `sort` `created`(default)/`updated`; `direction`, `per_page`, `page` as for `github.list_issues` | – | – | `{pull_requests:[{number,title,state,draft,author,head,base,created_at,updated_at,url}],next_page,truncated}` |
-| `github.request_connection` | `{}` | none; the acting user's GitHub connection is the subject (held while missing on a device that may receive it, else `identity_unavailable` at once, below) | – | – | `{login}` of the connected account |
+| `github.request_connection` | `{}` | none; the task owner's GitHub connection is the subject (ADR-628) (held while missing on a device that may receive it, else `identity_unavailable` at once, below) | – | – | `{login}` of the connected account |
 | `subagent.request` | `{purpose,prompt,model_id?}` | purpose 1–200, prompt 1–32768 chars; `model_id` from the allowed list of the parent session's access kind (checked by the runner against the model catalog ⇒ `model_not_allowed`) | parent session, sha256(purpose‖prompt) | 10 min | `{session_id}` (hub creates the child session; H4 limits are the hub's settings depth, running children per task and children per task, ADR-088 §2, `limit_exceeded`; the request is the child's first instruction, `instruction_id` = its operation ID) |
 | `github.request_connection` | `{}` | none; the task owner's GitHub connection is the subject (held while missing on a device that may receive it, else `identity_unavailable` at once, below) | – | – | `{login}` of the connected account |
 | `subagent.request` | `{purpose,prompt,model_id?,github_identity?,profile?}` (`github_identity`: the child session's identity, usable by the acting human, else `identity_forbidden`; KOR-47; `profile`: the child's rights profile, within the requesting session's effective rights, else `rights_denied`, ADR-094 §1 – registered as `child_profile`) | purpose 1–200, prompt 1–32768 chars; `model_id` from the allowed list of the parent session's access kind (checked by the runner against the model catalog ⇒ `model_not_allowed`) | parent session, sha256(purpose‖prompt) | 10 min | `{session_id}` (hub creates the child session; H4 limits are the hub's settings depth, running children per task and children per task, ADR-088 §2, `limit_exceeded`; the request is the child's first instruction, `instruction_id` = its operation ID) |
@@ -1146,12 +1149,12 @@ only `https:` URLs.
 Held operations (KOR-25, ADR-066, `05-runner.md` §12): when the formal check or the pre-check of a `github.*` type
 fails with `github_not_connected` (a repository outside a workgroup's list stays `repo_not_allowed` and is rejected at
 once), the runner does not reject the operation but holds it for up to
-15 minutes and asks the acting user in the task's chat (`session.status` `waiting` with `for_user`, §10; without an
-acting user it is rejected at once and uses nobody's connection, HOT-14); the MCP call answers
+15 minutes and asks the task owner in the task's chat (`session.status` `waiting` with `for_user`, §10, ADR-628;
+without an acting user it is rejected at once and uses nobody's connection, HOT-14); the MCP call answers
 `pending` after its 20 s and the result arrives with `operation.finished`. After 15 minutes the operation is rejected
-with `github_not_connected` ("The person who gave this instruction did not connect GitHub within 15 minutes."). At most 3 held operations
+with `github_not_connected` ("The task owner did not connect GitHub within 15 minutes."). At most 3 held operations
 per session (more are rejected at once) and at most one `waiting` event per session per 60 s. `github.request_connection` lets a session ask for the connection without another type: held
-while the acting user is not connected and the device may receive that connection (a `cred` reader of the user, or a
+while the task owner is not connected and the device may receive that connection (a `cred` reader of the user, or a
 certified platform device while the platform key can bring the user's key, ADR-470; judged again on refreshed logs), `identity_unavailable` at once on any other device, else `{login}` at once.
 
 Held for access (KOR-65, rule E-29, ADR-077): a repository-level pre-check that GitHub refuses for access - `404`, or
@@ -1159,7 +1162,7 @@ a `403` for an organisation's OAuth App restriction, its ban of classic tokens o
 same way with `waiting_for:"github_access"` and `next {action, owner, url?}`: `connect` (a GitHub App token while the
 OAuth App is set up), `install_app`, `approve_app`, `authorize_sso`, `new_token` or `check_access` (the account itself
 has no access); the error message names the same step. The runner checks the access again every 30 s and at once
-when a new credential of the acting user arrives, so the operation goes on by itself once the step is done at GitHub;
+when a new credential of the task owner arrives, so the operation goes on by itself once the step is done at GitHub;
 after 15 minutes it is rejected with `repo_not_accessible`, the timeout text and the step. Any other GitHub failure of
 a pre-check stays `upstream_error`.
 
@@ -1211,9 +1214,9 @@ operation's result (decrypted from its `operation.result` event) with `status:"d
 | `settings.workgroup` | `{repositories,protected_branches,pr_draft_default}` (latest wins) |
 | `rules.org` / `rules.workgroup` | `{text}`: the rules of the organization (org scope, header `wg`, `task`, `session`, `ref` empty, right org admin) or of the workgroup (wg scope, header `wg` = `scope_id`, `task`, `session`, `ref` empty, right wg write) for every new session there; Markdown of at most 20 000 characters, no NUL, no line that starts with `# Level `; `""` removes them; the newest event by `scope_seq` wins (ADR-478 §2) |
 | `session.output` | journal body of `session.output` |
-| `session.tool` / `session.hook` / `session.file` / `session.terminal` / `session.status` | journal bodies (§7.2); `session.status` = `{state,reason,details?}` for errors and states, or `{state:"waiting",waiting_for,operation_id,operation_type,repo?,for_user?,until}` while the runner holds an operation of the session for the person who gave the instruction (§9, KOR-25, HOT-14): `waiting_for` `github_connection` (that person has no usable GitHub connection) or `github_access` (that person's connection does not reach the repository, KOR-65: with `next {action, owner, url?}`, the one step, `url` built by the runner from its configured GitHub web URL); `for_user` = that person, the acting user (05-runner.md §12 step 3; a body without it, from an older runner, means the task owner); `repo` is left out for types without one; `until` = receipt + 15 min; only platform-checked values, never text of the session |
+| `session.tool` / `session.hook` / `session.file` / `session.terminal` / `session.status` | journal bodies (§7.2); `session.status` = `{state,reason,details?}` for errors and states, or `{state:"waiting",waiting_for,operation_id,operation_type,repo?,for_user?,until}` while the runner holds an operation of the session for the task owner (§9, KOR-25, HOT-14, ADR-628): `waiting_for` `github_connection` (that person has no usable GitHub connection) or `github_access` (that person's connection does not reach the repository, KOR-65: with `next {action, owner, url?}`, the one step, `url` built by the runner from its configured GitHub web URL); `for_user` = that person, the task owner (05-runner.md §12 step 3, ADR-628; a body without it, from an older runner, means the task owner); `repo` is left out for types without one; `until` = receipt + 15 min; only platform-checked values, never text of the session |
 | `operation.params` | `{operation_id,type,params,idempotency_key?}` |
-| `operation.result` | `{operation_id,status,connection_of?,result?,error?}`; `connection_of` = the user whose own personal connection (GitHub) the executed operation used - the acting user, never anybody else (HOT-14, ADR-070) |
+| `operation.result` | `{operation_id,status,connection_of?,result?,error?}`; `connection_of` = the user whose own personal connection (GitHub) the executed operation used - the task owner, never anybody else (HOT-14, ADR-070, ADR-628) |
 | `platform.read` | `{tool,arguments,result_count}` |
 
 ## 11. Error codes (HTTP status)

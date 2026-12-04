@@ -6,21 +6,22 @@
 `operations`) and by a scan every `PERIOD_S`:
 
 1. **Checks** (`_check`): workgroup settings of the latest verified `settings.workgroup` event (defaults otherwise),
-   whether a GitHub identity may be available for the acting user (`github.identity.available`, KOR-47; the acting
-   user is `credentials.acting`'s, HOT-14: the person whose instruction started the turn, stamped at the receipt -
-   never the task owner as such), the task's commits, then the formal checks (`checks.check`), the type enabled on
-   this device (an executor, and a pre-check for `extensions.NEEDS_PRECHECK`, else `unknown_type`), the type's
-   pre-check (`extensions.PRECHECKS`; any error other than `CheckFailed` is `upstream_error`; every `github.*`
-   pre-check first resolves the identity the operation acts with, `github.identity`) and the attribution
-   (`register.attribution`: the identity of a `subagent.request`). The guest's `local_check:"rejected"` skips them:
-   its error is binding. An operation that needs a personal connection (`acting.needs`) without an acting user
-   (prompts of more than one person in the turn, or none known) is rejected at once with `github_not_connected` and
-   `acting.NO_ACTOR`: it never uses anybody's connection and is never held.
+   whether a GitHub identity may be available for the task owner (`github.identity.available`, KOR-47, ADR-628; the
+   acting user is `credentials.acting`'s, HOT-14: the person whose instruction started the turn, stamped at the
+   receipt, required for any personal connection, whose own account is used only when that person is the owner), the
+   task's commits, then the formal checks (`checks.check`), the type enabled on this device (an executor, and a
+   pre-check for `extensions.NEEDS_PRECHECK`, else `unknown_type`), the type's pre-check (`extensions.PRECHECKS`;
+   any error other than `CheckFailed` is `upstream_error`; every `github.*` pre-check first resolves the identity the
+   operation acts with, `github.identity`) and the attribution (`register.attribution`: the identity of a
+   `subagent.request`). The guest's `local_check:"rejected"` skips them: its error is binding. An operation that needs
+   a personal connection (`acting.needs`) without an acting user (prompts of more than one person in the turn, or none
+   known) is rejected at once with `github_not_connected` and `acting.NO_ACTOR`: it never uses anybody's connection
+   and is never held.
 
 1a. **Hold** (`_hold`, KOR-25, 05-runner.md section 12 step 3): a `github.*` operation whose checks fail only with
    `github_not_connected` is not registered but held (state `received`, `held_*` columns of migration 0012): `until`
    = the request plus `HOLD_S`, and one `session.status` event `{state:"waiting", waiting_for:"github_connection",
-   operation_id, operation_type, repo?, for_user, until}` (`for_user`: the acting user, who is asked to connect;
+   operation_id, operation_type, repo?, for_user, until}` (`for_user`: the task owner, who is asked to connect, ADR-628;
    device-authored, workgroup scope of the session; only checked
    values: a known type, a repository of valid form, device times). Every scan checks it again, and a stored `github`
    credential of anyone wakes the pipeline at once (`credentials.cache.subscribe_stored`); when the check no longer
@@ -75,7 +76,7 @@
    starts (the daemon stopped during the executor) ends `failed` `timeout`, `retryable:true`: it is never executed
    twice.
 5. **Result** (`_finish`): in **one** transaction the outbox `event` `operation.result` (encrypted `{operation_id,
-   status, connection_of?, result|error}`; `connection_of`: for a type that needs a personal connection, the acting user
+   status, connection_of?, result|error}`; `connection_of`: for a type that needs a personal connection, the task owner
    - the only person whose connection its checks and executor used or could use, HOT-14), then the
    `operation_transition` (`succeeded`/`failed` with `result_event_id`), and the answer stored with the row; then `POST
    /v1/pending/{id}/answer`. A result that does not fit into an event (E8) ends `failed` `size_exceeded`. A result with
@@ -216,7 +217,7 @@ WAITING_TEXTS = {
 GITHUB_WAIT_API = 3
 """`model_fallback.api` of a hub that takes `cause` in the item `session_wait` (the GitHub quota wait, HOT-52)."""
 TIMEOUT_MESSAGES = {
-    "github_connection": "The person who gave this instruction did not connect GitHub within 15 minutes.",
+    "github_connection": "The task owner did not connect GitHub within 15 minutes.",
     "github_access": "The person who gave this instruction did not give the GitHub connection access to the"
     " repository within 15 minutes.",
 }
@@ -228,7 +229,7 @@ FULL_MESSAGES = {
 }
 """The answer to an operation beyond `HOLD_MAX` (a fixed platform text)."""
 ACCESS_RECHECK_S = 30.0
-"""An operation held for repository access asks GitHub again at most this often while the acting user's credential
+"""An operation held for repository access asks GitHub again at most this often while the task owner's credential
 is unchanged (an installation, an organisation's approval or an SSO authorisation changes nothing the runner sees)."""
 NOT_CONNECTED_MESSAGE = checks.NOT_CONNECTED
 SESSION_ENDED = frozenset({"stopping", "stopped", "failed"})

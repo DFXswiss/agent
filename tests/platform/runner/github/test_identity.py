@@ -623,7 +623,8 @@ def test_the_not_reader_message_names_the_explicit_confirmation_as_repair() -> N
     message = identity.NOT_READER
     assert '`agent-platform org catch-up --org <org_id> --trust "<org name>"`' in message
     assert "Settings > Connected agents > Organizations to confirm" in message
-    assert "also not your own as an admin" in message
+    # ADR-628: the owner's connection, named in the third person
+    assert "also not the owner's own as an admin" in message
     assert "rotate --force" not in message
     assert "use the agent tool once" not in message
 

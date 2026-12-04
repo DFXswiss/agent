@@ -34,7 +34,7 @@ CONTRACTS = Path(__file__).resolve().parents[4] / "contracts"
 SCHEMAS = SchemaSet(CONTRACTS)
 REPO = "example-org/example-repo"
 COMMENT = {"repo": REPO, "number": 7, "body": "Looks good."}
-TIMEOUT = "The person who gave this instruction did not connect GitHub within 15 minutes."
+TIMEOUT = "The task owner did not connect GitHub within 15 minutes."
 Json = dict[str, Any]
 
 

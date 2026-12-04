@@ -13,8 +13,9 @@
   another person, is not used), any other record by its ID (`acting.opened_identity`; a personal record only of the
   task owner). `data_client` takes the resolved identity when the data names one, else the owner's primary record
   (`actor_client`).
-- No acting user, no cached or fetchable record, a record that does not open or a body without a usable token is
-  `NotConnected`; a hub that cannot be asked for a missing record is `GitHubError("unreachable")` (retryable).
+- No acting user, no known task owner, no cached or fetchable record, a record that does not open or a body without a
+  usable token is `NotConnected`; a hub that cannot be asked for a missing record is `GitHubError("unreachable")`
+  (retryable).
 - `executor(body)`: a `403` that refuses access (SAML single sign-on, an organisation's restriction, a right the token
   lacks) is `repo_not_accessible` with the one next step in its message (`reach`, KOR-65); everything else is
 - `failure(error, not_found=...)`: the operation failure of a `GitHubError`: `401` -> `github_not_connected`, `404`
@@ -63,7 +64,7 @@ SSO_REQUIRED = (
 
 
 class NotConnected(Exception):
-    """The acting user has no usable GitHub credential on this device."""
+    """The task owner has no usable GitHub credential on this device."""
 
 
 def quota_owner(body: Mapping[str, Any], label: str) -> str:
@@ -145,7 +146,7 @@ async def identity_client(context: Any, operation: Operation, data: Mapping[str,
 def data_client(
     context: Any, operation: Operation, data: Mapping[str, Any]
 ) -> AbstractAsyncContextManager[GitHubClient]:
-    """The resolved identity's client when the pre-check data names one, else the acting user's primary record."""
+    """The resolved identity's client when the pre-check data names one, else the task owner's primary record."""
     return identity_client(context, operation, data) if "github_identity" in data else actor_client(context, operation)
 
 

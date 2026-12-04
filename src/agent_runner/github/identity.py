@@ -9,11 +9,15 @@ identity at all (`github_not_connected`; the pipeline rejects it at once); a ses
 with none either (`identity_forbidden`, `OWNER_UNKNOWN`). Every opening of a record goes through
 `credentials.acting` (`acting.opened`, `acting.opened_identity`).
 
-**Alarm** (`foreign`): an explicit choice (parameter, session or task) naming another person's personal record is
-refused (`identity_forbidden`, `FOREIGN`) and counted (`agent_runner_github_identity_foreign_total`, Grafana rule
-`agent-runner-github-identity-foreign`) with the log line `runner.alert github_identity_foreign operation_id=
-task_id= session_id= source=`. The executors refuse the same at the opening (`ops.identity_body`), so data written by
-an older pre-check never reaches another person's token.
+**Alarm** (`foreign`): an explicit choice (parameter, session or task; a commit's author or committer; a subagent's
+identity) naming another person's personal record is refused as before (`identity_forbidden`, `FORBIDDEN`, the
+refusal `usable` gives such a record) and in addition counted (`agent_runner_github_identity_foreign_total`, Grafana
+rule `agent-runner-github-identity-foreign`) with the log line `runner.alert github_identity_foreign operation_id=
+task_id= session_id= source=`; also in the rounds of the branch keeper and the outcome reads, whose stand-in
+operations act for the task. Only a person's own read on their own device (`pull_status.Reader`, `own_read`) is
+refused without the alarm. A choice stored before ADR-628 that names a writer's own account stays stored; every step
+of that task is refused and alerted until the owner chooses again. The executors refuse the same at the opening
+(`ops.identity_body`), so data written by an older pre-check never reaches another person's token.
 
 **Usable** (`usable`): for an operation of a task in organization O and workgroup W, an identity record is usable by H
 when it is H's own (owner = H, source `own`), a company record of O enabled for W (`selection.enabled`, ADR-113) while
@@ -22,7 +26,7 @@ organization (`config.operator_github_org`, ADR-078 section 7) of another organi
 user member of that organization (`operator`). Never another person's personal record and never another
 organization's. **In a private organization** (the `private` flag of O's verified genesis, ADR-113 section 1) only
 H's own record is usable: no company record, no default, no operator's account - every `github.*` write acts with the
-connection of the person who gave the instruction, and without one the operation waits for it. An organization whose
+connection of the task owner, and without one the operation waits for it. An organization whose
 log is not loaded counts as private. The owner and its kind come from the verified record (`credentials.identities`);
 a hub cannot change them. `usable_in` reads the enablement for one record and calls `usable`.
 
@@ -74,7 +78,7 @@ whether it is H's primary record) and H (`acting_user`); the executors open exac
 (`ops.identity_client`), and the registration carries `github_identity` (`operations.register`).
 
 `available(conn, operation, session)` is the formal check's cheap answer whether any GitHub identity may exist for the
-operation on this device (a cached `github` record of the acting user, any cached identity record, a choice or a
+operation on this device (a cached `github` record of the task owner, any cached identity record, a choice or a
 default); the resolution decides.
 """
 
@@ -114,20 +118,15 @@ OTHER_ACCOUNT = "The GitHub identity's token belongs to another GitHub account t
 ACCOUNT_FAILED = "The GitHub account of the identity could not be checked."
 NOT_READER = (
     "The task owner's own GitHub connection can never reach this device: the verified membership logs do not make it"
-    " a reader of the owner's credentials, so waiting does not help. The causes and the owner's repair: you are no"
-    " member of an organization"
-    " this device serves; you have no own access to a workgroup it serves (an admin's inherited read does not count,"
-    " also not your own as an admin: give yourself or ask an admin for explicit access); an admin admitted you"
-    " without your own join (join again with your own invitation); the agent that joined an organization for you was"
-    " replaced or disconnected and you have not confirmed that organization since (confirm it by name with"
+    " a reader of the owner's credentials, so waiting does not help. The causes and the owner's repair: the owner is"
+    " no member of an organization this device serves; the owner has no own access to a workgroup it serves (an"
+    " admin's inherited read does not count, also not the owner's own as an admin: the owner gives themselves or asks"
+    " an admin for explicit access); an admin admitted the owner without the owner's own join (the owner joins again"
+    " with their own invitation); the agent that joined an organization for the owner was replaced or disconnected and"
+    " the owner has not confirmed that organization since (the owner confirms it by name with"
     ' `agent-platform org catch-up --org <org_id> --trust "<org name>"`, or in the web app under Settings > Connected'
-    " agents > Organizations to confirm; the catch-up then gives this device your credentials). Until then a company"
-    " account enabled for this workgroup can act (`github.list_identities`)."
-)
-FOREIGN = (
-    "The chosen GitHub identity is another person's own account. A task acts on GitHub only with an identity of the"
-    " task or of its owner. Next step for the task owner: choose the owner's own account, a company account enabled"
-    " for this workgroup or Automatic for the task on its page."
+    " agents > Organizations to confirm; the catch-up then gives this device the owner's credentials). Until then a"
+    " company account enabled for this workgroup can act (`github.list_identities`)."
 )
 OWNER_UNKNOWN = (
     "The owner of this task is not known on this device, so no GitHub identity may be used. Nothing was sent to GitHub;"
@@ -147,9 +146,10 @@ class Resolved:
     owner: str
     owner_kind: str
     primary: bool
-    """The acting user's primary record (`acting.opened`)."""
+    """The task owner's primary record (`acting.opened`)."""
     source: str
     acting_user: str
+    """H of ADR-078: the task owner (ADR-628; the key keeps its name in the pre-check data)."""
     version: int = 0
     """The record's version (the key of the account check)."""
     account: object = None
@@ -170,7 +170,7 @@ class Resolved:
 CURRENT: ContextVar[Resolved] = ContextVar("github_identity")
 """The identity resolved for the pre-check that is running (`resolved`)."""
 KEY_ABSENT: ContextVar[bool] = ContextVar("github_key_absent", default=False)
-"""The acting user's own record exists but this device holds no `CK` to open it (the resolution that is running)."""
+"""The task owner's own record exists but this device holds no `CK` to open it (the resolution that is running)."""
 KEY_MISSING = (
     "The GitHub connection of the task owner exists, but this device has not received the owner's credential key"
     " yet; the operation waits for it and continues by itself once the key arrives."
@@ -213,15 +213,12 @@ def foreign_total(context: Any, _dropped: int) -> int:
     return foreign_counts(context).total
 
 
-STAND_IN = "00000000-0000-0000-0000-000000000000"
-"""The ID of a stand-in operation (`pull_status.Reader`: a person's own read on their device, no session's step)."""
-
-
 def foreign(context: Any, operation: Any, source: str) -> CheckFailed:
-    """Count and log a refused use of another person's personal record (module docstring, "Alarm"); the refusal. A
-    stand-in read of a person's own device (`STAND_IN`) is refused without the alarm: no session asked for it."""
-    if getattr(operation, "id", None) == STAND_IN:
-        return CheckFailed("identity_forbidden", message=FOREIGN)
+    """Count and log a refused use of another person's personal record (module docstring, "Alarm"); the refusal
+    (`forbidden`). A person's own read on their own device (an operation with `own_read`, `pull_status.Reader`) is
+    refused without the alarm: no step of a task asked for it."""
+    if getattr(operation, "own_read", False):
+        return forbidden()
     foreign_counts(context).total += 1
     log = getattr(context, "log", None)
     if log is not None:
@@ -231,7 +228,7 @@ def foreign(context: Any, operation: Any, source: str) -> CheckFailed:
             f" source={source}\n"
         )
         log.flush()
-    return CheckFailed("identity_forbidden", message=FOREIGN)
+    return forbidden()
 
 
 def person(operation: Any) -> str:
@@ -427,11 +424,11 @@ async def _operator(context: Any, book: OrgBook, request: PrecheckRequest, user:
 
 @dataclass(frozen=True)
 class Keyed:
-    """A record holding a signing key that the acting user may use (`keyed`, FIX-03)."""
+    """A record holding a signing key that the task owner may use (`keyed`, FIX-03)."""
 
     found: Identity
     source: str | None
-    """Why the acting user may act with it (`usable`, with the workgroup's enablement); None: it only lends its key to
+    """Why the task owner may act with it (`usable`, with the workgroup's enablement); None: it only lends its key to
     commits of its own GitHub account (FIX-02, the owner is checked, not the record's enablement)."""
     account: int
     login: str
@@ -442,7 +439,7 @@ class Keyed:
 
 
 def signer_owners(context: Any, book: OrgBook, user: str, org_id: str) -> list[str]:
-    """The owners whose records may sign for the acting user (FIX-02): the user, the task's organization and the
+    """The owners whose records may sign for the task owner (FIX-02): the user, the task's organization and the
     operator's organization while the user may use their records (`usable`; never in a private organization)."""
     owners = [user]
     for owner in dict.fromkeys(item for item in (org_id, operator_org(context)) if item is not None):
@@ -527,7 +524,7 @@ async def keyed_writer(
     skip: str | None = None,
     through_fork: bool = False,
 ) -> Keyed | None:
-    """The first record the acting user may act with (`own` or `task_org`; the operator's account only stands in for
+    """The first record the task owner may act with (`own` or `task_org`; the operator's account only stands in for
     a person without an own account) that holds a signing key and may write `repo` (`may_write`, with `through_fork`
     also through its fork); `skip`: a record ID left out. In a pre-check the first answer for `repo` is kept (`SCANS`)
     and reused whenever it is not the record left out."""
@@ -552,7 +549,7 @@ async def keyed_writer(
 
 
 async def own_signs(context: Any, operation: Any, session: Any, book: OrgBook, own: Resolved) -> bool:
-    """Commits of the acting user's primary record are signed: the record holds a key, or a cached record of the same
+    """Commits of the task owner's primary record are signed: the record holds a key, or a cached record of the same
     GitHub account that the user may use does and its token is that account's (`signs_for`, FIX-02)."""
     if own.keyed:
         return True

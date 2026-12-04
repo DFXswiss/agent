@@ -41,20 +41,21 @@ Pre-check (before the dedupe tag, so the snapshot decides the dedupe fields):
 
 Commit identity (KOR-47, ADR-078 sections 4 and 5; checked first, before the repository, `commit_identity`): the
 pre-check runs after the resolution of the acting identity (`identity.resolved`). `committer` (an identity ID, default
-the acting identity) and `author` (default the committer) must each be usable by the acting user (`identity.usable`;
-`identity_forbidden`, also when the hub refuses the record with `403`); a record that is gone, refused or does not open
+the acting identity) and `author` (default the committer) must each be usable by the task owner (ADR-628;
+`identity.usable`; `identity_forbidden`, also when the hub refuses the record with `403`; another person's own record
+also raises the alarm `identity.foreign`); a record that is gone, refused or does not open
 with a valid `login` and `user_id` is `identity_unavailable`, and so is a token GitHub names another account for
 (`GET /user`, `identity.check_account`). `co_authors` (user IDs; duplicates are refused by the formal checks) must
 each be a human who instructed the task (the author of a delivered prompt stored here, `credentials.acting.
 instructors`; else `identity_forbidden`) with an own primary identity that is no copy of the operator's account
 (`people.account`, login and account ID only; else `identity_unavailable`). A commit is **always signed** (FIX-03):
 with the committer identity's own key, or else (FIX-02, `account_signer`) the key of another record of the **same
-account** the acting user may use - the acting user's primary record or a cached own or company record - whose key is
+account** the task owner may use - the task owner's primary record or a cached own or company record - whose key is
 registered at that account, so GitHub verifies the commit. Without any such key the commit is refused
 `identity_unavailable` (`NO_KEY`), never left unsigned. `signing:"none"` leaves it unsigned only while the workgroup's
 settings allow unsigned commits (`unsigned_commits`, default false), else it is `identity_forbidden`
 (`UNSIGNED_POLICY`). Both refusals name the next step: for `none` with a committer whose commits are signed, to leave
-`none` out (`KEEP_SIGNED`); otherwise (`_next_step`) the record to commit with instead - one the acting user may act
+`none` out (`KEEP_SIGNED`); otherwise (`_next_step`) the record to commit with instead - one the task owner may act
 with that holds a signing key and may write the repository (`identity.keyed_writer`; itself first, else through its
 fork) - or what a person can do. The
 signer is the record whose key signs. The data keeps author and committer as `{name: login, email:
@@ -365,7 +366,7 @@ async def _person(
     request: PrecheckRequest, book: OrgBook, identity_id: object, resolved: identity.Resolved
 ) -> dict[str, Any]:
     """`{name, email, signing, data, account, operator}` of the identity `identity_id` (None: the acting identity);
-    `operator`: the record is used as the operator's account of E-06 - the acting user may use it only as `operator`
+    `operator`: the record is used as the operator's account of E-06 - the task owner may use it only as `operator`
     (`identity.usable`) and it holds the operator's token (`source:"operator"`, ADR-053)."""
     data, version, source = resolved.data(), resolved.version, resolved.source
     if identity_id is not None:
@@ -450,8 +451,8 @@ async def _keyed(request: PrecheckRequest, data: Mapping[str, Any], account: int
 async def account_signer(
     request: PrecheckRequest, book: OrgBook, resolved: identity.Resolved, account: int
 ) -> dict[str, Any] | None:
-    """Another record of the same GitHub account that the acting user may use and that holds a signing key (FIX-02):
-    the acting user's primary record, then the records of the user, the task organization and the operator
+    """Another record of the same GitHub account that the task owner may use and that holds a signing key (FIX-02):
+    the task owner's primary record, then the records of the user, the task organization and the operator
     organization - the cached ones first (listed at the hub when none of an owner is cached), and only when none of
     them holds a key the owners' lists read again at the hub (a key added since the last listing). Its key is
     registered at that account, so GitHub verifies the commit as that account's. None when there is none."""
@@ -552,7 +553,7 @@ async def commit_identity(request: PrecheckRequest) -> dict[str, Any]:
 
 
 async def _next_step(request: PrecheckRequest, book: OrgBook, committer: Mapping[str, Any]) -> str:
-    """The identity to commit with instead (FIX-03): one the acting user may act with that holds a signing key and may
+    """The identity to commit with instead (FIX-03): one the task owner may act with that holds a signing key and may
     write the repository (`identity.keyed_writer`) - one that writes it itself first, else one that writes through
     its fork (HOT-33, the session names it explicitly) - or what a person can do when there is none."""
     repo = str(request.params["repo"])
