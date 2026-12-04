@@ -480,8 +480,12 @@ class Account:
         own = (self.user_id, self.actor)
         bound = max((epoch for epoch, _key, wrapper in wraps if wrapper in own), default=0)
         if any(epoch > bound for epoch, _key, _wrapper in wraps):
-            # an agent of the user no verified log revokes is active: its epoch is no former agent's
-            active = set(self.former_agents()) - revoked_agents([log.state for log in self.user_logs()])
+            # an agent of the user that no verified log of the user's orgs revokes is active: its epoch is no former
+            # agent's; while a log is missing a revocation in it could change that verdict, so no agent counts
+            logs = self.all_user_logs()
+            active: set[str] = set()
+            if logs is not None:
+                active = set(self.former_agents()) - revoked_agents([log.state for log in logs])
             bound = max([bound, *(epoch for epoch, _key, wrapper in wraps if wrapper in active)])
         kept: dict[int, tuple[bytes, bool]] = {}
         for epoch, key, wrapper in wraps:

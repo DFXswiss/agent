@@ -424,6 +424,14 @@ def test_a_ck_wrap_of_the_active_agent_raises_the_bound_in_user_mode() -> None:
     assert account.cred_keys() == {1: v.scope_key("cred", ALICE, 1), 2: v.scope_key("cred", ALICE, 2)}
     assert account.cred_epochs()[2][1] is False
     assert account.cred_epochs_beyond() == set()
+    # nothing new is sealed under the active agent's newest epoch: the rotation is owed
+    latest = credkey.own_keys(account)[0]
+    assert (latest.epoch, latest.sealable) == (2, False)
+    assert credkey._owed(account, latest, [], datetime.now(UTC)) is True
+    # while the log of one of the user's orgs is missing, no agent counts as active
+    account.me = lambda: {"orgs": [{"org_id": v.ORG}, {}]}  # type: ignore[method-assign]
+    assert account.cred_epochs_beyond() == {2}
+    account.me = lambda: {"orgs": [{"org_id": v.ORG}]}  # type: ignore[method-assign]
     # once a newer agent superseded it, `bot` is a former agent and its epoch 2 opens nothing
     log.agent_add("alice", "bot6", "alice", 2)
     account._logs = {v.ORG: verified(log)}

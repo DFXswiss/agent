@@ -428,14 +428,17 @@ ADR-071 §3; the recovering agent then holds the identity again.
 15. **A former agent never introduces a `CK` epoch (2026-12-04).** A wrap of the user's `CK` that only a former agent
     of the user made (removed or superseded since) carries no signed time, so nothing tells an epoch that agent created
     while it was active from one made later with its key; the rotation of §9.5 would then open a record under such an
-    epoch and re-sign it as the user or the active agent. Decided, the rule the runner applies to a former agent's wrap
-    as well (an epoch not above the newest one it holds from any other source):
-    - **The bound.** The agent tool (`Account.cred_epochs`) and the web client (`listOwnKeys`, `credentialKey`) take a
-      former agent's wrap only for an epoch not above the newest epoch the user, the actor or an active agent of the
-      user (the tool) or the user or its active agent (the web) wrapped; an epoch above it opens nothing (`cred_epochs_beyond`, `beyond`). Such an
-      epoch is never the current one and no longer makes a rotation owed by itself (the tool's former trigger "the
-      newest epoch only a former agent wrapped" is gone; the web takes its current epoch only from `keys`). Once the
-      user's own rotation created a later epoch, the former agent's epoch opens again for what is still sealed under it.
+    epoch and re-sign it as the user or the active agent. Decided, for the agent tool and the web client (the runner
+    is not changed here):
+    - **The bound.** The agent tool (`Account.cred_epochs`) and the web client (`listOwnKeys`, which `credentialKey`
+      reuses) take a former agent's wrap only for an epoch not above the newest epoch that, among the wraps each of
+      them reads, the user, the actor or an active agent of the user (the tool: wraps to the actor) or the user or its
+      active agent (the web: the user's self-wraps) wrapped; an epoch above it opens nothing (`cred_epochs_beyond`,
+      `beyond`). Whether an agent is active the tool judges only while it holds the verified log of every org of the
+      user (`all_user_logs`); otherwise no agent counts. Such an epoch is never the current one and makes no rotation
+      owed by itself (the tool's trigger "the newest epoch only another agent wrapped" now covers only an active
+      agent's epoch within the bound; the web takes its current epoch only from `keys`). Once the user's own rotation
+      created a later epoch, the former agent's epoch opens again for what is still sealed under it.
     - **The rotation.** It re-signs, as §9.5 decided, the records of a former agent under an epoch within the bound. A
       record under an epoch above the bound opens for no reader: the rotation deletes it, like the record of a device
       that lost eligibility (the hub takes a rotation only with every primary record), and names it under `dropped`
@@ -445,7 +448,13 @@ ADR-071 §3; the recovering agent then holds the identity again.
       disconnected before the user's client rotated again leaves its epoch above the user's newest one: every primary
       record under it - also one the user wrote - is deleted by the next rotation, and a further record under it stays
       "nicht prüfbar" (§9.14). Before that rotation the readers already show such a record as unreadable
-      (`epoch_stale`). The person enters that credential again.
+      (`epoch_stale`). The person enters that credential again. This includes the common path in which the person
+      pairs a new agent before the browser rotated after its old agent's rotation: the browser's rotation the
+      replacement owes deletes the primary records under the old agent's epoch. The two clients read different wraps
+      (the browser only the user's self-wraps, the tool its own wraps, among them the user's wrap of every epoch the
+      browser took at the pairing), so the new agent's tool still opens that epoch and, when it rotates first,
+      re-signs those records; whichever client rotates first decides. Neither re-signs a record under an epoch it
+      does not open.
     - **The residual of §9.14 stays.** A holder of a former agent's key together with a hub that stores what it writes
       can still write a record as that agent under an epoch within the bound with a signed `ts` of its choice; the
       bound only closes the path through a new epoch.

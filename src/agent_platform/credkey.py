@@ -19,10 +19,11 @@ the web is still verifying: the check waits (`not_owed` with `reason: org_log_un
 fails with the refusal), so a flaky or malicious hub cannot make the tool rotate `CK` away from entitled devices or
 delete their records.
 
-It is owed for a loss not clearly older than the start of the current epoch (`SKEW` margin; unknown or future: owed);
-an epoch a former agent of the user wrapped opens records only when it is not above the newest one the user, the
-actor or an active agent of the user wrapped (`Account.cred_epochs`, ADR-082 section 9.15), so it is never the current
-epoch and owes nothing itself.
+It is owed when the newest epoch the tool opens was wrapped only by another agent of the user (an active one that
+rotated: nothing new is sealed under it, ADR-082 section 9.5), and for a loss not clearly older than the start of the
+current epoch (`SKEW` margin; unknown or future: owed). An epoch a former agent of the user wrapped opens records only
+when it is not above the newest one the user, the actor or an active agent of the user wrapped (`Account.cred_epochs`,
+ADR-082 section 9.15), so it is never the newest one and owes nothing itself.
 The start is the hub's `created_at` of the user's own self-wrap, which nothing signs: like the web client
 (`spec-deviations.md`, 06 §11 job 5), a hub that dates the self-wrap after a loss makes the loss look handled and so
 withholds a rotation the logs owe, as it can by refusing the rotation request; it cannot make the
@@ -111,6 +112,9 @@ class OwnKey:
     epoch: int
     key: bytes
     created_at: datetime | None
+    sealable: bool = True
+    """False for an epoch only another agent of the user wrapped (within the bound): new records are never sealed
+    under it, the rotation replaces it."""
 
 
 def _excluded(platform: VerifiedPlatformLog | None, states: Iterable[OrgState]) -> list[str]:
@@ -203,7 +207,9 @@ def own_keys(account: Account) -> list[OwnKey]:
             created[cast(int, epoch)] = parse_time(item.get("created_at"))
         except CryptoError:
             created[cast(int, epoch)] = None
-    return [OwnKey(epoch, keys[epoch], created.get(epoch)) for epoch in sorted(keys, reverse=True)]
+    return [
+        OwnKey(epoch, epochs[epoch][0], created.get(epoch), epochs[epoch][1]) for epoch in sorted(keys, reverse=True)
+    ]
 
 
 def _holders(me: Mapping[str, Any]) -> tuple[int, list[str]] | None:
@@ -416,7 +422,7 @@ def _open_records(
 
 def _owed(account: Account, latest: OwnKey, groups: Sequence[Losses], now: datetime) -> bool:
     """A rotation is owed for the newest epoch (module docstring)."""
-    return rotation_owed(_every(groups), latest.created_at, now, handled_losses(account))
+    return not latest.sealable or rotation_owed(_every(groups), latest.created_at, now, handled_losses(account))
 
 
 def _every(groups: Sequence[Losses]) -> list[Loss]:
