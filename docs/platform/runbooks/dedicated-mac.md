@@ -36,12 +36,14 @@ agent-runner mac devices            # the MDM's devices and the box of the stock
 `--host-key` is the fingerprint of the box's SSH host key, read on the box itself (its screen, locally or through the
 KVM): `ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub` prints `256 SHA256:... (ED25519)`. Never take it from
 `ssh-keyscan` or another network answer. The runner pins the key only when it matches; a box whose key does not match
-stays `failed`.
+goes to `failed`.
 
 ## 4a. After every erase
 An erase creates a new host key. The erase pass does not pin it: the box goes to `setup` with the problem "set the box
-up, read its host key's fingerprint on the box …" and its screen is offered. Read the fingerprint on the box as above, then run `agent-runner mac ready <box>
---host-key SHA256:...`; the box becomes `free` when the whole check holds.
+up, read its host key's fingerprint on the box …", and its screen is offered over the KVM (ADR-325 §6a; the box's own
+Screen Sharing needs SSH and is not used before the confirmation). Until the KVM is there, read the fingerprint
+locally at the box as above, then run `agent-runner mac ready <box> --host-key SHA256:...`; the box becomes `free`
+when the whole check holds.
 
 ## 5. MDM connector
 `AGENT_RUNNER_MAC_MDM_COMMAND` names the connector to the MDM (one small program per product; the verbs `devices`,

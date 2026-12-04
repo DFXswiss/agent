@@ -208,7 +208,8 @@ The box becomes `free` only when all of these hold, else it stays `failed` with 
   confirmed the new key: the runner pins it only when its fingerprint matches the one the operator read on the box
   itself (`agent-runner mac ready <box> --host-key SHA256:...`, from `ssh-keygen -lf
   /etc/ssh/ssh_host_ed25519_key.pub` on the box's screen). The answer of `ssh-keyscan` on the box's address alone is
-  never pinned; until the confirmation the box waits in `setup` with its screen offered, and a key that does not
+  never pinned; until the confirmation the box waits in `setup` with its screen offered over the KVM as in §6a (until
+  the KVM is there the operator reads the fingerprint locally), and a key that does not
   match the confirmed fingerprint leaves the box `failed`;
 - the box's **generation** (`/var/db/agent-mac/generation`, a random value the bootstrap package writes once at the
   first boot) is new;
