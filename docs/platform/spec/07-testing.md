@@ -424,7 +424,9 @@ not bounded by these limits (ADR-552, Consequences).
 A pull request runs only the platform tests its change touches (job `plan` of `platform-runner.yml` and
 `platform-web.yml`, `scripts/ci_plan.py` over `scripts/affected_tests.py --ci`): the tests of the changed areas, every
 test that uses a changed module directly or through other modules (read from the `import` statements), the top-level
-tests always, in as few shards as they need; the 100 % gate covers the platform modules it changed; the Linux guest
+tests always, in as few shards as they need; the 100 % gate covers the platform modules it changed and those its
+changed tests import (coverage a test change lowers elsewhere shows on the push to `develop`, owner's decision of
+2026-12-04); the Linux guest
 tests run when the guest, the images or what uses them changed; the web client when what its tests read changed
 (`web/`, `contracts/`, `tests/vectors/`, the agent guide). Anything the selection does not know (build files,
 configuration, workflows) runs everything. A push to `develop` runs every suite in full, and `test.yml`, a legacy file

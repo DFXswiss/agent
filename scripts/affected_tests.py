@@ -369,8 +369,11 @@ def _count(root: Path, targets: list[str]) -> int:
 
 
 def _cover(paths: list[str], root: Path) -> list[str]:
-    """The modules whose coverage a partial run gates: the changed platform modules, and the platform modules the
-    changed tests import (a changed or deleted test can lower their coverage)."""
+    """The modules whose coverage a partial run gates: the changed platform modules, and the platform modules an
+    existing changed test imports directly. No package reaches 100 % with its own tests alone (measured 2026-12-04:
+    the guest 98 %, the agent tool 99 %), so a narrower gate cannot be whole: coverage a test change lowers elsewhere
+    (a deleted test, a module reached only indirectly) shows on the push to develop, where the whole gate runs (the
+    owner's decision of 2026-12-04, "Nur Auswahl, Prüfung auf develop")."""
     found = {path for path in paths if path.startswith(COVERED) and path.endswith(".py")}
     for path in paths:
         if not (path.startswith(TESTS + "/") and path.endswith(".py") and (root / path).is_file()):
