@@ -34,7 +34,7 @@ from agent_runner.subagents import instructions
 from agent_runner.subagents.extensions import QueryCall, QueryOutcome
 
 from ..reconcile.rig import Rig, pid
-from .kit import ALICE, BOB, CAROL, TASK, TASK_ONE, TASK_TWO, WG, WG_ONE, WG_TWO, RKit, run, task_row
+from .kit import ALICE, BOB, CAROL, ORG, TASK, TASK_ONE, TASK_TWO, WG, WG_ONE, WG_TWO, RKit, run, task_row
 
 # -- the decision table ----------------------------------------------------------------------------------------------
 
@@ -170,6 +170,11 @@ def research(k: RKit) -> None:
 async def audit_of(k: RKit, index: int = -1) -> tuple[str, Mapping[str, Any]]:
     audit = (await k.read_audits())[index]
     return audit["result"], audit["detail"]
+
+
+def names_in_context(found: Mapping[str, Any]) -> tuple[str, str, str]:
+    """The organization, workgroup and task owner names of a `get_context` answer."""
+    return found["org"]["name"], found["workgroup"]["name"], found["task"]["owner"]["display_name"]
 
 
 def test_a_session_reads_a_workgroup_its_owner_and_its_human_may_read(rig: Rig) -> None:
@@ -499,7 +504,8 @@ def test_a_support_person_instructs_reads_only_the_released_workgroup(rig: Rig) 
     the session reads that workgroup (owner ∩ support), never another and nothing under the organization key (org
     whiteboard, `list_members` of either scope, `list_workgroups`); without the release every read is forbidden. While
     the workgroup is released, a turn with an unknown instructing human reads nothing under the organization key either
-    (support's prompts may be among the turn's); a member of the organization still does."""
+    (support's prompts may be among the turn's); a member of the organization still does. `get_context` shows the
+    organization, workgroup and owner by their IDs when the organization level is not readable."""
     from agent_runner.crypto.log import vectors as v  # noqa: PLC0415 - only this test needs the vector identities
 
     sam = pid("sam")
@@ -517,6 +523,7 @@ def test_a_support_person_instructs_reads_only_the_released_workgroup(rig: Rig) 
         k.env.world.platform.add("role_grant", subject=sam, role="support")
         await k.extend()
         sid = await k.session(1)
+        k.hub.tasks = [task_row(TASK)]
         # no release yet: a turn with an unknown instructing human reads the organization level (ADR-089)
         for tool, arguments in org_reads:
             assert (await k.read(sid, tool, arguments))["status"] == "ok", tool
@@ -532,10 +539,13 @@ def test_a_support_person_instructs_reads_only_the_released_workgroup(rig: Rig) 
                 answer = await k.read(sid, tool, arguments)
                 assert answer["error"] == {"error": "forbidden", "message": text}, (actor, tool)
                 assert await audit_of(k) == ("denied", {"result_count": 0, "read_wg_id": None, "triggered_by": actor})
+            # `get_context` answers, with the IDs instead of the names sealed under the organization key
+            assert names_in_context(await k.ok(sid, "get_context")) == (ORG, WG, ALICE), actor
         # a member of the organization instructing the same session still reads them
         await k.instruct(sid, BOB)
         for tool, arguments in org_reads:
             assert (await k.read(sid, tool, arguments))["status"] == "ok", tool
         assert [e["text"] for e in (await k.ok(sid, "get_whiteboard", {"level": "org"}))["entries"]] == ["org only"]
+        assert names_in_context(await k.ok(sid, "get_context")) == ("Acme", "General", "Alice")
 
     run(rig, body)

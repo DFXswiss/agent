@@ -928,7 +928,8 @@ read, evaluated on the verified membership log at call time (`agent_runner.queri
 either `list_members` scope, org whiteboard; a known instructing human must be an active user of the org as well,
 otherwise `forbidden` "The person whose instruction this session works on is no member of this organization, so only
 this workgroup can be read." - a support person of a released workgroup, ADR-096; while the own workgroup is released
-to support, an unknown instructing human gets the `forbidden` of an unknown human below) and own workgroup (tasks,
+to support, an unknown instructing human gets the `forbidden` of an unknown human below; `get_context` then shows the
+org, the workgroup and the task owner by their IDs instead of their names) and own workgroup (tasks,
 messages, whiteboards, operations; the owner's explicit access). Another workgroup W is readable when the instructing
 human is known, the owner and that human both have effective access to W (explicit, or an admin's inherited read;
 archived W included) and this device is assigned to W (directly or through the organization); otherwise `forbidden`
