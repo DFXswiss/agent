@@ -29,10 +29,11 @@ Phases (`all` runs them in this order; each prints `release.<phase> … seconds=
   the restart: the new daemon executes nothing before it is healthy.
   Red before the clone is done (drain, stop, store): the old release runs on, started again if needed, its drain ended;
   exit 1 (3 when the daemon did not stop or cannot be started again). Red after it (link, start, health): the way back
-  - old store, old `current`, start, health, drain ended - and exit 2; a failed way back exits 3. A switch to the
-  commit `current` already names is green only when the daemon runs and its store records a hub connection (it then
-  ends a drain left behind); otherwise exit 3 (`current_not_running`). From the store clone until it ended green or went back, a switch
-  keeps `SWITCH_PENDING`; while that exists every switch is exit 3 (`switch_unfinished`).
+  - old store, old `current`, start, health, drain ended - and exit 2; a failed way back exits 3, and so does one
+  whose new runner reached the hub or ran without a readable status (its store is kept, never rewound). A switch to
+  the commit `current` already names is green only when the daemon runs and its store records a hub connection (it
+  then ends a drain left behind); otherwise exit 3 (`current_not_running`). From the store clone until it ended green
+  or went back, a switch keeps `SWITCH_PENDING`; while that exists every switch is exit 3 (`switch_unfinished`).
 - `images`: `agent-runner image build` and `agent-runner workvm image build` (`IMAGES`) with the release's runner
   command, each only when the plan builds it, then recorded in `BUILT`; only once the release's runner runs or when the
   release keeps the runner (`not_switched`). The daemon serves with the ready golden meanwhile; a failed build keeps it
@@ -109,6 +110,8 @@ STOP_S = 30
 PG_STOP_S = 30
 """How long `pg_ctl stop` waits for the cluster (`-t`; a window of this script)."""
 MARGIN_S = 60
+PROBE_S = MARGIN_S / 2
+"""The longest one health probe may take (`healthy`), bounded further by the time left."""
 """Clone, link, start and one health probe (a window of this script). `DRAIN_WAIT_S` + `STOP_S` + `PG_STOP_S` +
 `HEALTH_TIMEOUT_S` + this stay below `MAX_DRAIN_S` (`load_conf`), and the health check of a switch also ends early
 enough for the way back - `STOP_S` + `PG_STOP_S` + this - to stop the new daemon before the marker expires
@@ -138,6 +141,17 @@ class Done:
     returncode: int
     stdout: str = ""
     stderr: str = ""
+
+
+def _probe(argv: Sequence[str], timeout: float) -> Done:
+    """A command that must end within `timeout` seconds (a health probe); a probe that does not is exit 124."""
+    try:
+        found = subprocess.run(
+            list(argv), stdin=subprocess.DEVNULL, capture_output=True, text=True, check=False, timeout=timeout
+        )
+    except subprocess.TimeoutExpired:
+        return Done(124, "", "timeout")
+    return Done(found.returncode, found.stdout, found.stderr)
 
 
 def _run(argv: Sequence[str]) -> Done:
@@ -183,6 +197,7 @@ class System:
     """What the script does to the device; tests replace every member."""
 
     run: Callable[[Sequence[str]], Done] = _run
+    probe: Callable[[Sequence[str], float], Done] = _probe
     clock: Callable[[], float] = time.monotonic
     sleep: Callable[[float], None] = time.sleep
     free_gib: Callable[[Path], float] = lambda path: shutil.disk_usage(path).free / 1024**3
@@ -263,6 +278,8 @@ class Device:
     plist: Path
     facts: dict[str, str] = field(default_factory=dict)
     plans: dict[str, Plan] = field(default_factory=dict)
+    ran: set[str] = field(default_factory=set)
+    """Releases whose daemon launchd reported running in this run (`healthy`)."""
 
     @property
     def current(self) -> Path:
@@ -299,16 +316,19 @@ class Device:
         assignments = [f"{key}={value}" for key, value in sorted({**self.env, **(extra or {})}.items())]
         return self.as_user(["/usr/bin/env", "-i", *assignments, *argv])
 
-    def runner(self, release: Path, args: Sequence[str], extra: dict[str, str] | None = None) -> Done:
-        """`agent-runner <args>` of `release` as the runner account with the daemon's environment."""
-        python = str(release / ".venv/bin/python")
-        return self.system.run(self.with_env([python, "-m", "agent_runner", *args], extra))
+    def runner(
+        self, release: Path, args: Sequence[str], extra: dict[str, str] | None = None, timeout: float | None = None
+    ) -> Done:
+        """`agent-runner <args>` of `release` as the runner account with the daemon's environment (a probe that must
+        end within `timeout` when given)."""
+        argv = self.with_env([str(release / ".venv/bin/python"), "-m", "agent_runner", *args], extra)
+        return self.system.run(argv) if timeout is None else self.system.probe(argv, timeout)
 
-    def document(self, release: Path, args: Sequence[str]) -> dict[str, object]:
+    def document(self, release: Path, args: Sequence[str], timeout: float | None = None) -> dict[str, object]:
         """The JSON document of a runner command. Red when it printed none (`unreadable`) or the command was refused
         (`failed`: the document carries an `error`, `agent_runner/cli.py` `Output.finish`); a document with `ok`
         false but without an `error` is a result (a failed doctor check, a busy drain)."""
-        done = self.runner(release, [*args, "--json"])
+        done = self.runner(release, [*args, "--json"], timeout=timeout)
         lines = done.stdout.strip().splitlines()
         try:
             found = json.loads(lines[-1]) if lines else None
@@ -356,8 +376,8 @@ def active(device: Device) -> str:
     return name
 
 
-def last_connect(device: Device, release: Path) -> str:
-    document = device.document(release, ["status"])
+def last_connect(device: Device, release: Path, timeout: float | None = None) -> str:
+    document = device.document(release, ["status"], timeout)
     if document.get("ok") is not True:
         raise Red("runner_status_failed")
     hub = next(iter(facts(document, "status.hub")), {})
@@ -614,15 +634,19 @@ def resume(device: Device, release: Path, drained: str) -> None:
 
 def healthy(device: Device, sha: str, before: str, until: float | None = None) -> bool:
     """The daemon runs and reports a hub connection newer than `before` within `HEALTH_TIMEOUT_S` (the rule and the
-    window of `install/update.py` `wait_healthy`, ADR-074 section 6), and not after `until` (clock time)."""
+    window of `install/update.py` `wait_healthy`, ADR-074 section 6), and not after `until` (clock time): every probe
+    must end within the time left (at most `PROBE_S`), so a probe that hangs cannot hold the switch past the drain. A
+    daemon launchd reported running is noted in `Device.ran` (the way back reads it)."""
     deadline = device.system.clock() + device.conf.health_timeout_s
     if until is not None:
         deadline = min(deadline, until)
     while True:
-        state = device.system.run(["launchctl", "print", f"system/{LABEL}"])
+        left = max(1.0, min(PROBE_S, deadline - device.system.clock()))
+        state = device.system.probe(["launchctl", "print", f"system/{LABEL}"], left)
         if state.returncode == 0 and "state = running" in state.stdout:
+            device.ran.add(sha)
             try:
-                if last_connect(device, device.release(sha)) not in ("never", before):
+                if last_connect(device, device.release(sha), left) not in ("never", before):
                     return True
             except Red:
                 pass
@@ -668,10 +692,10 @@ def switch(device: Device, sha: str) -> None:
     try:
         if drained == "unknown":
             drained = drain(device, old)
-        # the hub connection of the old daemon right before its stop: one during the drain (after the hub's own
-        # switch) is no sign of the new runner (pattern of `install/update.py` `check`)
-        before = last_connect(device, old)
         stop(device)
+        # the old daemon's last hub connection, read after its stop (its PostgreSQL still runs): one during the drain
+        # or the stop is no sign of the new runner (pattern of `install/update.py` `check`)
+        before = last_connect(device, old)
         stop_store(device)
         device.must(device.as_user(["/bin/rm", "-rf", str(clone)]), "store_clone")
         device.must(device.as_user(["/bin/cp", "-cpR", str(device.store), str(clone)]), "store_clone")
@@ -720,9 +744,11 @@ def rollback(device: Device, sha: str, previous: str, clone: Path, before: str) 
     try:
         stop(device)
         try:
-            connected = last_connect(device, device.release(sha))
+            connected = last_connect(device, device.release(sha), PROBE_S)
         except Red:
-            connected = before  # no answer: the new release did not get as far as the hub either
+            if sha in device.ran:  # it ran and may have pushed: never rewind on an unread store
+                raise Red("way_back_unknown", EXIT_BROKEN) from None
+            connected = before  # it never ran: it cannot have reached the hub
         if connected not in ("never", before):
             raise Red("way_back_after_connect", EXIT_BROKEN)
         stop_store(device)

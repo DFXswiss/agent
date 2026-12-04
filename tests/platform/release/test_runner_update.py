@@ -115,7 +115,10 @@ class FakeDevice:
         self.known = {OLD}
         """The commits the device's bare clone has (`fetch` adds one)."""
         self.fetch_delivers = True
-        self.connect_late = False
+        self.connect_on_bootout: str | None = None
+        """The daemon of this release reaches the hub while it is being stopped."""
+        self.timeouts: list[float] = []
+        """The timeout of every health probe."""
         self.status_release: str | None = None
         """`status_text` answers only for this release (None: every release)."""
 
@@ -145,7 +148,12 @@ class FakeDevice:
             free_gib=lambda _p: self.free,
             out=self.out,
             lock=self.lock,
+            probe=self.probe,
         )
+
+    def probe(self, argv: Sequence[str], timeout: float) -> Any:
+        self.timeouts.append(timeout)
+        return self.run(argv)
 
     def lock(self) -> None:
         if self.busy:
@@ -183,8 +191,8 @@ class FakeDevice:
             return ru.Done(failed)
         if action == "bootout":
             self.bootouts.append(self.now)
-            if self.connect_late and self.started == NEW:  # the new runner reached the hub after the last probe
-                self.connect()
+            if self.connect_on_bootout is not None and self.started == self.connect_on_bootout:
+                self.connect()  # the daemon reached the hub while it was being stopped
             self.loaded = self.stuck
             return ru.Done(0)
         if action == "print":
@@ -603,7 +611,7 @@ def test_the_way_back_never_rewinds_a_store_that_reached_the_hub(device: FakeDev
     store = device.home / "pg" / "data" / "LAST_CONNECT"
     assert main(device, "prepare", "--commit", NEW) == 0
     device.healthy[NEW] = False
-    device.connect_late = True  # no connection while checked, one right before the stop
+    device.connect_on_bootout = NEW  # no connection while checked, one right before the stop
     assert main(device, "switch", "--commit", NEW) == 3
     assert device.lines[-1] == "release.red phase=switch reason=way_back_after_connect exit=3"
     assert store.read_text(encoding="utf-8") == "t2"  # the new store stays: the hub has what it pushed
@@ -611,13 +619,40 @@ def test_the_way_back_never_rewinds_a_store_that_reached_the_hub(device: FakeDev
     assert (device.base / ru.SWITCH_PENDING).exists()
 
 
-def test_an_unreadable_probe_before_the_way_back_still_goes_back(device: FakeDevice) -> None:
+def test_an_unreadable_new_runner_is_rewound_only_when_it_never_ran(device: FakeDevice) -> None:
+    store = device.home / "pg" / "data" / "LAST_CONNECT"
     assert main(device, "prepare", "--commit", NEW) == 0
     device.healthy[NEW] = False
     device.status_text, device.status_release = "{\n", NEW  # the new release's status gives no answer
+    assert main(device, "switch", "--commit", NEW) == 3  # it ran: it may have pushed, its store stays
+    assert device.lines[-1] == "release.red phase=switch reason=way_back_unknown exit=3"
+    assert (device.home / ru.STORE_CLONE).exists()
+    (device.base / ru.SWITCH_PENDING).unlink()  # the operator looked at it and put the old release back by hand
+    shutil.rmtree(device.home / ru.STORE_CLONE)
+    (device.base / "current").unlink()
+    os.symlink(device.base / "releases" / OLD, device.base / "current")
+    device.started, device.loaded = OLD, True
+    device.fail["bootstrap"] = 5  # this time the new release does not even start
+    assert main(device, "switch", "--commit", NEW) == 2  # it never ran: the clone goes back
+    assert device.lines[-1] == "release.red phase=switch reason=bootstrap exit=2"
+    assert (current(device), device.started) == (OLD, OLD)
+    assert store.exists()
+
+
+def test_a_connection_of_the_old_daemon_during_its_stop_is_no_sign_of_the_new_one(device: FakeDevice) -> None:
+    assert main(device, "prepare", "--commit", NEW) == 0
+    device.healthy[NEW] = False
+    device.connect_on_bootout = OLD  # the old daemon reconnects while it is being stopped
     assert main(device, "switch", "--commit", NEW) == 2
     assert device.lines[-1] == "release.red phase=switch reason=unhealthy exit=2"
-    assert (current(device), device.started) == (OLD, OLD)
+    assert device.timeouts
+    assert all(1.0 <= timeout <= ru.PROBE_S for timeout in device.timeouts)  # every probe ends in time
+
+
+def test_a_probe_that_does_not_end_in_time_is_exit_124() -> None:
+    system = ru.System()
+    assert system.probe([sys.executable, "-c", "import time; time.sleep(5)"], 0.2).returncode == 124
+    assert system.probe([sys.executable, "-c", "print('ok')"], 5).stdout == "ok\n"
 
 
 def test_unreadable_records_never_count_as_absent(device: FakeDevice, monkeypatch: pytest.MonkeyPatch) -> None:
