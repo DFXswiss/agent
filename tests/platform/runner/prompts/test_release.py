@@ -9,6 +9,7 @@ real session stop against the fake guest; the hub is the rig's contract-checking
 from __future__ import annotations
 
 import asyncio
+import threading
 import time
 import uuid
 from dataclasses import dataclass, field
@@ -33,12 +34,13 @@ from agent_runner.subagents.turns import Turns, continued, kept_parents
 from agent_runner.terminal import attached
 from agent_runner.terminal.requests import PANE_STATES
 from agent_runner.workvm import manager
+from agent_runner.workvm import records as vm_records
 from agent_runner.workvm.journal import Calls
 from agent_runner.workvm.manager import WorkVms
 
 from ..reconcile.rig import Env, Rig
 from ..sessions.kit import ORG, OWNER, TASK, WG, session_id
-from ..workvm.kit import Job, World
+from ..workvm.kit import FakeLima, Job, World
 from .kit import PKit, PromptGuest, add_prompt, pull, run, setup
 
 OTHER_TASK = "01930004-0000-7000-8000-000000000002"
@@ -445,13 +447,30 @@ def test_a_turn_that_waits_for_its_work_vm_is_cut(rig: Rig, tmp_path: Path) -> N
         await r.occupy()
         prompt = await r.turn()
         waiting = await r.waiting_request()
+        answer, seen = r.releaser._answer, []  # the moment `cutting` is written, under the locks
+
+        async def snapshot(session: Any, outcome: str, why: str | None = None) -> str:
+            seen.append(
+                (
+                    (await r.local()).state,
+                    set(r.moves.gated),
+                    len(r.vms.queue),
+                    ("control", (MAIN, "interrupt")) in r.guest.calls,
+                    r.pk.deliverer.lock(MAIN).locked(),
+                )
+            )
+            return await answer(session, outcome, why)
+
+        r.releaser._answer = snapshot  # type: ignore[method-assign]
         await r.ask(cut=True, prompt=prompt)
+        # under the locks only `stopping` and `cutting`: the gate stays closed, the start still waits, no interrupt yet
+        assert seen == [("stopping", {TASK}, 1, False, True)]
         with pytest.raises(OperationFailed) as withdrawn:
             await asyncio.wait_for(waiting, 5)
         assert withdrawn.value.code == "device_short"
+        await r.releaser.settle()
         assert (await r.answers(), r.vms.queue) == ([(MAIN, CUTTING)], [])
         assert ("control", (MAIN, "interrupt")) in r.guest.calls
-        await r.releaser.settle()
         assert (await r.pk.kit.transitions(MAIN))[-2:] == [("stopping", "device_short"), ("stopped", "device_short")]
         assert r.moves.closed(TASK, MAIN)
         assert r.moves.refuses(str(uuid.uuid4()), MAIN)
@@ -662,8 +681,69 @@ def test_a_turn_whose_only_call_was_answered_starting_is_cut_and_its_implicit_st
         assert (r.moves.effects, list(r.vms.starting), r.calls.running.get(MAIN)) == ({}, [("task", TASK)], 0)
         await r.ask(cut=True, prompt=prompt)
         assert await r.answers() == [(MAIN, CUTTING)]
-        assert (r.vms.starting, r.vms.queue) == ({}, [])
         await r.releaser.settle()
+        assert (r.vms.starting, r.vms.queue) == ({}, [])
+        assert (await r.pk.kit.transitions(MAIN))[-1] == ("stopped", "device_short")
+
+    go(rig, tmp_path, body)
+
+
+def test_a_start_that_left_the_queue_before_the_withdrawal_is_cancelled_without_a_deadlock(
+    rig: Rig, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """ADR-631 section 6 step 3.3: the implicit start waits when the decision begins, but while the decision answers
+    `cutting` its slot comes free: it leaves the queue, its VM row exists and it boots. The cancellation runs only after
+    the decision's locks were let go, so `_cancel_starts` waits for the start's end and its teardown deletes the VM
+    row under that VM's lock - nothing waits for a lock the decision holds. The boot is held until the test lets go."""
+    booting, boot_done = threading.Event(), threading.Event()
+    real_start = FakeLima.start
+
+    def slow_start(self: FakeLima, name: str, **kwargs: Any) -> None:
+        booting.set()
+        boot_done.wait(10)
+        real_start(self, name, **kwargs)
+
+    async def body(r: R) -> None:
+        await r.occupy()
+        monkeypatch.setattr(FakeLima, "start", slow_start)  # only the start of the task boots slowly
+        prompt = await r.turn()
+        polled = asyncio.Event()
+
+        async def hold(_seconds: float) -> None:
+            polled.set()
+            await asyncio.Event().wait()
+
+        r.vms.deps.sleep = hold
+        call = r.calls.spawn(
+            r.pk.kit.session_env, await r.pk.vm(), await r.local(), pending_id=str(uuid.uuid4()),
+            tool="workvm_exec", arguments={"command": "true", "wait_seconds": 0},
+        )  # fmt: skip
+        assert call is not None
+        await asyncio.wait_for(polled.wait(), 5)
+        await asyncio.wait_for(call, 5)
+        answer = r.releaser._answer  # the moment between `cutting` and the let-go of the locks
+
+        async def answer_then_free(session: Any, outcome: str, why: str | None = None) -> str:
+            written = await answer(session, outcome, why)
+            if outcome == CUTTING:
+                other = await vm_records.for_scope(r.vms.deps.db, task_id=OTHER_TASK, session_id=None)
+                assert other is not None
+                await r.vms.delete(other, reason="released")  # the slot comes free: the start leaves the queue
+                await asyncio.wait_for(asyncio.to_thread(booting.wait, 5), 6)
+                live = [(v.id, v.task_id, v.state) for v in await vm_records.live(r.vms.deps.db)]
+                assert r.vms.booting(TASK), (r.vms.queue, list(r.vms.starting), live)
+            return written
+
+        monkeypatch.setattr(r.releaser, "_answer", answer_then_free)
+        try:
+            await asyncio.wait_for(r.ask(cut=True, prompt=prompt), 10)
+            boot_done.set()
+            await asyncio.wait_for(r.releaser.settle(), 10)
+        finally:
+            boot_done.set()
+        assert await r.answers() == [(MAIN, CUTTING)]
+        assert (r.vms.starting, r.vms.queue) == ({}, [])
+        assert [vm.id for vm in await r.vms.task_vms(TASK)] == []
         assert (await r.pk.kit.transitions(MAIN))[-1] == ("stopped", "device_short")
 
     go(rig, tmp_path, body)
@@ -797,8 +877,10 @@ def test_the_cut_of_a_turn_ends_even_without_a_withdrawn_request_leaving_in_time
         r.vms.queue.append(manager.Waiter("stuck", task_id=TASK))
         monkeypatch.setattr(release, "WITHDRAW_S", 0.01)
         await r.ask(cut=True, prompt=prompt)
+        await r.releaser.settle()
         assert await r.answers() == [(MAIN, CUTTING)]
         assert r.vms.queue[0].withdrawn
+        assert (await r.local()).state == "stopped"
 
     go(rig, tmp_path, body)
 

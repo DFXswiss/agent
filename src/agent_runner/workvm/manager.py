@@ -2184,22 +2184,25 @@ class WorkVms:
                 return True
         return False
 
-    async def withdraw(self, task_id: str) -> list[Waiter]:
-        """Take the waiting starts of the task out of the queue for the cut of its turn (ADR-631 section 6 step 3.3):
-        an implicit start is cancelled (`_cancel_starts`, its scope's teardown reason `session_ended`; returned when it
-        has ended), every other request - a `workvm.request`, `browser.open` or the start of a stopped VM - ends
-        `device_short` at its next look (`_queued`), so its operation fails with it. Their places in the admission and
-        the queue go to the others at once. Returns the other requests; each sets `left` once it is out."""
+    async def withdraw(self, task_id: str, session_ids: Collection[str]) -> list[Waiter]:
+        """Take the starts of the task out of the queue for the cut of its turn (ADR-631 section 6 step 3.3), called
+        without any VM lock held: every implicit start of the task scope or of the own scope of one of `session_ids` is
+        cancelled - also one that left the queue meanwhile and clones or boots; `_cancel_starts` waits for its end, and
+        its teardown deletes a VM row it left under that VM's lock (teardown reason `session_ended`) -, every other
+        waiting request - a `workvm.request`, `browser.open` or the start of a stopped VM - ends `device_short` at its
+        next look (`_queued`), so its operation fails with it. Their places in the admission and the queue go to the
+        others at once. Returns those other requests; each sets `left` once it is out."""
         found = self.waiting(task_id)
-        tickets = {waiter.ticket for waiter in found}
-        keys = [key for key, start in self.starting.items() if start.ticket is not None and start.ticket in tickets]
+        keys = [
+            key for key in self.starting if key == ("task", task_id) or (key[0] == "session" and key[1] in session_ids)
+        ]
         implicit = {self.starting[key].ticket for key in keys}
         plain = [waiter for waiter in found if waiter.ticket not in implicit]
         for waiter in plain:
             waiter.withdrawn = True
         if plain:
             self._wake()
-        if found:
+        if plain or keys:
             self.deps.log(f"runner.workvm withdrawn task_id={task_id} requests={len(plain)} starts={len(keys)}")
         if keys:
             await self._cancel_starts(keys, reason="session_ended")

@@ -66,11 +66,18 @@ def test_a_withdrawn_request_ends_device_short_and_gives_its_place_to_the_next(w
         waiting = asyncio.ensure_future(vms.request(session(SESSION, task_id=TASK), {}))
         await asyncio.wait_for(polled.wait(), 5)
         found = [len(vms.waiting(TASK)), len(vms.waiting(TASK_B)), vms.booting(TASK)]
-        withdrawn = await vms.withdraw(TASK)
+        withdrawn = await vms.withdraw(TASK, set())
         with pytest.raises(OperationFailed) as ended:
             await asyncio.wait_for(waiting, 5)
         await asyncio.wait_for(withdrawn[0].left.wait(), 5)
-        return [*found, len(withdrawn), ended.value.code, ended.value.message, vms.queue, await vms.withdraw(TASK)]
+        return [
+            *found,
+            len(withdrawn),
+            ended.value.code,
+            ended.value.message,
+            vms.queue,
+            await vms.withdraw(TASK, set()),
+        ]
 
     found = world.run(body)
     assert found == [1, 0, False, 1, "device_short", manager.WITHDRAWN, [], []]
@@ -152,7 +159,7 @@ def test_a_withdrawn_implicit_start_is_cancelled_and_frees_its_place(world: Worl
         await asyncio.wait_for(polled.wait(), 5)
         await asyncio.gather(call, return_exceptions=True)
         before = [len(vms.waiting(TASK)), list(vms.starting)]
-        returned = await vms.withdraw(TASK)
+        returned = await vms.withdraw(TASK, set())
         return [*before, returned, vms.queue, vms.starting]
 
     found = world.run(body)

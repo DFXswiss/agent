@@ -36,12 +36,14 @@ at}`, in the order of the desired sessions:
 - **`releasing` / `cutting`**: still under the locks, the leaving mark goes on the task's sessions first (their calls
   and operations are refused from now on), the main session moves to `stopping` with `device_short` - the Deliverer
   refuses a session in that state, a child's instruction is an operation and refused, and a typed turn needs the
-  pane, which `stopping` does not have (`terminal.requests.PANE_STATES`) -, a cut takes the task's waiting starts out
-  of the queue (`WorkVms.withdraw`: an implicit start is cancelled, a `workvm.request` or `browser.open` ends `failed`
-  `device_short`; the slot goes to the others) and interrupts the turn (`Deliverer.control`), and the item is written;
-  then the locks are let go. The repeat of a cut turn on the next session (section 6 step 4) is the hub's `failovers`
-  entry with `cut` (`sessions.failover`): the prompt delivery reopens the accepted row of the cut session for it, and
-  the restore waits for the cut session's final checkpoint. The session then ends
+  pane, which `stopping` does not have (`terminal.requests.PANE_STATES`) -, and the item is written; then the locks
+  are let go. Only after that, without any of them, a cut takes the task's starts out of the queue
+  (`WorkVms.withdraw`: an implicit start is cancelled - `_cancel_starts` waits for its end and may delete its VM
+  under that VM's lock, which the decision may have held -, a `workvm.request` or `browser.open` ends `failed`
+  `device_short`; the slot goes to the others) and interrupts the turn (`Deliverer.control`); the gate of a cut
+  stays closed until the session ended. The repeat of a cut turn on the next session (section 6 step 4) is the hub's
+  `failovers` entry with `cut` (`sessions.failover`): the prompt delivery reopens the accepted row of the cut session
+  for it, and the restore waits for the cut session's final checkpoint. The session then ends
   `stopped` with `device_short` (`sessions.stop.stop_session`, in the background), its subagents with it (the
   controller ends the children of an ended parent), its work VMs as `session_ended` and its final checkpoint as at
   every end (the observers of the guest's `stopped`). The leaving mark of a session goes once it ended.
@@ -296,6 +298,7 @@ class Releaser:
 
     async def _cut(self, session: LocalSession, request: Request, seen: Seen) -> str:
         self.moves.gated.add(session.task_id)  # the gate first: no await before it
+        cut = False
         try:
             children, vms = await self._scope(session)
             locks = await self._take(session, children, vms)
@@ -305,15 +308,17 @@ class Releaser:
                 why = await self._cuttable(session, request, seen, children, vms)
                 if why is not None:
                     return await self._answer(session, BUSY, why)
+                # under the locks only `stopping` and `cutting`: the start is withdrawn after they are let go
                 await self._leave(session, children)
-                return await self._cutting(session)
+                cut = True
+                return await self._answer(session, CUTTING)
             finally:
                 for lock in reversed(locks):
                     lock.release()
-                self._end_later(session)
+                self._end_later(session, cut=cut)
         finally:
-            # `busy`: the task's calls and operations go on; `cutting`: the leaving mark refuses them from now on
-            self.moves.gated.discard(session.task_id)
+            if not cut:
+                self.moves.gated.discard(session.task_id)  # `busy`: the task's calls and operations go on
 
     async def _cuttable(  # noqa: PLR0911 - one return per reason
         self, session: LocalSession, request: Request, seen: Seen, children: list[LocalSession], vms: list[Any]
@@ -351,14 +356,15 @@ class Releaser:
         # a job of the task's or a subagent's VM (also one started with `wait_seconds` 0) would end with the cut
         return "workvm" if await self.workvms.jobs_running(vms) else None
 
-    async def _cutting(self, session: LocalSession) -> str:
-        """The cut under the locks (the session is `stopping` already): the waiting starts out of the queue (an
-        implicit one cancelled, a request ended `device_short`), the turn interrupted, `cutting` written."""
-        waiting = await self.workvms.withdraw(session.task_id)
+    async def _cutting(self, session: LocalSession, session_ids: set[str]) -> None:
+        """The cut after the decision's locks were let go (the session is `stopping`, `cutting` is written, the gate
+        is closed): the task's starts out of the queue - an implicit start is cancelled, also one that already left
+        the queue and boots (`_cancel_starts` waits for its end and may delete its VM under that VM's lock, which the
+        decision held), a request ends `device_short` -, then the turn is interrupted."""
+        waiting = await self.workvms.withdraw(session.task_id, session_ids)
         with contextlib.suppress(TimeoutError):
             await asyncio.wait_for(asyncio.gather(*(waiter.left.wait() for waiter in waiting)), WITHDRAW_S)
         await self.deliverer.control(session.id, "interrupt")
-        return await self._answer(session, CUTTING)
 
     # -- shared --------------------------------------------------------------------------------------------------
 
@@ -473,20 +479,28 @@ class Releaser:
         self.line(f"release session_id={session.id} outcome={outcome}" + ("" if why is None else f" why={why}"))
         return outcome
 
-    def _end_later(self, session: LocalSession) -> None:
-        """After `releasing` or `cutting` (the session is leaving): end it in the background."""
+    def _end_later(self, session: LocalSession, *, cut: bool = False) -> None:
+        """After `releasing` or `cutting` (the session is leaving), with the decision's locks let go: end it in the
+        background - after a cut first the start and the turn (`_cutting`)."""
         if self.moves.leaving.get(session.id) is None:
             return
-        task = asyncio.ensure_future(self._ended(session.id))
+        task = asyncio.ensure_future(self._ended(session, cut=cut))
         self.ending.add(task)
         task.add_done_callback(self.ending.discard)
 
-    async def _ended(self, session_id: str) -> None:
+    async def _ended(self, session: LocalSession, *, cut: bool) -> None:
+        session_id = session.id
         try:
+            if cut:
+                leaving = {sid for sid, task_id in self.moves.leaving.items() if task_id == session.task_id}
+                await self._cutting(session, leaving)
             stopped = await self.end(session_id)
         except Exception as exc:  # the session stays `stopping`: the session area's reconcile ends it
             self.line(f"release_end_failed session_id={session_id} error={type(exc).__name__}")
             return
+        finally:
+            if cut:
+                self.moves.gated.discard(session.task_id)  # its sessions are refused by the leaving mark from now on
         self.line(f"release_ended session_id={session_id} stopped={int(stopped)}")
 
 
