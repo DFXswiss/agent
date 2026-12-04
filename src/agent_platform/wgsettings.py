@@ -27,7 +27,7 @@ from agent_platform.commands import Context, Tree
 from agent_platform.errors import PlatformError
 from agent_platform.eventio import open_all, post_event, pull, seal, uuid_argument
 from agent_platform.orgs import display_name, find_org
-from agent_runner.crypto.ids import UUID7_RE
+from agent_runner.crypto.ids import is_uuid7
 from agent_runner.crypto.log.state import ORG, WG
 
 KIND = "settings.workgroup"
@@ -56,10 +56,7 @@ def _fixed_tasks_valid(value: object) -> bool:
         isinstance(value, dict)
         and len(value) <= MAX_REPOSITORIES
         and all(
-            isinstance(repo, str)
-            and LOWER_REPO_RE.fullmatch(repo) is not None
-            and isinstance(task, str)
-            and UUID7_RE.fullmatch(task) is not None
+            isinstance(repo, str) and LOWER_REPO_RE.fullmatch(repo) is not None and is_uuid7(task)
             for repo, task in value.items()
         )
     )
@@ -202,12 +199,11 @@ def fixed_task_settings(settings: dict[str, Any], items: list[str]) -> dict[str,
     tasks = dict(settings.get("fixed_tasks", {}))
     for item in items:
         name, separator, task = item.partition("=")
-        task = task.strip()
-        if not separator or (task and UUID7_RE.fullmatch(task) is None):
+        if not separator:
             raise PlatformError("invalid_argument", reason="fixed_task_invalid")
-        repo = repository(name)
+        repo, task = repository(name), task.strip()
         if task:
-            tasks[repo] = task
+            tasks[repo] = uuid_argument(task)
         else:
             tasks.pop(repo, None)
     if len(tasks) > MAX_REPOSITORIES:

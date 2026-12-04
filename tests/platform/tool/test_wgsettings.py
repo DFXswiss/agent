@@ -250,8 +250,10 @@ def test_fixed_tasks_of_repositories(tool: Tool, hub: HubFake, account: User) ->
     removed = tool.run("wg", "settings", "--wg", wg, "--fixed-task", "acme/app=", "--fixed-task", "acme/none=")[1]
     assert "fixed_tasks" not in removed["settings"]
     assert removed["settings"]["pr_draft_default"] is False
-    for item in ("acme/app", f"acme/app={task.upper()}", "acme/app=ci-task"):
-        assert tool.run("wg", "settings", "--wg", wg, "--fixed-task", item)[1]["reason"] == "fixed_task_invalid", item
+    assert tool.run("wg", "settings", "--wg", wg, "--fixed-task", "acme/app")[1]["reason"] == "fixed_task_invalid"
+    for item in (f"acme/app={task.upper()}", "acme/app=ci-task"):
+        answer = tool.run("wg", "settings", "--wg", wg, "--fixed-task", item)[1]
+        assert (answer["error"], "reason" in answer) == ("invalid_argument", False), item
     assert tool.run("wg", "settings", "--wg", wg, "--fixed-task", f"no slash={task}")[1]["reason"] == "repo_invalid"
     many = [f"acme/r{index}={task}" for index in range(wgsettings.MAX_REPOSITORIES + 1)]
     assert wgsettings.fixed_task_settings({}, many[:2]) == {"fixed_tasks": {"acme/r0": task, "acme/r1": task}}

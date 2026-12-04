@@ -30,7 +30,7 @@ from typing import Any
 from psycopg import AsyncConnection
 from psycopg.types.json import Jsonb
 
-from agent_runner.crypto.ids import UUID7_RE
+from agent_runner.crypto.ids import is_uuid7
 from agent_runner.operations.rules import DEFAULT_PROTECTED
 from agent_runner.operations.stored import open_stored
 
@@ -134,7 +134,7 @@ def _fixed_tasks(value: object) -> frozenset[tuple[str, str]]:
     for repo, task in value.items():
         if not isinstance(repo, str) or _REPO_RE.fullmatch(repo) is None:
             raise SettingsInvalid("fixed_tasks")
-        if not isinstance(task, str) or UUID7_RE.fullmatch(task) is None:
+        if not is_uuid7(task):
             raise SettingsInvalid("fixed_tasks")
     return frozenset(value.items())
 
