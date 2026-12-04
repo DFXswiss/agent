@@ -18,10 +18,11 @@ section 5.6) in a single transaction, and only into an empty, migrated database.
 5. `signature`: the trailer is signed by the configured hub key (`hub_key_id` equal to `AGENT_HUB_HUB_KEY_ID`);
 6. `not_empty`: every hub table except `schema_version` and the tables a migration seeds (`TableRule.seeded`: the
    rollup cursor and the market prices of ADR-477) is empty; the seeded rows are replaced by the exported ones;
-7. `conflict`: no org appears twice (`file:duplicate_org`); no row the hub removed between the exports comes back
-   (decision DR-01 5) - all files name the same platform-log and audit heads, and every file holds each row its export
-   selects (its rule with the file's selection) that an older file or one of the same moment holds, since a row
-   deleted between two exports is missing only from the newer file and the merge would bring it back; the rows of all
+7. `conflict`: no org appears twice (`file:duplicate_org`); no audited change and no unaudited deletion of a row
+   several files hold lies between the exports (decision DR-01 5) - all files name the same platform-log and audit
+   heads, and every file holds each row its export selects (its rule with the file's selection) that an older file or
+   one of the same moment holds, since a row deleted between two exports is missing only from the newer file and the
+   merge would bring it back (a row only one file selects has that file's state); the rows of all
    files are merged by primary key - identical rows are one row; for an append-only table two different rows with one
    key refuse the restore; for any other table the row of the newest export (`exported_at`) wins, so a row changed
    between the exports without an audit row has its newer value;
@@ -563,7 +564,8 @@ def _store_selections(connection: Connection, files: Sequence[ExportFile]) -> No
 
 
 def _check_one_state(connection: Connection, files: Sequence[ExportFile], tables: Mapping[str, Table]) -> None:
-    """No row the hub removed between the exports of the files comes back (decision DR-01 5), else `conflict`:
+    """No audited change and no unaudited deletion of a row several files hold lies between the exports of the files
+    (decision DR-01 5), else `conflict`:
 
     - equal platform-log and audit heads: every audited change (a revoked role, a deleted record, also of a row only
       one file holds) moves the audit head, so files around such a change disagree;
@@ -573,9 +575,9 @@ def _check_one_state(connection: Connection, files: Sequence[ExportFile], tables
       newer files hold was added after the older export and stays. Rules of `OWN_ORG_ROWS` select a row in one file
       only and are not compared; the subqueries of the compared rules are filled once per rule (`_fill_subsets`).
 
-    Not checked here: an unaudited change of a row (not its deletion). Several files holding it keep the newest
-    export's row in the merge (`merged_sql`), so its newer value is restored, never an older one; a row only one file
-    selects has that file's state."""
+    Not checked here: an unaudited change of a row several files hold keeps the newest export's row in the merge
+    (`merged_sql`), its newer value; a row only one file selects has that file's state, also when it was changed or
+    deleted without an audit row after that export."""
     if len(files) < 2:
         return  # one file is one state
     heads = {json.dumps([parsed.header["platform_head"], parsed.header["audit_head"]]) for parsed in files}
@@ -594,9 +596,9 @@ def _check_one_state(connection: Connection, files: Sequence[ExportFile], tables
 
 
 def merge(connection: Connection, files: Sequence[ExportFile], tables: Mapping[str, Table]) -> None:
-    """Step `conflict`: no org twice, no audited change and no removed row between the files (`_check_one_state`),
-    and no two staged rows of one key that the merge refuses (module docstring); the merged rows themselves are
-    `merged_sql`."""
+    """Step `conflict`: no org twice, no audited change and no unaudited deletion of a row several files hold between
+    the files (`_check_one_state`), and no two staged rows of one key that the merge refuses (module docstring); the
+    merged rows themselves are `merged_sql`."""
     orgs = [parsed.header["org_id"] for parsed in files]
     if len(set(orgs)) != len(orgs):
         raise RestoreFailed("file:duplicate_org")

@@ -583,11 +583,11 @@ def test_a_row_of_a_member_of_two_orgs_deleted_without_audit_refuses_the_restore
     assert table_rows(target, "push_subscription") == []
 
 
-def test_a_row_of_a_member_of_one_org_changed_without_audit_has_the_state_of_its_file(
+def test_a_row_of_a_member_of_one_org_deleted_without_audit_has_the_state_of_its_file(
     estate: Estate, target: HubDatabase
 ) -> None:
-    """DR-01 5, what remains: the push subscription of a user of one org is in that org's file only and its removal
-    writes no audit row, so neither check sees a second state; the restore keeps the state of that file."""
+    """DR-01 5, what remains: the push subscription of a user of one org is in that org's file only and its deletion
+    after that export writes no audit row, so neither check sees it; the restore keeps the state of that file."""
     stored = _add_subscription(estate, UUID(str(estate.scene.writer.id)))
     first = estate.export()
     estate.hub.clock.advance(60)
