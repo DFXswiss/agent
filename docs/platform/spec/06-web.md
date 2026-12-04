@@ -429,7 +429,10 @@ at every supported width; the four overview tiles use two columns below 768 px.
      of N" and, when one waits for a known one, the next release ("next release 14:05 (in 1 h 30 min)"). A
      subscription only to look at (`viewOnly`: no own sessions, no pool, no organization) counts in none of these: not
      in the net free, not in X or N, not among the unreadable ones, not in the next release; the line names them apart
-     ("2 view only"), and a provider with only such subscriptions shows no "usable now". This line is the ONE count of
+     ("2 view only"), and a provider with only such subscriptions shows no "usable now". A subscription whose record
+     does not verify (`unverifiable`, ADR-082 §9.14) counts in none of these either – it has no hub state and no need
+     in the browser – and the line names them apart ("1 not verifiable"); one the browser only cannot load now (the hub
+     or the own keys do not answer, or a log is missing) keeps its reading and the hub's need but counts as usable nowhere (ADR-091 §1). This line is the ONE count of
      the subscriptions on the platform (ADR-091 §3b): the counter "Subscriptions: n available · m used up" that stood
      right above it counted only the own subscription and the token files (`summary` of `GET /v1/orgs/{org}/quotas`)
      and is gone, with that `summary`;
@@ -881,45 +884,89 @@ tab renders the task's text log, the same timeline as the chat (§5.2, `core/cha
 the look of Claude Code started locally.
 
 - **Whole window:** the page is fixed over the window (`data-layout="terminal"`): one slim dark bar ("← Tasks", the
-  title, the tabs), below it the text protocol (`task.terminal.protocol`, class `claude-protocol`): dark, terminal font,
-  Claude Code's colours and markers (`ui/task-tabs/terminal/theme.ts`), real selectable and searchable text, newest at
-  the bottom, earlier pages on demand. It follows a new main session after a resume or failover and grows live with the
-  events of the stream.
-- **Full view:** prompts, the assistant's messages, every tool call (folded; expanded: its input and result, long text
-  `CLIP_CHARS` at a time with "Show more" and "Download" of the whole text the event holds), file changes with their
-  patch, status and error lines, the start, and - unlike the chat, which shows only `deny` - every hook decision and the
-  summaries of the routine hook calls (`selectTimeline(..., full = true)`, `chat.hook` with `data-decision`).
+  title, the tabs), below it the text protocol (`task.terminal.protocol`, class `claude-protocol`), real selectable and
+  searchable text, newest at the bottom, earlier pages on demand. It follows a new main session after a resume or
+  failover and grows live with the events of the stream.
+- **Drawn as Claude Code draws a conversation** (ADR-105 addendum of 2026-12-02; reference: Claude Code 2.1.330, the
+  version of `images/versions.json`): the colours of its dark theme, its symbols and a terminal font
+  (`ui/task-tabs/terminal/theme.ts`), columns in `ch`, one blank line between items; no bubbles, boxes, badges or panels.
+  The timeline's items have renderers of their own (`ui/claude-items/<kind>.tsx`, registry `claudeItems`,
+  `Timeline look="claude"`):
+  - each main session's start: Claude Code's header – its logo, "Claude Code v<agent_version>", the model and its access,
+    the working directory (`countdown`);
+  - a prompt: `❯ text` on the prompt bar (`prompt`, `session.input`); a waiting prompt is drawn below the conversation
+    as Claude Code's queued message (`❯ text` dimmed, `⎿ Queued · <sender> · <state>` with "Withdraw", and the hub's
+    `undelivered` mark of section 5.2 as a line below in the warning colour), and in the conversation once it was
+    delivered;
+  - an answer: `●` and its Markdown in Claude Code's manner;
+  - a run of reading, searching, shell and MCP calls and hook decisions of one session: one dim line "Read 1 file,
+    searched for 2 patterns, called platform 2 times · 1 failed" (`tool-group`, `core/chat/claude.ts` `groupTools`), the
+    denials below it (`⎿ 1 action not run · permission denied`, `│ Reason: PreToolUse:Grep hook error: …`) and
+    "Interrupted · What should Claude do instead?" for a call without result; a click opens the calls, each
+    `● Name(args)` (green, red when it failed) with `⎿` and its result ("Read 2 lines", "Found 1 file", the output
+    folded after three lines into "… +N lines (ctrl+o to expand)", "Error: …" in red); every other tool call
+    (`Agent`/`Task`, `TodoWrite`, `WebFetch`, …) is such a `● Name(args)` of its own;
+  - a file change: `● Update(path)`, `⎿ Added 1 line, removed 1 line` and the numbered diff on Claude Code's red and
+    green; a new file `● Write(path)` with `⎿ Wrote 3 lines to path`; runs of file changes `● Update(N files)`. The
+    successful edit tool call of a file change is not drawn as well (`withoutFileCalls`; the guest journals it as
+    `session.tool` and as `session.file`); one without a file item of the same session (a path outside the workspace)
+    stays a `● Update(path)` without result lines;
+  - the end of a turn: `✻ Worked for 12s · done 21:22` (`turn`, `core/chat/claude.ts` `turns`), after the session's last
+    own work in the turn (answers, tool calls, hook decisions, file changes) and measured from the prompt to its end;
+    platform events that come later and a platform subagent's work, which runs on as a session of its own, do not count. A prompt that stands between two answers of the same turn of
+    Claude Code (`session.output` `turn`) was written during that turn and is drawn, once delivered, right after the
+    turn's last answer (`deliveredOrder`); its turn counts from the end of the one it waited for. Every other prompt
+    stays where it was written (one written before a turn's first answer splits that turn's line); a withdrawn prompt
+    starts no turn; a tool call after a turn's last answer counts to the next turn;
+  - a subagent's items indented by two columns per level of the session tree;
+  - the platform's own items in the forms Claude Code gives its own: an operation, a work VM job, a test run, a browser
+    session, a dedicated Mac as a tool call (`● Type(subject)` and `⎿` lines, the bullet coloured by the outcome), the
+    end of an operation as `● … finished: Done`, a session failure and a guest error as `●` and the text in Claude Code's
+    red or warning colour (the cause of a failed start, as the chat's status row gives it, a red `⎿` line below), work VM states and session transitions as dim `✻` lines, the waiting card and the model access
+    card as a `●` notice in the warning colour with their controls. Controls and boxes reused from the chat (the
+    connect controls, the log of a job or test run) are drawn as lines inside the tab (`CLAUDE_LINES`): no frame, no
+    fill, no rounding, a control in Claude Code's permission blue.
+- **Detailed transcript:** Ctrl+O switches it on and off, as in Claude Code, and so does a click on "ctrl+o to
+  expand" in the status line (`claude.status.expand`; a touch screen has no Ctrl+O): every tool call and hook
+  decision expanded (`chat.hook` with `data-decision`; the chat shows only `deny`), and above each prompt, answer and platform item a
+  right-aligned dim line with its time (with milliseconds) and who wrote it – the author of a prompt, the model of an
+  answer, the subagent. The status line says so ("Showing detailed transcript · ctrl+o to toggle") and switches back on
+  a click. The tab Chat keeps the times and authors on every item.
 - **One input:** `ClaudeInput` docked at the bottom (`terminal.input`). Enter sends the same signed `prompt` as the
   chat; Shift+Enter and Alt+Enter start a line; Enter while an IME composes is the IME's; Esc anywhere interrupts the
   turn (`interrupt`). A refused send or control and "offline" are lines above the input (`⎿ …`, failures as alert).
-- **Start:** until the main session works, and after its start failed, the start as lines above the protocol
-  (`terminal.start`: ✻ countdown or current step with elapsed time, the waiting reason with its action, the steps; the
-  catalog error and "Retry" for writers).
-- Model access card and queue as in §5.2; readers see the protocol, no input, and a quiet "You have read access".
+  Below it the status line (`claude.status`): the permission mode the platform runs Claude Code in ("⏵⏵ don't ask on")
+  and "esc to interrupt" while the session works, for writers; "ctrl+o to expand" for
+  everyone. The spinner's time counts from the start of the running turn (`turnSince`: a waiting or withdrawn prompt
+  does not restart it). The lines between the conversation and the input (start, spinner, model access, queued
+  messages) take at most 40 % of the height and scroll on their own (`claude.above-input`), a labelled region a
+  keyboard reaches, so it scrolls also without a control in it; as a focusable element it is at least 44 pixels high
+  (section 12), so while it holds only the spinner line the input stands 4 pixels lower than on Claude Code's line
+  grid (ADR-105 addendum, "Still different").
+- **Start and work:** above the input, where Claude Code has its spinner: until the main session works, and after its
+  start failed, the start as lines (`terminal.start`: ✻ countdown or current step with elapsed time, the waiting reason
+  with its action, the steps; the catalog error and "Retry" for writers); while it works `✻ Working… (12s)`
+  (`claude.spinner`).
+- Readers see the protocol, no input, a quiet "You have read access" and the status line with "ctrl+o to expand".
 
-**Local sessions ([E-47](../KONZEPT.md#e-47), [ADR-308](../adr/308-local-agent-desktop-launcher.md) §8).** When the
-main session row says `local_session: true`, the session runs on its starter's own computer, which is no device (ADR-308
-second revision): the Sessions tab shows no device for it (`task.sessions.device.none`). The tab shows its text
-protocol like every other. While the session has not ended it takes no prompts; its starter writes text messages in
-the same input (`useComposer`: one `session.input` event per message, `core/sessions/input.ts`,
-`POST /v1/sessions/{id}/input`, at most 4096 characters, which the starter's agent - `agent-platform local bridge` -
-writes into the session with Enter) and sees
-`task.terminal.local-session.reopen` (`agent-platform local open <session>` reopens it locally); every other reader
-sees `task.terminal.local-session.read-only` and no input. The chat (§5.2) does the same with its composer
-(`chat.composer` with `data-local`, placeholder `task.chat.local-session.placeholder`, no files); every other reader
-sees `chat.local-session` instead of the composer. A local session that was not taken over is never silent: its
-`session.status` `failed` with `details {local: "not_adopted", cause}` is the chat row `task.chat.status.local_not_adopted`
-(Claude Code may still run in the terminal of the computer; the row names the cause and says to end it there and start
-a new session), and one whose starter's agent was silent for 10 minutes fails with `local_unreachable`. After the
-session ended the tabs are as for every task (a prompt starts a platform session).
+**Local sessions ([E-47](../KONZEPT.md#e-47), removed by [ADR-484](../adr/484-cloud-task-window.md)).** The web has no
+input of its own for a local session any more: an ended local session shows its text protocol like every other
+session (a stored `session.input` reads as a prompt, a stored `session.status` that was not taken over reads as its
+failure reason), and writers have the prompt input, whose prompt starts the task on the platform. The reasons
+`local_session_removed` and `local_unreachable` are said in words from the error catalog.
 
 ### 5.2b Details (`/o/:org/t/:task`, default and first tab, also `?tab=details`)
 
 The task itself as a ticket: everything the platform knows about the task as an object, not its terminal, chat or
-sessions (`ui/task-tabs/details/`). The task list links here (a row of §5.1 opens `?tab=details`; in §5.1a the
-preview's "Open full task" link does); "Claude
-Code" stays the default tab of the page and Chat the second (E-43, ADR-105), Details follows them; every other link to
-the task keeps working.
+sessions (`ui/task-tabs/details/`). Since the owner's decision of 2026-12-02 ("nein, ich will dass es der default der
+plattform so macht"; ADR-105 addendum, KONZEPT E-43) it is the first tab and opens for the plain link of a task – a
+link without `tab` or with an unknown one, wherever it comes from: the app's own links and the push notification give
+the plain link, a link pasted from outside resolves the same, and a commit status gives the link its CI configuration
+names (its documented example is now the plain task link `/o/<org id>/t/{task_id}`, which opens "Details"; the old
+example `/tasks/{task_id}` was no route of the client, ADR-105 addendum);
+the UI health report names it `task.details`. "Claude Code" (§5.2a) and Chat follow it. The task list links here
+(a row of §5.1 opens `?tab=details`; in §5.1a the preview's "Open full task" link does); every link with a `tab`
+keeps opening that tab.
 
 - **About this task** (`task.details.summary`): number (`#<number>`, "–" from a hub before KOR-52), title, workgroup
   ("Workgroup without a name" until its name is known), the one state of the task's agent – the line of the start
@@ -1515,8 +1562,8 @@ English.
   KOR-68): `GET /v1/orgs/{org}/quotas` of the
   active organization, named and chosen in place (below) – first the card "My subscriptions" of the home page, whose
   provider line is the one count of the subscriptions (ADR-091 §3b; the answer has no count of its own), the user's own
-  subscription (its windows, or "Not readable" honestly, with the last observed limit time), the operator's
-  subscriptions when the organization may use them (label, state, what is left of the binding window or "quota not
+  subscription (its windows, or "Not readable" honestly, with the last observed limit time), "The organization's
+  subscriptions" (the operator's pool) when the organization may use them (label, state, what is left of the binding window or "quota not
   readable", release or "used up until", last observed limit) and whether DFX access over OpenRouter is available.
   Shares here and in the section "My own subscription" are what is left, as on the page "My subscriptions"
   (`freePercent`, ADR-091 §3).
