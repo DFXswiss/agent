@@ -17,6 +17,8 @@ The area is switched on per device by the file `<HOME>/ci/area.json` (`agent-ci 
   gate counts only statuses its account `<slug>[bot]` created, and refuses every merge of a gated repository while
   it is not set. A value that is not a slug counts as not set: it never switches the gate off.
 
+Settings in a file on a device's disk: Contradicts E-50 (everything stored centrally), open in KONZEPT part D.
+
 Without the file, on a device without work VMs or before enrollment the task ends at once; a file that does not fit is
 a log line and the task ends too. The socket lives while the daemon runs; at shutdown the server closes and the area
 cancels its checks (each deletes its VM; what is left goes with the work VM reconciliation of the next start).

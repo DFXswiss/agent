@@ -1378,7 +1378,9 @@ of `agent-runner` behind the local socket. No GitHub Actions, no GitHub runner, 
    base's file). No line of the output goes to GitHub. A status GitHub did not take is posted again on the next tick
    (10 s).
 7. **Merge gate** (`github/merge.py`, `ci/tasks.py`): per repository in `<HOME>/ci/area.json`, key `merge_gate` (list
-   of repositories, default empty), and key `checks_app` (the slug of the app "agent CI"). For a gated repository
+   of repositories, default empty), and key `checks_app` (the slug of the app "agent CI"). Settings in a file on a
+   device's disk: Contradicts [E-50](../KONZEPT.md#e-50) (everything stored centrally), open in
+   [KONZEPT part D](../KONZEPT.md#d-offen). For a gated repository
    `github.merge` needs the checks of `head_sha` `success` - leaving out every context whose newest status the app's
    account created under the digest of an earlier definition (`merge.earlier_of`), so a check the base no longer
    defines or an `agent/ci` error of a file the base has fixed blocks no merge, also not through the workgroup's
