@@ -41,8 +41,9 @@ carry one.
 ### 2. Runner devices: prepared while they serve, switched without ending operations
 
 Every platform runner device runs its release from a directory of its own: `releases/<commit>/` with a worktree of the
-commit and its own virtual environment, and a link `current` that the LaunchDaemon starts from (installed once from
-that path). A release of a device (`scripts/release/runner_update.py`, run as root on the device with the file of the
+commit and its own virtual environment, and a link `current` that the LaunchDaemon starts from. The first release of a
+device switches it over itself (`adopt`: the running commit becomes the first release, the plist starts `current`, no
+restart), and no setting is written on a device. A release of a device (`scripts/release/runner_update.py`, run as root on the device with the file of the
 release commit):
 
 1. **prepare** while the old runner serves: fetch, worktree, `pip install -e`, Chromium of the login extra.
@@ -70,7 +71,8 @@ release commit):
 The one exception: a device whose running release is from before the drain (its first release after this change)
 switches without one - what still executes ends with `timeout` as before, and an operation the new runner executes
 before a way back stays final in the store the old one starts on (only a restore of the clone by hand could run it
-once more).
+once more). The same holds for a release back to a commit from before the drain: its daemon does not know the marker
+and executes the held operations at once, before the release saw it healthy, and there is no drain to end.
 
 The drain is a marker in the runner store (`operations/drain.py`) that lasts across the restart: the new daemon
 executes nothing until the release saw it healthy and ended the drain, so an operation accepted before the stop is
@@ -138,8 +140,7 @@ is the same hub as the release's, because nothing it is built from differs.
   restore by hand until the next switch of the device clones the store again. A release with a runner store
   migration whose new daemon started but did not become healthy needs a person (exit 3): fix forward, or restore the
   clone by hand and lose what the new daemon recorded.
-- Open deviation from [E-50](../KONZEPT.md#e-50) (listed in [KONZEPT Teil D](../KONZEPT.md#d-offen)): a release
-  needs no step per device, but each platform device is switched over to the release layout once by hand, its release
-  settings (`agent-runner-release.conf`) live only on it, and the device list lives with the operator's release
-  command. It closes when the installation of a platform device sets up the release layout itself and takes its
-  settings centrally.
+- No step by hand on a device ([E-50](../KONZEPT.md#e-50)): the first release switches a device over to the release
+  layout itself (phase `adopt`, without a restart), and no setting is written on a device - the base directory and the
+  Python follow from the installed LaunchDaemon and its venv, the rest has defaults. A new device is one line in the
+  device list of the operator's release command.

@@ -68,44 +68,41 @@ the record wrong - remove its entry, and the next release builds it. A changed `
 release that switches the runner. Exit 0 green, 1 red before the switch (the old release runs on, started again if the stop got that far), 2 red
 after the switch (the previous release runs again), 3 the daemon did not stop, could not be started again, the way
 back failed or a fault left the switch's state unknown, 4 an image build failed (the new runner runs with the previous
-golden) or, in `all`, a step after a green switch failed (the new runner runs), 64 usage. `images` builds only once the
-release's runner runs, or when the release does not change the runner (`not_switched` otherwise). One run at a time per device (`/var/run/agent-runner-release.lock`): a run started while another
+golden) or, in `all`, a step after a green switch failed (the new runner runs), 64 usage. `images` builds only once
+`current` is the release, or when the release does not change the runner (`not_switched` otherwise). One run at a time per device (`/var/run/agent-runner-release.lock`): a run started while another
 still goes on - after a dropped SSH connection - is red `busy` and changes nothing. A switch to the commit `current`
 already names is green only when the daemon runs and its store records a hub connection (at any time), and then ends a
 drain left behind. Every line is
 `release.<phase> … seconds=<n>`, the last `release.green …` or `release.red phase=… reason=… exit=…`; the same lines go
 to `/var/log/agent-runner-release.log`, and a step goes on to its end when the caller's SSH connection drops.
 
-Settings: `/usr/local/etc/agent-runner-release.conf` (root, 0644), `KEY=VALUE` lines a POSIX shell reads the same way
-(no space around `=`, a value with spaces in double quotes such as `IMAGES="golden workvm"`, no `$`, backquote,
-backslash, single quote or trailing comment; anything else is `conf_invalid`): `RELEASE_BASE` (a directory of
-the runner account) and `PYTHON` (Python 3.12) are required; `EXTRAS` (default `platform,login`), `IMAGES` (default
-`golden workvm`; leave out `workvm` on a device without work VMs), `HEALTH_TIMEOUT_S` (600, the window of the own-device
-updater), `DRAIN_WAIT_S` (300, at most 900) and `REPO_URL` are optional; `DRAIN_WAIT_S` + 30 s for the daemon's stop
+Settings: none have to be written on a device (KONZEPT E-50). The base directory follows from the installed LaunchDaemon
+(it starts `<base>/current/.venv/bin/python`), the Python of new releases is the one the running venv was made with
+(`pyvenv.cfg`), the rest has defaults. `/usr/local/etc/agent-runner-release.conf` (root, 0644) may override them, in
+`KEY=VALUE` lines a POSIX shell reads the same way (no space around `=`, a value with spaces in double quotes such as
+`IMAGES="golden workvm"`, no `$`, backquote, backslash, single quote or trailing comment; anything else is
+`conf_invalid`, an unreadable file `conf_unreadable`): `RELEASE_BASE` (must match the plist), `PYTHON`, `EXTRAS`
+(default `platform,login`), `IMAGES` (default `golden workvm`), `HEALTH_TIMEOUT_S` (600, the window of the own-device
+updater), `DRAIN_WAIT_S` (300, at most 900) and `REPO_URL`; `DRAIN_WAIT_S` + 30 s for the daemon's stop
 + 30 s for its PostgreSQL + `HEALTH_TIMEOUT_S` + 60 s stay below the 1200 s a drain holds (`conf_invalid` otherwise),
 and the health check of a switch ends at the latest 120 s before the drain would expire, so the way back stops an
 unhealthy new runner while the held operations still wait. The runner account, its home and the daemon's settings (its `PATH` finds `pg_ctl`)
 come from the installed LaunchDaemon.
 
-### 2.1 Switch-over (once per device)
+### 2.1 Switch-over (by itself, on the first release)
 
-1. As the runner account: `mkdir -p <base>/releases`, then prepare the running commit there by hand:
-   `git clone --bare https://github.com/DFXswiss/agent.git <base>/repo.git`,
-   `git -C <base>/repo.git worktree add --detach <base>/releases/<sha> <sha>`,
-   `python3.12 -m venv <base>/releases/<sha>/.venv`,
-   `<base>/releases/<sha>/.venv/bin/python -m pip install -e "<base>/releases/<sha>[platform,login]"`,
-   `touch <base>/releases/<sha>/.release-prepared`, `ln -s <base>/releases/<sha> <base>/current`, and - when the ready
-   golden and work image were built from that commit - `echo '{"golden": "<sha>", "workvm": "<sha>"}' >
-   <base>/components.json` (without it the first release builds both once).
-2. As an administrator, install the service again from the link, with the runner's settings as in
-   [runner-installation.md §3](runner-installation.md#3-install), but with the interpreter path through `current`:
-   `sudo env -i PATH=… AGENT_RUNNER_…=… <base>/current/.venv/bin/python -m agent_runner service install --profile platform --user <runner account>`.
-   The plist then starts `<base>/current/.venv/bin/python -m agent_runner run`; `runner_update.py` refuses a device
-   whose plist starts anything else (`not_switched_over`).
-3. Write `/usr/local/etc/agent-runner-release.conf` and check: `sudo <python3.12> runner_update.py preflight --commit
-   <sha>` prints `release.green`.
-4. The release command reaches the device over SSH as an administrator with `sudo` without a password; add the device
-   to its device list.
+A device installed as in [runner-installation.md §3](runner-installation.md#3-install) - its LaunchDaemon starts the
+venv of its installation, an editable install of a clean checkout - needs no step by hand: phase `adopt` (the release
+command runs it on every device before the plan; `all` runs it first) prepares the commit the daemon runs as
+`<base>/releases/<sha>` (base: `agent-release` beside the runner home), points `current` to it and writes the plist
+so that it starts `<base>/current/.venv/bin/python`. Nothing restarts: launchd keeps the loaded definition until the
+next switch starts the daemon again, and both paths run the same commit. The images have no record yet, so the first
+release that plans them builds both once. A switched-over device answers `release.adopt state=adopted`; every other
+phase refuses a device that is not switched over (`not_switched_over`). `adopt` refuses a daemon that does not run
+from a checkout (`adopt_source`) or from one with local changes (`adopt_dirty`) and changes nothing then.
+
+The release command reaches a device over SSH as an administrator with `sudo` without a password; a new device is one
+line in its device list.
 
 ### 2.2 Drain by hand
 
@@ -117,7 +114,8 @@ release does that itself); a drain older than 20 minutes holds nothing. While it
 `runner.operations drain_held`); the hub keeps them 30 minutes. A device whose running release is from before the
 drain (its first release after the switch-over) switches without one (`drain=unsupported`): what still executes ends
 with `timeout`, and an operation the new runner executes before a way back stays final in the store the old one starts
-on (only a restore of `pg.before-release` by hand could run it once more).
+on (only a restore of `pg.before-release` by hand could run it once more). A release back to a commit from before the
+drain is the same: its daemon executes the held operations at once, and the switch ends no drain.
 
 ### 2.3 Way back by hand
 
@@ -142,7 +140,9 @@ switch (a physical copy with `pg_basebackup`, its time follows the disks). The d
 
 | Line | Meaning | Action |
 |---|---|---|
-| `release.red phase=preflight reason=not_switched_over` | the plist does not start `current` | §2.1 |
+| `release.red phase=<phase> reason=not_switched_over` | the plist does not start `current`: `adopt` did not run on the device | run `adopt` (the release command does it first, §2.1) |
+| `reason=adopt_source` / `adopt_dirty` / `adopt_plist` (phase `adopt`, exit 1) | the running daemon is no editable install of a checkout, its checkout has local changes, or the plist could not be written; nothing changed for the daemon | `adopt_source`: install the runner as in runner-installation.md §3; `adopt_dirty`: `git status` in that checkout; `adopt_plist`: the plist's directory |
+| `reason=python_unknown` | the running venv's `pyvenv.cfg` names no Python | `PYTHON` in the settings file, or install the runner again |
 | `reason=plan_failed` (exit 1) | `components.py` of the release gave no decision | nothing changed; run `git -C <base>/repo.git show <sha>:scripts/release/components.py \| <python3.12> - --repo <base>/repo.git --to <sha> --base runner=<current>` as the runner account for the error |
 | `reason=busy` (exit 1) | another run on the device still goes on | wait for its end in `/var/log/agent-runner-release.log`, then release again |
 | `reason=current_not_prepared` | the running release has no `.release-prepared` | `touch` it as the runner account (§2.1 step 1) |
