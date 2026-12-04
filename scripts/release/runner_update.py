@@ -32,7 +32,8 @@ Phases (`all` runs them in this order; each prints `release.<phase> … seconds=
   exit 1 (3 when the daemon did not stop or cannot be started again). Red after it (link, start, health): the way back
   - old `current`, start, health, drain ended - and exit 2; the store goes back to the clone only when the new daemon
   was never started (else it stays: forward-only, the clone kept for a restore by hand; a release that changes the
-  runner store's migrations then has no way back - exit 3 `way_back_migrated`); a failed way back exits 3. A
+  runner store's migrations then has no way back - exit 3 `way_back_migrated`, the new daemon stopped while its drain
+  holds); a failed way back exits 3. A
   switch to the commit `current` already names is green only when the daemon runs and its store records a hub
   connection (it then ends a drain left behind); otherwise exit 3 (`current_not_running`). From the store clone until
   it ended green or went back, a switch keeps `SWITCH_PENDING`; while that exists every switch is exit 3
@@ -111,9 +112,14 @@ release's own environment exists and cannot import it)."""
 MAX_DRAIN_WAIT_S = 900
 """The largest `--wait` of `agent-runner operations drain` (`operations/cli.py` `MAX_WAIT_S`)."""
 STOP_S = 30
-"""How long `stop` waits for the daemon (a window of this script: the daemon ends within 10 s of SIGTERM)."""
+"""How long `stop` waits for the daemon to unload (the daemon ends within 10 s of SIGTERM). The same wait as the
+installer's (`install/root.py` `UNLOAD_POLLS` x `UNLOAD_POLL_S`, 30 x 1 s); a constant of its own because this script
+cannot import the runner, and it counts in the drain marker's budget (`load_conf`)."""
 PG_STOP_S = 30
-"""How long `pg_ctl stop` waits for the cluster (`-t`; a window of this script)."""
+"""How long `pg_ctl stop` waits for the cluster (`-t`). The own-device updater stops it the same way
+(`install/update.py` `stop_store_argv`, `-m fast -w`) with `pg_ctl`'s default wait, 60 s; here the wait is named and
+half that, because it counts in the drain marker's budget (`load_conf`) and a fast shutdown of the runner's small
+cluster takes seconds."""
 MARGIN_S = 60
 """Clone, link, start and one health probe (a window of this script). `DRAIN_WAIT_S` + `STOP_S` + `PG_STOP_S` +
 `HEALTH_TIMEOUT_S` + this stay below `MAX_DRAIN_S` (`load_conf`), and the health check of a switch also ends early
@@ -738,10 +744,7 @@ def switch(device: Device, sha: str) -> None:
         switched(device, sha, previous, drained, started)
         return
     if started_new and migrates:
-        # the new daemon migrated the store when it started: the previous release refuses it (`migration_unknown`),
-        # so no automatic way back - the new release stays, drained, for a fix forward or a restore by hand (runbook)
-        device.system.out(f"release.switch commit={sha[:12]} state={reason} way_back=none store=migrated")
-        raise Red("way_back_migrated", EXIT_BROKEN)
+        no_way_back(device, sha, reason)
     device.system.out(f"release.switch commit={sha[:12]} state={reason} way_back={previous[:12]}")
     rollback(device, sha, previous, clone, before, rewind=not started_new)
     resume(device, old, drained)
@@ -760,6 +763,19 @@ def switched(device: Device, sha: str, previous: str, drained: str, started: flo
         device.system.out(f"release.switch record_left={pending}")
     device.facts["previous"] = previous
     device.say("switch", started, commit=sha[:12], previous=previous[:12], drain=drained, state="running")
+
+
+def no_way_back(device: Device, sha: str, reason: str) -> NoReturn:
+    """The started new daemon migrated the store: the previous release refuses it (`migration_unknown`), so there is
+    no automatic way back. The new release stays `current`, stopped while its drain still holds (the health check ends
+    in time for that), so it executes nothing once the marker expires and a restore of the clone by hand runs no held
+    operation twice; then a fix forward or that restore (runbook). Exit 3."""
+    device.system.out(f"release.switch commit={sha[:12]} state={reason} way_back=none store=migrated")
+    try:
+        stop(device)
+    except Red as red:
+        raise Red(f"way_back_migrated+{red.reason}", EXIT_BROKEN) from None
+    raise Red("way_back_migrated", EXIT_BROKEN)
 
 
 def keep_old(device: Device, old: Path, drained: str, red: Red) -> NoReturn:

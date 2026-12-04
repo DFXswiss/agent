@@ -651,11 +651,29 @@ def test_a_started_release_that_migrated_the_store_has_no_automatic_way_back(dev
     assert main(device, "switch", "--commit", NEW) == 3
     assert f"release.switch commit={NEW[:12]} state=unhealthy way_back=none store=migrated" in device.lines
     assert device.lines[-1] == "release.red phase=switch reason=way_back_migrated exit=3"
-    assert (current(device), device.started) == (NEW, NEW)  # left as it is: drained, for a fix forward
-    assert len(device.bootouts) == bootouts + 1  # only the old daemon's stop
+    # the new release stays `current`, stopped while its drain holds: it executes nothing when the marker expires
+    assert (current(device), device.started, device.loaded) == (NEW, NEW, False)
+    assert len(device.bootouts) == bootouts + 2  # the old daemon's stop and the new one's
+    assert device.bootouts[-1] - device.bootouts[0] < ru.MAX_DRAIN_S
     assert device.resumed == []
     assert (device.home / ru.STORE_CLONE).exists()  # the store before, for a restore by hand
     assert (device.base / ru.SWITCH_PENDING).exists()
+
+
+def test_a_migrated_release_that_does_not_stop_is_named(device: FakeDevice) -> None:
+    device.changes["runner_migrations"] = True
+    assert main(device, "prepare", "--commit", NEW) == 0
+    device.healthy[NEW] = False
+    original = device.launchctl
+
+    def launchctl(args: list[str]) -> Any:
+        if args[0] == "bootout" and device.started == NEW:
+            device.stuck = True  # the new daemon does not unload
+        return original(args)
+
+    device.launchctl = launchctl  # type: ignore[method-assign]
+    assert main(device, "switch", "--commit", NEW) == 3
+    assert device.lines[-1] == "release.red phase=switch reason=way_back_migrated+daemon_did_not_stop exit=3"
 
 
 def test_a_migrating_release_that_never_started_goes_back_with_the_clone(device: FakeDevice) -> None:
