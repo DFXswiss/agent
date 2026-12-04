@@ -617,6 +617,13 @@ def _vm_executable(path: str, pack: _Pack, workspace: Export) -> bool:
     return entry is not None and entry.executable
 
 
+def _check_only(pack: _Pack, only: str | None) -> None:
+    """With `only`, the pack must hold exactly that one file: no other file, no directory, no excluded or skipped
+    entry, the listed file present (module docstring)."""
+    if only is not None and (set(pack.files) != {only} or pack.dirs or pack.excluded or pack.excluded_dirs):
+        raise _invalid("manifest_invalid")
+
+
 def merge_from_vm(
     workspace_tar_path: Path | str,
     vm_tar_path: Path | str,
@@ -632,8 +639,7 @@ def merge_from_vm(
     if workspace.omitted:
         raise _invalid("content_mismatch")
     pack = _scan_pack(vm_tar_path)
-    if only is not None and (set(pack.files) != {only} or pack.dirs or pack.excluded or pack.excluded_dirs):
-        raise _invalid("manifest_invalid")
+    _check_only(pack, only)
     mirrored = pushed or {}
     vm_dirs = set(pack.dirs)
     for item in pack.files:
