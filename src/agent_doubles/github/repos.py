@@ -387,6 +387,46 @@ class CommitStatus:
 
 
 @dataclass
+class WorkflowStep:
+    """A step of a job of GitHub Actions (ADR-552)."""
+
+    name: str
+    status: str = "completed"
+    conclusion: str | None = "success"
+
+
+@dataclass
+class WorkflowJob:
+    """A job of a workflow run (ADR-552); `log` is its plain text log, None once GitHub no longer has it (``410``)."""
+
+    id: int
+    name: str
+    status: str = "completed"
+    conclusion: str | None = "success"
+    log: str | None = ""
+    steps: list[WorkflowStep] = field(default_factory=list)
+
+
+@dataclass
+class WorkflowRun:
+    """A workflow run of GitHub Actions (ADR-552): the commit and branch it ran for, in `head_repo` (a fork the pull
+    request comes from; None: the repository itself). A re-run (``POST …/rerun`` or ``…/rerun-failed-jobs``) raises
+    `run_attempt` and queues the jobs again."""
+
+    id: int
+    name: str
+    head_sha: str
+    head_branch: str
+    head_repo: Repo | None = None
+    event: str = "pull_request"
+    status: str = "completed"
+    conclusion: str | None = "failure"
+    run_attempt: int = 1
+    created: int = 0
+    jobs: list[WorkflowJob] = field(default_factory=list)
+
+
+@dataclass
 class Issue:
     number: int
     id: int
@@ -440,6 +480,8 @@ class Repo:
     reviews: list[Review] = field(default_factory=list)
     check_runs: list[CheckRun] = field(default_factory=list)
     statuses: list[CommitStatus] = field(default_factory=list)
+    workflow_runs: list[WorkflowRun] = field(default_factory=list)
+    """The runs of GitHub Actions (ADR-552); tests add them, as they add check runs."""
     next_number: int = 1
     verifications: dict[str, Verification] = field(default_factory=dict)
     """The verification decided when a signed commit was created, by commit id (unsigned commits have none)."""

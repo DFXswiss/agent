@@ -79,6 +79,9 @@ SPEC_OPERATIONS: dict[str, tuple[set[str], set[str]]] = {
     "github.bundle": ({"repo"}, {"ref", "base"}),
     # FIX-03
     "github.list_commits": ({"repo", "number"}, set()),
+    # ADR-552
+    "github.get_job_logs": ({"repo", "number"}, set()),
+    "github.rerun": ({"repo", "run_id"}, set()),
 }
 MANDATORY = [
     "agent.dfx.swiss",
@@ -285,6 +288,9 @@ MANDATORY = [
     "Push the finished head and wait for the checks of the pull request: `github.get_checks` with the head SHA",
     "Never run them in a work VM instead.",
     "This is for private repositories only",
+    "Read why a check failed with `github.get_job_logs` (the logs of the failed jobs, cut to the places of failure),"
+    " and re-run a run of your pull request with `github.rerun`",
+    "the logs and the re-run need a sign-in at GitHub, so never ask a person for them.",
 ]
 FORBIDDEN = [
     "say so in your answer",

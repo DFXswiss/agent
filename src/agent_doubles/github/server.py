@@ -40,6 +40,14 @@ Routes (`ROUTES`, the REST subset the runner uses, 05-runner.md §11.4 and §12.
   are ``403 Resource not accessible by integration`` (the App of ADR-015 requests no "SSH signing keys" account
   permission), fine-grained tokens ``403 Resource not accessible by personal access token`` (the double models no
   account permissions of fine-grained tokens).
+- GitHub Actions (ADR-552): ``GET …/actions/runs`` (newest first, ``head_sha`` filter), ``GET …/actions/runs/{id}``,
+  ``GET …/actions/runs/{id}/jobs`` and ``GET …/actions/jobs/{id}/logs``, which answers ``302`` to the plain text log
+  under the double's own origin (``GET /actions-logs/{owner}/{repo}/{job_id}?token=``, a one-time token like the
+  codeload route; a request there with ``Authorization`` is a failure) or ``410`` for a log GitHub no longer has; ``POST
+  …/actions/runs/{id}/rerun`` and ``…/rerun-failed-jobs`` (``201 {}``; ``403`` for a run that has not finished, for a
+  user who may only read the repository and, of ``rerun-failed-jobs``, for a run without a failed job). An App token
+  needs the installation permission ``actions`` for the reads and ``actions: write`` for a re-run (``403`` otherwise).
+  Tests add the runs to `Repo.workflow_runs`, as they add check runs.
 - ``POST /credentials/revoke`` (``{"credentials": [token, ...]}``, KOR-40): unauthenticated like GitHub's (a request
   with ``Authorization`` is ``403`` and a failure); known tokens are forgotten, answered ``202 {}``. The journal
   keeps only the length of each token (`CREDENTIAL_FIELDS`, HOT-11), like the ``Authorization`` header.
@@ -128,6 +136,8 @@ from agent_doubles.github.repos import (
     SeedError,
     Token,
     User,
+    WorkflowJob,
+    WorkflowRun,
     World,
     noreply_email,
     parse_iso,
@@ -192,6 +202,8 @@ _PARAM_PATTERNS = {
     "path": r".+",
     "basehead": r".+",
     "key_id": r"[0-9]+",
+    "run_id": r"[0-9]+",
+    "job_id": r"[0-9]+",
 }
 
 
@@ -258,6 +270,13 @@ ROUTES = (
     Route("PUT", "/repos/{owner}/{repo}/pulls/{number}/merge", "api", "merge_pull"),
     Route("POST", "/repos/{owner}/{repo}/check-runs", "api", "create_check_run"),
     Route("POST", "/repos/{owner}/{repo}/statuses/{sha}", "api", "create_status"),
+    Route("GET", "/repos/{owner}/{repo}/actions/runs", "api", "list_runs"),
+    Route("GET", "/repos/{owner}/{repo}/actions/runs/{run_id}", "api", "get_run"),
+    Route("GET", "/repos/{owner}/{repo}/actions/runs/{run_id}/jobs", "api", "list_jobs"),
+    Route("POST", "/repos/{owner}/{repo}/actions/runs/{run_id}/rerun", "api", "rerun_run"),
+    Route("POST", "/repos/{owner}/{repo}/actions/runs/{run_id}/rerun-failed-jobs", "api", "rerun_failed_jobs"),
+    Route("GET", "/repos/{owner}/{repo}/actions/jobs/{job_id}/logs", "api", "job_logs"),
+    Route("GET", "/actions-logs/{owner}/{repo}/{job_id}", "logs", "job_log_text"),
     Route("GET", "/repos/{owner}/{repo}/issues", "api", "list_issues"),
     Route("POST", "/repos/{owner}/{repo}/issues", "api", "create_issue"),
     Route("GET", "/repos/{owner}/{repo}/issues/{number}", "api", "get_issue"),
@@ -285,7 +304,13 @@ WRITE_PERMISSIONS = {
     "create_comment": "issues",
     "create_issue": "issues",
     "update_issue": "issues",
+    "rerun_run": "actions",
+    "rerun_failed_jobs": "actions",
 }
+# Which installation permission (read or write) a read of GitHub Actions needs with an App token (ADR-552).
+READ_PERMISSIONS = {"list_runs": "actions", "get_run": "actions", "list_jobs": "actions", "job_logs": "actions"}
+GOOD_CONCLUSIONS = frozenset({"success", "neutral", "skipped"})
+"""Conclusions of a job that `…/rerun-failed-jobs` leaves as they are."""
 SIGNING_SCOPES = ("read:ssh_signing_key", "write:ssh_signing_key", "admin:ssh_signing_key")
 """The classic scopes of SSH signing keys, each including the ones before it."""
 
@@ -894,7 +919,12 @@ class _Handler(DoubleHandler):
         inst = world.installation_for(call.the_user, repo) if repo else None
         if inst is None:
             raise not_found()
-        if read_only or (needed is not None and inst.permissions.get(needed) != "write"):
+        read = READ_PERMISSIONS.get(call.route.name, "metadata")
+        if (
+            read_only
+            or (needed is not None and inst.permissions.get(needed) != "write")
+            or read not in inst.permissions
+        ):
             raise Reply(403, render.error_body(403, "Resource not accessible by integration"))
 
     def _check_moved(self, call: Call) -> None:
@@ -1681,6 +1711,92 @@ class _Handler(DoubleHandler):
         created = CommitStatus(self.double.world.new_id(), sha, context, state)
         repo.statuses.append(created)
         return 201, render.commit_status(self.double.urls, repo, created), []
+
+    # --- GitHub Actions: runs, jobs, logs and re-runs (ADR-552) -----------------------------------------
+
+    @staticmethod
+    def _run(call: Call) -> WorkflowRun:
+        run_id = int(call.params["run_id"])
+        for item in call.the_repo.workflow_runs:
+            if item.id == run_id:
+                return item
+        raise not_found()
+
+    @staticmethod
+    def _job(repo: Repo, job_id: int) -> WorkflowJob:
+        for run in repo.workflow_runs:
+            for item in run.jobs:
+                if item.id == job_id:
+                    return item
+        raise not_found()
+
+    def _r_list_runs(self, call: Call) -> Result:
+        """``GET …/actions/runs``: newest first, filtered by ``head_sha``."""
+        repo, sha = call.the_repo, call.query.get("head_sha")
+        found = [item for item in repo.workflow_runs if sha is None or item.head_sha == sha]
+        found.sort(key=lambda item: (item.created, item.id), reverse=True)
+        page, headers = self._paginate(call, found)
+        runs = [render.workflow_run(self.double.urls, repo, item) for item in page]
+        return 200, {"total_count": len(found), "workflow_runs": runs}, headers
+
+    def _r_get_run(self, call: Call) -> Result:
+        return 200, render.workflow_run(self.double.urls, call.the_repo, self._run(call)), []
+
+    def _r_list_jobs(self, call: Call) -> Result:
+        repo, run = call.the_repo, self._run(call)
+        page, headers = self._paginate(call, run.jobs)
+        jobs = [render.workflow_job(self.double.urls, repo, run, item) for item in page]
+        return 200, {"total_count": len(run.jobs), "jobs": jobs}, headers
+
+    def _r_job_logs(self, call: Call) -> Result:
+        """``302`` to the plain text log under the double's own origin with a one-time token (GitHub sends a signed
+        URL of its storage), ``410`` for a log GitHub no longer has."""
+        repo = call.the_repo
+        job = self._job(repo, int(call.params["job_id"]))
+        if job.log is None:
+            raise Reply(410, render.error_body(410, "Gone"))
+        token = self.double.download_token(repo, f"job-{job.id}")
+        return (
+            302,
+            b"",
+            [("location", f"{self.double.served_url}/actions-logs/{repo.full_name}/{job.id}?token={token}")],
+        )
+
+    def _r_job_log_text(self, call: Call) -> None:
+        double = self.double
+        if "authorization" in call.headers:
+            double.fail("job log request carries an Authorization header (credential forwarded on redirect)")
+        with double.world.lock:
+            repo = double.world.repo(call.params["owner"], call.params["repo"])
+            if repo is None or not double.download_allowed(
+                call.query.get("token", ""), repo, f"job-{call.params['job_id']}"
+            ):
+                raise not_found()
+            log = self._job(repo, int(call.params["job_id"])).log or ""
+        self._send(call.entry, 200, (log.encode("utf-8"), "text/plain; charset=utf-8"), raw=True)
+
+    def _rerun(self, call: Call, *, failed_only: bool) -> Result:
+        """A re-run: refused for a user who may only read the repository, for a run that has not finished and, of
+        `failed_only`, for a run without a failed job; otherwise the jobs to run are queued and the attempt rises."""
+        repo, run = call.the_repo, self._run(call)
+        if repo.key in call.the_user.readonly:
+            raise Reply(403, render.error_body(403, "Must have admin rights to Repository."))
+        if run.status != "completed":
+            raise Reply(403, render.error_body(403, "This workflow is already running"))
+        failed = [job for job in run.jobs if job.status == "completed" and job.conclusion not in GOOD_CONCLUSIONS]
+        jobs = failed if failed_only else run.jobs
+        if not jobs:
+            raise Reply(403, render.error_body(403, "This workflow run has no failed jobs to re-run"))
+        for job in jobs:
+            job.status, job.conclusion = "queued", None
+        run.status, run.conclusion, run.run_attempt = "queued", None, run.run_attempt + 1
+        return 201, {}, []
+
+    def _r_rerun_run(self, call: Call) -> Result:
+        return self._rerun(call, failed_only=False)
+
+    def _r_rerun_failed_jobs(self, call: Call) -> Result:
+        return self._rerun(call, failed_only=True)
 
     def _issue_number(self, call: Call) -> int:
         """The number of an existing issue or pull request; issue comments of a repository without issues are
