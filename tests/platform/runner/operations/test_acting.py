@@ -297,14 +297,15 @@ def test_a_continuation_of_the_platform_acts_for_the_person_of_the_turn_it_conti
         await turns.accepted(await turns.prompt(BOB))
         await turns.idle()  # the platform interrupted bob's turn
         continued = await continuation(BOB)
-        async with env.pool.connection() as conn:  # a repeated hand-over keeps the first row
+        # a repeated hand-over keeps the first row, with the person checked for it (here alice) before acceptance
+        async with env.pool.connection() as conn:
             await acting.continuation(conn, session_id=turns.sid, prompt_id=continued, actor_id=ALICE, cause="model")
         await turns.accepted(continued)
-        assert await turns.turn() == (BOB, True)
-        assert await turns.request() == BOB
+        assert await turns.turn() == (ALICE, True)
+        assert await turns.request() == ALICE
         rows = await env.rows("SELECT cause, accepted_at IS NOT NULL FROM runner.platform_prompt")
         assert rows == [("credit", True)]
-        # a replayed acceptance of it never brings bob back
+        # a replayed acceptance of it acts for nobody
         await turns.idle()
         await turns.accepted(await turns.prompt(ALICE))
         await turns.idle()
@@ -329,8 +330,8 @@ def test_a_continuation_of_the_platform_acts_for_the_person_of_the_turn_it_conti
 
 def test_a_repeated_hand_over_for_nobody_clears_the_person_of_a_continuation_not_yet_accepted(rig: Rig) -> None:
     """A continuation stored for a person and handed over again after the person was dropped (`still_acting`) acts
-    for nobody, and for that person again once a later hand-over checked them again; a person never replaces another
-    one, an accepted row and a row of another session stay as they are."""
+    for nobody, and for that person again once a later hand-over checked them again; a row not yet accepted always
+    names the person of its latest check, an accepted row and a row of another session stay as they are."""
 
     async def body(env: Any) -> None:
         kit = await setup(env)
@@ -351,9 +352,9 @@ def test_a_repeated_hand_over_for_nobody_clears_the_person_of_a_continuation_not
         async with env.pool.connection() as conn:
             await conn.execute("UPDATE runner.session SET turn_open = false")
         first = uuid7()
-        await hand_over(first, BOB)
         await hand_over(first, ALICE)
-        assert await stored(first) == [(turns.sid, BOB)]  # a person never replaces the stored one
+        await hand_over(first, BOB)
+        assert await stored(first) == [(turns.sid, BOB)]  # the person of the latest check, never an unchecked one
         await hand_over(first, None, other)
         assert await stored(first) == [(turns.sid, BOB)]  # a hand-over for another session changes nothing
         await hand_over(first, None)

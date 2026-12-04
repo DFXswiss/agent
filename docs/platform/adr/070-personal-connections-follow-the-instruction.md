@@ -83,8 +83,8 @@ attributed to each person) and [E-19](../KONZEPT.md#e-19) (exclude the class, no
 - **Since #613.** The recorded person is remembered from an earlier turn, so it is checked again in the transaction
   that stores the continuation (`credentials.acting.still_acting`): kept only while the verified log still gives that
   person `wg:write` on the session's workgroup (or a support release with `write`, ADR-096), else the continuation
-  is stored for nobody. A repeated hand-over of a row the guest has not accepted yet clears the person who lost the
-  right and stores them again once they write again; a person never replaces another one. `triggered_by`
+  is stored for nobody. A repeated hand-over of a row the guest has not accepted yet stores the person of its own
+  check: it clears the person who lost the right and stores them again once they write again. `triggered_by`
   names the person the continued turn acts for after that check (null: none), so rights, credentials and audit name
   the same person.
 - **Not affected.** A session the hub moves after a device failure gets the interrupted instruction again with its

@@ -45,7 +45,7 @@ keeps it so).
   session's organization gives them `wg:write` on the session's workgroup, or they are a support person while the
   workgroup is released to support with `write` (ADR-096); otherwise the platform acts for nobody - the continuation
   is stored without a person and the branch keeper and the moved-target check use no personal connection. A repeated
-  hand-over of a continuation the guest has not accepted yet clears its person or fills it again (`continuation`). Every
+  hand-over of a continuation the guest has not accepted yet stores the person of its own check (`continuation`). Every
   caller of `continuation` passes its person through `still_acting` first (a structural test keeps it so), in the
   transaction that stores it, and names the checked person in `session.continued`: rights, credentials and audit name
   the same person.
@@ -165,17 +165,16 @@ async def continuation(
     conn: AsyncConnection[Any], *, session_id: str, prompt_id: str, actor_id: str | None, cause: str
 ) -> None:
     """Store a continuation prompt the platform writes for the session's interrupted turn with that turn's acting user
-    (module docstring); a repeated hand-over of the same prompt keeps the first row, except in a row of the same
-    session the guest has not accepted yet: a hand-over for nobody (`still_acting` dropped the person meanwhile)
-    clears its person, and a hand-over for a person fills a row without one (the person writes again), so the row
-    names the person `session.continued` names. A person never replaces another one."""
+    (module docstring); a repeated hand-over of the same prompt keeps the first row, but a row of the same session the
+    guest has not accepted yet takes the person `still_acting` checked for this hand-over: nobody when that person was
+    dropped meanwhile, the person again once they write again. The row so never names a person the latest check did
+    not keep, and it names the person `session.continued` names."""
     if cause not in CAUSES:
         raise ValueError("unknown continuation cause")
     await conn.execute(
         "INSERT INTO runner.platform_prompt (prompt_id, session_id, actor_id, cause) VALUES (%s, %s, %s, %s)"
         " ON CONFLICT (prompt_id) DO UPDATE SET actor_id = EXCLUDED.actor_id"
-        " WHERE runner.platform_prompt.session_id = EXCLUDED.session_id AND runner.platform_prompt.accepted_at IS NULL"
-        " AND (EXCLUDED.actor_id IS NULL OR runner.platform_prompt.actor_id IS NULL)",
+        " WHERE runner.platform_prompt.session_id = EXCLUDED.session_id AND runner.platform_prompt.accepted_at IS NULL",
         (prompt_id, session_id, actor_id, cause),
     )
 
