@@ -25,7 +25,8 @@ against a bare clone. Every rule names what the component is built or loaded fro
   orchestrator tool in the guest (`TOOL_PARTS`, `TOOL_FILES`: a change below `src/agent_runner/` or
   `src/agent_platform/` is a golden change as well; one only through other modules or dependencies is not).
 - `workvm` (base: the commit the device's ready work image was built from): its bundle (`agent_runner/workvm/image.py`),
-  `images/`, and that builder itself (`WORKVM_BUILDER`).
+  `images/`, and its builder (`WORKVM_BUILDER`) with every first-party module the builder imports, transitively (the
+  bundle filter of the golden, the Lima calls, the shell of the build VM).
 - `operator_cli` (base as `hub`; reported, not delivered: each operator updates their install): the operator's
   `agent-platform` - every module it can import (all of `agent_platform` and, transitively, what it imports), their
   packages' data, and the base dependencies.
@@ -80,9 +81,10 @@ TOOL_PARTS = ("src/agent_platform", "src/agent_runner")
 TOOL_FILES = ("src/agent_cli/__init__.py", "src/agent_cli/keys.py")
 CONTRACT_SKIP = frozenset({"node_modules", "fixtures", "vectors"})
 CONTRACT_TOP_SKIP = frozenset({"tools", "changes"})
-WORKVM_BUILDER = ("src/agent_runner/workvm/image.py",)
-"""The work image's builder: its provision, seal and cleanup steps make the image as much as `images/` does (the
-golden's builder is part of its bundle through `TOOL_PARTS`)."""
+WORKVM_BUILDER = "agent_runner.workvm.image"
+"""The work image's builder module: it and the modules it imports (`runner_closure` from it) - its provision, seal and
+cleanup steps, the bundle filter, the Lima calls - make the image as much as `images/` does (the golden's builder is
+part of its bundle through `TOOL_PARTS`)."""
 OWN_DEVICE_PARTS = ("images", "src/agent_guest", "contracts", "src/agent_platform", "src/agent_runner", "src/agent_cli")
 HUB_PACKAGES = ("src/agent_hub", "src/agent_core")
 WEB_SKIP = ("web/tests", "web/e2e", "web/node_modules")
@@ -124,7 +126,8 @@ def in_golden(path: str) -> bool:
 
 
 def in_workvm(path: str) -> bool:
-    return (under(path, "images") and not hidden(path)) or path in WORKVM_BUILDER
+    """The work image's bundle; its builder's modules are decided by `classify` (`WORKVM_BUILDER`)."""
+    return under(path, "images") and not hidden(path)
 
 
 def in_web(path: str) -> bool:
@@ -336,6 +339,10 @@ def classify(repo: Repo, to: str, bases: dict[str, str | None], extras: Sequence
     for name, package in CLOSURES.items():
         if name in wanted and wanted[name] in known:
             closures[name] = _closure_files(repo, to, package)
+    builder: set[str] = set()
+    if "workvm" in wanted and wanted["workvm"] in known:
+        python = [path for path in repo.files(to, "src") if path.endswith(".py")]
+        builder = runner_closure(repo.read(to, python), WORKVM_BUILDER)
     decisions: dict[str, Decision] = {}
     for name, base in wanted.items():
         if base not in known:
@@ -343,7 +350,12 @@ def classify(repo: Repo, to: str, bases: dict[str, str | None], extras: Sequence
             continue
         assert base is not None
         paths = changed[base]
-        hits = [path for path in paths if path != PYPROJECT and _belongs(name, path, closures.get(name))]
+        hits = [
+            path
+            for path in paths
+            if path != PYPROJECT
+            and (_belongs(name, path, closures.get(name)) or (name == "workvm" and path in builder))
+        ]
         if PYPROJECT in paths and _pyproject_changed(repo, name, base, to, extras):
             hits.append(PYPROJECT)
         decisions[name] = Decision(bool(hits), base, hits)

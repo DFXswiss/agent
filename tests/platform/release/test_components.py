@@ -250,6 +250,19 @@ def test_the_hidden_files_are_left_out_but_the_web_keeps_its_own() -> None:
     assert comp.in_golden("contracts/tools.json")  # a file named like a skipped directory is no directory
 
 
+def test_the_work_image_follows_the_modules_its_builder_imports(repo: tuple[Path, str]) -> None:
+    path, _ = repo
+    builder = "from agent_runner.vm import golden\n"
+    base = commit(path, {"src/agent_runner/workvm/__init__.py": "", "src/agent_runner/workvm/image.py": builder})
+    golden = {"src/agent_runner/vm/golden.py": BASE_FILES["src/agent_runner/vm/golden.py"] + "Z = 1\n"}
+    cli = {"src/agent_runner/cli.py": BASE_FILES["src/agent_runner/cli.py"] + "Z = 1\n"}
+    for change, expected in ((golden, True), (cli, False)):
+        to = commit(path, change)
+        found = comp.classify(comp.Repo(str(path)), to, {"workvm": base}, [])
+        assert (found["workvm"].change, found["workvm"].paths) == (expected, [*change] if expected else [])
+        base = to
+
+
 def test_an_unknown_base_changes_the_component(repo: tuple[Path, str]) -> None:
     path, base = repo
     to = commit(path, {"docs/platform/x.md": "new\n"})
@@ -335,16 +348,21 @@ def test_imports_resolve_relative_and_from_names() -> None:
 
 def test_the_golden_and_work_image_rules_follow_their_bundles() -> None:
     from agent_runner.install import build  # noqa: PLC0415 - the runner package, for the check
-    from agent_runner.vm import golden  # noqa: PLC0415
+    from agent_runner.vm import golden, lima  # noqa: PLC0415
     from agent_runner.workvm import image  # noqa: PLC0415
 
     assert (comp.TOOL_PARTS, comp.TOOL_FILES) == (golden.TOOL_PARTS, golden.TOOL_FILES)
     assert (comp.CONTRACT_SKIP, comp.CONTRACT_TOP_SKIP) == (golden.CONTRACT_SKIP, golden.CONTRACT_TOP_SKIP)
     assert comp.BUNDLE_SKIP == golden.BUNDLE_SKIP
     assert comp.OWN_DEVICE_PARTS == build.GOLDEN_PARTS
-    builder = Path(inspect.getfile(image.Builder)).resolve().relative_to(ROOT).as_posix()
-    bundler = Path(inspect.getfile(image.bundle_members)).resolve().relative_to(ROOT).as_posix()
-    assert comp.WORKVM_BUILDER == (builder,) == (bundler,)
+    assert comp.WORKVM_BUILDER == image.__name__ == image.Builder.__module__ == image.bundle_members.__module__
+    sources = {
+        path.relative_to(ROOT).as_posix(): path.read_text(encoding="utf-8") for path in (ROOT / "src").rglob("*.py")
+    }
+    builder = comp.runner_closure(sources, comp.WORKVM_BUILDER)
+    # the bundle filter and the Lima calls the build goes through are part of the work image's rule
+    for module in (golden, image, lima):
+        assert Path(inspect.getfile(module)).resolve().relative_to(ROOT).as_posix() in builder
     members = [name for name, _ in image.bundle_members(ROOT / "images")]
     workvm = {name if name.startswith("images/") else f"images/{name}" for name in members}
     images = git(ROOT, "ls-files", "images").splitlines()
