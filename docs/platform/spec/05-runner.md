@@ -1436,7 +1436,8 @@ the pool whose binding ended, and for any other access. Deltas of different subs
   minute, an input box, no running turn; no key into the pane -; the waiting instructions are then delivered as
   after every end of a turn. A turn whose conversation ends with a prompt or a tool result is not noticed this way.
 - Idle: `idle` (or, since ADR-544 and on a guest with that change, `prompt_delivering` without an open prompt: a
-  session waiting in its terminal; an older guest's is not asked and keeps its VM) for
+  session waiting in its terminal; an older guest's is not asked and holds its VM until a prompt reaches it or it is
+  stopped) for
   `SESSION_IDLE_SECONDS`, counted from when the last attached terminal left → `suspend`: stop the unit, keep directories and transcript →
   `suspended`. Next prompt → `resuming` → start with `--resume <claude_session_id>` → deliver. When the workgroup's
   VM is no longer the session's VM (deleted, replaced, another VM), the session moves to it and is restored from its
