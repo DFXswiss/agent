@@ -132,7 +132,8 @@ for the disk the device can give work VMs (about 100 GiB each, stopped ones incl
 - Monitoring: device → VM → session → work VM (CPU, RAM, disk, network, runtime). With slot accounts, the host
   values may be empty without root (decision MON-3); size, state and runtime are always there.
 - **Operational check of every release** (owner, 2026-12-03: no session waits minutes for a work VM): on every
-  device, 2, 5 and 15 minutes after the restart of the runner, `agent-runner doctor` must show
+  device whose runner the release restarted ([platform-release.md §1](platform-release.md#1-what-one-release-does):
+  a release that keeps the runner restarts none), 2, 5 and 15 minutes after the restart of the runner, `agent-runner doctor` must show
   `workvm_queue ok` (`empty` or `moving`); `fail stuck` means a work VM request has waited longer than 60 s. Besides,
   the audit holds no `runner.alert` `workvm_start_wait` for the device since the restart (the runner log line
   `runner.alert workvm_start_wait workvm_id=… queue_s=… held_back=… outcome=…` names what held the start back:

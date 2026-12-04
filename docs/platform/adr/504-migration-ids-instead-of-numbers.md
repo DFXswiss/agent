@@ -8,7 +8,9 @@ check of ADR-386 §2 stay, the check with changed findings (section 6 below). Se
 ADR-027 §5 and ADR-386, with one amendment that applies to every series from the merge of step (0) of section 9,
 independent of release A and the switch: migrations on develop that no release shipped may be renamed to repair a
 duplicate number (section 7); ADR-027 §5, ADR-386 §1 to §4 and the ADR-497 step 4b paragraph then get the note
-"Amended by ADR-504 §7".
+"Amended by ADR-504 §7". Section 8, the export before every release, is partly superseded by
+[ADR-618](618-platform-release-in-minutes.md) §1 (2026-12-04): a release takes a physical restore point, and only
+when it has a pending migration.
 
 - [KONZEPT](../KONZEPT.md): [E-19](../KONZEPT.md#e-19)
 - Deviates from DESIGN.md: no

@@ -27,6 +27,13 @@ Red stops the release: before the hub switch nothing changed, after it the hub o
 way back and no further device is switched. A device that stays on the old release is fine for the hub (it admits the
 runners of the release before it); release again once the cause is fixed.
 
+A green release ends with the new runner connected to the hub. The owner's operational check of every release
+([work-vms.md §4](work-vms.md#4-operation), "Operational check of every release") follows it on every device whose runner the
+release restarted: `agent-runner doctor` shows `workvm_queue ok` 2, 5 and 15 minutes after the restart, and the audit
+holds no `runner.alert` `workvm_start_wait` for the device since then. The release does not wait for it; a device
+that fails it is a fault of work VMs (work-vms.md §5), not a reason to release again. A release that restarts no
+runner needs no such check.
+
 ### 1.1 Which components a release changes
 
 `scripts/release/components.py` of the release commit decides, from the files that differ between the commit a
@@ -52,7 +59,8 @@ first changed path: `component <name> <change|keep> base=<sha12> paths=<n> first
 `runner_update.py <phase> --commit <sha>` as root, phases `plan`, `preflight`, `prepare`, `switch`, `images`, `cleanup`
 or `all`. `plan` fetches the commit into `<base>/repo.git` and runs its `components.py` as the runner account; the
 other phases act on that plan: `prepare` is `not_needed` when nothing changes, `switch` is `unchanged` (no drain, no
-restart) when the runner does not change, `images` builds only the images whose bundle changed and records each in
+restart) when the runner does not change - green only while the running daemon runs, else exit 3
+`current_not_running` -, `images` builds only the images whose bundle changed and records each in
 `<base>/components.json` (`{"golden": <sha>, "workvm": <sha>}`; a failed build records nothing, so the next release
 builds it again). A release builds from the release's own `images/golden.yaml` and `images/workvm.yaml`, whatever the
 daemon's settings name; an image built or activated by hand ([golden-image-release.md](golden-image-release.md)) makes
@@ -133,9 +141,9 @@ switch (a physical copy with `pg_basebackup`, its time follows the disks). The d
 | `reason=busy` (exit 1) | another run on the device still goes on | wait for its end in `/var/log/agent-runner-release.log`, then release again |
 | `reason=current_not_prepared` | the running release has no `.release-prepared` | `touch` it as the runner account (§2.1 step 1) |
 | `reason=switch_unfinished` (exit 3) | `<base>/.switch-pending`: an earlier switch moved `current` and neither ended green nor went back; the store may still show the old daemon's hub connection | look at the device as for exit 3; once the runner of `current` is known to run with the hub (`agent-runner status` after its start), `operations resume`, point `previous` at the release before, remove `pg.before-release` and `.switch-pending` |
-| `reason=current_not_running` (exit 3) | `current` names the commit, but the daemon does not run or its store records no hub connection | as exit 3 below |
+| `reason=current_not_running` (exit 3) | `current` names the commit, but the daemon does not run or its store records no hub connection; or the release keeps the runner (`unchanged`) and the daemon of `current` does not run | as exit 3 below |
 | `reason=way_back_unknown` (exit 3) | the new release was started and unhealthy; after its stop neither release's `status` read the store's last hub connection, so the previous release was not started | both daemons are stopped, the store is the new release's (`pg.before-release` the one before); `agent-runner status` of `previous` for the error, then start the previous release or fix forward (§2.3) |
-| `reason=way_back_migrated` (exit 3, after `release.switch … way_back=none store=migrated`) | the new release changes the runner store's migrations, was started and did not link, start or connect in time; its daemon migrated the store, which the previous release refuses (`migration_unknown`) | `current` is the new release, still drained; read its `runner.err.log`. Fix forward: once it runs with the hub (`agent-runner status`), `operations resume` and finish as for `switch_unfinished`, or release a fixed commit after that. Or go back by hand (§2.3): stop it, put `pg.before-release` in place as the store, link `current` to `previous`, start - what the new daemon recorded is lost |
+| `reason=way_back_migrated` (exit 3, after `release.switch … way_back=none store=migrated`) | the new release changes the runner store's migrations, its daemon was started (the link had moved) and it did not start or connect in time (a failed link goes back with the clone, exit 2); its daemon migrated the store, which the previous release refuses (`migration_unknown`) | `current` is the new release, still drained; read its `runner.err.log`. Fix forward: once it runs with the hub (`agent-runner status`), `operations resume` and finish as for `switch_unfinished`, or release a fixed commit after that. Or go back by hand (§2.3): stop it, put `pg.before-release` in place as the store, link `current` to `previous`, start - what the new daemon recorded is lost |
 | `reason=store_restore` (exit 3) | the new release never started (its link failed) and `pg.before-release` did not become the store again | the store is the new one or, while `pg.after-release` exists, there; put `pg.before-release` in place as the runner account, then start the previous release |
 | `reason=unexpected_<error>` | a fault of the script or the device | exit 1: nothing switched; exit 3 (during a switch): as exit 3 below; exit 4 (in `all`, after a green switch): the new release runs - run `images` and `cleanup` again on their own |
 | `reason=doctor_failed` (with `doctor_fail=<checks>`) | a `doctor` check fails on the device | fix it as in [runner-installation.md §4](runner-installation.md#4-agent-runner-doctor) |
