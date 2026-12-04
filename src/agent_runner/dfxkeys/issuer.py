@@ -15,7 +15,8 @@ knows none of the items and lists no requests).
   is 0 (`no_headroom`; never a key without room), while its device already has a live key the hub does not list with
   `revoke` (`device_has_key`), when its organization has `AGENT_RUNNER_DFX_KEY_MAX_PER_ORG` (default 50) live keys
   that are not being revoked (`org_limit`), when this issuer holds `AGENT_RUNNER_DFX_KEY_MAX_KEYS` (default 1000) keys
-  in total, those being revoked included until they are deleted (`issuer_limit`; the organization and device IDs are
+  in total, those being revoked included until they are deleted, by it or at the provider (see **Sweep**)
+  (`issuer_limit`; the organization and device IDs are
   the hub's, so only this count does not depend on them) and while the room of the day is used up (`day_limit`, see
   **Room of the day**): a compromised hub cannot make the issuer create keys without bound.
   Otherwise the issuer deletes every key named for the request (a crash between creating a key and committing its
@@ -45,7 +46,9 @@ knows none of the items and lists no requests).
 - **Sweep** (every `POLL_S`, only while the hub lists `dfx_keys` for this device, i.e. it is the elected issuer): a key
   named `dfx-...` that is neither listed in `keys` nor named for a listed request for `SWEEP_AFTER_S` (10 min) was
   never delivered or was left by another issuer after a failover; nothing of it was booked, so it is deleted
-  (logged once per key) and its row dropped.
+  (logged once per key) and its row dropped. The row of an issued key the provider no longer has (deleted by another
+  issuer after a failover or by hand; confirmed by a `GET` that answers `404`) is dropped as well
+  (`issued_dropped`), so it counts no more against `AGENT_RUNNER_DFX_KEY_MAX_KEYS`.
 - **Room of the day**: the limit of a new key and every raise of a limit count against
   `AGENT_RUNNER_DFX_KEY_MAX_USD_PER_DAY` (default 500 USD) per UTC day of this issuer, kept in `sync_state`
   `dfx_key_granted` (`<day> <micro-USD>`), so a restart does not reset it. The cap above bounds the room of one poll,
@@ -478,10 +481,11 @@ class Issuer:
             return
         self.sweep_at = now + POLL_S
         try:
-            keys = [meta for meta in await self.management.listing() if meta.name.startswith(NAME_PREFIX)]
+            known = await self.management.listing()
         except ManagementError as exc:
             self.once(("sweep_failed", exc.reason), f"sweep_failed reason={exc.reason}")
             return
+        keys = [meta for meta in known if meta.name.startswith(NAME_PREFIX)]
         listed = {directive.key_ref for directive in directives}
         requested = {NAME_PREFIX + request.request_id for request in self.listed_requests()}
         candidates = {meta.hash for meta in keys if meta.hash not in listed and meta.name not in requested}
@@ -497,6 +501,26 @@ class Issuer:
             del self.unlisted[key_ref]
             await self.forget(key_ref)
             self.once(("swept", key_ref), f"orphan_swept key_ref={key_ref}")
+        await self.prune({meta.hash for meta in known})
+
+    async def prune(self, known: set[str]) -> None:
+        """Drop the row of an issued key the provider no longer has (deleted by another issuer after a failover or by
+        hand): it no longer counts as held or live. A key missing from the listing (`known`, which ends after
+        `MAX_PAGES` pages) is read once more; its row goes only when the provider does not know the key."""
+        async with session(self.context.pool) as conn:
+            cursor = await conn.execute("SELECT key_ref FROM runner.dfx_key_issued")
+            refs = [str(row[0]) for row in await cursor.fetchall()]
+        for key_ref in refs:
+            if key_ref in known:
+                continue
+            try:
+                meta = await self.management.get(key_ref)
+            except ManagementError as exc:
+                self.once(("prune_failed", key_ref), f"prune_failed key_ref={key_ref} reason={exc.reason}")
+                continue
+            if meta is None:
+                await self.forget(key_ref)
+                self.line(f"issued_dropped key_ref={key_ref}")
 
     async def report(self, directive: Directive, spent: int, now: float) -> None:
         body = {

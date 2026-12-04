@@ -9,6 +9,9 @@ import asyncio
 from pathlib import Path
 from typing import Any
 
+import pytest
+
+from agent_runner.dfxkeys import openrouter
 from agent_runner.dfxkeys.issuer import SWEEP_AFTER_S, Issuer, issuer_for
 from agent_runner.orgs.db import session
 from agent_runner.sessions.records import time_text
@@ -149,6 +152,55 @@ def test_live_keys_of_the_issuer_are_bounded_in_total(store_dsn: str, tmp_path: 
                 assert len(started.keys.documents()) == 2
 
     asyncio.run(main())
+
+
+def test_a_key_gone_at_the_provider_no_longer_counts(
+    store_dsn: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A key deleted at the provider by someone else (another issuer after a failover, a person) frees its place once
+    the provider confirms it no longer has the key; a key the listing only did not reach keeps it."""
+
+    async def main() -> None:
+        with double() as started:
+            async with issuer_env(store_dsn, started, tmp_path) as issuing:
+                issuing.context.config.dfx_key_max_keys = 1
+                faults = faulty(issuing, {})
+                found = issuer(issuing)
+                await found.observe(issuer_state([request_entry()]))
+                await found.tick(NOW)
+                [first] = await issued_refs(issuing)
+                waiting = issuer_state([request_entry(REQUEST_TWO, device="odev2")], [key_entry(first)])
+                await found.observe(waiting)
+                await found.tick(NOW + 61)
+                refused = f"request_refused request_id={REQUEST_TWO} reason=issuer_limit"
+                assert issuing.env.log().count(refused) == 1
+                # the listing ends before it reaches the key: the provider still has it, the row stays
+                monkeypatch.setattr(openrouter, "MAX_PAGES", 0)
+                await found.tick(NOW + 122)
+                monkeypatch.undo()
+                assert len(await issued_rows(issuing)) == 1
+                # deleted at the provider, but the read of the key fails: the row stays
+                assert started.keys.delete(first)
+                faults.faults = {("GET", f"/v1/keys/{first}"): 503}
+                await found.tick(NOW + 183)
+                await found.tick(NOW + 244)
+                assert len(await issued_rows(issuing)) == 1
+                log = issuing.env.log()
+                assert log.count(f"prune_failed key_ref={first} reason=status_503") == 1
+                # the provider answers that it does not know the key: the row goes, the waiting request is answered
+                faults.faults = {}
+                await found.tick(NOW + 305)
+                assert await issued_rows(issuing) == []
+                assert issuing.env.log().count(f"issued_dropped key_ref={first}") == 1
+                await found.tick(NOW + 366)
+                assert len(await issued_rows(issuing)) == 1
+                assert len(started.keys.documents()) == 1
+
+    asyncio.run(main())
+
+
+def issued_rows(issuing: Issuing) -> Any:
+    return issuing.env.rows("SELECT key_ref FROM runner.dfx_key_issued")
 
 
 def granted_rows(issuing: Issuing) -> Any:

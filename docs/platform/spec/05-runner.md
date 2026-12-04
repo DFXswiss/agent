@@ -1996,11 +1996,13 @@ cause,blocker}` (08-monitoring.md section 3), alert after 30 minutes.
   device's `device_kem`, signs the envelope with its device signing key, forgets the key and sends `dfx_key_issued`.
   The issuer keeps at most one live key per organization and device: a request for a pair that already has a live key
   is not answered. It keeps at most `AGENT_RUNNER_DFX_KEY_MAX_PER_ORG` (50) live keys per organization and
-  `AGENT_RUNNER_DFX_KEY_MAX_KEYS` (1000) keys in total, those being revoked included until they are deleted; further
-  requests are refused. It touches only keys whose name starts with `dfx-` (any other key of the provider account is
+  `AGENT_RUNNER_DFX_KEY_MAX_KEYS` (1000) keys in total, those being revoked included until they are deleted, by the
+  issuer or at the provider (orphan sweep, below); further requests are refused. It touches only keys whose name starts with `dfx-` (any other key of the provider account is
   never read, changed or deleted).
 - **Orphan sweep**: keys named `dfx-…` that the hub lists neither as a request nor as a key (left by a crash, a
-  failover or a key the hub forgot) are deleted by the issuer, so no key outlives its listing.
+  failover or a key the hub forgot) are deleted by the issuer, so no key outlives its listing. The sweep also forgets
+  every key the issuer issued that the provider no longer has (deleted by another issuer or by hand; a read of the key
+  answers `404`), so it no longer counts against the issuer's bounds.
 - **Org device**: accepts the envelope (`dfx_key_held` of its device state) only when the signer is a platform device
   certified in its verified platform log and the header names this device, its KEM key and an organization it serves;
   keeps it sealed in `runner.dfx_key` and opens it only to provision a `platform` session. Its usage items carry the

@@ -275,7 +275,8 @@ operator needs one of an organization account.)
   `AGENT_RUNNER_DFX_KEY_MAX_HEADROOM_USD` (default 5), so a compromised hub cannot raise a limit beyond that in one
   poll. Because the next poll grants that room again on top of the spend, and the organization and device IDs of a
   request are the hub's, each issuer also keeps two bounds of its own: at most `AGENT_RUNNER_DFX_KEY_MAX_KEYS` (default
-  1000) keys in total, those being revoked included until they are deleted (further requests are refused), and at
+  1000) keys in total, those being revoked included until they are deleted, by the issuer or at the provider
+  (further requests are refused), and at
   most `AGENT_RUNNER_DFX_KEY_MAX_USD_PER_DAY` (default 500) of room granted to all its keys together per UTC day (a new
   key's limit and every raise above the highest limit counted for the key count, kept in the runner's store across
   restarts; beyond it a request gets no key and limits stay where they are until the next day). An exhausted
