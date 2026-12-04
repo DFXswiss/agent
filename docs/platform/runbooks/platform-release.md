@@ -34,11 +34,11 @@ component runs (its base) and the release commit; its docstring names exactly wh
 
 | Component | Base | Changed by |
 |---|---|---|
-| hub (with web, model catalog, migrations) | the hub's `RELEASE_COMMIT` | `src/agent_hub/`, `src/agent_core/`, `web/` without its tests, the `hub` extra and build metadata of `pyproject.toml`, `contracts/model-catalog.example.json` |
+| hub (with web, model catalog, migrations) | the hub's `RELEASE_COMMIT` | `src/agent_hub/`, `src/agent_core/`, `web/` without its tests and the agent guide `src/agent_platform/guide.md` its build serves, the `hub` extra and build metadata of `pyproject.toml`, `contracts/model-catalog.example.json` |
 | hub stack | the running stack commit | the stack files of the infrastructure repository |
-| runner | the device's `current` | every module the daemon can import (all of `agent_runner` and what it imports, transitively), their packages' data, the runner's dependencies |
-| golden | the commit the ready golden was built from | its bundle: `images/`, `src/agent_guest/`, the JSON contracts the guest validates, and the orchestrator tool's sources (`src/agent_runner/`, `src/agent_platform/`) - a runner change is a golden change too |
-| work image | the commit the ready work image was built from | `images/` |
+| runner | the device's `current` | every module the daemon can import (all of `agent_runner` and what it imports, transitively), their packages' data, the files of its tree it reads while it runs (`images/workvm.yaml`, the slot template; `images/versions.json`, the doctor's pins), the runner's dependencies |
+| golden | the commit the ready golden was built from | its bundle: `images/`, `src/agent_guest/`, the JSON contracts the guest validates, and the orchestrator tool's sources (`src/agent_runner/`, `src/agent_platform/`, `src/agent_cli/__init__.py`, `src/agent_cli/keys.py`) - a runner change is a golden change too |
+| work image | the commit the ready work image was built from | `images/` and its builder `src/agent_runner/workvm/image.py` |
 | operator CLI, own-device package | the hub's commit | reported only: they are not delivered by a release |
 
 Everything else - documentation, tests, CI, tools - changes nothing: a release of such a commit touches no component.

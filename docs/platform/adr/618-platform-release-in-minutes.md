@@ -93,9 +93,10 @@ before the runners (hub-operation.md §1).
 
 Publishing a commit does not mean every component needs it. `scripts/release/components.py` of the release commit
 decides per component from the files that differ between the commit the component runs and the release commit, with
-rules that name what the component is built or loaded from: the hub image (its packages, the web build, its extra),
-the runner daemon (its import closure, computed from the release tree, and its dependencies), the golden and the work
-image (their bundles, pinned to their builders by tests), and - reported only - the operator CLI and the own-device
+rules that name what the component is built or loaded from: the hub image (its packages, the web build and the guide it
+serves, its extra), the runner daemon (its import closure, computed from the release tree, the files of its tree it
+reads while it runs, and its dependencies), the golden and the work image (their bundles and the work image's builder,
+pinned to their builders by tests), and - reported only - the operator CLI and the own-device
 package. A release that does not change the runner restarts no runner, so no operation ends with `timeout`; one that
 does not change a bundle builds no image; one that changes neither the hub nor its stack does not touch the hub. Each
 device decides for itself against its own `current` and the commits its images were built from, so a device that

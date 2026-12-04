@@ -440,6 +440,10 @@ def test_a_release_touches_only_what_it_changes(
     if not switched:
         expected = f"release.switch commit={NEW[:12]} runner={OLD[:12]} state=unchanged"
         assert line(device, "release.switch").startswith(expected)
+        for loaded, started in ((False, OLD), (True, None)):  # stopped, or loaded but not running: never green
+            device.loaded, device.started = loaded, started
+            assert main(device, "switch", "--commit", NEW) == 3
+            assert device.lines[-1] == "release.red phase=switch reason=current_not_running exit=3"
 
 
 def stripped(device: FakeDevice) -> list[str]:

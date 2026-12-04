@@ -29,6 +29,7 @@ bundles, the own-device package) and the runner's import closure is checked on t
 from __future__ import annotations
 
 import importlib.util
+import inspect
 import json
 import re
 import runpy
@@ -199,6 +200,8 @@ def with_pyproject(old: str, new: str) -> dict[str, str | None]:
         # the daemon reads these of its own tree while it runs: the slot template and the doctor's pins
         ({"images/workvm.yaml": "workvm 2\n"}, expect("runner", "golden", "workvm", "own_device")),
         ({"images/versions.json": "{}\n"}, expect("runner", "golden", "workvm", "own_device")),
+        # the work image's builder makes the image as much as images/ does
+        ({"src/agent_runner/workvm/image.py": "SEAL = 1\n"}, expect("runner", "golden", "workvm", "own_device")),
         ({"web/src/ä b.ts": "x\n"}, expect("hub", "web")),  # a name git would quote without -z
         # not a skipped cache: data of a package the runner loads
         ({"src/agent_guest/prompt_cache/a.txt": "x\n"}, expect("runner", "golden", "own_device")),
@@ -327,6 +330,9 @@ def test_the_golden_and_work_image_rules_follow_their_bundles() -> None:
     assert (comp.CONTRACT_SKIP, comp.CONTRACT_TOP_SKIP) == (golden.CONTRACT_SKIP, golden.CONTRACT_TOP_SKIP)
     assert comp.BUNDLE_SKIP == golden.BUNDLE_SKIP
     assert comp.OWN_DEVICE_PARTS == build.GOLDEN_PARTS
+    builder = Path(inspect.getfile(image.Builder)).resolve().relative_to(ROOT).as_posix()
+    bundler = Path(inspect.getfile(image.bundle_members)).resolve().relative_to(ROOT).as_posix()
+    assert comp.WORKVM_BUILDER == (builder,) == (bundler,)
     members = [name for name, _ in image.bundle_members(ROOT / "images")]
     workvm = {name if name.startswith("images/") else f"images/{name}" for name in members}
     images = git(ROOT, "ls-files", "images").splitlines()

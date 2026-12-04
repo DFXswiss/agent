@@ -559,6 +559,12 @@ def loaded(device: Device) -> bool:
     return device.system.run(["launchctl", "print", f"system/{LABEL}"]).returncode == 0
 
 
+def running(device: Device) -> bool:
+    """The daemon is loaded and launchd reports it running."""
+    state = device.system.run(["launchctl", "print", f"system/{LABEL}"])
+    return state.returncode == 0 and "state = running" in state.stdout
+
+
 def start(device: Device) -> None:
     device.must(["launchctl", "bootstrap", "system", str(device.plist)], "bootstrap")
 
@@ -604,6 +610,14 @@ def healthy(device: Device, sha: str, before: str, until: float | None = None) -
         device.system.sleep(5)
 
 
+def unchanged(device: Device, sha: str, previous: str, started: float) -> None:
+    """Nothing the daemon loads changed: no drain, no restart, running operations go on (`components.py`) - green only
+    for a daemon that runs (an earlier exit 3 may have left it stopped without a switch record)."""
+    if not running(device):
+        raise Red("current_not_running", EXIT_BROKEN)
+    device.say("switch", started, commit=sha[:12], runner=previous[:12], state="unchanged")
+
+
 def switch(device: Device, sha: str) -> None:
     started = device.system.clock()
     pending = device.conf.base / SWITCH_PENDING
@@ -611,8 +625,7 @@ def switch(device: Device, sha: str) -> None:
         raise Red("switch_unfinished", EXIT_BROKEN)
     previous = active(device)
     if previous != sha and not plan(device, sha).runner:
-        # nothing the daemon loads changed: no drain, no restart, running operations go on (`components.py`)
-        device.say("switch", started, commit=sha[:12], runner=previous[:12], state="unchanged")
+        unchanged(device, sha, previous, started)
         return
     if not (device.release(sha) / MARKER).is_file():
         raise Red("not_prepared")

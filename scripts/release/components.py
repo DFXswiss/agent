@@ -21,7 +21,7 @@ against a bare clone. Every rule names what the component is built or loaded fro
   validates (not below `tools/`, `changes/`, `node_modules`, `fixtures`, `vectors`) and the sources of the
   orchestrator tool in the guest (`TOOL_PARTS`, `TOOL_FILES`: a runner change is a golden change as well).
 - `workvm` (base: the commit the device's ready work image was built from): its bundle (`agent_runner/workvm/image.py`),
-  `images/`.
+  `images/`, and that builder itself (`WORKVM_BUILDER`).
 - `operator_cli` (base as `hub`; reported, not delivered: each operator updates their install): `src/agent_cli/` and
   the base dependencies.
 - `own_device` (base as `hub`; reported, published by its own pipeline): the own-device package
@@ -72,6 +72,9 @@ TOOL_PARTS = ("src/agent_platform", "src/agent_runner")
 TOOL_FILES = ("src/agent_cli/__init__.py", "src/agent_cli/keys.py")
 CONTRACT_SKIP = frozenset({"node_modules", "fixtures", "vectors"})
 CONTRACT_TOP_SKIP = frozenset({"tools", "changes"})
+WORKVM_BUILDER = ("src/agent_runner/workvm/image.py",)
+"""The work image's builder: its provision, seal and cleanup steps make the image as much as `images/` does (the
+golden's builder is part of its bundle through `TOOL_PARTS`)."""
 OWN_DEVICE_PARTS = ("images", "src/agent_guest", "contracts", "src/agent_platform", "src/agent_runner", "src/agent_cli")
 HUB_PACKAGES = ("src/agent_hub", "src/agent_core")
 WEB_SKIP = ("web/tests", "web/e2e", "web/node_modules")
@@ -110,7 +113,7 @@ def in_golden(path: str) -> bool:
 
 
 def in_workvm(path: str) -> bool:
-    return under(path, "images") and not hidden(path)
+    return (under(path, "images") and not hidden(path)) or path in WORKVM_BUILDER
 
 
 def in_web(path: str) -> bool:
