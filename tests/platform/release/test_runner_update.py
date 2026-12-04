@@ -426,7 +426,10 @@ def test_a_release_touches_only_what_it_changes(
     device: FakeDevice, change: dict[str, bool], switched: bool, built: list[str]
 ) -> None:
     device.changes = change
+    if not any(change.values()):  # nothing for this device: not even checked, a doctor `fail` does not stop it
+        device.doctor = [{"fact": "runner.doctor.check", "name": "os", "result": "fail"}]
     assert main(device, "all", "--commit", NEW) == 0
+    assert ("release.preflight state=not_needed" in stripped(device)) == (not any(change.values()))
     restarted = any(call[:2] == ["launchctl", "bootout"] for call in device.calls)
     drained = any("drain" in call for call in device.calls)
     assert (restarted, drained, current(device) == NEW) == (switched, switched, switched)

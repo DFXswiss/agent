@@ -785,8 +785,10 @@ def main(argv: Sequence[str], system: System | None = None) -> int:
         sha = args.commit
         if args.phase in ("plan", "all"):
             plan(device, sha, say=True)
-        if args.phase in ("preflight", "all"):
+        if args.phase == "preflight" or (args.phase == "all" and plan(device, sha).needed):
             preflight(device)
+        elif args.phase == "all":  # nothing to deliver to this device: it is not checked either (runbook §1)
+            device.say("preflight", system.clock(), state="not_needed")
         if args.phase in ("prepare", "all"):
             prepare(device, sha)
         previous = args.previous or recorded_previous(device)
