@@ -2,10 +2,10 @@
 deterministic and formal, never on content).
 
 `refusal(...)` is a pure function of what the runner read: the workgroup's `MergeCriteria` and `separate_duties`, the
-pull request's head, the verdicts the device knows, the sessions that made, pushed or rebased a commit of the pull request, the
-state of the head's checks and GitHub's approvals. It answers the sentence of the first criterion not met (E-05: what
-is required, what is there, what to do), None when the merge may go on. Without criteria (the default) nothing is
-required: GitHub's own rules decide at the merge call (E-11).
+pull request's head, the verdicts the device knows, the sessions that made, pushed or rebased a commit of the pull
+request, the state of the head's checks and GitHub's approvals. It answers the sentence of the first criterion not met
+(E-05: what is required, what is there, what to do), None when the merge may go on. Without criteria (the default)
+nothing is required: GitHub's own rules decide at the merge call (E-11).
 """
 
 from __future__ import annotations

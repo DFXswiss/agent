@@ -226,6 +226,30 @@ def fork_world() -> dict[str, Any]:
     return data
 
 
+async def fork_pull(r: R10, github: Any, writer: str) -> tuple[Any, str]:
+    """Two commits and pushes of `writer` on the branch `work` of the fork, the pull request of that branch to the
+    upstream's `main`, and one more upstream commit on `main`; the pull request and the last pushed commit."""
+    made = await r.run(writer, "github.create_branch", {"repo": FORK, "branch": "work", "from": "main"})
+    assert made.state == "succeeded", made.answer
+    checkout = await r.run(writer, "github.checkout", {"repo": FORK, "ref": "work"})
+    assert checkout.state == "succeeded", checkout.answer
+    root = r.guest.work(writer) / "repos" / "octo-user" / "hello-mine"
+    sha = ""
+    for step in ("one", "two"):
+        (root / f"{step}.txt").write_text(f"{step}\n")
+        commit = await r.run(writer, "github.commit", {"repo": FORK, "branch": "work", "message": f"{step}."})
+        assert commit.result is not None, commit.answer
+        sha = commit.result["commit_sha"]
+        push = await r.run(writer, "github.push", {"repo": FORK, "branch": "work", "commit_sha": sha})
+        assert push.state == "succeeded", push.answer
+    world = github.double.world
+    upstream = repo(github)
+    pull = world.add_pull(upstream, title="Work", body=None, head="work", base="main", draft=False, user="octo-user")
+    pull.source = world.repo("octo-user", "hello-mine")
+    world.add_commit({"repo": REPO, "branch": "main", "commit": {"message": "Upstream.", "files": {"up.txt": "1\n"}}})
+    return pull, sha
+
+
 def test_the_commits_a_rebase_wrote_belong_to_its_session(
     store_dsn: str, start_github: Any, tmp_path: Path, monkeypatch: Any
 ) -> None:
@@ -234,30 +258,11 @@ def test_the_commits_a_rebase_wrote_belong_to_its_session(
     with_reviews(monkeypatch)
     github = start_github(world=fork_world())
     upstream = repo(github)
-    fork = github.double.world.repo("octo-user", "hello-mine")
 
     async def body(r: R10) -> None:
         await r.ok.settings([REPO, FORK], protected=[], separate_duties=True)
         writer, other = await r.session(1), await r.session(2)
-        made = await r.run(writer, "github.create_branch", {"repo": FORK, "branch": "work", "from": "main"})
-        assert made.state == "succeeded", made.answer
-        checkout = await r.run(writer, "github.checkout", {"repo": FORK, "ref": "work"})
-        assert checkout.state == "succeeded", checkout.answer
-        root = r.guest.work(writer) / "repos" / "octo-user" / "hello-mine"
-        for step in ("one", "two"):
-            (root / f"{step}.txt").write_text(f"{step}\n")
-            commit = await r.run(writer, "github.commit", {"repo": FORK, "branch": "work", "message": f"{step}."})
-            assert commit.result is not None, commit.answer
-            sha = commit.result["commit_sha"]
-            push = await r.run(writer, "github.push", {"repo": FORK, "branch": "work", "commit_sha": sha})
-            assert push.state == "succeeded", push.answer
-        pull = github.double.world.add_pull(
-            upstream, title="Work", body=None, head="work", base="main", draft=False, user="octo-user"
-        )
-        pull.source = fork
-        github.double.world.add_commit(
-            {"repo": REPO, "branch": "main", "commit": {"message": "Upstream.", "files": {"upstream.txt": "1\n"}}}
-        )
+        pull, sha = await fork_pull(r, github, writer)
         rebased = await r.run(writer, "github.rebase", {"repo": FORK, "branch": "work", "onto": "main"})
         assert rebased.result is not None, rebased.answer
         head = rebased.result["new_sha"]
