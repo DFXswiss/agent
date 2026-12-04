@@ -104,6 +104,7 @@ _WRONG_PROOFS: dict[str, Callable[[], Any]] = {
     "short": lambda: request_proof(TOKEN, NONCE, ["session", "list"])[:-1],
     "long": lambda: request_proof(TOKEN, NONCE, ["session", "list"]) + "0",
     "non-ascii": lambda: "ä" * 64,
+    "lone-surrogate": lambda: "\ud800" * 64,
 }
 
 
@@ -191,7 +192,7 @@ def test_load_or_create_token_refuses_a_file_others_can_access(tmp_path: Path, m
     path = tmp_path / "cli-bridge.token"
     path.write_text(TOKEN, encoding="ascii")
     os.chmod(path, mode)
-    with pytest.raises(StoreError, match="no other user can access"):
+    with pytest.raises(StoreError, match="grants group or other permissions; run chmod 600"):
         load_or_create_token(tmp_path)
 
 
@@ -210,8 +211,42 @@ def test_load_or_create_token_refuses_a_file_of_another_user(tmp_path: Path, mon
     load_or_create_token(tmp_path)
     owner = os.geteuid()
     monkeypatch.setattr("agent_cli.cli_bridge.os.geteuid", lambda: owner + 1)
-    with pytest.raises(StoreError, match="of this user"):
+    with pytest.raises(StoreError, match="belongs to another user"):
         load_or_create_token(tmp_path)
+
+
+@pytest.mark.no_pg
+def test_load_or_create_token_names_the_token_only_once_it_is_complete(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    path = tmp_path / "cli-bridge.token"
+    stale = tmp_path / f".cli-bridge.token.tmp.{os.getpid()}"
+    stale.write_bytes(b"")
+    seen: list[tuple[str, bool]] = []
+    real_link = os.link
+
+    def link(src: Any, dst: Any) -> None:
+        seen.append((Path(src).read_text(encoding="ascii"), path.exists()))
+        real_link(src, dst)
+
+    monkeypatch.setattr("agent_cli.cli_bridge.os.link", link)
+    token = load_or_create_token(tmp_path)
+    assert seen == [(token, False)]
+    assert path.read_text(encoding="ascii") == token
+    assert sorted(p.name for p in tmp_path.iterdir()) == ["cli-bridge.token"]
+
+
+@pytest.mark.no_pg
+def test_load_or_create_token_leaves_no_partial_file_when_the_sync_fails(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def fsync(_fd: int) -> None:
+        raise OSError("disk full")
+
+    monkeypatch.setattr("agent_cli.cli_bridge.os.fsync", fsync)
+    with pytest.raises(OSError, match="disk full"):
+        load_or_create_token(tmp_path)
+    assert list(tmp_path.iterdir()) == []
 
 
 @pytest.mark.no_pg
@@ -761,7 +796,7 @@ def test_cmd_cli_bridge_stops_when_the_token_is_unusable(tmp_path: Path, monkeyp
     token_file.write_text(TOKEN, encoding="ascii")
     os.chmod(token_file, 0o640)
     monkeypatch.setenv("AGENT_HOME", str(tmp_path))
-    with pytest.raises(SystemExit, match="no other user can access"):
+    with pytest.raises(SystemExit, match="grants group or other permissions"):
         agent_main.cmd_cli_bridge([])
     blocker = tmp_path / "file"
     blocker.write_text("", encoding="ascii")

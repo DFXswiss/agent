@@ -13,6 +13,7 @@ import json
 import os
 import re
 import secrets
+import shlex
 import socket
 import stat
 from collections.abc import Callable
@@ -35,19 +36,42 @@ _TOKEN_SHAPE = re.compile(r"[0-9a-f]{64}")
 def load_or_create_token(agent_home: Path) -> str:
     """The bridge token of ``agent_home``; created with mode 0600 when the file does not exist.
 
-    An existing file must be a regular file of the current user without any group or other permission bit.
+    The new file is written and synced under a temporary name and then linked to its name, so the name never holds a
+    partial token. An existing file must be a regular file of the current user without any group or other permission
+    bit.
     """
     _ensure_home(agent_home)
     path = agent_home / TOKEN_FILE_NAME
-    with contextlib.suppress(FileExistsError):
-        _write_new_file(path, secrets.token_hex(32).encode("ascii"))
+    _create_token_file(path)
     info = path.lstat()
-    if not stat.S_ISREG(info.st_mode) or info.st_uid != os.geteuid() or info.st_mode & 0o077:
-        raise StoreError(f"cli-bridge token {path} must be a regular file of this user that no other user can access")
+    if not stat.S_ISREG(info.st_mode):
+        raise StoreError(f"{path} is not a regular file")
+    if info.st_uid != os.geteuid():
+        raise StoreError(f"{path} belongs to another user")
+    if info.st_mode & 0o077:
+        raise StoreError(f"{path} grants group or other permissions; run chmod 600 {shlex.quote(str(path))}")
     token = path.read_text(encoding="ascii", errors="replace").strip()
     if not _TOKEN_SHAPE.fullmatch(token):
         raise StoreError(f"cli-bridge token {path} is malformed; remove it and restart the bridge")
     return token
+
+
+def _create_token_file(path: Path) -> None:
+    """Give ``path`` a fresh token unless it exists; the token is complete on disk before the name appears."""
+    tmp = path.with_name(f".{path.name}.tmp.{os.getpid()}")
+    with contextlib.suppress(FileNotFoundError):
+        tmp.unlink()
+    _write_new_file(tmp, secrets.token_hex(32).encode("ascii"))
+    try:
+        fd = os.open(tmp, os.O_RDONLY)
+        try:
+            os.fsync(fd)
+        finally:
+            os.close(fd)
+        with contextlib.suppress(FileExistsError):
+            os.link(tmp, path)
+    finally:
+        tmp.unlink()
 
 
 _STORE_COMMANDS = frozenset(
@@ -103,7 +127,7 @@ def handle_request(
     argv = body.get("argv")
     supplied = body.get("proof")
     expected = request_proof(token, nonce, argv)
-    if not isinstance(supplied, str) or not hmac.compare_digest(supplied.encode("utf-8"), expected.encode("ascii")):
+    if not isinstance(supplied, str) or not supplied.isascii() or not hmac.compare_digest(supplied, expected):
         return {"exit_code": 2, "stdout": "", "stderr": "cli-bridge: proof missing or wrong"}
     if not isinstance(argv, list) or not all(isinstance(item, str) and item != "" for item in argv):
         return {"exit_code": 2, "stdout": "", "stderr": "cli-bridge: argv must be an array of strings"}
