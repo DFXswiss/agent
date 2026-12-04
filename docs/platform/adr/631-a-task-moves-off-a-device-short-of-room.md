@@ -79,7 +79,8 @@ A task moves only when all of this holds; otherwise it stays and its requests ke
 
 - its device is short and another device has room for it (section 1);
 - no session of the task has a turn running (`working`, `resuming`, a start state) - except the one case of section 5;
-- no work VM job of the task runs and no operation of the task is `accepted` or `executing` (a `test.run`, a
+- no work VM job or tool call of the task runs - only the device knows this and checks it when it answers the release
+  request (section 3) - and no operation of the task is `accepted` or `executing` (a `test.run`, a
   `subagent.request`, a `human.question`, ...);
 - it is not pinned (ADR-075 section 6) and holds no dedicated Mac (ADR-325);
 - it has not moved in the last `MOVE_COOLDOWN` (30 minutes) and not more than `MOVES_PER_HOUR` (2) times in the last
@@ -93,16 +94,25 @@ A move therefore uses a request of its own:
 
 - The hub marks the session `release_requested` (a new hub-side mark on the session row with its time, not a state:
   the session keeps its state and the device list shows it) and lists it to the device with
-  `release: {reason: "device_short", only_if: "idle" | "waiting:<request id>"}`.
+  `release: {reason: "device_short", only_if: "idle" | "waiting:<request id>", within_s: RELEASE_TIMEOUT}`.
 - While the mark is set, the hub holds back new prompts for the session (they are stored as today and wait).
-- The device answers with an outbox item `session.release {session_id, outcome}`: `released` - it ended the session
-  `stopped` with reason `device_short` (its work VMs go with it as `session_ended`) because the condition held at that
-  moment on the device - or `busy` - it did not (a prompt was delivered, a job or the named request started).
-- `released`: the move goes on (sections 4 and 5). The transition `stopped`/`device_short` is not a
-  `session.control` stop: carry-over and `failover.held` treat it like an end by the device, so held-back prompts go
-  to the next main session at once.
-- `busy`, or no answer within `RELEASE_TIMEOUT` (60 s): the mark is cleared, the held-back prompts are delivered to the
-  session as today, and the task stays (its cooldown starts, section 2).
+- The device is the only source of what runs there (the hub keeps no job rows): it answers with an outbox item
+  `session.release {session_id, outcome}`, deciding under the work VM manager's lock:
+  - `released` only while the condition holds at that moment: for `idle` the main session has no turn running **and**
+    no job and no tool call runs in any work VM of the task (a job started with `wait_seconds` 0 runs on after its
+    turn); for `waiting:<id>` exactly that request is still queued and no job of the task runs. It then ends the
+    session `stopped` with reason `device_short`; its work VMs go with it as `session_ended`, and its subagents end
+    with it (a child ends with its parent's end, `agent_runner/subagents/controller.py:27`), with their own VMs;
+  - `busy` otherwise, and always once `within_s` seconds have passed since the device read the request: the device
+    never releases after its deadline, so a late `released` cannot cross the hub's timeout.
+- `released`: the transaction that records it creates **exactly one** next main session (sections 4 and 5 say which);
+  carry-over is not run for this end (`agent_hub/sessions/prompts.py:269` `carry_over`, and `failover.held` at
+  `agent_hub/sessions/failover.py:50`, skip the reason `device_short`), so there is never a second one. The
+  transition `stopped`/`device_short` is not a `session.control` stop.
+- `busy`, or no answer within `RELEASE_TIMEOUT` (60 s) plus the outbox's delivery window: the mark is cleared, the
+  held-back prompts are delivered to the session as today, and the task stays (its cooldown starts, section 2). A
+  `released` that still arrives later (the device clock ran slow) is completed by the hub all the same, like an
+  answer in time: the move never loses a turn.
 
 ### 4. Between turns (the common case)
 
@@ -110,18 +120,20 @@ The hub job `capacity.rebalance` (every 15 s, like `failover.sweep`) takes the t
 is `idle`, longest idle first, at most `REBALANCE_PER_ROUND` (2) per short device and round, and sends the release
 request with `only_if: "idle"` (section 3). On `released`:
 
-1. No successor is created (`failover.successor` is not used: it makes none for an idle session with nothing pending,
-   and it is the move off a *failed* device). The task shows `idle` with a note that it moved off a busy device.
-2. The next follow-up - or one that was held back during the request - creates a new main session through the path
-   that exists after an end by the device: the scheduler places it (on a device with room) and it restores the
-   newest checkpoint.
+1. With held-back prompts, the transaction that records `released` creates the one next main session at once, placed
+   by the scheduler (on a device with room), taking those prompts and restoring the newest checkpoint - whether or not
+   the released session ever delivered a prompt (one started at the terminal, E-56, may not have).
+2. Without held-back prompts no session is created (`failover.successor` at `agent_hub/sessions/failover.py:95` is not
+   used: it makes none for an idle session with nothing pending, and it is the move off a *failed* device). The task
+   shows `idle` with a note that it moved off a busy device; its next follow-up creates the new main session through
+   the path that exists after an end by the device (`resume_from`, `agent_hub/sessions/device_state.py:55`).
 
 When a prompt arrives for an idle task that section 2 allows to move, the prompt's transaction sends the release
 request right away instead of waiting for the next round; the prompt is held back until the answer and goes to the
 new main session on `released`, or to the old one on `busy`.
 
-The task's idle subagents are not stopped by a move of this section: they end with the task's next main session as
-today (their device keeps them until then). They hold no turn (section 2).
+The task's subagents end with the released main session (section 3); that is why section 2 requires them to hold no
+turn.
 
 ### 5. A turn of the main session that waits for a work VM
 
@@ -136,9 +148,10 @@ has room. Then:
   moment of the answer - and ends the waiting request with the session (its `workvm_exec` / `workvm.request` answers
   that the task continues on another device); a request that got its slot meanwhile, or a job that started, makes the
   answer `busy`, and nothing is ended;
-- on `released` the hub creates the next main session on the device with room at once (booked, section 1), which takes
-  the prompt of the interrupted turn again first (the rule `redeliver_event_id` of ADR-087 section 3, stored for this
-  reason too) and restores the newest checkpoint.
+- on `released` the transaction that records it creates the one next main session on the device with room at once
+  (booked, section 1), which takes the prompt of the interrupted turn again first (the rule `redeliver_event_id` of
+  ADR-087 section 3, `agent_hub/sessions/failover.py:117`, stored for this reason too), then any held-back prompts,
+  and restores the newest checkpoint.
 
 The turn is repeated from its checkpoint; outward actions it took before the wait (a comment, a push) may be repeated
 (open question 1). Without a device with room nothing moves and the request waits as today.
@@ -166,7 +179,7 @@ These still wait while another device has room, and the owner is asked about eac
 - A turn of the main session that waits for a work VM continues within a few minutes on another device (the session
   start and the checkpoint restore included) instead of failing after 15 minutes, at the cost of being repeated from
   its checkpoint.
-- The idle subagents of a moved task end with its next main session, as after any new main session: their
+- The idle subagents of a moved task end with the released main session, with their own work VMs: their
   conversations end, and a later `subagent.instruct` to one of them fails; the main agent asks for new ones.
 
 ## Implementation (follow-up pull requests, after #626)
@@ -174,15 +187,18 @@ These still wait while another device has room, and the owner is asked about eac
 1. Contracts and runner: heartbeat `workvm_waiting` and `workvm_tasks`, the item `workvm.waiting`, the release request
    `release {reason, only_if}` in the device's desired state and the item `session.release {session_id, outcome}`,
    the transition reason `device_short`; tests: a waiting request is reported once after `SLOW_QUEUE_SECONDS` and
-   never answered early; `only_if: "idle"` answers `busy` when a prompt was delivered first; `only_if:
-   "waiting:<id>"` answers `busy` when the request got its slot or a job started, checked under the queue's lock.
+   never answered early; `only_if: "idle"` answers `busy` when a prompt was delivered first and while a job started
+   with `wait_seconds` 0 or a tool call runs in any work VM of the task; `only_if: "waiting:<id>"` answers `busy` when
+   the request got its slot or a job started, checked under the manager's lock; no `released` after `within_s`.
 2. Hub: the mark `release_requested` with `RELEASE_TIMEOUT`, held-back prompts, `device_short` treated by carry-over
    and `failover.held` as an end by the device, `short` / `room` in #626's terms with booking for section 5, the job
    `capacity.rebalance`, the prompt path of section 4, the move of section 5 with `redeliver_event_id`, cooldown and
    limit per task; tests: a three-device simulation (one short, one with room, one pinned) for sections 4 and 5; a
    working session, a job, an operation, a waiting subagent and a dedicated Mac each keep the task; `busy` and a
    timeout deliver the held-back prompt to the old session; a prompt that arrives during the request starts the new
-   main session on `released`; section-5 moves spread over targets by booking; a task moves at most twice an hour.
+   main session on `released`, also for a session that never delivered a prompt; a late `released` after the timeout
+   still creates the next session (section 5 with the redelivery); exactly one next session per release (carry-over
+   skipped); section-5 moves spread over targets by booking; a task moves at most twice an hour.
 3. Docs: 03-api.md sections 4.6.2 and 4.6.5, 13-work-vm.md, the runbook work-vms.md.
 
 ## Open questions for the owner
