@@ -10,8 +10,8 @@
 - `PUT /v1/me/bundles/{slot}`: `passkey:<own active credential>` (marks the passkey `prf_seen`: the browser could
   derive `KEK_i` from its PRF output) or `recovery` together with `new_recovery_id` (a new recovery code replaces
   the old one) and either a fresh passkey `assertion` of a `POST /v1/me/recovery/begin` ceremony or, without one,
-  once after each finished recovery (else `403 forbidden`); `agent_hub.me.recovery_code` (KOR-01). Anything else is
-  refused.
+  once after each finished recovery, by a session signed in with the passkey that recovery added (else
+  `403 forbidden`); `agent_hub.me.recovery_code` (KOR-01). Anything else is refused.
 - `POST /v1/me/recovery/begin`: the ceremony for that assertion.
 - `PUT /v1/me/settings`: `model_access`, `model_id` (null or a model of `/v1/config.models` allowed for the chosen
   access kind; `auto` allows every listed model) and `locale` (02-data-model.md section 2.1); optionally `fallback`
@@ -186,9 +186,15 @@ def load_recovery_bundle(context: HubContext, user_id: uuid.UUID) -> dict[str, A
 
 
 def put_bundle(
-    context: HubContext, user_id: uuid.UUID, slot: str, body: BundlePut, agent_id: uuid.UUID | None = None
+    context: HubContext,
+    user_id: uuid.UUID,
+    slot: str,
+    body: BundlePut,
+    agent_id: uuid.UUID | None = None,
+    session_key: str | None = None,
 ) -> dict[str, Any]:
-    """Store one identity-bundle slot of the caller (`agent_id`: the request of an agent of the user, ADR-056)."""
+    """Store one identity-bundle slot of the caller (`agent_id`: the request of an agent of the user, ADR-056;
+    `session_key`: the key ID of the caller's browser session)."""
     now = context.clock()
     ct = decode(body.bundle_ct)
     passkey = _PASSKEY_SLOT_RE.fullmatch(slot)
@@ -215,7 +221,13 @@ def put_bundle(
                 )
             )
             recovery_code.rotate(
-                connection, user_id, cast(str, body.new_recovery_id), proven_by, now, agent_id=agent_id
+                connection,
+                user_id,
+                cast(str, body.new_recovery_id),
+                proven_by,
+                now,
+                agent_id=agent_id,
+                session_key=session_key,
             )
             notices = account_change(connection, user_id, "recovery_replaced", now)
         else:
@@ -333,7 +345,8 @@ async def get_recovery_bundle(context: Context, principal: CurrentPrincipal) -> 
 async def put_bundle_slot(slot: str, body: BundlePut, context: Context, principal: CurrentPrincipal) -> dict[str, Any]:
     agent = principal.attributes.get("agent_id") if principal.kind == "agent" else None
     agent_id = agent if isinstance(agent, uuid.UUID) else None
-    return await asyncio.to_thread(put_bundle, context, _user(principal), slot, body, agent_id)
+    session_key = principal.key_id if principal.kind == "session" else None
+    return await asyncio.to_thread(put_bundle, context, _user(principal), slot, body, agent_id, session_key)
 
 
 @router.post("/v1/me/recovery/begin", auth="browser", right="user")

@@ -589,7 +589,8 @@ existing `CK` is wrapped for the org's devices by catch-up (W2).
 3. `POST /v1/recovery/finish` with the proof → registration options for a new passkey; then the passkey's
    registration and sign-in for a new passkey slot. A new passkey without PRF output is not accepted: it is removed
    again (`DELETE /v1/passkeys/{id}` with its own session) and the recovery begins anew with the same code, which
-   nothing has replaced (KOR-22). A **new recovery code MUST be generated** and the recovery slot replaced. Unlocking with the
+   nothing has replaced (KOR-22). A **new recovery code MUST be generated** and the recovery slot replaced, by the
+   session signed in with the new passkey (without an assertion only that session, once). Unlocking with the
    recovery code during normal login (§5.4) does not rotate it; a signed-in user can replace it at any time after a
    fresh passkey assertion (`03-api.md` §4.1, `06-web.md` §3.2, KOR-01).
 4. Loss of all passkeys and the recovery code: the identity is lost; an admin removes the member and
