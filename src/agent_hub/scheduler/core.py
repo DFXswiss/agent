@@ -16,16 +16,16 @@ workgroup exists (the former `AGENT_HUB_VMS_PER_WG` is ignored): the free resour
   after the device **refused** a session of the workgroup (`Candidate.refused`, KOR-14, ADR-049): the runner measured
   its VMs full (HOT-32), so the session goes to a device with a free slot. Such a device with a running VM is level 4
   (`LAST_RESORT`): asked again only when no other device can take the session. Otherwise the device is skipped.
-- A **full** device (`Fit.full`: the capacity warning `Capacity.low` and no free slot after the pending sessions' new
+- A **full** device (ADR-075 addendum 11; `Fit.full`: the capacity warning `Capacity.low` and no free slot after the pending sessions' new
   VMs and no ready pool VM) cannot serve one more session it would have to start a VM for, and a VM there runs on a
   host that is out of room: every VM of the workgroup there with room counts only as `LAST_RESORT` (after a refusal
   only a running one, as above; the estimate stays that of its own level, `Fit.base`), so any device with room goes
   first (DFX queue of 2026-12-04: a device with 0 of 28 slots free and 101 sessions kept getting the workgroup's
-  sessions while a device with 36 free slots was there). A full device whose newest session of the workgroup
-  failed during its start for a cause of the platform within `load.START_FAILED_SECONDS` (`Candidate.start_failed`: a
-  start the hub's watchdog ended `stalled`, a guest that answered 503 `sandbox_failed`, ...) takes no session of the
-  workgroup at all: the session goes to another device or waits with `capacity_exhausted` until that window ended or
-  the device reports room again.
+  sessions while a device with 36 free slots was there). A full device on which a session of the workgroup failed
+  during its start for a cause of the platform within `load.START_FAILED_SECONDS`, with no session of the workgroup
+  working there since (`Candidate.start_failed`: a start the hub's watchdog ended `stalled`, a guest that answered 503
+  `sandbox_failed`, ...), takes no session of the workgroup at all: the session goes to another device or waits with
+  `capacity_exhausted` (`placement_full` for a chosen device) until that window ended or the device reports room.
 - A device assigned only through the organization whose wrap of the workgroup's current key is missing
   (`Candidate.keys` False) is skipped as well (it could not open the task).
 - A platform device of an org whose credit is used up (`Candidate.unpaid`, KOR-31, ADR-062) is never chosen; own
@@ -86,7 +86,8 @@ DEVICE_FAILED = "device_failed"
 """The task's main session is interrupted because its device failed (ADR-087; set by the task derivation)."""
 RUNNING, STOPPED, OTHER = "running", "stopped", "other"
 LAST_RESORT = 4
-"""The level of a running VM on a device that refused the workgroup and has no free slot (HOT-32)."""
+"""The level of a running VM on a device that refused the workgroup and has no free slot (HOT-32), and of every VM of
+the workgroup with room on a full device (`Fit.full`)."""
 CAPACITY_KEYS = ("vm_memory_budget_mib", "vm_memory_used_mib", "vm_slots_total", "vm_slots_free", "pool_ready")
 OPTIONAL_KEYS = (
     "cpus",
@@ -218,8 +219,9 @@ class Vm:
 
 @dataclass(frozen=True)
 class Fit:
-    """How a candidate can take one more session: its level (1-3, 0 = not at all), whether that needs a new VM, the
-    free slots after the pending sessions' new VMs, and the new VMs the pending sessions need."""
+    """How a candidate can take one more session: its level (1-3, `LAST_RESORT` when only a refused or full device's VM
+    is left, 0 = not at all), whether that needs a new VM, the free slots after the pending sessions' new VMs, the new
+    VMs the pending sessions need, whether the device is full and, on a full device, the level of its VM."""
 
     level: int
     new_vm: bool
@@ -259,9 +261,9 @@ class Candidate:
     """The device's inbox is still catching up on the workgroup's scope (its last pull did not drain it): another
     device with room goes first."""
     start_failed: bool = False
-    """The newest session of the workgroup on this device failed during its start for a cause of the platform within
-    `START_FAILED_SECONDS` of `agent_hub.scheduler.load`: while the device is full it takes no session of the
-    workgroup."""
+    """A session of the workgroup failed during its start on this device for a cause of the platform within
+    `START_FAILED_SECONDS` of `agent_hub.scheduler.load`, and none of the workgroup worked there since: while the device
+    is full it takes no session of the workgroup (a task whose person chose this device waits `placement_full`)."""
 
     def considered(self) -> list[Vm]:
         """The VMs whose room counts, in the order pending sessions use it (running, other, stopped; then by ID)."""
@@ -284,17 +286,8 @@ class Candidate:
             pending_new = 1 if per_vm == 0 else -(-remaining // per_vm)
             left[OTHER] += UNBOUNDED if per_vm == 0 else pending_new * per_vm - remaining
         slots = capacity.vm_slots_free - pending_new
-        full = capacity.low and slots + capacity.pool_ready <= 0
-        if full:
-            if self.start_failed:
-                # the full device just failed a start of the workgroup: it cannot serve one more (module docstring)
-                return Fit(0, False, slots, pending_new, full)
-            # its host is out of room: its VMs are asked only when no device can do better (module docstring)
-            levels = ((1, RUNNING),) if self.refused else ((1, RUNNING), (2, STOPPED), (3, OTHER))
-            for base, state in levels:
-                if left[state] > 0:
-                    return Fit(LAST_RESORT, False, slots, pending_new, full, base)
-            return Fit(0, False, slots, pending_new, full)
+        if capacity.low and slots + capacity.pool_ready <= 0:
+            return self._full_fit(left, slots, pending_new)
         exempt = not self.refused
         if left[RUNNING] > 0 and (exempt or slots > 0):
             return Fit(1, False, slots, pending_new)
@@ -310,6 +303,15 @@ class Candidate:
             # (its VMs may have room again: the refusal ends with the next session placed there)
             return Fit(LAST_RESORT, False, slots, pending_new)
         return Fit(0, False, slots, pending_new)
+
+    def _full_fit(self, left: Mapping[str, int], slots: int, pending_new: int) -> Fit:
+        """The fit on a full device (module docstring): none after a start failure there, else the first VM of the
+        workgroup with room (after a refusal only a running one) as `LAST_RESORT` with its own level as `base`."""
+        if self.start_failed:
+            return Fit(0, False, slots, pending_new, True)
+        levels = ((1, RUNNING),) if self.refused else ((1, RUNNING), (2, STOPPED), (3, OTHER))
+        base = next((level for level, state in levels if left[state] > 0), 0)
+        return Fit(LAST_RESORT if base else 0, False, slots, pending_new, True, base)
 
     def estimate_ms(self, fit: Fit) -> int:
         """The countdown estimate when this device is chosen with `fit`."""

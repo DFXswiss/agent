@@ -24,9 +24,11 @@ Refusals for lack of capacity (KOR-14, ADR-049; a session the device ended `fail
   signal, so a waiting attempt is then placed by the 15 s sweep;
 - `Candidate.refused`: the newest session of the workgroup on the device was refused (no later session of the
   workgroup was placed there), so a stopped VM of the workgroup does not exempt it from needing a free slot.
-- `Candidate.start_failed`: the newest session of the workgroup on the device ended `failed` before it ever worked,
-  with a start failure of the platform (`START_FAILURES`: the guest refused the sandbox, e.g. with 503 on an overloaded
-  VM, the hub's watchdog ended the start `stalled`, ...), less than `START_FAILED_SECONDS` ago. Such a failure is not
+- `Candidate.start_failed`: a session of the workgroup on the device ended `failed` before it ever worked, with a
+  start failure of the platform (`START_FAILURES`: the guest refused the sandbox, e.g. with 503 on an overloaded VM,
+  the hub's watchdog ended the start `stalled`, ...), less than `START_FAILED_SECONDS` ago, and no session of the
+  workgroup began to work there after it (sessions still waiting there do not end it: on a full device with a queue
+  the newest session is usually one that waits). Such a failure is not
   a refusal (the runner never said it was full), but on a full device it is the same: the scheduler gives the device
   no session of the workgroup while it stays full (`agent_hub.scheduler.core`). The window bounds it, so a device
   whose VMs drain without a slot freeing up is asked again.
@@ -160,9 +162,10 @@ def _rows(connection: Connection, wg_id: UUID | str, now: datetime, online_secon
         " AND EXISTS (SELECT 1 FROM hub.key_wrap k WHERE k.scope = 'org' AND k.scope_id = w.org_id"
         " AND k.recipient_id = d.id AND k.epoch = (SELECT max(e.epoch) FROM hub.scope_epoch e WHERE e.scope = 'org'"
         " AND e.scope_id = w.org_id)), d.kind, w.org_id, COALESCE(a.wg_id = ANY(p.inbox_drained), false),"
-        " COALESCE((SELECT r.state = 'failed' AND r.state_reason = ANY(%s) AND r.first_working_at IS NULL"
-        " AND r.ended_at > %s FROM hub.session r WHERE r.device_id = d.id AND r.wg_id = a.wg_id"
-        " ORDER BY r.created_at DESC, r.id DESC LIMIT 1), false)"
+        " EXISTS (SELECT 1 FROM hub.session r WHERE r.device_id = d.id AND r.wg_id = a.wg_id AND r.state = 'failed'"
+        " AND r.state_reason = ANY(%s) AND r.first_working_at IS NULL AND r.ended_at > %s"
+        " AND NOT EXISTS (SELECT 1 FROM hub.session w WHERE w.device_id = d.id AND w.wg_id = a.wg_id"
+        " AND w.first_working_at > r.ended_at))"
         " FROM hub.wg_device a JOIN hub.wg w ON w.id = a.wg_id"
         " JOIN hub.org_member m ON m.org_id = w.org_id AND m.principal_id = a.device_id AND m.removed_seq IS NULL"
         " JOIN hub.device d ON d.id = a.device_id AND d.state = 'active'"

@@ -7,8 +7,8 @@ full device moves to a device of its workgroup with room (`agent_hub.scheduler.m
 from __future__ import annotations
 
 import logging
-from datetime import timedelta
 from typing import Any
+from uuid import UUID
 
 import pytest
 
@@ -24,9 +24,11 @@ FULL = {**CAPACITY, "vm_slots_free": 0, "pool_ready": 0}
 """A device with the capacity warning and no free slot (0 of 8 slots free: under 10 %)."""
 
 
-def candidate(device_id: str, *, free: int, pool: int = 0, vm: str | None = "running", **flags: Any) -> Candidate:
+def candidate(
+    device_id: str, *, free: int, pool: int = 0, total: int = 8, vm: str | None = "running", **flags: Any
+) -> Candidate:
     capacity = Capacity(
-        vm_memory_budget_mib=65536, vm_memory_used_mib=0, vm_slots_total=8, vm_slots_free=free, pool_ready=pool
+        vm_memory_budget_mib=65536, vm_memory_used_mib=0, vm_slots_total=total, vm_slots_free=free, pool_ready=pool
     )
     vms = (Vm("vm-0000000a", vm),) if vm is not None else ()
     return Candidate(device_id=device_id, online=True, capacity=capacity, vms=vms, **flags)
@@ -87,6 +89,39 @@ def test_a_full_device_that_failed_a_start_takes_nothing() -> None:
     assert candidate(A, free=2, start_failed=True).fit().level == 1
 
 
+# --- the decision of the move ---
+
+
+def test_decide_counts_the_device_without_the_waiting_session() -> None:
+    """A device with the capacity warning (1 of 20 slots free) and no VM of the workgroup: its one free slot is the
+    waiting session's own, so the device is not full for it."""
+    own = candidate(A, free=1, total=20, vm=None, pending=1)
+    assert own.fit().full is True  # one more session would not fit
+    assert move.decide([own, candidate(B, free=4, vm=None)], A) == (move.STAYS_NOT_FULL, None)
+
+
+def test_decide_moves_only_to_a_device_with_a_level_of_its_own() -> None:
+    full = candidate(A, free=0, pending=1)
+    assert move.decide([full, candidate(B, free=4, vm=None)], A) == (move.MOVED, B)
+    assert move.decide([full], A) == (move.STAYS_NO_DEVICE, None)
+    assert move.decide([full, candidate(B, free=0)], A) == (move.STAYS_NO_DEVICE, None)  # full as well
+    refused = Candidate(
+        B,
+        True,
+        Capacity(
+            vm_memory_budget_mib=65536,
+            vm_memory_used_mib=0,
+            vm_slots_total=8,
+            vm_slots_free=0,
+            optional={"memory_free_mib": 32768},
+        ),
+        (Vm("vm-0000000b", "running"),),
+        refused=True,
+    )
+    assert move.decide([full, refused], A) == (move.STAYS_NO_DEVICE, None)  # it refused the workgroup
+    assert move.decide([full], B) == (move.STAYS_NOT_FULL, None)  # not a candidate
+
+
 # --- the scheduler's inputs ---
 
 
@@ -116,6 +151,20 @@ def test_start_failed_marks_the_device(desk: Desk, reason: str, worked: bool, ex
     desk.online(device)
     _attempt_failed(desk, device, reason, worked=worked)
     assert _inputs(desk)[device.id].start_failed is expected
+
+
+def test_start_failed_holds_behind_a_newer_waiting_session_and_ends_with_a_working_one(desk: Desk) -> None:
+    device = desk.scene.device
+    desk.offline(desk.scene.other_device)
+    desk.online(device)
+    _attempt_failed(desk, device, "stalled")
+    desk.hub.clock.advance(1)
+    _task, waiting = desk.started()  # placed on the device (it is not full), newer than the failed start
+    assert desk.session(waiting)["device_id"] == device.id
+    assert _inputs(desk)[device.id].start_failed is True
+    desk.hub.clock.advance(1)
+    desk.walk(waiting, "vm_assigning", "prompt_delivering", "working", device=device)
+    assert _inputs(desk)[device.id].start_failed is False
 
 
 def test_start_failed_ends_after_its_window(desk: Desk) -> None:
@@ -202,9 +251,7 @@ def test_full_device_and_free_device_the_waiting_session_moves(desk: Desk, publi
     assert _run(desk) == 0  # the attempt is on a device with room
 
 
-def test_no_free_device_the_session_waits_with_the_reason(
-    desk: Desk, caplog: pytest.LogCaptureFixture
-) -> None:
+def test_no_free_device_the_session_waits_with_the_reason(desk: Desk, caplog: pytest.LogCaptureFixture) -> None:
     device, other = desk.scene.device, desk.scene.other_device
     task, session = _placed_on_full(desk)
     desk.online(other, FULL)
@@ -265,17 +312,38 @@ def test_a_session_with_a_vm_or_a_chosen_device_stays(desk: Desk) -> None:
     assert _mains(desk, task) == [("requested", device.id)]
 
 
+def test_a_session_whose_start_began_stays(desk: Desk) -> None:
+    """`vm_assigning`: the runner may be starting its VM - the watchdog bounds that, the move does not."""
+    device = desk.scene.device
+    task, session = _placed_on_full(desk)
+    desk.walk(session, "vm_assigning", device=device)
+    _wait(desk, move.MOVE_SECONDS)
+    assert _run(desk) == 0
+    assert _mains(desk, task) == [("vm_assigning", device.id)]
+
+
 def test_handle_skips_a_session_that_no_longer_waits(desk: Desk) -> None:
     device = desk.scene.device
     _task, session = _placed_on_full(desk)
     _wait(desk, move.MOVE_SECONDS)
     desk.walk(session, "vm_assigning", device=device)
-    desk.execute("UPDATE hub.session SET vm_id = %s WHERE id = %s", desk.vm(device, "running"), session)
     ctx = desk.hub.app.state.hub
     with desk.hub.pool.connection() as connection, connection.transaction():
-        assert move.handle(connection, session, ctx.clock(), 60).reason == move.STAYS_SKIPPED
-        unknown = "01900000-0000-7000-8000-0000000000ff"
+        assert move.handle(connection, UUID(session), ctx.clock(), 60).reason == move.STAYS_SKIPPED
+        unknown = UUID("01900000-0000-7000-8000-0000000000ff")
         assert move.handle(connection, unknown, ctx.clock(), 60).reason == move.STAYS_SKIPPED
+
+
+def test_handle_keeps_a_session_whose_device_has_room_again(desk: Desk) -> None:
+    """The run's decision without locks said move; under the locks the device reports room again: it stays."""
+    device = desk.scene.device
+    task, session = _placed_on_full(desk)
+    _wait(desk, move.MOVE_SECONDS)
+    desk.set_capacity(device, CAPACITY)
+    ctx = desk.hub.app.state.hub
+    with desk.hub.pool.connection() as connection, connection.transaction():
+        assert move.handle(connection, UUID(session), ctx.clock(), 60).reason == move.STAYS_NOT_FULL
+    assert _mains(desk, task) == [("requested", device.id)]
 
 
 def test_a_start_without_a_first_prompt_stays(desk: Desk) -> None:
@@ -297,14 +365,13 @@ def test_a_start_without_a_first_prompt_stays(desk: Desk) -> None:
     assert _mains(desk, task) == [("requested", device.id)]
 
 
-def test_handle_skips_a_task_another_writer_holds(desk: Desk) -> None:
-    task, session = _placed_on_full(desk)
+def test_a_task_another_writer_holds_is_taken_at_the_next_run(desk: Desk) -> None:
+    task, _session = _placed_on_full(desk)
     _wait(desk, move.MOVE_SECONDS)
-    ctx = desk.hub.app.state.hub
     with desk.hub.pool.connection() as holder, holder.transaction():
         holder.execute("SELECT id FROM hub.task WHERE id = %s FOR UPDATE", (task,))
-        with desk.hub.pool.connection() as connection, connection.transaction():
-            assert move.handle(connection, session, ctx.clock(), 60).reason == move.STAYS_SKIPPED
+        assert _run(desk) == 0
+    assert _run(desk) == 1
 
 
 def test_target_when_the_only_other_device_is_full_after_its_choice(desk: Desk) -> None:
@@ -320,7 +387,7 @@ def test_target_when_the_only_other_device_is_full_after_its_choice(desk: Desk) 
 
 def test_target_with_the_own_device_unknown(desk: Desk) -> None:
     with desk.hub.pool.connection() as connection:
-        found = move.target(connection, desk.wg, desk.scene.writer.id, B, desk.hub.clock(), 60)
+        found = move.target(connection, UUID(desk.wg), UUID(desk.scene.writer.id), B, desk.hub.clock(), 60)
     assert found == (move.STAYS_NOT_FULL, None)
 
 
