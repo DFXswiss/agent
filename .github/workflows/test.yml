@@ -20,8 +20,8 @@ concurrency:
 jobs:
   # The check `pytest` is required (.github/pr-guard.json), so this workflow always runs; the legacy suite itself runs
   # only when the pull request touches a file outside the platform areas of ADR-001 (the prefixes of
-  # tests/platform/test_legacy_untouched.py), since only those can change its result, or scripts/pytest_shard.py, which
-  # its shards load. A push always runs it.
+  # tests/platform/test_legacy_untouched.py), since only those can change its result, scripts/pytest_shard.py, which
+  # its shards load, or a workflow file. A push always runs it.
   scope:
     runs-on: ubuntu-latest
     timeout-minutes: 2
@@ -37,10 +37,13 @@ jobs:
           REPO: ${{ github.repository }}
           PR: ${{ github.event.pull_request.number }}
         run: |
-          # every file, also the old name of a renamed one; a failed read or an empty list runs the suite
+          # every file, also the old name of a renamed one; a failed read, an empty list or a list GitHub cut short (it
+          # lists at most 3000 files) runs the suite
           legacy=true
           if [ -n "$PR" ] && files=$(gh api "repos/$REPO/pulls/$PR/files" --paginate \
-              --jq '.[] | .filename, (.previous_filename // empty)') && [ -n "$files" ]; then
+              --jq '.[] | .filename, (.previous_filename // empty)') && [ -n "$files" ] \
+              && listed=$(gh api "repos/$REPO/pulls/$PR/files" --paginate --jq '.[].filename' | wc -l) \
+              && total=$(gh api "repos/$REPO/pulls/$PR" --jq '.changed_files') && [ "$listed" -eq "$total" ]; then
             legacy=false
             while IFS= read -r file; do
               case "$file" in
@@ -48,7 +51,9 @@ jobs:
                 scripts/pytest_shard.py) legacy=true ;;
                 src/agent_hub/*|src/agent_runner/*|src/agent_guest/*|src/agent_doubles/*|src/agent_platform/*) ;;
                 tests/platform/*|docs/platform/*|contracts/*|scripts/*|images/*|deploy/monitoring/*|web/*) ;;
-                e2e/platform/*|.github/workflows/platform-*|Makefile|.coveragerc-platform) ;;
+                # a workflow change counts as legacy: tests/test_a38_policy_manifest.py compares every workflow's jobs
+                # with .github/a38.json
+                e2e/platform/*|Makefile|.coveragerc-platform) ;;
                 *) legacy=true ;;
               esac
             done <<< "$files"

@@ -8,8 +8,8 @@ reported as deselected. Without the variable every test runs; an invalid value s
 
 With `PYTEST_SHARD_REPORT=<file>`, the controlling process (not an xdist worker) writes the seconds each test file of
 the run took (setup, call and teardown of its tests, summed over the workers) as `{"shard": "<index>/<count>",
-"files": {...}}` to that file, again after every finished test file, so a job that runs out of time still leaves what
-it measured: the measurement the shard count is chosen by.
+"files": {...}}` to that file, rewritten whenever the next report belongs to another test file (and at the end), so a
+job that runs out of time still leaves what it measured: the measurement the shard count is chosen by.
 """
 
 from __future__ import annotations
@@ -62,7 +62,7 @@ def pytest_collection_modifyitems(config: Any, items: list[Any]) -> None:
 
 
 class Report:
-    """The seconds per test file of this run, written to `path` whenever a test file has finished."""
+    """The seconds per test file of this run, written to `path` whenever the reported test file changes."""
 
     def __init__(self, path: str, shard: str) -> None:
         self.path = Path(path)

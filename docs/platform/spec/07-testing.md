@@ -431,9 +431,11 @@ the guard causes with the job token would start no run), but for a change of Mar
 the top-level tests of `tests/platform` and every test file of `tests/platform` that names a changed file (for example
 the tests of `images/harness/RULES.md`, `docs/platform/measurements/M0.md` or `CONTRIBUTING.md`) instead of the twelve
 shards and the guest tests; any other file, also a JSON file under `docs/`, runs the whole suite;
-and the legacy suite of `test` only when a file outside the platform areas of ADR-001 or `scripts/pytest_shard.py`
-changed (its required check `pytest` passes without it otherwise). Both workflows read the pull request's file list,
-old names of renamed files included, and run everything when the list cannot be read. `develop` runs everything on
+and the legacy suite of `test` only when a file outside the platform areas of ADR-001, `scripts/pytest_shard.py` or a
+workflow file changed (`tests/test_a38_policy_manifest.py` compares every workflow's jobs with `.github/a38.json`; its
+required check `pytest` passes without the suite otherwise). Both workflows read the pull request's file list, old
+names of renamed files included, and run everything when the list cannot be read, is empty or is shorter than the
+pull request's count of changed files (GitHub lists at most 3000). `develop` runs everything on
 every push. A fork's pull request runs `test` and `platform-runner` on GitHub-hosted runners with a read-only token
 and no secret; a run GitHub holds for approval (the repository's setting for outside contributors) is approved by the
 guard only after its review gate.
