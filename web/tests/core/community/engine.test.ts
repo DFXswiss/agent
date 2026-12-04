@@ -416,7 +416,8 @@ describe('reading', () => {
       ['unverifiable', false],
       ['unverifiable', false],
     ]);
-    expect(state(reader).messages[0]).toMatchObject({ name: 'Anna', text: 'from the agent' });
+    // the user's own agent's message is the user's own: the hub offers `delete` on it (ADR-082)
+    expect(state(reader).messages[0]).toMatchObject({ name: 'Anna', text: 'from the agent', actions: ['delete'] });
     expect(reader.prefs.communityKeys(a.id)[a.id]).toBe(hub.keys.get(a.id));
     // the user's key is pinned like a user author's: another key of that user makes the agent unverifiable
     const pinned = connect(hub, hub.signIn(a));

@@ -10,6 +10,7 @@ import { b64uDecode, b64uEncode } from '../../../src/core/encoding/b64u';
 import { uuid7 } from '../../../src/core/encoding/ids';
 import { formatTime } from '../../../src/core/encoding/time';
 import { HubError, type SignedClient } from '../../../src/core/net/signedFetch';
+import { isRecord } from '../../../src/core/registry';
 import { createStore, type Store } from '../../../src/core/store';
 import { setIdentity, setSession } from '../../../src/core/store/slices/me';
 
@@ -156,10 +157,16 @@ export class CommunityHub {
     };
   }
 
+  /** The user an author acts for: the user of an own-identity agent (ADR-082), else the author. */
+  #owner(author: string): string {
+    const agent = this.agents.get(author);
+    return isRecord(agent) && typeof agent.user === 'string' ? agent.user : author;
+  }
+
   /** The reader's actions on a row as the hub names them (`agent_hub.community.store.actions`). */
   actions(user: string, row: Row): string[] {
     if (row.deleted !== null) return [];
-    if (row.author === user) return ['delete'];
+    if (this.#owner(row.author) === this.#owner(user)) return ['delete'];
     if (!this.moderators.has(user)) return [];
     return this.moderators.has(row.author) ? ['remove'] : ['remove', 'mute'];
   }

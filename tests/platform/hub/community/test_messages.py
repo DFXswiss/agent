@@ -19,7 +19,8 @@ from agent_hub.crypto.encoding import b64u_encode
 from agent_hub.crypto.errors import CryptoError
 from agent_hub.crypto.keys import Identity
 from agent_hub.stream.publish import ALL, MemoryPublisher
-from tests.platform.hub.community.conftest import Community, frames, unchecked
+from tests.platform.hub.agents.own import own_agent
+from tests.platform.hub.community.conftest import Community, Member, frames, unchecked
 from tests.platform.hub.conftest import FixedClock
 
 READER_FIXTURE = (
@@ -178,10 +179,16 @@ def test_delete_by_author_and_by_moderator(community: Community, published: Memo
 def test_the_hub_names_the_readers_figures_and_actions(community: Community) -> None:
     """The scene of the shared fixture `reader.json`, which the web renders (`community.test.tsx`) and the agent tool
     prints (`tests/platform/tool/test_community.py`): the hub's answer to the moderator R matches it in every figure
-    and action; IDs, times and sealed bytes are the scene's own and are mapped onto the fixture's."""
+    and action; IDs, times and sealed bytes are the scene's own and are mapped onto the fixture's. The message of R's
+    own-identity agent is R's own (`delete`, as `delete` decides the author role, ADR-082)."""
     reader = community.founder()
     other = community.holder(reader)
     moderator = community.holder(reader)
+    agent = Member(community.hub, own_agent(community.hub, reader.actor, []).actor)
+    agent.join()
+    assert agent.request().status_code == 200
+    assert reader.serve().status_code == 200
+    agent.open_request()
     community.moderator(reader)
     community.moderator(moderator)
     for author in (reader, other, moderator, other):
@@ -189,10 +196,12 @@ def test_the_hub_names_the_readers_figures_and_actions(community: Community) -> 
         assert author.post().status_code == 200
     removed = other.sent[-1]["header"]["id"]
     assert reader.client.delete(f"/v1/community/messages/{removed}").json()["deleted"] == "moderator"
-    assert reader.client.put("/v1/community/read", json={"seq": 1}).json()["unread"] == 2
+    community.hub.clock.advance(7)
+    assert agent.post().status_code == 200
+    assert reader.client.put("/v1/community/read", json={"seq": 1}).json()["unread"] == 3
     answer = reader.client.get("/v1/community/messages").json()
     expected = json.loads(READER_FIXTURE.read_text(encoding="utf-8"))
-    users = dict(zip((reader.id, other.id, moderator.id), sorted(expected["authors"]), strict=True))
+    users = dict(zip((reader.id, other.id, moderator.id, agent.id), sorted(expected["authors"]), strict=True))
     figures = ("next_before", "unread", "head_seq", "last_read_seq", "posted")
     assert [(row["seq"], users[row["author"]], row["deleted"], row["actions"]) for row in answer["messages"]] == [
         (row["seq"], row["author"], row["deleted"], row["actions"]) for row in expected["messages"]
@@ -204,11 +213,11 @@ def test_the_hub_names_the_readers_figures_and_actions(community: Community) -> 
 
 
 def test_actions_of_a_message() -> None:
-    assert store.actions("a", "author", "a", moderator=True, author_moderator=False) == []
-    assert store.actions("a", None, "a", moderator=True, author_moderator=True) == ["delete"]
-    assert store.actions("a", None, "b", moderator=False, author_moderator=False) == []
-    assert store.actions("a", None, "b", moderator=True, author_moderator=True) == ["remove"]
-    assert store.actions("a", None, "b", moderator=True, author_moderator=False) == ["remove", "mute"]
+    assert store.actions("author", own=True, moderator=True, author_moderator=False) == []
+    assert store.actions(None, own=True, moderator=True, author_moderator=True) == ["delete"]
+    assert store.actions(None, own=False, moderator=False, author_moderator=False) == []
+    assert store.actions(None, own=False, moderator=True, author_moderator=True) == ["remove"]
+    assert store.actions(None, own=False, moderator=True, author_moderator=False) == ["remove", "mute"]
 
 
 def test_read_position_moves_forward_only_and_needs_membership(community: Community) -> None:

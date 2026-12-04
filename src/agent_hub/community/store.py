@@ -174,13 +174,14 @@ def reader(connection: Connection, user: UUID) -> dict[str, Any]:
     }
 
 
-def actions(author: str, deleted: str | None, viewer: str, *, moderator: bool, author_moderator: bool) -> list[str]:
+def actions(deleted: str | None, *, own: bool, moderator: bool, author_moderator: bool) -> list[str]:
     """What the viewer may do on a message (14-community.md section 4.1, the rights `delete` and `set_mute` enforce):
-    nothing on a removed one; `delete` on its own; as a moderator `remove`, and `mute` unless the author is a
-    moderator (who cannot be muted)."""
+    nothing on a removed one; `delete` on its own (`own`: the author acts for the same user as the viewer, as `delete`
+    decides it - an own-identity agent and its user, ADR-082); as a moderator `remove`, and `mute` unless the author is
+    a moderator (who cannot be muted)."""
     if deleted is not None:
         return []
-    if author == viewer:
+    if own:
         return ["delete"]
     if not moderator:
         return []
@@ -234,6 +235,9 @@ def messages(
         },
         **agents,
     }
+    # "own" exactly as `delete` decides the author role: the same acting user (an agent acts for its user, ADR-082)
+    me = acting_user(connection, viewer)
+    owners = {author: acting_user(connection, author) for author in authors}
     return {
         "messages": [
             {
@@ -244,9 +248,8 @@ def messages(
                 "deleted": deleted_as,
                 "message": None if deleted_as is not None else _message_json(header, bytes(ct), bytes(sig)),
                 "actions": actions(
-                    str(author),
                     deleted_as,
-                    str(viewer),
+                    own=owners.get(author) == me,
                     moderator=moderator,
                     author_moderator=described.get(str(author), {}).get("moderator") is True,
                 ),

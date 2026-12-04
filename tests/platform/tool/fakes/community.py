@@ -253,9 +253,8 @@ class Routes:
                 {
                     **m,
                     "actions": hub_store.actions(
-                        m["author"],
                         m["deleted"],
-                        user,
+                        own=m["author"] == user,  # the fake has no own-identity agents
                         moderator=moderator,
                         author_moderator=m["author"] in self.data.moderators,
                     ),

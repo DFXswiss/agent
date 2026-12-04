@@ -2083,7 +2083,7 @@
         },
         "actions": {
           "type": "array",
-          "description": "what the reader may do on this message, computed by the hub: delete (own), remove (moderator), mute (moderator, author no moderator); empty for a removed one; at most two",
+          "description": "what the reader may do on this message, computed by the hub: delete (own: the author acts for the reader's user, an own-identity agent and its user alike, ADR-082), remove (moderator), mute (moderator, author no moderator); empty for a removed one; at most two",
           "maxItems": 2,
           "items": {
             "type": "string",

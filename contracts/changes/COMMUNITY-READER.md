@@ -9,7 +9,9 @@ tool show the hub's values and compute neither.
   (`api/community-messages-list.response.json`), `PUT /v1/community/read` (`api/community-read-put.response.json`) and
   `DELETE /v1/community/messages/{id}` (`api/community-messages-delete.response.json`, after the deletion).
 - `actions` is required on every row of `GET /v1/community/messages` (`api/objects.json#/$defs/community_message_row`):
-  `delete` on the reader's own message, `remove` for a moderator, `mute` for a moderator unless the author is a
+  `delete` on the reader's own message - exactly where `DELETE /v1/community/messages/{id}` grants the author role:
+  the author acts for the reader's user, so an own-identity agent and its user each have it on the other's messages
+  (ADR-082) -, `remove` for a moderator, `mute` for a moderator unless the author is a
   moderator; empty on a removed message (`agent_hub.community.store.actions`).
 - The live frame `community {change, seq}` stays one frame to every browser: a reader takes its figures from the pull
   that every `message` and `delete` frame starts (14-community.md section 5).

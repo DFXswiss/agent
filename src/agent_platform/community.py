@@ -322,7 +322,7 @@ def require_key(key: Key) -> bytes:
 
 
 def _actions(value: object) -> bool:
-    return isinstance(value, list) and all(action in ACTIONS for action in value)
+    return isinstance(value, list) and all(isinstance(action, str) and action in ACTIONS for action in value)
 
 
 def _row(value: object) -> dict[str, Any]:
