@@ -42,11 +42,16 @@ jobs:
           if ls tests/platform/guest_linux/test_*.py >/dev/null 2>&1; then
             sudo -E env "PATH=$PATH" COVERAGE_FILE=.coverage.linux \
               coverage run --rcfile=.coveragerc-platform -m pytest -c tests/platform/pytest.ini \
-              --confcutdir=tests/platform --import-mode=importlib -m linux tests/platform/guest_linux
+              --confcutdir=tests/platform --import-mode=importlib -m linux --junitxml=guest-linux.xml \
+              tests/platform/guest_linux
             sudo chown "$(id -u):$(id -g)" .coverage.linux.*
           else
             echo "No Linux-only guest tests yet (SBX-02 adds them)."
           fi
+      # The logs of a public repository's runs need a sign-in; the job summary names each failed test for every reader.
+      - name: Failed tests in the job summary
+        if: failure()
+        run: python3 scripts/junit_summary.py guest-linux.xml >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: coverage-guest-linux
