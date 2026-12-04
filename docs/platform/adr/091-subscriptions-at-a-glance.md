@@ -228,7 +228,8 @@ operator's token files are not records and appear only in `GET /v1/orgs/{org}/qu
      "now", right of it the next 168 hours on the same linear time axis on a light background with the caption
      "Preview · without further use" (its short form "Preview" where the area is too narrow, nothing where even that
      does not fit). Each line continues there dashed and as steps (the value holds until the next reset, then jumps),
-     with a dot where it first reaches 100 %. A switch "Preview next 7 days" next to the range switch, on by default;
+     with a dot where it first reaches 100 % (since 2026-12-04 as long as the range, "now" in the middle: "One time
+     axis" below). A switch "Preview next 7 days" next to the range switch, on by default;
      off, the chart is exactly the chart of §3c. While it is on, one sentence above the chart says that right of "now"
      is the recovery without further use and that every step is the reset of a window or a release; below the chart,
      per line, when
@@ -254,16 +255,23 @@ operator's token files are not records and appear only in `GET /v1/orgs/{org}/qu
      preview starts at the page's clock, the time the list is computed at; its value there is the figure the list
      shows, also when a reset or a release lies between the last read of the course (§3c reads it again every minute)
      and now. No hub change, no new endpoint, nothing stored.
-   - **One time axis** (the open point of the task, decided here): the axis stays linear over the chosen range plus 168
-     hours, whatever the range – for 24 hours the past is an eighth of the width, for 30 and 90 days the preview is a
-     narrow strip, for the short ranges (1 and 5 hours) the past is. The axis ticks are uPlot's for the whole
-     span, with the date beyond a day; the line "now" is labelled "now" at its top whenever the area of the preview
-     leaves room for it, and the caption shrinks as above. A narrow part stays readable through the tooltip (in the
-     preview it stands on the step the cursor is in, not on the nearest point), the data table and the milestones, and
-     switching the preview off gives the past the whole width again. No other preview length and no second scale.
+   - **One time axis, "now" in its middle** (2026-12-04: "Der Jetzt-Balken soll immer in der Mitte sein, also die linke
+     und die rechte Seite von Jetzt soll immer gleich sein. Wenn ich 24 Stunden auswähle, will ich 24 Stunden links, 24
+     Stunden rechts."; it replaces the first decision of a linear axis over the range plus 168 hours, which left the
+     past of 1 and 5 hours a thin strip). With the preview on, the axis is exactly `[now − R, now + R]` for the chosen
+     range R (1 h, 5 h, 24 h, 7, 30, 90 days): left of "now" the course of the last R, right of it the preview over the
+     next R, computed by the same rule up to `now + R` – not cut at 7 days and not beyond `now + R`
+     (`preview(…, R)`, `centred`, `withPreview` keeps only the steps of the left half). The axis moves with the page's
+     clock, so "now" stays in the middle; the chart takes the new axis without being built again. The switch is called
+     "Preview as long as the range" ("Vorschau gleich lang wie der Zeitraum"). The axis ticks are uPlot's for the
+     whole span, with the date beyond a day, and each tick gets the room of its widest label, so labels never overlap;
+     the line "now" is labelled "now" at its top whenever the area of the preview leaves room for it, and the caption
+     shrinks as above. The milestones below the chart keep the next 7 days, whatever the range. Switching the preview
+     off gives the past the whole width again, "now" at the right end, as before. No second scale.
    - Parity: `agent-platform subscriptions history --preview [--fable]` adds `preview` – per line its points and its
-     milestones, computed by the same rule from the newest measurement of each subscription (its reading and the hub's
-     states as the list shows them; `agent_platform.subpreview`).
+     milestones over the next 7 days (the milestones of the page; the chart's own preview follows its range),
+     computed by the same rule from the newest measurement of each subscription (its reading and the hub's states as
+     the list shows them; `agent_platform.subpreview`).
 
 4. **Where.** A card on the home page (the situation view of the landing organization, which needs no choice since
    KOR-68 stage 0), the same three levels, with a link to the page `/subscriptions` (the switches, the

@@ -1,4 +1,4 @@
-// The preview of the next 7 days on "My subscriptions" (ADR-091 section 3d; 2026-12-02: "dann hätte ich gern eine
+// The preview on "My subscriptions" (ADR-091 section 3d; 2026-12-02: "dann hätte ich gern eine
 // vorschau auf die nächsten 7 tage in dem ich sehen kann wie sich das kontingent wieder auf 100% erhohlt"): how the
 // figure "net x% free" of every line of the chart (category and provider, `history.ts`) recovers when nothing more is
 // used from now on.
@@ -16,13 +16,18 @@
 // - a subscription without a figure now (no reading, unreadable, no state) is left out, as on the page.
 //
 // So the value is constant between the moments it can change: the resets of the counted windows and the releases that
-// lie in `(now, now + PREVIEW_MS]` (`changes`). The points of the preview are now, every such moment at which a line
+// lie in `(now, now + length]` (`changes`). The points of the preview are now, every such moment at which a line
 // changes, and the end of the preview – never a grid.
+//
+// Two lengths (2026-12-04: "Der Jetzt-Balken soll immer in der Mitte sein, also die linke und die rechte Seite von
+// Jetzt soll immer gleich sein. Wenn ich 24 Stunden auswähle, will ich 24 Stunden links, 24 Stunden rechts."): the
+// chart's preview is as long as its range, so "now" is the middle of its time axis (`withPreview`); the milestones
+// below the chart keep the 7 days (`PREVIEW_MS`), whatever the range.
 import type { ChartData } from '../monitoring/series';
 import { lineTotals } from './history';
 import { countedWindows, type SubscriptionRow } from './subscriptions';
 
-/** The length of the preview: 7 days (168 hours). */
+/** The length of the preview of the milestones: 7 days (168 hours). */
 export const PREVIEW_MS = 7 * 24 * 3600_000;
 
 /** The marks of "net free" whose time the page names below the chart. */
@@ -44,10 +49,10 @@ export function releasedAt(rows: readonly SubscriptionRow[], now: number, t: num
   });
 }
 
-/** The moments in `(now, now + PREVIEW_MS]` at which a figure of `rows` can change, ascending, each once: the resets
- *  of the counted windows and the releases of the exhausted subscriptions. */
-export function changes(rows: readonly SubscriptionRow[], now: number): number[] {
-  const end = now + PREVIEW_MS;
+/** The moments in `(now, now + length]` at which a figure of `rows` can change, ascending, each once: the resets of
+ *  the counted windows and the releases of the exhausted subscriptions. */
+export function changes(rows: readonly SubscriptionRow[], now: number, length = PREVIEW_MS): number[] {
+  const end = now + length;
   const found = new Set<number>();
   const add = (at: number | null) => {
     if (at !== null && at > now && at <= end) found.add(at);
@@ -71,12 +76,18 @@ export interface Preview {
   readonly lines: ReadonlyMap<string, readonly (number | null)[]>;
 }
 
-/** The preview of `rows` from `now` (module comment); `lines` the keys of the lines in the order of the chart. */
-export function preview(rows: readonly SubscriptionRow[], lines: readonly string[], now: number): Preview {
-  const to = now + PREVIEW_MS;
+/** The preview of `rows` from `now` over `length` ms (module comment: the range of the chart, or `PREVIEW_MS` for the
+ *  milestones); `lines` the keys of the lines in the order of the chart. */
+export function preview(
+  rows: readonly SubscriptionRow[],
+  lines: readonly string[],
+  now: number,
+  length = PREVIEW_MS,
+): Preview {
+  const to = now + length;
   const x: number[] = [];
   const values = lines.map((): (number | null)[] => []);
-  const moments = [now, ...changes(rows, now).filter((at) => at < to), to];
+  const moments = [now, ...changes(rows, now, length).filter((at) => at < to), to];
   moments.forEach((at, position) => {
     const totals = lineTotals(releasedAt(rows, now, at), at);
     const point = lines.map((line) => totals.get(line) ?? null);
@@ -89,11 +100,20 @@ export function preview(rows: readonly SubscriptionRow[], lines: readonly string
   return { from: now, to, x, lines: new Map(lines.map((line, index) => [line, values[index]!])) };
 }
 
-/** The chart of the course (`historyChart`) continued by the preview on the same time axis: its steps before now,
- *  then the points of the preview (x in Unix seconds), each series with the values of its line. */
+/** The time axis of a chart with `found` as its preview, in Unix seconds: as much before now as the preview lasts
+ *  after it, so "now" is its middle. */
+export const centred = (found: Preview): readonly [number, number] => [
+  (2 * found.from - found.to) / 1000,
+  found.to / 1000,
+];
+
+/** The chart of the course (`historyChart`) continued by the preview on the same time axis: its steps in the left half
+ *  of the axis (`centred`: from now minus the length of the preview up to now), then the points of the preview (x in
+ *  Unix seconds), each series with the values of its line. */
 export function withPreview(chart: ChartData, found: Preview): ChartData {
   const from = found.from / 1000;
-  const past = chart.x.flatMap((x, index) => (x < from ? [index] : []));
+  const [start] = centred(found);
+  const past = chart.x.flatMap((x, index) => (x >= start && x < from ? [index] : []));
   return {
     x: [...past.map((index) => chart.x[index]!), ...found.x.map((at) => at / 1000)],
     series: chart.series.map((series) => ({

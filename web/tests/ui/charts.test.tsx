@@ -171,6 +171,13 @@ describe('a chart with a preview', () => {
       foreseen: ['M15.0 16.0 H60.0 V0.0 H120.0 V0.0', 'M15.0 25.6 H60.0 V12.8 H120.0 V6.4'],
       dots: [{ x: 60, y: 0, position: 0 }],
     });
+    // with the preview's axis (-2 to 6 s, now in its middle): now at 60 of 120, whatever the first and last point
+    expect(sparkAhead(data, { ...preview, span: [-2, 6] }, 100)).toEqual({
+      now: 60,
+      measured: ['M45.0 19.2 L60.0 16.0', 'M60.0 25.6'],
+      foreseen: ['M60.0 16.0 H105.0 V0.0 H165.0 V0.0', 'M60.0 25.6 H105.0 V12.8 H165.0 V6.4'],
+      dots: [{ x: 105, y: 0, position: 0 }],
+    });
     const dot = view.container.querySelector('svg circle')!;
     expect([dot.getAttribute('cx'), dot.getAttribute('cy'), dot.getAttribute('fill')]).toEqual(['60', '0', colorOf(0)]);
     const paths = [...view.container.querySelectorAll('svg path')];
