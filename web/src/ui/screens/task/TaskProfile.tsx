@@ -3,7 +3,8 @@
 // `PUT /v1/tasks/{task}/agent-profile` (it applies at once to the task's sessions and their subagents; `409
 // peer_outdated` when a device of the organization runs an older runner). The profile of an analysis task is never
 // widened (ADR-097 section 2): it shows no change button but the reason and a link to start an ordinary task. The
-// built-in `orchestrator` is never a choice: only the creation of a hosted orchestrator gives it (ADR-320 section 3).
+// built-in `orchestrator` is never a choice: only the creation of a hosted orchestrator gives it, and a task with it
+// shows no change button, because its profile never changes (ADR-320 section 3).
 import { useState } from 'react';
 import { Link } from 'react-router-dom';
 import { isAnalysis } from '../../../core/analysis/analysis';
@@ -29,6 +30,7 @@ export function TaskProfile({ row, writer }: { readonly row: TaskRow; readonly w
   const { t, error } = useI18n();
   const current = profileOf(row.agent_profile);
   const analysis = isAnalysis(row);
+  const fixed = analysis || current?.name === HOSTED_ONLY;
   const [choices, setChoices] = useState<readonly ListedProfile[] | null>(null);
   const [value, setValue] = useState(current?.name ?? NONE);
   const [failed, setFailed] = useState<string | null>(null);
@@ -53,7 +55,7 @@ export function TaskProfile({ row, writer }: { readonly row: TaskRow; readonly w
         <span data-testid="task.profile.name" data-profile={current?.name ?? ''}>
           {profileLabel(current, t('profiles.task.none'))}
         </span>
-        {writer && !analysis && choices === null && (
+        {writer && !fixed && choices === null && (
           <button type="button" className={BUTTON} onClick={edit} data-testid="task.profile.change">
             {t('profiles.task.change')}
           </button>

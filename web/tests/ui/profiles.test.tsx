@@ -149,6 +149,12 @@ describe('the profile of a task and the role of a session', () => {
     expect(offered).toEqual(['', 'review', 'triage', 'auditor']);
   });
 
+  it('shows no change button on the task of a hosted orchestrator', async () => {
+    await task({ agent_profile: { name: 'orchestrator', operations: [], reads: 'all' } });
+    expect(screen.getByTestId('task.profile.name')).toHaveTextContent('orchestrator');
+    expect(screen.queryByTestId('task.profile.change')).toBeNull();
+  });
+
   it('lets a reader only look', async () => {
     await task({ agent_profile: REVIEW }, false);
     expect(screen.getByTestId('task.profile.name')).toHaveTextContent('review');

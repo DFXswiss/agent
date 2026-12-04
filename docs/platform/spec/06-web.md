@@ -1450,8 +1450,9 @@ Anyone else gets the neutral "not available" page (§12.6); the hub refuses them
   GitHub reviews, green checks) and "separate duties"; all off by default, saved in `settings.workgroup`.
 - The task page shows the task's rights profile ("Every right (no profile)" without one); writers change or clear it
   (`PUT /v1/tasks/{task}/agent-profile`; `409 peer_outdated` names the devices to update first). The choices leave out
-  the built-in `orchestrator`, which only the hosted orchestrator's task gets at its creation; the hub refuses a change
-  of a task with it or to it (`403 forbidden`, reason `orchestrator`, ADR-320 section 3).
+  the built-in `orchestrator`, which only the hosted orchestrator's task gets at its creation, and a task with it shows
+  no change button; the hub refuses a change of a task with it or to it (`403 forbidden`, reason `orchestrator`,
+  ADR-320 section 3).
 
 ### 8.1 GitHub
 

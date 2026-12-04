@@ -145,7 +145,10 @@ The mode routes judge the orchestrator's agent as every agent inside a platform 
 - The profile can never be changed or cleared on this task (`PUT /v1/tasks/{task}/agent-profile` → `403 forbidden`,
   reason `orchestrator`, also for the user's agent), and no other task gets the built-in profile `orchestrator` by a
   change (the same refusal). The task's own snapshot decides (`hosted.locked`), not `hub.hosted_orchestrator`, so the
-  lock holds also after a newer hosted task replaced that row.
+  lock holds also after a newer hosted task replaced that row. A previous hub let a writer assign the built-in
+  `orchestrator` to any task; migration `0077_orchestrator_profile_hosted_only` clears that snapshot (no profile) on
+  every task not created as a hosted orchestrator. A task counts as created so when its `task.create` audit row carries
+  `orchestrator: true` (complete, because the audit is never shortened) or `hub.hosted_orchestrator` names it.
 - **Fixed instructions**: the harness of a main session with the profile `orchestrator` names it the user's hosted
   orchestrator and refers to the section "Hosted orchestrator" of the session rules (`images/harness/RULES.md`), which
   repeats the table above.
@@ -214,6 +217,9 @@ maintained by the owner; the lines for it are named in the pull request.
   hub refuses `orchestrator: true` (`400 request_invalid`): the page shows the refusal and nothing is created.
 - Rollback behind migration `0053`: the table is ignored by the older hub; the hosted orchestrators stay ordinary tasks
   with the profile `orchestrator`; their agents follow the older rules (revoked at the next suspend).
+- Migration `0077_orchestrator_profile_hosted_only` changes data only (§3): it clears the built-in `orchestrator` of
+  tasks not created as a hosted orchestrator; a rollback keeps them without a profile, which the older hub reads as
+  every right.
 
 ## Alternatives considered
 - A checkpoint of the whole conversation sealed under `CK` and stored at the hub: the hub would hold an object only the
