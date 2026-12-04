@@ -513,7 +513,9 @@ const answerVersion = (answer: unknown): unknown =>
 /** The listed `version` of every record of a checked list (`listedItems`), by ID. */
 function listedVersions(body: unknown): Map<string, unknown> {
   const items = (body as { readonly subscriptions: readonly unknown[] }).subscriptions;
-  return new Map(items.flatMap((item) => (isRecord(item) && typeof item.id === 'string' ? [[item.id, item.version]] : [])));
+  return new Map(
+    items.flatMap((item) => (isRecord(item) && typeof item.id === 'string' ? [[item.id, item.version]] : [])),
+  );
 }
 
 /** The record `item` as the hub answers it: the kept answer while its version is the listed one, else fetched (and

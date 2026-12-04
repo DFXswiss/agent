@@ -473,7 +473,8 @@ FOUR_WINDOWS = [
 
 def _pages(actor: Actor, query: dict[str, str]) -> list[Any]:
     """Every page of a paged read, from `start` to the page without `next_cursor`."""
-    pages, cursor = [], history.FIRST
+    pages: list[Any] = []
+    cursor: str | None = history.FIRST
     while cursor is not None:
         response = _history(actor, **query, cursor=cursor)
         assert response.status_code == 200, response.text
@@ -493,7 +494,12 @@ def test_two_hundred_subscriptions_over_90_days_come_in_pages_the_signed_clients
     step = 21600
     until = datetime.fromtimestamp((int(meter.hub.clock().timestamp()) // step + 1) * step, UTC)
     since = until - timedelta(days=90)
-    reading = {"fetched_at": format_time(since), "device_id": meter.low.id, "unreadable": False, "windows": FOUR_WINDOWS}
+    reading = {
+        "fetched_at": format_time(since),
+        "device_id": meter.low.id,
+        "unreadable": False,
+        "windows": FOUR_WINDOWS,
+    }
     state = {"usable": True, "binding": "seven_day", "release": None}
     meter.execute(
         "INSERT INTO hub.subscription_sample (credential_id, owner_id, bucket, at, reading, state, fable_state)"

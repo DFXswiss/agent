@@ -227,7 +227,8 @@ export async function loadHistory(context: RequestsContext, range: Range, now: n
     pages.push(await context.client.request('GET', historyTarget(window, cursor)));
     previous = cursor;
   }
-  if (!pages.every((page) => isRecord(page) && Array.isArray(page.subscriptions))) throw new HubError('unavailable', 200);
+  if (!pages.every((page) => isRecord(page) && Array.isArray(page.subscriptions)))
+    throw new HubError('unavailable', 200);
   const subscriptions = pages.flatMap((page) => (page as { readonly subscriptions: unknown[] }).subscriptions);
   return parseHistory({ ...(first as object), subscriptions }, window, operatorOrgs(context));
 }

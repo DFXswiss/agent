@@ -134,11 +134,12 @@ def test_the_number_of_subscriptions_is_bounded(desk: Desk) -> None:
 LIMIT = 200
 """The number of subscriptions a user may hold since 2026-12-04 (written out, so the test fails against the 40 of
 before)."""
+WEEK = "2026-12-08T09:00:00.000Z"
 WINDOWS = [
     {"window": "five_hour", "used_percent": 12.5, "resets_at": "2026-12-04T15:00:00.000Z", "severity": None},
-    {"window": "seven_day", "used_percent": 40.0, "resets_at": "2026-12-08T09:00:00.000Z", "severity": None},
-    {"window": "weekly:opus", "used_percent": 3.0, "resets_at": "2026-12-08T09:00:00.000Z", "severity": None},
-    {"window": "weekly:claude-fable-5-2", "used_percent": 61.0, "resets_at": "2026-12-08T09:00:00.000Z", "severity": None},
+    {"window": "seven_day", "used_percent": 40.0, "resets_at": WEEK, "severity": None},
+    {"window": "weekly:opus", "used_percent": 3.0, "resets_at": WEEK, "severity": None},
+    {"window": "weekly:claude-fable-5-2", "used_percent": 61.0, "resets_at": WEEK, "severity": None},
 ]
 
 

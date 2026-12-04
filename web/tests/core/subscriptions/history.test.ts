@@ -138,12 +138,20 @@ describe('ranges and the read', () => {
           },
         },
       }) as never;
-    const found = await loadHistory(contextOf((cursor) => answers[cursor]), historyRange('24h'), T + 1000);
+    const found = await loadHistory(
+      contextOf((cursor) => answers[cursor]),
+      historyRange('24h'),
+      T + 1000,
+    );
     expect(asked).toEqual([historyTarget(found.window), historyTarget(found.window, ids[0])]);
     expect([...found.records.keys()]).toEqual(ids);
     // a page without `next_cursor` (as a hub from before answers) is the last one
     asked.length = 0;
-    const whole = await loadHistory(contextOf(() => ({ subscriptions: [], operator: [] })), historyRange('1h'), T);
+    const whole = await loadHistory(
+      contextOf(() => ({ subscriptions: [], operator: [] })),
+      historyRange('1h'),
+      T,
+    );
     expect(whole.records.size).toBe(0);
     expect(asked).toHaveLength(1);
     // cursors that do not grow, a cursor that is no text, too many pages and a malformed page are no answer

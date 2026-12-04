@@ -227,12 +227,14 @@ def test_add_many_takes_two_hundred_and_paces_its_reads(
     assert [row["name"] for row in rows] == [f"sub-{index}" for index in range(200)]
     assert {row["step"] for row in rows} == {"waiting"}
     assert len(relay(hub).requests) == 200
-    assert slept and set(slept) == {200 * 60 / subscriptions.READS_PER_MINUTE} == {40.0}
+    assert slept
+    assert set(slept) == {200 * 60 / subscriptions.READS_PER_MINUTE} == {40.0}
     # few open logins: the poll interval of before (2 s)
     monkeypatch.setattr(devicereq, "POLL_S", 2.0)
     slept.clear()
     tool.run("subscriptions", "add-many", "--file", "-", "--wait", "1", stdin=json.dumps([{"name": "one"}]))
-    assert slept and set(slept) == {2.0}
+    assert slept
+    assert set(slept) == {2.0}
 
 
 @pytest.mark.parametrize(

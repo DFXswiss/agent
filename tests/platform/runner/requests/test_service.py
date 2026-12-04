@@ -340,7 +340,9 @@ def test_every_subscription_a_user_may_hold_logs_in_at_once(store_dsn: str) -> N
     async def body(env: Env) -> None:
         service = make_service(env, {"claude.login": handler})
         roots = [
-            env.hub.add_request(seal_request("claude.login", {"mode": "manual", "subscription_id": uuid7()}, ts=WALL - 9))
+            env.hub.add_request(
+                seal_request("claude.login", {"mode": "manual", "subscription_id": uuid7()}, ts=WALL - 9)
+            )
             for _ in range(200)
         ]
         for root in roots:

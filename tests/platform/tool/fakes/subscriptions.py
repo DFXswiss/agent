@@ -10,8 +10,8 @@ section 4.8):
 - `DELETE /v1/subscriptions/{id}`: an own record (also the primary one), else `404`;
 - `GET /v1/me/subscriptions/usage`: the answer in `usage` as it is (ADR-103), the queries in `usage_queries`;
 - `GET /v1/me/subscriptions/history`: the answer in `history` as it is (SUB-HISTORY), the queries in
-  `history_queries`; with `cursor` (2026-12-04) cut into pages of `history_page` own records like the hub (`next_cursor`,
-  the token files on the first page), `400 request_invalid` for a hub from before (`history_legacy`);
+  `history_queries`; with `cursor` (2026-12-04) cut into pages of `history_page` own records like the hub
+  (`next_cursor`, the token files on the first page), `400 request_invalid` for a hub from before (`history_legacy`);
 - `GET /v1/me/devices` lists `features` once `announce` is on: `subscriptions` for every device but those in
   `outdated`, and `subscriptions.parallel` (KOR-73) for the devices in `parallel`.
 """

@@ -253,9 +253,7 @@ class Query:
     """`FIRST`, the ID a page continues after, or None for the whole answer (module docstring)."""
 
 
-def checked(
-    since: str | None, until: str | None, step: str | None, now: datetime, cursor: str | None = None
-) -> Query:
+def checked(since: str | None, until: str | None, step: str | None, now: datetime, cursor: str | None = None) -> Query:
     """The read of a request (module docstring; `400 request_invalid` with the pointer)."""
     span = period({"since": since, "until": until}, now, since_required=True)
     if step is None or STEP_RE.fullmatch(step) is None:
