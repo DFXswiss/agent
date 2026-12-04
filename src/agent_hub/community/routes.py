@@ -264,6 +264,7 @@ async def post_self_wrap(body: SelfWrap, context: Context, principal: CurrentPri
 @router.get("/v1/community/messages", auth="browser", right="user", read_resource="community.messages")
 async def get_messages(
     context: Context,
+    principal: CurrentPrincipal,
     before: Annotated[str | None, Query(pattern=SEQ_PATTERN)] = None,
     after: Annotated[str | None, Query(pattern=SEQ_PATTERN)] = None,
     limit: Annotated[str | None, Query()] = None,
@@ -273,7 +274,15 @@ async def get_messages(
     count = parse_count(limit, DEFAULT_PAGE, 1, MAX_PAGE)
     page_before = None if before is None else int(before)
     page_after = None if after is None else int(after)
-    return await in_transaction(context, lambda c: store.messages(c, before=page_before, after=page_after, limit=count))
+    viewer, user = community_id(principal), _user(principal)  # moderation stays the user's right
+
+    def work(connection: Any) -> dict[str, Any]:
+        moderator = store.is_moderator(connection, user)
+        return store.messages(
+            connection, before=page_before, after=page_after, limit=count, viewer=viewer, moderator=moderator
+        )
+
+    return await in_transaction(context, work)
 
 
 @router.post("/v1/community/messages", auth="browser", right="user")
@@ -317,15 +326,20 @@ async def post_message(
 async def delete_message(id: str, context: Context, principal: CurrentPrincipal) -> dict[str, Any]:
     user, now, message_id = community_id(principal), context.clock(), path_id(id)
     moderator = _user(principal)  # moderation stays the user's right
-    role, seq = await in_transaction(context, lambda c: store.delete(c, user, message_id, now, moderator=moderator))
+
+    def work(connection: Any) -> tuple[str, int, dict[str, Any]]:
+        role, seq = store.delete(connection, user, message_id, now, moderator=moderator)
+        return role, seq, store.reader(connection, user)
+
+    role, seq, figures = await in_transaction(context, work)
     announce(everyone(), "delete", seq)
-    return {"deleted": role}
+    return {"deleted": role, **figures}
 
 
 @router.put("/v1/community/read", auth="browser", right="user")
 async def put_read(body: ReadPut, context: Context, principal: CurrentPrincipal) -> dict[str, Any]:
     user = community_id(principal)
-    return {"last_read_seq": await in_transaction(context, lambda c: store.mark_read(c, user, body.seq))}
+    return await in_transaction(context, lambda c: store.mark_read(c, user, body.seq))
 
 
 @router.get("/v1/community/mutes", auth="browser", right="community:moderator", read_resource="community.mutes")

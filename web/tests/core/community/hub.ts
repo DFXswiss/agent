@@ -1,7 +1,8 @@
 // A simulated community hub for the engine tests (14-community.md section 4): the routes of `/v1/community*` in
 // memory, with the hub's signature checks (self-wraps, request wraps, messages) done by the web twin of the format, and
-// per-user clients (`Pick<SignedClient, 'request'>`). `fail` replaces the answer of a route (`METHOD /path` without the
-// query) once or always; `answer` replaces a body; `calls` records every request.
+// per-user clients (`Pick<SignedClient, 'request'>`). Pages, the read position and a deletion answer with the reader's
+// figures and every row with the reader's actions, as the hub computes them. `fail` replaces the answer of a route
+// (`METHOD /path` without the query) once or always; `answer` replaces a body; `calls` records every request.
 import * as C from '../../../src/core/crypto/community';
 import { Identity } from '../../../src/core/crypto/keys';
 import { Secret } from '../../../src/core/crypto/secret';
@@ -9,6 +10,7 @@ import { b64uDecode, b64uEncode } from '../../../src/core/encoding/b64u';
 import { uuid7 } from '../../../src/core/encoding/ids';
 import { formatTime } from '../../../src/core/encoding/time';
 import { HubError, type SignedClient } from '../../../src/core/net/signedFetch';
+import { isRecord } from '../../../src/core/registry';
 import { createStore, type Store } from '../../../src/core/store';
 import { setIdentity, setSession } from '../../../src/core/store/slices/me';
 
@@ -144,6 +146,31 @@ export class CommunityHub {
     if (!this.moderators.has(user)) throw new HubError('forbidden', 403);
   }
 
+  /** The reader's figures as the hub counts them (`agent_hub.community.store.reader`). */
+  figures(user: string) {
+    const lastRead = this.members.get(user)?.last_read ?? 0;
+    return {
+      unread: this.rows.filter((row) => row.seq > lastRead && row.author !== user && row.deleted === null).length,
+      head_seq: this.head(),
+      last_read_seq: lastRead,
+      posted: this.rows.some((row) => row.author === user),
+    };
+  }
+
+  /** The user an author acts for: the user of an own-identity agent (ADR-082), else the author. */
+  #owner(author: string): string {
+    const agent = this.agents.get(author);
+    return isRecord(agent) && typeof agent.user === 'string' ? agent.user : author;
+  }
+
+  /** The reader's actions on a row as the hub names them (`agent_hub.community.store.actions`). */
+  actions(user: string, row: Row): string[] {
+    if (row.deleted !== null) return [];
+    if (this.#owner(row.author) === this.#owner(user)) return ['delete'];
+    if (!this.moderators.has(user)) return [];
+    return this.moderators.has(row.author) ? ['remove'] : ['remove', 'mute'];
+  }
+
   // eslint-disable-next-line @typescript-eslint/no-explicit-any -- request bodies of the engine, untyped JSON
   async #route(user: string, method: string, path: string, query: URLSearchParams, body: any): Promise<unknown> {
     const sigPub = b64uDecode(this.keys.get(user)!);
@@ -154,7 +181,7 @@ export class CommunityHub {
     if (method === 'GET' && path === '/v1/community') {
       const member = this.members.get(user);
       const request = this.requests.get(user);
-      const lastRead = member?.last_read ?? 0;
+      const figures = this.figures(user);
       return {
         epoch: this.epoch,
         wrap: this.epoch === null ? null : (this.wraps.get(user) ?? null),
@@ -162,12 +189,12 @@ export class CommunityHub {
         member: {
           joined: member !== undefined,
           muted: member?.muted != null,
-          posted: this.rows.some((row) => row.author === user),
-          last_read_seq: lastRead,
+          posted: figures.posted,
+          last_read_seq: figures.last_read_seq,
         },
         moderator: this.moderators.has(user),
-        unread: this.rows.filter((row) => row.seq > lastRead && row.author !== user && row.deleted === null).length,
-        head_seq: this.head(),
+        unread: figures.unread,
+        head_seq: figures.head_seq,
         limits: { text_chars: 2000, name_chars: 64, burst: 5, refill_seconds: 6 },
       };
     }
@@ -251,7 +278,12 @@ export class CommunityHub {
           authors[row.author] = { sig_pub: served, moderator: this.moderators.has(row.author), ...agent };
         }
       }
-      return { messages: rows.map((row) => ({ ...row })), authors, next_before: nextBefore };
+      return {
+        messages: rows.map((row) => ({ ...row, actions: this.actions(user, row) })),
+        authors,
+        next_before: nextBefore,
+        ...this.figures(user),
+      };
     }
     if (method === 'POST' && path === '/v1/community/messages') {
       const member = this.#member(user);
@@ -275,12 +307,12 @@ export class CommunityHub {
       if (role === 'moderator') this.#moderator(user);
       row.deleted ??= role;
       row.message = null;
-      return { deleted: row.deleted };
+      return { deleted: row.deleted, ...this.figures(user) };
     }
     if (method === 'PUT' && path === '/v1/community/read') {
       const member = this.#member(user);
       member.last_read = Math.max(member.last_read, Math.min(body.seq, this.head()));
-      return { last_read_seq: member.last_read };
+      return this.figures(user);
     }
     if (method === 'GET' && path === '/v1/community/mutes') {
       this.#moderator(user);

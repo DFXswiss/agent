@@ -154,8 +154,51 @@ def _message_json(header: Any, ct: bytes, sig: bytes) -> dict[str, Any]:
     return {"header": header, "ct": b64u_encode(ct), "sig": b64u_encode(sig)}
 
 
-def messages(connection: Connection, *, before: int | None, after: int | None, limit: int) -> dict[str, Any]:
-    """A page of messages: newest first before `before`, or ascending after `after`; with the authors' keys."""
+def reader(connection: Connection, user: UUID) -> dict[str, Any]:
+    """The reader's figures the hub serves with `GET /v1/community`, `GET /v1/community/messages`,
+    `PUT /v1/community/read` and `DELETE /v1/community/messages/{id}` (14-community.md section 4.1): the unread
+    messages of others after the read position (removed ones never count), the newest `seq`, the read position (0
+    before joining) and whether the reader ever posted."""
+    member = _member(connection, user)
+    last_read = 0 if member is None else member[0]
+    posted = connection.execute("SELECT 1 FROM hub.community_message WHERE author_id = %s LIMIT 1", (user,)).fetchone()
+    unread = connection.execute(
+        "SELECT count(*) FROM hub.community_message WHERE seq > %s AND author_id <> %s AND deleted_at IS NULL",
+        (last_read, user),
+    ).fetchone()
+    return {
+        "unread": int(cast(tuple[int], unread)[0]),
+        "head_seq": head_seq(connection),
+        "last_read_seq": last_read,
+        "posted": posted is not None,
+    }
+
+
+def actions(deleted: str | None, *, own: bool, moderator: bool, author_moderator: bool) -> list[str]:
+    """What the viewer may do on a message (14-community.md section 4.1, the rights `delete` and `set_mute` enforce):
+    nothing on a removed one; `delete` on its own (`own`: the author acts for the same user as the viewer, as `delete`
+    decides it - an own-identity agent and its user, ADR-082); as a moderator `remove`, and `mute` unless the author is
+    a moderator (who cannot be muted)."""
+    if deleted is not None:
+        return []
+    if own:
+        return ["delete"]
+    if not moderator:
+        return []
+    return ["remove"] if author_moderator else ["remove", "mute"]
+
+
+def messages(
+    connection: Connection,
+    *,
+    before: int | None,
+    after: int | None,
+    limit: int,
+    viewer: UUID,
+    moderator: bool,
+) -> dict[str, Any]:
+    """A page of messages: newest first before `before`, or ascending after `after`; with the authors' keys, the
+    actions of `viewer` (`moderator`: the viewer's user is a moderator) and the viewer's figures (`reader`)."""
     if after is not None:
         rows = connection.execute(
             "SELECT seq, id, author_id, created_at, deleted_as, header, ct, sig FROM hub.community_message"
@@ -185,6 +228,16 @@ def messages(connection: Connection, *, before: int | None, after: int | None, l
     )
     found = {str(row[0]) for row in keys}
     agents = agent_authors(connection, [author for author in authors if str(author) not in found])
+    described = {
+        **{
+            str(user_id): {"sig_pub": b64u_encode(bytes(sig_pub)), "moderator": bool(is_mod)}
+            for user_id, sig_pub, is_mod in keys
+        },
+        **agents,
+    }
+    # "own" exactly as `delete` decides the author role: the same acting user (an agent acts for its user, ADR-082)
+    me = acting_user(connection, viewer)
+    owners = {author: acting_user(connection, author) for author in authors}
     return {
         "messages": [
             {
@@ -194,17 +247,18 @@ def messages(connection: Connection, *, before: int | None, after: int | None, l
                 "created_at": format_time(created_at),
                 "deleted": deleted_as,
                 "message": None if deleted_as is not None else _message_json(header, bytes(ct), bytes(sig)),
+                "actions": actions(
+                    deleted_as,
+                    own=owners.get(author) == me,
+                    moderator=moderator,
+                    author_moderator=described.get(str(author), {}).get("moderator") is True,
+                ),
             }
             for seq, message_id, author, created_at, deleted_as, header, ct, sig in rows
         ],
-        "authors": {
-            **{
-                str(user_id): {"sig_pub": b64u_encode(bytes(sig_pub)), "moderator": bool(moderator)}
-                for user_id, sig_pub, moderator in keys
-            },
-            **agents,
-        },
+        "authors": described,
         "next_before": next_before,
+        **reader(connection, viewer),
     }
 
 
@@ -335,15 +389,16 @@ def delete(
     return role, seq
 
 
-def mark_read(connection: Connection, user: UUID, seq: int) -> int:
-    """Move the read position forward to `seq` (never back, never beyond the newest message)."""
+def mark_read(connection: Connection, user: UUID, seq: int) -> dict[str, Any]:
+    """Move the read position forward to `seq` (never back, never beyond the newest message); the reader's figures
+    after the move (`reader`)."""
     require_member(connection, user)
-    row = connection.execute(
+    connection.execute(
         "UPDATE hub.community_member SET last_read_seq = GREATEST(last_read_seq, LEAST(%s,"
-        " (SELECT COALESCE(max(seq), 0) FROM hub.community_message))) WHERE user_id = %s RETURNING last_read_seq",
+        " (SELECT COALESCE(max(seq), 0) FROM hub.community_message))) WHERE user_id = %s",
         (seq, user),
-    ).fetchone()
-    return int(cast(tuple[int], row)[0])
+    )
+    return reader(connection, user)
 
 
 def mutes(connection: Connection) -> list[dict[str, str]]:

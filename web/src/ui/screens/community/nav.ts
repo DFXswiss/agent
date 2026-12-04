@@ -1,5 +1,5 @@
 // Navigation entry of the community (14-community.md section 6): `/community` for every signed-in user, independent of
-// the org in view, with the unread count as badge; hidden while signed out and on a hub without the community.
+// the org in view, with the hub's unread count as badge; hidden while signed out and on a hub without the community.
 import type { StoreState } from '../../../core/store';
 import type { NavEntry } from '../../nav';
 

@@ -1,3 +1,7 @@
 {
-  "deleted": "author"
+  "deleted": "author",
+  "unread": 0,
+  "head_seq": 2,
+  "last_read_seq": 2,
+  "posted": true
 }
