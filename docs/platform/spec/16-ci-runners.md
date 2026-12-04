@@ -1401,8 +1401,8 @@ for a head and `ci:<24 hex>:<8 hex>` for one of its checks (HMAC-SHA-256 of repo
 and check name under a random key the controller keeps in memory and draws anew at each start; `controller.target_of`).
 The hub sees no pull request number, commit or check name ([04-crypto.md §7](04-crypto.md#7-what-the-hub-sees-in-plaintext-exhaustive)):
 the runner's CI area and the hub's outbox refuse any other `ci.job` target, and only the controller's own log line
-`ci.audit` ties a target to its pull request number on the device. Stages `accepted` (a head whose checks run), `refused`, `ended` (one per check, result
-the check's state); metrics `agent_ci_heads_accepted_total`, `agent_ci_heads_refused_total{reason}`,
+`ci.audit` ties a target to its pull request number on the device. Stages `accepted` (a head whose checks run),
+`refused`, `ended` (one per check, result the check's state); metrics `agent_ci_heads_accepted_total`, `agent_ci_heads_refused_total{reason}`,
 `agent_ci_definitions_invalid_total`, `agent_ci_checks_deferred_total`, `agent_ci_checks_ended_total{state}`,
 `agent_ci_check_failures_total{stage}`, `agent_ci_github_errors_total{call}`, `agent_ci_checks_running`,
 `agent_ci_checks_waiting`, `agent_ci_oldest_waiting_seconds`, `agent_ci_poll_age_seconds`, pickup and check duration
