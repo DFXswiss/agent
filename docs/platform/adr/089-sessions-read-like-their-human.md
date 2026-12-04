@@ -81,8 +81,9 @@ KM-34) and uses "triggered by" of [ADR-083](083-who-speaks-in-a-shared-session.m
 ### 3. The read tools (03-api.md §8.1)
 - `list_workgroups`: names of every workgroup of the organization as before (names are organization metadata every
   member sees; the organization level of section 1, so `forbidden` for a support person of a released workgroup and,
-  while a release is active, for an unknown instructing human); `my_access` becomes the **session's** access: `read`/`write` of the owner for the own workgroup,
-  `read` for another readable workgroup, null otherwise (no new field, so older guests keep validating the result).
+  while a release is active, for an unknown instructing human); `my_access` becomes the **session's** access:
+  `read`/`write` of the owner for the own workgroup, `read` for another readable workgroup, null otherwise (no new
+  field, so older guests keep validating the result).
 - `list_tasks {workgroup_id?}`, `get_whiteboard {level, task_id?, workgroup_id?}`, `list_members {scope,
   workgroup_id?}`: an optional `workgroup_id` (default: the session's workgroup) selects another readable workgroup.
 - `get_task`, `get_task_messages`, `get_whiteboard` level `task`: the task's workgroup comes from the hub's task row;
