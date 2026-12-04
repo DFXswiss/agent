@@ -50,9 +50,12 @@ release commit):
    none is `executing` (`DRAIN_WAIT_S`, 300 s by default, within the marker's 20 minutes; a `busy` drain still
    switches, and what still executes ends with `timeout` as before; a refused drain is red and switches nothing) -, stop the daemon and its PostgreSQL, clone its store (APFS), switch `current`, start it, wait for a new
    hub connection, end the drain. Red before the clone is done: the old release runs on (started again), its drain
-   ended. Red after it (link, start, connection): the way back - stopped cluster, the clone as the store, the old
-   `current`, a start, the drain ended. Exit 3 only when the daemon does not stop, the old daemon cannot be started
-   again or a way back fails; also for a switch while an earlier one is unfinished, a switch to the commit `current`
+   ended. Red after it (link, start, connection): the way back - stopped cluster, the old `current` on the store the
+   new daemon left (the clone as the store only when the new daemon never started), a start, the drain ended. A
+   release that changes the runner store's migrations (`runner_migrations`, §4) has no automatic way back once its
+   daemon started: that daemon migrated the store and the old one refuses it, so the switch ends with exit 3 and the
+   new release stays, drained, for a fix forward or a restore of the clone by hand. Exit 3 only when the daemon does
+   not stop, the old daemon cannot be started again, a way back fails or is not possible; also for a switch while an earlier one is unfinished, a switch to the commit `current`
    names whose daemon does not run connected, and an unexpected fault during a switch. `DRAIN_WAIT_S` + the stops + `HEALTH_TIMEOUT_S` stay below the 20 minutes of the marker
    (the script refuses other settings), and the health check ends early enough for the way back to stop the new
    daemon before the marker expires, so a held operation never runs on the new runner and again after the way back.
@@ -98,7 +101,7 @@ Publishing a commit does not mean every component needs it. `scripts/release/com
 decides per component from the files that differ between the commit the component runs and the release commit, with
 rules that name what the component is built or loaded from: the hub image (its packages, the web build and the guide it
 serves, its extra), the runner daemon (its import closure, computed from the release tree, the files of its tree it
-reads while it runs, and its dependencies), the golden and the work image (their bundles and the work image's builder,
+reads while it runs, and its dependencies) and its store migrations (they decide the way back, §2), the golden and the work image (their bundles and the work image's builder,
 pinned to their builders by tests), and - reported only - the operator CLI and the own-device
 package. A release that does not change the runner restarts no runner, so no operation ends with `timeout`; one that
 does not change a bundle builds no image; one that changes neither the hub nor its stack does not touch the hub. Each
@@ -116,8 +119,9 @@ is the same hub as the release's, because nothing it is built from differs.
   (a long test run) still does, and the drain names it. Operations accepted before the stop wait until the new runner
   is healthy; after a way back the old runner executes them, and what the new one recorded stays in the store.
 - A device switch costs the daemon's stop and start plus its first hub connection; image builds no longer hold the
-  release. A device whose new release does not link, start or connect goes back on its own; one whose drain, stop or
-  store clone fails keeps the old release running; the command says which.
+  release. A device whose new release does not link, start or connect goes back on its own (not after a runner store
+  migration its new daemon ran, see below); one whose drain, stop or store clone fails keeps the old release running;
+  the command says which.
 - Runner devices of one release may run different releases for a while (a red device stays on the old one); the hub
   admits the runners of the release before it.
 - The hub, each runner and each image can run different commits at once: each component runs the newest commit that
@@ -126,4 +130,6 @@ is the same hub as the release's, because nothing it is built from differs.
   a release still needs the operator's decision which commit to ship.
 - Way back of the runner store stays forward-only beyond the switch (ADR-504 §8): the store clone goes back only when
   the new daemon never started; otherwise the previous release starts on the new store and the clone is kept for a
-  restore by hand until the next green switch.
+  restore by hand until the next switch of the device clones the store again. A release with a runner store
+  migration whose new daemon started but did not become healthy needs a person (exit 3): fix forward, or restore the
+  clone by hand and lose what the new daemon recorded.
