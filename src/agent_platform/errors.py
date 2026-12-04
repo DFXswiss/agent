@@ -271,6 +271,26 @@ NEXT_FOR_REASON: dict[tuple[str, str], str] = {
         "No GitHub connection may read this pull request: connect one with `agent-platform github connect --from-gh` "
         "or `agent-platform github connect --token -`, then run the command again."
     ),
+    ("invalid_argument", "too_many_files"): (
+        "At most 10 files go with one prompt or one drop into the window of a task; send the others separately."
+    ),
+    ("invalid_argument", "size_exceeded"): (
+        "The file (`file`) is empty or larger than 32 MiB, the limit of an attachment; send a smaller one."
+    ),
+    ("invalid_argument", "file_unreadable"): (
+        "The file (`file`) cannot be read on this computer; check its path and its permissions, then send it again."
+    ),
+    ("device_request_failed", "timeout"): (
+        "The session's device did not answer in time; do it again in a moment (`agent-platform task show --task "
+        "<task_id>` shows whether the session still runs)."
+    ),
+    ("device_request_failed", "upstream_error"): (
+        "The session's device could not open the file or put it into the session's workspace; do it again, or attach "
+        "the file to a prompt instead (`agent-platform task prompt --task <task_id> --file <path>`)."
+    ),
+    ("device_request_failed", "upstream_unreachable"): (
+        "The session's device could not reach the hub, the session's VM or its guest; do it again in a moment."
+    ),
 }
 
 

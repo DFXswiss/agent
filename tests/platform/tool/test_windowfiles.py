@@ -26,7 +26,7 @@ from typing import Any
 
 import pytest
 
-from agent_platform import attachments, devicereq, ptyrelay, terminal, windowfiles
+from agent_platform import attachments, devicereq, errors, ptyrelay, terminal, windowfiles
 from agent_platform.errors import PlatformError
 from agent_runner.crypto import attachment
 from agent_runner.crypto.ids import uuid7
@@ -184,33 +184,71 @@ def test_ctrl_v_with_an_image_on_the_clipboard_pastes_it_into_the_session(tmp_pa
 def test_a_refusal_is_one_plain_line_and_nothing_is_typed(tmp_path: Path) -> None:
     one = shot(tmp_path)
     paste = windowfiles.PASTE_START + escaped(one).encode() + windowfiles.PASTE_END
-    refused = Placer(PlatformError("device_request_failed", failure="forbidden"))
+    refused = Placer(PlatformError("no_write_access"))  # a window of a person who may only read the task
     out, said = filtered(refused, paste)
     assert out == b""
-    assert said[-1] == "This window may only watch the task: nothing was put into the session."
+    assert said[-1] == (
+        "agent.dfx.swiss refused it: no_write_access. The user has no write access to this workgroup; ask an admin of"
+        " the organization for it. Nothing was put into the session."
+    )
     out, said = filtered(Placer(PlatformError("hub_unreachable")), escaped(one).encode())
-    unreachable = "agent.dfx.swiss is not reachable (network or hub). Nothing was put into the session."
+    unreachable = "agent.dfx.swiss is not reachable (network or hub). Nothing was put into the session."  # as ever
     assert (out, said[-1]) == (b"", unreachable)  # as the window says it (`window.problem`)
     out, _said = filtered(Placer(PlatformError("hub_unreachable")), b"\x16", clipboard=PNG)
     assert out == b""
 
 
+def _device(code: str) -> PlatformError:
+    """A follow-up the session's device answered `failed` with `code`, as `windowfiles.Place` raises it."""
+    return PlatformError("device_request_failed", failure=code, reason=code, request_id="r")
+
+
 @pytest.mark.parametrize(
     ("error", "line"),
     [
-        (PlatformError("invalid_argument", reason="too_many_files"), "At most 10 files at once"),
-        (PlatformError("invalid_argument", reason="size_exceeded", file="/x/big.mov"), "big.mov is empty or larger"),
-        (PlatformError("invalid_argument", reason="file_unreadable", file="/x/a.png"), "a.png cannot be read"),
-        (PlatformError("device_request_failed", failure="forbidden"), "may only watch the task"),
-        (PlatformError("device_request_failed", failure="timeout"), "The session's device did not answer in time"),
-        (PlatformError("device_request_failed", failure="upstream_unreachable"), "refused it: device_request_failed"),
-        (PlatformError("hub_refused", reason="epoch_stale"), "refused it: hub_refused (epoch_stale)."),
+        (
+            PlatformError("invalid_argument", reason="too_many_files"),
+            "This computer stopped it: invalid_argument (too_many_files). At most 10 files go with one prompt or one",
+        ),
+        (
+            PlatformError("invalid_argument", reason="size_exceeded", file="/x/big.mov"),
+            "big.mov: This computer stopped it: invalid_argument (size_exceeded). The file (`file`) is empty or larger"
+            " than 32 MiB",
+        ),
+        (
+            PlatformError("invalid_argument", reason="file_unreadable", file="/x/a.png"),
+            "a.png: This computer stopped it: invalid_argument (file_unreadable). The file (`file`) cannot be read",
+        ),
+        (PlatformError("no_write_access"), "agent.dfx.swiss refused it: no_write_access. The user has no write"),
+        (
+            _device("timeout"),
+            "The session's device did not finish it: device_request_failed (timeout). The session's device did not"
+            " answer in time",
+        ),
+        (
+            _device("upstream_error"),
+            "The session's device did not finish it: device_request_failed (upstream_error). The session's device could"
+            " not open the file or put it into the session's workspace",
+        ),
+        (
+            _device("upstream_unreachable"),
+            "The session's device did not finish it: device_request_failed (upstream_unreachable). The session's device"
+            " could not reach the hub",
+        ),
+        (PlatformError("hub_refused", reason="epoch_stale"), "agent.dfx.swiss refused it: hub_refused (epoch_stale)."),
     ],
 )
 def test_the_words_of_a_refusal(error: PlatformError, line: str) -> None:
-    assert line in windowfiles.refusal(error)
-    assert f"{attachment.MAX_BYTES // (1024 * 1024)} MB" in windowfiles.refusal(
-        PlatformError("invalid_argument", reason="size_exceeded", file="/x")
+    """Every refusal in the window's own words (`window.problem`) and the next steps of `errors`; never a text of its
+    own, so `task prompt --file` and the window say a refused file alike."""
+    said = windowfiles.refusal(error)
+    assert said.startswith(line)
+    assert said.endswith(" Nothing was put into the session.")
+    assert (
+        f"{attachment.MAX_BYTES // (1024 * 1024)} MiB" in errors.NEXT_FOR_REASON[("invalid_argument", "size_exceeded")]
+    )
+    assert (
+        f"At most {attachment.MAX_ATTACHMENTS} files" in errors.NEXT_FOR_REASON[("invalid_argument", "too_many_files")]
     )
 
 
@@ -302,14 +340,19 @@ def test_the_upload_and_the_follow_up_say_why_a_file_did_not_arrive(
             place([str(one)])
         return failed.value
 
-    refused = failing("forbidden")  # a reader's window
-    assert (refused.code, refused.fields["failure"]) == ("device_request_failed", "forbidden")
+    assert failing("forbidden").code == "no_write_access"  # a reader's window
+    broken = failing("upstream_error")
+    assert (broken.code, broken.fields["failure"], broken.fields["reason"]) == (
+        "device_request_failed",
+        "upstream_error",
+        "upstream_error",
+    )
     # no answer in time
     monkeypatch.setattr(windowfiles, "PLACE_WAIT_S", 0)
     relay(hub).script["terminal.attach"] = [[]]
     with pytest.raises(PlatformError) as quiet:
         place([str(one)])
-    assert quiet.value.fields["failure"] == "timeout"
+    assert (quiet.value.fields["failure"], quiet.value.fields["reason"]) == ("timeout", "timeout")
     # an answer that names another number of files than were sent is not taken
     monkeypatch.setattr(windowfiles, "PLACE_WAIT_S", 5)
     relay(hub).script["terminal.attach"] = [[({"step": "files", "paths": ["/a", "/b"]}, False)]]
@@ -389,6 +432,9 @@ class Pty:
     def wait(self, timeout: float | None = None) -> int:
         return self.ssh.wait(timeout)
 
+    def terminate(self) -> None:
+        self.ssh.terminate()
+
 
 def test_a_connection_with_the_workgroup_filters_the_keys_through_its_own_pseudo_terminal(
     tool: Tool, hub: HubFake, account: User, store: Store, *, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
@@ -430,6 +476,28 @@ def test_a_connection_with_the_workgroup_filters_the_keys_through_its_own_pseudo
     terminal.attach(account_, SESSION, uuid7(), target, start=ssh, connect=Device(hub).connect, wg=wg)
     ((program, _feed, popen),) = made_with
     assert (program, popen) == (terminal.SSH, ssh)
+
+
+def test_ctrl_c_during_a_connection_ends_ssh_and_gives_the_terminal_back(
+    tool: Tool, hub: HubFake, account: User
+) -> None:
+    """The bridge ends with an exception it does not catch (Ctrl-C while connecting): `ssh` is ended all the same, and
+    with it the window's pseudo terminal, which gives this terminal back (raw mode, threads, the resize handler)."""
+    _org, wg, device = assign_device(tool, hub, account)
+    account_ = account_of(tool)
+    target = target_of(account_, device)
+
+    def interrupted(url: str, headers: Any) -> Any:
+        raise KeyboardInterrupt
+
+    for files in (wg, None):
+        relay(hub).script["terminal.attach"] = [[(OFFER, False)]]
+        ssh = Ssh(status=130, hangs=True)
+        made = Pty(ssh)
+        with pytest.raises(KeyboardInterrupt):
+            terminal.attach(account_, SESSION, uuid7(), target, start=ssh, connect=interrupted, wg=files, pty=made)
+        assert ssh.terminated  # waited for, then ended
+        assert (made.feed is not None) == (files is not None)
 
 
 # --- the pseudo terminal between this terminal and ssh ---

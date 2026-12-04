@@ -196,7 +196,7 @@ said "ja". Now:
 | files into the window: a drag and Ctrl+V found in the keys with real paths and quoting, the rest unchanged | `windowfiles.Filter`, `ptyrelay.Relay` (a real pseudo terminal) | `tests/platform/tool/test_windowfiles.py` |
 | the upload as attachments and the follow-up, against the hub double (follow-ups only while the root is active, as the hub) | `windowfiles.Place`, `terminal.attach` with `wg` | `tests/platform/tool/test_windowfiles.py`, `tests/platform/tool/fakes/relay.py` |
 | the device places the files in the workspace, a reader places nothing, no answer is final | `terminal.files`, `Deliverer.place_files` | `tests/platform/runner/terminal/test_requests.py`, `tests/platform/runner/prompts/test_window_files.py` |
-| a dragged PNG reaches the pane as a VM path and the file there is byte-identical | the whole path above with real `ssh`, `sshd`, tmux and the hub | `test_terminal_e2e.py::test_a_dragged_png_reaches_the_pane_as_a_path_in_the_vm` (root, Linux) |
+| a dragged PNG reaches the pane as a VM path and the file there is byte-identical | real: `ssh`, the window's pseudo terminal and filter, the tool's upload, the hub's attachment and device-request routes, the device end, `AttachmentFetcher`, the guest's file import, `sshd`, tmux; stood in for: the request service's hand-off of the follow-up, the database part of `place_files` and the reading of the answer (each covered by the suites above) | `test_terminal_e2e.py::test_a_dragged_png_reaches_the_pane_as_a_path_in_the_vm` (root, Linux) |
 
 The end-to-end test needs root, `sshd`, `ssh` and tmux on Linux, so the ordinary CI run skips it. It was run as root
 in an Ubuntu 24.04 container on 2026-12-04: it passed (key to echo: median 15.9 ms, 95th percentile 26.3 ms, the

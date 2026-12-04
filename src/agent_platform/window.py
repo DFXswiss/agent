@@ -305,6 +305,8 @@ def problem(error: PlatformError) -> str:
     # carries the hub's own code (`hub_error`, for example `not_paired` for a key the hub does not know) is the hub's
     local = error.code in ON_THIS_COMPUTER and "hub_error" not in error.fields
     who = "This computer stopped it" if local else f"{HUB} refused it"
+    if error.code == "device_request_failed":
+        who = "The session's device did not finish it"  # the hub passed the request on; the device answered so
     return f"{who}: {error.code}{named}. {shown['next']}"
 
 

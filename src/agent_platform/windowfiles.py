@@ -47,7 +47,6 @@ from agent_platform.account import Account, unverified
 from agent_platform.devicereq import TERMINAL_KIND, Keys, submit, wait
 from agent_platform.errors import PlatformError
 from agent_platform.orgs import find_org
-from agent_runner.crypto import attachment
 
 FEATURE = "terminal.files"
 """The device feature of the follow-up that places files (`agent_runner.sync.ws.FEATURES`)."""
@@ -106,24 +105,13 @@ def clipboard_png(run: Callable[..., subprocess.CompletedProcess[str]] = subproc
 
 
 def refusal(error: PlatformError) -> str:
-    """Why the files did not reach the session, in one plain line: the limits of the attachments and the reader's
-    window in words of their own, any other failure as the window says it (`window.problem`)."""
-    reason = error.fields.get("reason") or error.fields.get("failure")
-    name = os.path.basename(str(error.fields.get("file", "")))
-    if reason == "too_many_files":
-        return f"At most {attachment.MAX_ATTACHMENTS} files at once: nothing was put into the session."
-    if reason == "size_exceeded":
-        most = attachment.MAX_BYTES // (1024 * 1024)
-        return f"{name} is empty or larger than {most} MB: nothing was put into the session."
-    if reason == "file_unreadable":
-        return f"{name} cannot be read on this computer: nothing was put into the session."
-    if reason == "forbidden":
-        return "This window may only watch the task: nothing was put into the session."
-    if reason == "timeout":
-        return "The session's device did not answer in time: nothing was put into the session."
+    """Why the files did not reach the session, in one plain line: as the window says every failure (`window.problem`
+    with the next steps of `errors`), with the name of the file it concerns."""
     from agent_platform.window import problem  # noqa: PLC0415 - the window imports this module (through `terminal`)
 
-    return f"{problem(error)} Nothing was put into the session."
+    file = error.fields.get("file")
+    named = f"{os.path.basename(file)}: " if isinstance(file, str) else ""
+    return f"{named}{problem(error)} Nothing was put into the session."
 
 
 @dataclass
@@ -149,7 +137,9 @@ class Place:
         found = wait(self.account, prepared, PLACE_WAIT_S, PLACED)
         if found["step"] != "files":
             failure = found.get("code", "timeout")
-            raise PlatformError("device_request_failed", failure=failure, request_id=prepared["id"])
+            if failure == "forbidden":
+                raise PlatformError("no_write_access")  # a window of a person who may only read the task
+            raise PlatformError("device_request_failed", failure=failure, reason=failure, request_id=prepared["id"])
         if len(found["paths"]) != len(paths):
             raise unverified("response_invalid")
         return list(found["paths"])

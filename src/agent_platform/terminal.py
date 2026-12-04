@@ -242,10 +242,14 @@ def attach(
             keys.say = relay.say
             started.append(relay)
 
-        joined = asyncio.run(
-            bridge(url, headers, key, str(prepared["id"]), begin, connect=connect or websocket_connect)
-        )
-        status = _end_ssh(started[0]) if started else None
+        try:
+            joined = asyncio.run(
+                bridge(url, headers, key, str(prepared["id"]), begin, connect=connect or websocket_connect)
+            )
+        finally:
+            # also when the bridge ends with an exception (Ctrl-C): `ssh` ends, and the window's own pseudo terminal
+            # gives this terminal back (raw mode, threads, the resize handler)
+            status = _end_ssh(started[0]) if started else None
     ended: dict[str, Any] | None = None
     with contextlib.suppress(PlatformError):  # the device's final word is only reported; a hub away changes nothing
         ended = finish(prepared, wait(account, prepared, END_WAIT_S, ENDED))

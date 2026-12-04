@@ -749,8 +749,9 @@ class Deliverer:
     async def _import_into(
         self, guest: Any, session_id: str, directory: str, files: list[tuple[Mapping[str, Any], bytes]]
     ) -> None:
-        """The files into `directory` of the session's workspace (the guest's import, `replace`)."""
-        with attachments.archive(files) as tar:
+        """The files into `directory` of the session's workspace (the guest's import, `replace`); the tar (up to ten
+        files of 32 MiB) is written in a worker thread, so the loop goes on with the other sessions and terminals."""
+        with await asyncio.to_thread(attachments.archive, files) as tar:
             size = os.fstat(tar.fileno()).st_size
             await guest.import_files(session_id, directory, attachments.stream(tar), replace=True, size=size)
 

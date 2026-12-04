@@ -2180,7 +2180,7 @@ directory `/run/sshd` made when missing), the forced command `tmux attach` to th
 with its input (killed after 5 s otherwise); final `{step:"done", reason}`. While a connection is joined the session is
 not suspended for idleness (`terminal.attached`), and its idle time counts from when the last terminal left, also for a
 connection that began and ended between two rounds of the idle suspension (`attached.touched`). Nothing of the stream is
-logged, only `runner.terminal attached|closed|failed` lines. A turn of text typed into a main session's pane (an
+logged, only `runner.terminal attached|closed|failed` lines (and, for files into the window, the lines below). A turn of text typed into a main session's pane (an
 accepted prompt the runner never delivered) is reported `working` with the reason `typed_prompt`
 (`sessions/journal.py`), which the hub does not count as a delivered prompt.
 
@@ -2192,9 +2192,11 @@ deliverer fetches, checks and opens them like the files of a prompt and imports 
 `files/import`); the answer `{step:"files", paths}` names their paths in the session's sandbox
 (`/srv/sessions/<session>/work/...`). A reader's follow-up is `failed forbidden`, a malformed one, a file that does
 not verify or one the guest's import refuses `failed upstream_error`, a hub, VM or guest that cannot be reached
-`failed upstream_unreachable`. No answer
+`failed upstream_unreachable`, any other error of the device (its database, a key that does not open) `failed
+upstream_error`; one follow-up's failure never ends the connection or the next follow-ups. No answer
 to a follow-up is final (a final one ends the whole chain at the hub, and the connection with it). Logged:
-`runner.terminal files_placed count=…` or `files_refused code=…`, never a name or content.
+`runner.terminal files_placed count=…`, `files_refused code=…`, `files_failed error=<type>` or
+`files_unanswered code=…` (the hub no longer takes the answer), never a name, path or content.
 
 ### 11.4 GitHub connect (ADR-015)
 

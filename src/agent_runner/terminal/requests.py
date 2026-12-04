@@ -37,11 +37,13 @@ tool made for this one connection.
    workspace (`prompts.deliver.Deliverer.place_files`); the answer `{step: "files", paths}` names their paths in the
    session's sandbox, which the window types into the pane. A follow-up of a reader is `failed` `forbidden`, a
    malformed one, a file that does not verify or one the guest's import refuses `upstream_error`, a hub, VM or guest
-   that cannot be reached `upstream_unreachable`. No answer to a follow-up is final: a final one would end the whole
-   chain at the hub, and the connection with it.
+   that cannot be reached `upstream_unreachable`, any other error (the device's database, a key that does not open)
+   `upstream_error`. No answer to a follow-up is final: a final one would end the whole chain at the hub, and the
+   connection with it.
 
-Nothing of the connection is stored or logged but its start and end and the number of files placed (`runner.terminal`
-lines, without content).
+Nothing of the connection is stored or logged but its start and end and, for files, their number or the code or error
+type of a refusal (`runner.terminal` lines `attached`, `closed`, `failed`, `files_placed`, `files_refused`,
+`files_failed`, `files_unanswered`; no name, path or content).
 """
 
 from __future__ import annotations
@@ -321,9 +323,16 @@ def files_of(body: Mapping[str, object], session: str) -> list[dict[str, object]
 
 
 async def files(flow: Flow, session: str, access: str, opts: TerminalOptions) -> None:
-    """Answer the window's follow-ups while the connection lasts (module docstring, 6)."""
+    """Answer the window's follow-ups while the connection lasts (module docstring, 6). Every follow-up gets an answer
+    while the hub takes one: an unexpected error (the device's database, a key that does not open) fails that
+    follow-up (`upstream_error`, logged by its type), never the connection or the next follow-ups."""
     while (follow := await flow.wait_follow_up(flow.remaining())) is not None:
-        answer = await _placed(flow, follow, session, access, opts)
+        try:
+            answer = await _placed(flow, follow, session, access, opts)
+        except Exception as error:
+            # one follow-up's failure ends neither the connection nor the next follow-ups
+            _line(flow, f"files_failed error={type(error).__name__}")
+            answer = {"step": "failed", "code": "upstream_error"}
         try:
             await flow.respond(answer, to=follow)  # never final: that would end the chain and the connection
         except RequestClosed as closed:

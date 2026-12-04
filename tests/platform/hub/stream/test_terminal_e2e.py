@@ -47,13 +47,13 @@ from typing import Any
 
 import pytest
 
-from agent_hub.crypto import attachment as hub_attachment
-from agent_hub.crypto.encoding import b64u_decode, b64u_encode
+from agent_guest import files as guest_files
 from agent_hub.crypto.ids import uuid7
-from agent_platform import ptyrelay, terminal, windowfiles
+from agent_platform import attachments, ptyrelay, terminal, windowfiles
 from agent_platform.wsclient import connect as tool_connect
 from agent_runner.crypto import attachment as runner_attachment
-from agent_runner.prompts.attachments import workspace_name
+from agent_runner.prompts import attachments as prompt_attachments
+from agent_runner.prompts.attachments import AttachmentFetcher, workspace_name
 from agent_runner.requests.service import FollowUp, Incoming
 from agent_runner.sync.ws import websocket_connect
 from agent_runner.terminal import requests as device_end
@@ -498,29 +498,60 @@ class Dragger:
         self._read(10, lambda: "[detached" in plain(self.screen))
 
 
+class Browser:
+    """The person's signed calls to the real hub, in the form the agent tool's `Account.call` has (so the tool's own
+    upload, `agent_platform.attachments.send`, runs against the real hub's attachment routes)."""
+
+    def __init__(self, actor: Actor) -> None:
+        self.actor = actor
+
+    def call(self, method: str, path: str, body: Any = None) -> Any:
+        answer = self.actor.browser.request(method, path, json=body)
+        assert answer.status_code == 200, answer.text
+        return answer.json()
+
+
+class DeviceHub:
+    """The device's signed client of the real hub in the form `AttachmentFetcher` uses (`await request(GET, path)`)."""
+
+    def __init__(self, client: Any) -> None:
+        self.client = client
+
+    async def request(self, method: str, target: str) -> Any:
+        answer = await asyncio.to_thread(self.client.request, method, target)
+        assert answer.status_code == 200, answer.text
+        return answer.json()
+
+
 @dataclass
 class Files:
-    """The two ends of files into the window against the real hub: the window's upload and follow-up (as
-    `windowfiles.Place` does it) and the device's placement (as `Deliverer.place_files` does it, writing on this
-    machine; its import into the guest runs in the runner's suites)."""
+    """The two ends of files into the window against the real hub. Real: the tool's upload
+    (`agent_platform.attachments.send`), the hub's attachment and device-request routes, the device end's
+    `files`/`_placed`, the runner's `AttachmentFetcher` (fetch, check, open), its tar (`attachments.archive`) and the
+    guest's file import (`agent_guest.files.import_tar`). Stood in for: the session lookup and key load of
+    `Deliverer.place_files` (its runner database; `tests/platform/runner/prompts/test_window_files.py`), the request
+    service's hand-off of the follow-up to the flow of its root (`tests/platform/runner/requests`), and the reading
+    of the device's answer (`windowfiles.Place` against the hub double, `tests/platform/tool/test_windowfiles.py`)."""
 
     desk: Desk
     guest: Guest
     flows: list[Any] = field(default_factory=list)
 
+    @property
+    def workspace(self) -> Path:
+        """The session's workspace on this machine (in the VM `/srv/sessions/<session>/work`)."""
+        return self.guest.root / "session" / "work"
+
     def upload(self, path: str) -> dict[str, object]:
-        """The window's upload of one file (as `agent_platform.attachments` does): sealed, chunks, commit."""
-        writer, wg, object_id = self.desk.scene.writer, self.desk.scene.wg, str(uuid7())
-        ref, chunks = hub_attachment.seal_attachment(
+        """The window's upload of one file: sealed under the workgroup's key (the function `attachments.seal` calls),
+        then the tool's own chunk upload and commit."""
+        object_id = str(uuid7())
+        ref, chunks = runner_attachment.seal_attachment(
             WK, object_id=object_id, name=os.path.basename(path), media_type="image/png", epoch=1,
             data=Path(path).read_bytes(), salt=os.urandom(32),
         )  # fmt: skip
-        base = f"/v1/workgroups/{wg}/attachments/{object_id}"
-        for index, chunk in enumerate(chunks):
-            assert writer.browser.put(f"{base}/chunks/{index}", json={"ct": b64u_encode(chunk)}).status_code == 200
-        commit = {"chunks": len(chunks), "size": sum(len(chunk) for chunk in chunks), "digest": ref["digest"]}
-        done = writer.browser.post(f"{base}/commit", json=commit)
-        assert done.status_code == 200, done.text
+        person: Any = Browser(self.desk.scene.writer)
+        attachments.send(person, self.desk.scene.wg, [(ref, object_id, chunks)])
         return ref
 
     def window_place(self, paths: list[str]) -> list[str]:
@@ -544,21 +575,17 @@ class Files:
         return list(answer["paths"])
 
     async def device_place(self, _context: Any, session: str, directory: str, refs: Any) -> list[str]:
-        """The chunks read from the hub as the device, checked and opened with the workgroup's key, written into the
-        session's workspace; their paths."""
+        """`Deliverer.place_files` without its database: fetched from the hub as the device, checked and opened with
+        the workgroup's key, put into the session's workspace by the guest's import; their paths."""
         assert session == self.guest.session
-        client = self.desk.client(self.desk.scene.device)
-        found = []
-        for number, ref in enumerate(refs, 1):
-            chunks = []
-            for index in range(runner_attachment.chunk_count(int(ref["bytes"]))):
-                got = await asyncio.to_thread(client.get, f"/v1/device/attachments/{ref['object']}/chunks/{index}")
-                chunks.append(b64u_decode(got.json()["ct"]))
-            target = self.guest.root / "work" / directory / workspace_name(number, str(ref["name"]))
-            target.parent.mkdir(parents=True, exist_ok=True)
-            target.write_bytes(runner_attachment.open_attachment(WK, dict(ref), chunks))
-            found.append(str(target))
-        return found
+        self.workspace.mkdir(parents=True, exist_ok=True)
+        hub = DeviceHub(self.desk.client(self.desk.scene.device))
+        files = await AttachmentFetcher(lambda: hub).files(refs, {1: WK})
+        with await asyncio.to_thread(prompt_attachments.archive, files) as tar:
+            where: Any = SimpleNamespace(workspace=str(self.workspace), uid=os.getuid())  # the guest's session
+            await asyncio.to_thread(guest_files.import_tar, where, directory, tar, replace=True)
+        names = [workspace_name(number, str(ref["name"])) for number, (ref, _data) in enumerate(files, 1)]
+        return [str(self.workspace / directory / name) for name in names]
 
 
 def test_a_dragged_png_reaches_the_pane_as_a_path_in_the_vm(
@@ -586,8 +613,7 @@ def test_a_dragged_png_reaches_the_pane_as_a_path_in_the_vm(
     assert dragger.relay.wait(10) == 0  # detached
     assert (joined.access, reason) == ("write", "closed")
     vm_path = (
-        guest.root
-        / "work"
+        files.workspace
         / f"attachments/window-{flows[0].answers[0][0]}"
         / ("1-Bildschirmfoto_2026-12-04_um_10.15.00.png")
     )

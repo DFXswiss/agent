@@ -681,6 +681,26 @@ def test_a_file_that_cannot_be_placed_is_named(error: BaseException, code: str) 
     assert _answers(flow, "write", Placed(error), FILES)[0][1:] == ({"step": "failed", "code": code}, False)
 
 
+def test_an_unexpected_error_fails_that_follow_up_only() -> None:
+    """The device's database or a key that does not open: that follow-up is answered `upstream_error` (logged by the
+    error's type, never its text), and the next follow-up of the connection is placed as usual."""
+
+    class Flaky(Placed):
+        async def __call__(self, context: Any, session: str, directory: str, refs: Sequence[Mapping[str, Any]]) -> Any:
+            if not self.asked:
+                self.asked.append((session, directory, list(refs)))
+                raise ValueError("the database went away: secret detail")
+            return await super().__call__(context, session, directory, refs)
+
+    flow = Flow(dict(BODY))
+    answers = _answers(flow, "write", Flaky(), FILES, FILES)
+    assert [answer[1]["step"] for answer in answers] == ["failed", "files"]
+    assert answers[0][1] == {"step": "failed", "code": "upstream_error"}
+    assert not any(final for _id, _body, final in answers)
+    assert "runner.terminal files_failed error=ValueError" in flow.log()
+    assert "secret detail" not in flow.log()
+
+
 def test_an_answer_the_hub_no_longer_takes_ends_nothing() -> None:
     flow = Flow(dict(BODY))
     flow.closed = "forbidden"
