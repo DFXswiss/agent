@@ -13,7 +13,8 @@ For every wrap addressed to this device whose slot `(scope, scope_id, epoch)` th
    made (an agent of the owner in a verified log, removed or superseded since, so no reader any more; its
    signature under its key from the log) to a device that reads the owner's `CK` now is kept with source
    `former_agent` only for an epoch not above the newest one the device holds from any other source
-   (`orgs.keys.newest_held`, including keys stored earlier in the same run): it opens records sealed under that epoch,
+   (`orgs.keys.newest_held`, including keys stored in the same run: a wrap above it, `AboveBound`, is judged once more
+   after every other wrap of the answer, before it is refused): it opens records sealed under that epoch,
    never the epoch a new record is sealed under (ADR-082 section 9.5), and it never takes the slot of an epoch the
    owner's readers have not handed to the device yet. A wrap of the former agent above that epoch, and a wrap of
    anybody else, stays refused (`wrap_unauthorized`); the owner's rotation after the revocation re-seals every record
@@ -30,9 +31,9 @@ hub's current logs is audited. While the logs cannot be refreshed the wrap is ne
 again later, and judged against the verified copy alone after `REFRESH_TRIES` such reconcile runs. A refusal of this
 kind holds only for the verified log state it was judged against (`_position`), for a `cred` wrap also only for the
 newest epoch of its owner the device held then (the bound of step 3): the wrap is checked again whenever the logs
-advanced or that epoch rose (a former agent's older wrap that came before the owner's newer one is kept in a later
-run), without a second audit (decisions/HOT-04.md, replacing decisions/SCN-08.md items 3 and 4). A new
-key wakes the outbox push, whose scope queue may be waiting for exactly that key (ADR-047).
+advanced or that epoch rose (the owner's newer wrap came in a later answer), without a second audit
+(decisions/HOT-04.md, replacing decisions/SCN-08.md items 3 and 4). A new key wakes the outbox push, whose scope queue
+may be waiting for exactly that key (ADR-047).
 """
 
 from __future__ import annotations
@@ -70,6 +71,14 @@ class Pending(Exception):
     """The wrap's org is not acting (yet): try again in a later run."""
 
 
+class AboveBound(CryptoError):
+    """A former agent's `cred` wrap of an epoch above the newest one the device holds from any other source
+    (`wrap_unauthorized`); judged once more at the end of the run, after the other wraps of the answer."""
+
+    def __init__(self) -> None:
+        super().__init__("wrap_unauthorized")
+
+
 def _slot(wrap: Mapping[str, Any]) -> tuple[str, str, int]:
     """`(scope, scope_id, epoch)` of a stored wrap (`header_invalid` for anything malformed)."""
     epoch = wrap.get("epoch")
@@ -103,14 +112,14 @@ def former_agent(
 ) -> bool:
     """A `cred` wrap a former agent of the owner made to this device while the device reads the owner's `CK`, for an
     epoch not above `newest`, the newest epoch of the owner the device holds from any other source (module docstring);
-    `wrap_unauthorized` for a forged signature."""
+    `AboveBound` for an epoch above it, `wrap_unauthorized` for a forged signature."""
     owner = str(item["scope_id"])
-    if newest is None or int(item["epoch"]) > newest:
-        return False
     states = [log.state for log in logs]
     agent = next((p for s in states if (p := s.principals.get(wrapped_by)) is not None and p.kind == AGENT), None)
     if agent is None or agent.parent != owner or device not in cred_readers(states, owner, excluded):
         return False
+    if newest is None or int(item["epoch"]) > newest:
+        raise AboveBound
     verify_wrap(
         b64u_decode(agent.sig, 32),
         scope=CRED,
@@ -190,6 +199,39 @@ def _out_of_tries(book: OrgBook, fingerprint: tuple[object, ...]) -> bool:
     return all(not book.remember_refusal(("unrefreshed", n, *fingerprint)) for n in range(REFRESH_TRIES - 1))
 
 
+async def _refuse(
+    run: Run,
+    conn: AsyncConnection[Any],
+    wrap: Mapping[str, Any],
+    refused: CryptoError,
+    *,
+    fingerprint: tuple[object, ...],
+    position: tuple[object, ...],
+) -> None:
+    """Remember a refused wrap (a log-dependent refusal only for its `_position`) and audit it once per wrap."""
+    book = run.book
+    book.remember_refusal((*fingerprint, position) if _log_dependent(book, wrap, refused) else fingerprint)
+    if not book.remember_refusal(("audited", *fingerprint)):
+        return  # checked again after the logs advanced or the bound rose, still refused: audited once per wrap
+    async with conn.transaction():
+        await audit.reject(
+            run.context,
+            run.sync,
+            conn,
+            source="wrap",
+            code=refused.code,
+            target_kind="wrap",
+            target_id=_target(wrap),
+        )
+
+
+def _raise_bound(newest: dict[str, int], slot: tuple[str, str, int], source: str) -> None:
+    """A stored `CK` of a source other than a former agent raises the bound of the owner's former agents' wraps."""
+    scope, owner, epoch = slot
+    if scope == CRED and source != FORMER_AGENT:
+        newest[owner] = max(epoch, newest.get(owner, epoch))
+
+
 @asynccontextmanager
 async def _on(run: Run, held: AsyncConnection[Any] | None) -> AsyncIterator[AsyncConnection[Any]]:
     if held is not None:
@@ -214,7 +256,8 @@ async def sync_wraps(run: Run, *, counting: bool = False, lent: AsyncConnection[
     async with _on(run, lent) as conn:
         held = await held_slots(conn)
         newest = await newest_held(conn, CRED)
-        for raw in wraps:
+        queue, deferred = list(wraps), set[tuple[object, ...]]()
+        for raw in queue:
             wrap = raw if isinstance(raw, dict) else {}
             fingerprint: tuple[object, ...] = ("wrap", _target(wrap), wrap.get("wrapped_by"), wrap.get("sig"))
             slot = (wrap.get("scope"), wrap.get("scope_id"), wrap.get("epoch"))
@@ -242,26 +285,17 @@ async def sync_wraps(run: Run, *, counting: bool = False, lent: AsyncConnection[
             except Pending:
                 continue
             except CryptoError as refused:
-                log_dependent = _log_dependent(book, wrap, refused)
-                book.remember_refusal((*fingerprint, _position(book, wrap, newest)) if log_dependent else fingerprint)
-                if not book.remember_refusal(("audited", *fingerprint)):
-                    continue  # checked again after the logs advanced, still refused: audited once per wrap
-                async with conn.transaction():
-                    await audit.reject(
-                        run.context,
-                        run.sync,
-                        conn,
-                        source="wrap",
-                        code=refused.code,
-                        target_kind="wrap",
-                        target_id=_target(wrap),
-                    )
+                if isinstance(refused, AboveBound) and fingerprint not in deferred:
+                    # the owner's newer wrap may come later in this answer: judged again after every other wrap
+                    deferred.add(fingerprint)
+                    queue.append(raw)
+                    continue
+                await _refuse(run, conn, wrap, refused, fingerprint=fingerprint, position=_position(book, wrap, newest))
                 continue
             async with conn.transaction():
                 await store_scope_key(conn, run.sync.storage_key, slot, key, source=source)
             held.add(slot)
-            if slot[0] == CRED and source != FORMER_AGENT:
-                newest[slot[1]] = max(slot[2], newest.get(slot[1], slot[2]))
+            _raise_bound(newest, slot, source)
             stored += 1
     if stored:
         run.sync.pusher.notify()
