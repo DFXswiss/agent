@@ -132,6 +132,11 @@ platform access (section 1). Work, browser and test VMs of a session run on the 
 (13-work-vm.md), so they follow the same choice. The waiting reasons, refusals (level 4) and the device a person
 chose are unchanged.
 
+*Amended by [ADR-626](626-placement-follows-cpu-load.md): the capacity warning is split into its two halves, and the
+CPU comes before the RAM - a device whose CPU load with its starts in flight is over its bound after every other one,
+then a device short of memory, then the CPU headroom in steps of 20 points measured from the best device, then the
+free RAM in whole session VMs as above.*
+
 ### 5. Visible
 
 `GET /v1/orgs/{org}/devices` adds to every platform device `serves {orgs, joined_by_itself, sessions, vms}`: in how

@@ -672,6 +672,14 @@ small VMs fit every device (a Mac mini of 32 GB holds 3), keep a guest crash or 
 sessions, and reserve little of the device budget for a workgroup with few sessions (§3.4). A size per workspace
 learned from experience is a separate concept, not part of this rule.
 
+**Small devices** (ADR-626 §4): a VM serves one workgroup, so a device of 32 GB with VMs of 8 GiB serves at most
+three workgroups at once whatever its CPU (2026-12-04: 17-20 sessions at 20-31 % of 12 cores, three VMs, no slot
+free). The measured use - about 11 GB on the host for a VM of about 17 sessions, 0.35-0.51 GB per session in the guest
+(2026-11-26) - fits a VM of 4 GiB for the 4-5 sessions a VM of 2 vCPUs takes at 85 %. The size stays one setting per
+device (`VM_CPUS` / `VM_MEMORY_MIB`), not derived by the runner: an operator may set 2 vCPUs and 4 GiB on a device
+whose RAM holds fewer than six VMs of the default size, which doubles the workgroups it serves with the same sessions
+per core; the change follows the rules above (new VMs only).
+
 A running VM never changes its size and no running session is ended for a new size (Lima fixes CPUs and RAM at the
 start, ADR-075 addendum 3). After a change of the setting by an operator - the settings are read at the start of the runner, so a change takes
 effect with its restart, which itself ends no VM and no session (§1.1) -:
@@ -734,6 +742,14 @@ and the admission's bound for it in whole percent, the load rounded to the side 
 `vm.capacity.cpu_percents`). The former settings `sessions_per_vm` and `vms_max` are no longer reported (the hub
 treats their absence as no limit). The enrollment body keeps the five base counters. The
 live channel announces `log.org_assign` and `vm.choice` (`Agent-Features`, ADR-075).
+
+**What the hub places by** (ADR-626, `03-api.md` §4.6.2): `cpu_load_pct`, `cpu_load_max_pct` and `cpus` of every
+heartbeat order the devices before their free RAM - a device over its bound with the sessions the hub placed there
+that do not work yet (75 % of one core each) goes after every other device, and the CPU headroom counts in steps of 20
+points. The runner reports the same figures as before and keeps its own refusal path unchanged: its admission starts no
+VM over the CPU bound (§3.8) and a full VM refuses a new task with `capacity_exhausted` (§3.3.1). It does not refuse a
+session for the device's CPU alone, because it knows no other device: the hub, which knows all of them, sends the
+session elsewhere, and when every device is over its bound a refusal would only delay the task.
 
 ### 3.5 Lifecycle rules
 
