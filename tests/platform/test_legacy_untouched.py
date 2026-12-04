@@ -9,7 +9,8 @@ new keys in the extras, scripts and package-data tables, new dependencies after 
 every dependency, script, package-data entry and test extra entry kept), `.gitignore` (agent lines first and
 unchanged, every agent-core line kept) and the files of `MERGED_FILES`, which carry the content of both and were
 reviewed with the unification; they may change but not disappear. The CI files the owner ordered changed on
-4 December (`ORDERED_CI_FILES`: the A38 guard installation and `test.yml`) may change as well.
+4 December (`ORDERED_CI_FILES`: the A38 guard installation, `test.yml`, `.github/pr-guard.json` and
+`.github/a38.json`) may change as well.
 """
 
 from __future__ import annotations
@@ -49,10 +50,14 @@ PLATFORM_FILES = frozenset({"Makefile", ".coveragerc-platform"})
 # The CI installation of the legacy side that the owner ordered changed on 4 December, when this repository's jobs
 # blocked the 20 concurrent GitHub jobs of the organization: the guard keeps at most one waiting run per pull request at
 # the level of the workflow (its workflow, the example `tests/test_a38_action.py` keeps it equal to, the guide that
-# describes both and the three tests that pin them), and the legacy suite runs only when a legacy file changed
-# (`test.yml`). These files may change; the rest of the legacy side stays untouched.
+# describes both and the three tests that pin them), the legacy suite runs only when a legacy file changed
+# (`test.yml`), and the platform suite is a required check of the lifecycle whose held fork runs the guard approves
+# (`.github/pr-guard.json`, with its job classification in `.github/a38.json`). These files may change; the rest of the
+# legacy side stays untouched.
 ORDERED_CI_FILES = frozenset(
     {
+        ".github/pr-guard.json",
+        ".github/a38.json",
         ".github/workflows/test.yml",
         ".github/workflows/a38-guard.yml",
         "examples/a38-guard.yml",

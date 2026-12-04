@@ -20,14 +20,16 @@
   "workflow_approval": {
     "enabled": true,
     "workflows": [
-      ".github/workflows/test.yml"
+      ".github/workflows/test.yml",
+      ".github/workflows/platform-runner.yml"
     ]
   },
   "lifecycle": {
     "enabled": true,
     "auto_ready": true,
     "required_workflows": [
-      ".github/workflows/test.yml"
+      ".github/workflows/test.yml",
+      ".github/workflows/platform-runner.yml"
     ],
     "ignored_workflows": [
       ".github/workflows/a38-guard.yml"
@@ -35,6 +37,9 @@
     "required_checks": {
       ".github/workflows/test.yml": [
         "pytest"
+      ],
+      ".github/workflows/platform-runner.yml": [
+        "combine"
       ]
     }
   }

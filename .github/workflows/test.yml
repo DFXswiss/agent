@@ -20,7 +20,8 @@ concurrency:
 jobs:
   # The check `pytest` is required (.github/pr-guard.json), so this workflow always runs; the legacy suite itself runs
   # only when the pull request touches a file outside the platform areas of ADR-001 (the prefixes of
-  # tests/platform/test_legacy_untouched.py), since only those can change its result. A push always runs it.
+  # tests/platform/test_legacy_untouched.py), since only those can change its result, or scripts/pytest_shard.py, which
+  # its shards load. A push always runs it.
   scope:
     runs-on: ubuntu-latest
     timeout-minutes: 2
@@ -36,11 +37,15 @@ jobs:
           REPO: ${{ github.repository }}
           PR: ${{ github.event.pull_request.number }}
         run: |
+          # every file, also the old name of a renamed one; a failed read or an empty list runs the suite
           legacy=true
-          if [ -n "$PR" ] && files=$(gh api "repos/$REPO/pulls/$PR/files" --paginate --jq '.[].filename'); then
+          if [ -n "$PR" ] && files=$(gh api "repos/$REPO/pulls/$PR/files" --paginate \
+              --jq '.[] | .filename, (.previous_filename // empty)') && [ -n "$files" ]; then
             legacy=false
             while IFS= read -r file; do
               case "$file" in
+                # the legacy shards load the shard plugin themselves
+                scripts/pytest_shard.py) legacy=true ;;
                 src/agent_hub/*|src/agent_runner/*|src/agent_guest/*|src/agent_doubles/*|src/agent_platform/*) ;;
                 tests/platform/*|docs/platform/*|contracts/*|scripts/*|images/*|deploy/monitoring/*|web/*) ;;
                 e2e/platform/*|.github/workflows/platform-*|Makefile|.coveragerc-platform) ;;
