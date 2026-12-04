@@ -58,10 +58,12 @@ Decision for [E-57](../KONZEPT.md#e-57). (Numbered after its pull request, `adr/
    same conversation, `agent_runner.prompts.resume`). A prompt that reaches an idle session before that suspends and
    resumes it first. A working session finishes its turn on its model. A session a person's terminal is attached to is
    never suspended by the runner (E-56): it gets the new model once its terminal has left and it was suspended. A
-   cleared model (back to the default) applies the same way: an idle main session whose model is not the one its next
-   resolution would give for the person's default is suspended and resumed on it - when the runner knows the entry the
-   session was last resolved with (a session it has not resolved since its own restart keeps its model until its
-   next resume, so a restart or a deploy switches nothing).
+   cleared model (back to the default) applies the same way: an idle main session that was last resolved on its task's
+   model and whose model is not the one its next resolution would give for the person's default is suspended and
+   resumed on it - when the runner knows the entry the session was last resolved with (a session it has not resolved
+   since its own restart keeps its model until its next resume, so a restart or a deploy switches nothing). A changed
+   personal default (`PUT /v1/me/settings`) switches no running session; it applies at a session's next start or
+   resume, as before.
 4. **One list: `GET /v1/orgs/{org}/models` (`org:member`, read resource `org.models`).** For a task of the organization
    it answers the caller's `default` (`settings`), every model of the catalog in catalog order with `label`, `retires`,
    context window, output limit and list prices, and per access - `subscription` (the caller's own), `operator` (the

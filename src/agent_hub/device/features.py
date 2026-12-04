@@ -92,7 +92,8 @@ PLATFORM_ANALYSIS = "platform.analysis"
 TASK_MODEL = "task.model"
 """The runner runs a task's model as a required model (`model_required`, ADR-641 section 2)."""
 MAX_FEATURES = 24
-"""Room for every token a runner announces (17 with every GitHub way since ADR-113) and some more."""
+"""Room for every token a runner announces (about 22 since `terminal` and `task.model`, ADR-544 and ADR-641) and some
+more."""
 _TOKEN_RE = re.compile(r"[a-z0-9][a-z0-9._-]{0,31}")
 
 
