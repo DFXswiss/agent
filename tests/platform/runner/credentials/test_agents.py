@@ -12,9 +12,13 @@ from collections.abc import Callable
 
 import pytest
 
+from agent_runner.catchup import plan
 from agent_runner.credentials import cache
 from agent_runner.credentials.cache import RecordRefused
 from agent_runner.crypto.log import vectors as v
+from agent_runner.orgs.book import book_for
+from agent_runner.orgs.db import session
+from agent_runner.orgs.keys import FORMER_AGENT, held_slots, store_scope_key
 
 from ..reconcile.rig import World, wrap_for
 from .kit import ALICE, Env, github_body, kit_env, make_record, pid, world_with_users
@@ -152,5 +156,28 @@ def test_a_ck_wrap_of_a_former_agent_above_the_readers_epochs_is_refused_and_kee
             await env.verify_logs()
             assert await held(env) == [(5, "wrap"), (7, "wrap")]
             assert [a["detail"]["code"] for a in await env.audits()] == ["wrap_unauthorized"] * 2
+
+    asyncio.run(main())
+
+
+def test_a_former_agents_key_above_the_readers_epochs_is_deleted_before_it_is_wrapped_onward(store_dsn: str) -> None:
+    """A former agent's key above the newest epoch the owner's readers gave the device (stored before that bound
+    applied): the next run deletes it, so it is no longer the epoch the device plans to wrap for the owner's other
+    readers; a key of a former agent below that epoch stays."""
+    world = agent_world(lambda log: log.add("remove", "alice", subject=pid("bot")))
+    world.wraps.append(wrap_for("alice", "cred", ALICE, 3))
+
+    async def main() -> None:
+        async with kit_env(store_dsn, world) as env:
+            assert await held(env) == [(3, "wrap")]
+            async with session(env.pool) as conn:
+                for epoch in (2, 5):
+                    slot = ("cred", ALICE, epoch)
+                    await store_scope_key(conn, env.sync.storage_key, slot, bytes(32), source=FORMER_AGENT)
+                assert plan._cred_owners(book_for(env.context), await held_slots(conn))[ALICE] == [5]
+            run = await env.verify_logs()
+            assert await held(env) == [(2, "former_agent"), (3, "wrap")]
+            async with session(env.pool) as conn:
+                assert plan._cred_owners(run.book, await held_slots(conn))[ALICE] == [3]
 
     asyncio.run(main())

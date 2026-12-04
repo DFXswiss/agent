@@ -8,7 +8,15 @@ import pytest
 
 from agent_runner.crypto.errors import CryptoError
 from agent_runner.orgs.db import session
-from agent_runner.orgs.keys import FORMER_AGENT, held_slots, load_scope_key, store_scope_key
+from agent_runner.orgs.keys import (
+    FORMER_AGENT,
+    PLATFORM,
+    drop_former_above,
+    drop_platform_creds,
+    held_slots,
+    load_scope_key,
+    store_scope_key,
+)
 
 from ..reconcile.rig import Rig, pid
 
@@ -50,5 +58,28 @@ def test_a_former_agents_key_holds_its_slot_until_a_key_of_another_source_comes(
             assert await load_scope_key(conn, sk, "cred", owner, 2) == bytes([2] * 32)
             assert await held_slots(conn, source=FORMER_AGENT) == set()
             assert await held_slots(conn) == {slot}
+
+    asyncio.run(body())
+
+
+def test_a_former_agents_key_above_the_newest_epoch_of_another_source_is_dropped(rig: Rig) -> None:
+    async def body() -> None:
+        async with rig.env() as env, session(env.pool) as conn:
+            alice, bob, carol, sk = pid("alice"), pid("bob"), pid("carol"), env.sync.storage_key
+            for slot, source in [
+                (("cred", alice, 3), "wrap"),
+                (("cred", alice, 2), FORMER_AGENT),  # below the newest epoch of another source: kept
+                (("cred", alice, 4), FORMER_AGENT),  # above it
+                (("cred", bob, 1), FORMER_AGENT),  # no epoch of another source
+                (("cred", carol, 5), PLATFORM),
+                (("cred", carol, 4), FORMER_AGENT),
+            ]:
+                assert await store_scope_key(conn, sk, slot, bytes(32), source=source) is True
+            assert await drop_former_above(conn) == {("cred", alice, 4), ("cred", bob, 1)}
+            assert await drop_former_above(conn) == set()
+            assert await held_slots(conn, source=FORMER_AGENT) == {("cred", alice, 2), ("cred", carol, 4)}
+            # dropping carol's key taken through the platform key lowers her bound: her former agent's key goes with it
+            await drop_platform_creds(conn, [("cred", carol, 5)])
+            assert await held_slots(conn) == {("cred", alice, 2), ("cred", alice, 3)}
 
     asyncio.run(body())

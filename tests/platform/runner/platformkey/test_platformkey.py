@@ -20,7 +20,7 @@ from agent_runner.crypto.log import vectors as v
 from agent_runner.crypto.log.platform import verify_platform_log
 from agent_runner.orgs.book import book_for
 from agent_runner.orgs.db import session
-from agent_runner.orgs.keys import load_scope_key, store_scope_key
+from agent_runner.orgs.keys import FORMER_AGENT, load_scope_key, store_scope_key
 from agent_runner.platformkey import reconcile as platform_step
 from agent_runner.platformkey import sync as platform_sync
 from agent_runner.reconcile.engine import Engine, Run
@@ -386,6 +386,40 @@ def test_only_a_key_of_its_own_source_is_sealed_for_a_new_epoch(rig: Rig) -> Non
             assert (pid("bob"), 2) in sealed
             assert all(user != pid("alice") for user, _epoch in sealed)
             assert ("cred", pid("alice"), 1, "platform") in await held(env)
+
+    asyncio.run(body())
+
+
+def test_a_former_agents_key_gives_its_slot_up_and_ends_with_the_bound(rig: Rig) -> None:
+    """A `CK` a former agent of the user wrapped holds its slot only until a key of that epoch comes from another
+    source, here a certified platform device's row; once the keys of other sources above it are dropped, it goes too."""
+
+    async def body() -> None:
+        world = world_with_other()
+        async with rig.env(world) as env:
+            hub = KeyHub(env)
+            hub.keys = [certificate(1, head(env))]
+            hub.wraps = [key_wrap(1)]
+            hub.cred = [cred_wrap("alice", OTHER, cred_epoch=3)]
+            await once(env)
+            async with session(env.pool) as conn:
+                for epoch in (1, 2):
+                    slot = ("cred", pid("alice"), epoch)
+                    await store_scope_key(conn, env.sync.storage_key, slot, bytes(32), source=FORMER_AGENT)
+            hub.cred.append(cred_wrap("alice", OTHER, cred_epoch=1))
+            await once(env)
+            found = {(epoch, source) for _scope, user, epoch, source in await held(env) if user == pid("alice")}
+            assert found == {(1, "platform"), (2, FORMER_AGENT), (3, "platform")}
+            async with session(env.pool) as conn:
+                assert await load_scope_key(conn, env.sync.storage_key, "cred", pid("alice"), 1) == ck("alice", 1)
+            # the wrapper is decertified: its keys are dropped, and the former agent's key above what is left with them
+            world.platform.add("device_decertify", device=pid(OTHER))
+            book = book_for(env.context)
+            book.platform = verify_platform_log(world.platform.entries, v.sig_pk("root"))
+            hub.keys = [certificate(1, 0), certificate(2, head(env))]
+            hub.wraps = [key_wrap(1), key_wrap(2)]
+            await once(env)
+            assert all(user != pid("alice") for _scope, user, _epoch, _source in await held(env))
 
     asyncio.run(body())
 

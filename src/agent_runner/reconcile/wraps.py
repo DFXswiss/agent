@@ -17,9 +17,12 @@ For every wrap addressed to this device whose slot `(scope, scope_id, epoch)` th
    after every other wrap of the answer, before it is refused): it opens records sealed under that epoch,
    never the epoch a new record is sealed under (ADR-082 section 9.5), and it holds its slot only until a key of
    that epoch comes from any other source (the owner's own wrap of it), which replaces it (`orgs.keys`), so a wrap
-   of such a slot is checked again until then (a former agent's wrap of it once per daemon, `"kept"`). A wrap of
-   the former agent above that epoch, and a wrap of anybody else, stays refused (`wrap_unauthorized`); the owner's
-   rotation after the revocation re-seals every record under a new epoch the owner's readers wrap to the device;
+   of such a slot is checked again until then (a former agent's wrap of it once per daemon while the slot is held,
+   `"kept"`). Each run first deletes a former agent's key above that epoch (`orgs.keys.drop_former_above`: stored
+   before the bound applied, or the bound dropped since), so it neither opens records nor is wrapped onward
+   (`catchup.plan`). A wrap of the former agent above that epoch, and a wrap of anybody else, stays refused
+   (`wrap_unauthorized`); the owner's rotation after the revocation re-seals every record under a new epoch the
+   owner's readers wrap to the device;
 4. unwrap with the device's X25519 key (`decrypt_failed`, `hpke_short`);
 5. store sealed with the storage key (`orgs.keys`, source `wrap`).
 
@@ -55,7 +58,7 @@ from agent_runner.crypto.wrap import unwrap_key, verify_wrap
 from agent_runner.orgs import audit
 from agent_runner.orgs.book import OrgBook
 from agent_runner.orgs.db import session
-from agent_runner.orgs.keys import FORMER_AGENT, held_slots, newest_held, store_scope_key
+from agent_runner.orgs.keys import FORMER_AGENT, drop_former_above, held_slots, newest_held, store_scope_key
 from agent_runner.reconcile import logs, wire
 from agent_runner.reconcile.engine import Run
 
@@ -279,6 +282,8 @@ async def sync_wraps(run: Run, *, counting: bool = False, lent: AsyncConnection[
     stored = 0
     refreshed: bool | None = None  # outcome of this run's log refresh (None: not needed yet)
     async with _on(run, lent) as conn:
+        async with conn.transaction():
+            await drop_former_above(conn)  # a former agent's key above the bound (module docstring, step 3)
         held = await held_slots(conn)
         provisional = await held_slots(conn, source=FORMER_AGENT)  # replaced by a key of that slot of another source
         newest = await newest_held(conn, CRED)
@@ -289,8 +294,8 @@ async def sync_wraps(run: Run, *, counting: bool = False, lent: AsyncConnection[
             slot = (wrap.get("scope"), wrap.get("scope_id"), wrap.get("epoch"))
             position = _position(book, wrap, newest)
             settled = slot in held and slot not in provisional
-            known = {("kept", *fingerprint), fingerprint, (*fingerprint, position)} & book.refused
-            if settled or known:
+            kept = slot in held and ("kept", *fingerprint) in book.refused
+            if settled or kept or {fingerprint, (*fingerprint, position)} & book.refused:
                 continue
             try:
                 try:

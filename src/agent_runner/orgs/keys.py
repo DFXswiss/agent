@@ -5,12 +5,13 @@ A scope key (`org`, `wg` or `cred`, one per epoch) is kept in `runner.scope_key`
 scope or epoch does not open. Keys are opened only into memory, for the duration of one use.
 
 `source` is `wrap` (an unwrapped key wrap, reconcile step 3), `former_agent` (a `CK` wrap a former agent of the owner
-made, kept only for an epoch not above the newest one the device holds from any other source, `newest_held`: it opens
+made, kept only for an epoch not above the newest one the device holds from any other source, `newest_held`; a key
+above it, stored before this bound applied or after the bound dropped, is deleted, `drop_former_above`: it opens
 records, nothing new is sealed under it, ADR-082 section 9.5), `package` (an invitation package, org
 devices, RUN-06) or `platform` (ADR-470: the platform key itself, scope `platform` with the nil scope ID, or a user's
 `CK` that came sealed for the platform key; platform devices only). Such a `CK` keeps the platform device that sealed
 it and the `seq` of that device's certification (`wrapped_by`, `wrapper_seq`), so the device can drop it once that
-certification is no longer valid (`drop_platform_creds`). A stored key never changes: storing the same slot again is a
+certification is no longer valid (`drop_platform_creds`, which then also applies `drop_former_above`). A stored key never changes: storing the same slot again is a
 no-op, so a repeated reconcile is idempotent. The one exception is a key of source `former_agent`: it holds its slot
 only until a key of that slot comes from any other source, which replaces it (the owner's own wrap of that epoch).
 """
@@ -68,12 +69,27 @@ async def platform_cred_wrappers(conn: AsyncConnection[Any]) -> dict[Slot, int]:
 
 
 async def drop_platform_creds(conn: AsyncConnection[Any], slots: list[Slot]) -> None:
-    """Delete those `CK` taken through the platform key (their wrapper's certification is no longer valid)."""
+    """Delete those `CK` taken through the platform key (their wrapper's certification is no longer valid), and then
+    every key of source `FORMER_AGENT` above the lowered bound (`drop_former_above`)."""
     for scope, scope_id, epoch in slots:
         await conn.execute(
             "DELETE FROM runner.scope_key WHERE scope = %s AND scope_id = %s AND epoch = %s AND source = %s",
             (scope, scope_id, epoch, PLATFORM),
         )
+    await drop_former_above(conn)
+
+
+async def drop_former_above(conn: AsyncConnection[Any]) -> set[Slot]:
+    """Delete every key of source `FORMER_AGENT` whose epoch is above the newest one the device holds for its scope ID
+    from any other source (`newest_held`; all of them when there is none): such a key was stored before the bound
+    applied, or the bound dropped since (`drop_platform_creds`). Returns the deleted slots."""
+    cur = await conn.execute(
+        "DELETE FROM runner.scope_key AS k WHERE k.source = %s AND NOT EXISTS (SELECT 1 FROM runner.scope_key AS o"
+        " WHERE o.scope = k.scope AND o.scope_id = k.scope_id AND o.source <> %s AND o.epoch > k.epoch)"
+        " RETURNING k.scope, k.scope_id::text, k.epoch",
+        (FORMER_AGENT, FORMER_AGENT),
+    )
+    return {(str(scope), str(scope_id), int(epoch)) for scope, scope_id, epoch in await cur.fetchall()}
 
 
 async def load_scope_key(
