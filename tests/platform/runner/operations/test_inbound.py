@@ -237,24 +237,30 @@ def test_an_earlier_settings_event_served_again_after_a_restart_changes_nothing(
 def test_a_row_kept_by_the_scope_order_gives_way_to_the_next_later_signed_event(rig: Rig) -> None:
     async def body(env: Any) -> None:
         await setup(env)
-        # kept before the signed order: the event at the highest position, signed before one handled earlier
+        # the device handled `handled` (signed 12:30) at position 1, then the scope order kept `kept` (position 2),
+        # although a writer whose clock was behind signed it at 12:20
+        handled = settings_event(env, "handled", "2026-11-21T12:30:00.000Z", STRICT)
+        env.world.add_event(WG, 1, handled)
+        await pull(env)
         kept = settings_event(env, "kept", "2026-11-21T12:20:00.000Z", OPEN)
+        env.world.add_event(WG, 2, kept)
         async with env.pool.connection() as conn:
+            await conn.execute("DELETE FROM runner.workgroup_settings")
             stored = await settings.keep(
-                conn, org_id=ORG, wg_id=WG, event_id=kept["header"]["id"], scope_seq=7, author_sig=SIG, sealed=kept
+                conn, org_id=ORG, wg_id=WG, event_id=kept["header"]["id"], scope_seq=2, author_sig=SIG, sealed=kept
             )
         assert stored is True
-        env.world.add_event(WG, 1, settings_event(env, "before", "2026-11-21T12:10:00.000Z", STRICT))
-        await pull(env)
+        assert await pull(env) == 1  # position 2 is handled again: the row stays as it is
         found, rows = await stored_settings(env)
         assert found.repositories == frozenset()
-        assert rows == [(kept["header"]["id"], 7)]
-        later = settings_event(env, "after", "2026-11-21T12:20:00.001Z", STRICT)
-        env.world.add_event(WG, 2, later)
+        assert rows == [(kept["header"]["id"], 2)]
+        # the next save of any writer is signed after the newest event it shows (`handled`) and replaces the row
+        later = settings_event(env, "after", "2026-11-21T12:30:00.001Z", STRICT)
+        env.world.add_event(WG, 3, later)
         await pull(env)
         found, rows = await stored_settings(env)
         assert found == STRICT_SETTINGS
-        assert rows == [(later["header"]["id"], 2)]
+        assert rows == [(later["header"]["id"], 3)]
 
     run(rig, body)
 
