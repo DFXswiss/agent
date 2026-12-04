@@ -235,3 +235,12 @@ describe('mac.restore (ADR-325)', () => {
     expect(checkResponseBody('mac.restore', { step: 'failed', code: 'forbidden' })).not.toBeNull();
   });
 });
+
+describe('process.profile (05-runner.md section 5.6)', () => {
+  it('is never sent by the browser, which reads only its failure', () => {
+    expect(isRequestKind('process.profile')).toBe(true);
+    expect(validRequestBody('process.profile', { target: 'runner', mode: 'dump' }, false)).toBe(false);
+    expect(checkResponseBody('process.profile', { step: 'chunk', index: 0, data: 'H4sIAAAA' })).toBeNull();
+    expect(checkResponseBody('process.profile', { step: 'failed', code: 'busy' })).not.toBeNull();
+  });
+});

@@ -26,6 +26,7 @@ export const REQUEST_KINDS = [
   'github.pull_status',
   'vnc.open',
   'mac.restore',
+  'process.profile',
 ] as const;
 export type RequestKind = (typeof REQUEST_KINDS)[number];
 
@@ -275,7 +276,9 @@ export function validRequestBody(kind: RequestKind, body: unknown, followUp: boo
       );
     case 'vnc.open':
     case 'mac.restore':
-      // the agent tool opens the remote screen (ADR-106) and asks for a DFU restore (ADR-325); the browser sends neither
+    case 'process.profile':
+      // the agent tool opens the remote screen (ADR-106), asks for a DFU restore (ADR-325) and for a profile of a
+      // process (05-runner.md section 5.6); the browser sends none of them
       return false;
   }
 }
@@ -383,7 +386,9 @@ export function checkResponseBody(kind: RequestKind, body: unknown): ResponseBod
         return registered.get(kind)?.response(body) ?? false;
       case 'vnc.open':
       case 'mac.restore':
-        // only its failure is shown (the agent tool reads the rest; mac.restore: ADR-325 section 6b)
+      case 'process.profile':
+        // only its failure is shown (the agent tool reads the rest; mac.restore: ADR-325 section 6b; process.profile:
+        // its chunks and its done, 05-runner.md section 5.6)
         return false;
     }
   })();
