@@ -887,9 +887,11 @@ class VmManager:
         if await records.is_broken(self.env.db, row.id):
             raise RunnerError("vm_set_aside", step)
 
-    async def stop_for_switch(self, row: VmRow) -> VmRow:
-        """Stop a running VM; the retire hooks take the final checkpoints of its sessions first."""
-        return await self._stop(row)
+    async def stop_for_switch(self, row: VmRow, *, still: Callable[[VmRow], Awaitable[bool]] | None = None) -> VmRow:
+        """Stop a running VM; the retire hooks take the final checkpoints of its sessions first. `still` is asked after
+        them, right before `limactl stop`: when it answers False (something on the VM works now), the VM is not stopped
+        and the row comes back as it was, `running` (`golden_switch`, 2026-12-04)."""
+        return await self._stop(row, still=still)
 
     async def _clone(self, golden: GoldenRef, org_id: str, wg_id: str, *, evict: bool = True) -> VmRow:
         env = self.env
@@ -1159,11 +1161,14 @@ class VmManager:
 
     # -- stop and delete ---------------------------------------------------------------------------------------
 
-    async def _stop(self, row: VmRow) -> VmRow:
-        """`running` -> `stopping` -> `limactl stop` -> `stopped` (caller holds the workgroup lock)."""
+    async def _stop(self, row: VmRow, *, still: Callable[[VmRow], Awaitable[bool]] | None = None) -> VmRow:
+        """`running` -> `stopping` -> `limactl stop` -> `stopped` (caller holds the workgroup lock); `still` (the
+        switch's last check, `stop_for_switch`) False after the retire hooks leaves the VM running."""
         env = self.env
         self._recovered.discard(row.id)
         await self.retire.flush(row)
+        if still is not None and not await still(row):
+            return row
         stopping = await env.set_state(row, "stopping")
         try:
             await env.blocking(env.lima.stop, row.lima_name)

@@ -182,6 +182,27 @@ What existed (and is reused, not duplicated):
 - A start that is legitimately slower than its maximum (a heavily loaded device) is ended and started again: the
   maxima are generous and are lowered once HOT-42 has made starts fast.
 
+## Addendum (2026-12-04): a turn the platform cut off counts as running
+
+### Finding
+After release 49 a device's runner found the workgroup VM of three working main sessions stopped (09:13 UTC). As
+05-runner.md section 1.1 prescribes it paused them (`working` -> `idle` -> `suspended`, reason `device_restart`). They
+failed only afterwards: two `agent_exited` (the guest reported the agents the stop had ended), one `sandbox_failed`
+(its resume). Section 1 took the interrupted instruction again only when the failed session was `working` at the
+failure; these were `suspended` or `resuming`, nothing else was pending, so no attempt was made, and a person
+restarted all three by hand.
+
+### Decision
+`recovery.planned` takes the last accepted prompt again also when the platform had cut the newest turn off:
+the transition right after the session's newest `working` is `idle` with a reason of `recovery.CUT_REASONS`
+(`device_restart`, `vm_lost`; `recovery.cut_by_platform`). Everything else of section 1 applies unchanged: the cause
+must be one of `CAUSES`, a user's stop or interrupt of that turn wins, the attempts are counted and limited. A turn
+that ended normally (`idle` without a reason) or a later turn after the resume that ended is not repeated.
+
+### Consequences
+- The three sessions of the finding would have been started again after 30 s with their interrupted instruction.
+- No contract change: the reasons are the runner's existing ones.
+
 ## Alternatives
 - **Restart inside the failed session** (a new start of the same session ID): a failed session is final (ADR-013) and
   the runner never starts a session ID twice; a new attempt keeps every guarantee of the existing attempts.
