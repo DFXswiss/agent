@@ -70,6 +70,14 @@ CONTRACT_TESTS = (
 )
 QUIET = ("docs/", "web/", "e2e/", "README.md", "KONZEPT.md", "CHANGELOG.md")
 """Prefixes whose changes need no target of their own (module docstring)."""
+REGISTRIES = {
+    "agent_hub": ("src/agent_hub/registry.py", "src/agent_hub/app.py"),
+    "agent_runner": ("src/agent_runner/registry.py",),
+    "agent_guest": ("src/agent_guest/registry.py",),
+    "agent_platform": ("src/agent_platform/registry.py",),
+}
+"""The modules that load a package's areas by their names (`registry.discover`) or build the whole of it (`create_app`):
+whatever uses them uses every area, without an import of the area (the agent tool's real-hub tests)."""
 PACKAGE_READERS = {
     "tests/platform/migrations": ("agent_hub", "agent_runner"),
     "tests/platform/images": ("agent_platform", "agent_runner", "agent_guest", "agent_cli"),
@@ -215,6 +223,9 @@ def references(paths: Iterable[str], root: Path = REPO_ROOT) -> set[str]:
                 needles.add(prefix)
             elif count == 1 and prefix in WHOLE_READ:  # a directory tests read as a whole (`ROOT / "contracts"`)
                 needles.add(f'"{prefix}"')
+        if path.startswith(TESTS + "/") and len(parts) > 3:
+            # a helper builds the path from its own place (`parents[2] / "guest" / "metrics" / "fixtures"`)
+            needles |= {"/".join(parts[2:count]) for count in range(4, len(parts) + 1)}
         module = module_of(path) if path.startswith("src/") else None
         if module is not None and module.count(".") >= 1:  # loaded by its name (`import_module("pkg.area.mod")`)
             names = module.split(".")
@@ -321,20 +332,58 @@ def _dependent_targets(root: Path, path: str) -> list[str]:
     return []
 
 
+def _tested(paths: list[str], root: Path) -> list[str]:
+    """The platform modules a changed test imports directly (`_cover` gates them, so their tests must run too)."""
+    found: list[str] = []
+    for path in paths:
+        if not (path.startswith(TESTS + "/") and path.endswith(".py") and (root / path).is_file()):
+            continue
+        module = module_of(path) or ""
+        for name in imports_of((root / path).read_text("utf-8", "replace"), module, path.endswith("__init__.py")):
+            for candidate in (f"src/{name.replace('.', '/')}.py", f"src/{name.replace('.', '/')}/__init__.py"):
+                if candidate.startswith(COVERED) and (root / candidate).is_file():
+                    found.append(candidate)
+    return sorted(set(found))
+
+
+def _registries(paths: list[str], root: Path) -> list[str]:
+    """The registries and apps of the packages `paths` change: they load every area by its name (`REGISTRIES`)."""
+    packages = {path.split("/")[1] for path in paths if path.startswith("src/") and path.count("/") >= 2}
+    modules = [module for package in sorted(packages) for module in REGISTRIES.get(package, ())]
+    return [module for module in modules if (root / module).is_file()]
+
+
+def _neighbours(paths: list[str], root: Path) -> list[str]:
+    """For a changed test file that is not a module (fixtures, data): the modules of the nearest directory above it
+    that has any, whose importers read it through them (a harness of another directory)."""
+    found: list[str] = []
+    for path in paths:
+        if not path.startswith(TESTS + "/") or path.endswith(".py"):
+            continue
+        directory = path.rpartition("/")[0]
+        while directory.startswith(TESTS + "/"):
+            modules = sorted(str(file.relative_to(root)) for file in (root / directory).glob("*.py"))
+            if modules:
+                found += modules
+                break
+            directory = directory.rpartition("/")[0]
+    return found
+
+
 def affected(paths: Iterable[str], root: Path = REPO_ROOT) -> list[str]:
     """The pytest targets of `paths`, without a target inside another, the top-level tests included."""
     paths = list(paths)
     wanted: set[str] = {str(path.relative_to(root)) for path in sorted((root / TESTS).glob("test_*.py"))}
-    for path in paths:
+    tested = _tested(paths, root)
+    for path in [*paths, *tested]:
         wanted.update(target(root, path))
-    for path in dependents(paths, root):
-        wanted.update(_dependent_targets(root, path))
     readers = references(paths, root)
     for path in readers:
         wanted.update(_reader_targets(root, path))
-    # a source module that names a changed one (`import_module`, a path) reaches it: so do the tests that use it
-    named = [reader for reader in readers if reader.startswith("src/") and reader.endswith(".py")]
-    for path in dependents(named, root):
+    # everything that uses a changed module, a module a changed test gates, a registry that loads the changed area by
+    # its name, a module that names a changed file, or a module next to changed test data - and so the tests of those
+    reached = [*paths, *tested, *_registries(paths, root), *readers, *_neighbours(paths, root)]
+    for path in dependents([path for path in reached if path.endswith(".py")], root):
         wanted.update(_dependent_targets(root, path))
     if TESTS in wanted:
         return [TESTS]
@@ -375,15 +424,7 @@ def _cover(paths: list[str], root: Path) -> list[str]:
     (a deleted test, a module reached only indirectly) shows on the push to develop, where the whole gate runs (the
     owner's decision of 2026-12-04, "Nur Auswahl, Prüfung auf develop")."""
     found = {path for path in paths if path.startswith(COVERED) and path.endswith(".py")}
-    for path in paths:
-        if not (path.startswith(TESTS + "/") and path.endswith(".py") and (root / path).is_file()):
-            continue
-        module = module_of(path) or ""
-        for name in imports_of((root / path).read_text("utf-8", "replace"), module, path.endswith("__init__.py")):
-            for candidate in (f"src/{name.replace('.', '/')}.py", f"src/{name.replace('.', '/')}/__init__.py"):
-                if candidate.startswith(COVERED) and (root / candidate).is_file():
-                    found.add(candidate)
-    return sorted(found)
+    return sorted(found | set(_tested(paths, root)))
 
 
 def plan(paths: list[str] | None, root: Path = REPO_ROOT) -> dict[str, object]:
@@ -395,9 +436,8 @@ def plan(paths: list[str] | None, root: Path = REPO_ROOT) -> dict[str, object]:
     cover = [] if targets == [TESTS] else _cover(paths, root)
     used = dependents(paths, root)
     linux = "tests/platform/guest_linux"
-    guest_linux = (
-        any(path.startswith(GUEST_LINUX) for path in [*paths, *used])
-        or any(item == linux or item.startswith(linux + "/") or linux.startswith(item + "/") for item in targets)
+    guest_linux = any(path.startswith(GUEST_LINUX) for path in [*paths, *used]) or any(
+        item == linux or item.startswith(linux + "/") or linux.startswith(item + "/") for item in targets
     )
     web = any(path.startswith(WEB) for path in paths)
     return {

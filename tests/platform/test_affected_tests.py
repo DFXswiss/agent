@@ -144,6 +144,19 @@ def _graph(root: Path) -> None:
         "tests/platform/guest/test_schema.py": 'CONTRACTS = ROOT / "contracts"\n',
         "tests/platform/guest_linux/test_reads.py": 'DATA = ROOT / "docs/platform/linux/data.json"\n',
         "src/agent_guest/sandbox/selftest.py": "",
+        "src/agent_hub/registry.py": "",  # loads the areas by their names: whatever uses it uses every area
+        "src/agent_hub/area/routes.py": "",
+        "tests/platform/tool/realhub/support.py": "from agent_hub import registry\n",
+        "tests/platform/tool/realhub/test_pulls.py": "from . import support\n",
+        "tests/platform/guest/metrics/test_m.py": "",
+        "tests/platform/guest/metrics/fixtures/dev": "",
+        "tests/platform/runner/metrics/conftest.py": 'FIXTURES = HERE.parents[2] / "guest" / "metrics" / "fixtures"\n',
+        "tests/platform/runner/metrics/test_sampler.py": "",
+        "tests/platform/runner/vm/conftest.py": "",
+        "tests/platform/runner/vm/test_vm.py": "",
+        "tests/platform/runner/vm/fixtures/list.jsonl": "",
+        "tests/platform/runner/usage/harness.py": "from tests.platform.runner.vm import conftest\n",
+        "tests/platform/runner/usage/test_usage.py": "from . import harness\n",
         "src/agent_doubles/probe.py": 'NAME = "agent_guest.sandbox.selftest"\n',
         "tests/platform/atk/test_probe.py": "from agent_doubles import probe\n",
         "src/agent_runner/crypto/ORIGIN.json": '{"files": [{"source": "src/agent_hub/crypto/aead.py"}]}\n',
@@ -277,3 +290,18 @@ def test_a_renamed_module_counts_with_its_old_path(tmp_path: Path) -> None:
     git("mv", "src/agent_hub/old.py", "src/agent_hub/new.py")
     git("-c", "user.email=t@t", "-c", "user.name=t", "commit", "-q", "-m", "b")
     assert SCRIPT.changed("HEAD~1", root) == ["src/agent_hub/new.py", "src/agent_hub/old.py"]
+
+
+def test_a_change_reaches_the_tests_of_registries_data_and_gated_modules(tmp_path: Path) -> None:
+    root = tree(tmp_path)
+    _graph(root)
+    SCRIPT.importers.cache_clear()
+    SCRIPT._readers.cache_clear()
+    # an area the registry loads by its name: the tests that build the whole hub
+    assert "tests/platform/tool/realhub" in SCRIPT.affected(["src/agent_hub/area/routes.py"], root)
+    # test data read from another directory by a path relative to the reader
+    assert "tests/platform/runner/metrics" in SCRIPT.affected(["tests/platform/guest/metrics/fixtures/dev"], root)
+    # test data read through a harness that another directory imports
+    assert "tests/platform/runner/usage" in SCRIPT.affected(["tests/platform/runner/vm/fixtures/list.jsonl"], root)
+    # a changed test gates the modules it imports, so their tests run too
+    assert "tests/platform/runner" in SCRIPT.affected(["tests/platform/hub/stream/kit.py"], root)
