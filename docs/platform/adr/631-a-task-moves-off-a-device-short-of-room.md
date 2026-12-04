@@ -105,13 +105,14 @@ A move therefore uses a request of its own:
    `release: {reason: "device_short", only_if: "idle" | "blocked", within_s: RELEASE_TIMEOUT}`. While the mark is
    set, the hub holds back new prompts for the session (stored as today) and refuses new operations of the task's
    sessions with a retryable answer that the task is moving.
-2. The device decides under the `Deliverer.lock` of the session (`agent_runner/prompts/deliver.py:244`, which
+2. The device decides under the `Deliverer.lock` of the session (`agent_runner/prompts/deliver.py:243`, which
    serialises the delivery of prompts) and the per-VM locks of the task's work VMs (`WorkVms._lock`), never under the
    device's admission lock `slot_lock` (`agent_runner/workvm/manager.py:543`). It answers `releasing` only when all
    of this holds at that moment, and `busy` otherwise:
    - the exclusions of `suspend_idle` (`deliver.py:761-789`): no terminal attached to the session
-     (`agent_runner/terminal/attached.py`, `touched()` - a person may type a turn there, E-52/E-56), no open delivery
-     row (`queue.sessions_with_open_rows`, a prompt typed but not yet accepted), not the main orchestrator's session;
+     (`agent_runner/terminal/attached.py:38` `touched()` - a person may type a turn there, E-52/E-56), no open delivery
+     row (`agent_runner/prompts/queue.py:226` `sessions_with_open_rows`, a prompt typed but not yet accepted), not the
+     main orchestrator's session;
    - for `idle`: no turn running and no prompt accepted since the device read the request; for `blocked`: the turn's
      one tool call in progress is the call (or the `workvm.request` operation) that waits for that work VM start
      (section 5);
@@ -126,7 +127,8 @@ A move therefore uses a request of its own:
    the checkpoint are in its outbox it sends the item `session.release {session_id, outcome: "released"}` (or
    `busy` at once).
 4. On `released` the hub creates exactly one next main session where section 4 or 5 says, after the session's
-   `ended_at`, so `resume_from` names it and the restore waits for its final checkpoint (`contexts/restore.py`).
+   `ended_at`, so `resume_from` names it and the restore waits for its final checkpoint
+   (`agent_runner/contexts/restore.py`).
    Carry-over does not run for this end: its stop query (`agent_hub/sessions/prompts.py:283-290`) also leaves out the
    reason `device_short`, so there is never a second session. `failover.held` is not involved (it serves the
    successors of failed sessions).
