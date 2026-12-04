@@ -9,7 +9,7 @@ of several people or none.
 - organization level (workgroup names, member and device names of either `list_members` scope, org whiteboard): the
   owner is an active user of the org, and so is the instructing human when it is known (`ReadScope.require_org`,
   `OrgState.can_read` of the organization key); a support person of a released workgroup (ADR-096) has none;
-- the session's own workgroup (tasks, chat messages, workgroup and task whiteboards, operations, workgroup members):
+- the session's own workgroup (tasks, chat messages, workgroup and task whiteboards, operations):
   additionally the owner has explicit `read` or `write` access to it (`OrgState.explicit_access`; a session is never
   started for an owner who cannot write there, and every instructing human has `write` there by the prompt check);
 - another workgroup W (`decide`): the instructing human is known (else `forbidden` for every other W alike, so nothing
