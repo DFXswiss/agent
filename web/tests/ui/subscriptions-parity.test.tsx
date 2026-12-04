@@ -1,9 +1,10 @@
 // U-WEB-ui-subscriptions-parity (ADR-091 sections 3b-3d as of 2026-12-04): the page "My subscriptions" shows exactly what
-// the hub computed – the same figures as the agent tool, from one source. `contracts/fixtures/subscriptions-summary/`
-// holds a real answer of the hub to fixed readings (`answer.json`, written by its tests) and what a reader must see of
-// it (`shown.json`: per variant – the switch "Fable" off and on – every category with its number of subscriptions,
-// "usable now: x of y", net free and the next release, and every subscription with its net free). This test serves
-// that answer as the route's answer, with list and record mocks of the same keys, and reads the rendered page.
+// the hub computed – the same figures as the agent tool, from one source. The hub's tests write a real answer to fixed
+// readings (`contracts/fixtures/api/subscriptions-summary.response/valid/fixed-readings.json`) and what a reader must see
+// of it (`tests/platform/hub/models/subscriptions-summary.shown.json`: per variant – the switch "Fable" off and on –
+// every category with its number of subscriptions, "usable now: x of y", net free and the next release, and every
+// subscription with its net free). This test serves that answer as the route's answer, with list and record mocks of
+// the same keys, and reads the rendered page.
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fireEvent, screen, within } from '@testing-library/react';
@@ -18,10 +19,9 @@ import { SUMMARY } from '../core/subscriptions/answer';
 import { actor } from '../core/log/world';
 import { mount } from './chat-world';
 
-const fixture = (name: string): unknown =>
-  JSON.parse(
-    readFileSync(join(import.meta.dirname, '../../../contracts/fixtures/subscriptions-summary', name), 'utf8'),
-  );
+/** A file of the repository by its path from the root. */
+const fixture = (path: string): unknown =>
+  JSON.parse(readFileSync(join(import.meta.dirname, '../../..', path), 'utf8'));
 
 interface Account {
   readonly key: string;
@@ -41,11 +41,15 @@ interface Shown {
   readonly accounts: readonly { readonly key: string; readonly net: string | null }[];
 }
 
-const ANSWER = fixture('answer.json') as {
+const ANSWER = fixture('contracts/fixtures/api/subscriptions-summary.response/valid/fixed-readings.json') as {
   readonly at: string;
   readonly general: { readonly subscriptions: Account[] };
 };
-const SHOWN = (fixture('shown.json') as { readonly variants: Record<'general' | 'fable', Shown> }).variants;
+const SHOWN = (
+  fixture('tests/platform/hub/models/subscriptions-summary.shown.json') as {
+    readonly variants: Record<'general' | 'fable', Shown>;
+  }
+).variants;
 const NOW = Date.parse(ANSWER.at);
 const RECORDS = ANSWER.general.subscriptions.filter((found) => found.source === 'record');
 

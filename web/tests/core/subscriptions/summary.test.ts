@@ -4,6 +4,8 @@
 // digits of the SHA-256 of the lower-case name, as `name_key` of the hub) and the window of the chart's range; the
 // parser is strict (an answer without its parts is `unavailable`, a malformed item is left out); the page joins the
 // figures with its rows by key and sorts them by "Sorted by".
+import { readdirSync, readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { formatTime } from '../../../src/core/encoding/time';
 import { seriesWindow } from '../../../src/core/monitoring/series';
@@ -287,6 +289,17 @@ describe('the answer', () => {
       x: [(NOW - 3600_000) / 1000, (NOW - 1800_000) / 1000],
       series: [{ metric: 'workspace:claude', values: [null, 20] }],
     });
+  });
+
+  it("reads every valid answer of the contract's fixtures whole and refuses one without its orders", () => {
+    const dir = join(import.meta.dirname, '../../../../contracts/fixtures/api/subscriptions-summary.response');
+    const read = (path: string): unknown => JSON.parse(readFileSync(join(dir, path), 'utf8'));
+    for (const name of readdirSync(join(dir, 'valid'))) {
+      const body = read(`valid/${name}`) as { general: { subscriptions: unknown[] } };
+      // nothing of a valid answer is left out
+      expect(parseSummary(body).general.accounts, name).toHaveLength(body.general.subscriptions.length);
+    }
+    expect(codeOf(() => parseSummary(read('invalid/missing-orders.json')))).toBe('unavailable');
   });
 
   it('refuses an answer without its parts', () => {
