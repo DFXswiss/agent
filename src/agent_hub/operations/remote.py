@@ -126,9 +126,7 @@ def busy(connection: Connection, task_id: UUID | str) -> str | None:
     return "remote_child" if cast(tuple[bool], row)[0] else None
 
 
-def stopping_children(
-    connection: Connection, task: TaskRow, session_id: UUID, now: datetime, *, effects: Any
-) -> list[UUID]:
+def stopping_children(connection: Connection, task: TaskRow, session_id: UUID, now: datetime, *, effects: Any) -> None:
     """List every child of the ended session `session_id` that runs on another device `stopping` (module docstring);
     the caller holds the task and the session."""
     rows = connection.execute(
@@ -137,19 +135,15 @@ def stopping_children(
         " AND c.state NOT IN ('stopping', 'stopped', 'failed') ORDER BY c.id FOR UPDATE OF c",
         (session_id,),
     ).fetchall()
-    stopped = []
     for row in rows:
-        child = SessionRow(*row)
-        if _stop(connection, task, child, now, effects):
-            stopped.append(child.id)
-    return stopped
+        _stop(connection, task, SessionRow(*row), now, effects)
 
 
-def _stop(connection: Connection, task: TaskRow, child: SessionRow, now: datetime, effects: Any) -> bool:
-    if not hub_transition(connection, task, child, STOPPING, now, actor=HUB, effects=effects):
-        return False
-    effects.hint(cast(UUID, child.device_id), CONTROL_HINT, {"session_id": str(child.id), "action": "stop"})
-    return True
+def _stop(connection: Connection, task: TaskRow, child: SessionRow, now: datetime, effects: Any) -> None:
+    """The stop of a session with a device (as `agent_hub.tasks.service.control`): `stopping` and the hint
+    `session.control` for its device; a session already ending is left as it is."""
+    if hub_transition(connection, task, child, STOPPING, now, actor=HUB, effects=effects):
+        effects.hint(cast(UUID, child.device_id), CONTROL_HINT, {"session_id": str(child.id), "action": "stop"})
 
 
 def handle(item: ItemContext, body: ChildPromptBody) -> None:
@@ -204,6 +198,4 @@ def _accepted(item: ItemContext, body: ChildPromptBody) -> None:
     ).fetchone()
     if row is None:
         raise HubError("not_found")
-    parent_device: UUID | None = row[0]
-    if parent_device is not None:
-        item.effects.hint(parent_device, RECONCILE_HINT, {})
+    item.effects.hint(cast(UUID, row[0]), RECONCILE_HINT, {})  # the parent's device lists the acceptance

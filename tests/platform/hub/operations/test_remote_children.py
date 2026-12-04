@@ -364,6 +364,14 @@ def test_a_stop_of_the_parent_stops_the_child_on_its_device(ops: Ops, moving: No
     listed = {entry["session_id"]: entry for entry in _state(ops, ops.scene.other_device)["sessions"]}
     assert listed[child]["state"] == "stopping"
     assert _state(ops, ops.device)["remote_children"][0]["state"] == "stopping"
+    # a second stop finds the child ending: recorded, nothing stopped again
+    again = ops.decide(parent, "subagent.stop")[0]
+    published.clear()
+    assert _route(ops, again, child)[0][1] == "ok"
+    assert hints(published, ops.scene.other_device, "session.control") == []
+    assert ops.desk.rows("SELECT accepted_at IS NOT NULL FROM hub.child_prompt WHERE operation_id = %s", again) == [
+        (True,)
+    ]
 
 
 def test_a_remote_child_ends_with_its_parent(ops: Ops, moving: None, published: MemoryPublisher) -> None:
