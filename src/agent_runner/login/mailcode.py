@@ -10,6 +10,12 @@ counts only when the address of its single `From` header - never its display nam
 mail without a receive time are skipped. The messages are read from the highest sequence number down. A link is the
 first `https://` match of the pattern (`newest_link`); a code is six digits within 40 characters after the word "code"
 in a text part (`newest_code`). The link and the code are never logged.
+
+The receive time is parsed and windowed by `agent_runner.mail.reader` (`_arrival`, `_within`). Its `find` is not used:
+its job is the `mail.find` look that shows a session the mails of INBOX and the spam folder (headers, a text reduced
+from the preferred part, at most `MAX_LINKS` filtered links); this module's job is to take one value for the login
+automation from the newest mail of one sender domain, which needs the parsed message itself (the single `From`
+header, `_link_in`, `code_in`) and never shows a mail to anyone.
 """
 
 from __future__ import annotations
@@ -19,6 +25,7 @@ import imaplib
 import re
 import ssl
 from collections.abc import Callable
+from datetime import UTC, datetime
 from email import message_from_bytes
 from email import policy as email_policy
 from email.message import Message
@@ -36,6 +43,8 @@ from agent_cli.account_login import (
     _message_bytes,
 )
 from agent_cli.store import StoreError
+from agent_runner.mail.reader import INBOX, Query, _within
+from agent_runner.mail.reader import Message as Received
 from agent_runner.mail.reader import _arrival as internal_date
 
 CODE_RE = re.compile(r"code[^0-9]{0,40}?\b([0-9]{6})\b", re.IGNORECASE)
@@ -54,7 +63,7 @@ def code_in(message: Message) -> str | None:
     return None
 
 
-def arrival(fetched: list[Any]) -> float | None:
+def arrival(fetched: list[Any]) -> datetime | None:
     """The time the mail server received the message (`INTERNALDATE` of the FETCH answer, read like `mail.reader`
     reads it), None without one or when it does not parse.
 
@@ -64,8 +73,7 @@ def arrival(fetched: list[Any]) -> float | None:
         line = item[0] if isinstance(item, tuple) else item
         found = INTERNALDATE_RE.search(line) if isinstance(line, bytes) else None
         if found is not None:
-            when = internal_date(found.group(1).decode("ascii", "replace"))
-            return None if when is None else when.timestamp()
+            return internal_date(found.group(1).decode("ascii", "replace"))
     return None
 
 
@@ -85,14 +93,17 @@ def _newest(conn: Any, since: float, mail_from: str, read: Callable[[Message], s
     if status != "OK":
         raise StoreError("mailbox search failed")
     ids = found[0].split() if found and isinstance(found[0], bytes) else []
+    window = Query(folder=INBOX, since=datetime.fromtimestamp(since - DATE_SLACK_SECONDS, UTC))
     for message_id in reversed(ids[-MAX_MESSAGES:]):
         # A partial fetch bounds what any sender can make this loop read.
         status, fetched = conn.fetch(message_id, f"(INTERNALDATE BODY.PEEK[]<0.{MAX_MESSAGE_BYTES + 1}>)")
         if status != "OK":
             raise StoreError("mailbox fetch failed")
         raw = _message_bytes(fetched)
-        received = arrival(fetched) if raw is not None else None
-        if raw is None or len(raw) > MAX_MESSAGE_BYTES or received is None or received < since - DATE_SLACK_SECONDS:
+        if raw is None or len(raw) > MAX_MESSAGE_BYTES:
+            continue
+        received = Received(INBOX, int(message_id), "", "", "", arrival(fetched), len(raw))
+        if not _within(received, window):
             continue
         message = message_from_bytes(raw, policy=email_policy.compat32)
         if sender_domain(message) != mail_from.casefold():
