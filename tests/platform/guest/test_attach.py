@@ -78,7 +78,7 @@ def test_an_unreadable_host_key_is_an_error_and_never_replaced(tmp_path: Path, m
         calls.append(argv)
         return done(argv)
 
-    monkeypatch.setattr(attach.os, "stat", stat)
+    monkeypatch.setattr("agent_guest.attach.os.stat", stat)
     with pytest.raises(PermissionError):
         attach.host_key(run, str(tmp_path / "key"))
     assert calls == []  # no ssh-keygen over a key that exists but cannot be read
