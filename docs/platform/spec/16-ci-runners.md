@@ -1235,7 +1235,8 @@ read by the sidecar from the key file of the controller's account and never leav
 | repository not configured | – | `repository_not_served` |
 
 A pull request counts only when a session created it (`github.create_pull_request` succeeded, origin `device`); a
-pull request a person opened on GitHub or merely linked to a task is not taken. The lookup is the runner's own record
+pull request a person opened on GitHub or merely linked to a task is not taken, and neither is one a request only found
+already open (its result `existing`). The lookup is the runner's own record
 of the operation; stage 1 therefore serves pull requests created on the same device (one pool device). Looking up a
 pull request created on another device through the hub's opaque link (04-crypto.md section 4.11a) is the entry
 condition of stage 2. A job that is not taken is not acquired and stays at GitHub.
@@ -1334,7 +1335,8 @@ of `agent-runner` behind the local socket. No GitHub Actions, no GitHub runner, 
    request that is no longer open ends the checks of its head (`closed`); a new head SHA ends the checks of the old
    head (`superseded`, their statuses become `error` "superseded by a newer head").
 2. **Attribution** (`attribution.py`, D-12): a new head counts only when a session of the platform created its pull
-   request (`github.create_pull_request` succeeded, the runner's own `runner.operation`, as in §17.3). Every other
+   request (`github.create_pull_request` succeeded and opened it, not `existing`, the runner's own `runner.operation`,
+   as in §17.3). Every other
    pull request is not checked, gets no status and is audited once per head (`ci.job` `refused` under the
    repository's fixed task, reason `pull_request_not_from_agent` or `repository_not_served`).
 3. **Definition** (`definition.py`): `.agent/ci.json` at the head, read through the app (contents API):

@@ -5,8 +5,8 @@ spec 16 section 18.1 step 1).
 session that bears the checks' runtime) or a `Refusal` with a closed reason; nothing runs for a refused pull request.
 
 - A pull request counts only when a session of agent.dfx.swiss created it (`github.create_pull_request`, origin
-  `device`): a pull request a person opened on GitHub, or merely linked to a task, is not checked
-  (`pull_request_not_from_agent`). Its runtime is borne by the session that created it (the hub books it to that
+  `device`): a pull request a person opened on GitHub, merely linked to a task, or only found already open by a
+  session's request (`existing`), is not checked (`pull_request_not_from_agent`). Its runtime is borne by the session that created it (the hub books it to that
   session's task and workgroup).
 - The release pull request `develop` -> `main` of the repository's fixed task (spec 16 section 18.2) is opened by that
   task's session, so it is attributed the same way.

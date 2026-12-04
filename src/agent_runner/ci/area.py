@@ -242,6 +242,8 @@ class Area:
     # -- lookups ---------------------------------------------------------------------------------------------------
 
     async def pull(self, body: Mapping[str, Any]) -> Mapping[str, Any]:
+        """The owner of the `github.create_pull_request` operation of this device that opened the pull request; a
+        request that only found it already open (`existing`, `github/pulls.py`) is not its creator (D-12)."""
         repo, number = repo_name(body.get("repo")), body.get("number")
         if repo is None or not isinstance(number, int) or isinstance(number, bool) or not 0 < number <= NUMBER_MAX:
             raise LinkRefused("request_invalid")
@@ -250,6 +252,7 @@ class Area:
             await cursor.execute(
                 "SELECT org_id::text, wg_id::text, task_id::text, session_id::text FROM runner.operation"
                 " WHERE type = 'github.create_pull_request' AND state = 'succeeded' AND org_id IS NOT NULL"
+                " AND NOT coalesce(result @> '{\"existing\": true}', false)"
                 " AND jsonb_typeof(params->'repo') = 'string' AND lower(params->>'repo') = lower(%s)"
                 " AND jsonb_typeof(result->'number') = 'number' AND (result->>'number')::bigint = %s"
                 " ORDER BY updated_at DESC, id LIMIT 1",
