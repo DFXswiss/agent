@@ -12,7 +12,8 @@ allows every repository the user's GitHub connection reaches. Protected branch p
   criteria and the separation of duties (KOR-51, ADR-094 sections 5 and 6, all optional and off by default) with
   `--merge-verdicts N`, `--merge-verdict-profile NAME`, `--merge-checks-green true|false`, `--merge-approvals N` and
   `--separate-duties true|false`; whether a task may leave a commit unsigned on request (FIX-03, off by default) with
-  `--unsigned-commits true|false`;
+  `--unsigned-commits true|false`; the fixed task of a repository (CI-02, spec 16 sections 17.3 and 17.9, none by
+  default) with `--fixed-task owner/name=<task_id>` (repeatable; an empty task ID removes the repository's entry);
 - `wg rename --wg --name`: the workgroup's name, a `wg.profile` event of the org scope sealed with the org key (admins).
 """
 
@@ -26,6 +27,7 @@ from agent_platform.commands import Context, Tree
 from agent_platform.errors import PlatformError
 from agent_platform.eventio import open_all, post_event, pull, seal, uuid_argument
 from agent_platform.orgs import display_name, find_org
+from agent_runner.crypto.ids import is_uuid7
 from agent_runner.crypto.log.state import ORG, WG
 
 KIND = "settings.workgroup"
@@ -40,13 +42,24 @@ DEFAULTS: dict[str, Any] = {"repositories": [], "protected_branches": list(DEFAU
 
 
 KEYS = frozenset({"pr_draft_default", "protected_branches", "repositories"})
-OPTIONAL_KEYS = frozenset({"merge_criteria", "separate_duties", "unsigned_commits"})
+OPTIONAL_KEYS = frozenset({"merge_criteria", "separate_duties", "unsigned_commits", "fixed_tasks"})
 CRITERIA_KEYS = frozenset({"passed_verdicts", "verdict_profile", "checks_green", "github_approvals"})
 PROFILE_RE = re.compile(r"[a-z][a-z0-9_-]{0,39}")
 
 
 def _count(value: object) -> bool:
     return isinstance(value, int) and not isinstance(value, bool) and value >= 0
+
+
+def _fixed_tasks_valid(value: object) -> bool:
+    return (
+        isinstance(value, dict)
+        and len(value) <= MAX_REPOSITORIES
+        and all(
+            isinstance(repo, str) and LOWER_REPO_RE.fullmatch(repo) is not None and is_uuid7(task)
+            for repo, task in value.items()
+        )
+    )
 
 
 def _criteria_valid(value: object) -> bool:
@@ -65,7 +78,9 @@ def check_body(body: object) -> dict[str, Any] | None:
     """A body exactly as `contracts/events/settings.workgroup.json` allows it, else None."""
     if not isinstance(body, dict) or not KEYS <= set(body) <= KEYS | OPTIONAL_KEYS:
         return None
-    if "merge_criteria" in body and not _criteria_valid(body["merge_criteria"]):
+    if ("merge_criteria" in body and not _criteria_valid(body["merge_criteria"])) or (
+        "fixed_tasks" in body and not _fixed_tasks_valid(body["fixed_tasks"])
+    ):
         return None
     if not all(isinstance(body.get(name, False), bool) for name in ("separate_duties", "unsigned_commits")):
         return None
@@ -178,14 +193,41 @@ def merge_settings(settings: dict[str, Any], merge: dict[str, Any]) -> dict[str,
     return out
 
 
+def fixed_task_settings(settings: dict[str, Any], items: list[str]) -> dict[str, Any]:
+    """`settings` with each `owner/name=<task_id>` of `items` set in `fixed_tasks` (an empty task ID removes the
+    repository's entry; no entry left: no `fixed_tasks`)."""
+    tasks = dict(settings.get("fixed_tasks", {}))
+    for item in items:
+        name, separator, task = item.partition("=")
+        if not separator:
+            raise PlatformError("invalid_argument", reason="fixed_task_invalid")
+        repo, task = repository(name), task.strip()
+        if task:
+            tasks[repo] = uuid_argument(task)
+        else:
+            tasks.pop(repo, None)
+    if len(tasks) > MAX_REPOSITORIES:
+        raise PlatformError("invalid_argument", reason="too_many")
+    out = {key: value for key, value in settings.items() if key != "fixed_tasks"}
+    return {**out, "fixed_tasks": tasks} if tasks else out
+
+
 def wg_settings(
-    account: Account, wg: str, patterns: list[str] | None, draft: str | None, merge: dict[str, Any] | None = None
+    account: Account,
+    wg: str,
+    patterns: list[str] | None,
+    draft: str | None,
+    merge: dict[str, Any] | None = None,
+    *,
+    fixed: list[str] | None = None,
 ) -> dict[str, Any]:
     shown = current(account, wg)
     wanted = {name: value for name, value in (merge or {}).items() if value is not None}
-    if patterns is None and draft is None and not wanted:
+    if patterns is None and draft is None and not wanted and not fixed:
         return shown
     settings = merge_settings(dict(shown["settings"]), wanted)
+    if fixed:
+        settings = fixed_task_settings(settings, fixed)
     if patterns is not None:
         values: list[str] = []
         for pattern in (item.strip() for item in patterns):
@@ -235,7 +277,7 @@ def _settings(account: Account, args: Any, context: Context) -> dict[str, Any]:
         "separate_duties": args.separate_duties,
         "unsigned_commits": args.unsigned_commits,
     }
-    return wg_settings(account, args.wg, args.protected_branch, args.pr_draft_default, merge)
+    return wg_settings(account, args.wg, args.protected_branch, args.pr_draft_default, merge, fixed=args.fixed_task)
 
 
 def _rename(account: Account, args: Any, context: Context) -> dict[str, Any]:
@@ -292,6 +334,11 @@ def register(tree: Tree) -> None:
     sub.add_argument("--merge-approvals", type=int, help="approving GitHub reviews a merge needs (0: none)")
     sub.add_argument("--separate-duties", choices=["true", "false"])
     sub.add_argument("--unsigned-commits", choices=["true", "false"], help="allow signing none on request (FIX-03)")
+    sub.add_argument(
+        "--fixed-task",
+        action="append",
+        help="owner/name=<task_id>: the repository's fixed task (CI-02), repeatable; owner/name= removes it",
+    )
     sub = tree.command(
         group,
         "rename",
