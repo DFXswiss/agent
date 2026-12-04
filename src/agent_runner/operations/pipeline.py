@@ -95,7 +95,8 @@
    another VM (`session_moved`) - no agent waits for it there any more. A running VM whose guest stays unreachable
    ends the answer after `ANSWER_GIVE_UP_S` of failed rounds (`answer_abandoned operation_id= vm_id=
    reason=guest_unreachable seconds=`) instead of every scan for `ANSWER_WINDOW_S` (the loop of 2026-12-04), and at
-   once when that time would fall beyond `ANSWER_WINDOW_S`, after which no scan comes back to the answer. Both
+   once when that time would fall beyond the last scan of `ANSWER_WINDOW_S` (the window less `PERIOD_S`), after which
+   no scan comes back to the answer. Both
    count as answered; a late final answer still gets its `operation.finished` notice.
 
 `answer(operation_id)` and `wait_answer(operation_id, seconds)` give the current MCP outcome of an operation for
@@ -1214,8 +1215,10 @@ class Pipeline:
         if not delivered:
             first = self.unanswered.setdefault(op.id, self.env.clock())
             waited = self.env.clock() - first
-            # also when the scan would no longer come back to it (`ANSWER_WINDOW_S`): nothing is left behind
-            if waited >= ANSWER_GIVE_UP_S or self.elapsed(op) + ANSWER_GIVE_UP_S - waited >= ANSWER_WINDOW_S:
+            # also when the scan would no longer come back to it (`ANSWER_WINDOW_S`, less the `PERIOD_S` until the next
+            # scan): nothing is left behind
+            deadline = self.elapsed(op) + ANSWER_GIVE_UP_S - waited
+            if waited >= ANSWER_GIVE_UP_S or deadline >= ANSWER_WINDOW_S - PERIOD_S:
                 self.line(
                     f"answer_abandoned operation_id={op.id} vm_id={op.vm_id} reason=guest_unreachable"
                     f" seconds={int(waited)}"

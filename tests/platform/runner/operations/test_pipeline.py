@@ -686,15 +686,17 @@ def test_an_answer_to_a_guest_that_stays_unreachable_is_abandoned_after_a_while(
     run(rig, body)
 
 
-def test_an_answer_the_scan_would_not_come_back_to_is_abandoned_at_once(rig: Rig) -> None:
-    """The first failed round of an answer comes so late that its give-up time lies beyond `ANSWER_WINDOW_S`, after
-    which the scan never looks at it again: it ends in that round instead of being left behind unanswered."""
+@pytest.mark.parametrize("margin", [0.0, pipeline_module.PERIOD_S / 2])
+def test_an_answer_the_scan_would_not_come_back_to_is_abandoned_at_once(rig: Rig, margin: float) -> None:
+    """The first failed round of an answer comes so late that its give-up time lies beyond the last scan of
+    `ANSWER_WINDOW_S` (the window less `PERIOD_S`), after which the scan never looks at it again: it ends in that round
+    instead of being left behind unanswered."""
 
     async def body(env: Any) -> None:
         kit_, _ = await comment_kit(env)
         sid = await kit_.session()
         op_id = await kit_.request(sid, "task.set_title", {"title": "x"})
-        await kit_.age(op_id, pipeline_module.ANSWER_WINDOW_S - pipeline_module.ANSWER_GIVE_UP_S)
+        await kit_.age(op_id, pipeline_module.ANSWER_WINDOW_S - pipeline_module.ANSWER_GIVE_UP_S - margin)
         kit_.guest.answer_errors[:] = [GuestUnreachable("pending")] * 3
         await kit_.pipeline.process(op_id)
         op = await kit_.op(op_id)
