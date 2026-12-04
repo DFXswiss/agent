@@ -70,10 +70,14 @@ release's own environment exists and cannot import it)."""
 MAX_DRAIN_WAIT_S = 900
 """The largest `--wait` of `agent-runner operations drain` (`operations/cli.py` `MAX_WAIT_S`)."""
 STOP_S = 30
-"""How long `stop` waits for the daemon."""
+"""How long `stop` waits for the daemon (a window of this script: the daemon ends within 10 s of SIGTERM)."""
+PG_STOP_S = 30
+"""How long `pg_ctl stop` waits for the cluster (`-t`; a window of this script)."""
 MARGIN_S = 60
-"""Clone, link and start: `DRAIN_WAIT_S` + `STOP_S` + `HEALTH_TIMEOUT_S` + this stay below `MAX_DRAIN_S`, so the
-marker still holds the operations while the new runner is checked."""
+"""Clone, link, start and one health probe (a window of this script). `DRAIN_WAIT_S` + `STOP_S` + `PG_STOP_S` +
+`HEALTH_TIMEOUT_S` + this stay below `MAX_DRAIN_S` (`load_conf`), and the health check of a switch also ends early
+enough for the way back - `STOP_S` + `PG_STOP_S` + this - to stop the new daemon before the marker expires
+(`switch`)."""
 SHA = re.compile(r"^[0-9a-f]{40}$")
 EXIT_OK, EXIT_RED, EXIT_ROLLED_BACK, EXIT_BROKEN, EXIT_IMAGES, EXIT_USAGE = 0, 1, 2, 3, 4, 64
 DEFAULTS = {
@@ -166,7 +170,7 @@ def load_conf(path: Path) -> Conf:
     if any(name not in IMAGE_COMMANDS for name in images) or not all(n.isdigit() for n in numbers):
         raise Red("conf_invalid")
     health, wait = int(values["HEALTH_TIMEOUT_S"]), int(values["DRAIN_WAIT_S"])
-    if wait > MAX_DRAIN_WAIT_S or wait + STOP_S + health + MARGIN_S >= MAX_DRAIN_S:
+    if wait > MAX_DRAIN_WAIT_S or wait + STOP_S + PG_STOP_S + health + MARGIN_S >= MAX_DRAIN_S:
         raise Red("conf_invalid")  # the marker must still hold while the new runner is checked (`drain.py`)
     return Conf(
         base=Path(values["RELEASE_BASE"]),
@@ -313,9 +317,9 @@ def prepare(device: Device, sha: str) -> None:
         device.must(device.as_user(clone), "clone")
     device.must(device.as_user([*git, "fetch", "--quiet", "origin", sha]), "fetch")
     device.must(device.as_user([*git, "cat-file", "-e", f"{sha}^{{commit}}"]), "commit_unknown")
-    if target.exists():  # an earlier prepare that did not finish
-        device.system.run(device.as_user([*git, "worktree", "remove", "--force", str(target)]))
-        device.must(device.as_user(["/bin/rm", "-rf", str(target)]), "stale_release")
+    # whatever an earlier prepare left (a worktree without its marker) goes; nothing there is no failure
+    device.system.run(device.as_user([*git, "worktree", "remove", "--force", str(target)]))
+    device.must(device.as_user(["/bin/rm", "-rf", str(target)]), "stale_release")
     device.must(device.as_user([*git, "worktree", "prune"]), "worktree")
     device.must(device.as_user([*git, "worktree", "add", "--detach", "--quiet", str(target), sha]), "worktree")
     venv = target / ".venv"
@@ -396,7 +400,7 @@ def stop_store(device: Device) -> None:
     (`store/cluster.py` `restart_inherited`). Pattern of `install/update.py` `stop_store_argv`; its failure is ignored
     (a stopped cluster makes `pg_ctl` fail) and `postmaster.pid` decides."""
     data = device.store / "data"
-    device.system.run(device.with_env(["pg_ctl", "-D", str(data), "-m", "fast", "-w", "stop"]))
+    device.system.run(device.with_env(["pg_ctl", "-D", str(data), "-m", "fast", "-w", "-t", str(PG_STOP_S), "stop"]))
     try:
         (data / "postmaster.pid").stat()
     except FileNotFoundError:
@@ -413,10 +417,12 @@ def resume(device: Device, release: Path, drained: str) -> None:
         device.system.out(f"release.drain resume_failed release={release.name[:12]} expires_s={MAX_DRAIN_S}")
 
 
-def healthy(device: Device, sha: str, before: str) -> bool:
+def healthy(device: Device, sha: str, before: str, until: float | None = None) -> bool:
     """The daemon runs and reports a hub connection newer than `before` within `HEALTH_TIMEOUT_S` (the rule and the
-    window of `install/update.py` `wait_healthy`, ADR-074 section 6)."""
+    window of `install/update.py` `wait_healthy`, ADR-074 section 6), and not after `until` (clock time)."""
     deadline = device.system.clock() + device.conf.health_timeout_s
+    if until is not None:
+        deadline = min(deadline, until)
     while True:
         state = device.system.run(["launchctl", "print", f"system/{LABEL}"])
         if state.returncode == 0 and "state = running" in state.stdout:
@@ -443,6 +449,8 @@ def switch(device: Device, sha: str) -> None:
     clone = device.store.with_name(STORE_CLONE)
     # `unknown` until the drain answered: a drain whose answer is unreadable may have set its marker, so it is ended
     drained = "unknown" if drain_supported(device, old) else "unsupported"
+    # the marker holds MAX_DRAIN_S from here: the health check ends in time for the way back to stop the new daemon
+    until = None if drained == "unsupported" else device.system.clock() + MAX_DRAIN_S - STOP_S - PG_STOP_S - MARGIN_S
     try:
         if drained == "unknown":
             drained = drain(device, old)
@@ -456,7 +464,7 @@ def switch(device: Device, sha: str) -> None:
     try:
         switch_link(device, sha)
         start(device)
-        ok = healthy(device, sha, before)
+        ok = healthy(device, sha, before, until)
     except Red as red:
         ok, reason = False, red.reason
     if ok:

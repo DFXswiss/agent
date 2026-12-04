@@ -81,6 +81,9 @@ class FakeDevice:
         self.drain_state = "drained"
         self.resumed: list[str] = []
         self.resume_rc = 0
+        self.drain_takes = 0.0
+        self.bootouts: list[float] = []
+        """The clock time of every `launchctl bootout`."""
         self.image_rc = {"image": 0, "workvm": 0}
         self.diff_rc = 1
         self.fail: dict[str, int] = {}
@@ -135,6 +138,7 @@ class FakeDevice:
         if failed is not None:
             return ru.Done(failed)
         if action == "bootout":
+            self.bootouts.append(self.now)
             self.loaded = self.stuck
             return ru.Done(0)
         if action == "print":
@@ -181,7 +185,8 @@ class FakeDevice:
             Path(argv[-1]).touch()
             return ru.Done(0)
         if word == "env" and "pg_ctl" in argv:
-            assert argv[argv.index("pg_ctl") :] == ["pg_ctl", "-D", str(self.pid.parent), "-m", "fast", "-w", "stop"]
+            stop = ["pg_ctl", "-D", str(self.pid.parent), "-m", "fast", "-w", "-t", "30", "stop"]
+            assert argv[argv.index("pg_ctl") :] == stop
             assert "PATH=/usr/bin" in argv  # the daemon's PATH finds PostgreSQL
             self.pg_stops += 1
             if self.pg_fail_from and self.pg_stops >= self.pg_fail_from:
@@ -221,6 +226,7 @@ class FakeDevice:
             self.resumed.append(release)
             return ru.Done(self.resume_rc)
         if args[:2] == ["operations", "drain"]:
+            self.now += self.drain_takes
             if self.drain_text is not None:
                 return ru.Done(1, self.drain_text)
             fact: dict[str, Any] = {"fact": "runner.operations.drain", "state": self.drain_state}
@@ -432,8 +438,28 @@ def test_the_limits_follow_the_drain_of_the_runner_and_the_defaults_keep_the_mar
     from agent_runner.operations import drain  # noqa: PLC0415
 
     assert (ru.MAX_DRAIN_S, ru.MAX_DRAIN_WAIT_S) == (drain.MAX_DRAIN_S, operations_cli.MAX_WAIT_S)
-    defaults = int(ru.DEFAULTS["DRAIN_WAIT_S"]) + ru.STOP_S + int(ru.DEFAULTS["HEALTH_TIMEOUT_S"]) + ru.MARGIN_S
+    windows = ru.STOP_S + ru.PG_STOP_S + ru.MARGIN_S
+    defaults = int(ru.DEFAULTS["DRAIN_WAIT_S"]) + int(ru.DEFAULTS["HEALTH_TIMEOUT_S"]) + windows
     assert defaults < ru.MAX_DRAIN_S
+    conf = device.base.parent / "boundary.conf"
+    conf.write_text("RELEASE_BASE=/x\nPYTHON=p\nDRAIN_WAIT_S=479\n", encoding="utf-8")  # 1199: the last one allowed
+    assert ru.load_conf(conf).drain_wait_s == 479
+
+
+def test_the_health_check_ends_in_time_for_the_way_back_before_the_drain_expires(device: FakeDevice) -> None:
+    """A drain that took long leaves less than `HEALTH_TIMEOUT_S` of the marker: the check ends early enough that the
+    way back stops the new daemon - and so ends its executors - before the marker could let them run."""
+    conf = device.base.parent / "release.conf"
+    conf.write_text(conf.read_text(encoding="utf-8").replace("HEALTH_TIMEOUT_S=20", "HEALTH_TIMEOUT_S=600"))
+    device.healthy[NEW] = False
+    assert main(device, "prepare", "--commit", NEW) == 0
+    began = device.now
+    device.drain_takes = 520.0  # 520 + 600 would pass the marker's end; the marker's bound ends the check first
+    assert main(device, "switch", "--commit", NEW) == 2
+    first, way_back = device.bootouts
+    assert first >= began + 520
+    assert way_back <= began + ru.MAX_DRAIN_S - ru.STOP_S - ru.PG_STOP_S  # stopped while the marker still holds
+    assert way_back >= began + ru.MAX_DRAIN_S - ru.STOP_S - ru.PG_STOP_S - ru.MARGIN_S  # not earlier than needed
 
 
 def test_a_failed_resume_is_reported_and_the_release_stays_green(device: FakeDevice) -> None:
@@ -585,7 +611,8 @@ def test_preflight_is_red_before_anything_changed(device: FakeDevice, change: st
         ("RELEASE_BASE=/x\nPYTHON=p\nIMAGES=golden other\n", "conf_invalid"),
         ("RELEASE_BASE=/x\nPYTHON=p\nDRAIN_WAIT_S=soon\n", "conf_invalid"),
         ("RELEASE_BASE=/x\nPYTHON=p\nDRAIN_WAIT_S=901\nHEALTH_TIMEOUT_S=10\n", "conf_invalid"),
-        ("RELEASE_BASE=/x\nPYTHON=p\nDRAIN_WAIT_S=900\n", "conf_invalid"),  # 900 + 30 + 600 + 60 >= 1200
+        ("RELEASE_BASE=/x\nPYTHON=p\nDRAIN_WAIT_S=900\n", "conf_invalid"),
+        ("RELEASE_BASE=/x\nPYTHON=p\nDRAIN_WAIT_S=480\n", "conf_invalid"),  # 480 + 30 + 30 + 600 + 60 = 1200
     ],
 )
 def test_a_wrong_configuration_is_red(device: FakeDevice, text: str | None, reason: str) -> None:

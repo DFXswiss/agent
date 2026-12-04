@@ -35,9 +35,10 @@ to `/var/log/agent-runner-release.log`, and a step goes on to its end when the c
 Settings: `/usr/local/etc/agent-runner-release.conf` (root, 0644), `KEY=VALUE` lines: `RELEASE_BASE` (a directory of
 the runner account) and `PYTHON` (Python 3.12) are required; `EXTRAS` (default `platform,login`), `IMAGES` (default
 `golden workvm`; leave out `workvm` on a device without work VMs), `HEALTH_TIMEOUT_S` (600, the window of the own-device
-updater), `DRAIN_WAIT_S` (300, at most 900) and `REPO_URL` are optional; `DRAIN_WAIT_S` + 30 s for the stop +
-`HEALTH_TIMEOUT_S` + 60 s stay below the 1200 s a drain holds, so the held operations wait until the new runner is
-checked (`conf_invalid` otherwise). The runner account, its home and the daemon's settings (its `PATH` finds `pg_ctl`)
+updater), `DRAIN_WAIT_S` (300, at most 900) and `REPO_URL` are optional; `DRAIN_WAIT_S` + 30 s for the daemon's stop
++ 30 s for its PostgreSQL + `HEALTH_TIMEOUT_S` + 60 s stay below the 1200 s a drain holds (`conf_invalid` otherwise),
+and the health check of a switch ends at the latest 120 s before the drain would expire, so the way back stops an
+unhealthy new runner while the held operations still wait. The runner account, its home and the daemon's settings (its `PATH` finds `pg_ctl`)
 come from the installed LaunchDaemon.
 
 ### 2.1 Switch-over (once per device)
