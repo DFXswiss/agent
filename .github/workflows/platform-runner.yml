@@ -3,7 +3,7 @@
 # of tests/platform run in shards on ubuntu, each with four xdist workers; the Linux-only guest tests run in the
 # reusable workflow platform-guest-linux.yml; `combine` merges their coverage and holds the 100 % gate of
 # .coveragerc-platform. Lint and types: platform-static.yml; the web client: platform-web.yml. Every job stays under
-# ten minutes (shards, docs and guest at most 9, scope and combine 2).
+# ten minutes (shards, docs and guest at most 9, scope 3, combine 2).
 #
 # `combine` is a required check of the pull-request lifecycle (.github/pr-guard.json): the guard marks no pull request
 # ready without it, so every pull request into develop runs this workflow, drafts included (a ready event that the guard itself
@@ -11,8 +11,8 @@
 # the organization shares, `scope` reads the pull request's file list: a pull request that changes only Markdown files
 # runs one job with the top-level tests of tests/platform (the documentation, hygiene and rule checks) and the test
 # files (test_*.py) of tests/platform that name a changed file, instead of the twelve shards and the guest tests; when
-# more than 15 test files name the changed files, or any other file changed, everything runs. A push to develop always
-# runs everything.
+# a helper module or conftest.py of tests/platform names a changed file, more than 15 test files name the changed
+# files, or any other file changed, everything runs. A push to develop always runs everything.
 #
 # A fork's pull request runs here on GitHub-hosted runners, with the read-only token of `permissions` below and no
 # secret: nothing in this workflow reads one. A run GitHub holds for approval is approved by the guard only after its
@@ -69,14 +69,17 @@ jobs:
               esac
             done <<< "$files"
             if [ "$code" = false ]; then
-              # the test files of tests/platform that name a changed Markdown file; more than 15 of them (a document
-              # many tests cite) run the shards instead, which one job could not finish
-              readers=$(
+              # every Python file of tests/platform that names a changed Markdown file; a helper module or conftest.py
+              # among them (whose importing tests do not name the file), or more than 15 test files (a document many
+              # tests cite, which one job could not finish), runs the shards instead
+              named=$(
                 while IFS= read -r file; do
-                  grep -rlF --include='test_*.py' -e "$(basename "$file")" tests/platform || true
-                done <<< "$files" | sort -u | tr '\n' ' '
+                  grep -rlF --include='*.py' -e "$(basename "$file")" tests/platform || true
+                done <<< "$files" | sort -u
               )
-              if [ "$(wc -w <<< "$readers")" -gt 15 ]; then
+              readers=$(grep -E '(^|/)test_[^/]*\.py$' <<< "$named" | tr '\n' ' ' || true)
+              if { [ -n "$named" ] && grep -qvE '(^|/)test_[^/]*\.py$' <<< "$named"; } \
+                  || [ "$(wc -w <<< "$readers")" -gt 15 ]; then
                 code=true
                 readers=""
               fi
@@ -169,8 +172,8 @@ jobs:
   docs:
     # A pull request that changes only Markdown files: the top-level tests of tests/platform (links, ADR index, concept,
     # key model, text rules, the repository's rules) and the test files `scope` found that name a changed file (for
-    # example the tests of images/harness/RULES.md or docs/platform/measurements/M0.md; at most 15, else the shards
-    # run), without coverage.
+    # example the tests of docs/platform/measurements/M0.md or CONTRIBUTING.md; at most 15 and no helper module naming
+    # it, else the shards run), without coverage.
     needs: scope
     if: needs.scope.outputs.code == 'false'
     runs-on: ubuntu-latest

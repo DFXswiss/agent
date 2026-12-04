@@ -105,8 +105,8 @@ reconciles when any of these workflows completes (`workflow_run`).
   wallet-api. Since then a pull request starts only the jobs that decide something about it (07-testing.md section 8):
   path filters for the static and web gates; the platform suite for every pull request, drafts included, because its
   `combine` is required for Ready (the guard's own ready event would start no run), but for Markdown files alone only
-  one job with the top-level tests of `tests/platform` and the test files that name a changed file (at most 15, else
-  the whole suite); the legacy suite only when a legacy file, `scripts/pytest_shard.py` or a workflow file changed. `develop`
+  one job with the top-level tests of `tests/platform` and the test files that name a changed file (at most 15 and
+  no helper module naming it, else the whole suite); the legacy suite only when a legacy file, `scripts/pytest_shard.py` or a workflow file changed. `develop`
   runs everything. The guard keeps at most one waiting run per pull request at the level of its workflow. A fork's
   pull request runs the required workflows on GitHub-hosted runners with a read-only token and no secret; a run GitHub
   holds for approval is approved by the guard only after its review gate.

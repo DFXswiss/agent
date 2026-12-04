@@ -429,9 +429,12 @@ paths; `platform-runner` for every pull request, drafts included, because its `c
 pull-request lifecycle (`.github/pr-guard.json`) and the guard marks no pull request ready without it (the ready event
 the guard causes with the job token would start no run), but for a change of Markdown files alone only one job with
 the top-level tests of `tests/platform` and the test files (`test_*.py`) of `tests/platform` that name a changed file
-(for example the tests of `images/harness/RULES.md` or `docs/platform/measurements/M0.md`) instead of the twelve shards
-and the guest tests; when more than 15 test files name the changed files (a document many tests cite, such as a
-`README.md` or `03-api.md`), or any other file changed, also a JSON file under `docs/`, the whole suite runs;
+(for example the tests of `docs/platform/measurements/M0.md` or `CONTRIBUTING.md`) instead of the twelve shards
+and the guest tests; when a helper module or `conftest.py` of `tests/platform` names a changed file (its importing
+tests need not name it, for example `runner/github/comment_texts.py` and `examples/a38-review-comments.md`, or
+`guest/sessions/conftest.py` and `images/harness/RULES.md`), more
+than 15 test files name the changed files (a document many tests cite, such as a `README.md` or `03-api.md`), or any
+other file changed, also a JSON file under `docs/`, the whole suite runs;
 and the legacy suite of `test` only when a file outside the platform areas of ADR-001, `scripts/pytest_shard.py` or a
 workflow file changed (`tests/test_a38_policy_manifest.py` compares every workflow's jobs with `.github/a38.json`; its
 required check `pytest` passes without the suite otherwise). Both workflows read the pull request's file list, old
