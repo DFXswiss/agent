@@ -247,12 +247,14 @@ def test_a_row_kept_by_the_scope_order_gives_way_to_the_next_later_signed_event(
         env.world.add_event(WG, 1, settings_event(env, "before", "2026-11-21T12:10:00.000Z", STRICT))
         await pull(env)
         found, rows = await stored_settings(env)
-        assert found.repositories == frozenset() and rows == [(kept["header"]["id"], 7)]
+        assert found.repositories == frozenset()
+        assert rows == [(kept["header"]["id"], 7)]
         later = settings_event(env, "after", "2026-11-21T12:20:00.001Z", STRICT)
         env.world.add_event(WG, 2, later)
         await pull(env)
         found, rows = await stored_settings(env)
-        assert found == STRICT_SETTINGS and rows == [(later["header"]["id"], 2)]
+        assert found == STRICT_SETTINGS
+        assert rows == [(later["header"]["id"], 2)]
 
     run(rig, body)
 
