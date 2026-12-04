@@ -1,6 +1,7 @@
 // "Add several subscriptions" (KOR-73, ADR-100 section 2): one row per subscription (label, address, its own mailbox,
-// the data of a new account), one choice of the organizations that may use them, and one button that starts every
-// login at once on a device that runs logins side by side (`addSubscriptions`, each in its own sandbox and slot). The
+// the data of a new account; at most `MAX_BATCH` rows), one choice of the organizations that may use them, and one
+// button that starts every login, paced, on a device that runs logins side by side (`addSubscriptions`, each in its
+// own sandbox and slot). The
 // progress of each subscription is shown in its row (`LoginRequest`: stages, the check for humans, link and code,
 // done or failed); "again" restarts the login of that row alone (its record exists by then).
 import { type FormEvent, useCallback, useState } from 'react';
@@ -8,6 +9,7 @@ import {
   type BatchEntry,
   type BatchStarted,
   addSubscriptions,
+  MAX_BATCH,
   startSubscriptionLogin,
   subscriptionDevices,
 } from '../../core/credentials/subscriptions';
@@ -215,6 +217,7 @@ export function AddSeveral({ onAdded, onClose }: { readonly onAdded: () => void;
           <button
             type="button"
             className={BUTTON}
+            disabled={rows.length >= MAX_BATCH}
             onClick={() => setRows([...rows, emptyRow(Math.max(...rows.map((row) => row.key)) + 1)])}
             data-testid="subbatch.add-row"
           >

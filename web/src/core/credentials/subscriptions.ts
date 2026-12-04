@@ -478,28 +478,40 @@ export type BatchStarted =
   | { readonly subscriptionId: string; readonly prepared: PreparedRequest }
   | { readonly subscriptionId: string; readonly error: string };
 
-/** Starts one login per entry at once on a parallel device (module comment); each entry has its own outcome. */
-export function addSubscriptions(
+/** The rows of one batch at most: the subscriptions a user may hold (`agent_hub.credentials.records`). */
+export const MAX_BATCH = 200;
+
+/** The pause between two starts of a batch: a start is two requests (the record, then the login), and a batch starts
+ *  at most 300 requests a minute, half of what the hub allows a browser session (as `subscriptions add-many`). */
+export const START_SPACING_MS = 400;
+
+const pause = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms));
+
+/** Starts one login per entry on a parallel device (module comment), one after another `START_SPACING_MS` apart; each
+ *  entry has its own outcome. */
+export async function addSubscriptions(
   context: RequestsContext,
   device: string,
   entries: readonly BatchEntry[],
+  wait: (ms: number) => Promise<void> = pause,
 ): Promise<BatchStarted[]> {
-  return Promise.all(
-    entries.map(async (entry): Promise<BatchStarted> => {
-      const subscriptionId = newSubscriptionId();
-      const input: LoginInput = {
-        subscriptionId,
-        mode: entry.record.mailbox === undefined ? 'manual' : 'automatic',
-        create: entry.record,
-        ...(entry.account !== undefined && { account: entry.account }),
-      };
-      try {
-        return { subscriptionId, prepared: await startSubscriptionLogin(context, device, input, true) };
-      } catch (error) {
-        return { subscriptionId, error: errorCode(error) };
-      }
-    }),
-  );
+  const found: BatchStarted[] = [];
+  for (const [index, entry] of entries.entries()) {
+    if (index > 0) await wait(START_SPACING_MS);
+    const subscriptionId = newSubscriptionId();
+    const input: LoginInput = {
+      subscriptionId,
+      mode: entry.record.mailbox === undefined ? 'manual' : 'automatic',
+      create: entry.record,
+      ...(entry.account !== undefined && { account: entry.account }),
+    };
+    try {
+      found.push({ subscriptionId, prepared: await startSubscriptionLogin(context, device, input, true) });
+    } catch (error) {
+      found.push({ subscriptionId, error: errorCode(error) });
+    }
+  }
+  return found;
 }
 
 // --- changes by the owner ---

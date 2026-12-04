@@ -13,8 +13,10 @@ import {
   isMailbox,
   isSubscriptionRecord,
   loadSubscriptions,
+  MAX_BATCH,
   newRecordBody,
   setSubscriptionMailbox,
+  START_SPACING_MS,
   startSubscriptionLogin,
   parallelAvailable,
   subscriptionDevices,
@@ -259,14 +261,24 @@ describe('the parallel login', () => {
     expect(t.client.of('POST /v1/device-requests')).toHaveLength(0);
   });
 
-  it('starts several logins at once, each with its own outcome', async () => {
+  it('starts several logins one after another, paced, each with its own outcome', async () => {
     const { t, hub } = await world();
     accept(t);
-    const started = await addSubscriptions(t.context, t.device.id, [
-      { record: { name: 'One', mailbox: MAILBOX, orgs: [ORG] }, account: { name: 'Ada' } },
-      { record: { name: 'Two' } },
-      { record: { name: '' } },
-    ]);
+    const waits: number[] = [];
+    const started = await addSubscriptions(
+      t.context,
+      t.device.id,
+      [
+        { record: { name: 'One', mailbox: MAILBOX, orgs: [ORG] }, account: { name: 'Ada' } },
+        { record: { name: 'Two' } },
+        { record: { name: '' } },
+      ],
+      async (ms) => void waits.push(ms),
+    );
+    // a pause between two starts: two requests a start at 300 a minute (2026-12-04, batches of up to 200)
+    expect(waits).toEqual([START_SPACING_MS, START_SPACING_MS]);
+    expect(START_SPACING_MS).toBe((2 * 60_000) / 300);
+    expect(MAX_BATCH).toBe(200);
     expect(started.map((item) => ('prepared' in item ? 'started' : item.error))).toEqual([
       'started',
       'started',

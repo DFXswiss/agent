@@ -135,7 +135,18 @@ describe('adding one subscription on a parallel device', () => {
 });
 
 describe('adding several subscriptions', () => {
-  it('starts every login at once and shows the progress of each', async () => {
+  it('takes at most 200 rows, the subscriptions a user may hold', async () => {
+    await page();
+    fireEvent.click(await screen.findByTestId('submanage.add-several'));
+    const add = screen.getByTestId('subbatch.add-row');
+    for (let rows = 2; rows < 200; rows += 1) fireEvent.click(add);
+    expect(screen.getByTestId('subbatch.entry.199')).toBeVisible();
+    expect(add).toBeDisabled();
+    fireEvent.click(screen.getByTestId('subbatch.entry.199.remove'));
+    expect(add).toBeEnabled();
+  }, 120_000);
+
+  it('starts every login, paced, and shows the progress of each', async () => {
     const { t, hub, d } = await page();
     fireEvent.click(await screen.findByTestId('submanage.add-several'));
     const start = screen.getByTestId('subbatch.start');

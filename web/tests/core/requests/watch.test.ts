@@ -4,7 +4,13 @@ import { describe, expect, it, vi } from 'vitest';
 import { HubError } from '../../../src/core/net/signedFetch';
 import { applyFrame, frameHandlers } from '../../../src/core/net/frames';
 import type { PreparedRequest, RequestView } from '../../../src/core/requests/client';
-import { ended, watchRequest } from '../../../src/core/requests/watch';
+import {
+  ended,
+  FALLBACK_READS_PER_MINUTE,
+  POLL_MS,
+  tickEvery,
+  watchRequest,
+} from '../../../src/core/requests/watch';
 import { noteResponse } from '../../../src/core/store/slices/requests';
 import { taskWorld } from '../tasks/world';
 
@@ -130,15 +136,52 @@ describe('watchRequest', () => {
     try {
       const t = await taskWorld();
       t.client.on(`GET /v1/device-requests/${ID}`, () => view('pending'));
-      const stop = watchRequest(t.context, prepared, { onView: () => undefined, pollMs: 100 });
-      await vi.advanceTimersByTimeAsync(250);
+      const stop = watchRequest(t.context, prepared, { onView: () => undefined, pollMs: 200 });
+      await vi.advanceTimersByTimeAsync(450);
       expect(t.client.of(`GET /v1/device-requests/${ID}`)).toHaveLength(3);
       stop();
-      await vi.advanceTimersByTimeAsync(250);
+      await vi.advanceTimersByTimeAsync(450);
       expect(t.client.of(`GET /v1/device-requests/${ID}`)).toHaveLength(3);
     } finally {
       vi.useRealTimers();
     }
+  });
+
+  it('keeps the fallback reads of all open watches within the budget: 200 logins of one batch', async () => {
+    // 2026-12-04: "add several" follows up to 200 logins; every 3 s each would be 4000 reads a minute
+    expect(FALLBACK_READS_PER_MINUTE).toBe(300);
+    expect([1, 15, 16, 200].map((open) => tickEvery(open, POLL_MS))).toEqual([1, 1, 2, 14]);
+    expect((200 * 60_000) / (tickEvery(200, POLL_MS) * POLL_MS)).toBeLessThanOrEqual(FALLBACK_READS_PER_MINUTE);
+    const t = await taskWorld();
+    t.client.on(`GET /v1/device-requests/${ID}`, () => view('pending'));
+    const reads = () => t.client.of(`GET /v1/device-requests/${ID}`).length;
+    const m = manualTimer();
+    const open = () => watchRequest(t.context, prepared, { onView: () => undefined, timer: m.timer });
+    const stops = Array.from({ length: 16 }, open);
+    await settle();
+    expect(reads()).toBe(16); // each reads once at start
+    // 16 open: every second tick reads
+    m.ticks[0]!();
+    await settle();
+    expect(reads()).toBe(16);
+    m.ticks[0]!();
+    await settle();
+    expect(reads()).toBe(17);
+    // one left: every tick again; a stopped watch counts no more, also when stopped twice
+    for (const stop of stops.slice(1)) stop();
+    stops[1]!();
+    m.ticks[0]!();
+    await settle();
+    expect(reads()).toBe(18);
+    // a growing seq is read at once, whatever the budget
+    stops[0]!();
+    const again = Array.from({ length: 16 }, open);
+    await settle();
+    const before = reads();
+    applyFrame(t.store, 'device_response', { request_id: ID, seq: 1 }, 0, frameHandlers());
+    await settle();
+    expect(reads()).toBe(before + 16);
+    for (const stop of again) stop();
   });
 });
 
