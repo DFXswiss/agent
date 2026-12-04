@@ -38,10 +38,10 @@ print(" ".join(map(str, found)))
 """
 
 
-def test_the_guard_refuses_a_default_start(no_fork: list[str]) -> None:
-    """Without the starter `subprocess` forks (`close_fds=True`): the guard of these tests refuses it."""
+def test_the_guard_refuses_a_start_that_forks(no_fork: list[str]) -> None:
+    """A start `subprocess` makes with `fork` on every supported version (`preexec_fn`) fails under the guard."""
     with pytest.raises(AssertionError, match="fork"):
-        subprocess.run([SH, "-c", "true"], check=False)
+        subprocess.run([SH, "-c", "true"], preexec_fn=os.getpid, check=False)
     assert no_fork == []
 
 
@@ -140,6 +140,9 @@ def test_start_can_kill_a_child(no_fork: list[str]) -> None:
         ({"stderr": 2}, "stderr"),
         ({"stdin": subprocess.STDOUT}, "stdin"),
         ({"stdout": subprocess.STDOUT}, "stdout"),
+        ({"stdin": -4}, "stdin"),
+        ({"stdout": -4}, "stdout"),
+        ({"stderr": -4}, "stderr"),
         ({"stdout": subprocess.DEVNULL, "stderr": subprocess.STDOUT}, None),
         ({"stderr": subprocess.STDOUT}, "stderr"),
     ],
@@ -205,7 +208,7 @@ def test_an_unreadable_descriptor_listing_is_refused(
 
 
 def test_a_descriptor_that_cannot_be_sealed_is_refused(monkeypatch: pytest.MonkeyPatch, no_fork: list[str]) -> None:
-    """Only a descriptor closed in the meantime (`EBADF`) may be skipped; any other failure would leave it inheritable."""
+    """Only a descriptor closed in the meantime (`EBADF`) may be skipped; another failure would leave it inheritable."""
     read, write = os.pipe()
     real = os.set_inheritable
 
