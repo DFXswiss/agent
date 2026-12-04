@@ -1341,12 +1341,17 @@ Without a switch by hand the VM stays on its version; a switch continues the ses
   last seen, agent version, assigned workgroups (chips bounded as in §7.1) or **"Whole organization"**, two capacity
   bars of one style, one under the other – memory ("229 of 488 GiB memory in use") and, when the runner reports its
   load, CPU ("CPU load 60 of 36 cores · limit 34": the 1-minute load and the bound up to which the device starts new
-  VMs, in cores) – each red while that input is short by the runner's rule (DEVICE-CPU; the memory bar of a runner
-  that does not report its free memory follows `capacity_low`), the **capacity-low badge** when `capacity_low`
-  (`03-api.md` §4.6.2) with its reason ("Capacity low: CPU", "…: memory", "…: CPU and memory"; without a reason for a
-  runner that reports neither input) and its (i): the rule with the device's load, bound, free memory and threshold
-  (the load per core in percent when the runner does not report its cores; an (i) still open when a poll ends the
-  warning stays and says that the warning has ended), and the details CPUs (only while there is no CPU bar, which names the cores; §12.3b), memory, free disk, running
+  VMs, in cores) – the CPU bar red while the CPU is over its bound, the memory bar red while the hub names the really
+  free memory (or an older runner's VM slots) short (`capacity_reasons`, CAPACITY-STATE; a hub that names no reasons:
+  `capacity_low`) – and under the memory bar the memory promised to the VMs and the VMs waiting in the device's queue
+  ("16.4 of at most 56 GiB promised to VMs · Queue: 2 VMs with 16 GiB"), so measured use and promise stand apart, the
+  **capacity-low badge** when `capacity_low` (`03-api.md` §4.6.2) with what the hub found short ("Capacity low: CPU",
+  "…: memory", "…: CPU and memory", "All VM places promised", "Work VMs waiting for memory: 2", "…: VM places"; red
+  while the host itself is short, amber for the promise and the queue; the plain "Capacity low" from a hub that names
+  no reasons; the client decides no reason itself) and its (i): the rule with the device's load, bound, really free
+  memory, promise, queue and threshold, each with the hub's verdict (the load per core in percent when the runner does
+  not report its cores; an (i) still open when a poll ends the warning stays and says that the warning has ended); the
+  monitoring and fleet pages name the same reasons in their badge, and the details CPUs (only while there is no CPU bar, which names the cores; §12.3b), memory, free disk, running
   VMs, active sessions, the limits "sessions per VM" and "VMs" and, per VM, its workgroup and sessions ("vm-… ·
   Research · 3 of 16 sessions") (ADR-075); for a platform device the line "Organizations served: 12" and, when it joined this
   organization by itself, "Joined by itself, without an assignment by an admin" (`serves` of the hub's list, ADR-471;

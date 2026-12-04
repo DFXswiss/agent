@@ -14,7 +14,7 @@
 import type { PlatformState } from '../log/platform';
 import { isSample, type MetricSample } from '../monitoring/overview';
 import { HubError, type SignedClient } from '../net/signedFetch';
-import { type Capacity, isCapacity } from '../org/capacity';
+import { type Capacity, type CapacityReason, capacityReasons, isCapacity } from '../org/capacity';
 import { withNameHint } from '../org/name-hint';
 import { isRecord } from '../registry';
 
@@ -41,6 +41,8 @@ export interface FleetDevice {
   readonly agent_version: string;
   readonly capacity: Capacity;
   readonly capacity_low: boolean;
+  /** What the hub found short (`capacityReasons`, CAPACITY-STATE; null from an older hub). */
+  readonly capacity_reasons: readonly CapacityReason[] | null;
   readonly name_hint?: string;
   readonly latest: MetricSample | null;
   /** The sample before `latest` from an earlier read (`carryFleet`), for the network rate. */
@@ -115,6 +117,7 @@ function device(item: unknown): FleetDevice | null {
     agent_version: item.agent_version,
     capacity: item.capacity,
     capacity_low: item.capacity_low,
+    capacity_reasons: capacityReasons(item.capacity_reasons),
     ...withNameHint(item.name_hint),
     latest,
     previous: null,

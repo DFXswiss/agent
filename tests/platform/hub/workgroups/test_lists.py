@@ -38,12 +38,14 @@ def test_workgroup_lists_devices_and_members(desk: Desk) -> None:
         "online": True,
         "capacity": CAPACITY,
         "capacity_low": False,
+        "capacity_reasons": [],
         "assigned_via": "workgroup",
         "vms": [],
     }
     assert body["placement"] is None
     assert devices[desk.scene.other_device.id]["online"] is False
     assert devices[desk.scene.other_device.id]["capacity_low"] is True
+    assert devices[desk.scene.other_device.id]["capacity_reasons"] == ["slots"]
     members = {item["user_id"]: item["access"] for item in body["members"]}
     assert members == {desk.scene.admin.id: "write", desk.scene.writer.id: "write", desk.scene.reader.id: "read"}
     default = desk.scene.reader.browser.get(f"/v1/workgroups/{desk.scene.draft.default_wg}").json()
@@ -73,9 +75,10 @@ def test_device_lists_carry_the_cpu_load_and_warn_by_the_runners_rule(desk: Desk
         reader.get(f"/v1/orgs/{desk.org}/devices").json()["devices"],
     ):
         found = {item["device_id"]: item for item in listed}
-        assert (found[desk.scene.device.id]["capacity"], found[desk.scene.device.id]["capacity_low"]) == (busy, True)
+        mine = found[desk.scene.device.id]
+        assert (mine["capacity"], mine["capacity_low"], mine["capacity_reasons"]) == (busy, True, ["cpu"])
         other = found[desk.scene.other_device.id]
-        assert (other["capacity"], other["capacity_low"]) == (calm, False)
+        assert (other["capacity"], other["capacity_low"], other["capacity_reasons"]) == (calm, False, [])
 
 
 def test_device_lists_carry_the_proposed_hardware_name(desk: Desk) -> None:
@@ -133,8 +136,8 @@ def test_candidates_are_ordered_by_availability(world: World, fleet: Fleet) -> N
     first = body["candidates"][0]
     assert first["platform_seq"] == many[1]
     assert first["pub"] == many[0].pub
-    assert (first["online"], first["capacity_low"]) == (True, False)
-    assert body["candidates"][3]["capacity_low"] is True
+    assert (first["online"], first["capacity_low"], first["capacity_reasons"]) == (True, False, [])
+    assert (body["candidates"][3]["capacity_low"], body["candidates"][3]["capacity_reasons"]) == (True, ["slots"])
     assert body["candidates"][4]["online"] is False
 
 
@@ -173,6 +176,7 @@ def test_org_devices(world: World, fleet: Fleet) -> None:
                 "agent_version": "0.1.0",
                 "capacity": capacity(0),
                 "capacity_low": True,
+                "capacity_reasons": ["slots"],
                 "assigned_wgs": [draft.default_wg],
                 "assigned_org": False,
                 "vms": [],

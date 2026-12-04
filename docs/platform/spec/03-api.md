@@ -369,10 +369,16 @@ stopped the session. Refusals in a row for the same prompts (sessions refused be
 ran, on whichever device (§4.6.3; a refused session never ran an agent).
 Capacity warning: the device carries `capacity_low:true` in all device lists (UI badge) when its CPU or its memory is
 short by the runner's own rule (`contracts/changes/DEVICE-CPU.md`): the CPU load over the admission's bound
-(`cpu_load_pct > cpu_load_max_pct`) or less than 10 % of the RAM above the reserve free for a new VM
-(`memory_free_mib * 10 < vm_memory_budget_mib`; a device without that RAM is short); the web names the reason from the
-same inputs. A runner that does not report these inputs yet is judged by its VM slots: `vm_slots_free /
-vm_slots_total < 0.1`. Such a runner (ADR-364) derives both counters from the bytes of the real host -
+(`cpu_load_pct > cpu_load_max_pct`) or less than 10 % of the RAM above the reserve free for a new VM once the work VMs
+waiting in its queue have their RAM (`(memory_free_mib - memory_queued_mib) * 10 < vm_memory_budget_mib`; a device
+without that RAM is short). Next to it every device list carries `capacity_reasons`, what the hub found short
+(`contracts/changes/CAPACITY-STATE.md`, `scheduler.core.Capacity.reasons`; each figure short below a tenth of the RAM
+above the reserve): `cpu`; `memory` – the RAM really free (`memory_measured_free_mib`) is short; `promised` – the RAM
+is free, but the room the promise to the VMs leaves (`memory_free_mib` below the measured figure) is not; `queued` –
+neither, but the waiting work VMs will take the free RAM; `slots` – see below. Web and agent tool show these reasons;
+they decide none themselves. A runner that does not report these inputs yet is judged by its VM slots: `vm_slots_free /
+vm_slots_total < 0.1` (`slots`); a runner before CAPACITY-STATE reports `memory_free_mib` already less its queue and no
+`memory_measured_free_mib` (a short figure is `memory`). Such a runner (ADR-364) derives both counters from the bytes of the real host -
 `vm_slots_total` the VMs of its default size the RAM above the reserve holds, `vm_slots_free` those that fit into what
 is really free now, and 0 while its CPU is over its bound - so that warning says that the host is really short as
 well, but not why; `vm_memory_used_mib` is the memory the host really uses. The metric of the same warning (alert

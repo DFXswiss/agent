@@ -1515,6 +1515,9 @@
         "capacity_low": {
           "type": "boolean"
         },
+        "capacity_reasons": {
+          "$ref": "../common.json#/$defs/capacity_reasons"
+        },
         "assigned_via": {
           "type": "string",
           "enum": [

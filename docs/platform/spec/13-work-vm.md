@@ -569,8 +569,9 @@ machine-id at first boot (cloud-init new instance-id).
   boot that follow are no wait). Both are the release's operational check (runbooks/work-vms.md §4).
 - Pace (owner, 2026-12-03): a busy CPU (the 1-minute load over the admission's bound) holds a work VM back only while
   another start boots - the starts go one after the other at the host's pace; a workgroup VM, a CI VM and the pool
-  refill keep the hard bound. The device's heartbeat leaves the RAM of its waiting work VMs out of `memory_free_mib`, so
-  the hub places new sessions on another device while this one has a queue.
+  refill keep the hard bound. The device's heartbeat reports the RAM of its waiting work VMs (`memory_queued_mib`), and
+  the hub leaves it out of the device's free RAM, so it places new sessions on another device while this one has a
+  queue; its warning then names the queue (`queued`, CAPACITY-STATE), not the memory.
 - Scale: one device holds as many work VMs as its measured room admits (ADR-364: the RAM above the reserve with the
   bounded overcommit, less what the workgroup VMs hold); more parallel agents need more execution devices (ADR-059
   decision 11).
