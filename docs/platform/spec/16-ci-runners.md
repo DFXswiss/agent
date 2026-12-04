@@ -322,7 +322,7 @@ es gibt einen task, der task ist auf einen pr verknüpft, die ci läufe hängen 
 So every job has a task, a workgroup and an organization: it is a workload of that task, like a test run
 ([A9](../KONZEPT.md#a-9)), not an infrastructure workload and not a technical workgroup. Job audit
 ([§6 Punkt 4](../KONZEPT.md#k-6-b4), [§11](../KONZEPT.md#k-11)): every taken, refused and ended job leaves an audit
-row `ci.job` with time, device, task, workgroup, target (run and request ID) and result; a job that is not taken is a
+row `ci.job` with time, device, task, workgroup, target (an opaque ID, §18.1) and result; a job that is not taken is a
 blocked attempt ([§10 Punkt 8](../KONZEPT.md#k-10-b8)) and is written under the repository's fixed task (§17.6). It has
 no session of its own; the session that bears its runtime is the one that created the pull request.
 [E-09](../KONZEPT.md#e-09) (no monitoring inside the work VM) holds for CI VMs too: nothing is measured inside them.
@@ -1396,8 +1396,12 @@ of `agent-runner` behind the local socket. No GitHub Actions, no GitHub runner, 
    file lists no release above its seed, `changed` with "the review decides which files are unreleased"; then a rename
    passes when its bytes stay (an ID file may change only its `-- requires:` lines), an edited one stays `changed`.
 
-Billing, audit and monitoring as in §17.6 with these changes: the audit target is `pull:<number>:<head 12>` (and
-`:<check name>` for a check), stages `accepted` (a head whose checks run), `refused`, `ended` (one per check, result
+Billing, audit and monitoring as in §17.6 with these changes: the audit target is an opaque keyed ID, `ci:<24 hex>`
+for a head and `ci:<24 hex>:<8 hex>` for one of its checks (HMAC-SHA-256 of repository, pull request number, head SHA
+and check name under a random key the controller keeps in memory and draws anew at each start; `controller.target_of`).
+The hub sees no pull request number, commit or check name ([04-crypto.md §7](04-crypto.md#7-what-the-hub-sees-in-plaintext-exhaustive)):
+the runner's CI area and the hub's outbox refuse any other `ci.job` target, and only the controller's own log line
+`ci.audit` ties a target to its pull request number on the device. Stages `accepted` (a head whose checks run), `refused`, `ended` (one per check, result
 the check's state); metrics `agent_ci_heads_accepted_total`, `agent_ci_heads_refused_total{reason}`,
 `agent_ci_definitions_invalid_total`, `agent_ci_checks_deferred_total`, `agent_ci_checks_ended_total{state}`,
 `agent_ci_check_failures_total{stage}`, `agent_ci_github_errors_total{call}`, `agent_ci_checks_running`,

@@ -124,7 +124,7 @@ def test_the_task_serves_the_area_until_the_daemon_stops(home: Path, monkeypatch
         await link.call(
             "audit",
             task_id="0193000c-0000-7000-8000-0000000000c3",
-            target_id="pull:1:a",
+            target_id="ci:" + "0" * 24,
             result="denied",
             detail=detail,
         )

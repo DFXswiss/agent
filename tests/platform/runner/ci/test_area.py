@@ -16,6 +16,7 @@ from psycopg.types.json import Jsonb
 
 from agent_runner.admission import CI
 from agent_runner.ci.area import UNPACK_SCRIPT, Area, bearer
+from agent_runner.ci.controller import target_of
 from agent_runner.ci.link import LinkRefused
 from agent_runner.operations.extensions import OperationFailed
 from agent_runner.store.migrate import migrate
@@ -515,7 +516,7 @@ def test_audit_rows_go_through_the_outbox_with_ids_only(world: World) -> None:
         "duration_ms": None,
         "workvm_id": None,
     }
-    target = f"pull:7:{SHA[:12]}"
+    target = target_of(b"k" * 32, REPO, 7, SHA)
 
     async def body(area: Area, audits: list[Mapping[str, Any]]) -> None:
         await area.handle("audit", {"task_id": PR_TASK, "target_id": target, "result": "denied", "detail": detail})
@@ -532,6 +533,9 @@ def test_audit_rows_go_through_the_outbox_with_ids_only(world: World) -> None:
         for bad in (
             {"task_id": "x", "target_id": target, "result": "ok", "detail": detail},
             {"task_id": PR_TASK, "target_id": "bad target", "result": "ok", "detail": detail},
+            {"task_id": PR_TASK, "target_id": f"pull:7:{SHA[:12]}", "result": "ok", "detail": detail},
+            {"task_id": PR_TASK, "target_id": f"pull:7:{SHA[:12]}:unit", "result": "ok", "detail": detail},
+            {"task_id": PR_TASK, "target_id": f"{target}:unit", "result": "ok", "detail": detail},
             {"task_id": PR_TASK, "target_id": target, "result": "maybe", "detail": detail},
             {"task_id": PR_TASK, "target_id": target, "result": "ok", "detail": {**detail, "repo": REPO}},
             {"task_id": PR_TASK, "target_id": target, "result": "ok", "detail": "x"},

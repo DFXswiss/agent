@@ -66,6 +66,14 @@ def test_every_valid_outbox_audit_fixture_is_a_row_the_hub_stores() -> None:
         assert audit_refusal(load_json(path)) is None, path.name
 
 
+def test_a_ci_job_target_that_is_not_opaque_is_refused_by_the_outbox_model() -> None:
+    """Spec 16 section 18.1: `ci.job` names a head or check by an opaque ID, never by number, commit or check name;
+    the contract refuses the fixture in `test_schemas.py`, the hub's model here."""
+    old = load_json(CONTRACTS / "fixtures" / "outbox" / "audit" / "invalid" / "ci-job-target-not-opaque.json")
+    assert audit_refusal(old) == "outbox model: request_invalid"
+    assert audit_refusal({**old, "target_id": "ci:" + "0a" * 12 + ":1b2c3d4e"}) is None
+
+
 def test_every_audit_action_with_a_detail_schema_has_keys_the_chain_accepts() -> None:
     """The hub's own rows pass `validate_row` as well; a key the guard refuses would fail every append of it."""
     refused = {

@@ -16,6 +16,7 @@ import pytest
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric import rsa
 
+from agent_runner.ci.area import TARGET
 from agent_runner.ci.controller import (
     ARCHIVE_KEEP_S,
     Controller,
@@ -193,7 +194,8 @@ def test_an_agent_pull_request_is_checked_and_its_statuses_follow_the_checks(tmp
     stages = [(audit["task_id"], audit["detail"]["stage"], audit["result"]) for audit in link.audits]
     assert stages == [(PR_TASK, "accepted", "ok"), (PR_TASK, "ended", "ok"), (PR_TASK, "ended", "failed")]
     ended = link.audits[1]
-    assert ended["target_id"] == f"pull:7:{SHA[:12]}:unit"
+    assert ended["target_id"] == target_of(control.audit_key, REPO, 7, SHA, "unit")
+    assert link.audits[0]["target_id"] == target_of(control.audit_key, REPO, 7, SHA)
     assert ended["detail"] == {
         "stage": "ended",
         "event": "pull_request",
@@ -354,7 +356,8 @@ def test_an_unreachable_runner_delays_the_decision(tmp_path: Path) -> None:
     assert "ci.attribution_failed number=7 error=LinkDown" in logs
     _tick(control)
     assert (REPO, 7) in control.heads
-    assert any(line.startswith("ci.audit_failed target=pull:7:") for line in logs)
+    target = target_of(control.audit_key, REPO, 7, SHA)
+    assert f"ci.audit_failed number=7 target={target} stage=accepted error=LinkRefused" in logs
 
 
 def test_the_runner_without_an_owner_answer_is_no_owner(tmp_path: Path) -> None:
@@ -370,6 +373,37 @@ def test_the_runner_without_an_owner_answer_is_no_owner(tmp_path: Path) -> None:
     assert asyncio.run(find({"owner": "x"})) is None
     assert asyncio.run(find({"owner": {"org_id": 5}})) is None
     assert asyncio.run(find({"owner": PR_OWNER.body()})) == PR_OWNER
+
+
+def test_audit_targets_are_opaque_ids_the_area_takes(tmp_path: Path) -> None:
+    control, link, github, _clock, logs = _controller(tmp_path)
+    github.open = [Pull(7, SHA, "develop"), Pull(9, NEW, "develop")]
+    _tick(control)
+    link.finish("ck-000000000001")
+    _tick(control, poll=False)
+    stages = sorted(audit["detail"]["stage"] for audit in link.audits)
+    assert stages == ["accepted", "ended", "refused"]
+    for audit in link.audits:
+        target = audit["target_id"]
+        assert TARGET.fullmatch(target), target
+        assert not any(part in target for part in ("pull", "unit", SHA[:7], NEW[:7]))
+    refused = target_of(control.audit_key, REPO, 9, NEW)
+    assert f"ci.audit number=9 target={refused} stage=refused" in logs
+    assert f"ci.audit number=7 target={target_of(control.audit_key, REPO, 7, SHA, 'unit')} stage=ended" in logs
+
+
+def test_a_target_is_a_keyed_digest_of_repository_head_and_check() -> None:
+    key, other = b"k" * 32, b"o" * 32
+    head = target_of(key, REPO, 7, SHA)
+    check = target_of(key, REPO, 7, SHA, "unit")
+    assert TARGET.fullmatch(head) and len(head) == 27
+    assert TARGET.fullmatch(check) and check.startswith(head + ":")
+    assert target_of(key, REPO, 7, SHA) == head
+    assert len({head, target_of(other, REPO, 7, SHA), target_of(key, REPO, 8, SHA), target_of(key, REPO, 7, NEW)}) == 4
+    assert target_of(key, "example-org/other", 7, SHA) != head
+    assert target_of(key, REPO, 7, SHA, "lint") != check
+    keys = {Controller(config(), FakeLink(), FakeGitHub(Path(".")), print).audit_key for _ in range(2)}
+    assert len(keys) == 2 and all(len(found) == 32 for found in keys)
 
 
 def test_descriptions_carry_state_duration_and_counts_only() -> None:
@@ -406,8 +440,6 @@ def test_metrics_carry_codes_only(tmp_path: Path) -> None:
     assert "example" not in text
     metrics.polled_at = 50.0
     assert "agent_ci_poll_age_seconds 20" in metrics.render([], 70.0)
-    assert target_of(7, SHA) == "pull:7:aaaaaaaaaaaa"
-    assert target_of(7, SHA, "unit") == "pull:7:aaaaaaaaaaaa:unit"
     assert not Head(repository, 7, SHA, None).runs
     assert Head(repository, 7, SHA, None).done
 

@@ -40,7 +40,9 @@ branch or person names: `agent_ci_heads_accepted_total`, `agent_ci_heads_refused
 `agent_ci_checks_waiting`, `agent_ci_oldest_waiting_seconds`, `agent_ci_poll_age_seconds`,
 `agent_ci_pickup_seconds_{sum,count}` (queued -> started) and `agent_ci_check_seconds_{sum,count}`.
 
-The controller never stores a token or the app key; its log lines carry IDs and codes only.
+The controller never stores a token or the app key; its log lines carry IDs and codes only. The target of an audit row
+is an opaque keyed ID of the head or check (`target_of`); only the controller's own log line `ci.audit` ties it to the
+pull request number.
 """
 
 from __future__ import annotations
@@ -48,6 +50,8 @@ from __future__ import annotations
 import argparse
 import asyncio
 import contextlib
+import hashlib
+import hmac
 import os
 import secrets
 import tempfile
@@ -193,9 +197,16 @@ class Metrics:
         return render(metrics)
 
 
-def target_of(number: int, sha: str, name: str | None = None) -> str:
-    """The audit target of a head or check: pull request number, short head and check name (no repository name)."""
-    return f"pull:{number}:{sha[:12]}" + ("" if name is None else f":{name}")
+def target_of(key: bytes, repository: str, number: int, sha: str, name: str | None = None) -> str:
+    """The audit target of a head (`ci:<24 hex>`) or of one of its checks (`ci:<24 hex>:<8 hex>`): HMAC-SHA-256 under
+    the controller's own random key (`Controller.audit_key`, kept in memory only), so the hub learns no repository,
+    pull request number, commit or check name. The controller's log line `ci.audit` names the target next to the pull
+    request number."""
+    head = f"{repository}#{number}@{sha}"
+    target = "ci:" + hmac.new(key, head.encode(), hashlib.sha256).hexdigest()[:24]
+    if name is None:
+        return target
+    return target + ":" + hmac.new(key, f"{head}/{name}".encode(), hashlib.sha256).hexdigest()[:8]
 
 
 def describe(state: str, reason: str | None, duration_ms: int, summary: object) -> str:
@@ -250,6 +261,8 @@ class Controller:
     metrics: Metrics = field(default_factory=Metrics)
     migrations: MigrationGate | None = None
     """Step 5 of the module docstring (None: not checked)."""
+    audit_key: bytes = field(default_factory=lambda: secrets.token_bytes(32), repr=False)
+    """The key of the audit targets (`target_of`), new with every start of the controller."""
 
     @property
     def pulls(self) -> Pulls:
@@ -260,9 +273,10 @@ class Controller:
     async def _audit(
         self,
         task_id: str,
-        target: str,
+        head: tuple[Repository, int, str],
         stage: str,
         *,
+        check: str | None = None,
         result: str = "ok",
         reason: str | None = None,
         state: str | None = None,
@@ -270,6 +284,8 @@ class Controller:
         duration_ms: int | None = None,
         workvm_id: str | None = None,
     ) -> bool:
+        repository, number, sha = head
+        target = target_of(self.audit_key, repository.key, number, sha, check)
         detail = {
             "stage": stage,
             "event": EVENT,
@@ -283,8 +299,9 @@ class Controller:
         try:
             await self.link.call("audit", task_id=task_id, target_id=target, result=result, detail=detail)
         except (LinkDown, LinkRefused) as error:
-            self.log(f"ci.audit_failed target={target} stage={stage} error={type(error).__name__}")
+            self.log(f"ci.audit_failed number={number} target={target} stage={stage} error={type(error).__name__}")
             return False
+        self.log(f"ci.audit number={number} target={target} stage={stage}")
         return True
 
     # -- polling ---------------------------------------------------------------------------------------------------
@@ -361,7 +378,7 @@ class Controller:
             self.log(f"ci.head_refused number={pull.number} reason={decision.reason}")
             await self._audit(
                 repository.task_id,
-                target_of(pull.number, pull.head_sha),
+                (repository, pull.number, pull.head_sha),
                 "refused",
                 result="denied",
                 reason=decision.reason,
@@ -403,7 +420,7 @@ class Controller:
         self.heads[(repository.key, pull.number)] = head
         self.metrics.accepted += 1
         self.log(f"ci.head_accepted number={pull.number} checks={len(checks)} task_id={attribution.owner.task_id}")
-        await self._audit(attribution.owner.task_id, target_of(pull.number, pull.head_sha), "accepted")
+        await self._audit(attribution.owner.task_id, (repository, pull.number, pull.head_sha), "accepted")
         await self._post(head)
 
     # -- checks ----------------------------------------------------------------------------------------------------
@@ -491,8 +508,9 @@ class Controller:
         run.audited = True
         await self._audit(
             head.attribution.owner.task_id,
-            target_of(head.number, head.sha, run.check.name),
+            (head.repository, head.number, head.sha),
             "ended",
+            check=run.check.name,
             result="ok" if run.state == "passed" else "failed",
             reason=run.reason,
             state=run.state,
