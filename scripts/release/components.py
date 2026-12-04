@@ -27,8 +27,9 @@ against a bare clone. Every rule names what the component is built or loaded fro
   (`agent_runner/vm/golden.py` `_bundle_members`) - the part of `images/` it is made of (`GOLDEN_IMAGES`: its
   template and what its provisioning reads), `src/agent_guest/`, the JSON contracts the guest validates (not below
   `tools/`, `changes/`, `node_modules`, `fixtures`, `vectors`) and of the trees the golden copies for the orchestrator
-  tool (`TOOL_PARTS`) what the tool or the guest loads (`GOLDEN_PROGRAMS`: their import closures), plus `TOOL_FILES`;
-  a runner change elsewhere in `src/agent_runner/` builds no golden.
+  tool (`TOOL_PARTS`) what the tool or the guest loads (`GOLDEN_PROGRAMS`: their import closures), plus `TOOL_FILES`,
+  and its builder (`GOLDEN_BUILDER`) with every first-party module it imports; a runner change elsewhere in
+  `src/agent_runner/` builds no golden.
 - `workvm` (base: the commit the device's ready work image was built from): the part of its bundle
   (`agent_runner/workvm/image.py`) it is made of (`WORKVM_IMAGES`: `images/workvm.yaml`, `images/workvm/`, the
   pins), and its builder (`WORKVM_BUILDER`) with every first-party module the builder imports, transitively (the
@@ -106,6 +107,10 @@ WORKVM_IMAGES = ("images/workvm.yaml", "images/workvm", "images/versions.json")
 (`images/workvm/provision.sh`; pinned by the test the same way)."""
 TOOL_PARTS = ("src/agent_platform", "src/agent_runner")
 TOOL_FILES = ("src/agent_cli/__init__.py", "src/agent_cli/keys.py")
+GOLDEN_BUILDER = "agent_runner.vm.golden"
+"""The golden's builder module: it and the modules it imports (`runner_closure` from it) - the provisioning call, the
+inspection and self-test it runs in the build VM, the seal, the Lima calls - make the golden as much as its bundle does
+(as `WORKVM_BUILDER` for the work image)."""
 GOLDEN_PROGRAMS = ("agent_platform", "agent_guest")
 """What the golden runs of the trees it copies (`TOOL_PARTS`): the orchestrator tool (`images/orchestrator/
 agent-platform` runs `agent_platform`) and the guest. A file below `TOOL_PARTS` changes the golden only when one of
@@ -127,8 +132,8 @@ CONTRACT_SKIP = frozenset({"node_modules", "fixtures", "vectors"})
 CONTRACT_TOP_SKIP = frozenset({"tools", "changes"})
 WORKVM_BUILDER = "agent_runner.workvm.image"
 """The work image's builder module: it and the modules it imports (`runner_closure` from it) - its provision, seal and
-cleanup steps, the bundle filter, the Lima calls - make the image as much as `images/` does (the golden's builder is
-part of its bundle through `TOOL_PARTS`)."""
+cleanup steps, the bundle filter, the Lima calls - make the image as much as `images/` does (the golden's own builder:
+`GOLDEN_BUILDER`)."""
 OWN_DEVICE_PARTS = ("images", "src/agent_guest", "contracts", "src/agent_platform", "src/agent_runner", "src/agent_cli")
 HUB_PACKAGES = ("src/agent_hub", "src/agent_core")
 WEB_SKIP = (
@@ -398,8 +403,11 @@ def classify(repo: Repo, to: str, bases: dict[str, str | None], extras: Sequence
         if name in wanted and wanted[name] in known:
             closures[name] = _closure_files(repo, to, package)
     golden: list[Closure] = []
+    golden_builder: set[str] = set()
     if "golden" in wanted and wanted["golden"] in known:
         golden = [_closure_files(repo, to, program) for program in GOLDEN_PROGRAMS]
+        python = [path for path in repo.files(to, "src") if path.endswith(".py")]
+        golden_builder = runner_closure(repo.read(to, python), GOLDEN_BUILDER)
     builder: set[str] = set()
     if "workvm" in wanted and wanted["workvm"] in known:
         python = [path for path in repo.files(to, "src") if path.endswith(".py")]
@@ -426,6 +434,7 @@ def classify(repo: Repo, to: str, bases: dict[str, str | None], extras: Sequence
             and (
                 _belongs(name, path, closures.get(name), golden)
                 or (name == "workvm" and path in builder)
+                or (name == "golden" and path in golden_builder)
                 or (name == "workvm_host" and path in host)
                 or (name == "runner_migrations" and path in migrations)
             )

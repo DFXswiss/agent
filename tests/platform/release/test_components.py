@@ -206,7 +206,15 @@ def with_pyproject(old: str, new: str) -> dict[str, str | None]:
         # a release back to an older commit lacks a migration: the new daemon migrates nothing
         ({"src/agent_runner/store/migrations/0001_runner.sql": None}, expect("runner", "own_device")),
         ({"src/agent_runner/store/migrations/released.txt": "0001\n"}, expect("runner", "own_device")),
-        ({"src/agent_runner/vm/golden.py": None}, expect("runner", "own_device")),
+        # the golden's builder and what it imports: the golden is built again (the runner switches too)
+        (
+            {"src/agent_runner/vm/golden.py": BASE_FILES["src/agent_runner/vm/golden.py"] + "SEAL = 1\n"},
+            expect("runner", "golden", "own_device"),
+        ),
+        (
+            {"src/agent_guest/contract_version.py": "def version(): return 2\n"},
+            expect("runner", "golden", "own_device"),
+        ),
         # the work VM installation's own code: it runs again (and the runner switches)
         ({"src/agent_runner/workvm/cli.py": "X = 1\n"}, expect("runner", "workvm_host", "own_device")),
         ({"src/agent_guest/control.py": "import os\n"}, expect("golden", "own_device")),
@@ -414,6 +422,7 @@ def test_the_golden_and_work_image_rules_follow_their_bundles() -> None:
     assert comp.BUNDLE_SKIP == golden.BUNDLE_SKIP
     assert comp.OWN_DEVICE_PARTS == build.GOLDEN_PARTS
     assert comp.WORKVM_BUILDER == image.__name__ == image.Builder.__module__ == image.bundle_members.__module__
+    assert comp.GOLDEN_BUILDER == golden.__name__ == golden.Builder.__module__ == golden._bundle_members.__module__
     sources = {
         path.relative_to(ROOT).as_posix(): path.read_text(encoding="utf-8") for path in (ROOT / "src").rglob("*.py")
     }
