@@ -185,9 +185,9 @@ def test_a_minute_of_refusals_decides_one_restart() -> None:
 
 def test_a_minute_above_the_memory_bound_decides_one_restart() -> None:
     """2026-12-04: a daemon of 5.8 GiB stalled its event loop on every fork and full collection until a person
-    restarted it (the new process held 382 MiB). A round whose probes passed reads the memory the process costs now;
-    above `RESTART_MEMORY_BYTES` it counts as `memory`, a limit of the process itself: a minute of it restarts the
-    daemon, within the same bound of three restarts an hour as the other reasons."""
+    restarted it (the new process held 382 MiB). Every round first reads the memory the process costs now; above
+    `RESTART_MEMORY_BYTES` it counts as `memory` (the probes do not run), a limit of the process itself: a minute of it
+    restarts the daemon, within the same bound of three restarts an hour as the other reasons."""
     gib = 1024**3
     held: list[int | None] = [int(0.4 * gib), 5 * gib, 5 * gib, None, 5 * gib, 5 * gib, 5 * gib, 3 * gib]
     clock = Clock()
