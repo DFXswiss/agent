@@ -17,11 +17,11 @@
   with `sha` = `head_sha` and the method (default `merge`): GitHub merges only exactly that head. A repository named
   in the merge gate of agent CI on this device (`ci.tasks.gated`, off by default, spec 16 section 18.5) also needs
   the checks of `head_sha` `success` - leaving out what the app posted under an earlier definition of the base
-  (`earlier_of`); the workgroup's criterion `checks_green` then reads the same state - and, for every check that `.agent/ci.json` on the base branch defines
-  (`required_checks`; none defined is a refusal), the newest status on `agent/<name>` that the app "agent CI" created
-  `success` under the digest of that file (`green_of`; statuses of any other account or of an earlier definition do
-  not count, and a device that names no app refuses),
-  `rights_denied` otherwise, whatever the workgroup's criteria say. GitHub's refusals are passed on: `405` (not
+  (`earlier_of`); the workgroup's criterion `checks_green` then reads the same state - and, for every check that
+  `.agent/ci.json` on the base branch defines (`required_checks`; none defined is a refusal), the newest status on
+  `agent/<name>` that the app "agent CI" created `success` under the digest of that file (`green_of`; statuses of any
+  other account or of an earlier definition do not count, and a device that names no app refuses), `rights_denied`
+  otherwise, whatever the workgroup's criteria say. GitHub's refusals are passed on: `405` (not
   mergeable by GitHub's own rules - protection, required reviews or checks, conflicts) is `rights_denied` with GitHub's
   message, `409` (the head moved) `merge_outdated`.
 - `github.push` (`guarded_push`): with any merge rule of the workgroup a push onto the repository's default branch is

@@ -1382,8 +1382,7 @@ of `agent-runner` behind the local socket. No GitHub Actions, no GitHub runner, 
    `github.merge` needs the checks of `head_sha` `success` - leaving out every context whose newest status the app's
    account created under the digest of an earlier definition (`merge.earlier_of`), so a check the base no longer
    defines or an `agent/ci` error of a file the base has fixed blocks no merge, also not through the workgroup's
-   criterion `checks_green`, which then reads the same state - and, for every check that
-   `.agent/ci.json` on the base
+   criterion `checks_green`, which then reads the same state - and, for every check that `.agent/ci.json` on the base
    branch of the pull request defines (read at the merge, `merge.required_checks`), the newest status on
    `agent/<name>` that the app's account `<checks_app>[bot]` created `success` under the digest of that file (step 6;
    `merge.green_of`, from `GET /repos/{repo}/commits/{sha}/statuses`, which names each status's creator). A status
