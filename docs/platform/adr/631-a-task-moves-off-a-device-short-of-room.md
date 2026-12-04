@@ -4,7 +4,7 @@ Status: Proposed (2026-12-04)
 
 - [KONZEPT](../KONZEPT.md): [Idee 38](../KONZEPT.md#k-idee-38), [§7 Punkt 6](../KONZEPT.md#k-7-b6), [E-02](../KONZEPT.md#e-02), [E-35](../KONZEPT.md#e-35), [E-50](../KONZEPT.md#e-50)
 - Deviates from DESIGN.md: no
-- Summary: A task stays bound to one device with its sessions and work VMs, so a device that became short of room after the placement keeps all the load of its tasks while another device is idle. The hub moves a task to a device with room between its turns - its main session is idle or suspended and nothing of the task runs - through a release request the device decides itself under the locks of prompt delivery, of its subagents' instructions and of the task's work VMs; the device ends the session and seals its final checkpoint first, then the next session starts on the device with room. Running turns, jobs, tool calls and operations are never ended for a move. A turn that waits for a work VM is not moved: that - the case of the incident - and the other cases that still wait are named exceptions put to the owner.
+- Summary: A task stays bound to one device with its sessions and work VMs, so a device that became short of room after the placement keeps all the load of its tasks while another device is idle. The hub moves a task to a device with room between its turns - its main session is idle or suspended and nothing of the task runs - through a release request the device decides itself under the locks of prompt delivery, of its subagents' instructions and of the task's work VMs (a held lock means busy), moving the session to `stopping` before it lets go; the session's end creates the next session on the device with room, which waits for the final checkpoint. Running turns, jobs, tool calls and operations are never ended for a move. A turn that waits for a work VM is not moved: that - the case of the incident - and the other cases that still wait are named exceptions put to the owner.
 
 The owner (2026-12-04, passed on by a person): no task may wait for a VM while another device has room. (Numbered after
 its pull request, `adr/README.md`.)
@@ -62,6 +62,10 @@ its bound while another device is idle, and sessions wait 15 minutes for a work 
   then works on with other tools, since the guest stops waiting after 33 s - with its subagents, jobs and operations
   (`end_operations` cancels `test.run`s), and can repeat outward actions of the interrupted turn. Not taken; whether
   a turn that waits for a work VM may be cut this way is open question 1.
+- **D. Place a new subagent on another device:** the load of the incident came from subagents of tasks on the busy
+  device. But a subagent's instructions, results and end are tied to its parent's device (`agent_runner/subagents/`
+  `turns.py` and `controller.py` run there, and the parent's tools read its result there); placing it elsewhere is
+  its own decision (open question 4), not taken here.
 
 ## Decision (proposed)
 
@@ -74,13 +78,15 @@ Both are derived from the current inputs of the hub only (no history; every hub 
 - A device is **short** while it is over its bound in #626's terms (`cpu_over`, or the memory warning of
   `Capacity.low`) **and** its VM start queue (VM-QUEUE, `hub.device_vm_queue`, not stale) holds a work start (kind
   `work`) that waits longer than `SLOW_QUEUE_SECONDS`.
-- A device **has room for a task** when `failover.sweep.target` chooses it for the task's main session **and** it is
-  at least one headroom step of #626 below its bound **and** its `memory_free_mib` covers the task's work VMs at their
-  sizes (the newest `mem_limit_bytes` samples of the task's work VMs) plus everything already booked on it.
-- **Booked** is every open move whose target is that device: the hub stores the chosen target with the session's
-  `release_requested` mark (section 3) and counts every open mark in every hub process until it is answered or timed
-  out, and a session created by a move counts as a pending placement there (`scheduler/load` counts committed
-  pending sessions). So no round and no process counts the same room twice.
+- A device **has room for a task** when it is one of the candidates `failover.sweep.target`
+  (`agent_hub/failover/sweep.py:203`) judges for the task's main session (the scheduler's candidates with pin, keys
+  and credit; each candidate is tested, not only the best one) **and** it is at least one headroom step of #626 below
+  its bound **and** its `memory_free_mib` covers the task's work VMs at their sizes (the newest `mem_limit_bytes`
+  samples of the task's work VMs) plus everything already booked on it.
+- **Booked** on a device is, across all workgroups, every open `release_requested` mark whose target it is (section
+  3) and every main session a move created there that has no VM yet. The job and the prompt path read the bookings
+  and write their own mark under one lock, as `failover.sweep` does (the global audit lock first, then the task and
+  session rows `FOR UPDATE SKIP LOCKED`), so no round and no hub process counts the same room twice.
 
 ### 2. What may move
 
@@ -94,8 +100,10 @@ A task moves only when all of this holds; otherwise it stays and its requests ke
   (section 3);
 - it is not pinned (ADR-075 section 6), holds no dedicated Mac (ADR-325), and its main session is not the main
   orchestrator's (the exclusions of `suspend_idle`, `agent_runner/prompts/deliver.py:761`);
-- it has not moved in the last `MOVE_COOLDOWN` (30 minutes) and not more than `MOVES_PER_HOUR` (2) times in the last
-  hour (no task swings between two devices).
+- the runner does not hold a continuation of the session: a credit or model pause, or a due turn retry, keeps a
+  suspended main session to be continued by the runner (`kept_parents`, `agent_runner/subagents/turns.py:90`,
+  ADR-093 addendum) - the device checks this when it decides (section 3);
+- it has not moved in the last `MOVE_COOLDOWN` (30 minutes; no task swings between two devices).
 
 ### 3. The release request: the device decides, then ends, then the hub moves
 
@@ -108,12 +116,15 @@ A move therefore uses a request of its own:
    `release: {reason: "device_short", within_s: RELEASE_TIMEOUT}`. While the mark is set, the hub holds back new
    prompts for the session (stored as today) and refuses new operations of the task's sessions with a retryable
    answer that the task is moving.
-2. The device decides under the `Deliverer.lock` of the main session (`agent_runner/prompts/deliver.py:243`, which
-   serialises the delivery of its prompts), the `Turns.lock` of every live subagent of the task
-   (`agent_runner/subagents/turns.py:131`, under which an instruction is handed to a child) and the per-VM locks of
-   the task's work VMs (`WorkVms._lock`), never under the device's admission lock `slot_lock`
-   (`agent_runner/workvm/manager.py:543`). It answers `releasing` only when all of this holds at that moment, and
-   `busy` otherwise:
+2. The device decides under, in this order, the `Deliverer.lock` of the main session
+   (`agent_runner/prompts/deliver.py:243`, which serialises the delivery of its prompts), the `Turns.lock` of every
+   live subagent of the task (`agent_runner/subagents/turns.py:131`, under which an instruction is handed to a child;
+   the order of the existing nesting `Turns.lock` then the VM lock, `turns.py:266`) and the per-VM locks of the task's
+   work VMs (`WorkVms._lock`, `agent_runner/workvm/manager.py:1648`), never under the device's admission lock
+   `slot_lock` (`manager.py:543`). It never waits for one of them: a lock that is held means `busy` at once (the
+   `.locked()` idiom of `turns.py:286` and `manager.py:1887`), and so does a start in flight of the task's work VMs
+   (`_busy_here`, `manager.py:2133`). It answers `releasing` only when all of this holds at that moment, and `busy`
+   otherwise:
    - the exclusions of `suspend_idle` (`deliver.py:761-789`): no terminal attached to the session - read without
      consuming the shared record of attaches (`agent_runner/terminal/attached.py:38` `touched()` empties it for
      `suspend_idle`; the decision keeps a record of its own) - since a person may type a turn there (E-52/E-56); no
@@ -123,34 +134,40 @@ A move therefore uses a request of its own:
      a prompt since the device read the request, or has an instruction waiting to be handed over;
    - no job and no tool call runs in any work VM of the task (a job started with `wait_seconds` 0 runs on after its
      turn);
+   - the session is not in `kept_parents` (`turns.py:90`: the runner holds its continuation after a credit or model
+     pause or a due turn retry);
    - `within_s` has not passed since the device read the request.
-   With `releasing` it marks the task's work VM scopes as leaving (new calls, jobs and starts of the task are refused
-   with the message that the task moves) and lets go of the locks.
+   With `releasing`, still under the locks, it moves the main session to `stopping` with reason `device_short` (the
+   Deliverer and `Turns` refuse a session in that state, `ENDING`, `turns.py:67`, so no prompt, no instruction and no
+   typed turn starts after the decision), marks the task's work VM scopes as leaving (new calls, jobs and starts are
+   refused with the message that the task moves), sends `session.release {session_id, outcome: "releasing"}` at once,
+   and only then lets go of the locks. `busy` is sent at once as well.
 3. Then the device ends the session `stopped` with reason `device_short` (not a `session.control` stop), its
    subagents with it (a child ends with its parent's end, `agent_runner/subagents/controller.py:27`) and the task's
-   work VMs as `session_ended`; it uploads the session's final checkpoint, and only after the `stopped` transition and
-   the checkpoint are in its outbox it sends the item `session.release {session_id, outcome: "released"}` (or
-   `busy` at once).
-4. On `released` the hub creates at most one next main session (section 4), after the session's `ended_at`, so
-   `resume_from` names it and the restore waits for its final checkpoint (`agent_runner/contexts/restore.py`).
-   Carry-over does not run for this end: its stop query (`agent_hub/sessions/prompts.py:283-290`) also leaves out the
-   reason `device_short`, so there is never a second session. `failover.held` is not involved (it serves the
-   successors of failed sessions).
-5. On `busy`, or without an answer within `RELEASE_TIMEOUT` (60 s) plus the outbox's delivery window (longer when the
-   hint is lost and the device reads the request at its 30 s reconcile), the mark is cleared, the held-back prompts
-   are delivered to the session as today, the task's operations are accepted again, and the task stays (its cooldown
-   starts). A `released` that still arrives later is completed like one in time: the move never loses a turn.
+   work VMs as `session_ended`, and uploads the session's final checkpoint as at every end.
+4. The `stopped`/`device_short` transition - not the answer - creates at most one next main session (section 4): it
+   comes after the session's `ended_at`, so `resume_from` names it and the restore waits for its final checkpoint
+   (`agent_runner/contexts/restore.py:451` `wait_final`, at most 180 s). Carry-over does not run for this end: its
+   stop query (`agent_hub/sessions/prompts.py:284-291`) also leaves out the reason `device_short`, so there is never a
+   second session. `failover.held` is not involved (it serves the successors of failed sessions).
+5. The mark stays from the request until the `stopped` transition (after `releasing`) or until `busy`. Without any
+   answer within `RELEASE_TIMEOUT` (60 s) plus the outbox's delivery window (longer when the hint is lost and the
+   device reads the request at its 30 s reconcile) the hub clears it - the device never answers `releasing` after
+   `within_s`, so no `releasing` can follow - and then, as on `busy`, the held-back prompts are delivered to the session
+   as today, the task's operations are accepted again, and the task stays (its cooldown starts).
 
 ### 4. An idle or suspended main session
 
 The hub job `capacity.rebalance` (every 15 s, like `failover.sweep`) takes the tasks of section 2, longest unused
 first, at most `REBALANCE_PER_ROUND` (2) per short device and round, and sends the release request. A prompt that
-arrives for such a task sends it right away instead of waiting for the round. On `released`:
+arrives for such a task sends it right away instead of waiting for the round. At the `stopped`/`device_short`
+transition:
 
-- with undelivered prompts of the released session - held back during the request, or handed back after a timeout and
-  not delivered before a late `released` - the hub creates the next main session at once; the scheduler places it
-  (`load.decide`, which counts it as pending on the device with room), it takes all of them in event order, and it
-  waits for the final checkpoint (`resume_from`);
+- with undelivered prompts of the released session (held back during the request), the hub creates the next main
+  session at once and places it on the stored target after checking its room again, as `sweep.move` places a
+  successor on the device `target` chose (`agent_hub/failover/sweep.py:228`) - not through `load.decide`, which
+  would not exclude the short device; when the target has no room any more, the next best device with room, and else
+  the scheduler as today. It takes all of them in event order and waits for the final checkpoint (`resume_from`);
 - without undelivered prompts no session is created (`failover.successor` at `agent_hub/sessions/failover.py:95` is
   not used: it makes none for an idle session with nothing pending, and it is the move off a *failed* device). The task
   shows `idle` with a note that it moved off a busy device; its next follow-up creates the new main session through the
@@ -169,7 +186,8 @@ These still wait while another device has room, and the owner is asked about eac
 - a task with any other running turn, job, tool call or operation (section 2): moving would end them;
 - a **subagent** whose work VM waits, and a `subagent.request` the parent's device refuses with `capacity_exhausted`
   (the hub retries refused main sessions only, `sessions/retry.py`; such a subagent fails as today);
-- a session with a terminal attached (a person works in it), and the main orchestrator's session;
+- a session with a terminal attached (a person works in it), the main orchestrator's session, and a session whose
+  continuation the runner holds (`kept_parents`);
 - pinned tasks and tasks with a dedicated Mac;
 - tasks on an organization's own device when no other device of that organization has room;
 - `test.run` VMs, CI VMs and browser VMs: they wait in the same queue, but their owner (a run, a CI job, a browser
@@ -184,7 +202,8 @@ These still wait while another device has room, and the owner is asked about eac
   the device's 30 s reconcile when the hint is lost) before it is delivered, on the new or the old device.
 - A move ends the task's work VMs on the old device: running ones and stopped ones whose disk would otherwise be kept
   for `WORKVM_KEEP_STOPPED_SECONDS` (24 h, 13-work-vm.md); the new device starts new ones. The repositories come back
-  from the checkpoint as a fresh checkout with the session's own changes (as after a device failure).
+  from the checkpoint as a fresh checkout with the session's own changes (as after a device failure). The next session
+  waits at most 180 s for the final checkpoint (`wait_final`); after that it restores the newest one it has.
 - The subagents of a moved task end with the released main session, with their own work VMs: their conversations
   end, and a later `subagent.instruct` to one of them fails; the main agent asks for new ones.
 - The case of the incident itself - a turn whose work VM start waits - is not moved by this decision; its start gets
@@ -197,19 +216,21 @@ These still wait while another device has room, and the owner is asked about eac
    scopes; tests: the device answers `busy` with a terminal attached, with an open delivery row, for the orchestrator,
    when a prompt was accepted after the request, while a subagent of the task is `working`, when an instruction
    waiting for a child is handed over during the decision (`Turns.lock`), while a job started with `wait_seconds` 0 or
-   a tool call runs; the decision does not consume the record of attaches `suspend_idle` reads; no `releasing` after
-   `within_s`; the decision never takes `slot_lock`; the `stopped` transition and the final checkpoint are in the
-   outbox before `released`.
+   a tool call runs, while a lock is held or a start of the task is in flight (never waiting), for a session in
+   `kept_parents`; the decision does not consume the record of attaches `suspend_idle` reads; no `releasing` after
+   `within_s`; the decision never takes `slot_lock`; after `releasing` a prompt routed late and a terminal attached
+   late start no turn (the session is `stopping` before the locks are let go).
 2. Hub: the mark `release_requested` with its target, `RELEASE_TIMEOUT`, held-back prompts and refused operations,
    carry-over's stop query leaving out `device_short`, `short` / `room` in #626's terms from VM-QUEUE and the work VM
-   samples with every open mark booked, the job `capacity.rebalance`, the prompt path of section 4, cooldown and limit
-   per task; tests: a three-device simulation (one short, one with room, one pinned) for section 4; a working
-   session, a job, an operation, a waiting subagent, an attached terminal and a dedicated Mac each keep the task;
-   `busy` and a timeout deliver the held-back prompt to the old session; a prompt during the request starts the new
-   main session on `released`, also for a session that never delivered a prompt; a late `released` still creates the
-   next session with the prompts handed back meanwhile; at most one next session per release; open marks spread moves
-   over targets across rounds and processes; the next session waits for the final checkpoint; a task moves at most
-   twice an hour.
+   samples with every open mark and every moved session without a VM booked under the audit lock, the job
+   `capacity.rebalance`, the prompt path of section 4, the next session created by the `stopped`/`device_short`
+   transition on the stored target, the cooldown; tests: a three-device simulation (one short, two with room, one
+   pinned) for section 4 in which the second candidate takes a task when the best one is booked; a working session,
+   a job, an operation, a waiting subagent, an attached terminal, a held continuation and a dedicated Mac each keep
+   the task; `busy` and a timeout deliver the held-back prompt to the old session; a prompt during the request starts
+   the new main session at the end, also for a session that never delivered a prompt; at most one next session per
+   release; two hub processes never book the same room; the next session is placed on the target and waits for the
+   final checkpoint; a task moves at most once in 30 minutes.
 3. Docs: 02-data-model.md (the mark, the reason), 03-api.md sections 4.6.2, 4.6.3 (held-back prompts, carry-over)
    and 4.6.5, 05-runner.md (delivery and the release), 06-web (the note on the task page), 13-work-vm.md, the runbook
    work-vms.md, and an addendum to ADR-087 (a task now also moves off a device that is short of room).
@@ -222,3 +243,4 @@ These still wait while another device has room, and the owner is asked about eac
 2. The other exceptions of section 5: may they keep waiting, or should, for example, a test run start on another
    device?
 3. Should the person see a move on the task page beforehand ("Move to a device with room")?
+4. Should a new subagent be placed on another device when its parent's device is short (option D)?
