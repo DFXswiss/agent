@@ -45,15 +45,29 @@ def entry(name: str, uid: int, gid: int = 20) -> pwd.struct_passwd:
 
 
 class Runs:
-    """`subprocess.run` of a helper: records argv and input; `code` is the exit of every call."""
+    """`subprocess.run` of a helper: records argv and input; `code` is the exit and `stdout` the output of every
+    call."""
 
-    def __init__(self, code: int = 0) -> None:
+    def __init__(self, code: int = 0, stdout: str = "") -> None:
         self.code = code
+        self.stdout = stdout
         self.calls: list[tuple[list[str], str | None, dict[str, Any]]] = []
 
     def __call__(self, argv: list[str], *, input: str | None = None, **kwargs: Any) -> Any:
         self.calls.append((list(argv), input, kwargs))
-        return types.SimpleNamespace(returncode=self.code)
+        return types.SimpleNamespace(returncode=self.code, stdout=self.stdout)
+
+
+def listening(*addresses: str, state: str = "LISTEN", proto: str = "tcp4") -> str:
+    """`netstat -an -p tcp` of macOS with one socket per local address."""
+    rows = [
+        "Active Internet connections (including servers)",
+        "Proto Recv-Q Send-Q  Local Address          Foreign Address        (state)",
+        "tcp4       0      0  192.0.2.10.22          192.0.2.1.50000        ESTABLISHED",
+        "tcp4       0      0  *.22                   *.*                    LISTEN",
+    ]
+    rows += [f"{proto}       0      0  {address:<22} *.*                    {state}" for address in addresses]
+    return "\n".join(rows) + "\n"
 
 
 def exits(capsys: pytest.CaptureFixture[str], call: Any, *args: Any) -> str:
@@ -89,13 +103,18 @@ def test_the_probe_names_the_generation_the_people_the_workspace_and_the_helper(
     Path(mac.GENERATION).write_text("5C0FFEE0-0000-4000-8000-00000000000A\n", encoding="utf-8")
     accounts = [entry("root", 0), entry("_www", 70), entry("_hidden", 600), entry("agentctl", 501), entry(NAME, 502)]
     monkeypatch.setattr(mac.pwd, "getpwall", lambda: accounts)
+    runs = Runs(stdout=listening())
+    monkeypatch.setattr(mac.subprocess, "run", runs)
     mac.main(["probe"])  # a box fresh from its erase: no workspace, the helper not installed yet
     assert json.loads(capsys.readouterr().out) == {
         "generation": "5C0FFEE0-0000-4000-8000-00000000000A",
         "accounts": ["agent-0000000a", "agentctl"],
         "workspace": False,
         "helper": False,
+        "screen_local": True,
     }
+    [(argv, given, kwargs)] = runs.calls
+    assert (argv, given, kwargs["timeout"]) == ([mac.NETSTAT, "-an", "-p", "tcp"], None, 120)
     Path(mac.HELPER).write_text("#!/bin/sh\n", encoding="utf-8")
     Path(mac.HELPER).chmod(0o755)
     mac.main(["probe"])  # executable helper, but no core: still no helper
@@ -107,8 +126,39 @@ def test_the_probe_names_the_generation_the_people_the_workspace_and_the_helper(
     assert (found["workspace"], found["helper"]) == (True, True)
 
 
-def test_the_probe_without_a_generation_file_fails(mac: Any, capsys: pytest.CaptureFixture[str]) -> None:
+@pytest.mark.parametrize(
+    ("netstat", "local"),
+    [
+        (listening("127.0.0.1.5900", "::1.5900", "fe80::1%lo0.5900", proto="tcp6"), True),
+        (listening("127.0.0.1.5900"), True),
+        (listening("*.5900", state="CLOSED"), True),  # a socket that does not listen
+        (listening("*.59000", "*.3283"), True),  # other ports
+        (listening("*.5900"), False),  # every address
+        (listening("*.5900", proto="tcp46"), False),
+        (listening("192.0.2.10.5900"), False),  # the private link
+        (listening("127.0.0.1.5900", "169.254.10.2.5900"), False),
+        (listening("fe80::1%en0.5900", proto="tcp6"), False),
+    ],
+)
+def test_the_probe_reports_a_screen_sharing_listener_off_the_loopback(
+    mac: Any, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], netstat: str, local: bool
+) -> None:
+    Path(mac.GENERATION).write_text("5C0FFEE0-0000-4000-8000-00000000000A\n", encoding="utf-8")
+    monkeypatch.setattr(mac.pwd, "getpwall", lambda: [])
+    monkeypatch.setattr(mac.subprocess, "run", Runs(stdout=netstat))
+    mac.main(["probe"])
+    assert json.loads(capsys.readouterr().out)["screen_local"] is local
+
+
+def test_the_probe_without_a_generation_file_or_netstat_fails(
+    mac: Any, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
     assert exits(capsys, mac.main, ["probe"]) == "agent-mac: no generation\n"
+    Path(mac.GENERATION).write_text("5C0FFEE0-0000-4000-8000-00000000000A\n", encoding="utf-8")
+    monkeypatch.setattr(mac.pwd, "getpwall", lambda: [])
+    monkeypatch.setattr(mac.subprocess, "run", Runs(code=1, stdout=listening()))
+    assert exits(capsys, mac.main, ["probe"]) == f"agent-mac: {mac.NETSTAT} exit 1\n"
+    assert capsys.readouterr().out == ""
 
 
 def test_account_add_makes_the_administrator_with_its_workspace_and_sudoers_rule(
@@ -159,14 +209,34 @@ def test_the_screen_starts_for_the_allocations_account_with_the_one_time_passwor
     monkeypatch.setattr(sys, "stdin", io.StringIO("Ab3dEf7h\n"))
     mac.main(["screen-start"])
     assert json.loads(capsys.readouterr().out) == {"ok": True}
-    [(argv, given, _kwargs)] = runs.calls
+    [(local, _, _), (argv, given, _kwargs)] = runs.calls
+    # Loopback only, set before Screen Sharing starts: the runner reaches 127.0.0.1:5900 through its SSH connection.
+    assert local == [
+        "/usr/bin/defaults",
+        "write",
+        "/Library/Preferences/com.apple.RemoteManagement",
+        "VNCOnlyLocalConnections",
+        "-bool",
+        "yes",
+    ]
     assert argv[0] == mac.KICKSTART
     assert argv[argv.index("-users") + 1] == NAME
     assert argv[argv.index("-vncpw") + 1] == "Ab3dEf7h"
     assert given is None
     mac.main(["screen-stop"])
     assert json.loads(capsys.readouterr().out) == {"ok": True}
-    assert runs.calls[1][0] == [mac.KICKSTART, "-deactivate", "-configure", "-access", "-off"]
+    assert runs.calls[2][0] == [mac.KICKSTART, "-deactivate", "-configure", "-access", "-off"]
+
+
+def test_the_screen_does_not_start_when_the_loopback_setting_fails(
+    mac: Any, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    Path(mac.ACCOUNT_FILE).write_text(NAME + "\n", encoding="utf-8")
+    runs = Runs(code=1)
+    monkeypatch.setattr(mac.subprocess, "run", runs)
+    monkeypatch.setattr(sys, "stdin", io.StringIO("Ab3dEf7h\n"))
+    assert exits(capsys, mac.main, ["screen-start"]) == "agent-mac: /usr/bin/defaults exit 1\n"
+    assert [argv[0] for argv, _given, _kwargs in runs.calls] == ["/usr/bin/defaults"]  # kickstart never ran
 
 
 def test_the_screen_refuses_a_password_that_is_not_eight_letters_or_digits(

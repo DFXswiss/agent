@@ -68,9 +68,11 @@ physical Mac mini of a stock of boxes the operator released for it. This chapter
   (a fresh `uuidgen` at the first boot), Screen Sharing off. Xcode itself is installed by the session as it needs it
   (or from a cached `.xip` of the operator).
 - **`agent-mac`** (root via `sudo -n`, one JSON line per answer): `probe` `{generation, accounts (UID ≥ 501), workspace,
-  helper}`, `account-add NAME` (`sysadminctl -addUser … -admin`, random password never printed, `/workspace` owned by
-  the account, `/etc/sudoers.d/NAME`, `/var/db/agent-mac/account`), `screen-start` (the one-time VNC password on stdin;
-  Screen Sharing for the account), `screen-stop`.
+  helper, screen_local}` (`screen_local` false when `netstat` shows a TCP listener on port 5900 bound to an address
+  other than the box's loopback), `account-add NAME` (`sysadminctl -addUser … -admin`, random password never printed,
+  `/workspace` owned by the account, `/etc/sudoers.d/NAME`, `/var/db/agent-mac/account`), `screen-start` (the one-time
+  VNC password on stdin; `VNCOnlyLocalConnections` of `com.apple.RemoteManagement` set first, then Screen Sharing for
+  the account, on the box's loopback only), `screen-stop`.
 - **SSH**: `ssh -i <home>/mac/id_ed25519 -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o
   UserKnownHostsFile=<home>/mac/known_hosts/<box> -o ForwardAgent=no -o ClearAllForwardings=yes agentctl@<host>`;
   the host key is pinned at each verification (§6).
@@ -136,7 +138,7 @@ physical Mac mini of a stock of boxes the operator released for it. This chapter
   `agent-runner mac restore <box>`.
 - **Verification** before `free` (`Macs.verify`): the host key read with `ssh-keyscan` differs from the pinned one, the
   `generation` differs from the recorded one, no account with UID ≥ 501 but `agentctl`, no `/workspace`, the helper
-  answers. Otherwise `failed` with the list of what did not hold (`problem`), and the erase is recorded `failed`. Every
+  answers, Screen Sharing listens on the loopback only (`screen_local`). Otherwise `failed` with the list of what did not hold (`problem`), and the erase is recorded `failed`. Every
   erase is a row of `runner.mac_erase` (method, start, end, outcome).
 
 ## 7. Data (runner migration 0052)

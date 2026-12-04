@@ -271,6 +271,7 @@ def test_release_erases_and_verifies_before_the_box_is_free_again(world: MacWorl
         ({"accounts": ["agentctl", "intruder"]}, "accounts left: intruder"),
         ({"workspace": True}, "/workspace left"),
         ({"helper": False}, "helper missing"),
+        ({"screen_local": False}, "screen sharing not on loopback only"),
     ],
 )
 def test_a_box_that_was_not_erased_is_never_handed_out(world: MacWorld, change: dict[str, Any], problem: str) -> None:
