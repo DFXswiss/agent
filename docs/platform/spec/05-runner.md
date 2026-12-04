@@ -2575,8 +2575,9 @@ A new need of sessions is checked against this rule before a VM tool is offered 
   counting from when the last one left) and resumed with its conversation by the next instruction or by a person's
   window (section 11.3b; a child woken so is `idle` once its agent is ready and is suspended again the same way). A
   turn a person types into its pane is no instruction's turn: the result of an instruction is the last message of its
-  own transcript turn (the lowest `turn` of the child's messages at or above the instruction's `turn_floor`, one above
-  the child's newest turn when it accepted the instruction; runner migration `0070_subagent_result_message`), kept as
+  own transcript turn (the lowest `turn` of the child's messages at or above the instruction's `turn_floor`, the turn
+  its acceptance counted: one above the higher of the child's newest message turn and its last prompt's turn,
+  `prompt_turn`; runner migration `0070_subagent_result_message`), kept as
   `result_message` once its end is handled, and the parent's ping for it does not wait for a typed turn that
   followed at once.
 - **Instructions.** `subagent.instruct {session_id, prompt}` gives a child of the requesting session its next

@@ -71,16 +71,23 @@ async def newest_turn(conn: AsyncConnection[Any], storage_key: bytes, session: L
 
 
 async def _outputs(
-    conn: AsyncConnection[Any], storage_key: bytes, session: LocalSession, floor: int | None
+    conn: AsyncConnection[Any], storage_key: bytes, session: LocalSession, floor: int | None, message: str | None
 ) -> list[tuple[str, int, str]]:
-    """`(message_id, turn, text)` of the child's messages, newest first: all of them up to the newest message's own
-    records, or - with `floor` - every one of a turn at or above it."""
+    """`(message_id, turn, text)` of the child's messages, newest first, read only as far as needed: with `message` the
+    records of that message (skipping later ones, ending at the first earlier one); with `floor` every message of a
+    turn at or above it; else the newest message's own records."""
     found: list[tuple[str, int, str]] = []
     async with aclosing(drafts(conn, storage_key, session)) as items:
         async for kind, body in items:
             if kind != "session.output":
                 continue
             entry = (str(body.get("message_id", "")), _turn(body), str(body.get("text", "")))
+            if message is not None:
+                if _same_message(message, entry[0]):
+                    found.append(entry)
+                elif found:
+                    break  # the message's records are complete: an earlier message follows
+                continue
             if floor is not None and entry[1] < floor:
                 break  # an earlier turn: the turns below the floor are no instruction of this one's
             if floor is None and found and not _same_message(found[0][0], entry[0]):
@@ -98,16 +105,20 @@ async def final(
 ) -> tuple[str, str | None]:
     """`(text, message)`: the child's last assistant message and its `message_id` (module docstring). With `floor` (an
     instruction's `turn_floor`) the last message of the lowest transcript turn at or above it - the instruction's own
-    turn; a later turn, such as one a person typed into the pane, is never taken -, and the newest message as before
-    when no message is at or above the floor. With `message` that message itself (kept on the instruction), `""` when
-    its records are gone."""
-    entries = await _outputs(conn, storage_key, session, floor if message is None else 0)
-    if message is None and floor is not None and entries:
-        own = min(turn for _id, turn, _text in entries)
-        message = next(message_id for message_id, turn, _text in entries if turn == own)
-    elif message is None:
-        entries = entries if floor is None else await _outputs(conn, storage_key, session, None)
+    turn, so a later one, such as one a person typed into the pane, is not taken while the instruction's turn wrote a
+    message (one that wrote no text at all has no answer of its own) -, and the newest message as before when no
+    message is at or above the floor. With `message` that message itself (kept on the instruction), `""` when its
+    records are gone."""
+    if message is None and floor is not None:
+        entries = await _outputs(conn, storage_key, session, floor, None)
+        if entries:
+            own = min(turn for _id, turn, _text in entries)
+            message = next(message_id for message_id, turn, _text in entries if turn == own)
+    if message is None:
+        entries = await _outputs(conn, storage_key, session, None, None)
         message = entries[0][0] if entries else None
+    else:
+        entries = await _outputs(conn, storage_key, session, None, message)
     parts = [text for message_id, _of, text in entries if message is not None and _same_message(message, message_id)]
     return cut_text("\n\n".join(reversed(parts))), message
 

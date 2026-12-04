@@ -554,7 +554,7 @@ class Turns:
     async def _text(self, key: str, row: LocalSession, newest: Instruction) -> str:
         """The final text of `key` (an instruction's turn, or the child's end), read once: at the turn's end
         (`_turn_ended`), else from the instruction's kept message or its own transcript turn (`results.final` with its
-        `result_message` and `turn_floor`), so a turn typed into the pane later is never this instruction's result;
+        `result_message` and `turn_floor`), so a turn typed into the pane later is not this instruction's result;
         an instruction from before these columns has the child's newest message, as before."""
         text = self.texts.get(key)
         if text is None:

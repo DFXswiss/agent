@@ -169,13 +169,16 @@ warum? Ein Unteragent wird ja auch ganz normal als Claude Code gestartet." Pull 
    becomes the result of the parent's instruction, decided by the transcript turn every `session.output` names
    (`turn`, the number of user prompts so far; a typed prompt starts a later turn), not by the order the guest writes
    the messages in - it writes a turn's last message only once the transcript was quiet or the next prompt arrived,
-   so that message may come after `idle` and even after the next prompt's acceptance. When the child accepts an
-   instruction, its `turn_floor` is kept: one above the turn of the child's newest message (runner migration
-   `0070_subagent_result_message`, `subagents.session_state`). The instruction's result is the last message of the
+   so that message may come after `idle` and even after the next prompt's acceptance. Every accepted prompt of a
+   child counts its turn (`runner.session.prompt_turn`: one above the higher of the turn of its newest message and the
+   turn of the prompt before, so a late message never makes it count short), and an instruction keeps that turn as
+   its `turn_floor` (runner migration `0070_subagent_result_message`, `subagents.session_state`). The instruction's
+   result is the last message of the
    lowest turn at or above that floor (`results.final`), read once its end is handled (`Turns._turn_ended`, with the
    row read again there) and kept as its `message_id` (`result_message`; only numbers and IDs, never text), also
-   after a restart of the daemon. An instruction from before the columns, or one whose turn wrote no message at or
-   above its floor, keeps the former answer, the child's newest message. A person who types at once after the end
+   after a restart of the daemon. An instruction from before the columns, or one with no message at or above its
+   floor, keeps the former answer, the child's newest message. One whose own turn wrote no text at all has no answer
+   of its own: then the message of the next turn is taken, which may be a typed one. A person who types at once after the end
    does not hold back the parent's `subagent.finished` either: the end of a `working` child's newest instruction that
    was not handled yet is handled at once (`Turns.ended_unhandled`). Which operations
    the agent may use in it follows the same rule as a typed turn in the main session: the rule of task 01a24211

@@ -9,8 +9,9 @@ the guest's `prompt_id`. The rows hold no text (the prompt is the operation's pa
 - `accepted` (the state observer, guest `prompt_accepted` with that `prompt_id`): the child's turn on it began, with
   its `turn_floor` - one above the highest transcript turn of the child's messages so far (migration
   `0070_subagent_result_message`, KONZEPT E-56 change of 2026-12-04): the instruction's messages are those of the
-  lowest turn at or above it, so a turn a person types into the pane afterwards, which is a later turn, never becomes
-  its result, whatever order the guest writes the messages in (`results.final`);
+  lowest turn at or above it, so a turn a person types into the pane afterwards, which is a later turn, is not its
+  result, whatever order the guest writes the messages in (`results.final`; one whose own turn wrote no text has no
+  answer of its own);
 - `turn_ended` (the state observer, guest `idle`): every accepted instruction of the child whose turn had not ended;
 - `result_message` (`turns.Turns._turn_ended`): the `message_id` of the result, kept once the end was handled.
 

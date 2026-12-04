@@ -576,6 +576,36 @@ def test_a_turn_typed_at_once_after_the_instruction_neither_replaces_nor_holds_b
     run(rig, body)
 
 
+def test_an_instruction_accepted_before_the_turn_before_wrote_its_message_keeps_its_own_answer(rig: Rig) -> None:
+    """The parent instructs again while the child is still working: the guest hands the next instruction over about
+    half a second after `idle`, before it wrote the previous turn's only message. The turn count goes by the prompts as
+    well as the messages, so the next instruction's floor is the next turn and its result its own answer."""
+
+    async def body(env: Any) -> None:
+        found = await setup(env)
+        parent, child, _first = await full_child(found)
+        await turn_ends(found, child)
+        await settle_turn(found)
+        op = await instruct(found, parent, child)
+        assert op.state == "succeeded"
+        await found.state(child, "prompt_accepted", prompt_id=op.id)
+        await found.output(child, "Answer A.", "msg_a", turn=1)  # the turn before, written late
+        await found.output(child, "Answer B.", "msg_b", turn=2)
+        await turn_ends(found, child)
+        await settle_turn(found)
+        found.controller.turns.texts.clear()
+        answer = await result(found, parent, child)
+        assert (answer["final_text"], answer["instruction_id"]) == ("Answer B.", op.id)
+        async with env.pool.connection() as conn:
+            cur = await conn.execute(
+                "SELECT turn_floor, result_message FROM runner.subagent_instruction WHERE operation_id = %s", (op.id,)
+            )
+            assert await cur.fetchone() == (2, "msg_b")
+        assert (await found.stored(child)).prompt_turn == 2
+
+    run(rig, body)
+
+
 def test_a_last_message_that_comes_after_the_turns_end_is_its_result(rig: Rig) -> None:
     """The guest writes a turn's last assistant message only after the transcript was quiet, so it may come after the
     `idle` record: the result is fixed once the turn's records settled, from that last message - not from the one
@@ -979,12 +1009,16 @@ def test_the_acting_user_of_a_child_turn(rig: Rig) -> None:
         await found.state(child, "prompt_accepted", prompt_id=first)
         assert await stamp(found, child) == OWNER
         # a prompt ID that is no UUID (the guest sends UUIDs) changes no instruction and names nobody
-        journal = SimpleNamespace(env=SimpleNamespace(wall=lambda: 0.0, context=SimpleNamespace()))
+        journal = SimpleNamespace(
+            env=SimpleNamespace(wall=lambda: 0.0, context=SimpleNamespace(), storage_key=found.env.sync.storage_key)
+        )
+        turn = (await found.stored(child)).prompt_turn
         async with found.env.pool.connection() as conn:
             body = {"state": "prompt_accepted", "prompt_id": "not-a-uuid"}
             await session_state.observe(journal, conn, await found.stored(child), body)
             await acting.instruction_accepted(conn, child, "not-a-uuid")
         assert await stamp(found, child) is None
+        assert (await found.stored(child)).prompt_turn == (turn or 0) + 1  # it still began a transcript turn
         await found.state(child, "prompt_accepted", prompt_id=first)
         assert await stamp(found, child) == OWNER
         await turn_ends(found, child)
