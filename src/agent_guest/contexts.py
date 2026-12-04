@@ -69,9 +69,10 @@ files into ``home/.claude`` (an existing file or directory of the same name - a 
 own ID, A->B->A, review no. 14 - is replaced), the staged workspace replaces ``work``, the baseline file goes to the
 session directory; then everything below ``home/.claude`` and ``work`` is handed to the session user (``chown``
 without following links). The session user owns ``home`` and everything below it, so every directory there is opened
-relative to its parent without following a link (``files.open_dir``) and every create, rename and ``chown`` names an
-entry of such an open directory; a link where the restore needs a directory fails it (the caller fails the sandbox),
-and the hand-over hands a link over itself and never enters it. ``discard(staged)`` removes the staging afterwards.
+relative to its parent without following a link (``files.walk``) and every create, rename and ``chown`` names an
+entry of such an open directory; a link where the restore needs a directory fails it before anything is created or
+moved (the caller fails the sandbox), and the hand-over hands a link over itself and never enters it (at most
+``files.MAX_DEPTH`` levels deep). ``discard(staged)`` removes the staging afterwards.
 Claude Code resumes the conversation under the same ID and appends to the same file (``--resume``, never
 ``--fork-session``).
 """
@@ -758,40 +759,23 @@ Chown = Callable[[int, str], None]
 following a link."""
 
 
-def _open_dir(parent: int, name: str, *, create: bool = False) -> int:
-    """``name`` below ``parent`` as a directory descriptor, never through a link (``files.open_dir``); with ``create``
-    a missing one is made (``0700``, root's until the hand-over). A link or a file there is ``NotADirectoryError``, a
+def _walk(root: int, parts: Sequence[str], *, create: bool = False) -> int:
+    """The directory ``root/parts...`` as a new descriptor, never through a link (``files.walk``); with ``create`` a
+    missing one is made (``0700``, root's until the hand-over). A link or a file there is ``NotADirectoryError``, a
     missing directory ``FileNotFoundError``: the restore fails and the caller fails the sandbox."""
-    if create:
-        with contextlib.suppress(FileExistsError):
-            os.mkdir(name, 0o700, dir_fd=parent)
     try:
-        return files.open_dir(parent, name)
+        return files.walk(root, parts, create=files.Owner(os.getuid(), os.getgid()) if create else None)
     except FilesError as error:
         if error.code == "not_found":
-            raise FileNotFoundError(errno.ENOENT, error.code, name) from None
-        raise NotADirectoryError(errno.ENOTDIR, error.code, name) from None
-
-
-def _target(claude: int, inner: Sequence[str], *, create: bool) -> int:
-    """The directory ``inner`` below the open Claude directory (a new descriptor), with ``create`` each missing part
-    created."""
-    current = os.dup(claude)
-    try:
-        for part in inner:
-            parent, current = current, _open_dir(current, part, create=create)
-            os.close(parent)
-    except BaseException:
-        os.close(current)
-        raise
-    return current
+            raise FileNotFoundError(errno.ENOENT, error.code, "/".join(parts)) from None
+        raise NotADirectoryError(errno.ENOTDIR, error.code, "/".join(parts)) from None
 
 
 def _check(claude: int, inner: Sequence[str]) -> None:
     """Refuse a link or a file at a part of ``inner`` below the open Claude directory without creating anything; a
     missing part is created later."""
     with contextlib.suppress(FileNotFoundError):
-        os.close(_target(claude, inner, create=False))
+        os.close(_walk(claude, inner))
 
 
 def _move_into(source: str, target: int, name: str, trash: str) -> None:
@@ -808,7 +792,9 @@ def _move_into(source: str, target: int, name: str, trash: str) -> None:
 
 def _hand_over(parent: int, name: str, chown: Chown) -> None:
     """``name`` below ``parent`` and everything below it to the session user: every directory is opened relative to
-    its parent without following a link, so a link is handed over itself and never entered."""
+    its parent without following a link, so a link is handed over itself and never entered. At most
+    ``files.MAX_DEPTH`` levels below ``name`` are entered (one descriptor each), as deep as an export, and so a staged
+    context, reaches; a directory below that is handed over itself and not entered."""
     chown(parent, name)
     levels: list[tuple[int, list[str]]] = []
     try:
@@ -821,7 +807,8 @@ def _hand_over(parent: int, name: str, chown: Chown) -> None:
                 continue
             child = names.pop()
             chown(directory, child)
-            _enter(directory, child, levels)
+            if len(levels) <= files.MAX_DEPTH:
+                _enter(directory, child, levels)
     finally:
         for directory, _ in levels:
             os.close(directory)
@@ -831,7 +818,7 @@ def _enter(parent: int, name: str, levels: list[tuple[int, list[str]]]) -> None:
     """Push the directory ``name`` below ``parent`` with its names (the first one last) onto ``levels``; a link or
     anything else that is no directory is not entered."""
     try:
-        opened = _open_dir(parent, name)
+        opened = _walk(parent, [name])
     except (NotADirectoryError, FileNotFoundError):
         return
     levels.append((opened, []))
@@ -841,15 +828,15 @@ def _enter(parent: int, name: str, levels: list[tuple[int, list[str]]]) -> None:
 def restore(found: Staged, base: str, chown: Chown) -> None:
     """Move the staged context into the sandbox ``base`` (see the module docstring). ``home`` and everything below it
     belong to the session user, so every step there runs relative to directory descriptors opened without following
-    a link (``files.open_dir``); a link where the restore needs a directory is an ``OSError``."""
+    a link (``files.walk``); a link where the restore needs a directory is an ``OSError``."""
     trash = f"{found.path}/{TRASH}"
     _ensure_dir(trash)
     transcript_dir = f"{found.path}/{TRANSCRIPT}"
     root = os.open(base, files.DIR_FLAGS)
     try:
-        home = _open_dir(root, "home")
+        home = _walk(root, ["home"])
         try:
-            claude = _open_dir(home, ".claude")
+            claude = _walk(home, [".claude"])
             targets: list[tuple[str, int]] = []
             try:
                 # every target is checked before the first directory is made and the first entry moves: a refused
@@ -859,7 +846,7 @@ def restore(found: Staged, base: str, chown: Chown) -> None:
                 for inner in inners:
                     _check(claude, inner)
                 for inner in inners:
-                    targets.append(("/".join([transcript_dir, *inner]), _target(claude, inner, create=True)))
+                    targets.append(("/".join([transcript_dir, *inner]), _walk(claude, inner, create=True)))
                 for source, target in targets:
                     for name in sorted(os.listdir(source)) if os.path.isdir(source) else ():
                         _move_into(f"{source}/{name}", target, name, trash)
@@ -870,7 +857,7 @@ def restore(found: Staged, base: str, chown: Chown) -> None:
             staged_work = f"{found.path}/{WORK}"
             if os.path.isdir(staged_work):
                 _move_into(staged_work, root, WORK, trash)
-                work = _open_dir(root, WORK)
+                work = _walk(root, [WORK])
                 try:
                     os.fchmod(work, 0o700)
                 finally:

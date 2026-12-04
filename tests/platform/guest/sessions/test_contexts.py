@@ -1025,6 +1025,24 @@ def test_the_hand_over_never_enters_a_link(tmp_path: Path) -> None:
     assert sorted(os.listdir(outside)) == ["kept.conf"]
 
 
+def test_the_hand_over_enters_at_most_the_depth_of_an_export(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    base, _ = sandbox(tmp_path)
+    found = link_staging(tmp_path, base)
+    shutil.rmtree(Path(found.path) / "work")
+    (base / "work" / "a" / "b").mkdir(parents=True)
+    (base / "work" / "a" / "b" / "c.txt").write_text("deep\n")
+    monkeypatch.setattr(files, "MAX_DEPTH", 1)
+    seen: list[Entry] = []
+    contexts.restore(found, str(base), recorder(seen))
+    work = base / "work"
+    assert [item for item in seen if item in {entry(work), entry(work / "a"), entry(work / "a" / "b")}] == [
+        entry(work),
+        entry(work / "a"),
+        entry(work / "a" / "b"),
+    ]
+    assert entry(work / "a" / "b" / "c.txt") not in seen
+
+
 def test_a_failed_hand_over_closes_its_directories(tmp_path: Path) -> None:
     base, _ = sandbox(tmp_path)
     found = link_staging(tmp_path, base)
