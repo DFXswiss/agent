@@ -248,9 +248,8 @@ These still wait while another device has room, and the owner is asked about eac
    the stored target (none for a closed task or after a person's stop), the cooldown; tests: a task closed and a
    session stopped by a person during a release create no next session; a four-device simulation (one short, two
    with room, one pinned) for section 4 in which the second candidate takes a task when the best one is booked; a
-   working session,
-   a job, an operation, a waiting subagent, an attached terminal, a held continuation and a dedicated Mac each keep
-   the task; `busy` and a timeout deliver the held-back prompt to the old session; a prompt during the request starts
+   working session, a job, an operation, a waiting subagent, an attached terminal, a held continuation and a
+   dedicated Mac each keep the task; `busy` and a timeout deliver the held-back prompt to the old session; a prompt during the request starts
    the new main session at the end, also for a session that never delivered a prompt; a follow-up between `releasing`
    and `stopped` yields exactly one next session, on the target, with `resume_from`; the watchdog's `stalled` end and
    a device failure while `stopping` each clear the mark and create the next session; a late `releasing` and a late
