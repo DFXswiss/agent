@@ -1,7 +1,7 @@
 # Business logic in the web client: inventory and moves
 
-Status: working basis, 2026-12-04, read at `develop` 843a3c2. Owner's decision (2026-12-04): a business figure, state
-or rule is computed once, by the hub, and served on a route; the web client shows it, and the agent tool
+Status: working basis, 2026-12-04, read at `develop` 843a3c2. Owner's decision [E-57](KONZEPT.md#e-57) (2026-12-04): a
+business figure, state or rule is computed once, by the hub, and served on a route; the web client shows it, and the agent tool
 (`src/agent_platform`) prints the same field. Neither client computes it a second time.
 
 Paths: `web/` is `web/src/`, `hub/` is `src/agent_hub/`, `cli/` is `src/agent_platform/`. "CLI twin" names the place
@@ -41,7 +41,7 @@ end tracks them.
 
 | Where (web) | What the client computes | Hub data | CLI twin | Target |
 |---|---|---|---|---|
-| `core/attention/agent-state.ts:143` `agentState`, `:206` `agentDetail` | the one state word of a task (10 words) from attention, task and main-session state | `attention_row`, task row, session rows | `cli/tasks.py:336` `agent_state` (4 words, other inputs) | `agent_state` (+ `since_kind`) on `attention_row`, task read, main-agent rows and the live frame |
+| `core/attention/agent-state.ts:143` `agentState`, `:206` `agentDetail` | the one state word of a task (10 words) from attention, task and main-session state | `attention_row`, task row, session rows | `cli/tasks.py:336` `agent_state` (5 words: closed, working, waiting, no_agent, unknown; other inputs) | `agent_state` (+ `since_kind`) on `attention_row`, task read, main-agent rows and the live frame |
 | `core/attention/agent-state.ts:99` `overviewHint` | guesses category/reason from the list filter a row came from | `GET /v1/workgroups/{wg}/tasks?situation=` | no | `attention` (situation, agent state) on each task list row |
 | `core/store/slices/attention.ts:48,87,74` `overviewOf`, `situationOf`, `SITUATION_RULES` | copy of the hub's situation and overview rules | `attention_row` | `cli/attention.py:71` `_fits` | `situation`, `overview` on `attention_row` (hub has `situation_of`/`overview_of`, `hub/attention/derive.py:238,265`) |
 | `core/store/slices/attention.ts:303` `waitsFor` | the "mine" rule, copy of `hub/attention/read.py:105` | `attention_row` | no | `waits_for` on `attention_row` |
@@ -174,4 +174,8 @@ after M1.
 | Area | Pull request | State |
 |---|---|---|
 | Abos figures | #637 (task `01a24219-07a5`) | in progress elsewhere |
-| M1 - M13 | one pull request each | planned |
+| M1 Agent state, situation and next step | #644 | in progress |
+| M3 Usage, consumption, billing and prices | #645 | in progress |
+| M6 Device capacity, monitoring and fleet | #646 | in progress |
+| M7 Invitations | #648 | in progress |
+| M2, M4, M5, M8 - M13 | one pull request each | planned |
