@@ -214,7 +214,9 @@ was certified again with new keys). `log.json` → `excluded` gives the expected
   (`log_rights`), L5 type rule (`log_rights`, `last_admin`, `invite_*` for `invite_revoke`), L6 `rotate.epoch =
   current + 1`, `wg_create.epoch = 1` (`log_epoch`).
 - **Type rules (L5)**: `invite` – new `invite_id`, workgroups existing and not archived, a user invitation never
-  names the default workgroup; `role` – active user, role changes, one admin remains; `wg_create` – new ID (not the
+  names the default workgroup, and records its creator `acting(by)`; `role` – active user, role changes, one admin
+  remains, a demotion revokes the open invitations the subject created (`revoked_seq` = its `seq`, as `remove` of a
+  user; `invite_of_removed_admin`, `invite_of_demoted_admin` and the other `invite_of_*` vectors); `wg_create` – new ID (not the
   org ID); `wg_archive` – existing, not archived, not default; `grant` – active user, workgroup not archived and not
   default, access changes; `ungrant` – an explicit grant of an active user; `device_assign` – workgroup not
   archived, not yet assigned; without `platform_seq` an active org device, with `platform_seq` the platform entry at

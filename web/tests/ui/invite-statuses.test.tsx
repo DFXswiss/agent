@@ -32,6 +32,7 @@ function logState(): OrgState {
     seq,
     revokedSeq: null,
     acceptedSeq,
+    createdBy: 'alice',
   });
   invites.set('acc-a', invite('acc-a', 1, 3));
   invites.set('acc-b', invite('acc-b', 2, 4));

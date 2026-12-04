@@ -75,6 +75,34 @@ def test_final_rights_of_the_main_log(main_log: verify.VerifiedLog) -> None:
     assert main_log.head == Head(26, entry_hash(main_log.entries[26]))
 
 
+def test_an_invitation_ends_with_the_admin_right_of_its_creator() -> None:
+    """A `remove` of an admin and its demotion revoke the invitations it created that are still open, at that entry;
+    a used invitation, the invitations of other admins and a later promotion change nothing."""
+    carol, erin, sam, tom = (secrets(label).invite_id for label in ("carol-open", "erin", "sam", "tom"))
+    log = LogBuilder(ORG_ID, main_builder().entries[:18])  # carol is an admin (7 to 18)
+    log.invite_user("carol", "erin")  # 18
+    log.invite_user("carol", "sam")  # 19
+    log.accept("sam")  # 20
+    log.invite_user("alice", "tom")  # 21
+    log.invite_device("carol", "carol-open")  # 22
+    log.add("remove", "alice", subject=pid("carol"))  # 23
+    state = verify.verify_log(log.entries, ALICE).state
+    assert state.invites[erin].created_by == pid("carol")
+    assert state.invites[tom].created_by == pid("alice")
+    assert (state.invites[erin].revoked_seq, state.invites[carol].revoked_seq) == (23, 23)
+    assert (state.invites[sam].revoked_seq, state.invites[sam].accepted_seq) == (None, 20)
+    assert state.invites[tom].revoked_seq is None
+    log.accept("tom")  # 24: the invitation of an admin that stays
+    assert verify.verify_log(log.entries, ALICE).state.member(pid("tom")) is not None
+
+    demoted = LogBuilder(ORG_ID, main_builder().entries[:11])  # bob is an admin (10 to 11)
+    demoted.invite_user("bob", "erin", role="admin")  # 11
+    demoted.add("role", "carol", subject=pid("bob"), role="member")  # 12
+    demoted.add("role", "alice", subject=pid("bob"), role="admin")  # 13: promoted again, the invitation stays ended
+    states = verify.verify_log(demoted.entries, ALICE).states
+    assert [states[seq].invites[erin].revoked_seq for seq in (11, 12, 13)] == [None, 12, 12]
+
+
 def test_derived_rights_along_the_log(main_log: verify.VerifiedLog) -> None:
     bob, device = pid("bob"), pid("device")
     assert main_log.state_at(3).wg_access(bob, W0) == "write"  # every member writes the default workgroup

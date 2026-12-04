@@ -257,10 +257,10 @@ Entry hash = `b64u(SHA-256(canonical(entry)))` (whole entry including signatures
 | Type | Body fields | Who may append (checked against the state before the entry) |
 |---|---|---|
 | `genesis` | `subject` (= `by`), `pub{kem,sig}`, `default_wg`, `private` (bool) | founder; `seq==0`; `pub.sig` must equal the registered identity of `by` |
-| `invite` | `invite_id`, `pk_inv`, `kind` user\|device, `role` admin\|member (user), `wgs{wg: read\|write}` (user) or `wgs{wg:"device"}` (device), `expires` | admin |
-| `invite_revoke` | `invite_id` | admin |
+| `invite` | `invite_id`, `pk_inv`, `kind` user\|device, `role` admin\|member (user), `wgs{wg: read\|write}` (user) or `wgs{wg:"device"}` (device), `expires` | admin; the invitation records its creator `acting(by)` (an agent's user) and ends with the creator's admin right (below) |
+| `invite_revoke` | `invite_id` | admin; the invitation is open: not accepted (`invite_consumed`), not revoked and not ended with its creator's admin right (`invite_revoked`) |
 | `accept` | `invite_id`, `subject`, `kind`, `pub{kem,sig}` | invitee; invite present, not revoked, not expired at hub receipt, not yet accepted; `inv_sig` valid under `pk_inv`; `sig` valid under `pub.sig`; subject not currently a member (former members may rejoin); for user invitations `subject` equals the invitation's `registered_user` at the hub, or – for an existing user (§5.2a) – the signed-in user, and `pub` equals that user's registered identity |
-| `role` | `subject`, `role` | admin; at least one admin must remain; an admin that demotes itself owes its R like a leaver (`pending`, ADR-058) |
+| `role` | `subject`, `role` | admin; at least one admin must remain; an admin that demotes itself owes its R like a leaver (`pending`, ADR-058); a demotion revokes every open invitation the subject created (below) |
 | `wg_create` | `wg`, `epoch` (=1) | admin; the creating admin implicitly gets `write` on the new workgroup; the batch MUST contain `wg_create`, the `grant` entries for the chosen members and the wraps of `WK_1` for all recipients (every admin among them) |
 | `wg_archive` | `wg` | admin; not the default workgroup |
 | `grant` | `subject` (user), `wg`, `access` read\|write | admin |
@@ -269,13 +269,20 @@ Entry hash = `b64u(SHA-256(canonical(entry)))` (whole entry including signatures
 | `device_unassign` | `device`, `wg` | admin; an explicit assignment of `device` to `wg` exists |
 | `device_assign_org` **(new, ADR-075)** | `device`, `platform_seq` (as `device_assign`) | admin; `device` not yet assigned to the organization; with `platform_seq` only if the org has platform access; the hub also requires that every active device member announced `log.org_assign`. **Or the platform device itself (ADR-471):** `by == device`, the device never was a principal of the org or joined it by itself and is no longer assigned to it (an active principal with `self_joined`; then only under the `platform_seq` it joined with, `log_rights` otherwise; an admin's `remove` or own assignment ends this for good), `platform_seq` names a `device_certify` of `device` in the verifier's platform state and `sig` is valid under its signing key (`log_signature` otherwise); at the hub also platform access and a still valid certification (`log_rights`), and every active device announced `log.platform_join` (`409 peer_outdated`). Such a device (`self_joined`) is excluded like a decertified one (`PlatformState.excluded`: no recipient, reader or author) while the verifier's platform state gives the org no platform access |
 | `device_unassign_org` **(new, ADR-075)** | `device` | admin; `device` assigned to the organization |
-| `remove` | `subject` (user, device or agent) | admin, or `subject == by` (leave), or for an agent: its user or the user's agent (`acting(by)` is the parent); at least one admin must remain; removing a user removes its agent at the same `seq` (ADR-082) |
+| `remove` | `subject` (user, device or agent) | admin, or `subject == by` (leave), or for an agent: its user or the user's agent (`acting(by)` is the parent); at least one admin must remain; removing a user removes its agent at the same `seq` (ADR-082) and revokes every open invitation the user created (below) |
 | `agent_add` **(new, ADR-082)** | `subject` (agent ID), `user`, `pub{kem,sig}`, `gen`, `cert` | the user or the agent itself (`by == subject`, signed with `pub.sig`); `user` an active user; `cert = Ed25519_user(P‖"agent-cert\0"‖canonical({agent,gen,pub,user,v:1}))` valid under the user's key; `subject` never a principal of the org except the same agent returning with its user and its own `gen`; `gen` greater than every other agent generation of that user in the log; an active agent of the user with a lower `gen` is removed by this entry (its R owed in the batch); otherwise `log_agent` |
 | `rotate` | `scope` org\|wg, `scope_id`, `epoch` (= current + 1) | org: admin; wg: admin or wg writer |
 | `trust` **(new, ADR-082 §9.1 as amended)** | `subject` | `acting(by) == subject` (the user itself or its active agent); `subject` an active user member; sets `anchor` of `subject` to `by`, the person's explicit confirmation of the org (below), except that an anchor equal to `subject` (the user's own confirmation) stays; the hub also requires that every active device member announced `log.trust` |
 | `support_grant` **(new, ADR-096)** | `wg`, `access` read\|write | an admin or a user with effective `write` on `wg` (`acting(by)`); `wg` exists and is not archived; `access` differs from the active release (a new grant changes read ↔ write) |
 | `support_revoke` **(new, ADR-096)** | `wg` | an admin or a user with effective `write` on `wg`; an active release of `wg` (archived workgroups included); R = {(`wg`, `wg`)} always |
 | `admit` **(new, ADR-060)** | `subject`, `pub{kem,sig}`, `platform_seq`, `id_sig` (`""` or 64-byte b64u), `by_platform_seq`, `by_id_sig` (`""` or 64-byte b64u), `role` admin\|member, `wgs{wg: read\|write}` | admin; every `wgs` workgroup writable and not the default one (`log_rights`); then (`log_admit`) `subject` not an active principal (a former **user** with the same keys may be admitted again) and two identity anchors in the platform log (§4.8): the subject's `pub` at `platform_seq` with `id_sig`, and the admitting admin's keys (state before the entry) at `by_platform_seq` with `by_id_sig`; no platform state: `log_admit`. Effect as `accept` of a user invitation with `role` and `wgs`, but the principal has **not consented** (below). At the hub additionally: `pub` is the subject's registered identity of an active user, certifications still valid (`log_admit`), the batch wraps the current org epoch and default-workgroup epoch for the subject (`log_admit`), every active device of the org announced `log.admit` (`409 peer_outdated`) |
+
+**Invitations end with their creator's admin right:** an invitation belongs to the user that created it (`acting(by)`
+of the `invite`, so an agent's invitation is its user's). A `remove` of that user (by an admin or by itself) and a
+`role` that takes the admin role from it revoke, at that entry's `seq`, every invitation the user created that is
+neither accepted nor revoked yet. Every verifier applies this rule (hub, runner, web), so a later `accept` or
+`invite_revoke` of such an invitation is `invite_revoked`; a later promotion does not open it again. The hub marks the
+invitation revoked and deletes its package as for `invite_revoke` (`02-data-model.md` §2.2).
 
 **Consent (ADR-060):** a user that joined by its own signed entry (`genesis`, `accept`) has consented; a user that
 entered by `admit` has not, until it leaves and joins again through an invitation (its own `accept`). The devices of an org in which the owner has not
@@ -727,8 +734,8 @@ sign-in method (`last_method`), whatever its kind. Adding a password or an acces
    the sealed package (`POST /v1/orgs/{org}/invites`).
 2. Code is passed out of band. Link form for users: `<origin>/invite#<code>`; devices type the code into
    `agent-runner enroll`.
-3. Revoke: `invite_revoke` + hub deletes the package. Expiry: default 72 h for users, 24 h for devices,
-   maximum 30 days (ADR-005).
+3. Revoke: `invite_revoke` + hub deletes the package; the `remove` or demotion of the admin that created it revokes
+   it as well (§4.7). Expiry: default 72 h for users, 24 h for devices, maximum 30 days (ADR-005).
 
 ### 5.8 Org device enrollment
 

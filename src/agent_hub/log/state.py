@@ -122,7 +122,10 @@ class Invite:
     expires: str
     seq: int
     revoked_seq: int | None = None
+    """The `invite_revoke`, or the `remove`/demotion that ended its creator's admin right."""
     accepted_seq: int | None = None
+    created_by: str | None = None
+    """The user that created it: `acting(by)` of the `invite` (an agent's user)."""
 
 
 @dataclass(frozen=True)

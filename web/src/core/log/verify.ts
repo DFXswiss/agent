@@ -20,6 +20,10 @@
 //    `by_platform_seq` with `by_id_sig` (`PlatformState.identityAnchored`; without platform state refused)
 //    (`log_admit`). The admitted user has not consented (`Principal.consented`): devices of this org are no
 //    recipients of its credential key.
+//    An invitation ends with its creator's admin right: `invite` records its creator (`acting(by)`: an agent's
+//    user); a `remove` of that user and a `role` that takes the admin role from it revoke every invitation it created
+//    that is still open (`revokedSeq` = the `seq` of that entry), so a later `accept` or `invite_revoke` of it is
+//    `invite_revoked`.
 //    `agent_add` (ADR-082 sections 1 and 9): L4 with `by == subject` checks `sig` under `body.pub.sig` (the agent is
 //    not yet a principal; L8 does not apply), with `by == user` under the user's key. L5 (`log_agent`): `user` an
 //    active user member, `by` the user or the agent, the subject never a principal (except the same agent coming
@@ -321,8 +325,23 @@ function inviteEntry(state: OrgState, body: Body, seq: number): OrgState {
     seq,
     revokedSeq: null,
     acceptedSeq: null,
+    createdBy: state.acting(body.by as string),
   };
   return state.with({ invites: withEntry(state.invites, invite.inviteId, invite) });
+}
+
+/**
+ * `user` lost its admin right at `seq` (`remove`, demotion): every invitation it created that is still open is
+ * revoked at `seq` (module comment).
+ */
+function endInvites(state: OrgState, user: string, seq: number): OrgState {
+  let invites = state.invites;
+  for (const invite of state.invites.values()) {
+    if (invite.createdBy === user && invite.revokedSeq === null && invite.acceptedSeq === null) {
+      invites = withEntry(invites, invite.inviteId, { ...invite, revokedSeq: seq });
+    }
+  }
+  return invites === state.invites ? state : state.with({ invites });
 }
 
 function inviteRevoke(state: OrgState, body: Body, seq: number): OrgState {
@@ -333,13 +352,15 @@ function inviteRevoke(state: OrgState, body: Body, seq: number): OrgState {
   return state.with({ invites: withEntry(state.invites, invite.inviteId, { ...invite, revokedSeq: seq }) });
 }
 
-function role(state: OrgState, body: Body): OrgState {
+function role(state: OrgState, body: Body, seq: number): OrgState {
   const principal = state.member(body.subject as string);
   if (principal === null || principal.kind !== USER || principal.role === body.role) fail('log_rights');
   if (principal.role === ADMIN && state.admins().length === 1) fail('last_admin');
   let after = state.with({
     principals: withEntry(state.principals, principal.id, { ...principal, role: body.role as string }),
   });
+  // a demotion ends the invitations of the former admin
+  if (principal.role === ADMIN) after = endInvites(after, principal.id, seq);
   if (selfOwed(state, body)) {
     // self-demotion (also through its agent): like leaving, the subject cannot rotate what it no longer reads
     // (ADR-058 section 3)
@@ -589,6 +610,7 @@ function remove(state: OrgState, body: Body, seq: number): OrgState {
     assignments: without(state.assignments, subject),
     orgAssignments: withoutEntry(state.orgAssignments, subject),
   });
+  after = endInvites(after, subject, seq);
   if (selfOwed(state, body)) {
     // leaving: the leaver cannot rotate (L8), so the rotation is owed by the remaining holders
     after = after.with({ pending: new Set([...after.pending, ...lost(state, after, body)]) });
@@ -623,7 +645,7 @@ type Transition = (state: OrgState, body: Body, seq: number, ctx: Context) => Or
 const ADMIN_ONLY: Record<string, Transition> = {
   invite: (state, body, seq) => inviteEntry(state, body, seq),
   invite_revoke: (state, body, seq) => inviteRevoke(state, body, seq),
-  role: (state, body) => role(state, body),
+  role: (state, body, seq) => role(state, body, seq),
   wg_create: (state, body, seq) => wgCreate(state, body, seq),
   wg_archive: (state, body, seq) => wgArchive(state, body, seq),
   grant: (state, body) => grant(state, body),

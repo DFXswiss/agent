@@ -23,7 +23,8 @@ Decisions taken where `03-api.md` sections 4.1–4.3, 11, 12, `04-crypto.md` sec
    an existing invitation ID – also of a platform invitation or one of another org, and an ID that appears between the
    check and the insert – is `409 id_conflict`. An identical repeat of a stored revocation answers its `seq`; another
    revocation of a revoked invitation is refused by the log rules (`invite_revoked`), of a used one
-   (`invite_consumed`).
+   (`invite_consumed`). An invitation whose creator was removed or demoted is revoked by that entry (`04-crypto.md`
+   §4.7); the log projection marks its row revoked and deletes its package.
 6. **Revoke target.** An invitation that is not an invitation of this org is `404 not_found` (as the platform revoke of
    HUB-04).
 7. **Listing.** All invitations of the org, newest first, at most 1000 (the contract has no paging for this list);

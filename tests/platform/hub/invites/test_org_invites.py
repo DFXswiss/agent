@@ -21,16 +21,19 @@ from agent_hub.crypto import invite as invite_format
 from agent_hub.crypto.encoding import format_time
 from agent_hub.invites import orgs as invite_orgs
 from agent_hub.orgs.append import append_batch
+from agent_hub.orgs.projections import rebuild_org
 from agent_hub.stream.publish import MemoryPublisher
 from tests.platform.hub.invites.support import (
     HOUR,
+    Invitation,
+    accept,
     create_invitation,
     expires_in,
     package_of,
     random_invite_id,
     revoke_invitation,
 )
-from tests.platform.hub.orgs.support import World
+from tests.platform.hub.orgs.support import Actor, OrgDraft, World
 
 NO_CONTRACT = {"contract": False}
 
@@ -448,6 +451,84 @@ def test_revoke_refusals(world: World) -> None:
         f"/v1/orgs/{draft.id}/invites/{invitation.invite_id}/revoke", json={"entry": entry}, extensions=NO_CONTRACT
     )
     assert response.json() == {"error": "request_invalid", "detail": {"pointers": ["/entry"]}}
+
+
+# --- the creator's admin right ----------------------------------------------------------------------------------------
+
+
+def _admin_with_invitations(world: World) -> tuple[OrgDraft, Actor, Invitation, Invitation]:
+    """A public org with a second admin that created an open admin invitation, next to one of the founder."""
+    draft = world.public_org()
+    admin = world.user()
+    assert accept(draft, admin, create_invitation(draft, role="admin")).status_code == 200
+    kept = create_invitation(draft, by=admin, role="admin")
+    assert kept.response.status_code == 200, kept.response.text
+    other = create_invitation(draft)
+    world.hub.clock.advance(5)
+    return draft, admin, kept, other
+
+
+def _states(draft: OrgDraft) -> dict[str, str]:
+    listing = draft.founder.browser.get(f"/v1/orgs/{draft.id}/invites")
+    assert listing.status_code == 200, listing.text
+    return {row["invite_id"]: row["state"] for row in listing.json()["invites"]}
+
+
+def test_removal_of_an_admin_ends_its_open_invitations(world: World) -> None:
+    draft, admin, kept, other = _admin_with_invitations(world)
+    founder = draft.founder
+    draft.add("remove", founder, subject=admin.id)
+    draft.add("rotate", founder, scope="org", scope_id=draft.id, epoch=2)
+    draft.add("rotate", founder, scope="wg", scope_id=draft.default_wg, epoch=2)
+    wraps = draft.wraps(founder, "org", draft.id, 2, [founder]) + draft.wraps(
+        founder, "wg", draft.default_wg, 2, [founder]
+    )
+    removal = draft.post(founder, wraps)
+    assert removal.status_code == 200, removal.text
+    row = invite_row(world, kept.invite_id)
+    assert (row[8], row[9]) == (world.hub.clock(), None)
+    assert invite_row(world, other.invite_id)[8] is None
+    states = _states(draft)
+    assert (states[kept.invite_id], states[other.invite_id]) == ("revoked", "open")
+    # the former admin cannot come back through it, and its code is no longer known (R-1.12)
+    rejoin = accept(draft, admin, kept)
+    assert (rejoin.status_code, rejoin.json()["error"]) == (400, "invite_revoked")
+    assert world.rows(
+        "SELECT removed_seq IS NOT NULL FROM hub.org_member WHERE org_id = %s AND principal_id = %s", draft.id, admin.id
+    ) == [(True,)]
+    lookup = world.hub.anon.post("/v1/invites/lookup", json={"invite_id": kept.invite_id})
+    assert (lookup.status_code, lookup.json()) == (404, {"error": "invite_unknown"})
+    # an explicit revocation of it is refused by the log rules; the founder's invitation still admits
+    second = revoke_invitation(draft, kept)
+    assert (second.status_code, second.json()["error"]) == (400, "invite_revoked")
+    assert accept(draft, world.user(), other).status_code == 200
+
+
+def test_demotion_of_an_admin_ends_its_open_invitations(world: World) -> None:
+    draft, admin, kept, _other = _admin_with_invitations(world)
+    draft.add("role", draft.founder, subject=admin.id, role="member")
+    demoted = draft.post(draft.founder)
+    assert demoted.status_code == 200, demoted.text
+    assert invite_row(world, kept.invite_id)[8:] == (world.hub.clock(), None)
+    newcomer = world.user()
+    joined = accept(draft, newcomer, kept)
+    assert (joined.status_code, joined.json()["error"]) == (400, "invite_revoked")
+    assert world.rows("SELECT 1 FROM hub.org_member WHERE principal_id = %s", newcomer.id) == []
+
+
+def test_the_rebuild_ends_an_invitation_stored_open_before_the_rule(world: World) -> None:
+    """A row stored before invitations ended with their creator's admin right: the rebuild of the org's projections
+    marks it revoked at the receipt time of the entry that ended it and leaves an open invitation of an admin open."""
+    draft, admin, kept, other = _admin_with_invitations(world)
+    draft.add("role", draft.founder, subject=admin.id, role="member")
+    assert draft.post(draft.founder).status_code == 200
+    ended = invite_row(world, kept.invite_id)[8]
+    with world.hub.pool.connection() as connection:
+        connection.execute("UPDATE hub.invite SET revoked_at = NULL WHERE id = %s", (kept.invite_id,))
+    world.hub.clock.advance(5)
+    with world.hub.pool.connection() as connection:
+        rebuild_org(connection, UUID(draft.id), world.hub.config.platform_root_key)
+    assert (invite_row(world, kept.invite_id)[8], invite_row(world, other.invite_id)[8]) == (ended, None)
 
 
 def test_invitation_id_of_a_platform_invitation_is_a_conflict(world: World) -> None:

@@ -24,6 +24,10 @@ against the state **before** it, in this order (the same in every implementation
    `by_id_sig` (`PlatformState.identity_anchored`; without platform state refused) (`log_admit`). The admitted user
    has not consented (`Principal.consented`): devices of this org are no recipients of its credential key.
 
+An invitation ends with its creator's admin right: `invite` records its creator (`acting(by)`: an agent's user); a
+`remove` of that user and a `role` that takes the admin role from it revoke every invitation it created that is still
+open (`revoked_seq` = the `seq` of that entry), so a later `accept` or `invite_revoke` of it is `invite_revoked`.
+
 Agents (ADR-082, `log_agent` for the agent rules): `genesis`/`accept` with the member `agent` are signed by the agent's
 key (`log_genesis`/`log_accept` otherwise; `inv_sig` unchanged) and add the agent; `agent_add` is signed by its user
 (`by == user`, L4/L8 as usual) or by the agent itself (`by == subject`, under `pub.sig` from the body). The agent rule
@@ -270,8 +274,20 @@ def _invite(state: OrgState, body: Body, seq: int) -> OrgState:
         wgs=dict(wgs),
         expires=cast(str, body["expires"]),
         seq=seq,
+        created_by=state.acting(cast(str, body["by"])),
     )
     return replace(state, invites={**state.invites, invite.invite_id: invite})
+
+
+def _end_invites(state: OrgState, user: str, seq: int) -> OrgState:
+    """`user` lost its admin right at `seq` (`remove`, demotion): every invitation it created that is still open is
+    revoked at `seq` (module docstring)."""
+    ended = {
+        invite.invite_id: replace(invite, revoked_seq=seq)
+        for invite in state.invites.values()
+        if invite.created_by == user and invite.revoked_seq is None and invite.accepted_seq is None
+    }
+    return replace(state, invites={**state.invites, **ended}) if ended else state
 
 
 def _invite_revoke(state: OrgState, body: Body, seq: int) -> OrgState:
@@ -285,13 +301,15 @@ def _invite_revoke(state: OrgState, body: Body, seq: int) -> OrgState:
     return replace(state, invites={**state.invites, invite.invite_id: replace(invite, revoked_seq=seq)})
 
 
-def _role(state: OrgState, body: Body) -> OrgState:
+def _role(state: OrgState, body: Body, seq: int) -> OrgState:
     principal = state.member(cast(str, body["subject"]))
     if principal is None or principal.kind != USER or principal.role == body["role"]:
         fail("log_rights")
     if principal.role == ADMIN and state.admins() == [principal.id]:
         fail("last_admin")
     after = replace(state, principals={**state.principals, principal.id: replace(principal, role=str(body["role"]))})
+    if principal.role == ADMIN:  # a demotion ends the invitations of the former admin
+        after = _end_invites(after, principal.id, seq)
     if rotation.self_owed(state, body):
         # self-demotion: like leaving, the subject cannot rotate what it no longer reads (ADR-058 section 3)
         after = replace(after, pending=after.pending | rotation.lost(state, after, body))
@@ -441,6 +459,7 @@ def _remove(state: OrgState, body: Body, seq: int) -> OrgState:
         assignments={key: value for key, value in state.assignments.items() if key[0] != subject},
         org_assignments={key: value for key, value in state.org_assignments.items() if key != subject},
     )
+    after = _end_invites(after, subject, seq)
     if rotation.self_owed(state, body):
         # leaving: the leaver cannot rotate (L8), so the rotation is owed by the remaining holders
         after = replace(after, pending=after.pending | rotation.lost(state, after, body))
@@ -541,7 +560,7 @@ Transition = Callable[[OrgState, Body, int, _Context], OrgState]
 _ADMIN_ONLY: dict[str, Transition] = {
     "invite": lambda state, body, seq, _c: _invite(state, body, seq),
     "invite_revoke": lambda state, body, seq, _c: _invite_revoke(state, body, seq),
-    "role": lambda state, body, _s, _c: _role(state, body),
+    "role": lambda state, body, seq, _c: _role(state, body, seq),
     "wg_create": lambda state, body, seq, _c: _wg_create(state, body, seq),
     "wg_archive": lambda state, body, seq, _c: _wg_archive(state, body, seq),
     "grant": lambda state, body, _s, _c: _grant(state, body),
