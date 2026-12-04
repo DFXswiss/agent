@@ -1628,6 +1628,18 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
 - **Umsetzung:** gebaut – [ADR-544](adr/544-window-ssh-tmux-attach.md): Gerätanfrage `terminal.attach`, der Tunnel
   des Hubs (das Relais der VNC-Tunnel von [ADR-106](adr/106-vnc-when-a-human-is-needed.md)), je Verbindung ein
   `sshd -i` in der VM mit erzwungenem `tmux attach`, `window new` mit einer Hauptsession ohne ersten Prompt.
+- **Nachtrag 2026-12-04 – Bilder und Dateien ins Fenster:** Nachdem Claude Code in der Cloud einen ins Fenster
+  gezogenen Bildschirmfoto-Pfad des Macs nicht öffnen konnte, wurde dem Auftraggeber erklärt: „Claude läuft nicht auf
+  deinem Mac, sondern in der Cloud, und kann deshalb deine Bilder nicht sehen, wenn du sie ins Fenster ziehst ... Soll
+  ich in Auftrag geben, dass Hineinziehen und Einfügen von Bildern im Fenster einfach funktionieren?“ Seine Antwort:
+  > ja
+
+  Seither gilt: Eine ins Fenster gezogene Datei und ein mit Ctrl+V eingefügtes Bild aus der Zwischenablage des Macs
+  kommen in der Session an wie bei einem lokalen Claude Code. Das Fenster erkennt auf dem Rechner der Person einen
+  hineingezogenen Pfad einer vorhandenen Datei, lädt die Datei als Anhang hoch (versiegelt, Rechte wie bei einem
+  Prompt) und gibt der Pane den Pfad, den sie in der VM hat. Nur die Datei geht diesen Weg; die Bytes des Terminals
+  werden weiter nur durchgereicht, nirgends gespeichert und nicht an die Plattform gegeben ([E-46](#e-46)). Umsetzung:
+  [ADR-544](adr/544-window-ssh-tmux-attach.md), Abschnitt „Files into the window“.
 
 ## Teil C – Auslegungen, bis der Auftraggeber anders entscheidet
 

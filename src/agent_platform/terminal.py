@@ -1,5 +1,6 @@
 """The person's terminal on the tmux pane of a cloud session: OpenSSH from this computer to the session's VM (KONZEPT
-E-56, ADR-544). The window (`agent_platform.window`) uses it; nothing of the terminal is drawn, read or sent here.
+E-56, ADR-544). The window (`agent_platform.window`) uses it; nothing of the terminal is drawn, stored or sent here (the
+keys are only looked at for a dragged file or a pasted image, point 5).
 
 `attach(...)` connects this terminal once:
 
@@ -18,6 +19,10 @@ E-56, ADR-544). The window (`agent_platform.window`) uses it; nothing of the ter
    SSH. The result is its exit status: 0 after a detach (`Ctrl-b d`), `GONE` when the session's pane ended, anything
    else when the connection broke (255) or `FAILED` when the tmux client in the VM failed (`agent_guest.attach.FAILED`)
    - the window then connects again; and why the local side ended.
+5. Files into the window (ADR-544 section "Files into the window"): for a device that places files, `ssh` runs on a
+   pseudo terminal of the window (`agent_platform.ptyrelay`) and the person's keys pass `windowfiles.Filter` on their
+   way: a dragged file or a pasted image is uploaded as a prompt attachment and named in a follow-up of this
+   connection's `terminal.attach` request, and the pane gets the file's path in the VM instead of the Mac path.
 
 The hub and the device only pass on SSH's encrypted bytes; the screen and the keys exist only in the person's terminal
 and in the VM.
@@ -39,11 +44,13 @@ from typing import Any
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
+from agent_platform import windowfiles
 from agent_platform.account import Account
 from agent_platform.devicereq import TERMINAL_KIND, Keys, finish, submit, wait
 from agent_platform.errors import PlatformError
 from agent_platform.eventio import rows_of
 from agent_platform.hub import segment
+from agent_platform.ptyrelay import Relay
 from agent_platform.vnc import ACCEPT_SECONDS, HOST, PAIR_SECONDS, join
 from agent_platform.wsclient import HandshakeFailed
 from agent_platform.wsclient import connect as websocket_connect
@@ -185,6 +192,10 @@ class Attached:
     ended: dict[str, Any] | None = None
 
 
+Pty = Callable[[Sequence[str], Callable[[bytes], bytes]], Any]
+"""Starts `ssh` on a pseudo terminal of the window with the filter of the person's keys (`ptyrelay.Relay`)."""
+
+
 def attach(
     account: Account,
     session: str,
@@ -195,9 +206,13 @@ def attach(
     connect: Connect | None = None,
     ssh: str = SSH,
     wait_seconds: int = WAIT_S,
+    wg: str | None = None,
+    pty: Pty | None = None,
 ) -> Attached:
     """Connect this terminal to the session's pane once (module docstring); `device_request_failed` when the device
-    refuses (`no_terminal`: the session's pane is not on that device, for one)."""
+    refuses (`no_terminal`: the session's pane is not on that device, for one). With `wg` (the task's workgroup, for a
+    device that places files) a file dragged or an image pasted into the window reaches the session (module
+    docstring, 5)."""
     private, public = new_key()
     prepared = submit(
         account, target, TERMINAL_KIND, {"session": session, "window": window, "public_key": public}, slot=window
@@ -216,15 +231,19 @@ def attach(
         (directory / "known_hosts").write_text(f"{ALIAS} {found['host_key']}\n", encoding="ascii")
         url, headers = account.upgrade(f"/v1/sessions/{segment(session)}/terminal/{segment(prepared['id'])}")
         started: list[Any] = []
+
+        def begin(port: int) -> None:
+            argv = ssh_argv(ssh, port, directory)
+            if wg is None:
+                started.append(start(argv))
+                return
+            keys = windowfiles.Filter(windowfiles.Place(account, wg, session, target, str(prepared["id"])))
+            relay = (pty or (lambda line, feed: Relay(line, feed, popen=start)))(argv, keys.feed)
+            keys.say = relay.say
+            started.append(relay)
+
         joined = asyncio.run(
-            bridge(
-                url,
-                headers,
-                key,
-                str(prepared["id"]),
-                lambda port: started.append(start(ssh_argv(ssh, port, directory))),
-                connect=connect or websocket_connect,
-            )
+            bridge(url, headers, key, str(prepared["id"]), begin, connect=connect or websocket_connect)
         )
         status = _end_ssh(started[0]) if started else None
     ended: dict[str, Any] | None = None

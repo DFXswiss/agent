@@ -588,7 +588,10 @@ carries one SSH connection from the person's `ssh` to an `sshd` the device start
 decides the access, the device attaches read-only for `read`. Only a task's main session is attached (a subagent's
 session is refused like an unknown one). The hub checks the person's right again every minute while the tunnel is
 open and closes it when the right or the access changed, or when the check itself fails. Such a request expires after
-12 hours (a window connects again by itself).
+12 hours (a window connects again by itself). A file the person drags or pastes into the window is uploaded as a
+prompt attachment of the task's workgroup (§4.6, `task:write`) and named in a follow-up `{session, files}` of the
+window's open request; the device puts it into the session's workspace for a `write` connection and answers
+`{step:"files", paths}` without `final`, so the chain and its tunnel stay (ADR-544 section "Files into the window").
 
 If `GET /v1/me/devices` is empty (fresh private org), the web client first runs the device auto-assign batch of
 §4.6.1 step 1 for the user's default workgroup, then sends the request. The hub sets the request `answered` when
