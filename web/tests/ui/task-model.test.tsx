@@ -375,6 +375,27 @@ describe('the model on the tab Details', () => {
     expect(await screen.findByTestId('task.model.select')).toBeInTheDocument();
   });
 
+  it("shows a writer who is not the task's owner both models read-only, without the owner's reasons", async () => {
+    const t = await details({
+      task: { owner_id: '0190f000-0000-7000-8000-0000000000c9', model_id: 'claude-fable-5-2' },
+      session: { model_id: 'claude-opus-5-5' },
+    });
+    // a writer of the workgroup, still: the list is read and names the models
+    expect(screen.getByTestId('task.details')).toHaveAttribute('data-writer', 'true');
+    await waitFor(() => expect(chosen()).toHaveTextContent('Fable 5.2'));
+    expect(running()).toHaveTextContent('Opus 5.5');
+    // the list describes the viewer's accesses, not the owner's: no reason, no picker
+    expect(screen.queryByTestId('task.model.chosen.reason')).toBeNull();
+    expect(screen.queryByTestId('task.model.change')).toBeNull();
+    expect(screen.queryByTestId('task.model.select')).toBeNull();
+    expect(t.client.of(`PUT /v1/tasks/${TASK}/model`)).toHaveLength(0);
+    // the same task for its owner: the reason and "Change"
+    cleanup();
+    await details({ task: { model_id: 'claude-fable-5-2' } });
+    expect(await screen.findByTestId('task.model.chosen.reason')).toBeInTheDocument();
+    expect(screen.getByTestId('task.model.change')).toBeInTheDocument();
+  });
+
   it('offers no change to a reader or on a closed task, and speaks German', async () => {
     await details({ reader: true });
     expect(screen.queryByTestId('task.model.change')).toBeNull();

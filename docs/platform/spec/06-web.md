@@ -963,14 +963,16 @@ the UI health report names it `task.details`. "Claude Code" (§5.2a) and Chat fo
   description) with "Edit" and the status choice for writers – the same form and requests (`TaskFields`); readers see
   it read-only. On this tab the panel is not repeated below the page header.
 - **Model** (`task.model`, [ADR-641](../adr/641-choose-the-model-of-every-task.md) §§1, 3, 7): the model chosen for the
-  task (`task_row.model_id`; "Default (settings)" when none is chosen), with its reason when no access offers it now
-  (the words of §4.1), and the model the task's main session runs on (`session_row.model_id` of `main_session_id`; "No
-  main session yet" before one names a model). Labels come from `GET /v1/orgs/{org}/models`; a model the list does not
-  name shows Claude Code's name of its ID ("Opus 4.8"). Writers of the workgroup "Change" it on an open task with the
-  select of §4.1, saved with `PUT /v1/tasks/{task}/model` ("Default (settings)" sends `null`); the form says that a
-  change applies from the agent's next turn and that a running turn ends on its model. A list that cannot be read is
-  an alert with "Reload"; a refused change is an alert in the words of the error catalog. Readers see the two values
-  only. Nowhere else on the page shows the task's model.
+  task (`task_row.model_id`; "Default (settings)" when none is chosen), for the task's owner with its reason when no
+  access offers it now (the words of §4.1), and the model the task's main session runs on (`session_row.model_id` of
+  `main_session_id`; "No main session yet" before one names a model). Labels come from `GET /v1/orgs/{org}/models`; a
+  model the list does not name shows Claude Code's name of its ID ("Opus 4.8"). Only the task's owner
+  (`task_row.owner_id`) "Changes" it, as a writer of the workgroup on an open task, with the select of §4.1, saved with
+  `PUT /v1/tasks/{task}/model` ("Default (settings)" sends `null`): the list describes the caller's own accesses and
+  default, and the task runs on its owner's accesses (the hub answers anyone else `403 forbidden`). The form says that
+  a change applies from the agent's next turn and that a running turn ends on its model. A list that cannot be read is
+  an alert with "Reload"; a refused change is an alert in the words of the error catalog. Everyone but the owner sees
+  the two values read-only, without a picker. Nowhere else on the page shows the task's model.
 - **Pull requests**: the linked pull requests with their state (the list of §5.6).
 - While the workgroup's key is missing (ADR-058 §2) the "being unlocked" line stands above the tab instead of replacing
   it: the metadata stays visible; the title shows as loading and the panel's sealed fields (description, GitHub

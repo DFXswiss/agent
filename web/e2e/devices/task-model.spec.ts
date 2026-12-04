@@ -12,7 +12,8 @@ import { freshUser, sendPrompt } from '../helpers/tasks.ts';
 const API_KEY = 'api-key-not-real';
 
 const isCreate = (request: Request) => request.method() === 'POST' && /\/v1\/tasks$/.test(request.url());
-const isModelChange = (request: Request) => request.method() === 'PUT' && /\/v1\/tasks\/[^/]+\/model$/.test(request.url());
+const isModelChange = (request: Request) =>
+  request.method() === 'PUT' && /\/v1\/tasks\/[^/]+\/model$/.test(request.url());
 
 /** Stores an own Anthropic API key (06-web.md section 8.2), then returns to the home screen of `org`. */
 async function storeApiKey(page: Page, org: string): Promise<void> {
@@ -43,7 +44,7 @@ test('the form "New task" lists the models with their reasons and sends the chos
   await expect(withheld.locator('option[value="claude-mythos-5-2"]')).toHaveText(
     'Claude Mythos 5.2 – only for organizations the provider verified',
   );
-  await expect(withheld.locator('option[value="claude-opus-4-1"]')).toHaveText('Claude Opus 4.1 – retired');
+  await expect(withheld.locator('option[value="claude-opus-4-1-20250805"]')).toHaveText('Claude Opus 4.1 – retired');
   await expect(withheld.locator('option:not([disabled])')).toHaveCount(0);
   // an own API key offers them
   await storeApiKey(page, user.org);
