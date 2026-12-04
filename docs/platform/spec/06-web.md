@@ -531,7 +531,7 @@ overview with the list of its chosen tile, the composer, the subscriptions.
   `approval` shows the question with "Approve" / "Decline" and an optional comment (a prompt starting with
   `Approved.` / `Declined.`, ADR-076 §8); `connection_missing` starts the GitHub connection (§8.1);
   `device_missing` leads admins to assigning a computer (§7.3), others see who can do it; `model_access_missing`
-  opens the model settings (§8.2); `credit_empty` says that the operator sets the balance and offers "Continue";
+  opens the model settings (§8.2); `credit_empty` says that DFX sets the balance and offers "Continue";
   `session_failed`, `guest_error`, `device_unreachable`, `no_capacity` offer "Try again" (a follow-up prompt starts a
   new main session); `device_failed` ("Interrupted – the computer failed" / "Unterbrochen – der Rechner ist
   ausgefallen", `blocked`, ADR-087) offers "Choose a computer automatically" (`PUT /v1/tasks/{task}/placement` with
@@ -654,8 +654,8 @@ workgroup uploads nothing again and re-sends the identical prompt.
   starts when one of them has room"); **waiting for a device** – `device_offline` ("The execution device is offline
   – the task starts as soon as it is back"), `no_device` ("No execution device is assigned to this workgroup" with
   the button "Assign a device" for admins, which assigns the first candidate as in §4.3 step 1, else "An admin of the
-  organization can assign one"), `platform_access_required` ("This organization has no execution device yet – the
-  operator has been notified"). A chosen device that is busy or offline says so with its name. **Interrupted**
+  organization can assign one"), `platform_access_required` ("This organization has no execution device yet – DFX
+  has been notified"). A chosen device that is busy or offline says so with its name. **Interrupted**
   (category `interrupted`, ADR-087) – `device_failed` ("Interrupted: the device failed – the task continues once the
   device is back or another suitable device can take it over"); "Choose automatically" only while the task is
   pinned to the failed device.
@@ -776,8 +776,8 @@ error code).
 
 Below the resume notice the task page shows the newest switch of the model access of one of its sessions (audit row
 `session.model_switched`, read from `GET /v1/orgs/{org}/audit?action=session.model_switched&task=`): "Model switched:
-Claude subscription → DFX access over OpenRouter (model) · used up until 14:05" (cause `exhausted` with or without
-the time, `unusable`, `released`; an operator subscription is named "operator subscription"). A session the platform continued after its access was renewed (cause `renewed`, HOT-26, ADR-092 §5) shows the quiet line "Access renewed – continuing (Claude subscription)" / "Zugang erneuert – weiter (Claude-Abo)" instead; a session that waits because no subscription covers its model (cause `model_unavailable`, ADR-081 §4 point 8) shows "Waiting: no subscription with access to <model> free" / "Wartet: kein Abo mit Zugang zu <Modell> frei". It is read when the page opens, when the task or its main session changes state and
+own subscription → DFX access over OpenRouter (model) · used up until 14:05" (cause `exhausted` with or without
+the time, `unusable`, `released`; the owner's own subscription is named "own subscription" / "eigenes Abo", the operator's pool "organization's subscription" / "Abo der Organisation"; no customer text says "operator" / "Betreiber"). A session the platform continued after its access was renewed (cause `renewed`, HOT-26, ADR-092 §5) shows the quiet line "Access renewed – continuing (own subscription)" / "Zugang erneuert – weiter (eigenes Abo)" instead; a session that waits because no subscription covers its model (cause `model_unavailable`, ADR-081 §4 point 8) shows "Waiting: no subscription with access to <model> free" / "Wartet: kein Abo mit Zugang zu <Modell> frei". It is read when the page opens, when the task or its main session changes state and
 after a reconnect; without a switch, or when the audit cannot be read, nothing is shown.
 
 ### 5.2a Claude Code (`/o/:org/t/:task?tab=terminal`, [E-43](../KONZEPT.md#e-43), [ADR-105](../adr/105-claude-code-view-as-task-default.md))
@@ -1194,9 +1194,9 @@ of its VM and **"Watch live"**, which opens the session's **Browser** tab. The o
   from `ref`, KOR-39; `device.needed` to admins: "Workgroup X in Y needs a computer – assign one", to the devices
   screen; `operator.request` to operators, account level: "Organization <id> has used up its credit and requests
   more" / "… waits for access to the platform's computers", ADR-079; `model.switched` to the task's owner: "Task Y:
-  model switched: Claude subscription → DFX access over OpenRouter because Claude subscription is used up until
-  14:05" from `ref` = `<from>:<to>:<until or empty>` (access values `subscription`, `operator` – "operator
-  subscription" –, `api_key`, `platform`; a malformed ref: "Task Y: model switched"), to the task, ADR-081 §5); click
+  model switched: own subscription → DFX access over OpenRouter (own subscription used up until 14:05)" from `ref` =
+  `<from>:<to>:<until or empty>` (access values `subscription` – "own subscription" / "eigenes Abo" –, `operator` –
+  "organization's subscription" / "Abo der Organisation" –, `api_key`, `platform`; a malformed ref: "Task Y: model switched"), to the task, ADR-081 §5); click
   marks read and navigates
   (`task.attention`: to the situation view entry); "Mark all read".
   The rows are a windowed list (ADR-086 §1): 100 rows at first, 50 more per "show older" or loaded page, at most 200
@@ -1353,7 +1353,7 @@ list open/used/revoked/expired (windowed, newest first, paged with "Load more", 
 
 Header control listing all orgs from `GET /v1/me` with decrypted names; switching changes the SSE `org` parameter and
 reconnects the stream. "Create organization" (non-private genesis with a new default workgroup) is available to
-every user; such an org cannot use platform devices until the operator grants platform access (ADR-026); the device
+every user; such an org cannot use platform devices until DFX grants platform access (ADR-026); the device
 screen says so. Private organizations are only created from a platform invitation.
 
 ### 7.6 Platform devices and VMs (`/platform/fleet`, `platform:admin`)
@@ -1464,15 +1464,15 @@ English.
 - Preference (`auto`, `subscription`, `api_key`, `platform`) and model choice (`PUT /v1/me/settings`). Allowed model
   IDs per access kind come only from `GET /v1/config` (`models`); there is no build-time list. `platform` explains it is available only on DFX devices.
 - **Fallback** (KOR-50, [ADR-081](../adr/081-model-access-fallback-and-dfx-access-on-own-hardware.md) §1), saved with the same button: "Use DFX access when my own subscription is used
-  up" (`fallback.own_to_dfx`, default off; charged) and "Use DFX access over OpenRouter when the operator's
+  up" (`fallback.own_to_dfx`, default off; charged) and "Use DFX access over OpenRouter when the organization's
   subscriptions are used up" (`fallback.operator_to_platform`, default on). Not shown for a hub whose settings carry
   no `fallback` (an older release).
 - **Model access of the organization** (section `model-quotas`, ADR-081 §6; titled "Model access and quotas" before
   KOR-68): `GET /v1/orgs/{org}/quotas` of the
   active organization, named and chosen in place (below) – first the card "My subscriptions" of the home page, whose
   provider line is the one count of the subscriptions (ADR-091 §3b; the answer has no count of its own), the user's own
-  subscription (its windows, or "Not readable" honestly, with the last observed limit time), the operator's
-  subscriptions when the organization may use them (label, state, what is left of the binding window or "quota not
+  subscription (its windows, or "Not readable" honestly, with the last observed limit time), "The organization's
+  subscriptions" (the operator's pool) when the organization may use them (label, state, what is left of the binding window or "quota not
   readable", release or "used up until", last observed limit) and whether DFX access over OpenRouter is available.
   Shares here and in the section "My own subscription" are what is left, as on the page "My subscriptions"
   (`freePercent`, ADR-091 §3).
@@ -1502,8 +1502,8 @@ English.
 with status, address and note; "Add a subscription" (name, note, optionally "sign in through my mailbox" with an
 address) and "Log in now"/"Log in again" start `claude.login` with the subscription's ID on an online device that
 announced `subscriptions` – no device choice – and continue as the relay of the credentials section (link in a new
-tab, paste the code); "Name and note", "Use" (only measure, for sessions of the user's organizations, the operator
-pool for the role `operator`; an organization or the pool already chosen stays visible to be switched off), "Log out"
+tab, paste the code); "Name and note", "Use" (only measure, for sessions of the user's organizations, "The shared
+pool of DFX" for the role `operator`; an organization or the pool already chosen stays visible to be switched off), "Log out"
 (with the place to revoke the token at the provider) and "Remove" (with a confirmation; also for a record that does
 not open). The page "My subscriptions" (KOR-68) opens the same dialogs at "Add subscription" and at "Log in now" of a
 further subscription that is not logged in or not readable. A login is started once per attempt; closing the dialog while it starts

@@ -200,6 +200,28 @@ def test_without_a_directory_the_pool_is_made_for_listed_shared_subscriptions(
     run(store_dsn, body)
 
 
+def test_a_binding_to_a_shared_subscription_is_seen_after_a_restart(
+    store_dsn: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """After a restart a pool of shared subscriptions only is not built before its first choice; `bound` builds it
+    (`ensure`), so the binding of a session still running on it is seen (no own subscription is assumed)."""
+
+    async def body(env: Env, hub: SubscriptionHub) -> None:
+        context = env.context
+        record = hub.add(subscription_body(token=VALID, use={"pool": False, "orgs": [ORG]}), owner=ALICE)
+        sid = "01930005-0000-7000-8000-000000000001"
+        async with env.pool.connection() as conn:
+            await conn.execute(
+                "INSERT INTO runner.operator_binding (session_id, file_name) VALUES (%s, %s)", (sid, "sub-" + record)
+            )
+        assert await operator.bound(context, sid) is None  # nothing listed: no pool
+        listing(monkeypatch, [(record, ALICE)])
+        assert operator.pool_for(context) is None  # restarted: not built yet
+        assert await operator.bound(context, sid) == "sub-" + record
+
+    run(store_dsn, body)
+
+
 def test_a_listed_record_that_cannot_serve_is_no_entry(store_dsn: str, monkeypatch: pytest.MonkeyPatch) -> None:
     async def body(env: Env, hub: SubscriptionHub) -> None:
         context = env.context

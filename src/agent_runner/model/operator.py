@@ -598,8 +598,10 @@ async def keep_blocks(context: Any, pool: Pool, conn: Any = None) -> None:
 
 
 async def bound(context: Any, session_id: str, conn: Any = None) -> str | None:
-    """The file `session_id` is bound to; None when the pool is off or the session is not bound."""
-    pool = pool_for(context)
+    """The file `session_id` is bound to; None when the pool is off or the session is not bound. The pool is that of
+    `ensure`: after a restart one made of shared subscriptions only exists before its first choice as well, so the
+    binding of a session still running on it is seen."""
+    pool = ensure(context)
     if pool is None:
         return None
     await load(context, pool, conn)
@@ -619,6 +621,12 @@ async def bind(context: Any, pool: Pool, session_id: str, name: str) -> None:
         # the origin outlives the binding: usage processed after the session ended is still charged (KOR-31)
         await conn.execute(
             "INSERT INTO runner.operator_origin (session_id) VALUES (%s) ON CONFLICT DO NOTHING", (session_id,)
+        )
+        # a session on the pool moved to another entry in place: the access key its next resolution checks is the new
+        # entry's (`model.access.stored_access`; a resolution writes label and key itself)
+        await conn.execute(
+            "UPDATE runner.session SET model_key = %s WHERE id = %s AND model_label = 'operator'",
+            (limits.operator_key(name), session_id),
         )
 
 

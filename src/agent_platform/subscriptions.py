@@ -1108,14 +1108,14 @@ def register(tree: Tree) -> None:
         group,
         "use",
         use,
-        "which sessions may use a subscription: --measure (only measured), the operator pool or organizations",
+        "which sessions may use a subscription: --measure (only measured), the shared pool of DFX or organizations",
         writes=True,
         example="agent-platform subscriptions use --id <subscription_id> --org <org_id>",
         words="verwendung freigeben nutzen messen organisation pool use share measure organization",
     )
     sub.add_argument("--id", required=True)
     sub.add_argument("--measure", action="store_true", help="only measure it (the default of a new subscription)")
-    sub.add_argument("--pool", action="store_true", help="the operator's pool (platform role operator only)")
+    sub.add_argument("--pool", action="store_true", help="the shared pool of DFX (platform role `operator` only)")
     sub.add_argument("--org", action="append", help="an organization whose sessions may use it (repeatable)")
     sub = tree.command(
         group,
