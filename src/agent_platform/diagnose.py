@@ -52,12 +52,12 @@ WAITING: dict[str, str] = {
         " itself when one is ready."
     ),
     "platform_access_required": (
-        "The organization has no device of its own and no access to the operator's devices; assign an own device or"
-        " ask the operator for access. The task starts by itself then."
+        "The organization has no device of its own and no access to the devices of DFX; assign an own device or ask"
+        " DFX for access. The task starts by itself then."
     ),
     "wg_vm_limit": (
-        "The workgroup uses as many VMs as allowed; the task starts when one of its VMs has room, or when the operator"
-        " raises the limit."
+        "The workgroup uses as many VMs as allowed; the task starts when one of its VMs has room, or when DFX raises"
+        " the limit."
     ),
     "placement_full": (
         "The chosen device or VM is full; wait, or let the platform choose (`agent-platform api PUT"

@@ -86,6 +86,11 @@ area file pair and the error catalog (`errors.<locale>.json`, generated from `co
 The complete hub schema (`02-data-model.md` §2) and runner schema (§4) are created in M0 (HUB-01, RUN-01). A later
 migration takes the next free number; the merge script refuses duplicate numbers and the rebasing package renumbers its
 own (unreleased) file.
+Amended by ADR-504 §7: a duplicate number that reached develop all the same is repaired by renaming the files no release
+shipped (`released.txt` of the series), also files that are on develop already; a released file is never renamed.
+
+Superseded for ID series by ADR-504: a series that `.agent/migration-ids.json` names takes a 14-digit ID from
+`scripts/new_migration.py` instead of the next free number (ADR-504 §2 and §6).
 
 ### 6. Tests, fixtures, dependencies, tools
 - Shared fixtures only in `tests/platform/<component>/conftest.py`, owned by the core package of the component (HUB-02,

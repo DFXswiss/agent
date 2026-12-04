@@ -8,7 +8,10 @@
   ``transcript_max_bytes`` ``413 size_exceeded``; a workspace over ``workspace_max_bytes`` is left out
   (``context.json`` ``workspace: "omitted_too_large"``). The export first waits, bounded, for a quiet transcript -
   for an ``idle`` session until the turn's final answer is written - and a conversation without a complete turn
-  (no ``user`` and ``assistant`` record) is ``409 state_conflict`` as well (``contexts.settle``, KOR-33 E2E).
+  (no ``user`` and ``assistant`` record) is ``409 state_conflict`` as well (``contexts.settle``, KOR-33 E2E). An
+  export that began after the session ended and was handed out to its last byte - or found nothing to save - tells the
+  session manager that the host holds the session's final state (``SessionManager.saved``, ADR-539): its directories
+  may leave the guest.
 * ``POST /v1/contexts/{id}/stage`` - body ``application/x-tar`` (a context archive, ``Content-Length`` at most
   ``contexts.MAX_STAGE_BYTES``, ``413 size_exceeded`` before anything is read) -> ``{files, bytes}``: staged for the
   session ``{id}`` that a following ``POST /v1/sessions`` with ``restore`` creates (or resumes, when a ``suspended``
@@ -22,6 +25,7 @@
 from __future__ import annotations
 
 import time
+from collections.abc import Callable, Generator, Iterable
 
 from agent_guest import contexts, sessions
 from agent_guest.clock import iso_ms
@@ -34,22 +38,34 @@ def export_context(context: ControlContext, request: Request) -> Response:
     session = context.state.session(request.params["id"])
     if session is None:
         raise HttpError("not_found")
-    task_id = sessions.manager(context).task_id(session.id)
+    manager = sessions.manager(context)
+    task_id = manager.task_id(session.id)
     if task_id is None:
         raise HttpError("state_conflict")
+    began = context.journal.clock.now()
     try:
         stream = contexts.export_context(
             session,
             task_id=task_id,
             agent_version=context.info.claude_version,
-            created_at=iso_ms(context.journal.clock.now()),
+            created_at=iso_ms(began),
             workspace_max=request.data["workspace_max_bytes"],
             transcript_max=request.data["transcript_max_bytes"],
             clock=contexts.Settle(state=lambda: _state(context, session.id)),
         )
     except FilesError as error:
+        if error.code == "state_conflict":
+            manager.saved(session.id, began)  # no complete turn: the host keeps nothing of it (`nothing`, HOT-24)
         raise HttpError(error.code) from None
-    return Response(body=stream, content_type="application/x-tar")
+    body = _handed_out(stream, lambda: manager.saved(session.id, began))
+    return Response(body=body, content_type="application/x-tar")
+
+
+def _handed_out(stream: Iterable[bytes], done: Callable[[], None]) -> Generator[bytes, None, None]:
+    """``stream``, then ``done()`` once its last byte was handed to the connection - never when the runner went away
+    before (ADR-539: an ended session's directory leaves the guest once the host holds its final state)."""
+    yield from stream
+    done()
 
 
 def _state(context: ControlContext, session_id: str) -> str | None:

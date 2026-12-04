@@ -336,7 +336,7 @@ async def _protect(request: PrecheckRequest, github: GitHubClient, repo: str, pu
 async def check(request: PrecheckRequest) -> PrecheckResult:
     repo, number = str(request.params["repo"]), int(request.params["number"])
     async with access.client(request) as github:
-        await access.repository(github, repo, write=True)
+        info = await access.repository(github, repo, write=True)
         pull = await _pull(github, repo, number)
         if protected(pull["head_ref"], request.settings.protected_branches):
             raise CheckFailed("branch_protected", message="The head branch of the pull request is protected.")
@@ -350,7 +350,10 @@ async def check(request: PrecheckRequest) -> PrecheckResult:
                 await bulkio.run(snapshot.remove, request.context, request.operation.id)
                 raise
     modes = await checkout.keeps_modes(request)
+    # `public`: the repository's tests run on GitHub Actions, never in a work VM (ADR-552)
+    public = info.get("private") is False
     data = {**pull, "base_sha": tip, "merge_base_sha": merge_base, "up_to_date": up_to_date, "modes": modes}
+    data["public"] = public
     return PrecheckResult(data=data)
 
 

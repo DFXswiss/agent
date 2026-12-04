@@ -219,6 +219,33 @@ def test_a_resumed_child_and_a_working_task_keep_the_full_vm_a_new_child_does_no
     assert [alert["stay"] for alert in alerts(harness)] == ["subagent", "task_active"]
 
 
+def test_on_a_vm_short_of_disk_only_what_lives_there_alone_stays(harness: Harness) -> None:
+    """ADR-539: a VM below `VM_DISK_FREE_MIN_MIB` would fail every new sandbox at once (`sandbox_failed`, 2026-12-03).
+    A new main session of a task that works there leaves it (on a VM that is only full it would stay, above); a
+    resumed child keeps it (its sandbox and conversation exist there only) and is alerted."""
+    harness.add_golden()
+    harness.settings = settings(pool_size=0)
+    rooms: dict[str, Room] = {}
+    short = Room(False, 4096, 480, 0.35, 0.4, disk_free_mib=100, disk_low=True)
+
+    async def body(manager: VmManager) -> Any:
+        full, other = await two_vms(harness, rooms)(manager)
+        rooms[full] = short
+        parent = paused(harness, full)
+        task = task_of(harness, parent)
+        harness.sql("UPDATE runner.session SET state = 'working' WHERE id = %s", (parent,))
+        sibling = await manager.ensure_vm(ORG, WG_A, prefer=[full], bond=Bond(str(uuid.uuid4()), task))
+        child = await manager.ensure_vm(ORG, WG_A, prefer=[full], bond=Bond(str(uuid.uuid4()), task, 1, full))
+        return full, other, sibling.id, child.id
+
+    full, other, sibling, child = harness.run(body)
+    assert (sibling, child) == (other, full)
+    moved, stayed = placements(harness)[-2:]
+    assert (moved["reason"], moved["passed_over"], moved["from"]) == ("moved", f"{full}:disk", full)
+    assert (stayed["reason"], stayed["stay"], stayed["disk"]) == ("preferred", "subagent", "low")
+    assert [alert["stay"] for alert in alerts(harness)] == ["subagent"]
+
+
 def test_a_session_whose_move_finds_no_vm_stays_and_is_never_refused(harness: Harness) -> None:
     """No other VM with room and no ready golden for a new one (`capacity_exhausted`): the session stays on the full
     VM, as before HOT-48, instead of failing; the code is the reason."""
