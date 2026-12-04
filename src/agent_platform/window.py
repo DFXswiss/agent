@@ -426,7 +426,7 @@ class Window:
                         return {"task_id": self.task, "opened": "attached", "connections": self.connections}
                 else:
                     # no Claude Code yet: it starts (a new session), or the task waits for something the situation names
-                    starting = main is not None and state not in tasks.ENDED
+                    starting = main is not None and main.get("running") is True
                     self.say(f"{STARTING if starting else situation(answer) + ' ' + AGAIN}\n")
                     self.local.sleep(RETRY_S)
                 answer = tasks.task_answer(self.account, self.task)

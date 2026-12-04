@@ -152,17 +152,17 @@ describe('the profile of a task and the role of a session', () => {
     expect(await screen.findByTestId('task.profile.error')).toBeVisible();
   });
 
-  it('shows the role of sessions', async () => {
+  it('shows the role of sessions as the hub serves it, and the profile of a task', async () => {
     const t = await taskWorld();
-    putTasks(t.store, [taskRow(t, { agent_profile: { ...REVIEW, name: 'triage' } }) as TaskRow]);
-    putSession(t.store, sessionRow(t, { session_id: MAIN }) as never, [], 0);
+    const triage = { ...REVIEW, name: 'triage' };
+    putTasks(t.store, [taskRow(t, { agent_profile: triage }) as TaskRow]);
+    // the hub's `effective_profile` (contracts/changes/TASK-SESSION-FACTS.md): the client walks no parents
+    putSession(t.store, sessionRow(t, { session_id: MAIN, effective_profile: triage }) as never, [], 0);
     const child = '0190f000-0000-7000-8000-0000000000a2';
-    putSession(
-      t.store,
-      sessionRow(t, { session_id: child, parent_session_id: MAIN, depth: 1, agent_profile: REVIEW }) as never,
-      [],
-      0,
-    );
+    const own = { session_id: child, parent_session_id: MAIN, depth: 1, agent_profile: triage };
+    putSession(t.store, sessionRow(t, { ...own, effective_profile: REVIEW }) as never, [], 0);
+    const none = '0190f000-0000-7000-8000-0000000000a3';
+    putSession(t.store, sessionRow(t, { session_id: none, effective_profile: null }) as never, [], 0);
     mount(
       t,
       [
@@ -170,9 +170,12 @@ describe('the profile of a task and the role of a session', () => {
           path: '/o/:org/t/:task',
           element: (
             <>
-              <RoleBadge session={MAIN} task={TASK} />
-              <RoleBadge session={child} task={TASK} />
-              <RoleBadge session="unknown" task="unknown" />
+              <RoleBadge session={MAIN} />
+              <RoleBadge session={child} />
+              <RoleBadge session={none} />
+              <RoleBadge session="unknown" />
+              <RoleBadge profile={REVIEW} />
+              <RoleBadge profile={null} />
             </>
           ),
         },
@@ -182,6 +185,7 @@ describe('the profile of a task and the role of a session', () => {
     const badges = screen.getAllByTestId('session.role');
     expect(badges.map((badge) => [badge.dataset.role, badge.textContent])).toEqual([
       ['triage', 'triage'],
+      ['review', 'Review'],
       ['review', 'Review'],
     ]);
   });

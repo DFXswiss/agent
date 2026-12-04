@@ -185,9 +185,10 @@ person's review at GitHub) or uses `human.approval`.
 
 ### 7. Workflows and visibility
 - A main agent builds a chain with what exists: `subagent.request {profile: "review", …}` then `{profile: "merge"}`;
-  the harness gives the recipe. People see the role of every session: the session rows carry `profile` (name, null
-  without), shown in the session tree of the situation view and the sessions tab, and the task's profile in the task
-  facts.
+  the harness gives the recipe. People see the role of every session: the session rows carry `effective_profile` (the
+  effective profile of §1 as the hub computes it, null without; change note of 2026-12-04, KONZEPT E-57,
+  contracts/changes/TASK-SESSION-FACTS.md: no client walks the parents itself), shown in the session tree of the
+  situation view and the sessions tab, and the task's profile in the task facts.
 - **Agents (E-04):** `agent-platform profile list|set|delete`, `task profile --task --profile|--clear`, `wg settings
   --merge-verdicts --merge-verdict-profile --merge-checks-green --separate-duties`, `review verdicts --task`;
   rows in `agent-parity.md`.

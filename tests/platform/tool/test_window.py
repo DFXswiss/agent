@@ -22,6 +22,7 @@ from typing import Any
 
 import pytest
 
+from agent_hub.sessions import rows as hub_rows
 from agent_platform import tasks, terminal, window
 from agent_platform.account import Account
 from agent_platform.commands import Context
@@ -498,7 +499,9 @@ def answer_of(task: str, state: str | None, device: str | None = DEVICE, task_st
     sessions: list[dict[str, Any]] = []
     if state is not None:
         row["main_session_id"] = session
-        sessions = [{"session": {"session_id": session, "state": state, "device_id": device, "vm_id": None}}]
+        # `running` and `controls` as the hub serves them (contracts/changes/TASK-SESSION-FACTS.md)
+        facts = hub_rows.session_facts(state)
+        sessions = [{"session": {"session_id": session, "state": state, "device_id": device, "vm_id": None, **facts}}]
     return {"task": row, "sessions": sessions, "attention": None}
 
 

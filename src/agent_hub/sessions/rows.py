@@ -9,12 +9,13 @@ newest `task.meta` event of the task. A session row also names how a new main se
 conversation, null while nothing was reported; ADR-072 section 7). `github_identity` is the GitHub identity chosen
 for the session (ADR-078 section 3, null without a choice); `triggered_by` who triggered it (the author of the prompt
 a main session was created for, the triggering person of a child session's `subagent.request`, null when unknown;
-ADR-083 section 2). `interrupted_at` is set while the session's device has failed (ADR-087 section 2, null otherwise;
-an ended session keeps it), `failover_of` names, for a session the hub started on another device after a device
-failure, the lost session it continues (ADR-087 section 3); `recovery_of`, `recovery_cause` and `recovery_attempt`
-name, for the hub's automatic next attempt after a failure the platform is responsible for, the failed session, its
-failure reason and the number of the attempt (ADR-371). `agent_profile` is the rights profile snapshot of a task
-(for its main sessions) or of a child started with a profile of its own (`{name, operations, reads}`, null without;
+ADR-083 section 2). `interrupted_at` is set while the session's device has failed (ADR-087 section 2, null otherwise
+and once the session ended: an ended session is no longer interrupted), `failover_of` names, for a session the hub
+started on another device after a device failure, the lost session it continues (ADR-087 section 3); `recovery_of`,
+`recovery_cause` and `recovery_attempt` name, for the hub's automatic next attempt after a failure the platform is
+responsible for, the failed session, its failure reason and the number of the attempt (ADR-371). `agent_profile` is
+the rights profile snapshot of a task (for its main sessions) or of a child started with a profile of its own
+(`{name, operations, reads}`, null without;
 ADR-094 section 1): a child without one works with what its parent has. The handles of ADR-095 section 1 (KOR-52): a
 task row names the task's `number` in its organization and `name_event_id`, the newest `task.agent_name` event of the
 task (the main agent's name, null without one); a session row its `agent_path` (null for a main session).
@@ -30,6 +31,27 @@ sessions reported (`session.draft_missing_since`) plus `NO_PR_AFTER`; the task l
 It is left out while none is reported, for a closed task (the mark steers a task that is still open) and while the
 task has a linked pull request that is open or merged (a `pr_link` whose `outcome` is not `closed`). The time needs
 no write when it passes, so a session that stops writing before the limit is marked as well.
+
+The facts the clients show are computed here once and served with every row (KONZEPT E-57, contracts/changes/
+TASK-SESSION-FACTS.md); web client and agent tool show them and compute none of them:
+
+- `runtime_ms` and `runtime_since` (`runtime`): a task runs from `created_at` to `closed_at`, a session from
+  `first_working_at` (else `created_at`) to `ended_at`. An object with its end carries the whole runtime in
+  `runtime_ms` and `runtime_since` null; one whose clock runs (an open task; a session that has not ended and is not
+  `suspended`) carries `runtime_ms` null and in `runtime_since` the start the client's clock counts from; anything
+  else (a paused session, a closed task without `closed_at`) shows no runtime and carries both null. This is the
+  elapsed time shown on the task page, not the consumption figure `runtime` (the sum of the sessions' lifetimes,
+  `agent_hub.consumption.read`).
+- `last_change_at` of a task: its last activity or its last state change, whichever is later.
+- `actions` of a task (`task_actions`): what may be done to it by its state; the client adds the writer right it
+  verified itself.
+- `running` of a session: it has not ended (`derive.FINAL`); `controls`: `interrupt` while a turn runs
+  (`controls.INTERRUPTIBLE`) and `stop` until it begins to end (`derive.ENDING`), the two actions of
+  `POST /v1/sessions/{session}/control`.
+- `effective_profile` of a session: the profile it works with (`agent_hub.profiles.store.effective_many`, one query for
+  all rows of an answer: its own, its ancestors' and its task's snapshot intersected, named after the innermost), null
+  without any (every right). A change of the task's profile sends the `session` frame of each of its sessions
+  (`agent_hub.profiles.routes.set_task_profile`, `task_session_frames`).
 """
 
 from __future__ import annotations
@@ -41,8 +63,16 @@ from uuid import UUID
 import psycopg
 
 from agent_hub.crypto.encoding import format_time
+from agent_hub.profiles import store as profiles
+from agent_hub.sessions.controls import INTERRUPTIBLE
+from agent_hub.sessions.derive import CLOSED, ENDING, FINAL, SUSPENDED
 
 Connection = psycopg.Connection[Any]
+TASK_ACTIONS = ("close", "rename_agent", "set_identity", "set_profile", "set_modes", "start_agent")
+"""The actions of a task row (`task_actions`): close it, rename its main agent, choose its GitHub identity, its rights
+profile and its working modes, and start an agent for a task without a main session."""
+SESSION_CONTROLS = ("interrupt", "stop")
+"""The controls of a session row, the actions of `POST /v1/sessions/{session}/control`."""
 NO_PR_AFTER = timedelta(minutes=10)
 """How long after its first change of a repository a task without a pull request is shown as "no PR" (DRAFT-PR). The
 guest gives the instruction to open the draft with that first change; branch, signed initial commit, push and draft
@@ -133,7 +163,8 @@ SESSION_COLUMNS = (
     "id, task_id, org_id, wg_id, owner_id, device_id, vm_id, parent_session_id, origin_operation_id, depth, state,"
     " state_reason, model_access, model_id, agent_kind, agent_version, estimate_ms, created_at, ready_at,"
     " first_working_at, ended_at, context_restore, context_reason, github_identity, triggered_by,"
-    " CASE WHEN interruption_ended_at IS NULL OR interruption_ended_at < interrupted_at THEN interrupted_at END,"
+    f" CASE WHEN state NOT IN ({', '.join(repr(state) for state in sorted(FINAL))})"
+    " AND (interruption_ended_at IS NULL OR interruption_ended_at < interrupted_at) THEN interrupted_at END,"
     " failover_of, agent_profile, agent_path, recovery_of, recovery_cause, recovery_attempt"
 )
 USAGE_FIELDS = (
@@ -177,8 +208,40 @@ def _zip(names: tuple[str, ...], row: tuple[Any, ...]) -> dict[str, Any]:
     return {name: as_json(value) for name, value in zip(names, row, strict=True)}
 
 
+_TASK_TIMES = ("state", "state_at", "last_activity_at", "created_at", "closed_at")
+_SESSION_TIMES = ("state", "created_at", "first_working_at", "ended_at")
+
+
+def runtime(start: datetime, end: datetime | None, running: bool) -> dict[str, Any]:
+    """`runtime_ms` and `runtime_since` of a task or session row (module docstring): the whole runtime in whole
+    milliseconds once the object has its end, else the start its clock counts from while it runs, else neither."""
+    if end is not None:
+        return {"runtime_ms": max(0, (end - start) // timedelta(milliseconds=1)), "runtime_since": None}
+    return {"runtime_ms": None, "runtime_since": format_time(start) if running else None}
+
+
+def task_actions(state: str, analysis: object, main_session_id: object) -> list[str]:
+    """The actions of a task by its state (`TASK_ACTIONS`, in that order): none for a closed task; an open one may be
+    closed and have its agent's name, identity and working modes chosen, its profile unless it is an analysis task
+    (ADR-097 section 2: its profile only narrows, `agent_hub.profiles.routes`), and an agent started while it has no
+    main session (ADR-107 section 7)."""
+    if state == CLOSED:
+        return []
+    found = ["close", "rename_agent", "set_identity"]
+    if analysis is None:
+        found.append("set_profile")
+    found.append("set_modes")
+    if main_session_id is None:
+        found.append("start_agent")
+    return found
+
+
 def _task(row: tuple[Any, ...]) -> dict[str, Any]:
     found = _zip(TASK_FIELDS, row[: len(TASK_FIELDS)])
+    state, state_at, activity, created, closed = (row[TASK_FIELDS.index(name)] for name in _TASK_TIMES)
+    found["last_change_at"] = as_json(max(state_at, activity))
+    found.update(runtime(created, closed, state != CLOSED))
+    found["actions"] = task_actions(state, found["analysis"], found["main_session_id"])
     device, vm, modes, completed_by, first_change = row[len(TASK_FIELDS) :]
     if device is not None:
         found["placement"] = {"device_id": str(device), "vm_id": vm}
@@ -209,18 +272,43 @@ def task_row_json(row: tuple[Any, ...]) -> dict[str, Any]:
     return _task(row)
 
 
+def session_facts(state: str) -> dict[str, Any]:
+    """`running` and `controls` of a session row by its state (module docstring)."""
+    interrupt, stop = SESSION_CONTROLS
+    controls = ([interrupt] if state in INTERRUPTIBLE else []) + ([stop] if state not in ENDING else [])
+    return {"running": state not in FINAL, "controls": controls}
+
+
+def _sessions(connection: Connection, found_rows: list[tuple[Any, ...]]) -> list[dict[str, Any]]:
+    """Raw session rows (`SESSION_COLUMNS`) in the API form, the effective profiles of all of them in one query."""
+    ids = [str(row[0]) for row in found_rows]
+    effective = profiles.effective_many(connection, ids) if ids else {}
+    result = []
+    for session_id, row in zip(ids, found_rows, strict=True):
+        found = _zip(SESSION_FIELDS, row)
+        state, created, first_working, ended = (row[SESSION_FIELDS.index(name)] for name in _SESSION_TIMES)
+        found.update(session_facts(state))
+        clock = state not in FINAL and state != SUSPENDED
+        found.update(runtime(created if first_working is None else first_working, ended, clock))
+        profile = effective.get(session_id)
+        found["effective_profile"] = None if profile is None else profile.as_json()
+        result.append(found)
+    return result
+
+
 def session_json(connection: Connection, session_id: UUID | str) -> dict[str, Any] | None:
     """The session row in the API form, None for an unknown session."""
     row = connection.execute(f"SELECT {SESSION_COLUMNS} FROM hub.session WHERE id = %s", (session_id,)).fetchone()
-    return None if row is None else _zip(SESSION_FIELDS, row)
+    return None if row is None else _sessions(connection, [row])[0]
 
 
-def task_sessions(connection: Connection, task_id: UUID | str) -> list[dict[str, Any]]:
-    """The sessions of a task as a tree order: by depth, then creation."""
-    rows = connection.execute(
-        f"SELECT {SESSION_COLUMNS} FROM hub.session WHERE task_id = %s ORDER BY depth, created_at, id", (task_id,)
+def task_sessions(connection: Connection, task_id: UUID | str, limit: int) -> list[dict[str, Any]]:
+    """The first `limit` sessions of a task as a tree order: by depth, then creation."""
+    found_rows = connection.execute(
+        f"SELECT {SESSION_COLUMNS} FROM hub.session WHERE task_id = %s ORDER BY depth, created_at, id LIMIT %s",
+        (task_id, limit),
     ).fetchall()
-    return [_zip(SESSION_FIELDS, row) for row in rows]
+    return _sessions(connection, found_rows)
 
 
 def session_transitions(connection: Connection, session_id: UUID | str, limit: int) -> list[dict[str, Any]]:
@@ -261,6 +349,24 @@ def vm_json(connection: Connection, vm_id: str | None) -> dict[str, Any] | None:
         (vm_id,),
     ).fetchone()
     return None if row is None else _zip(VM_FIELDS, row)
+
+
+def task_session_frames(connection: Connection, task_id: UUID | str) -> list[dict[str, Any]]:
+    """The data of the stream frame `session` for every session of a task (tree order), in three queries: the rows,
+    their effective profiles (`_sessions`) and their newest transitions."""
+    found_rows = connection.execute(
+        f"SELECT {SESSION_COLUMNS} FROM hub.session WHERE task_id = %s ORDER BY depth, created_at, id", (task_id,)
+    ).fetchall()
+    newest = {
+        str(row[0]): _zip(("seq", "state", "reason", "at", "received_at"), row[1:])
+        for row in connection.execute(
+            "SELECT DISTINCT ON (t.session_id) t.session_id, t.seq, t.state, t.reason, t.at, t.received_at"
+            " FROM hub.session_transition t JOIN hub.session s ON s.id = t.session_id WHERE s.task_id = %s"
+            " ORDER BY t.session_id, t.seq DESC",
+            (task_id,),
+        ).fetchall()
+    }
+    return [{"session": row, "transition": newest.get(row["session_id"])} for row in _sessions(connection, found_rows)]
 
 
 def session_frame(connection: Connection, session_id: UUID | str) -> dict[str, Any]:

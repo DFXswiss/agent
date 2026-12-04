@@ -563,6 +563,34 @@ describe('loadTask', () => {
     expect(t.store.getState().tasks.tasks).toEqual({});
     expect(t.store.getState().tasks.sessions).toEqual({});
   });
+
+  it('keeps the model switch the hub names and never takes an older attention record back', async () => {
+    const t = await taskWorld();
+    const task = taskRow(t).task_id;
+    const served = { at: '2026-11-24T13:05:00.000Z', cause: 'exhausted' };
+    const record = (seq: number) => ({
+      task_id: task,
+      category: 'working',
+      reason: 'working',
+      ref_kind: null,
+      ref_id: null,
+      since: '2026-11-21T12:00:00.000Z',
+      seq,
+      subagents_total: 0,
+      subagents_active: 0,
+      updated_at: '2026-11-21T12:00:00.000Z',
+    });
+    let answer: Record<string, unknown> = { model_switch: served, attention: record(2) };
+    t.client.on(`GET /v1/tasks/${task}`, () => ({ task: taskRow(t), sessions: [], transitions: [], ...answer }));
+    await loadTask(t.context, task);
+    expect(t.store.getState().tasks.modelSwitches[task]).toEqual(served);
+    expect(t.store.getState().attention.rows[task]?.seq).toBe(2);
+    // an older answer: its attention record does not go back; an older hub names no switch (none is kept)
+    answer = { attention: record(1) };
+    await loadTask(t.context, task);
+    expect(t.store.getState().attention.rows[task]?.seq).toBe(2);
+    expect(t.store.getState().tasks.modelSwitches[task]).toBeNull();
+  });
 });
 
 describe('follow-ups and Retry', () => {
