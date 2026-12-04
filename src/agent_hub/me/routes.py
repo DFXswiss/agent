@@ -190,6 +190,7 @@ def put_bundle(
     user_id: uuid.UUID,
     slot: str,
     body: BundlePut,
+    *,
     agent_id: uuid.UUID | None = None,
     session_key: str | None = None,
 ) -> dict[str, Any]:
@@ -346,7 +347,9 @@ async def put_bundle_slot(slot: str, body: BundlePut, context: Context, principa
     agent = principal.attributes.get("agent_id") if principal.kind == "agent" else None
     agent_id = agent if isinstance(agent, uuid.UUID) else None
     session_key = principal.key_id if principal.kind == "session" else None
-    return await asyncio.to_thread(put_bundle, context, _user(principal), slot, body, agent_id, session_key)
+    return await asyncio.to_thread(
+        put_bundle, context, _user(principal), slot, body, agent_id=agent_id, session_key=session_key
+    )
 
 
 @router.post("/v1/me/recovery/begin", auth="browser", right="user")
