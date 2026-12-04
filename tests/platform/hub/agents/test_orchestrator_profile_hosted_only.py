@@ -1,7 +1,8 @@
 """MIG-01 for migration 0077_orchestrator_profile_hosted_only (ADR-320 section 3): it applies on the previous schema
 with data. A task created as a hosted orchestrator (its `task.create` audit row with `orchestrator: true`, also one
 whose row of `hub.hosted_orchestrator` a newer hosted task replaced, or one that row names) keeps its snapshot of the
-built-in profile `orchestrator`; any other task with that snapshot gets no profile; other profiles stay."""
+built-in profile `orchestrator`; any other task with that snapshot keeps its operation types and read reach under
+the name `orchestrator_assigned`, which is not locked; other profiles stay."""
 
 from __future__ import annotations
 
@@ -12,10 +13,13 @@ from typing import Any
 from uuid import UUID
 
 import psycopg
+import pytest
 from psycopg.types.json import Jsonb
 
+from agent_hub.agents import hosted
 from agent_hub.db import migrate
 from agent_hub.db.migrate import load_migrations, run_migrate
+from agent_hub.errors import HubError
 from agent_hub.profiles.model import BUILTIN, ORCHESTRATOR
 from agent_hub.sessions.taskstate import Actor, TaskRow, audit
 from tests.platform.hub.conftest import HubDatabase, uuid7
@@ -26,6 +30,7 @@ AT = datetime(2026, 12, 4, 10, 0, tzinfo=UTC)
 ORG, WG, OWNER = uuid7(), uuid7(), uuid7()
 SNAPSHOT = BUILTIN[ORCHESTRATOR].as_json()
 REVIEW = BUILTIN["review"].as_json()
+RENAMED = "orchestrator_assigned"
 
 
 def _task(writer: psycopg.Connection[Any], profile: dict[str, Any] | None, *, hosted: bool | None) -> UUID:
@@ -65,12 +70,22 @@ def test_the_migration_keeps_the_orchestrator_profile_only_on_hosted_tasks(hub_d
         )
         assigned = _task(writer, SNAPSHOT, hosted=False)  # an ordinary task a writer gave the built-in profile
         unaudited = _task(writer, SNAPSHOT, hosted=None)
+        narrow = _task(writer, {**SNAPSHOT, "reads": "task"}, hosted=False)
         review = _task(writer, REVIEW, hosted=False)
         plain = _task(writer, None, hosted=False)
     assert run_migrate(hub_db.migrate_env()) == (f"applied {len(load_migrations())}", 0)
     with hub_db.connect(hub_db.writer_role, autocommit=True) as writer:
         profiles = {row[0]: row[1] for row in writer.execute("SELECT id, agent_profile FROM hub.task").fetchall()}
     assert [profiles[task] for task in (replaced, current, named)] == [SNAPSHOT, SNAPSHOT, SNAPSHOT]
-    assert [profiles[task] for task in (assigned, unaudited, plain)] == [None, None, None]
-    assert profiles[review] == REVIEW
+    renamed = {"name": RENAMED, "operations": [], "reads": "all"}
+    assert [profiles[task] for task in (assigned, unaudited)] == [renamed, renamed]
+    assert profiles[narrow] == {**renamed, "reads": "task"}
+    assert (profiles[review], profiles[plain]) == (REVIEW, None)
+    # the renamed snapshot is no longer locked: its writers change it through the normal route
+    with hub_db.connect(hub_db.writer_role, autocommit=True) as writer:
+        hosted.locked(writer, assigned, "review")
+        for task in (replaced, current, named):
+            with pytest.raises(HubError) as refused:
+                hosted.locked(writer, task, "review")
+            assert (refused.value.code, refused.value.detail) == ("forbidden", {"reason": "orchestrator"})
     assert run_migrate(hub_db.migrate_env()) == (f"unchanged {len(load_migrations())}", 0)
