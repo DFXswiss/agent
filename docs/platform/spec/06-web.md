@@ -193,7 +193,7 @@ The public page at `/` ([E-42](../KONZEPT.md#e-42), interpretation [A23](../KONZ
 ### 2.5 Internationalisation and messages
 
 - Locales `de` and `en`. Initial locale = `user_settings.locale` if signed in, else the first supported
-  `navigator.languages` entry, else `en`. Switch in `/settings` (`PUT /v1/me/settings`).
+  `navigator.languages` entry, else `en`. Switch in `/settings/preferences` (`PUT /v1/me/settings`).
 - All UI strings come from `core/i18n/<locale>.json`; a unit test asserts both catalogs have the same keys.
   An area whose texts only lazily loaded screens use may live in `core/i18n/lazy/<area>.<locale>.json` and is added
   to the catalogs by `core/i18n/lazy/<area>.ts` when the first of those screens loads (the area `model`, KOR-50), so
@@ -1464,7 +1464,7 @@ Anyone else gets the neutral "not available" page (§12.6); the hub refuses them
 
 ### 8.1 GitHub
 
-- `/settings` → GitHub: state from `GET /v1/me/credentials` (`github`, login shown after decrypting the record).
+- `/settings/connections` → GitHub: state from `GET /v1/me/credentials` (`github`, login shown after decrypting the record).
 - **Connect:** if `GET /v1/me/devices` is empty (fresh private org), first run the device auto-assign batch of §4
   (`03-api.md` §4.6.1 step 1) for the default workgroup; then pick an eligible online device (preselect a device of
   the default workgroup)
@@ -1615,8 +1615,9 @@ device announced `subscriptions.parallel` (`subscriptionDevices().parallel`; oth
 
 ### 8.2a Personal rules (ADR-344, rule E-48)
 
-Settings section "Personal rules" (`settings/personal-rules`, after the connected agents): one Markdown field with a
-character count (at most 20 000 characters, the count turns red above), "Save rules" and "Remove rules". The rules
+Settings section "Personal rules" (`settings/personal-rules`, the first section of the page "Preferences",
+`/settings/preferences`): one Markdown field with a character count (at most 20 000 characters, the count turns red
+above), "Save rules" and "Remove rules". The rules
 are the user's credential record `personal_rules` (`core/credentials/rules.ts`), sealed in the browser under the
 user's `CK` like every credential (§8.2); saving stores a new version without trailing white space, removing deletes
 the record. A record that does not open or holds a body outside the contract is named with its code and never shown;

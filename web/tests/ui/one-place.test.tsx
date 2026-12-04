@@ -134,6 +134,14 @@ const KEPT: Readonly<Record<string, { readonly modules: readonly string[]; reado
       'the action "Connect GitHub" where a step needs the connection (KOR-25, ADR-066); the state of the ' +
       'connection is shown on the page "Connections" only',
   },
+  // a row of "The organization's subscriptions" in "Model access and quotas"
+  Subscription: {
+    modules: ['src/ui/settings/sections/model-quotas/index.tsx'],
+    reason:
+      'the pool of operator subscriptions the active organization may draw on, for every member; the overview ' +
+      '`/subscriptions` lists the token files only for a holder of the role `operator`, as the subscriptions they ' +
+      'keep across their organizations',
+  },
 };
 
 /** The names of view components the generic scan looks at: overviews, lists, figures and forms by their names. */

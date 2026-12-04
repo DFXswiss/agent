@@ -169,6 +169,11 @@ also opens that page of the chosen one.
 - "Connect GitHub" (`GithubConnect`) stands where a step needs the connection – the composer, a pull request's row,
   the waiting card of the conversation in both looks – and on the page "Connections" (KOR-25, ADR-066): an action at
   the place of need; the state of the connection is shown on "Connections" only.
+- The operator's subscriptions (token files, KOR-50) in "Model access and quotas" and on the overview: the section
+  shows every member of the active organization the pool it may draw on (state, what is left, release, last observed
+  limit); the overview lists the token files only for a holder of the platform role `operator`, once per label across
+  their organizations, as subscriptions they keep, with the readings and the course of "net free". A different scope
+  and audience; removing either would hide the pool from the members or the files from the operator.
 - The audit of the organization and the audit tab of a task, the pull requests of a workgroup and the tab "Pull
   requests" of a task, the boards of the organization and its workgroups and the board of a task: the same view at
   another scope, each at the place of its scope.
