@@ -21,17 +21,17 @@ the same head and base ends the operation with it and `existing:true` (the pipel
 `POST /repos/{r}/pulls {title, head, base, body?, draft}` (`draft` defaulted from the workgroup settings by the formal
 checks). A `422` because such a pull request was opened meanwhile is answered the same way; an unknown head or base is
 `not_found`; other refusals are `upstream_error`. On a retry of this operation a pull request found open is its own
-(without `existing`) when GitHub opened it not before the operation reached the runner and names the identity's own
-account as its author (`GET /user`): the earlier attempt's `POST` opened it and only its answer was lost. CI counts
-only a result without `existing` (`ci/area.py`). An identity that may
-only read the repository opens the pull request from its fork when the fork holds `head` (the pre-check's `fork`,
-HOT-33): `head` is then `<fork owner>:<head>` and the result names the fork (`fork`).
+(without `existing`) when GitHub opened it not before the operation reached the runner (less the accepted clock skew)
+and names the identity's own account as its author (`GET /user`): the earlier attempt's `POST` opened it and only its
+answer was lost. CI counts only a result without `existing` (`ci/area.py`). An identity that may only read the
+repository opens the pull request from its fork when the fork holds `head` (the pre-check's `fork`, HOT-33): `head` is
+then `<fork owner>:<head>` and the result names the fork (`fork`).
 """
 
 from __future__ import annotations
 
 import re
-from datetime import datetime
+from datetime import datetime, timedelta
 from typing import Any
 
 from agent_runner.crypto.encoding import body_json
@@ -39,6 +39,7 @@ from agent_runner.github import identity, merge, ops
 from agent_runner.github.client import GitHubClient, GitHubError
 from agent_runner.operations.extensions import OperationContext, OperationFailed
 from agent_runner.operations.rules import branch_valid
+from agent_runner.sync.hints import MAX_SKEW_S
 
 PATCH_LIMIT = 1024 * 1024
 RESULT_BUDGET = 200 * 1024
@@ -215,13 +216,13 @@ def _created(data: object, existing: bool) -> dict[str, Any]:
 
 async def _opened_here(client: GitHubClient, pull: object, since: datetime) -> bool:
     """`pull` may be what an earlier attempt of this operation opened: GitHub opened it not before the operation
-    reached the runner (`since`, to the second, as GitHub's times have no fraction) and names the GitHub account of the
-    identity's token (`GET /user`) as its author."""
+    reached the runner (`since`, less the clock skew the runner accepts, `MAX_SKEW_S`: GitHub's clock is not the
+    device's) and names the GitHub account of the identity's token (`GET /user`) as its author."""
     data = ops.obj(pull)
     opened = data.get("created_at")
     if not isinstance(opened, str) or not ops.TIME_RE.fullmatch(opened):
         return False
-    if datetime.fromisoformat(opened) < since.replace(microsecond=0):
+    if datetime.fromisoformat(opened) < since - timedelta(seconds=MAX_SKEW_S):
         return False
     user = data.get("user")
     author = user.get("id") if isinstance(user, dict) else None

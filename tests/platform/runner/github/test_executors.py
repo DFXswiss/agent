@@ -433,10 +433,11 @@ def test_create_pull_request_with_a_race_that_left_nothing_open(store_dsn: str) 
 def test_create_pull_request_on_a_retry_keeps_the_pull_request_its_earlier_attempt_opened(store_dsn: str) -> None:
     pull = {"number": 9, "html_url": "https://github.com/o/r/pull/9", "id": 90, "draft": True}
     listed: list[dict[str, Any]] = [
-        # the identity's own account opened it in the second the operation reached the runner: its earlier attempt
-        {**pull, "created_at": "2026-12-04T10:00:00Z", "user": {"id": 42}},
-        # opened before the operation reached the runner, by the same account: not this operation's
-        {**pull, "created_at": "2026-12-04T09:59:59Z", "user": {"id": 42}},
+        # the identity's own account opened it, GitHub's clock 4.5 s behind the device's (within the accepted skew):
+        # its earlier attempt
+        {**pull, "created_at": "2026-12-04T09:59:56Z", "user": {"id": 42}},
+        # opened before the operation reached the runner (beyond the skew), by the same account: not this operation's
+        {**pull, "created_at": "2026-12-04T09:59:55Z", "user": {"id": 42}},
         # opened by another account, or GitHub names no author or no time: not this operation's
         {**pull, "created_at": "2026-12-04T10:00:01Z", "user": {"id": 43}},
         {**pull, "created_at": "2026-12-04T10:00:01Z"},
