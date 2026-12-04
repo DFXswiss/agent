@@ -16,7 +16,8 @@ Routes are data (``Route``) contributed by the discovered modules ``control_rout
 * ``handler_timeout`` (API process: 10 s) bounds a handler; after it the client gets ``503 unavailable`` (or the
   route's ``on_timeout`` answer: the closed answer of a decision hook, HOT-51 stage 2)
 * a streamed body with a ``close()`` is closed in the connection's thread once its sending ends, also when the client
-  went away (the model gateway then reads the rest of the answer for its usage, GST-04 decision 13)
+  went away, and a late body of a timed-out handler in that handler's thread before it frees its slot (the model
+  gateway then reads the rest of a platform answer for its usage, GST-04 decision 13)
 """
 
 from __future__ import annotations
@@ -87,6 +88,13 @@ class Response:
     body: bytes | Iterable[bytes] = b""
     content_type: str = "application/json"
     headers: dict[str, str] = field(default_factory=dict)
+
+
+def close_body(body: object) -> None:
+    """``close()`` a response body that has one (the model gateway's relay ends its request there)."""
+    close = getattr(body, "close", None)
+    if close is not None:
+        close()
 
 
 def json_response(value: object, status: int = 200) -> Response:
@@ -356,9 +364,17 @@ class Handler(BaseHTTPRequestHandler):
         if timeout is None:
             return self._call(route, request)
         outcome: list[Response] = []
+        given_up: list[bool] = []
+        decided = threading.Lock()
 
         def work() -> None:
-            outcome.append(self._call(route, request))
+            response = self._call(route, request)
+            with decided:
+                if not given_up:
+                    outcome.append(response)
+                    return
+            # The client already got the timeout answer: end the late body here, while this handler holds its slot.
+            close_body(response.body)
 
         # A server with a handler limit also bounds the handler threads (``handler_slots``).
         slots: threading.BoundedSemaphore = server.handler_slots
@@ -385,8 +401,11 @@ class Handler(BaseHTTPRequestHandler):
                 return route.on_timeout()
             raise HttpError("unavailable") from None
         worker.join(timeout)
-        if not outcome:
-            # The handler keeps running in the background; its result is discarded.
+        with decided:
+            if not outcome:
+                given_up.append(True)
+        if given_up:
+            # The handler keeps running in the background; its result is discarded (its body closed there).
             self.close_connection = True
             if route.on_timeout is not None:
                 return route.on_timeout()
@@ -410,9 +429,7 @@ class Handler(BaseHTTPRequestHandler):
         try:
             self._write(response)
         finally:
-            close = getattr(response.body, "close", None)
-            if close is not None:
-                close()
+            close_body(response.body)
 
     def _write(self, response: Response) -> None:
         self.send_response(response.status)

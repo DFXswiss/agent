@@ -34,8 +34,9 @@ gateway is the only way to a model provider (nftables lets only the ``platform``
 7. **Stream back unchanged** - status, body and the end-to-end headers; chunks of at most 64 KiB (``read1``), so
    server-sent events reach Claude Code as they arrive. ``UsageMeter`` reads the usage on the way.
 8. **Journal ``usage``** once per request after the response ended (also for refusals 4-6 and provider errors, and
-   for a response that is dropped unread: ``Relay``; for a response the session stopped reading, the gateway reads the
-   rest of the upstream answer through ``UsageMeter``, so its final usage and cost still count: ``_drain``), with
+   for a response that is dropped unread: ``Relay``; for a platform response the session stopped reading, the gateway
+   reads the rest of the upstream answer through ``UsageMeter``, so its final usage and cost still count: ``_drain``),
+   with
    request/response bytes and status; ``provider_outside_allowlist`` when OpenRouter named a provider outside the
    provisioned list (never blocked, 05 §10.2). OpenRouter ``usage.cost`` is charged against the budget. An error
    answer of the provider whose message says the subscription does not cover the model ("Usage credits are required
@@ -557,7 +558,7 @@ class Gateway:
 
     def _finish(self, stream: _Stream) -> None:
         """Once per forwarded request, however its response ends: read the rest, close, charge, journal ``usage``."""
-        if not stream.ended:
+        if not stream.ended and stream.credential.policy.access == "platform":
             _drain(stream)
         stream.connection.close()
         stream.meter.finish()
@@ -618,15 +619,20 @@ class _Stream:
     meter: UsageMeter
     sent: int = 0
     ended: bool = False
-    """The upstream answer was read to its end or broke off; nothing is left to read."""
+    """Nothing more is read: the upstream answer was read to its end or broke off, or the body was dropped without
+    being sent or closed (the backstop closes it unread)."""
 
 
 def _drain(stream: _Stream) -> None:
-    """Read the rest of an answer the session stopped reading through the meter, so the request is charged and
-    journaled with its final usage and cost however the session consumed it (the provider generates and bills the
-    answer anyway). It reads as a session that kept reading would: to the end of the answer, each read bounded by the
-    read timeout, in the thread that sent the answer (``routing.Handler._send`` closes the body), so it holds no more
-    than that connection did. A broken upstream ends it; the cost then stays unknown, as for a relayed answer."""
+    """Read the rest of a platform answer the session stopped reading through the meter, so the request is charged
+    against the budget and journaled with its final usage and cost (``usage.cost`` arrives only in the last event)
+    however the session consumed it.
+
+    The trade-off: a provider that would stop generating when the connection is dropped now finishes the answer, and
+    the organization is charged what a session that kept reading would pay - instead of an unknown amount that the
+    budget never saw. It reads as such a session would: to the end of the answer, each read bounded by the read
+    timeout, in the thread that holds the connection's slot (``routing.Handler._send``) or the timed-out handler's slot
+    (``routing.Handler._run``). A broken upstream ends it; the cost then stays unknown, as for a relayed answer."""
     with contextlib.suppress(OSError, http.client.HTTPException, ValueError):
         while chunk := stream.upstream.read1(CHUNK):
             stream.meter.feed(chunk)
@@ -636,11 +642,12 @@ class Relay:
     """The response body of a forwarded request (chunks of at most ``CHUNK`` bytes as they arrive).
 
     The end of the request (``Gateway._finish``: read the rest, close, charge, ``usage``) runs exactly once: after the
-    last chunk, on a read error, on ``close()`` - which ``routing.Handler._send`` calls in the connection's thread once
-    the sending ended, also when the client went away before or while the body was written - or when the body is
-    dropped without being handed to a connection (the handler timed out after the headers: AUD-01 A-26), then in a
-    thread of its own. A generator's ``finally`` would not run when the body was never started, because a generator
-    that never started has nothing to finish. A response left before its end is read to its end (``_drain``).
+    last chunk, on a read error, or on ``close()`` - which ``routing.Handler._send`` calls in the connection's thread
+    once the sending ended, also when the client went away before or while the body was written, and
+    ``routing.Handler._run`` in the handler's thread when the handler timed out after the headers (AUD-01 A-26). A
+    platform answer left before its end is read to its end there (``_drain``). A generator's ``finally`` would not run
+    when the body was never started, because a generator that never started has nothing to finish. A body dropped
+    without any of these is finished by a backstop in a thread of its own, which closes the upstream unread.
     """
 
     def __init__(self, gateway: Gateway, stream: _Stream) -> None:
@@ -677,6 +684,7 @@ class Relay:
 
 
 def _finish_in_thread(finish: Callable[[_Stream], None], stream: _Stream) -> None:
+    stream.ended = True  # the backstop's thread has no slot: it closes the upstream without reading on
     threading.Thread(target=finish, args=(stream,), name="agent-guest-usage", daemon=True).start()
 
 

@@ -543,11 +543,33 @@ def test_an_upstream_that_breaks_while_the_rest_is_read_still_records_usage(
     assert upstream.completed.wait(10)
 
 
-def test_a_body_never_handed_to_a_connection_is_read_to_its_end(
+def test_an_api_key_answer_the_client_stops_reading_is_closed_unread(
+    raw_upstream: Callable[..., Any], provision: Provision, api: Api, context: ControlContext
+) -> None:
+    """Only a platform answer is read on for its cost and the budget: an answer on the user's own key is closed when
+    the client stops reading, so the provider can stop generating it."""
+    upstream = raw_upstream(hold=True)
+    provision("api_key", upstream.url)
+    connection = api.connection()
+    connection.request(
+        "POST", MESSAGES, body=json.dumps(messages(OPUS)), headers={"Authorization": f"Bearer {SESSION_TOKEN}"}
+    )
+    response = connection.getresponse()
+    assert b"message_start" in response.read1(65536)
+    connection.sock.shutdown(socket.SHUT_RDWR)
+    connection.close()
+    upstream.release()
+    [usage] = wait_for_usage(context, 1)
+    assert (usage["input_tokens"], usage["output_tokens"], "cost_usd" in usage) == (5, 1, False)
+    assert upstream.closed.wait(10)
+    assert not upstream.completed.is_set()
+
+
+def test_a_body_dropped_without_being_sent_or_closed_is_closed_unread(
     raw_upstream: Callable[..., Any], provision: Provision, context: ControlContext, api: Api
 ) -> None:
-    """A handler that timed out after the upstream headers drops the body without sending it: the finish runs in a
-    thread of its own and still reads the answer to its end, so its cost is journaled."""
+    """The backstop for a body the server neither sent nor closed finishes in a thread of its own, which holds no
+    slot: it closes the upstream without reading on and still journals the usage."""
     upstream = raw_upstream(hold=True)
     provision("platform", upstream.url)
     request = routing.Request(
@@ -561,10 +583,11 @@ def test_a_body_never_handed_to_a_connection_is_read_to_its_end(
     response = gateway.forward(request, "/v1/messages", record_usage=True)
     assert isinstance(response.body, gateway_module.Relay)
     del response  # dropped unread: the finalizer starts the finish
-    upstream.release()
     [usage] = wait_for_usage(context, 1)
-    assert (usage["status"], usage["response_bytes"], usage["cost_usd"]) == (200, 0, HOLD_COST)
-    assert upstream.completed.wait(10)
+    assert (usage["status"], usage["response_bytes"], "cost_usd" in usage) == (200, 0, False)
+    upstream.release()
+    assert upstream.closed.wait(10)
+    assert not upstream.completed.is_set()
 
 
 def test_upstream_abort_breaks_the_client_stream(
