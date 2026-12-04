@@ -270,7 +270,8 @@ Triggers: every WebSocket hint, every 30 s, after reconnect. Steps (each idempot
 4. Assignments: compute added/removed workgroups → VM actions (§3.5).
 5. Sessions: for every desired session not running locally in the desired state → act (§6); for local sessions
    not in the desired set → stop.
-6. Prompts: deliver `pending_prompts` (§6.2) after verifying the prompt event (E1–E6, author `wg:write` at `lh`).
+6. Prompts: deliver `pending_prompts` (§6.2) after verifying the prompt event (E1–E6, author `wg:write` at `lh`);
+   carry out each `interrupt_at` of a working session once (§6.3, CONTROL-DELIVERY).
 7. Requests, pings, credential changes, rotation hints (devices never rotate; they only re-wrap per W2).
 8. Catch-up (§2.5).
 
@@ -1388,6 +1389,11 @@ the pool whose binding ended, and for any other access. Deltas of different subs
 
 - Interrupt: `tmux send-keys Escape`. Stop: `systemctl stop agent-session-<id>` (SIGTERM, 10 s, SIGKILL), close
   window → `stopped`.
+- Controls arrive without the hint too (CONTROL-DELIVERY): a stop lists the session `stopping` in the device state,
+  which step 5 of every reconcile stops; an interrupt of a working session stays in the device state (`interrupt_at`)
+  while its turn lasts, and step 6 carries it out once - never again after the hint did, never into a turn whose
+  prompt the guest accepted since. Hints are handled one after the other while the socket is read on; beyond 256
+  waiting hints they become one `reconcile`, as at the hub (`agent_runner.sync.ws`).
 - Idle: `idle` for `SESSION_IDLE_SECONDS` → `suspend`: stop the unit, keep directories and transcript →
   `suspended`. Next prompt → `resuming` → start with `--resume <claude_session_id>` → deliver. When the workgroup's
   VM is no longer the session's VM (deleted, replaced, another VM), the session moves to it and is restored from its
