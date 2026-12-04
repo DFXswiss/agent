@@ -345,7 +345,9 @@ class Macs:
         """Mark the box `erasing` only while it is still in one of the `expect` states, then start its eraser. The
         state the caller read may be stale: an operator command runs beside the daemon, whose `records.allocate`
         can book a free box meanwhile. A box that left `expect` raises `mac_box_busy` before any erase is recorded
-        or started, so a held box is never wiped (ADR-325 section 6)."""
+        or started, so a held box is never wiped (ADR-325 section 6). An erase still open for the box (a box in
+        `setup` waits for its host key's confirmation or a click) continues under the new method, its commands of the
+        old one dropped, as the restore of an `erasing` box does."""
         way = method or box.erase_method
         now = self.deps.now()
         marked = await records.set_box(
@@ -356,6 +358,7 @@ class Macs:
             assert current is not None  # a box is never deleted, only retired
             raise RunnerError("mac_box_busy", current.state)
         await records.erase_started(self.deps.db, box.id, mac_id, way, now)
+        await records.set_erase_method(self.deps.db, box.id, way)
         status = await self._begin(box, way)
         if status.state == "failed":
             if not await self._fall_back(box, way, status.detail or "erase could not start"):
@@ -491,13 +494,11 @@ class Macs:
 
     async def _await_confirmation(self, box: Box) -> None:
         """A host key the runner has not pinned before: the box waits in `setup` until the operator confirms the
-        key's fingerprint read on the box itself; its screen is offered for that (ADR-325 section 7). The erase itself
-        is done and recorded `erased`, so a later erase or restore of the waiting box starts a record of its own."""
-        now = self.deps.now()
+        key's fingerprint read on the box itself; its screen is offered for that (ADR-325 section 7). The erase stays
+        open until `verify` records its outcome."""
         problem = SET_UP.format(name=box.name)
-        await records.set_box(self.deps.db, box.id, state="setup", state_since=now, problem=problem)
-        seconds = await records.erase_ended(self.deps.db, box.id, "erased", now)
-        self.deps.log(f"runner.mac host_key_unconfirmed box={box.name} seconds={'-' if seconds is None else seconds}")
+        await records.set_box(self.deps.db, box.id, state="setup", state_since=self.deps.now(), problem=problem)
+        self.deps.log(f"runner.mac host_key_unconfirmed box={box.name}")
         await self._offer_screen(box, problem)
 
     async def ready(self, name: str, confirmed: str) -> Box:
