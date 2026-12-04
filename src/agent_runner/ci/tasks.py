@@ -66,6 +66,16 @@ def _gate(value: object) -> tuple[str, ...] | None:
     return None if any(name is None for name in names) else tuple(str(name).lower() for name in names)
 
 
+def _browser_owner(value: object) -> tuple[bool, Owner | None]:
+    """Whether `browser_owner` fits (absent, or the four IDs of `area.owner_of`), and the fixed task it names."""
+    if value is None:
+        return True, None
+    try:
+        return True, owner_of(value)
+    except LinkRefused:
+        return False, None
+
+
 def settings(home: Path) -> AreaSettings | None:
     """The settings of `<home>/ci/area.json`, None when it is missing or does not fit."""
     data = _read(home)
@@ -79,15 +89,9 @@ def settings(home: Path) -> AreaSettings | None:
     if spool is not None and (not isinstance(spool, str) or not spool.startswith("/") or "\x00" in spool):
         return None
     gate = _gate(data.get("merge_gate"))
-    if gate is None:
+    fits, browser_owner = _browser_owner(data.get("browser_owner"))
+    if gate is None or not fits:
         return None
-    named = data.get("browser_owner")
-    browser_owner: Owner | None = None
-    if named is not None:
-        try:
-            browser_owner = owner_of(named)
-        except LinkRefused:
-            return None
     return AreaSettings(Path(socket), gid, None if spool is None else Path(spool), gate, browser_owner)
 
 

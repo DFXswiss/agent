@@ -477,9 +477,9 @@ class Area:
 
     async def browser(self, body: Mapping[str, Any]) -> Mapping[str, Any]:
         """One action of the platform browser session of the fixed task `browser_owner` (`agent-ci setup`, spec 16
-        section 17.9); the request's `owner` must be that task. It is recorded and watched like every platform browser session; the record masks `code` and `state`
-        of a URL (`workvm.browser.redact_url`). The answer to the controller carries the page's URL, title and outcome
-        only, and nothing of it is logged here."""
+        section 17.9); the request's `owner` must be that task. It is recorded and watched like every platform
+        browser session; the record masks `code` and `state` of a URL (`workvm.browser.redact_url`). The answer to
+        the controller carries the page's URL, title and outcome only, and nothing of it is logged here."""
         tool, arguments, owner = body.get("tool"), body.get("arguments"), owner_of(body.get("owner"))
         if tool not in BROWSER_TOOLS or not isinstance(arguments, dict):
             raise LinkRefused("request_invalid")
