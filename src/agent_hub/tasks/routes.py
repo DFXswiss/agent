@@ -11,7 +11,9 @@ lives in `agent_hub.github.routes`. The ticket fields (ADR-107, E-41): `POST /v1
 captures a task without an agent, `PUT /v1/tasks/{task}/fields` changes status, urgency, person and topic
 (`agent_hub.tasks.fields`), and the task list filters by them. `POST /v1/device/pr-outcomes` (`device:session`,
 HOT-53): the device reports what became of the pull requests its sessions opened, and the system books a task whose
-pull requests all ended as completed (`agent_hub.tasks.completion`).
+pull requests all ended as completed (`agent_hub.tasks.completion`). The counters of the task dashboard (ADR-108
+section 1) come per org (`GET /v1/orgs/{org}/tasks/counts`) and over every org of the caller but the ones it leaves
+out (`GET /v1/me/tasks/counts?exclude_org=…`, rule E-57: counted once by the hub).
 """
 
 from __future__ import annotations
@@ -23,6 +25,7 @@ from datetime import datetime
 from typing import Annotated, Any, Literal, cast
 from uuid import UUID
 
+from fastapi import Query
 from pydantic import BaseModel, ConfigDict, Field, StrictBool, StringConstraints
 
 from agent_hub.agents.identity import actor
@@ -37,6 +40,7 @@ from agent_hub.events.routes import parse_count, parse_uuid
 from agent_hub.http.context import Context, CurrentPrincipal, HubContext
 from agent_hub.http.routing import HubRouter
 from agent_hub.orgs import rights
+from agent_hub.orgs.logs import member_orgs
 from agent_hub.scheduler import settings as scheduler_settings
 from agent_hub.scheduler import signals as scheduler_signals
 from agent_hub.sessions.derive import TASK_STATES
@@ -321,6 +325,55 @@ async def task_counts(
     user = cast(UUID, principal.principal_id)
     work = functools.partial(_counts, wg=chosen, state=state, ticket=ticket)
     return await asyncio.to_thread(work, context, user, path_id(org))
+
+
+EXCLUDED_MAX = 100
+"""The organizations one `GET /v1/me/tasks/counts` leaves out at most (`exclude_org`, repeated): the few a client
+does not show (an unverified log); a client that shows every org of the user names none."""
+
+
+def _excluded(exclude_org: list[str] | None) -> set[UUID]:
+    """The organizations of the repeated `exclude_org` (`request_invalid` at `/exclude_org` for a malformed ID or more
+    than `EXCLUDED_MAX`)."""
+    found = exclude_org or []
+    if len(found) > EXCLUDED_MAX:
+        raise HubError("request_invalid", detail={"pointers": ["/exclude_org"]})
+    return {body_id(value, "/exclude_org") for value in found}
+
+
+def _counts_across(
+    context: HubContext, user: UUID, *, excluded: set[UUID], state: str | None, ticket: read.TicketFilter
+) -> dict[str, Any]:
+    with context.pool.connection() as connection:
+        members = [found.id for found in member_orgs(connection, user) if found.id not in excluded]
+        readable = [wg for org in members for wg in readable_workgroups(connection, org, user)]
+        return read.count_tasks(connection, readable, state=state, ticket=ticket)
+
+
+@router.get("/v1/me/tasks/counts", auth="browser", right="user", read_resource="me.tasks.counts")
+async def task_counts_across(
+    context: Context,
+    principal: CurrentPrincipal,
+    *,
+    exclude_org: Annotated[list[str] | None, Query()] = None,
+    state: str | None = None,
+    status: str | None = None,
+    urgency: str | None = None,
+    assignee: str | None = None,
+    topic: str | None = None,
+    overview: str | None = None,
+    situation: str | None = None,
+) -> dict[str, Any]:
+    """The counters of the task dashboard over the readable workgroups of every org of the caller except those
+    `exclude_org` names (the orgs a client does not show) - E-57: the hub counts them once instead of each client
+    summing one answer per org."""
+    excluded = _excluded(exclude_org)
+    if state is not None and state not in TASK_STATES:
+        raise HubError("request_invalid", detail={"pointers": ["/state"]})
+    ticket = _ticket_filter(status, urgency, assignee, topic, overview=overview, situation=situation)
+    user = cast(UUID, principal.principal_id)
+    work = functools.partial(_counts_across, excluded=excluded, state=state, ticket=ticket)
+    return await asyncio.to_thread(work, context, user)
 
 
 def _task(context: HubContext, user: UUID, task: UUID) -> dict[str, Any]:

@@ -5,9 +5,12 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
+
+import pytest
 
 from agent_platform import sessions
+from agent_platform.errors import PlatformError
 from agent_runner.crypto.ids import uuid7
 
 from .conftest import Tool
@@ -167,6 +170,55 @@ def test_task_overview(tool: Tool, hub: HubFake, account: User) -> None:
     assert len([request for request in hub.requests if request.path == path]) == 3 + sessions.OVERVIEW_PAGES
     assert tool.run("task", "overview", "--org", "x")[1]["error"] == "invalid_argument"
     assert private_org(hub, account) == org
+
+
+def test_task_overview_counts_over_organizations_are_the_hubs(tool: Tool, hub: HubFake, account: User) -> None:
+    """HOME-TOTALS: without `--org` the tool lists every organization of the user, and the hub counts every membership
+    (`GET /v1/me/tasks/counts` without a filter, also beyond 100 organizations); the tool adds nothing up; one
+    organization keeps its own route; without an organization nothing is listed and nothing counted."""
+    org, wg, _device = assign_device(tool, hub, account)
+    new_task(tool, wg)
+    second = str(tool.run("org", "create", "--name", "Acme")[1]["org_id"])
+    counted = tool.run("task", "overview")[1]
+    assert sorted(counted["organizations"]) == sorted([org, second])
+    assert counted["counts"]["total"] == 1
+    assert counted["counts"]["by_overview"] == {"working": 0, "waiting": 0, "no_agent": 0}
+    asked = [request for request in hub.requests if request.path.endswith("/tasks/counts")]
+    assert (asked[-1].path, asked[-1].lists) == ("/v1/me/tasks/counts", {})
+    # more than 100 organizations: still one request without a list of organizations
+    more = [
+        hub.create_org(account, private=False, name=f"org-{index}", display_name=f"Org {index}") for index in range(101)
+    ]
+    hidden = uuid7()
+    row = hub.tasks[next(iter(hub.tasks))]["task"]
+    hub.tasks[hidden] = {"task": {**row, "task_id": hidden, "wg_id": hub.orgs[more[-1]].log.state.default_wg}}
+    many = tool.run("task", "overview")[1]
+    assert (len(many["organizations"]), many["counts"]["total"]) == (103, 2)
+    asked = [request for request in hub.requests if request.path.endswith("/tasks/counts")]
+    assert (asked[-1].path, asked[-1].lists) == ("/v1/me/tasks/counts", {})
+    hub.hooks[("GET", "/v1/me/tasks/counts")] = lambda body, request: (
+        200,
+        {**hub.r_me_task_counts(request, body)[1], "by_overview": {"working": 1}, "total": 7},
+    )
+    assert tool.run("task", "overview", "--status", "todo")[1]["counts"]["total"] == 7
+    assert tool.run("task", "overview")[1]["counts"]["by_overview"] == {"working": 1, "waiting": 0, "no_agent": 0}
+    hub.hooks[("GET", "/v1/me/tasks/counts")] = lambda body, request: (200, {"total": 1})
+    assert tool.run("task", "overview")[1]["reason"] == "response_invalid"
+    del hub.hooks[("GET", "/v1/me/tasks/counts")]
+    assert tool.run("task", "overview", "--org", org)[1]["counts"]["total"] == 1
+    assert [request.path for request in hub.requests if request.path.endswith("/tasks/counts")][-1] == (
+        f"/v1/orgs/{org}/tasks/counts"
+    )
+    # without an organization nothing is listed and nothing counted, and the hub is not asked
+    before = len([request for request in hub.requests if request.path.endswith("/tasks/counts")])
+    hub.hooks[("GET", "/v1/me")] = lambda body, request: (200, {**hub.r_me(request, body)[1], "orgs": []})
+    alone = tool.run("task", "overview")[1]
+    assert (alone["organizations"], alone["tasks"], alone["counts"]["total"]) == ([], [], 0)
+    assert alone["counts"]["by_status"] == {"todo": 0, "inProgress": 0, "completed": 0}
+    assert len([request for request in hub.requests if request.path.endswith("/tasks/counts")]) == before
+    for query in (sessions.Dashboard(state="asleep"), sessions.Dashboard(order="loudest")):
+        with pytest.raises(PlatformError, match="invalid_argument"):
+            sessions.task_overview(cast(Any, None), query)
 
 
 def test_search_text() -> None:

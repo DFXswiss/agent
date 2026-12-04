@@ -376,8 +376,10 @@ workgroup they read (2026-12-01: "ich brauche eine grosse übersicht aller tasks
 overview with the list of its chosen tile, the composer, the subscriptions.
 
 - **One overview of all tasks** first, at the very top (`core/attention/tiles.ts`; the counting of
-  contracts/changes/HOME-COUNTS.md): one set of tiles with one way of counting, summed over every organization of the
-  user (`…/attention/summary` of each org) – one tile per situation instead of the collective tile "No agent"
+  contracts/changes/HOME-COUNTS.md): one set of tiles with one way of counting, over every organization of the user
+  as the hub sums them (`GET /v1/me/attention/summary`, HOME-TOTALS, rule E-57: the page shows the hub's `total`,
+  `open_total` and each org's counters and adds nothing up but the subscriptions of "Needs a decision") – one tile per
+  situation instead of the collective tile "No agent"
   (HOT-53, [ADR-387](../adr/387-tasks-the-system-books-as-completed.md) §3; the owner on 2026-12-01: „dann muss es
   auch im system so gebucht und angezeigt werden“):
 
@@ -393,7 +395,8 @@ overview with the list of its chosen tile, the composer, the subscriptions.
   | `todo` | No agent started | Kein Agent gestartet | `open_todo`: `done/unstarted` – nobody started an agent on the task (a captured task); cards "No agent started" |
   | `working` | Running | Läuft | `open_working`: `working` |
 
-  Every task that is not closed counts in exactly one of them; their sum is shown as "n open" (the same numbers as
+  Every task that is not closed counts in exactly one of them; their sum, the hub's `open_total`, is shown as "n
+  open" (the same numbers as
   the task dashboard, §5.1a, and `task overview`). Beside them, apart and not part of the sum, "Finished today"
   (`closed_since`, `since` = local midnight: the tasks closed today, by a person, by the system after their pull
   requests ended, or by their agent). There is no second set of counters on the page. The head links the task
@@ -402,8 +405,9 @@ overview with the list of its chosen tile, the composer, the subscriptions.
   (`?show=answer|person|merge|decision|stuck|result|todo|working|done`; "Waiting for an answer" while the address names
   none, the former `no_agent` opens "Stuck" and `waiting` "Waiting for an answer", so what needs a person comes first): the lists `…/attention?situation=<tile>` and, for "Finished today",
   `…/attention?situation=closed` with `since` = local midnight (with the link to the default workgroup's task list). Every other organization with tasks in
-  the chosen tile is named with its number as a link to the same tile there. The shown organization's numbers follow
-  its live channel, the others are loaded again after a reconnect and every 30 s. The navigation entry Home (sidebar,
+  the chosen tile is named with its number (the hub's count of that organization) as a link to the same tile there.
+  The numbers are loaded again after every batch of the shown organization's live frames (at most once a second),
+  after a reconnect and every 30 s for the other organizations. The navigation entry Home (sidebar,
   navigation row, phone bottom bar) carries the count of decisions on the user's own tasks
   (`needs_decision_mine`) as a badge.
 - **My subscriptions** (KOR-68, [ADR-091](../adr/091-subscriptions-at-a-glance.md), rule E-30): below the composer a
@@ -534,7 +538,8 @@ overview with the list of its chosen tile, the composer, the subscriptions.
   paged by the hub (50 per page; at most 50 entries in the DOM, moved by 25, the window of the chat bundling, §5.2);
   an empty list shows one short line. It carries no number of its own: the tile does. The tile counts every
   organization, the list only the shown one; where the two differ, the line right below the list's heading names the
-  split (`tileSplit`: "55 here, 2 in other organizations – 57 together, as in the tile" / "55 hier, 2 in anderen
+  split (`tileSplit`, the shown organization's count and the hub's `total` of `GET /v1/me/attention/summary`: "55
+  here, 2 in other organizations – 57 together, as in the tile" / "55 hier, 2 in anderen
   Organizations – zusammen 57 wie in der Kachel"); where they are equal there is no such line (2026-12-01: tile 57,
   list 55, two tasks in the private organization).
 - **Entry** (the row building block `TaskItem` of the task lists, §5.1/§5.1a, extended by an attention line):
@@ -787,7 +792,10 @@ and agent tasks in one list; with several organizations each row names "organiza
 offer the organization and the workgroups of all of them. On top the counters of the start page's tiles of the open
 tasks (HOT-53: the situations, the hub's `by_situation` and filter `situation`; a captured task that was never started
 has no agent and counts as "No agent started"), then per status and per urgency
-(`GET /v1/orgs/{org}/tasks/counts` per organization shown, summed; under the hub filters of the list); a click on a
+(`GET /v1/orgs/{org}/tasks/counts` of one organization shown, `GET /v1/me/tasks/counts` of several – counted by the
+hub over every organization of the user but the unverified ones, which are not shown, `exclude_org`; HOME-TOTALS, rule
+E-57; under the hub filters of the list);
+a click on a
 counter sets that filter, a second click clears it (the tiles are also a filter of both task lists). They load
 again when a filter changes, when a row of the shown workgroups appears or changes its state, status or urgency, and
 after a reconnect; a list filtered by group loads again then too (a row frame does not carry the group); a failed request keeps

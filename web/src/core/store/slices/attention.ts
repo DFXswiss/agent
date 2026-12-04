@@ -1,7 +1,8 @@
 // Slice `attention` (06-web.md section 4.0, 03-api.md sections 4.6 and 4.6.0, ADR-076): the attention records of the
 // situation view as the hub derives them (one per task: category, reason, the object the next action refers to, since
 // when, the occasion counter and the subagent counters), the four groups of an org as windowed lists paged by the hub
-// (`GET /v1/orgs/{org}/attention?category=…`), and the counters (`GET /v1/orgs/{org}/attention/summary`).
+// (`GET /v1/orgs/{org}/attention?category=…`), and the counters (`GET /v1/orgs/{org}/attention/summary`, and over
+// every org of the user `GET /v1/me/attention/summary`, summed by the hub: HOME-TOTALS).
 //
 // - Order of a group: `needs_decision` longest waiting first (`since` ascending, then `task_id` ascending), the other
 //   groups newest first (`since` descending, then `task_id` descending) – the hub's order and tie-breaker.
@@ -177,6 +178,22 @@ export interface AttentionSummary {
   readonly open_paused: number;
   readonly open_result: number;
   readonly open_todo: number;
+  /** Every open task, the sum of the situations – computed by the hub (HOME-TOTALS, rule E-57). */
+  readonly open_total: number;
+}
+
+/** One org of `GET /v1/me/attention/summary`. */
+export interface AcrossEntry {
+  readonly org_id: string;
+  readonly summary: AttentionSummary;
+}
+
+/** The counters of every org of the user and their sums, `GET /v1/me/attention/summary` (HOME-TOTALS): the hub adds
+ *  them up, the client shows them. */
+export interface AttentionAcross {
+  readonly total: AttentionSummary;
+  /** Newest org first, as `GET /v1/me`. */
+  readonly orgs: readonly AcrossEntry[];
 }
 
 export type GroupStatus = 'idle' | 'loading' | 'ready' | 'error';
@@ -215,6 +232,8 @@ export interface AttentionState {
   readonly groups: Readonly<Record<string, AttentionGroup>>;
   /** Org → its counters (null until the first answer). */
   readonly summaries: Readonly<Record<string, AttentionSummary>>;
+  /** The counters over every org of the user (null until the first answer). */
+  readonly across: AttentionAcross | null;
   /** Counts the applied batches of live frames (the counters follow it). */
   readonly changes: number;
 }
@@ -227,7 +246,7 @@ declare module '../store' {
 
 export const slice: Slice<'attention'> = {
   name: 'attention',
-  initial: () => ({ rows: {}, orgs: {}, owners: {}, groups: {}, summaries: {}, changes: 0 }),
+  initial: () => ({ rows: {}, orgs: {}, owners: {}, groups: {}, summaries: {}, across: null, changes: 0 }),
 };
 
 // --- validation (malformed rows are ignored, never half-applied) ---
@@ -284,10 +303,18 @@ const SUMMARY_FIELDS = [
   'open_paused',
   'open_result',
   'open_todo',
+  'open_total',
 ] as const;
 
 export function isSummary(value: unknown): value is AttentionSummary {
   return isRecord(value) && SUMMARY_FIELDS.every((field) => isCount(value[field]));
+}
+
+const isAcrossEntry = (value: unknown): value is AcrossEntry =>
+  isRecord(value) && isText(value.org_id) && isSummary(value.summary);
+
+export function isAcross(value: unknown): value is AttentionAcross {
+  return isRecord(value) && isSummary(value.total) && Array.isArray(value.orgs) && value.orgs.every(isAcrossEntry);
 }
 
 // --- order ---
@@ -486,6 +513,15 @@ export function groupFailed(
 
 export function putSummary(store: Store, org: string, summary: AttentionSummary): void {
   store.update('attention', (state) => ({ ...state, summaries: { ...state.summaries, [org]: summary } }));
+}
+
+/** The counters over every org; each org's own counters as well. */
+export function putAcross(store: Store, across: AttentionAcross): void {
+  store.update('attention', (state) => ({
+    ...state,
+    across,
+    summaries: { ...state.summaries, ...Object.fromEntries(across.orgs.map((entry) => [entry.org_id, entry.summary])) },
+  }));
 }
 
 // --- live frames, batched ---

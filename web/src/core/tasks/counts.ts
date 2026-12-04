@@ -1,7 +1,8 @@
 // The counters of the task dashboard (ADR-108 section 1): per status, per urgency and per situation of the open tasks
 // (the start page's tiles, HOT-53: the same numbers there, here and in `task overview`) the number of tasks of the
 // readable
-// workgroups, from `GET /v1/orgs/{org}/tasks/counts` of every organization shown, summed. The hub filters of the list
+// workgroups: of one organization from `GET /v1/orgs/{org}/tasks/counts`, of several from `GET /v1/me/tasks/counts`
+// leaving out the organizations not shown (`exclude_org`), which the hub counts (HOME-TOTALS, rule E-57). The hub filters of the list
 // apply (state, person, topic; one workgroup); each group of counters ignores its own filter, so a click on a counter
 // gives that many rows. The sealed filters (title search, "only mine", GitHub organisation and repository) narrow only
 // the list, never the counters.
@@ -33,24 +34,35 @@ const countsOf = (value: unknown, names: readonly string[]): Record<string, numb
     ? Object.fromEntries(names.map((name) => [name, value[name] as number]))
     : null;
 
-/** The request target of one organization's counters for the list key `filter` (and one workgroup, `wg`). */
-export function countsTarget(org: string, filter: string | null, wg: string | null): string {
+/** The request target of the counters of the shown organizations `orgs` (at least one) for the list key `filter` (and
+ *  one workgroup, `wg`, of a single organization): one organization's route, or for several the hub's count over
+ *  every organization of the user but the ones not shown, `excluded` (`exclude_org` repeated; none while every log
+ *  is verified, so any number of organizations fits the address). */
+export function countsTarget(
+  orgs: readonly string[],
+  filter: string | null,
+  wg: string | null,
+  excluded: readonly string[] = [],
+): string {
   const params = new URLSearchParams();
+  if (orgs.length > 1) for (const org of excluded) params.append('exclude_org', org);
   filterParams(filter, params, false);
   if (wg !== null) params.set('wg', wg);
-  const target = `/v1/orgs/${encodeURIComponent(org)}/tasks/counts`;
+  const target = orgs.length > 1 ? '/v1/me/tasks/counts' : `/v1/orgs/${encodeURIComponent(orgs[0]!)}/tasks/counts`;
   const query = params.toString();
   return query === '' ? target : `${target}?${query}`;
 }
 
-/** One organization's counters (`unavailable` for an answer of another form). */
+/** The counters of the shown organizations as the hub counts them (HOME-TOTALS: the client adds nothing up);
+ *  `unavailable` for an answer of another form. */
 export async function loadCounts(
   context: Pick<TasksContext, 'client'>,
-  org: string,
+  orgs: readonly string[],
   filter: string | null,
   wg: string | null,
+  excluded: readonly string[] = [],
 ): Promise<TaskCounts> {
-  const body = await context.client.request('GET', countsTarget(org, filter, wg));
+  const body = await context.client.request('GET', countsTarget(orgs, filter, wg, excluded));
   if (!isRecord(body) || !isCount(body.total)) throw new HubError('unavailable', 200);
   const byStatus = countsOf(body.by_status, STATUSES);
   const byUrgency = countsOf(body.by_urgency, URGENCIES);
@@ -74,19 +86,4 @@ export function selectCountsSignature(key: string): (state: StoreState) => strin
       .map((row) => `${row.task_id}:${row.state}:${rowStatus(row)}:${row.urgency ?? 'normal'}`)
       .sort()
       .join();
-}
-
-/** The sum of several organizations' counters. */
-export function sumCounts(all: readonly TaskCounts[]): TaskCounts {
-  const sum = <K extends string>(names: readonly K[], pick: (item: TaskCounts) => Readonly<Record<K, number>>) =>
-    Object.fromEntries(names.map((name) => [name, all.reduce((total, item) => total + pick(item)[name], 0)])) as Record<
-      K,
-      number
-    >;
-  return {
-    byStatus: sum(STATUSES, (item) => item.byStatus),
-    byUrgency: sum(URGENCIES, (item) => item.byUrgency),
-    byOverview: sum(OVERVIEWS, (item) => item.byOverview),
-    total: all.reduce((total, item) => total + item.total, 0),
-  };
 }

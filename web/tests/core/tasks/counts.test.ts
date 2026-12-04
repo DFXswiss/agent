@@ -1,18 +1,12 @@
 // U-WEB-ui-tasks (dashboard counters, ADR-108 section 1): the request of one organization's counters (the hub
 // filters without the order, one workgroup), the check of the answer (with the start page's situations of the open
-// tasks, HOT-53), the sum over organizations and what the counters depend on among the loaded rows.
+// tasks, HOT-53), the counters over every organization (summed by the hub, HOME-TOTALS) and what the counters depend
+// on among the loaded rows.
 import { describe, expect, it } from 'vitest';
 import { HubError } from '../../../src/core/net/signedFetch';
 import { createStore } from '../../../src/core/store';
 import { putTasks, type TaskRow } from '../../../src/core/store/slices/tasks';
-import {
-  countsTarget,
-  loadCounts,
-  NO_COUNTS,
-  selectCountsSignature,
-  sumCounts,
-  type TaskCounts,
-} from '../../../src/core/tasks/counts';
+import { countsTarget, loadCounts, NO_COUNTS, selectCountsSignature } from '../../../src/core/tasks/counts';
 
 const ANSWER = {
   by_status: { todo: 2, inProgress: 1, completed: 0 },
@@ -26,15 +20,15 @@ const client = (answer: unknown) => ({ client: { request: async () => answer } }
 
 describe('counters', () => {
   it('asks for the hub filters of the list without its order', () => {
-    expect(countsTarget('o 1', null, null)).toBe('/v1/orgs/o%201/tasks/counts');
-    expect(countsTarget('o', 'status=todo&order=urgency', 'w')).toBe('/v1/orgs/o/tasks/counts?status=todo&wg=w');
-    expect(countsTarget('o', 'idle', null)).toBe('/v1/orgs/o/tasks/counts?state=idle');
+    expect(countsTarget(['o 1'], null, null)).toBe('/v1/orgs/o%201/tasks/counts');
+    expect(countsTarget(['o'], 'status=todo&order=urgency', 'w')).toBe('/v1/orgs/o/tasks/counts?status=todo&wg=w');
+    expect(countsTarget(['o'], 'idle', null)).toBe('/v1/orgs/o/tasks/counts?state=idle');
     // the situation filter is the hub's query parameter `situation` (HOT-53)
-    expect(countsTarget('o', 'overview=merge', null)).toBe('/v1/orgs/o/tasks/counts?situation=merge');
+    expect(countsTarget(['o'], 'overview=merge', null)).toBe('/v1/orgs/o/tasks/counts?situation=merge');
   });
 
   it('reads an answer and refuses one of another form', async () => {
-    expect(await loadCounts(client(ANSWER), 'o', null, null)).toEqual({
+    expect(await loadCounts(client(ANSWER), ['o'], null, null)).toEqual({
       byStatus: ANSWER.by_status,
       byUrgency: ANSWER.by_urgency,
       byOverview: ANSWER.by_situation,
@@ -50,24 +44,23 @@ describe('counters', () => {
       { ...ANSWER, by_situation: { working: 1 } },
       { by_status: ANSWER.by_status, by_urgency: ANSWER.by_urgency, by_overview: ANSWER.by_overview },
     ]) {
-      await expect(loadCounts(client(bad), 'o', null, null)).rejects.toBeInstanceOf(HubError);
+      await expect(loadCounts(client(bad), ['o'], null, null)).rejects.toBeInstanceOf(HubError);
     }
   });
 
-  it('sums the organizations', () => {
-    const one: TaskCounts = {
-      byStatus: { todo: 1, inProgress: 2, completed: 3 },
-      byUrgency: { low: 1, normal: 2, high: 2, urgent: 1 },
-      byOverview: { answer: 1, person: 0, merge: 1, decision: 0, stuck: 0, paused: 0, result: 1, todo: 1, working: 0 },
-      total: 6,
-    };
-    expect(sumCounts([])).toEqual(NO_COUNTS);
-    expect(sumCounts([one, one])).toEqual({
-      byStatus: { todo: 2, inProgress: 4, completed: 6 },
-      byUrgency: { low: 2, normal: 4, high: 4, urgent: 2 },
-      byOverview: { answer: 2, person: 0, merge: 2, decision: 0, stuck: 0, paused: 0, result: 2, todo: 2, working: 0 },
-      total: 12,
-    });
+  it('asks the hub for the counters over the shown organizations (HOME-TOTALS): it counts them', async () => {
+    // every organization shown, also more than 100: no list in the address, the hub counts every membership
+    const many = Array.from({ length: 150 }, (_, index) => `o${index}`);
+    expect(countsTarget(many, null, null)).toBe('/v1/me/tasks/counts');
+    expect(countsTarget(['a', 'b'], 'status=todo&order=urgency', null)).toBe('/v1/me/tasks/counts?status=todo');
+    // the few organizations not shown (an unverified log) are left out; one organization keeps its own route
+    expect(countsTarget(['a', 'b'], null, null, ['c', 'd'])).toBe('/v1/me/tasks/counts?exclude_org=c&exclude_org=d');
+    expect(countsTarget(['a'], null, null, ['c'])).toBe('/v1/orgs/a/tasks/counts');
+    const asked: string[] = [];
+    const context = { client: { request: async (_method: string, target: string) => (asked.push(target), ANSWER) } };
+    expect((await loadCounts(context as never, ['a', 'b'], 'overview=merge', null, ['c'])).total).toBe(3);
+    expect(asked).toEqual(['/v1/me/tasks/counts?exclude_org=c&situation=merge']);
+    expect(NO_COUNTS.total).toBe(0);
   });
 
   it('changes what it depends on only when a row of the workgroups appears or changes state, status or urgency', () => {

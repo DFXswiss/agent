@@ -277,10 +277,12 @@ describe('selectors', () => {
       open_paused: 0,
       open_result: 0,
       open_todo: 0,
+      open_total: 0,
     };
     putSummary(store, 'o', none);
     expect(empty(store.getState())).toBe(true);
-    for (const field of ['open_working', 'open_waiting', 'open_no_agent', 'done_since'] as const) {
+    // every open task is the hub's `open_total` (HOME-TOTALS)
+    for (const field of ['open_total', 'done_since'] as const) {
       putSummary(store, 'o', { ...none, [field]: 1 });
       expect(empty(store.getState())).toBe(false);
     }

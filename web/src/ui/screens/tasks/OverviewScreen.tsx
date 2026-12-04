@@ -113,7 +113,9 @@ export function OverviewScreen() {
   const wgs = place === null ? places.map((item) => item.wg) : [place.wg];
   const listOrgs = place === null ? shown : [place.org];
   const key = hubKey(filter, tickets, order);
-  const loaded = useTaskCounts(listOrgs, key, place?.wg ?? null, wgs);
+  // over several organizations the hub counts every organization of the user but the unverified ones (not listed)
+  const unverified = all.filter((id) => !logs.has(id));
+  const loaded = useTaskCounts(listOrgs, key, place?.wg ?? null, wgs, unverified);
   // until the route's log is verified and the user is known (two checks, KOR-32: the merged coverage of Vitest and
   // the browser counts each condition on its own)
   const choose = (next: Situation | null) => {

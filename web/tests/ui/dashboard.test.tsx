@@ -144,6 +144,10 @@ async function world({ named = true }: { named?: boolean } = {}) {
     target.includes('status=todo') ? counts(1, 0, 1) : counts(1, 1, 1),
   );
   t.client.on(`GET /v1/orgs/${beta.org}/tasks/counts`, () => counts(1, 0, 0));
+  // over both organizations the hub counts (HOME-TOTALS)
+  t.client.on('GET /v1/me/tasks/counts', (_body, target) =>
+    target.includes('status=todo') ? counts(2, 0, 1) : counts(2, 1, 1),
+  );
   for (const scope of [t.org, t.wg, beta.org, beta.defaultWg]) {
     t.client.on(`GET /v1/scopes/${scope}/events`, () => ({ events: [], next_after: null, head: 0 }));
   }
@@ -169,7 +173,7 @@ const count = (id: string) => screen.getByTestId(`dashboard.count.${id}`).getAtt
 const countCalls = (t: TaskWorld) => t.client.calls.filter((call) => call.target.includes('/tasks/counts'));
 
 describe('task dashboard', () => {
-  it('lists the tasks of every organization with their place and sums the counters', async () => {
+  it('lists the tasks of every organization with their place and shows the hub counters over them', async () => {
     const { t, beta } = await world();
     mount(t);
     await waitFor(() => expect(titles()).toEqual(['Weekly report', 'Write docs', 'Fix payments']));
@@ -179,6 +183,26 @@ describe('task dashboard', () => {
       'Acme · Default',
     ]);
     await waitFor(() => expect(count('status.todo')).toBe('2'));
+    // every organization shown: one answer of the hub over every membership, without a list of organizations, and no
+    // answer per organization added up here
+    expect(new Set(countCalls(t).map((call) => call.target))).toEqual(new Set(['/v1/me/tasks/counts']));
+    // an organization whose log is not verified is neither listed nor counted: the hub leaves it out
+    const gamma = '0190f000-0000-7000-8000-0000000000c9';
+    act(() =>
+      t.store.update('me', (me) => ({
+        ...me,
+        profile: {
+          orgs: [
+            ...((me.profile?.orgs as unknown[]) ?? []),
+            { org_id: gamma, role: 'member', private: false, default_wg: '0190f000-0000-7000-8000-0000000000ca' },
+          ],
+        },
+      })),
+    );
+    await waitFor(() =>
+      expect(countCalls(t).map((call) => call.target)).toContain(`/v1/me/tasks/counts?exclude_org=${gamma}`),
+    );
+    expect(titles()).toEqual(['Weekly report', 'Write docs', 'Fix payments']);
     expect(count('status.inProgress')).toBe('1');
     expect(count('status.completed')).toBe('0');
     expect(count('urgency.urgent')).toBe('1');
@@ -276,7 +300,7 @@ describe('task dashboard', () => {
     const before = countCalls(t).length;
     act(() => putTasks(t.store, [{ ...rows[t.wg]![1]!, status: 'inProgress', last_activity_at: at(9) } as TaskRow]));
     await waitFor(() => expect(countCalls(t).length).toBeGreaterThan(before));
-    t.client.on(`GET /v1/orgs/${t.org}/tasks/counts`, () => {
+    t.client.on('GET /v1/me/tasks/counts', () => {
       throw new HubError('unavailable', 503);
     });
     act(() => t.store.update('connection', (connection) => ({ ...connection, round: connection.round + 1 })));
@@ -287,7 +311,7 @@ describe('task dashboard', () => {
 
   it('shows dashes until the first counters arrive, and an organization without a read name generically', async () => {
     const { t } = await world({ named: false });
-    t.client.on(`GET /v1/orgs/${t.org}/tasks/counts`, () => new Promise(() => undefined));
+    t.client.on('GET /v1/me/tasks/counts', () => new Promise(() => undefined));
     mount(t);
     await waitFor(() => expect(titles()).toHaveLength(3));
     expect(screen.getAllByTestId('tasks.row.wg')[1]).toHaveTextContent('Organization · Ops');

@@ -1,10 +1,11 @@
 # ADR-108: Task dashboard – every task the user reads, across organizations and workgroups, filtered, counted and sorted
 
 Status: Accepted (2026-11-26)
+Changed 2026-12-04 (HOME-TOTALS, rule E-57 of the owner: a business figure is computed once, by the hub): the counters over several organizations come from `GET /v1/me/tasks/counts`, which the hub counts over every organization of the user but the ones the client does not list (`exclude_org`, repeated); the web client and the agent tool no longer add up one answer per organization (sections 3 and 4, the Summary); the rejected alternative of one hub route over all organizations now covers only the task lists.
 
 - [KONZEPT](../KONZEPT.md): [E-41](../KONZEPT.md#e-41) (delivered with it, no rule of its own), [E-04](../KONZEPT.md#e-04), [E-21](../KONZEPT.md#e-21), [E-25](../KONZEPT.md#e-25), [E-26](../KONZEPT.md#e-26)
 - Deviates from DESIGN.md: no
-- Summary: Task dashboard: the task overview lists every task the user reads in every organization and workgroup, captured and agent tasks in one list, with counters of the start page's three groups of the open tasks (in progress, waiting for a question, no agent), per status and per urgency from `GET /v1/orgs/{org}/tasks/counts` (facets: a click on a counter gives that many rows), filters by organization, workgroup, state, the three groups, status, urgency, person, topic, GitHub organisation, repository, "only mine" and title, the order "most urgent first" (`order=urgency`); one click from the menu and Home; `agent-platform task overview` and `task list` the same
+- Summary: Task dashboard: the task overview lists every task the user reads in every organization and workgroup, captured and agent tasks in one list, with counters of the start page's three groups of the open tasks (in progress, waiting for a question, no agent), per status and per urgency from `GET /v1/orgs/{org}/tasks/counts` for one organization and `GET /v1/me/tasks/counts` for several (facets: a click on a counter gives that many rows), filters by organization, workgroup, state, the three groups, status, urgency, person, topic, GitHub organisation, repository, "only mine" and title, the order "most urgent first" (`order=urgency`); one click from the menu and Home; `agent-platform task overview` and `task list` the same
 
 A direct order of the client, delivered together with the captured tasks of [E-41](../KONZEPT.md#e-41)
 ([ADR-107](107-captured-tasks.md)) and without a rule of its own in the concept: "ganz wichtig, wir brauchen ein
@@ -67,7 +68,10 @@ The route stays `/o/:org/tasks` ("Tasks" in the menu, the bottom bar on a phone)
 all tasks"), one click each. It lists every task of every organization of `GET /v1/me` whose log is verified and every
 workgroup there the user can read – captured tasks and agent tasks in one list – with "organization · workgroup" per
 row when there are several organizations. On top the counters of the three groups of the open tasks (§1a), per
-status and per urgency (summed over the organizations shown); a click on one sets that filter, a second click clears
+status and per urgency over exactly the organizations listed (of one its `…/tasks/counts`, of several
+`GET /v1/me/tasks/counts`, counted by the hub over every organization of the user but the ones named in
+`exclude_org`: an organization whose log is not verified is neither listed nor counted); a click on one sets that
+filter, a second click clears
 it. Filters: organization, workgroup, state, the three groups, status, urgency (Prio), person (Zuständig), topic,
 GitHub organisation and repository, "only mine", title search; they combine. Sort: latest activity (default), newest,
 most urgent. The counters load again when a filter changes, when a row of the shown workgroups appears or changes its
@@ -79,7 +83,9 @@ search text in the address would reach the hub).
 (`--org` one organization, `--wg` one workgroup), the filters `--state` (a task state or `open`), `--mine`,
 `--search`, `--overview`, `--status`, `--urgency`, `--assignee`, `--topic`, `--github-org`, `--repo`, the order `--order
 activity|created|urgency`; the answer has the rows with organization and workgroup, the organizations and workgroups
-read, and the summed `counts`. `task list --org` without an attention category is the dashboard of that organization;
+read, and the `counts` of exactly the organizations read (without `--org` and `--wg` every organization of the user,
+the hub's count `GET /v1/me/tasks/counts` without a filter; none counts none). `task list --org`
+without an attention category is the dashboard of that organization;
 `task list --wg` takes the same filters, `--order` and `--search`. "Only mine" means the owner or the person whose
 agent account wrote the task, as in the web. The MCP server reaches both through `run`/`search`.
 
@@ -87,8 +93,9 @@ agent account wrote the task, as in the web. The MCP server reaches both through
 - One list for every task a person may read; the numbers on top come from the hub and are right without loading
   every page.
 - The hub answers counts per readable workgroup set – codes and numbers it already holds; it learns nothing new.
-- A dashboard over many organizations requests one list per readable workgroup and one counter request per
-  organization; the lists stay paged and bounded as before (ADR-086).
+- A dashboard over many organizations requests one list per readable workgroup and one counter request
+  (`GET /v1/me/tasks/counts`; it names only the organizations it leaves out, at most 100, so a user with many
+  organizations fits the address); the lists stay paged and bounded as before (ADR-086).
 - Rollout: the hub first (route, order), then web and agent tool; an older hub answers the counter request with `404`
   and the dashboard says that the counts could not be loaded, the list works.
 
@@ -105,8 +112,10 @@ agent account wrote the task, as in the web. The MCP server reaches both through
 ## Alternatives considered
 - A new screen beside the overview: two lists of the same tasks (the order asks to build it from the existing overview).
 - Counting in the client: wrong as soon as a list has a further page.
-- One hub route over all organizations: the rights, keys and logs are per organization; the client already verifies
-  each organization's log and merges.
+- One hub route for the task lists over all organizations: the rights, keys and logs are per organization; the client
+  already verifies each organization's log and merges the lists. This rejection covers only the task lists: since
+  HOME-TOTALS the counters over several organizations are one hub route, `GET /v1/me/tasks/counts` (codes and numbers
+  only, no sealed content; the organizations the client does not list are left out with `exclude_org`).
 
 ## Deviation from DESIGN.md
 None beyond ADR-001.

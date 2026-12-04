@@ -1,0 +1,38 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/api/me-attention-summary.response.json",
+  "title": "GET /v1/me/attention/summary response",
+  "description": "Body of a successful response to GET /v1/me/attention/summary (03-api.md section 4.6, HOME-TOTALS, rule E-57): the counters of GET /v1/orgs/{org}/attention/summary for every org the caller is an active member of, newest org first as in GET /v1/me (orgs), and each counter summed over them (total). The start page's tiles show total; the hub computes the sums, its clients show them.",
+  "type": "object",
+  "properties": {
+    "total": {
+      "$ref": "objects.json#/$defs/attention_summary",
+      "description": "every counter summed over orgs"
+    },
+    "orgs": {
+      "type": "array",
+      "description": "one entry per org of the caller's active memberships (complete by design, as GET /v1/me)",
+      "items": {
+        "type": "object",
+        "properties": {
+          "org_id": {
+            "$ref": "../common.json#/$defs/uuid"
+          },
+          "summary": {
+            "$ref": "objects.json#/$defs/attention_summary"
+          }
+        },
+        "required": [
+          "org_id",
+          "summary"
+        ],
+        "additionalProperties": false
+      }
+    }
+  },
+  "required": [
+    "total",
+    "orgs"
+  ],
+  "additionalProperties": false
+}
