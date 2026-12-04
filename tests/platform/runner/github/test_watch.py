@@ -256,11 +256,11 @@ def test_a_new_head_is_a_new_conflict_only_with_other_files(
 ) -> None:
     """Cause 4: the keeper told a conflict once per base tip; a later head that conflicts differently on the same tip
     is told now, the same files on a new head are the same conflict and are not told again."""
-    github = start_github(world=world(**{"docs/a.md": "a\n"}))
+    github = start_github(world=world())
     hub = Hub()
     with_hub(monkeypatch, hub)
     files = guest(tmp_path)
-    conflicting(github)
+    advance(github, "main", {APP: "x = 3\n", "docs/a.md": "base\n"})  # only src/app.py conflicts with the branch
 
     async def body(r: R10) -> None:
         sid, deliverer = await checked_out(r)
@@ -274,11 +274,11 @@ def test_a_new_head_is_a_new_conflict_only_with_other_files(
         assert len(files.prompts) == 1
         assert hub.reports[-1]["conflict_key"] != first
         assert hub.reports[-1]["told_session_id"] == sid  # the session knows this conflict
-        advance(github, "main", {"docs/a.md": "base\n"})
-        advance(github, "feature", {"docs/a.md": "branch\n"})  # a new head with another conflicting file
+        advance(github, "feature", {"docs/a.md": "branch\n"})  # the same base tip, a head with another file
         await watch.run_once(deliverer)
         assert len(files.prompts) == 2
         assert "Conflicting files (2): docs/a.md, src/app.py" in files.prompts[1][2]
+        assert [row[:3] for row in await rows(r)] == [("conflict", ["docs/a.md", "src/app.py"], True)]
 
     run10(store_dsn, github, tmp_path, body, guest=files, extra=SIGNED)
 

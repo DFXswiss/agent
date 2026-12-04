@@ -15,6 +15,7 @@ from tests.platform.hub.contexts.support import NOT_CONTRACT, WK, Checkpoints, e
 from tests.platform.hub.contexts.test_pr_links import OTHER, TAG, sealed
 from tests.platform.hub.contexts.test_pr_links import link as person_link
 from tests.platform.hub.contexts.test_pr_links import post as device_link
+from tests.platform.hub.tasks.support import audit_rows
 
 TARGET = "/v1/device/pr-watch"
 KEY = "B" * 42 + "Q"
@@ -221,6 +222,42 @@ def test_a_session_a_person_stopped_is_not_started_again(checkpoints: Checkpoint
     assert desk.rows("SELECT count(*) FROM hub.session WHERE task_id = %s", task) == [(1,)]
     # the notice waits for the next session of the task
     assert desk.rows("SELECT conflict_key FROM hub.pr_link_notice") == [(NEWER,)]
+
+
+def test_reports_the_hub_does_not_take_and_repeats(checkpoints: Checkpoints) -> None:
+    """A workgroup the device does not serve is not found; a told conflict told again changes nothing and audits
+    nothing; a workgroup without links lists none."""
+    checkpoints_wg[0] = str(checkpoints.outbox.desk.wg)
+    assert links(checkpoints) == []
+    desk = checkpoints.outbox.desk
+    _task, session = scene(checkpoints)
+    foreign = {**item(), "wg_id": "01930033-0000-7000-8000-0000000000ff"}
+    assert report(checkpoints, foreign)[1]["items"][0]["found"] is False
+    assert report(checkpoints, item(told_session_id=session)) == (200, {"items": [answer("told")]})
+    told_at = links(checkpoints)[0]["watch"]["told_at"]
+    assert report(checkpoints, item(told_session_id=session)) == (200, {"items": [answer("told")]})
+    assert links(checkpoints)[0]["watch"]["told_at"] == told_at
+    events = [row[3]["event"] for row in audit_rows(desk, "pr.conflict")]
+    assert events == ["detected", "told"]
+
+
+def test_a_start_is_decided_again_under_the_task_lock(checkpoints: Checkpoints) -> None:
+    """The start for a notice reads the task's newest main session again under the task's lock: a session that
+    lives again, a newer one or a closed task starts nothing (a report that raced with a follow-up)."""
+    from uuid import UUID  # noqa: PLC0415
+
+    from agent_hub.contexts import watch  # noqa: PLC0415
+    from agent_hub.sessions.effects import Effects  # noqa: PLC0415
+
+    desk = checkpoints.outbox.desk
+    task, session = scene(checkpoints)
+    hub = desk.hub
+    with hub.pool.connection() as connection, connection.transaction():
+        found = watch._wake(
+            connection, UUID(task), UUID(session), now=hub.clock(), online_seconds=60, effects=Effects()
+        )
+    assert found == "waits"  # the session works
+    assert desk.rows("SELECT count(*) FROM hub.session WHERE task_id = %s", task) == [(1,)]
 
 
 def test_malformed_reports_are_refused(checkpoints: Checkpoints) -> None:
