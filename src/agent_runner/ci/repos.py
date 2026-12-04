@@ -27,6 +27,8 @@ only (it names the key file of the GitHub App, never the key itself).
 - `org_id`, `wg_id`, `task_id` and `session_id` name the **fixed task of the repository** in the repository's
   workgroup (decision D-12, e.g. a task titled "CI example-org/example-repo"; `session_id` is its main session): it
   opens the release pull request `develop` -> `main` and carries the audit rows of pull requests that are not checked.
+  The browser steps of `agent-ci setup` run only when the workgroup's settings name the same task in `fixed_tasks`
+  (ADR-670).
 - `size` is the default work VM size of the repository's checks (`standard`, `large`, `xlarge`).
 
 `load` refuses a file that does not fit (`ConfigError` with the JSON pointer of the first problem) and a repository

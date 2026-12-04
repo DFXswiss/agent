@@ -9,6 +9,8 @@
 //   nothing writes the same body as before.
 // - `unsigned_commits` (FIX-03): optional, off by default; whether a task may leave a commit unsigned on request. The
 //   form has no field for it (the agent tool sets it, `wg settings --unsigned-commits`); a stored value is kept.
+// - `fixed_tasks` (CI-02): optional; the fixed task of a repository (`owner/name` lower case → task ID). The form has no
+//   field for it (the agent tool sets it, `wg settings --fixed-task`); a stored value is kept.
 // - `parseSettings`: the form input (one repository and one pattern per line) → the event body, or the errors per
 //   line. Repositories must match the section 9 regex (`repo_invalid`), patterns the contract's character set
 //   (`pattern_invalid`); duplicates (after lower-casing repositories) are dropped; at most 500 repositories and 100
@@ -56,11 +58,13 @@ export interface WorkgroupSettings {
   readonly merge_criteria?: MergeCriteria;
   readonly separate_duties?: boolean;
   readonly unsigned_commits?: boolean;
+  readonly fixed_tasks?: Readonly<Record<string, string>>;
 }
 
 const PROFILE_RE = /^[a-z][a-z0-9_-]{0,39}$/;
+const TASK_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 const CRITERIA_KEYS = ['passed_verdicts', 'verdict_profile', 'checks_green', 'github_approvals'];
-const OPTIONAL_KEYS = ['merge_criteria', 'separate_duties', 'unsigned_commits'];
+const OPTIONAL_KEYS = ['merge_criteria', 'separate_duties', 'unsigned_commits', 'fixed_tasks'];
 
 export const DEFAULTS: WorkgroupSettings = {
   repositories: [],
@@ -80,6 +84,8 @@ export interface SettingsInput {
   readonly separateDuties?: boolean;
   /** Unsigned commits on request (FIX-03); no form field, kept as stored so a save never drops it. */
   readonly unsignedCommits?: boolean;
+  /** Fixed tasks of repositories (CI-02); no form field, kept as stored so a save never drops them. */
+  readonly fixedTasks?: Readonly<Record<string, string>>;
 }
 
 export interface FieldError {
@@ -152,6 +158,9 @@ export function parseSettings(input: SettingsInput): Parsed {
       ...(criteria === null ? {} : { merge_criteria: criteria }),
       ...(input.separateDuties === true ? { separate_duties: true } : {}),
       ...(input.unsignedCommits === true ? { unsigned_commits: true } : {}),
+      ...(input.fixedTasks !== undefined && Object.keys(input.fixedTasks).length > 0
+        ? { fixed_tasks: input.fixedTasks }
+        : {}),
     },
   };
 }
@@ -196,6 +205,7 @@ export function toInput(settings: WorkgroupSettings): SettingsInput {
     mergeApprovals: settings.merge_criteria?.github_approvals ?? 0,
     separateDuties: settings.separate_duties ?? false,
     unsignedCommits: settings.unsigned_commits ?? false,
+    fixedTasks: settings.fixed_tasks ?? {},
   };
 }
 
@@ -215,6 +225,8 @@ export function checkBody(body: unknown): WorkgroupSettings | null {
   if (separate !== undefined && typeof separate !== 'boolean') return null;
   const unsigned = body.unsigned_commits;
   if (unsigned !== undefined && typeof unsigned !== 'boolean') return null;
+  const fixed = 'fixed_tasks' in body ? checkFixedTasks(body.fixed_tasks) : undefined;
+  if (fixed === null) return null;
   const list = (value: unknown, re: RegExp, max: number): value is string[] =>
     Array.isArray(value) && value.length <= max && value.every((item) => typeof item === 'string' && re.test(item));
   if (!list(repositories, LOWER_REPO_RE, MAX_REPOSITORIES) || !list(patterns, PATTERN_RE, MAX_PATTERNS)) return null;
@@ -226,7 +238,19 @@ export function checkBody(body: unknown): WorkgroupSettings | null {
     ...(criteria === undefined ? {} : { merge_criteria: criteria }),
     ...(separate === undefined ? {} : { separate_duties: separate }),
     ...(unsigned === undefined ? {} : { unsigned_commits: unsigned }),
+    ...(fixed === undefined ? {} : { fixed_tasks: fixed }),
   };
+}
+
+/** `fixed_tasks` as the contract allows it (lower-case `owner/name` → task ID, at most 500), else null. */
+function checkFixedTasks(value: unknown): Readonly<Record<string, string>> | null {
+  if (!isRecord(value)) return null;
+  const entries = Object.entries(value);
+  if (entries.length > MAX_REPOSITORIES) return null;
+  const valid = entries.every(
+    ([repo, task]) => LOWER_REPO_RE.test(repo) && typeof task === 'string' && TASK_RE.test(task),
+  );
+  return valid ? (value as Record<string, string>) : null;
 }
 
 const isCount = (value: unknown): boolean => Number.isSafeInteger(value) && (value as number) >= 0;
