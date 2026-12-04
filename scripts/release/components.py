@@ -26,14 +26,17 @@ against a bare clone. Every rule names what the component is built or loaded fro
 - `golden` (base: the commit the device's ready golden was built from): the golden bundle
   (`agent_runner/vm/golden.py` `_bundle_members`) - the part of `images/` it is made of (`GOLDEN_IMAGES`: its
   template and what its provisioning reads), `src/agent_guest/`, the JSON contracts the guest validates (not below
-  `tools/`, `changes/`, `node_modules`, `fixtures`, `vectors`) and the sources of the orchestrator tool in the guest
-  (`TOOL_PARTS`, `TOOL_FILES`: a change below `src/agent_runner/` or `src/agent_platform/` is a golden change as well;
-  one only through other modules or dependencies is not).
+  `tools/`, `changes/`, `node_modules`, `fixtures`, `vectors`) and of the trees the golden copies for the orchestrator
+  tool (`TOOL_PARTS`) what the tool or the guest loads (`GOLDEN_PROGRAMS`: their import closures), plus `TOOL_FILES`;
+  a runner change elsewhere in `src/agent_runner/` builds no golden.
 - `workvm` (base: the commit the device's ready work image was built from): the part of its bundle
   (`agent_runner/workvm/image.py`) it is made of (`WORKVM_IMAGES`: `images/workvm.yaml`, `images/workvm/`, the
   pins), and its builder (`WORKVM_BUILDER`) with every first-party module the builder imports, transitively (the
   bundle filter of the golden, the Lima calls, the shell of the build VM). A change of one image's files builds only
   that image.
+- `workvm_host` (base: the commit the device's work VM installation last ran with): `WORKVM_HOST_FILE` and the modules
+  `agent-runner workvm install` uses with what they import (`WORKVM_HOST_MODULES`); the device runs the installation
+  again only when they changed.
 - `operator_cli` (base as `hub`; reported, not delivered: each operator updates their install): the operator's
   `agent-platform` - every module it can import (all of `agent_platform` and, transitively, what it imports), their
   packages' data, and the base dependencies.
@@ -74,6 +77,7 @@ COMPONENTS = (
     "runner_migrations",
     "golden",
     "workvm",
+    "workvm_host",
     "operator_cli",
     "own_device",
 )
@@ -102,6 +106,23 @@ WORKVM_IMAGES = ("images/workvm.yaml", "images/workvm", "images/versions.json")
 (`images/workvm/provision.sh`; pinned by the test the same way)."""
 TOOL_PARTS = ("src/agent_platform", "src/agent_runner")
 TOOL_FILES = ("src/agent_cli/__init__.py", "src/agent_cli/keys.py")
+GOLDEN_PROGRAMS = ("agent_platform", "agent_guest")
+"""What the golden runs of the trees it copies (`TOOL_PARTS`): the orchestrator tool (`images/orchestrator/
+agent-platform` runs `agent_platform`) and the guest. A file below `TOOL_PARTS` changes the golden only when one of
+them loads it (`_loads` of their import closures); the rest of the copy is never loaded."""
+WORKVM_HOST_FILE = "src/agent_runner/workvm/cli.py"
+WORKVM_HOST_MODULES = (
+    "agent_runner.config",
+    "agent_runner.errors",
+    "agent_runner.identity",
+    "agent_runner.vm.capacity",
+    "agent_runner.workvm.accounts",
+    "agent_runner.workvm.firewall",
+    "agent_runner.workvm.volume",
+)
+"""The work VM installation of a device (`agent-runner workvm install`, run by the release as root): the command's
+module and the modules it uses with what they import - not the image builder, the service or the VM CLI, which only its
+other subcommands use (the test pins this list to the imports of `WORKVM_HOST_FILE`)."""
 CONTRACT_SKIP = frozenset({"node_modules", "fixtures", "vectors"})
 CONTRACT_TOP_SKIP = frozenset({"tools", "changes"})
 WORKVM_BUILDER = "agent_runner.workvm.image"
@@ -376,10 +397,18 @@ def classify(repo: Repo, to: str, bases: dict[str, str | None], extras: Sequence
     for name, package in CLOSURES.items():
         if name in wanted and wanted[name] in known:
             closures[name] = _closure_files(repo, to, package)
+    golden: list[Closure] = []
+    if "golden" in wanted and wanted["golden"] in known:
+        golden = [_closure_files(repo, to, program) for program in GOLDEN_PROGRAMS]
     builder: set[str] = set()
     if "workvm" in wanted and wanted["workvm"] in known:
         python = [path for path in repo.files(to, "src") if path.endswith(".py")]
         builder = runner_closure(repo.read(to, python), WORKVM_BUILDER)
+    host: set[str] = set()
+    if "workvm_host" in wanted and wanted["workvm_host"] in known:
+        python = [path for path in repo.files(to, "src") if path.endswith(".py")]
+        sources = repo.read(to, python)
+        host = {WORKVM_HOST_FILE}.union(*(runner_closure(sources, module) for module in WORKVM_HOST_MODULES))
     migrations: set[str] = set()  # the runner migrations of the release commit (one it lacks migrates nothing)
     if "runner_migrations" in wanted and wanted["runner_migrations"] in known:
         migrations = {path for path in repo.files(to, RUNNER_MIGRATIONS) if path.endswith(".sql")}
@@ -395,8 +424,9 @@ def classify(repo: Repo, to: str, bases: dict[str, str | None], extras: Sequence
             for path in paths
             if path != PYPROJECT
             and (
-                _belongs(name, path, closures.get(name))
+                _belongs(name, path, closures.get(name), golden)
                 or (name == "workvm" and path in builder)
+                or (name == "workvm_host" and path in host)
                 or (name == "runner_migrations" and path in migrations)
             )
         ]
@@ -465,9 +495,11 @@ def _loads(path: str, closure: Closure) -> bool:
     return any(glob_pattern(glob).fullmatch(below) for glob in data.get(name, []))
 
 
-def _belongs(name: str, path: str, closure: Closure | None) -> bool:
+def _belongs(name: str, path: str, closure: Closure | None, golden: Sequence[Closure] = ()) -> bool:
     if closure is not None:  # the runner daemon and the operator CLI: what the program loads
         return (name == "runner" and path in RUNNER_TREE_FILES) or _loads(path, closure)
+    if name == "golden" and any(under(path, top) for top in TOOL_PARTS):
+        return not hidden(path) and any(_loads(path, program) for program in golden)  # `GOLDEN_PROGRAMS`
     rules: dict[str, Callable[[str], bool]] = {
         "hub": in_hub,
         "web": in_web,
@@ -476,6 +508,7 @@ def _belongs(name: str, path: str, closure: Closure | None) -> bool:
         "runner_migrations": lambda _path: False,  # decided by `classify` (the migrations of the release commit)
         "golden": in_golden,
         "workvm": in_workvm,
+        "workvm_host": lambda _path: False,  # decided by `classify` (the modules of the installation)
         "own_device": in_own_device,
     }
     return rules[name](path)

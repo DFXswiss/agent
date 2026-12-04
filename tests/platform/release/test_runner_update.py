@@ -111,7 +111,13 @@ class FakeDevice:
         """From this `pg_ctl stop` call on (1-based; 0: never) the cluster does not stop."""
         self.busy = False
         """Another run holds the device's release lock."""
-        self.changes = {"runner": True, "runner_migrations": False, "golden": True, "workvm": True}
+        self.changes = {
+            "runner": True,
+            "runner_migrations": False,
+            "golden": True,
+            "workvm": True,
+            "workvm_host": True,
+        }
         """What `components.py` of the release decides (`plan`)."""
         self.plan_text: str | None = None
         self.plan_rc = 1
@@ -469,7 +475,7 @@ def test_all_updates_the_device_and_drains_before_the_restart(device: FakeDevice
     assert json.loads((device.base / ru.BUILT).read_text(encoding="utf-8")) == {"golden": NEW, "workvm": NEW}
     assert device.plans[0] == [
         "--repo", str(device.base / "repo.git"), "--to", NEW, "--base", f"runner={OLD}", "--extras", "platform,login",
-        "--base", f"golden={OLD}", "--base", f"workvm={OLD}", "--json",
+        "--base", f"golden={OLD}", "--base", f"workvm={OLD}", "--base", f"workvm_host={OLD}", "--json",
     ]  # fmt: skip
     assert sorted(path.name for path in (device.base / "releases").iterdir()) == [OLD, NEW, "d" * 40]
     assert not (device.home / ru.STORE_CLONE).exists()  # dropped after the new connection
@@ -488,6 +494,7 @@ def test_all_updates_the_device_and_drains_before_the_restart(device: FakeDevice
         f"release.component runner change base={OLD[:12]} paths=1 first=src/runner.py",
         f"release.component golden change base={OLD[:12]} paths=1 first=src/golden.py",
         f"release.component workvm change base={OLD[:12]} paths=1 first=src/workvm.py",
+        f"release.component workvm_host change base={OLD[:12]} paths=1 first=src/workvm_host.py",
         f"release.plan commit={NEW[:12]} runner=switch golden=build workvm=build host=do",
         f"release.preflight active={OLD[:12]} doctor_warn=0",
         f"release.prepare commit={NEW[:12]} state=prepared",
@@ -590,11 +597,11 @@ def test_the_host_follows_the_runner_and_the_pin(device: FakeDevice) -> None:
 
 def test_the_host_follows_a_runner_switched_in_separate_phases(device: FakeDevice) -> None:
     """The release command runs prepare, switch and images as separate calls: after the switch the plan keeps the
-    runner it switched to, and a release that changes no image still installs for the new `current`; a call again
-    after an exit 4 does what is left."""
+    runner it switched to, and a release that changes the installation's code but no image still installs for the new
+    `current`; a call again after an exit 4 does what is left."""
     with_workvms(device)
     (device.base / ru.WORKVM_INSTALLED).write_text(OLD, encoding="utf-8")  # installed with the running release
-    device.changes = {"runner": True, "golden": False, "workvm": False}  # e.g. a dependency of the runner only
+    device.changes = {"runner": True, "golden": False, "workvm": False, "workvm_host": True}
     assert main(device, "prepare", "--commit", NEW) == 0
     assert main(device, "switch", "--commit", NEW) == 0
     device.workvm_rc = 1
@@ -604,6 +611,17 @@ def test_the_host_follows_a_runner_switched_in_separate_phases(device: FakeDevic
     assert main(device, "images", "--commit", NEW) == 0
     assert len(device.installs) == 2
     assert (device.base / ru.WORKVM_INSTALLED).read_text(encoding="utf-8") == NEW
+
+
+def test_a_runner_switch_that_keeps_the_installation_code_runs_no_workvm_install(device: FakeDevice) -> None:
+    """The installation runs again only when its own code changed (`workvm_host`): a runner change elsewhere leaves
+    the host's pf boundary alone."""
+    device.changes = {"runner": True, "golden": False, "workvm": False, "workvm_host": False}
+    assert main(device, "all", "--commit", NEW) == 0
+    assert current(device) == NEW
+    assert device.installs == []
+    assert "release.host workvm=current claude=current" in stripped(device)
+    assert (device.base / ru.WORKVM_INSTALLED).read_text(encoding="utf-8") == OLD  # its base for the next release
 
 
 def test_the_plan_names_a_host_part_left_to_do_so_the_release_again_finishes_it(device: FakeDevice) -> None:
@@ -1226,7 +1244,7 @@ def test_an_unknown_record_of_the_images_builds_them(device: FakeDevice) -> None
     device.changes = {"runner": False, "golden": False, "workvm": False}
     assert main(device, "plan", "--commit", NEW) == 0
     assert f"release.plan commit={NEW[:12]} runner=keep golden=build workvm=build host=keep" in stripped(device)
-    assert device.plans[0][-5:] == ["--base", "golden=unknown", "--base", "workvm=unknown", "--json"]
+    assert device.plans[0][-7:-2] == ["--base", "golden=unknown", "--base", "workvm=unknown", "--base"]
     target = ru.load_device(device.system(), ru.load_conf(settings(device)), device.base / "plist")
     (device.base / ru.BUILT).write_text('["golden"]', encoding="utf-8")
     assert ru.built_from(target) == {}
@@ -1292,7 +1310,8 @@ def test_a_failed_image_build_is_built_again_by_the_next_release(device: FakeDev
     assert main(device, "prepare", "--commit", OTHER) == 0
     assert main(device, "switch", "--commit", OTHER) == 0
     assert main(device, "images", "--commit", OTHER) == 0
-    assert device.plans[-1][-5:] == ["--base", f"golden={OLD}", "--base", f"workvm={OLD}", "--json"]
+    expected = ["--base", f"golden={OLD}", "--base", f"workvm={OLD}", "--base", f"workvm_host={OLD}", "--json"]
+    assert device.plans[-1][-7:] == expected
     assert json.loads((device.base / ru.BUILT).read_text(encoding="utf-8")) == {"golden": OTHER, "workvm": OLD}
     assert "release.images.workvm state=unchanged" in stripped(device)
 

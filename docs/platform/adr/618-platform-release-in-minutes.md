@@ -68,8 +68,8 @@ release commit):
 3. **images**: golden and work image of the new release, each only when its bundle changed since it was built (§4);
    the runner serves with the ready golden meanwhile (golden-image-release.md), a failed build keeps it and the next
    release builds again. Then the host parts that used to be steps by hand, each only when it differs: `workvm
-   install` (work-vms.md §3) on a device with work VMs when `current` is not the release it last ran with (after a
-   runner switch, and once on a device's first release through the command), and Claude Code on the host at the
+   install` (work-vms.md §3) on a device with work VMs when its own code (`workvm_host`, §4) changed since the release
+   it last ran with (and once on a device's first release through the command), and Claude Code on the host at the
    golden's pin (runner-installation.md §1), installed as the administrator the release command signs in as.
 
 The one exception: a device whose running release is from before the drain (its first release after this change)
@@ -114,17 +114,20 @@ Publishing a commit does not mean every component needs it. `scripts/release/com
 decides per component from the files that differ between the commit the component runs and the release commit, with
 rules that name what the component is built or loaded from: the hub image (its packages, the web build and the guide it
 serves, its extra), the runner daemon (its import closure, computed from the release tree, the files of its tree it
-reads while it runs, and its dependencies) and its store migrations (they decide the way back, §2), the golden and the work image (their bundles and the work image's builder with the modules it imports,
-pinned to their builders by tests), and - reported only - the operator CLI and the own-device
+reads while it runs, and its dependencies) and its store migrations (they decide the way back, §2), the golden and the
+work image (each its part of `images/` and what it loads or is built with, pinned to their builders and provisioning
+scripts by tests), the work VM installation of a device (`workvm_host`: the modules `workvm install` uses), and -
+reported only - the operator CLI and the own-device
 package. A release that does not change the runner restarts no runner, so no operation ends with `timeout`; one that
 does not change a bundle builds no image; one that changes neither the hub nor its stack does not touch the hub. A
 component whose base is not known - an image without a build record, on a device's first release through the
 command - counts as changed and is built once: a wrong "unchanged" would leave a stale image in service. Each
 device decides for itself against its own `current` and the commits its images were built from, so a device that
 missed a release or a failed image build catches up with the next one. The decision is printed per component with the
-first changed path. Two couplings stay by design: the golden carries the orchestrator tool's sources
-(`src/agent_runner/`, `src/agent_platform/`), so a change there also builds a golden; and a hub left on an older commit
-is the same hub as the release's, because nothing it is built from differs.
+first changed path. The golden copies the `src/agent_runner/` and `src/agent_platform/` trees for its orchestrator
+tool, but only what the tool or the guest loads (their import closures) makes it change, so a runner change elsewhere
+builds no golden; a hub left on an older commit is the same hub as the release's, because nothing it is built from
+differs.
 
 ## Consequences
 

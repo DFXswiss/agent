@@ -10,7 +10,8 @@ bundles, the own-device package) and the runner's import closure is checked on t
 | `src/agent_hub/` | hub |
 | `src/agent_hub/db/migrations/` | hub, hub migrations |
 | `web/src/` (`web/tests/` nothing) | hub, web |
-| `src/agent_runner/` | runner, golden (the orchestrator tool), own-device package |
+| `src/agent_runner/` | runner, own-device package; golden only for what the orchestrator tool or the guest loads |
+| `src/agent_runner/workvm/cli.py` and what the installation uses | runner, work VM installation, own-device |
 | `src/agent_guest/` module the runner does not import | golden, own-device package |
 | `src/agent_guest/` module the runner imports, or data its package declares | runner as well |
 | web lint, format, test and dev-server files | nothing |
@@ -33,6 +34,7 @@ bundles, the own-device package) and the runner's import closure is checked on t
 
 from __future__ import annotations
 
+import ast
 import importlib.util
 import inspect
 import json
@@ -114,6 +116,8 @@ BASE_FILES = {
     "src/agent_cli/keys.py": "def load(): pass\n",
     "src/agent_cli/runner_cmd.py": "import os\n",
     "src/agent_platform/__init__.py": "",
+    "src/agent_platform/relay.py": "from agent_runner import tool\n",  # the orchestrator tool loads one runner module
+    "src/agent_runner/tool.py": "X = 1\n",
     "contracts/api/objects.json": "{}\n",
     "contracts/api/README.md": "api\n",
     "contracts/tools/schema.json": "{}\n",
@@ -157,7 +161,7 @@ ALL = dict.fromkeys(comp.COMPONENTS, False)
 def decide(repo: tuple[Path, str], change: dict[str, str | None]) -> dict[str, bool]:
     path, base = repo
     to = commit(path, change)
-    bases: dict[str, str | None] = dict.fromkeys(("hub", "runner", "golden", "workvm"), base)
+    bases: dict[str, str | None] = dict.fromkeys(("hub", "runner", "golden", "workvm", "workvm_host"), base)
     found = comp.classify(comp.Repo(str(path)), to, bases, ["platform", "login"])
     assert set(found) == set(comp.COMPONENTS)
     assert all(decision.base == base for decision in found.values())
@@ -188,18 +192,23 @@ def with_pyproject(old: str, new: str) -> dict[str, str | None]:
             {"src/agent_platform/guide.md": "the guide\n"},
             expect("hub", "web", "golden", "operator_cli", "own_device"),
         ),
+        # a runner module the golden's orchestrator tool does not load: the runner only, no golden
         (
             {"src/agent_runner/cli.py": BASE_FILES["src/agent_runner/cli.py"] + "Z = 1\n"},
-            expect("runner", "golden", "own_device"),
+            expect("runner", "own_device"),
         ),
+        # one the tool loads: the golden as well (and the operator's agent-platform)
+        ({"src/agent_runner/tool.py": "X = 2\n"}, expect("runner", "golden", "operator_cli", "own_device")),
         (
             {"src/agent_runner/store/migrations/0002_runner.sql": "x;\n"},
-            expect("runner", "runner_migrations", "golden", "own_device"),
+            expect("runner", "runner_migrations", "own_device"),
         ),
         # a release back to an older commit lacks a migration: the new daemon migrates nothing
-        ({"src/agent_runner/store/migrations/0001_runner.sql": None}, expect("runner", "golden", "own_device")),
-        ({"src/agent_runner/store/migrations/released.txt": "0001\n"}, expect("runner", "golden", "own_device")),
-        ({"src/agent_runner/vm/golden.py": None}, expect("runner", "golden", "own_device")),
+        ({"src/agent_runner/store/migrations/0001_runner.sql": None}, expect("runner", "own_device")),
+        ({"src/agent_runner/store/migrations/released.txt": "0001\n"}, expect("runner", "own_device")),
+        ({"src/agent_runner/vm/golden.py": None}, expect("runner", "own_device")),
+        # the work VM installation's own code: it runs again (and the runner switches)
+        ({"src/agent_runner/workvm/cli.py": "X = 1\n"}, expect("runner", "workvm_host", "own_device")),
         ({"src/agent_guest/control.py": "import os\n"}, expect("golden", "own_device")),
         ({"src/agent_guest/control_routes/notes.txt": "other\n"}, expect("golden", "own_device")),
         ({"src/agent_guest/sandbox.py": "def run(): return 1\n"}, expect("runner", "golden", "own_device")),
@@ -222,14 +231,14 @@ def with_pyproject(old: str, new: str) -> dict[str, str | None]:
         ({"images/workvm.yaml": "workvm 2\n"}, expect("runner", "workvm", "own_device")),
         ({"images/versions.json": "{}\n"}, expect("runner", "golden", "workvm", "own_device")),
         # the work image's builder makes the image as much as images/ does
-        ({"src/agent_runner/workvm/image.py": "SEAL = 1\n"}, expect("runner", "golden", "workvm", "own_device")),
+        ({"src/agent_runner/workvm/image.py": "SEAL = 1\n"}, expect("runner", "workvm", "own_device")),
         ({"web/src/ä b.ts": "x\n"}, expect("hub", "web")),  # a name git would quote without -z
         # data of a package the runner loads but does not declare (the guest's own files, e.g. its journal schema):
         # the golden only; not a skipped cache either
         ({"src/agent_guest/prompt_cache/a.txt": "x\n"}, expect("golden", "own_device")),
         ({"src/agent_guest/schema.sql": "create table z();\n"}, expect("golden", "own_device")),
         # any file of a runner package the daemon loads
-        ({"src/agent_runner/vm/notes.txt": "x\n"}, expect("runner", "golden", "own_device")),
+        ({"src/agent_runner/vm/notes.txt": "x\n"}, expect("runner", "own_device")),
         # lint, format, test and dev-server files of the web: no build reads them
         ({"web/eslint.config.js": "x\n", "web/vitest.config.ts": "x\n", "web/local/start.ts": "x\n"}, expect()),
         ({"web/.prettierrc": "{}\n", "web/playwright.config.ts": "x\n", "web/eslint/i18n.js": "x\n"}, expect()),
@@ -442,6 +451,26 @@ def test_each_image_is_made_of_what_its_provisioning_reads(script: str, template
         assert getattr(comp, rule)(name), name
     own = [name for name in images if getattr(comp, rule)(name) and name != "images/versions.json"]
     assert not [name for name in own if getattr(comp, other)(name)]
+
+
+def test_the_installation_and_the_orchestrator_tool_rules_follow_their_code() -> None:
+    """`WORKVM_HOST_MODULES` are the imports of the installation's command module except those only its other
+    subcommands use; `GOLDEN_PROGRAMS` names the package the golden's orchestrator tool runs."""
+    modules = {
+        path[len("src/") : -len(".py")].replace("/", ".")
+        for path in git(ROOT, "ls-files", "src/agent_runner").splitlines()
+        if path.endswith(".py")
+    }
+    imported = set()
+    for node in ast.walk(ast.parse((ROOT / comp.WORKVM_HOST_FILE).read_text(encoding="utf-8"))):
+        if isinstance(node, ast.ImportFrom) and node.module and node.module.startswith("agent_runner"):
+            for alias in node.names:
+                full = f"{node.module}.{alias.name}"
+                imported.add(full if full in modules else node.module)
+    others = {"agent_runner.vm.cli", "agent_runner.workvm.image", "agent_runner.workvm.service"}  # build, status, ...
+    assert set(comp.WORKVM_HOST_MODULES) == imported - others
+    assert "agent_platform" in (ROOT / "images/orchestrator/agent-platform").read_text(encoding="utf-8")
+    assert comp.GOLDEN_PROGRAMS == ("agent_platform", "agent_guest")
 
 
 def test_every_file_the_web_build_reads_outside_web_is_part_of_the_hub() -> None:

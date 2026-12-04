@@ -76,8 +76,8 @@ sudo AGENT_RUNNER=<path>/agent-runner images/workvm/host-rehearsal.sh \
    ```
 
    **Update of an existing installation:** after updating the runner run the same command once more (without
-   `--plan`; on a platform device the release command does it by itself whenever `current` is not the release it last
-   ran with - after a runner switch, and once on the device's first release -, with the quota of
+   `--plan`; on a platform device the release command does it by itself whenever the installation's own code changed
+   since the release it last ran with - and once on the device's first release -, with the quota of
    `AGENT_RUNNER_WORKVM_DISK_QUOTA_GIB`, [platform-release.md §2](platform-release.md#2-a-runner-devices-side)); it
    keeps what exists and adds what a newer version needs (since HOT-25 the `/etc/fstab` entry; the
    output line `step=volume … fstab=added|present mount=ok|remounted`). `agent-runner doctor` warns

@@ -52,7 +52,8 @@ Phases (`all` runs them in this order; each prints `release.<phase> … seconds=
   with the ready golden meanwhile; a failed build keeps it and records nothing, so the next release builds it again
   (exit 4). Then the host parts (`host`; in `all` only on a device the plan changes, and the release command calls
   `images` only on those): `workvm install` as root with the
-  daemon's settings when the device has work VMs and `current` is not the release it last ran with, and Claude Code
+  daemon's settings when the device has work VMs and the installation's own code (`workvm_host`) changed since the
+  release it last ran with, and Claude Code
   on the host (`npm install -g` as the administrator `sudo` names) when its version is not the release's pin; a
   failure is exit 4.
 - `cleanup`: release directories other than `current`, `previous`, `--previous` and `--commit` go.
@@ -577,6 +578,9 @@ class Plan:
     store: bool
     """The release adds runner store migrations (`runner_migrations`): a daemon of the release that started
     migrated the store, and the previous release cannot run on it."""
+    workvm_host: bool = False
+    """On a device with work VMs: the installation's own code (`workvm_host` of `components.py`) changed since the
+    release it last ran with (`WORKVM_INSTALLED`)."""
     host: bool = False
     """A host part differs (`host_wanted`): the release runs `images` (which runs `host`) on the device, also when
     nothing else changes there - a release again after an exit 4 of a host part finishes it."""
@@ -603,6 +607,10 @@ def plan(device: Device, sha: str, *, say: bool = False) -> Plan:
         args = ["--repo", str(device.repo), "--to", sha, "--base", f"runner={base}", "--extras", device.conf.extras]
         for name in device.images:
             args += ["--base", f"{name}={built.get(name, 'unknown')}"]
+        named = ["runner", *device.images]
+        if device.workvms:  # the installation against the release it last ran with
+            args += ["--base", f"workvm_host={recorded(device, WORKVM_INSTALLED) or 'unknown'}"]
+            named.append("workvm_host")
         argv = [device.python, "-c", PLAN_BOOT, str(device.repo), sha, COMPONENTS_SCRIPT, *args, "--json"]
         done = device.system.run(device.as_user(argv))
         if done.returncode != 0:
@@ -614,15 +622,16 @@ def plan(device: Device, sha: str, *, say: bool = False) -> Plan:
                 runner=bool(found["runner"]["change"]),
                 images={name: bool(found[name]["change"]) for name in device.images},
                 store=bool(found["runner_migrations"]["change"]),
+                workvm_host=device.workvms and bool(found["workvm_host"]["change"]),
             )
-            for name in ("runner", *device.images):
+            for name in named:
                 paths, base_of = list(found[name]["paths"]), str(found[name]["base"] or "unknown")
                 state = "change" if found[name]["change"] else "keep"
                 first = f" first={paths[0]}" if paths else ""
                 reasons.append(f"release.component {name} {state} base={base_of[:12]} paths={len(paths)}{first}")
         except (ValueError, TypeError, KeyError):
             raise Red("plan_failed") from None
-        cached.host = host_wanted(device, sha, cached.runner)
+        cached.host = host_wanted(device, sha, cached.workvm_host)
         device.plans[sha] = cached
         if say:
             for reason in reasons:
@@ -1010,10 +1019,10 @@ def images(device: Device, sha: str) -> None:
 
 def host(device: Device, sha: str, *, planned: bool = False) -> None:
     """The host parts that follow the runner and the golden (no step by hand, KONZEPT E-50), each only when it differs:
-    the work VM installation (`workvm install`, work-vms.md §3: after a runner update) when the release `current`
-    names is not the one it last ran with (`WORKVM_INSTALLED`) on a device with work VMs (`WORKVM_QUOTA`), and Claude
-    Code on the host (runner-installation.md §1) when its version is not the golden's pin of the release. A failure
-    is exit 4: the runner runs."""
+    the work VM installation (`workvm install`, work-vms.md §3) on a device with work VMs (`WORKVM_QUOTA`) when its
+    own code changed since the release it last ran with (`Plan.workvm_host`, `WORKVM_INSTALLED`), with the command of
+    `current`, and Claude Code on the host (runner-installation.md §1) when its version is not the golden's pin of the
+    release. A failure is exit 4: the runner runs."""
     started = device.system.clock()
     if planned and not (plan(device, sha).needed or plan(device, sha).host):
         # `all` decided before its switch: a device the release does not change keeps its host as it is (the release
@@ -1022,17 +1031,17 @@ def host(device: Device, sha: str, *, planned: bool = False) -> None:
         return
     # otherwise not gated on the plan: run on its own after the switch, the plan keeps the runner it just switched
     # to; each part checks itself whether it differs, so a call again after an exit 4 does what is left
-    if plan(device, sha).runner and active(device) != sha:
+    wanted = plan(device, sha)
+    if wanted.runner and active(device) != sha:
         raise Red("not_switched")  # the host follows the runner the release switches to
-    quota = device.env.get(WORKVM_QUOTA, "")
     running = active(device)
-    if quota in ("", "0"):
+    if not device.workvms:
         workvm = "not_installed"
-    elif recorded(device, WORKVM_INSTALLED) == running:
+    elif not wanted.workvm_host:
         workvm = "current"
     else:
         argv = [str(device.release(running) / ".venv/bin/python"), "-m", "agent_runner", "workvm", "install"]
-        argv += ["--runner-account", device.user, "--quota-gib", quota]
+        argv += ["--runner-account", device.user, "--quota-gib", device.env[WORKVM_QUOTA]]
         assignments = [f"{key}={value}" for key, value in sorted(device.env.items())]
         device.must(["/usr/bin/env", "-i", *assignments, *argv], "workvm_install", EXIT_IMAGES)  # as root
         record(device, WORKVM_INSTALLED, running)
@@ -1041,12 +1050,11 @@ def host(device: Device, sha: str, *, planned: bool = False) -> None:
     device.say("host", started, workvm=workvm, claude=claude)
 
 
-def host_wanted(device: Device, sha: str, runner: bool) -> bool:
-    """Whether `host` has something to do for this release (part of `plan`): the work VM installation of a device with
-    work VMs does not name the release `current` will name (`sha` when the runner switches), or the host's Claude Code
-    is not the release's pin (an unreadable pin counts: `host` reports it)."""
-    quota = device.env.get(WORKVM_QUOTA, "")
-    if quota not in ("", "0") and recorded(device, WORKVM_INSTALLED) != (sha if runner else active(device)):
+def host_wanted(device: Device, sha: str, workvm_host: bool) -> bool:
+    """Whether `host` has something to do for this release (part of `plan`): the work VM installation's own code
+    changed (`workvm_host`, only on a device with work VMs), or the host's Claude Code is not the release's pin (an
+    unreadable pin counts: `host` reports it)."""
+    if workvm_host:
         return True
     try:
         return host_claude(device) != claude_pin(device, sha)
