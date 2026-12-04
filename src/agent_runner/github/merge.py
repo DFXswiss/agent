@@ -16,9 +16,10 @@
   `rejected` or a failed check that arrived while the operation waited is not missed), then `PUT …/pulls/{n}/merge`
   with `sha` = `head_sha` and the method (default `merge`): GitHub merges only exactly that head. A repository named
   in the merge gate of agent CI on this device (`ci.tasks.gated`, off by default, spec 16 section 18.5) also needs
-  the checks of `head_sha` `success` and among them a status `success` on `agent/<name>` of every check that
-  `.agent/ci.json` on the base branch defines (`required_checks`; none defined is a refusal), `rights_denied`
-  otherwise, whatever the workgroup's criteria say. GitHub's refusals are passed on: `405` (not mergeable by GitHub's
+  the checks of `head_sha` `success` and, for every check that `.agent/ci.json` on the base branch defines
+  (`required_checks`; none defined is a refusal), the newest status on `agent/<name>` that the app "agent CI" created
+  `success` (`green_of`; statuses of any other account do not count, and a device that names no app refuses),
+  `rights_denied` otherwise, whatever the workgroup's criteria say. GitHub's refusals are passed on: `405` (not mergeable by GitHub's
   own rules - protection, required reviews or checks, conflicts) is `rights_denied` with GitHub's message, `409` (the
   head moved) `merge_outdated`.
 - `github.push` (`guarded_push`): with any merge rule of the workgroup a push onto the repository's default branch is
@@ -29,6 +30,7 @@ from __future__ import annotations
 
 import re
 from collections.abc import Callable
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
@@ -191,7 +193,7 @@ async def _decide(
     settings: WorkgroupSettings,
     params: Any,
     failure: Callable[..., Exception],
-    gate: bool = False,
+    gate: Gate | None = None,
 ) -> str:
     """Every check of the merge (module docstring); the base branch. `failure` is the exception class to raise."""
     repo, number, head = str(params["repo"]), int(params["number"]), str(params["head_sha"]).lower()
@@ -213,7 +215,7 @@ async def _decide(
         async with store_session(pool) as conn:
             committers = frozenset(await store.committers(conn, session.wg_id, shas))
             verdicts = tuple(await store.verdicts(conn, session.wg_id, repo, number))
-    checks = await checks_of(github, repo, head) if wanted.checks_green or gate else None
+    checks = await checks_of(github, repo, head) if wanted.checks_green or gate is not None else None
     state = None if checks is None else checks["state"]
     approvals: frozenset[str] = frozenset()
     if wanted.github_approvals > 0:
@@ -229,14 +231,15 @@ async def _decide(
     refused = criteria.refusal(wanted, separate, facts)
     if refused is not None:
         raise failure("rights_denied", message=refused)
-    if checks is not None and gate:
+    if checks is not None and gate is not None:
+        if gate.login is None:
+            raise failure("rights_denied", message=GATE_NO_APP)
         required = await required_checks(github, repo, pull["base_ref"])
         if not required:
             raise failure("rights_denied", message=GATE_UNDEFINED)
         if state != "success":
             raise failure("rights_denied", message=GATE.format(state=state))
-        green = {status["context"] for status in checks["statuses"] if status["state"] == "success"}
-        missing = sorted(required - green)
+        missing = sorted(required - await green_of(github, repo, head, gate.login))
         if missing:
             raise failure("rights_denied", message=GATE.format(state=f"missing {', '.join(missing)}"))
     return str(pull["base_ref"])
@@ -257,6 +260,19 @@ async def required_checks(github: GitHubClient, repo: str, base_ref: str) -> fro
         return frozenset()
 
 
+async def green_of(github: GitHubClient, repo: str, sha: str, login: str) -> frozenset[str]:
+    """The contexts whose newest status that `login` created on `sha` is `success`: `GET …/commits/{sha}/statuses`
+    (newest first, with the creator; the combined status of `checks_of` names none). A status of another account
+    never counts, also when it is newer."""
+    newest: dict[str, str] = {}
+    for item in await github.items(f"/repos/{repo}/commits/{sha}/statuses"):
+        data = ops.obj(item)
+        creator = data.get("creator")
+        if isinstance(creator, dict) and creator.get("login") == login:
+            newest.setdefault(str(data.get("context")), str(data.get("state")))
+    return frozenset(context for context, state in newest.items() if state == "success")
+
+
 GATE = (
     "This repository's merges need green checks of agent CI on head_sha, and they are {state}; wait for the checks or"
     " fix them."
@@ -265,15 +281,29 @@ GATE_UNDEFINED = (
     "This repository's merges need green checks of agent CI, and its base branch defines none in a valid"
     " .agent/ci.json; define them there first."
 )
+GATE_NO_APP = (
+    "This repository's merges need green checks of agent CI, and this device does not name the app that posts them"
+    " (checks_app of the CI area); ask the operator."
+)
 
 
-def gate_of(context: Any, repo: str) -> bool:
-    """The merge gate of agent CI for `repo` on this device (`ci.tasks.gated`, spec 16 section 18.5); off without a
-    home (tests) and by default."""
-    from agent_runner.ci.tasks import gated  # noqa: PLC0415 - the CI area imports the work VMs
+@dataclass(frozen=True)
+class Gate:
+    """The merge gate of agent CI for one repository: `login` is the account whose statuses count (`<slug>[bot]` of
+    the app "agent CI", `ci.tasks.checks_login`), None when the device names none."""
+
+    login: str | None
+
+
+def gate_of(context: Any, repo: str) -> Gate | None:
+    """The merge gate of agent CI for `repo` on this device (`ci.tasks.gated`, spec 16 section 18.1 step 7); off (None)
+    without a home (tests) and by default."""
+    from agent_runner.ci.tasks import checks_login, gated  # noqa: PLC0415 - the CI area imports the work VMs
 
     home = getattr(getattr(context, "config", None), "home", None)
-    return isinstance(home, Path) and gated(home, repo)
+    if not isinstance(home, Path) or not gated(home, repo):
+        return None
+    return Gate(checks_login(home))
 
 
 DIRECT_PUSH = (

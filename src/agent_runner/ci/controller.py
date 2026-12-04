@@ -10,10 +10,14 @@ Every `poll_seconds` (`poll`), per repository of the configuration:
 2. **A new head** is attributed (`attribution.attribute`, the runner's records): a pull request that no session of the
    platform created is refused - audited once per head (`ci.job` `refused` under the repository's fixed task, result
    `denied`), counted, and nothing runs, no status is written.
-3. **Definition**: `.agent/ci.json` on the base branch of the pull request (`definition.parse`), read once per head:
-   the checks and their commands are those the base defines, so a change of the file in a pull request takes effect
-   after its merge. Without the file nothing runs. A file that does not fit gets the status `error` on the context
-   `agent/ci` with the JSON pointer of the problem.
+3. **Definition**: `.agent/ci.json` on the base branch of the pull request (`definition.parse`): the checks and their
+   commands are those the base defines, so a change of the file in a pull request takes effect after its merge.
+   Without the file nothing runs. A file that does not fit gets the status `error` on the context `agent/ci` with the
+   JSON pointer of the problem. The file is read again on every poll for each head the controller follows
+   (conditional requests): when the base changed it, the head's unfinished checks end (`superseded`, their statuses
+   `error` "superseded by a changed .agent/ci.json on the base") and the head is checked again as a new one. The key
+   of each check carries a digest of the definition (`Head.version`), so the runner never joins a check of an
+   earlier definition. Statuses an earlier definition left on the head stay until its next head.
 4. **Archive**: the head's tarball into the spool (`<spool>/<random>.tar.gz`, `AppGitHub.archive`), deleted when every
    check of the head has ended. Each check gets the status `pending` ("queued") and the head is audited `accepted`.
 5. **Migration numbers** (HOT-54, `migrations.MigrationGate`): every open pull request of a base that declares
@@ -50,6 +54,7 @@ from __future__ import annotations
 import argparse
 import asyncio
 import contextlib
+import hashlib
 import os
 import secrets
 import tempfile
@@ -73,6 +78,8 @@ TICK_S = 10.0
 ARCHIVE_KEEP_S = 6 * 3600.0
 METRICS_FILE = "agent_ci.prom"
 DEFINITION_CONTEXT = "agent/ci"
+NEWER_HEAD = "superseded by a newer head"
+NEW_DEFINITION = f"superseded by a changed {PATH} on the base"
 EVENT = "pull_request"
 STATUS_OF = {"passed": "success", "failed": "failure", "timed_out": "failure", "cancelled": "error", "error": "error"}
 FINAL = frozenset(STATUS_OF)
@@ -129,10 +136,18 @@ class Head:
     archive: Path | None = None
     extra: list[tuple[str, str, str]] = field(default_factory=list)
     """Statuses of other contexts still to post: `(context, state, description)`."""
+    definition: bytes | None = None
+    """The base's `.agent/ci.json` the checks come from (None: the base has none)."""
 
     @property
     def done(self) -> bool:
         return all(run.state in FINAL for run in self.runs)
+
+    @property
+    def version(self) -> str:
+        """A short digest of `definition`, part of each check's key: a changed definition never joins a check of the
+        earlier one in the runner."""
+        return hashlib.sha256(self.definition or b"").hexdigest()[:12]
 
 
 @dataclass
@@ -319,8 +334,9 @@ class Controller:
         for key in [key for key in self.refused if key[0] == repository.key and key[1] not in open_numbers]:
             del self.refused[key]
 
-    async def _end_head(self, head: Head, reason: str) -> None:
-        """Cancel the checks of a head that is no longer the head of an open pull request."""
+    async def _end_head(self, head: Head, reason: str, note: str | None = None) -> None:
+        """Cancel the checks of a head that is no longer the head of an open pull request, or whose base changed its
+        definition; with `note`, each cancelled check's status becomes `error` with it."""
         for run in head.runs:
             if run.state in FINAL:
                 continue
@@ -329,26 +345,35 @@ class Controller:
                     await self.link.call("cancel", check_id=run.check_id, reason=reason)
             run.state, run.reason = "cancelled", reason
             self.metrics.ended["cancelled"] += 1
-            if reason == "superseded":
+            if note is not None:
                 with contextlib.suppress(GitHubUnavailable):
                     await self.github.status(
-                        head.repository,
-                        head.sha,
-                        state="error",
-                        context=run.check.context,
-                        description="superseded by a newer head",
+                        head.repository, head.sha, state="error", context=run.check.context, description=note
                     )
             await self._audit_end(head, run, duration_ms=None, workvm_id=None)
         self._drop_archive(head)
         self.log(f"ci.head_ended number={head.number} reason={reason}")
+
+    async def _definition(self, repository: Repository, ref: str) -> tuple[bool, bytes | None]:
+        """`(read, file)`: `.agent/ci.json` on `ref`; a failed read is `(False, None)`, counted and asked again."""
+        try:
+            return True, await self.github.definition(repository, ref)
+        except GitHubUnavailable as error:
+            self.metrics.github["definition"] += 1
+            self.log(f"ci.github_failed call=definition error={error.kind}")
+            return False, None
 
     async def _pull(self, repository: Repository, pull: Pull) -> None:
         key = (repository.key, pull.number)
         head = self.heads.get(key)
         if head is not None:
             if head.sha == pull.head_sha:
-                return
-            await self._end_head(head, "superseded")
+                read, raw = await self._definition(repository, pull.base_ref)
+                if not read or raw == head.definition:
+                    return
+                await self._end_head(head, "superseded", NEW_DEFINITION)
+            else:
+                await self._end_head(head, "superseded", NEWER_HEAD)
             del self.heads[key]
         if self.refused.get(key) == pull.head_sha:
             return
@@ -372,13 +397,10 @@ class Controller:
         await self._accept(repository, pull, decision)
 
     async def _accept(self, repository: Repository, pull: Pull, attribution: Attribution) -> None:
-        try:
-            raw = await self.github.definition(repository, pull.base_ref)
-        except GitHubUnavailable as error:
-            self.metrics.github["definition"] += 1
-            self.log(f"ci.github_failed call=definition error={error.kind}")
+        read, raw = await self._definition(repository, pull.base_ref)
+        if not read:
             return
-        head = Head(repository, pull.number, pull.head_sha, attribution)
+        head = Head(repository, pull.number, pull.head_sha, attribution, definition=raw)
         if raw is None:
             self.heads[(repository.key, pull.number)] = head  # nothing to check
             self.log(f"ci.head_without_checks number={pull.number}")
@@ -440,7 +462,7 @@ class Controller:
                 "check",
                 owner=head.attribution.owner.body(),
                 archive=head.archive.name,
-                key=f"{head.repository.key}#{head.number}@{head.sha}/{check.name}",
+                key=f"{head.repository.key}#{head.number}@{head.sha}/{head.version}/{check.name}",
                 check={
                     "name": check.name,
                     "command": check.command,

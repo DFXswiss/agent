@@ -6,6 +6,7 @@ service loop (spec 16 section 18.1). The runner's socket and GitHub are in-memor
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import json
 import os
 import signal
@@ -39,6 +40,7 @@ NEW = "b" * 40
 DEFINITION = json.dumps(
     {"checks": [{"name": "unit", "command": "pytest"}, {"name": "lint", "command": "make lint", "size": "large"}]}
 ).encode()
+VERSION = hashlib.sha256(DEFINITION).hexdigest()[:12]
 TASK_URL = "https://agent.test/tasks/{task_id}"
 
 
@@ -177,7 +179,7 @@ def test_an_agent_pull_request_is_checked_and_its_statuses_follow_the_checks(tmp
     assert started[0] == {
         "owner": PR_OWNER.body(),
         "archive": archive.name,
-        "key": f"{REPO}#7@{SHA}/unit",
+        "key": f"{REPO}#7@{SHA}/{VERSION}/unit",
         "check": {"name": "unit", "command": "pytest", "cwd": ".", "size": "standard", "timeout_seconds": 3600},
     }
     assert [body["size"] for body in link.ops("capacity")] == ["standard", "large"]
@@ -247,13 +249,49 @@ def test_the_checks_are_those_of_the_base_branch_not_of_the_head(tmp_path: Path)
     assert github.asked == ["develop"]
     started = link.ops("check")
     assert [body["check"]["command"] for body in started] == ["pytest -x"]
-    assert started[0]["key"] == f"{REPO}#7@{SHA}/unit"
+    assert started[0]["key"].startswith(f"{REPO}#7@{SHA}/")
     assert github.archives[0].read_bytes() == b"tar.gz of " + SHA.encode()
     github.files = {SHA: github.files[SHA]}  # a base without the file: nothing runs, whatever the head holds
     github.open = [Pull(7, NEW, "develop")]
     _tick(control)
     assert github.asked == ["develop", "develop"]
     assert [body["check"]["command"] for body in link.ops("check")] == ["pytest -x"]
+
+
+def test_a_changed_definition_on_the_base_checks_the_head_again(tmp_path: Path) -> None:
+    """Spec 16 section 18.1 step 3: the base's file is read on every poll; a change ends the head's unfinished checks
+    and starts the new definition's checks under a key of their own, so the runner joins none of the earlier ones."""
+    control, link, github, _clock, logs = _controller(tmp_path)
+    _tick(control)
+    link.finish("ck-000000000002")
+    _tick(control)  # the same definition: nothing new
+    assert len(github.archives) == 1
+    assert github.asked == ["develop", "develop"]
+    github.fail["definition"] = ["server_error"]
+    _tick(control)  # a failed read changes nothing
+    assert control.metrics.github == {"definition": 1}
+    assert control.heads[(REPO, 7)].runs[0].state == "running"
+    changed = json.dumps({"checks": [{"name": "unit", "command": "pytest -x"}]}).encode()
+    github.files["develop"] = changed
+    _tick(control)
+    assert link.ops("cancel") == [{"check_id": "ck-000000000001", "reason": "superseded"}]
+    note = "superseded by a changed .agent/ci.json on the base"
+    assert (SHA, "agent/unit", "error", note, None) in github.statuses
+    assert (SHA, "agent/lint", "error", note, None) not in github.statuses  # it had ended
+    head = control.heads[(REPO, 7)]
+    assert (head.sha, head.definition, [run.check.name for run in head.runs]) == (SHA, changed, ["unit"])
+    started = link.ops("check")[-1]
+    assert started["check"]["command"] == "pytest -x"
+    assert started["key"] == f"{REPO}#7@{SHA}/{hashlib.sha256(changed).hexdigest()[:12]}/unit"
+    assert started["key"] != link.ops("check")[0]["key"]
+    assert _statuses(github, "agent/unit")[-1] == ("pending", "running")
+    assert len(github.archives) == 2
+    assert not github.archives[0].exists()
+    assert logs.count("ci.head_ended number=7 reason=superseded") == 1
+    github.files = {}  # the base drops the file: the head is followed without checks
+    _tick(control)
+    assert control.heads[(REPO, 7)].runs == []
+    assert control.heads[(REPO, 7)].definition is None
 
 
 def test_a_head_without_checks_gets_no_status(tmp_path: Path) -> None:

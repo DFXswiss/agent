@@ -372,12 +372,14 @@ class CheckRun:
 
 @dataclass
 class CommitStatus:
-    """A commit status (``POST …/statuses/{sha}``, KOR-51); the newest per context counts."""
+    """A commit status (``POST …/statuses/{sha}``, KOR-51); the newest per context counts. ``creator`` is the login of
+    the account that posted it (``<slug>[bot]`` for a GitHub App; None: a deleted account)."""
 
     id: int
     sha: str
     context: str
     state: str
+    creator: str | None = None
 
 
 @dataclass

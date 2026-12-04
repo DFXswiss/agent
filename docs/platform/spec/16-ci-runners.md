@@ -1338,8 +1338,11 @@ of `agent-runner` behind the local socket. No GitHub Actions, no GitHub runner, 
    pull request is not checked, gets no status and is audited once per head (`ci.job` `refused` under the
    repository's fixed task, reason `pull_request_not_from_agent` or `repository_not_served`).
 3. **Definition** (`definition.py`): `.agent/ci.json` on the base branch of the pull request, read through the app
-   (contents API) once per head. The checks and their commands are those the base defines; they run on the head's
-   code (step 4). A change of the file in a pull request takes effect after its merge:
+   (contents API). The checks and their commands are those the base defines; they run on the head's code (step 4). A
+   change of the file in a pull request takes effect after its merge. The file is read again on every poll for each
+   followed head (conditional requests); when the base changed it, the head's unfinished checks end (`superseded`,
+   status `error` "superseded by a changed .agent/ci.json on the base") and the head is checked again with the new
+   definition. Statuses an earlier definition left on the head stay until its next head:
 
    ```json
    {"checks": [{"name": "unit", "command": "pip install -e . && pytest", "size": "standard",
@@ -1364,18 +1367,22 @@ of `agent-runner` behind the local socket. No GitHub Actions, no GitHub runner, 
    organization (`cancelled`, `credit_exhausted`), cancellation by the controller (`superseded`, `closed`), a VM that
    stops answering (`error`, `vm_lost`). Always: the output is kept as an encrypted log of the task (`Capturer`, like a
    test run's log), the counts of the summary line are read (`testrun.summarize`) and the VM is deleted (`ci_ended`).
-   A second `check` with the same key (repository, pull request, head, name) joins the first: a restarted controller
-   does not start a check twice. A restart of the runner ends every check; the controller marks it `error`
+   A second `check` with the same key (repository, pull request, head, digest of the definition, name) joins the
+   first: a restarted controller does not start a check twice, and a changed definition never joins an earlier check. A restart of the runner ends every check; the controller marks it `error`
    (`runner_restarted`) and never repeats it silently (D-14 open).
 6. **Report.** Per check a commit status at the head SHA: `pending` "queued", `pending` "running", then `success`
    (passed), `failure` (failed, timed out) or `error` (cancelled, error) with state, duration and counts (e.g. "passed in
    2m05s: 3 passed, 0 failed") and the link of the task (`task_url`). No line of the output goes to GitHub. A status
    GitHub did not take is posted again on the next tick (10 s).
 7. **Merge gate** (`github/merge.py`, `ci/tasks.py`): per repository in `<HOME>/ci/area.json`, key `merge_gate` (list
-   of repositories, default empty). For a gated repository `github.merge` needs the checks of `head_sha` `success`
-   and among them a status `success` on `agent/<name>` of every check that `.agent/ci.json` on the base branch of the
-   pull request defines, read at the merge (`merge.required_checks`); a base without a valid definition is a refusal.
-   Otherwise `rights_denied`, whatever the workgroup's criteria say; GitHub's required checks are not available on
+   of repositories, default empty), and key `checks_app` (the slug of the app "agent CI"). For a gated repository
+   `github.merge` needs the checks of `head_sha` `success` and, for every check that `.agent/ci.json` on the base
+   branch of the pull request defines (read at the merge, `merge.required_checks`), the newest status on
+   `agent/<name>` that the app's account `<checks_app>[bot]` created `success` (`merge.green_of`, from
+   `GET /repos/{repo}/commits/{sha}/statuses`, which names each status's creator). A status another account posts -
+   for example a workflow of the pull request - never counts, also when it is newer. A base without a valid
+   definition, or a device without `checks_app`, is a refusal. Otherwise `rights_denied`, whatever the workgroup's
+   criteria say; GitHub's required checks are not available on
    the Free plan for private repositories (D-9), so the gate is the platform's. **The gate stays off until R3 holds**;
    until then the owner's rule applies: one review is enough, green checks are not required.
 8. **Migration numbers** (`migrations.py`, HOT-54, [ADR-386](../adr/386-migration-numbers-of-parallel-pull-requests.md)

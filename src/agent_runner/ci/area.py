@@ -73,7 +73,8 @@ UNPACK_SCRIPT = 'umask 022 && mkdir -p "$1" && exec tar -xz --no-same-owner --st
 ARCHIVE = re.compile(r"[A-Za-z0-9_-]{1,120}\.tar\.gz")
 CHECK_ID = re.compile(r"ck-[0-9a-f]{12}")
 KEY = re.compile(r"[A-Za-z0-9._/#@-]{1,400}")
-"""The controller's key of a check (repository, pull request, head, name): a second `check` with it joins."""
+"""The controller's key of a check (repository, pull request, head, digest of the definition, name): a second `check`
+with it joins."""
 UUID = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}")
 TARGET = re.compile(r"[A-Za-z0-9_.:-]{1,128}")
 CANCEL_REASONS = frozenset({"superseded", "closed", "stopped"})

@@ -731,11 +731,17 @@ def check_run(urls: Urls, repo: Repo, item: CheckRun) -> dict[str, Any]:
     }
 
 
-def commit_status(urls: Urls, repo: Repo, item: CommitStatus) -> dict[str, Any]:
-    """A commit status (``GET …/commits/{ref}/status``, KOR-51)."""
-    return {
+def commit_status(urls: Urls, repo: Repo, item: CommitStatus, *, creator: bool = False) -> dict[str, Any]:
+    """A commit status (``GET …/commits/{ref}/status``, KOR-51); with ``creator`` as ``GET …/commits/{ref}/statuses``
+    and ``POST …/statuses/{sha}`` answer it, with the account that posted it."""
+    found = {
         "id": item.id,
         "state": item.state,
         "context": item.context,
         "url": f"{urls.api}/repos/{repo.full_name}/statuses/{item.sha}",
     }
+    if creator:
+        login = item.creator
+        kind = "Bot" if login is not None and login.endswith("[bot]") else "User"
+        found["creator"] = None if login is None else {"login": login, "type": kind}
+    return found

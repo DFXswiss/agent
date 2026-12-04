@@ -47,20 +47,26 @@ def test_settings(home: Path) -> None:
         {"socket": "/x", "gid": 1, "spool": 5},
         {"socket": "/x", "gid": 1, "merge_gate": "example-org/example-repo"},
         {"socket": "/x", "gid": 1, "merge_gate": ["no-slash"]},
+        {"socket": "/x", "gid": 1, "checks_app": 5},
+        {"socket": "/x", "gid": 1, "checks_app": "Agent CI[bot]"},
     ):
         _write(home, bad)
         assert tasks.settings(home) is None
         assert not tasks.gated(home, "example-org/example-repo")
+        assert tasks.checks_login(home) is None
     _write(home, {"socket": "/run/ci.sock", "gid": 20})
     assert tasks.settings(home) == tasks.AreaSettings(Path("/run/ci.sock"), 20)
     assert not tasks.gated(home, "example-org/example-repo")  # the gate is off by default
+    assert tasks.checks_login(home) is None
     gate = ["Example-Org/Example-Repo"]
-    _write(home, {"socket": "/run/ci.sock", "gid": 20, "spool": "/var/spool", "merge_gate": gate})
+    area = {"socket": "/run/ci.sock", "gid": 20, "spool": "/var/spool", "merge_gate": gate, "checks_app": "ex-ci"}
+    _write(home, area)
     assert tasks.settings(home) == tasks.AreaSettings(
-        Path("/run/ci.sock"), 20, Path("/var/spool"), ("example-org/example-repo",)
+        Path("/run/ci.sock"), 20, Path("/var/spool"), ("example-org/example-repo",), "ex-ci"
     )
     assert tasks.gated(home, "example-org/EXAMPLE-repo")
     assert not tasks.gated(home, "example-org/other")
+    assert tasks.checks_login(home) == "ex-ci[bot]"
 
 
 def _context(home: Path) -> Any:

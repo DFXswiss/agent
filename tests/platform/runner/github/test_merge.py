@@ -166,12 +166,18 @@ def with_base_checks(definition: str | None) -> dict[str, Any]:
     return world
 
 
-async def gated_on(r: R10, tmp_path: Path) -> str:
+APP = "agent-ci-test"
+BOT = f"{APP}[bot]"
+
+
+async def gated_on(r: R10, tmp_path: Path, app: str | None = APP) -> str:
     await r.ok.settings([REPO], protected=[])
     home = tmp_path / "home"
     r.ok.env.context.config.home = home  # the harness's daemon configuration has no home of its own
     (home / "ci").mkdir(parents=True, exist_ok=True)
-    area = {"socket": "/run/agent-ci/ci.sock", "gid": 0, "merge_gate": [REPO.upper()]}
+    area: dict[str, Any] = {"socket": "/run/agent-ci/ci.sock", "gid": 0, "merge_gate": [REPO.upper()]}
+    if app is not None:
+        area["checks_app"] = app
     (home / "ci" / "area.json").write_text(json.dumps(area), encoding="utf-8")
     return await r.session()
 
@@ -184,8 +190,9 @@ def test_the_merge_gate_of_agent_ci_needs_the_checks_of_the_base_green_per_repos
     store_dsn: str, start_github: Any, tmp_path: Path
 ) -> None:
     """Spec 16 section 18.1 step 7: off by default (one review is enough, green checks are not required); switched on
-    per repository in `<HOME>/ci/area.json`, `github.merge` then needs the checks of the head `success` and among them
-    `agent/<name>` of every check `.agent/ci.json` on the base branch defines. Other statuses alone do not count."""
+    per repository in `<HOME>/ci/area.json`, `github.merge` then needs the checks of the head `success` and, for every
+    check `.agent/ci.json` on the base branch defines, the newest status of the app "agent CI" on `agent/<name>`
+    `success`. Other contexts, and statuses another account posts on a required context, do not count."""
     github = start_github(world=with_base_checks(BASE_CHECKS))
     head = feature(github)
     statuses = repo(github).statuses
@@ -196,19 +203,43 @@ def test_the_merge_gate_of_agent_ci_needs_the_checks_of_the_base_green_per_repos
         assert refused(gated) == "rights_denied"
         assert "green checks of agent CI" in message(gated)
         assert "they are none" in message(gated)
-        statuses.append(CommitStatus(904, head, "agent/migrations", "success"))
-        statuses.append(CommitStatus(905, head, "agent/noop", "success"))  # a check only the head defines
+        statuses.append(CommitStatus(904, head, "agent/migrations", "success", BOT))
+        statuses.append(CommitStatus(905, head, "agent/noop", "success", BOT))  # a check only the head defines
         other = await r.run(sid, "github.merge", merge(head), key="other")
         assert refused(other) == "rights_denied"
         assert "they are missing agent/lint, agent/unit" in message(other)
-        statuses.append(CommitStatus(906, head, "agent/unit", "success"))
-        statuses.append(CommitStatus(907, head, "agent/lint", "pending"))
+        statuses.append(CommitStatus(906, head, "agent/unit", "success", BOT))
+        statuses.append(CommitStatus(907, head, "agent/lint", "pending", BOT))
         waiting = await r.run(sid, "github.merge", merge(head), key="waiting")
         assert refused(waiting) == "rights_denied"
         assert "they are pending" in message(waiting)
-        statuses.append(CommitStatus(908, head, "agent/lint", "success"))
+        statuses.append(CommitStatus(908, head, "agent/lint", "failure", BOT))
+        statuses.append(CommitStatus(909, head, "agent/lint", "success", "octo-user"))  # newer, of another account
+        foreign = await r.run(sid, "github.merge", merge(head), key="foreign")
+        assert refused(foreign) == "rights_denied"
+        assert "they are missing agent/lint" in message(foreign)
+        statuses.append(CommitStatus(910, head, "agent/lint", "success", BOT))
         op = await r.run(sid, "github.merge", merge(head), key="green")
         assert op.state == "succeeded", op.answer
+
+    run10(store_dsn, github, tmp_path, body)
+
+
+def test_the_merge_gate_refuses_while_the_device_names_no_checks_app(
+    store_dsn: str, start_github: Any, tmp_path: Path
+) -> None:
+    """Without `checks_app` in `area.json` no status can be told apart from one any account posted: nothing merges."""
+    github = start_github(world=with_base_checks(BASE_CHECKS))
+    head = feature(github)
+    for number, context in enumerate(("agent/unit", "agent/lint")):
+        repo(github).statuses.append(CommitStatus(904 + number, head, context, "success", BOT))
+
+    async def body(r: R10) -> None:
+        sid = await gated_on(r, tmp_path, app=None)
+        gated = await r.run(sid, "github.merge", merge(head))
+        assert refused(gated) == "rights_denied"
+        assert "does not name the app" in message(gated)
+        assert repo(github).pulls[1].state == "open"
 
     run10(store_dsn, github, tmp_path, body)
 
@@ -221,8 +252,8 @@ def test_the_merge_gate_refuses_a_base_that_defines_no_checks(
     carries."""
     github = start_github(world=with_base_checks(definition))
     head = feature(github)
-    repo(github).statuses.append(CommitStatus(904, head, "agent/migrations", "success"))
-    repo(github).statuses.append(CommitStatus(905, head, "agent/noop", "success"))
+    repo(github).statuses.append(CommitStatus(904, head, "agent/migrations", "success", BOT))
+    repo(github).statuses.append(CommitStatus(905, head, "agent/noop", "success", BOT))
 
     async def body(r: R10) -> None:
         sid = await gated_on(r, tmp_path)

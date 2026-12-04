@@ -5,14 +5,17 @@ The area is switched on per device by the file `<HOME>/ci/area.json` (`agent-ci 
 
 ```json
 {"socket": "/var/run/agent-ci/ci.sock", "gid": 600, "spool": "/var/agent-ci/spool",
- "merge_gate": ["example-org/example-repo"]}
+ "merge_gate": ["example-org/example-repo"], "checks_app": "example-agent-ci"}
 ```
 
 - `socket`, `gid`: the socket the controller reaches and the group of the controller's account;
 - `spool`: the directory of the controller's head archives (optional; without it the area runs no checks);
 - `merge_gate`: the repositories whose `github.merge` needs green checks (`gated`, optional, default none). The gate
   is switched on per repository by the operator only once the checks carry it (stage R3); until then one review is
-  enough and green checks are not required (rule of the owner).
+  enough and green checks are not required (rule of the owner);
+- `checks_app`: the slug of the GitHub App "agent CI" that posts the checks' statuses (`checks_login`, optional): the
+  gate counts only statuses its account `<slug>[bot]` created, and refuses every merge of a gated repository while
+  it is not set.
 
 Without the file, on a device without work VMs or before enrollment the task ends at once; a file that does not fit is
 a log line and the task ends too. The socket lives while the daemon runs; at shutdown the server closes and the area
@@ -30,6 +33,7 @@ from typing import Any
 from agent_runner.ci.area import Area
 from agent_runner.ci.link import serve
 from agent_runner.ci.repos import repo_name
+from agent_runner.ci.setup import SLUG
 from agent_runner.registry import TaskSpec
 from agent_runner.workvm.service import Capturer, browsers_of, workvms_for
 
@@ -42,6 +46,7 @@ class AreaSettings:
     gid: int
     spool: Path | None = None
     merge_gate: tuple[str, ...] = ()
+    checks_app: str | None = None
 
 
 def _read(home: Path) -> dict[str, Any] | None:
@@ -76,13 +81,22 @@ def settings(home: Path) -> AreaSettings | None:
     gate = _gate(data.get("merge_gate"))
     if gate is None:
         return None
-    return AreaSettings(Path(socket), gid, None if spool is None else Path(spool), gate)
+    app = data.get("checks_app")
+    if app is not None and (not isinstance(app, str) or SLUG.fullmatch(app) is None):
+        return None
+    return AreaSettings(Path(socket), gid, None if spool is None else Path(spool), gate, app)
 
 
 def gated(home: Path, repo: str) -> bool:
     """`github.merge` of `repo` needs green checks (`merge_gate` of `area.json`); a missing or unfit file: off."""
     found = settings(home)
     return found is not None and repo.lower() in found.merge_gate
+
+
+def checks_login(home: Path) -> str | None:
+    """The account whose statuses the merge gate counts: `<checks_app>[bot]` of `area.json`, None without it."""
+    found = settings(home)
+    return None if found is None or found.checks_app is None else f"{found.checks_app}[bot]"
 
 
 def _line(context: Any, text: str) -> None:
