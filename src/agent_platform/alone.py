@@ -7,26 +7,27 @@ browser at any step.
   its own, under which it seals the identity to itself (`agent-bundle`, exactly what a paired agent holds) and the
   label to the identity. It proves possession with signatures (method `agent-signature-v1`): the invitation key, the
   identity and the agent key sign the account text, and `POST /v1/agent-accounts` creates the account with this agent
-  as its active main orchestrator. The tool stores its state like after a pairing (a previous state is replaced) and
+  as its first orchestrator. The tool stores its state like after a pairing (an earlier local state is replaced) and
   then does what the web client does after a registration: a platform invitation founds the private organization
   (`genesis{private:true}` with `platform_invite_id`), an org invitation is accepted (`org join`). The result is that
   of `register` plus the organization and the recovery code (`secret_fields`: the code is shown once and is the only
   way to take the account to another computer or back after the agent's key is lost).
 - `recover --hub <url>` (`recover`; the recovery code on stdin): fresh agent keys, `POST /v1/recovery/begin`, the
   recovery slot opened with the code, `POST /v1/recovery/finish` with the new agent and the signatures over the
-  recover text. The hub makes the new agent the main orchestrator and revokes the previous one (a passkey account is
-  refused: `not_own_account`). The tool stores the state and replaces the recovery code (`recovery new`): the result
+  recover text. The hub installs the new agent and revokes every other agent of the account - the one flow that still
+  revokes other agents (ADR-432 section 2: the code takes the account over from a lost computer); a passkey account is
+  refused: `not_own_account`. The tool stores the state and replaces the recovery code (`recovery new`): the result
   carries the new code once (`secret_fields`), the old one no longer works.
-- `agents confirm --link <connect link> --code <agent code>` (`confirm`): the main orchestrator of an account
-  without a passkey confirms a pairing from another computer (`pair --remote` of the new agent) the way the page does
-  it: link and hub must agree (fingerprint, mode, nonce), the agent code must match, then it hands the account's
-  identity to the new agent (`bundle_ct`, ADR-082 section 7 unchanged: the successor is again the account's only
-  holder and can confirm pairings and make recovery codes without a person), seals label and handover and
-  `POST /v1/me/agents` makes the new agent the main orchestrator. An account that has a passkey by now would get the
-  new form as a browser builds it (`delegate.delegation`), which the hub refuses from an agent (`not_own_account`). This
-  agent is replaced by it (the hub revokes it at once; the tool deletes its state). The result names the return code the
-  new agent needs (`pair --wait --return-code`). On an account with a passkey the hub refuses (`not_own_account`): there
-  the person's passkey approval decides (concept idea 34).
+- `agents confirm --link <connect link> --code <agent code>` (`confirm`): an orchestrator of an account without a
+  passkey confirms a pairing from another computer (`pair --remote` of the new agent) the way the page does it: link
+  and hub must agree (fingerprint, mode, nonce), the agent code must match, then it hands the account's identity to
+  the new agent (`bundle_ct`, ADR-082 section 7: the new agent holds it as well and can confirm pairings and make
+  recovery codes without a person), seals label and handover and `POST /v1/me/agents` adds the new agent next to the
+  account's other agents (ADR-432: this agent stays connected and keeps its state; it ends only by an explicit
+  revocation). An account that has a passkey by now would get the new form as a browser builds it
+  (`delegate.delegation`), which the hub refuses from an agent (`not_own_account`). The result names the return code
+  the new agent needs (`pair --wait --return-code`). On an account with a passkey the hub refuses (`not_own_account`):
+  there the person's passkey approval decides (concept idea 34).
 
 Secrets never leave as program arguments or in outputs, except the recovery code in its `secret_fields`.
 """
@@ -79,7 +80,7 @@ NEXT_ORG_PENDING = (
 )
 NEXT_CONFIRMED = (
     "Give the new agent the return code; it runs `agent-platform pair --wait --return-code <code>`. "
-    "This agent is disconnected now."
+    "This agent stays connected next to it (`agent-platform agents revoke --id <agent_id>` ends one)."
 )
 
 
@@ -112,7 +113,7 @@ class Sealed:
     def store(
         self, home: Home, origin: str, hub_key: Mapping[str, str], root_key: str, extra: Mapping[str, str] = {}
     ) -> None:
-        """The state of this agent (a previous state is deleted first), as after a pairing."""
+        """The state of this agent (an earlier local state is deleted first), as after a pairing."""
         try:
             previous = home.load()
             home.delete(str(previous.get("agent_id")), previous.get("key_store"))
@@ -418,11 +419,10 @@ def confirm(account: Account, *, link: str, code: str) -> dict[str, Any]:
         raise
     if answer.get("agent_id") != pairing_id:
         raise PlatformError("hub_refused", reason="response_invalid")
-    account.home.delete(account.agent_id, account.state.get("key_store"))
     back = agent_crypto.return_code(secret, pairing_id, user)
     return {
         "agent_id": pairing_id,
-        "replaced": account.agent_id,
+        "confirmed_by": account.agent_id,
         "return_code": agent_crypto.format_code(back),
         "next": NEXT_CONFIRMED,
     }
@@ -468,9 +468,9 @@ def register(tree: Tree) -> None:
         group,
         "confirm",
         _confirm,
-        "make the agent of a remote pairing link the main orchestrator (no passkey)",
+        "add the agent of a remote pairing link as a further orchestrator of this account (no passkey)",
         example='agent-platform agents confirm --link "<connect_link>" --code XXXXX-XXXXX',
-        words="nachfolger bestätigen agent ersetzen confirm successor replace agent",
+        words="weiteren agent bestätigen hinzufügen orchestrator confirm add another agent",
     )
     sub.add_argument("--link", required=True, help="the link of `pair --remote` of the new agent")
     sub.add_argument("--code", required=True, help="the agent code of the new agent")

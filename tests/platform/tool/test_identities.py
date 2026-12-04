@@ -156,6 +156,59 @@ def test_accounts_lists_own_and_company_identities(tool: Tool, hub: HubFake, acc
     del hub.hooks[("GET", path)]
 
 
+def test_company_records_that_do_not_verify_are_unverifiable_with_the_one_step(
+    tool: Tool, hub: HubFake, account: User, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """ADR-432 section 5: a company record is checked as the devices check it; one that does not verify - a revoked
+    author above all - is `unverifiable` with its code and the step that repairs it, in `github accounts` and in
+    `github status`."""
+    _other, bob, org, _wg = reader(tool, hub, tmp_path)
+    good = company(hub, account, org)
+    by_member = company(hub, bob, org)  # a member who is no admin
+    fields = new_header(id=uuid7(), owner=org, kind="github", version=1, epoch=1, author=account.id, ts=now_ms_text())
+    forged = add_record(hub, org, ORG, seal_credential(b"c" * 32, fields, body_json(COMPANY), bob.identity.sig))
+    malformed, swapped = company(hub, account, org), company(hub, account, org)
+    hub.hooks[("GET", f"/v1/github-identities/{malformed}")] = serve(
+        {"owner_id": org, "owner_kind": "org", "primary": False, "record": {"header": "x"}}
+    )
+    other = new_header(id=uuid7(), owner=org, kind="github", version=1, epoch=1, author=account.id, ts=now_ms_text())
+    hub.hooks[("GET", f"/v1/github-identities/{swapped}")] = serve(  # the record of another ID
+        {
+            "owner_id": org,
+            "owner_kind": "org",
+            "primary": False,
+            "record": seal_credential(b"c" * 32, other, body_json(COMPANY), account.identity.sig),
+        }
+    )
+    found = entries(tool)
+    assert found[swapped]["code"] == "header_invalid"
+    assert found[good]["status"] == "company"
+    assert "next" not in found[good]
+    assert (found[by_member]["status"], found[by_member]["code"]) == ("unverifiable", "wrap_unauthorized")
+    assert found[forged]["code"] == "signature_invalid"
+    assert found[malformed]["code"] == "header_invalid"
+    assert found[by_member]["org_id"] == org
+    # a record the hub does not serve now, or serves no more, is not checked
+    hub.hooks[("GET", f"/v1/github-identities/{malformed}")] = lambda body, request: (500, {"error": "unavailable"})
+    assert entries(tool)[malformed]["status"] == "company"
+    hub.hooks[("GET", f"/v1/github-identities/{malformed}")] = lambda body, request: (404, {"error": "not_found"})
+    assert entries(tool)[malformed]["status"] == "company"
+    # the author was revoked explicitly: the record is unverifiable until an admin connects the account again
+    monkeypatch.setattr(identities, "revoked_agents", lambda states: {account.id})
+    revoked = entries(tool)[good]
+    step = f"agent-platform github connect --org {org} --identity {good} --signing-key"
+    assert (revoked["status"], revoked["code"]) == ("unverifiable", "author_revoked")
+    assert revoked["next"].endswith(step)
+    status = tool.run("github", "status")[1]
+    assert status["status"] == "disconnected"
+    named = {item["id"]: item for item in status["company_unverifiable"]}
+    assert named[good] == {"id": good, "org_id": org, "code": "author_revoked", "next": revoked["next"]}
+    assert named[by_member]["code"] == "wrap_unauthorized"
+    # without a readable list `github status` names none
+    hub.hooks[("GET", "/v1/me/github-identities")] = lambda body, request: (500, {"error": "unavailable"})
+    assert "company_unverifiable" not in tool.run("github", "status")[1]
+
+
 def test_own_records_are_checked_like_the_primary_one(tool: Tool, hub: HubFake, account: User) -> None:
     _org, _wg, device = assign_device(tool, hub, account)
     stranger, _seq = hub.certify_device()

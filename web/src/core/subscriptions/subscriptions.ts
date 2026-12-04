@@ -3,7 +3,7 @@
 //
 // - `GET /v1/me/subscriptions`: every `claude_subscription` record of the user with its newest reading (windows,
 //   reading device, `unreadable`). Each record is fetched (`GET /v1/subscriptions/{id}`) and opened here like every own
-//   record (owner, ID and kind of the header, author the user, the user's active agent or a device the verified logs
+//   record (owner, ID and kind of the header, author the user, any active agent of the user or a device the verified logs
 //   entitle to the user's `CK`, signature, `CK` of the record's epoch) for what only the owner may read: name, note,
 //   address, whether it holds a token ("not logged in" without one) and its use. A record that does not open still
 //   shows its reading (`unverifiable` with the code).

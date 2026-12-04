@@ -235,7 +235,7 @@ describe('analysis tasks', () => {
     expect(screen.queryByTestId('task.analysis')).toBeNull();
   });
 
-  it('name why their session cannot become the main orchestrator', async () => {
+  it('name why their session cannot become an orchestrator', async () => {
     const t = await world();
     putTasks(t.store, [taskRow(t, { analysis: ANALYSIS }) as TaskRow]);
     putSession(t.store, sessionRow(t, { state: 'working' }) as never, [], 0);
@@ -260,7 +260,7 @@ describe('analysis tasks', () => {
       </AppEnvProvider>,
     );
     expect(await screen.findByTestId('orchestrator.analysis')).toHaveTextContent(
-      'A session of an analysis task cannot become your main orchestrator',
+      'A session of an analysis task cannot become one of your orchestrators',
     );
     expect(screen.queryByTestId('orchestrator.make')).toBeNull();
   });

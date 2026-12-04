@@ -261,6 +261,7 @@ def install(hub: HubFake) -> None:  # noqa: PLR0915
                 "last_used_at": None,
                 "revoked_at": None,
                 "replaces": None,
+                "session_id": row.session_id,
             }
             for row in hub.agents.values()
             if row.user == request.user and row.label_ct is not None

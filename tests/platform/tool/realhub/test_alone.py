@@ -101,16 +101,17 @@ def test_an_agent_alone_registers_works_moves_and_hands_over(real: RealHub, monk
     assert team in str(run_ok(moved_tool, "org", "list"))
     stale = moved_tool.run("recover", "--hub", real.origin, stdin=made["recovery_code"])[1]
     assert (stale["error"], stale["reason"]) == ("invalid_argument", "recovery_code_unknown")
-    # 4. it hands the account to the agent of a remote pairing on a third computer
+    # 4. it adds the agent of a remote pairing on a third computer next to itself (ADR-432: nobody is replaced)
     third, started = remote_pairing(real, "third")
     confirmed = run_ok(moved_tool, "agents", "confirm", "--link", started["connect_link"], "--code", started["code"])
     pairing_id = dict(parse_qsl(started["connect_link"].split("#")[1]))["p"]
-    assert (confirmed["agent_id"], confirmed["replaced"]) == (pairing_id, moved["agent_id"])
+    assert (confirmed["agent_id"], confirmed["confirmed_by"]) == (pairing_id, moved["agent_id"])
     connected = run_ok(third, "pair", "--wait", "--timeout", "5", "--return-code", confirmed["return_code"])
     assert (connected["state"], connected["user_id"]) == ("connected", made["user_id"])
-    assert moved_tool.run("status")[1]["error"] == "not_paired"
+    assert run_ok(moved_tool, "status")["user_id"] == made["user_id"]  # still connected
+    assert team in str(run_ok(moved_tool, "org", "list"))
     status = run_ok(third, "status")
-    # the successor holds the account's identity again (ADR-082 section 7) and works without a person
+    # the new agent holds the account's identity as well (ADR-082 section 7) and works without a person
     assert (status["user_id"], status["identity"]) == (made["user_id"], "user")
     assert run_ok(third, "recovery", "new")["secret_fields"] == ["recovery_code"]
 

@@ -222,7 +222,12 @@ export const OPS: Record<string, (a: Any) => Promise<unknown>> = {
   verify_account: async (a) => agent.verifyText(b(a.signer), a.signature, agent.accountText(accountFields(a))),
   verify_recover: async (a) => agent.verifyText(b(a.signer), a.signature, agent.recoverText(recoverFields(a))),
   verify_cert: async (a) =>
-    agent.verifyCert(b(a.signer), a.cert, { agent: a.agent_id, pub: a.pub, user: a.user_id, gen: a.gen }),
+    agent.verifyCert(
+      b(a.signer),
+      a.cert,
+      { agent: a.agent_id, pub: a.pub, user: a.user_id, gen: a.gen },
+      a.versions ?? agent.CERT_VERSIONS,
+    ),
   open_user: async (a) => agent.openUser(await kem(a.agent_kem_sk), b(a.secret), a.agent_id, a.user_id, a.sealed),
   verify_orchestrator_key: async (a) =>
     agent.verifyText(b(a.signer), a.signature, agent.orchestratorKeyText(a.fp, a.pairing_id, a.session_id)),
@@ -378,6 +383,13 @@ const POSITIVE: Record<string, (data: Any) => Promise<void>> = {
     same(agent.certText(certified), cert.text, 'cert text');
     same(await agent.signCert(alice.sig.privateKey, certified), cert.cert, 'cert');
     await agent.verifyCert(b(user.sig), cert.cert, certified);
+    same(cert.v, agent.CERT_VERSION, 'cert version');
+    same(await agent.certVersion(b(user.sig), cert.cert, certified), agent.CERT_VERSION, 'current form');
+    // ADR-432: the form of ADR-082 is still verified
+    const old = data.own_identity.cert_replacing;
+    same(agent.certText(certified, old.v), old.text, 'replacing cert text');
+    same(await agent.signCert(alice.sig.privateKey, certified, old.v), old.cert, 'replacing cert');
+    same(await agent.certVersion(b(user.sig), old.cert, certified), agent.CERT_VERSION_REPLACING, 'replacing form');
     const anchorVector = data.own_identity.user_anchor;
     const anchor = { cert: cert.cert, kem: user.kem, sig: user.sig };
     same(agent.userInfo(ag.id, user.id), anchorVector.info, 'user info');

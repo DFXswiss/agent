@@ -8,11 +8,13 @@
 // choose the workgroups each account is enabled for (ADR-113, `PUT /v1/github-identities/{id}/workgroups`; only there
 // can a task choose it, a workgroup make it its default and the organization's default act). Members see the list
 // and the enabled workgroups without controls. In a private organization the screen says that every GitHub action
-// uses the person's own account and offers no company account. An organization whose log is not verified yet shows
+// uses the person's own account and offers no company account. A record the organization's devices would refuse
+// (`problem`, ADR-432 section 5) says so at once with its reason and the one step that repairs it ("Reconnect"). An organization whose log is not verified yet shows
 // "being checked".
 import { useState } from 'react';
 import { useParams } from 'react-router-dom';
 import {
+  AUTHOR_REVOKED,
   type CompanyIdentity,
   companyBody,
   enabledWorkgroups,
@@ -154,6 +156,13 @@ export function CompanyAccountsScreen() {
                     </span>
                   )}
                 </div>
+                {identity.problem !== undefined && (
+                  <p role="alert" className="text-sm text-red-800" data-testid="company-github.problem">
+                    {identity.problem === AUTHOR_REVOKED
+                      ? t('identities.company.problem.author_revoked')
+                      : t('identities.company.problem', { code: identity.problem })}
+                  </p>
+                )}
                 <p className="text-sm" data-testid="company-github.workgroups">
                   <span>{t('identities.company.workgroups')}: </span>
                   {enabled === null

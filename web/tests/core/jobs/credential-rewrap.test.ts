@@ -8,7 +8,7 @@ import { describe, expect, it } from 'vitest';
 import { parseJson } from '../../../src/core/encoding/json';
 import { formatTime } from '../../../src/core/encoding/time';
 import { openCredential } from '../../../src/core/crypto/credential';
-import { signCert } from '../../../src/core/crypto/agent';
+import { CERT_VERSION_REPLACING, signCert } from '../../../src/core/crypto/agent';
 import { Secret } from '../../../src/core/crypto/secret';
 import { signWrap, wrapKey } from '../../../src/core/crypto/wrap';
 import { b64uDecode } from '../../../src/core/encoding/b64u';
@@ -252,7 +252,8 @@ describe('rotateCredentialKey', () => {
     const t = await credWorld();
     const bot = await actor('cred bot');
     const pub = bot.identity.public();
-    const cert = await signCert(t.me.identity.sig.privateKey, { agent: bot.id, pub, user: t.me.id, gen: 1 });
+    const certified = { agent: bot.id, pub, user: t.me.id, gen: 1 };
+    const cert = await signCert(t.me.identity.sig.privateKey, certified, CERT_VERSION_REPLACING);
     t.world.add(bot);
     await t.world.batch(t.me, [{ type: 'agent_add', subject: bot.id, user: t.me.id, pub, gen: 1, cert }]);
     await seed(t, 'anthropic_api_key', API_KEY, { author: bot });
@@ -556,7 +557,8 @@ describe('credential-key epochs created by an agent of the user (ADR-082 section
     const t = await credWorld();
     const bot = await actor('rotating bot');
     const pub = bot.identity.public();
-    const cert = await signCert(t.me.identity.sig.privateKey, { agent: bot.id, pub, user: t.me.id, gen: 1 });
+    const certified = { agent: bot.id, pub, user: t.me.id, gen: 1 };
+    const cert = await signCert(t.me.identity.sig.privateKey, certified, CERT_VERSION_REPLACING);
     t.world.add(bot);
     await t.world.batch(t.me, [{ type: 'agent_add', subject: bot.id, user: t.me.id, pub, gen: 1, cert }]);
     setLog(t.store, t.org, t.world.log!);

@@ -1,5 +1,5 @@
 // The app shell (registration point `src/ui/shell/layout.tsx`, export `Layout`, see `ui/router.tsx`): skip link,
-// header, navigation, the banners (connection, main orchestrator on another computer, session renewal, recovery
+// header, navigation, the banners (connection, an orchestrator on another computer, session renewal, recovery
 // reminder), the screen and the footer.
 // Responsive layout of 06-web.md section 12.1: below `md` a bottom navigation (hidden while the on-screen keyboard is
 // open; the page is then padded by the keyboard's height so a composer can stay above it), from `md` a navigation row,

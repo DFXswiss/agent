@@ -26,7 +26,7 @@ The context block has a fixed structure (decisions/GST-02.md):
    subagents carry the profile's name but get no such block. The block is not a fact line: the profile of an
    analysis task never changes, so it never needs a notice
 5a. ``## Hosted orchestrator`` (only for a main session whose rights profile is ``orchestrator``; ADR-320 section 3):
-   this session is the user's hosted orchestrator and follows the section "Hosted orchestrator" of the rules; like
+   this session is a hosted orchestrator of the user and follows the section "Hosted orchestrator" of the rules; like
    block 5 it is no fact line (the profile of that task never changes)
 6. ``## Restarted session`` (only for a restarted session): read the history with ``get_task_messages`` - written
    into the file of a session started with ``--resume``, which Claude Code does not read (see below); a resumed
@@ -91,9 +91,10 @@ ANALYSIS_BRIEF = (
 )
 
 ORCHESTRATOR_PROFILE = "orchestrator"
-"""The built-in rights profile of the user's hosted orchestrator (ADR-320 section 3)."""
+"""The built-in rights profile of a hosted orchestrator of the user (ADR-320 section 3; any number, ADR-432)."""
 ORCHESTRATOR_BRIEF = (
-    'This session is the user\'s hosted orchestrator. Follow the section "Hosted orchestrator" of the rules: you only'
+    "This session is a hosted orchestrator of the user (the user may have several, next to local ones). Follow the"
+    ' section "Hosted orchestrator" of the rules: you only'
     " capture tasks and manage other sessions through the tools of the MCP server orchestrator and do no other work"
     " yourself. A new directive of the user becomes a task at once, with the user's words verbatim. You make the"
     " implementation decisions yourself and record them in the task; you ask the user, in this chat only, for business"

@@ -35,6 +35,8 @@
   "saving": "Storing the account encrypted for the devices of the organization…",
   "save-failed": "The account could not be stored: {reason}",
   "company.title": "Company GitHub accounts",
+  "company.problem.author_revoked": "Cannot be used: the agent that connected this account was revoked, so the organization's execution devices no longer accept it, and every task that uses it fails with this reason. To fix it, an admin of the organization reconnects the account (“Reconnect”).",
+  "company.problem": "Cannot be used: the organization's execution devices refuse this record ({code}), and every task that uses it fails with this reason. To fix it, an admin of the organization reconnects the account (“Reconnect”).",
   "company.intro": "Company accounts belong to the organization. Tasks can use one in the workgroups an admin enables it for; it commits and opens pull requests and names the person who gave the instruction as co-author when they have their own GitHub account. Without a choice every person works with their own GitHub account. Only the organization's execution devices can read the access and the signing key, no browser – also not yours.",
   "company.private": "This is a private organization: every GitHub action uses the own GitHub account of the person who gives the instruction. Company accounts cannot be used here.",
   "company.workgroups": "Enabled for",

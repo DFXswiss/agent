@@ -10,8 +10,10 @@ import type { Sealed } from '../../../src/core/crypto/signed';
 import { unwrapKey } from '../../../src/core/crypto/wrap';
 import {
   accountOf,
+  AUTHOR_REVOKED,
   automaticIdentity,
   companyBody,
+  companyProblem,
   enabledWorkgroups,
   fetchIdentity,
   type GithubIdentity,
@@ -34,7 +36,9 @@ import { HubError } from '../../../src/core/net/signedFetch';
 import type { RequestView } from '../../../src/core/requests/client';
 import { putTasks } from '../../../src/core/store/slices/tasks';
 import { setLog } from '../../../src/core/store/slices/orgs';
-import { actor, TS } from '../log/world';
+import { signCert } from '../../../src/core/crypto/agent';
+import type { LogFields } from '../../../src/core/log/entries';
+import { actor, type Actor, TS } from '../log/world';
 import { taskRow, taskWorld } from '../tasks/world';
 import { selfWrap } from '../credentials/world';
 import { BODY, company, COMPANY, own, OWN, SECOND, sealed, world } from './identity-hub';
@@ -290,6 +294,79 @@ describe('changes', () => {
     expect(outdatedDevices(new HubError('peer_outdated', 409, { devices: [] }))).toBeNull();
     expect(outdatedDevices(new HubError('peer_outdated', 409, { devices: [1] }))).toBeNull();
     expect(outdatedDevices(new HubError('peer_outdated', 409, { devices: ['d1', 'd2'] }))).toEqual(['d1', 'd2']);
+  });
+});
+
+describe('company records the devices would refuse (ADR-432 section 5)', () => {
+  const agentAdd = async (t: Awaited<ReturnType<typeof world>>['t'], agent: Actor, gen: number): Promise<LogFields> => {
+    const pub = agent.identity.public();
+    const cert = await signCert(t.me.identity.sig.privateKey, { agent: agent.id, pub, user: t.me.id, gen });
+    return { type: 'agent_add', subject: agent.id, user: t.me.id, pub, gen, cert, alongside: true };
+  };
+
+  it('keeps a record of an admin or of any active agent of one as usable', async () => {
+    const { t, hub } = await world();
+    const [bot, second] = [await actor('company bot'), await actor('company bot 2')];
+    t.world.add(bot, second);
+    await t.world.batch(t.me, [await agentAdd(t, bot, 1)]);
+    await t.world.batch(t.me, [await agentAdd(t, second, 2)]);
+    setLog(t.store, t.org, t.world.log!);
+    company(hub, COMPANY, { record: await sealed(t, { id: COMPANY, owner: t.org, author: bot }) });
+    company(hub, SECOND, { record: await sealed(t, { id: SECOND, owner: t.org }) });
+    const loaded = await loadIdentities(t.context);
+    expect(loaded.map((item) => [item.id, item.status, 'problem' in item])).toEqual([
+      [COMPANY, 'company', false],
+      [SECOND, 'company', false],
+    ]);
+  });
+
+  it('names the revoked author, a stranger, a forged signature and a wrong header, and offers none to a task', async () => {
+    const { t, hub } = await world();
+    const [bot, stranger] = [await actor('company bot'), await actor('company stranger')];
+    t.world.add(bot);
+    await t.world.batch(t.me, [await agentAdd(t, bot, 1)]);
+    const record = await sealed(t, { id: COMPANY, owner: t.org, author: bot });
+    // the user disconnects the agent that connected the account
+    await t.world.batch(t.me, [{ type: 'remove', subject: bot.id }]);
+    setLog(t.store, t.org, t.world.log!);
+    company(hub, COMPANY, { record });
+    const problem = async (found: unknown): Promise<string | null> => {
+      company(hub, SECOND, { record: found });
+      const meta = { id: SECOND, ownerId: t.org, ownerKind: 'org' as const, primary: false, version: 1, epoch: 1 };
+      return companyProblem(t.context, { ...meta, createdAt: TS, updatedAt: TS });
+    };
+    const loaded = await loadIdentities(t.context);
+    expect(loaded).toEqual([expect.objectContaining({ id: COMPANY, status: 'company', problem: AUTHOR_REVOKED })]);
+    const scope = { org: t.org, wg: t.wg, private: false };
+    expect(usableIdentities(loaded, null, t.me.id, scope)).toEqual([]);
+    expect(await problem(await sealed(t, { id: SECOND, owner: t.org, author: stranger }))).toBe('wrap_unauthorized');
+    const signed = (await sealed(t, { id: SECOND, owner: t.org })) as unknown as { header: Record<string, unknown> };
+    // a header changed after signing: the author signature no longer holds
+    expect(await problem({ ...signed, header: { ...signed.header, ts: '2026-11-22T12:00:00.000Z' } })).not.toBeNull();
+    expect(await problem(await sealed(t, { id: COMPANY, owner: t.org }))).toBe('header_invalid');
+    expect(await problem({ header: 'x' })).toBe('header_invalid');
+    expect(await problem(null)).toBe('header_invalid');
+  });
+
+  it('cannot check a record of an unverified organization or one the hub does not hand out', async () => {
+    const { t, hub } = await world();
+    const meta = {
+      id: COMPANY,
+      ownerId: 'org-unknown',
+      ownerKind: 'org' as const,
+      primary: false,
+      version: 1,
+      epoch: 1,
+      createdAt: TS,
+      updatedAt: TS,
+    };
+    expect(await companyProblem(t.context, meta)).toBeNull();
+    expect(await companyProblem(t.context, { ...meta, ownerId: t.org })).toBeNull();
+    company(hub, COMPANY);
+    hub.handle = () => {
+      throw new HubError('forbidden', 403);
+    };
+    expect(await companyProblem(t.context, { ...meta, ownerId: t.org })).toBeNull();
   });
 });
 

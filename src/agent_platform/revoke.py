@@ -1,17 +1,21 @@
 """Real revocation of an agent (ADR-082 sections 4 and 9; twin of the web client's revocation and its background
 clean-up).
 
-- `agents revoke --id <agent>` of another agent of the user (an old orchestrator): the hub refuses its key at once
-  (`DELETE /v1/me/agents/{id}`), then the agent is removed from every log of the user in which it is still active
-  (`remove{subject: agent}` with the rotation of its R and the wraps of the new epochs for every remaining reader,
-  `membership.submit`), then the user's `CK` is rotated and the user's records are re-encrypted
-  (`credkey.rotate_if_owed`: the agent was a credential reader and lost it). Nothing new is wrapped to its key.
+A user may have any number of agents (ADR-432); a revocation ends exactly the agents it names, never the others.
+
+- `agents revoke --id <agent>` of another agent of the user (any of its orchestrators, `agents list`): the hub
+  refuses its key at once (`DELETE /v1/me/agents/{id}`), then the agent is removed from every log of the user in which
+  it is still active (`remove{subject: agent}` with the rotation of its R and the wraps of the new epochs for every
+  remaining reader, the user's other agents included, `membership.submit`), then the user's `CK` is rotated and the
+  user's records are re-encrypted (`credkey.rotate_if_owed`: the agent was a credential reader and lost it). Nothing
+  new is wrapped to its key.
 - `agents revoke --id <this agent>`: an agent with its own identity first leaves every log in which it is active
   (`remove{subject: self, by: self}`: its R becomes `pending` and is rotated by its user's other clients or the
   admins, as for a member that leaves), then the hub revokes it and the tool deletes its state.
 - `agents revoke --all`: the other agents as above, then this agent as above, then `DELETE /v1/me/agents`.
 - `cleanup`, an upkeep step before every writing command (`upkeep.prepare`): every agent of the user other than this
-  one that is still active in a verified log but revoked - superseded or removed in any verified log
+  one that is still active in a verified log but revoked - removed in any verified log, or superseded there by an
+  agent added without `alongside` (an entry of before ADR-432)
   (`revoked_agents`), or revoked at the hub (`GET /v1/me/agents`, read only when such an agent exists) - is removed
   from that log with its R, as the browser's background job does.
 

@@ -94,6 +94,8 @@ class AgentRow:
     remote: bool = False
     nonce: bytes | None = None
     handover_ct: str | None = None
+    session_id: str | None = None
+    """The platform session of an orchestrator on the platform (ADR-320)."""
 
 
 @dataclass

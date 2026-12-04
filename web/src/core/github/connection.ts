@@ -128,7 +128,8 @@ export async function credentialKey(
 }
 
 /**
- * The signing key of the user's active agent `author` that no verified log revokes (ADR-082 section 9.5: superseded
+ * The signing key of `author` if it is any active agent of the user that no verified log revokes (ADR-082 section
+ * 9.5, ADR-432: the user may have several; revoked means superseded by a higher generation added without `alongside`
  * or removed other than with its user in any verified, unblocked log), else null.
  */
 export function activeAgentKey(store: Store, userId: string, author: unknown): Uint8Array | null {
@@ -136,8 +137,8 @@ export function activeAgentKey(store: Store, userId: string, author: unknown): U
     entry.log === null || entry.blocked !== null ? [] : [entry.log.state],
   );
   const revoked = revokedAgents(states);
-  const agent = states.map((state) => state.activeAgent(userId)).find((found) => found?.id === author);
-  return agent === undefined || revoked.has(agent!.id) ? null : b64uDecode(agent!.sig);
+  const agent = states.flatMap((state) => state.activeAgents(userId)).find((found) => found.id === author);
+  return agent === undefined || revoked.has(agent.id) ? null : b64uDecode(agent.sig);
 }
 
 /**
