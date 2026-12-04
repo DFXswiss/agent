@@ -139,5 +139,8 @@ export const SHOWN = JSON.parse(
 /** The task answer of the same data (`contracts/fixtures/api/task-get.response/valid/usage.json`): its `usage`, the
  * task totals of the usage strip, is what the hub test produces and the strip renders. */
 export const TASK_USAGE = JSON.parse(
-  readFileSync(join(import.meta.dirname, '../../../../contracts/fixtures/api/task-get.response/valid/usage.json'), 'utf8'),
+  readFileSync(
+    join(import.meta.dirname, '../../../../contracts/fixtures/api/task-get.response/valid/usage.json'),
+    'utf8',
+  ),
 ) as Record<string, unknown> & { readonly usage: Record<string, unknown> };

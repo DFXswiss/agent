@@ -2,12 +2,7 @@
 // malformed answer is `unavailable`), the row figures of a task list ordered by consumption, their order and the merge
 // of live rows that never carry them, and the runtime of the task's work VMs and Macs from their sealed events.
 import { describe, expect, it } from 'vitest';
-import {
-  cpu,
-  loadTaskConsumption,
-  memory,
-  taskConsumption,
-} from '../../../src/core/consumption/consumption';
+import { cpu, loadTaskConsumption, memory, taskConsumption } from '../../../src/core/consumption/consumption';
 import { rowFigures } from '../../../src/core/consumption/figures';
 import { macRuntime, machineRuntime, selectMachineStates } from '../../../src/core/consumption/runtime';
 import type { MacState } from '../../../src/core/mac/state';

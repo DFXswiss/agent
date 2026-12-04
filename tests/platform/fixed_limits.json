@@ -1703,7 +1703,10 @@
    "/$defs/price_list_token_amount/anyOf/0/maximum": "integer",
    "/$defs/subscription_reading/properties/windows/maxItems": "answer",
    "/$defs/task_row/properties/number/maximum": "integer",
-   "/$defs/platform_epoch/maximum": "integer"
+   "/$defs/platform_epoch/maximum": "integer",
+   "/$defs/customer_prices/properties/tokens/maxItems": "answer",
+   "/$defs/customer_prices/properties/hourly/maxItems": "answer",
+   "/$defs/task_usage/properties/value_bases/maxItems": "answer"
   },
   "contracts/api/operation-get.response.json": {
    "/properties/transitions/maxItems": "answer"
