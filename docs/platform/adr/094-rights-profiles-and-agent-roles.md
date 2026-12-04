@@ -166,7 +166,8 @@ of `github.merge`, deterministically and formally (§10 point 7), never on conte
 ### 6. Separation of work, review and release
 With `separate_duties: true` a session that made or pushed `head_sha` may not give a verdict on it (checked without
 GitHub), and at the merge a session that made or pushed **any commit of the pull request** (the commits GitHub lists
-for it, compared with the session's own `github.commit` results and `github.push` shas – the head-changing types of
+for it, compared with the session's own `github.commit` results, `github.push` shas and the commits its `github.rebase`
+wrote (result `new_sha` of a rebase that wrote commits and each sha of `written`) – the head-changing types of
 `classes.json`, merge commits of ADR-084 included) may neither give a verdict on its head nor merge it, and its
 verdicts never count for it (`rights_denied`, "This session made the head <sha>; with separate duties another session reviews
 and merges it."). The runner decides from its own operation records (session ID and result sha), the same records

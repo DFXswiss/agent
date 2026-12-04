@@ -4,6 +4,7 @@ pipeline against the GitHub double. Without criteria only GitHub's own rules dec
 
 from __future__ import annotations
 
+import copy
 import json
 from pathlib import Path
 from typing import Any
@@ -17,6 +18,7 @@ from agent_runner.github.op_prechecks import PRECHECKS as GITHUB_PRECHECKS
 from agent_runner.operations import records
 from agent_runner.orgs.db import session as store_session
 from agent_runner.reviews.executors import EXECUTORS as REVIEW_EXECUTORS
+from agent_runner.reviews import store
 from agent_runner.reviews.op_prechecks import PRECHECKS as REVIEW_PRECHECKS
 
 from ..sessions.kit import WG
@@ -209,6 +211,73 @@ def test_criteria_and_separate_duties(store_dsn: str, start_github: Any, tmp_pat
         assert op.state == "succeeded", op.answer
 
     run10(store_dsn, github, tmp_path, body)
+
+
+FORK = "octo-user/hello-mine"
+FORK_TOKEN = "ghp_double-fork"  # not a secret: the double only compares it
+
+
+def fork_world() -> dict[str, Any]:
+    """The RUN-10 world plus the fork `octo-user/hello-mine`; `octo-user` writes both repositories with a classic
+    token (a test value)."""
+    data = copy.deepcopy(run10_kit.world())
+    data["users"][0]["tokens"].append({"token": FORK_TOKEN, "kind": "classic", "scopes": ["repo"]})
+    data["repositories"].append({"full_name": FORK, "fork_of": REPO})
+    return data
+
+
+def test_the_commits_a_rebase_wrote_belong_to_its_session(
+    store_dsn: str, start_github: Any, tmp_path: Path, monkeypatch: Any
+) -> None:
+    """ADR-094 section 6: with separate duties the commits a session's `github.rebase` wrote are its own commits, like
+    those of `github.commit` and `github.push`: it may neither give a verdict on the rebased head nor merge it."""
+    with_reviews(monkeypatch)
+    github = start_github(world=fork_world())
+    upstream = repo(github)
+    fork = github.double.world.repo("octo-user", "hello-mine")
+
+    async def body(r: R10) -> None:
+        await r.ok.settings([REPO, FORK], protected=[], separate_duties=True)
+        writer, other = await r.session(1), await r.session(2)
+        made = await r.run(writer, "github.create_branch", {"repo": FORK, "branch": "work", "from": "main"})
+        assert made.state == "succeeded", made.answer
+        checkout = await r.run(writer, "github.checkout", {"repo": FORK, "ref": "work"})
+        assert checkout.state == "succeeded", checkout.answer
+        root = r.guest.work(writer) / "repos" / "octo-user" / "hello-mine"
+        for step in ("one", "two"):
+            (root / f"{step}.txt").write_text(f"{step}\n")
+            commit = await r.run(writer, "github.commit", {"repo": FORK, "branch": "work", "message": f"{step}."})
+            assert commit.result is not None, commit.answer
+            sha = commit.result["commit_sha"]
+            push = await r.run(writer, "github.push", {"repo": FORK, "branch": "work", "commit_sha": sha})
+            assert push.state == "succeeded", push.answer
+        pull = github.double.world.add_pull(
+            upstream, title="Work", body=None, head="work", base="main", draft=False, user="octo-user"
+        )
+        pull.source = fork
+        github.double.world.add_commit(
+            {"repo": REPO, "branch": "main", "commit": {"message": "Upstream.", "files": {"upstream.txt": "1\n"}}}
+        )
+        rebased = await r.run(writer, "github.rebase", {"repo": FORK, "branch": "work", "onto": "main"})
+        assert rebased.result is not None, rebased.answer
+        head = rebased.result["new_sha"]
+        written = {item["sha"] for item in rebased.result["written"]}
+        assert rebased.result["commits"] == len(written) == 2
+        assert head in written and sha not in written and upstream.head_of(pull) == head
+        async with store_session(r.ok.env.pool) as conn:
+            assert written <= await store.session_commits(conn, writer)
+            assert not written & await store.session_commits(conn, other)
+            for each in written:
+                assert await store.committers(conn, WG, {each}) == {writer}
+
+        own = await r.run(writer, "review.verdict", {**verdict(head), "number": pull.number})
+        assert refused(own) == "rights_denied"
+        assert "separate duties" in own.answer["error"]["message"]  # type: ignore[index]
+        mine = await r.run(writer, "github.merge", {**merge(head), "number": pull.number})
+        assert refused(mine) == "rights_denied"
+        assert (pull.state, pull.merged_sha) == ("open", None)
+
+    run10(store_dsn, github, tmp_path, body, allowed=(REPO, FORK), token=FORK_TOKEN)
 
 
 def test_a_rejection_blocks_and_github_refuses_a_conflict(
