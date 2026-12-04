@@ -22,7 +22,9 @@ document differ, this document wins; §4.6 lists the spike defects that MUST NOT
   headless servers without a GUI login. `agent-runner service install|uninstall` writes/removes the plist and
   runs `launchctl bootout`/`bootstrap system` (requires `sudo`); under pytest the plist is written into the test
   home and launchctl is skipped (pattern of `agent_cli.daemon`). Both writers of the plist
-  (`service.plist_data`, `install.daemons.runner_plist`) set the same keys.
+  (`service.plist_data`, `install.daemons.runner_plist`) set the same keys. On a platform device the release's
+  `adopt` (`scripts/release/runner_update.py`, ADR-618) rewrites only its `ProgramArguments[0]` once, to
+  `<base>/current/.venv/bin/python` of the release layout; every other key stays as the installation wrote it.
 - No launchd throttling (HOT-61): without `ProcessType` launchd "will apply light resource limits to the job,
   throttling its CPU usage and I/O bandwidth" (launchd.plist(5)); the runner, its PostgreSQL and the Lima host agents
   then ran clamped to `THREAD_QOS_UTILITY` (`taskinfo`: `qos clamp`), measured against an unclamped process: about
