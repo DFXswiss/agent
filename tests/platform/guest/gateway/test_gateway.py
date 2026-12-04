@@ -16,6 +16,7 @@ import threading
 import time
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
+from dataclasses import replace
 from typing import Any
 
 import pytest
@@ -543,7 +544,7 @@ def test_an_upstream_that_breaks_while_the_rest_is_read_still_records_usage(
     assert upstream.completed.wait(10)
 
 
-def test_an_answer_the_client_stops_reading_is_closed_unread_without_a_free_model_request_slot(
+def test_the_connection_reads_on_without_a_model_request_slot(
     *,
     raw_upstream: Callable[..., Any],
     provision: Provision,
@@ -552,8 +553,8 @@ def test_an_answer_the_client_stops_reading_is_closed_unread_without_a_free_mode
     monkeypatch: pytest.MonkeyPatch,
     api_server: Any,
 ) -> None:
-    """The rest of a platform answer is read under a model-request slot: while every slot is taken, an answer the
-    client stopped reading is closed unread and its usage written with what was read."""
+    """The connection's thread holds no handler slot, so it reads the rest of a platform answer the client stopped
+    reading to its end even while every model-request slot is taken."""
     upstream = raw_upstream(hold=True)
     provision("platform", upstream.url)
     gateway = gateway_for(api_server.context.control)
@@ -563,11 +564,48 @@ def test_an_answer_the_client_stops_reading_is_closed_unread_without_a_free_mode
     try:
         upstream.release()
         [usage] = wait_for_usage(context, 1)
+        assert (usage["status"], usage["output_tokens"], usage["cost_usd"]) == (200, 7, HOLD_COST)
+        assert upstream.completed.wait(10)
+    finally:
+        gateway._slots.release()
+
+
+@pytest.mark.parametrize("free", [True, False], ids=["free-slot", "no-free-slot"])
+def test_a_timed_out_handler_reads_on_only_under_a_free_model_request_slot(
+    free: bool,
+    *,
+    raw_upstream: Callable[..., Any],
+    provision: Provision,
+    api: Api,
+    context: ControlContext,
+    monkeypatch: pytest.MonkeyPatch,
+    api_server: Any,
+) -> None:
+    """The handler times out before the upstream answers; its late platform answer is closed in the handler's thread,
+    which holds a handler slot: it is read to its end under a free model-request slot, and closed unread while every
+    slot is taken, so hooks and MCP keep their handler slots."""
+    upstream = raw_upstream(hold_late=True)
+    provision("platform", upstream.url)
+    routes = api_server.router.routes
+    shortened = [replace(route, timeout=0.3) if route.path == "/model/v1/messages" else route for route in routes]
+    monkeypatch.setattr(api_server, "router", routing.Router(shortened))
+    refused = api.request("POST", MESSAGES, messages(DEEPSEEK))
+    assert (refused.status, refused.json()) == (503, {"error": "unavailable"})
+    gateway = gateway_for(api_server.context.control)
+    if not free:
+        taken = threading.BoundedSemaphore(1)
+        assert taken.acquire(blocking=False)
+        monkeypatch.setattr(gateway, "_slots", taken)  # the waiting request holds a slot of the former semaphore
+    upstream.answer()
+    upstream.release()
+    [usage] = wait_for_usage(context, 1)
+    if free:
+        assert (usage["status"], usage["output_tokens"], usage["cost_usd"]) == (200, 7, HOLD_COST)
+        assert upstream.completed.wait(10)
+    else:
         assert (usage["status"], usage["output_tokens"], "cost_usd" in usage) == (200, 1, False)
         assert upstream.closed.wait(10)
         assert not upstream.completed.is_set()
-    finally:
-        gateway._slots.release()
 
 
 def test_an_api_key_answer_the_client_stops_reading_is_closed_unread(

@@ -62,13 +62,13 @@ Small decisions of the gateway/MCP package (05-runner.md §10.2–§10.5, §4.2,
     failure); when a client hangs up on a `platform` answer, the gateway reads the rest of it for its usage and cost
     in the connection's own thread (or the timed-out handler's), as if the client still read it, then closes it, so
     the request is charged against the budget: the provider finishes that answer instead of stopping it, and the
-    organization pays what a reading client would. The rest is read under one of the model-request slots of decision
-    25, so these reads count against the same limit as the requests waiting for their upstream and leave hooks and
-    MCP their handler slots; while every slot is taken, the answer is closed unread. The gateway has as many of these
-    slots as the server has connections (HOT-42) and each connection holds at most one, so every slot is taken only
-    while handlers that timed out (route timeout) still hold one without a connection. A read on holds its connection
-    no longer than a client that reads the answer to its end. On other access kinds a hang-up closes the upstream.
-    Both still write the usage record.
+    organization pays what a reading client would. The connection's thread holds no handler slot and reads on without
+    a model-request slot, so a hang-up on a connection is always read to its end. A handler that timed out (route
+    timeout) holds a handler slot: it reads on only under one of the model-request slots of decision 25, so these
+    reads count against the same limit as the requests waiting for their upstream and leave hooks and MCP their
+    handler slots; while every model-request slot is taken, its late answer is closed unread. A read on holds its
+    connection or handler no longer than a client that reads the answer to its end. On other access kinds a hang-up
+    closes the upstream. Both still write the usage record.
 14. Usage: SSE `message_start` (usage, `provider`) and `message_delta` (cumulative usage, `cost`,
     `output_tokens_details.thinking_tokens`), JSON `usage`/`provider`; events over 1 MiB and JSON bodies over 16 MiB
     are not parsed (forwarded anyway). `request_id` from `request-id`, `x-request-id` or `x-generation-id`, else
@@ -110,9 +110,10 @@ Small decisions of the gateway/MCP package (05-runner.md §10.2–§10.5, §4.2,
 24. Bodies with OpenRouter routing fields (`models`, `provider`, `route`, `transforms`, `preset`) are refused with
     `400 invalid_request_error`: they could make the provider serve a model or provider other than the checked one.
     Claude Code does not send them.
-25. At most 32 model requests wait for their upstream at a time (`529 overloaded_error` beyond, Claude Code retries),
-    so hooks and MCP always keep 32 of the 64 handler slots (GST-01 decision 11). The same slots also bound the
-    reading on of answers the session stopped reading (decision 13).
+25. At most half the handler slots' worth of model requests wait for their upstream at a time (`529
+    overloaded_error` beyond, Claude Code retries), so hooks and MCP always keep half the handler slots (GST-01
+    decision 11). The counts are measured on the VM since HOT-42 (`capacity.model_requests`; 32 of 64 before it).
+    The same slots also bound the reading on of late answers in handlers that timed out (decision 13).
 26. `auth_header` must fit the access kind (`x-api-key` only for `api_key`, `authorization: Bearer …` otherwise).
     Session headers named in `Connection` and header values containing CR/LF (obsolete folding) are not forwarded.
     The SSE parser scans the buffer once per chunk. `tools/call` params with keys other than `name`, `arguments`,
@@ -129,16 +130,16 @@ Small decisions of the gateway/MCP package (05-runner.md §10.2–§10.5, §4.2,
       maintained by the runner from the usage records (RUN-12); the guest check only stops further requests once the
       limit is known to be reached. A `platform` stream the session stops reading is read to its end for its
       `message_delta` (decision 13), so its cost is charged. The cost stays unknown only when the upstream breaks
-      before `message_delta`, when every model-request slot is taken at that moment (only while handlers that timed out
-      hold slots, decision 13), or when a body is
-      dropped without being sent or closed (the backstop of KOR-02 decision 14, which the router does not reach: it
-      sends or closes every body).
+      before `message_delta`, when a handler that timed out closes its late answer while every model-request slot is
+      taken (decision 13), or when a body is dropped without being sent or closed (the backstop of KOR-02 decision 14,
+      which the router does not reach: it sends or closes every body).
     - Other HTTP methods (`PATCH`, `OPTIONS`) under `/model` get `404 {"error":"not_found"}` from `http.server` without
       `guest.error`: adding methods to the shared handler would change GST-01's behaviour for every route.
     - Usage of a response that is never iterated (handler timeout after the headers, client gone before the first
       byte): superseded by KOR-02 decision 14. The relay is closed by the router (`routing.close_body`: in the
       connection's thread, or in the timed-out handler's thread before it frees its slot), so the record is written
-      and a `platform` answer is read to its end for its cost (decision 13).
+      and a `platform` answer is read to its end for its cost (decision 13; in a timed-out handler only under a free
+      model-request slot).
     - Ownership: `routing.py` (`do_HEAD`) and two lines of GST-01's `test_server.py` are the smallest possible changes
       outside the owned paths; the call of `sessions.credential_provisioned` is the interface GST-05 published for this
       package.

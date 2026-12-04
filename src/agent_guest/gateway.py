@@ -10,8 +10,9 @@ gateway is the only way to a model provider (nftables lets only the ``platform``
    (``authguard.py``, ATK-36).
 2. **Body** - a JSON object with a string ``model`` and none of the OpenRouter routing fields ``ROUTING_FIELDS``
    (``400 invalid_request_error`` otherwise; nothing is forwarded). At most half the API process's handlers (measured
-   on the VM, ``capacity.model_requests``; HOT-42) wait for their upstream or read on the rest of an answer the session
-   stopped reading (step 8) at a time (else ``529 overloaded_error``), so hooks and MCP keep handler slots.
+   on the VM, ``capacity.model_requests``; HOT-42) wait for their upstream or, in a handler that timed out, read on
+   the rest of an answer the session stopped reading (step 8) at a time (else ``529 overloaded_error``), so hooks and
+   MCP keep handler slots.
 3. **Credential** - taken over from the control process (``credential.take``, serialized) into
    ``CredentialStore``. None provisioned (a restart of this process lost it, KOR-09): journal
    ``guest.error credential_missing`` (the runner provisions again or ends the session with
@@ -35,8 +36,8 @@ gateway is the only way to a model provider (nftables lets only the ``platform``
    server-sent events reach Claude Code as they arrive. ``UsageMeter`` reads the usage on the way.
 8. **Journal ``usage``** once per request after the response ended (also for refusals 4-6 and provider errors, and
    for a response that is dropped unread: ``Relay``; for a platform response the session stopped reading, the gateway
-   reads the rest of the upstream answer through ``UsageMeter`` under a model-request slot of step 2, so its final
-   usage and cost still count: ``_drain``), with
+   reads the rest of the upstream answer through ``UsageMeter`` - in the connection's thread, or in a timed-out
+   handler under a model-request slot of step 2 - so its final usage and cost still count: ``_drain``), with
    request/response bytes and status; ``provider_outside_allowlist`` when OpenRouter named a provider outside the
    provisioned list (never blocked, 05 §10.2). OpenRouter ``usage.cost`` is charged against the budget. An error
    answer of the provider whose message says the subscription does not cover the model ("Usage credits are required
@@ -71,7 +72,7 @@ from urllib.parse import urlencode
 from agent_guest import capacity, peer
 from agent_guest.apisock import ApiClient, ApiSockError, AuthLimited
 from agent_guest.gateway_credentials import Credential, CredentialStore, parse_credential
-from agent_guest.routing import Request, Response, json_response, parse_json
+from agent_guest.routing import Request, Response, in_handler, json_response, parse_json
 
 CHUNK = 64 * 1024
 CONNECT_TIMEOUT = 30.0
@@ -559,10 +560,11 @@ class Gateway:
     def _finish(self, stream: _Stream) -> None:
         """Once per forwarded request, however its response ends: read the rest, close, charge, journal ``usage``."""
         if not stream.ended and stream.credential.policy.access == "platform":
-            # The rest is read under a model-request slot (HOT-42), so answers read on for their cost count against
-            # the same limit as requests waiting for their upstream; without a free slot it is closed unread.
+            # The connection's thread holds no handler slot: it reads on as a reading client would. A timed-out
+            # handler holds one: it reads on only under a model-request slot (HOT-42), so hooks and MCP keep their
+            # handler slots, and closes the answer unread while every model-request slot is taken.
             slot = _Slot(self._slots)
-            if slot.take():
+            if not in_handler() or slot.take():
                 try:
                     _drain(stream)
                 finally:
@@ -638,10 +640,10 @@ def _drain(stream: _Stream) -> None:
     The trade-off: a provider that would stop generating when the connection is dropped now finishes the answer, and
     the organization is charged what a session that kept reading would pay - instead of an unknown amount that the
     budget never saw. It reads as such a session would: to the end of the answer, each read bounded by the read
-    timeout, in the thread that holds the connection's slot (``routing.Handler._send``) or the timed-out handler's slot
-    (``routing.Handler._run``), and under one of the gateway's model-request slots (``Gateway._finish``), so these
-    reads are bounded by the same limit as the requests waiting for their upstream. A broken upstream ends it; the
-    cost then stays unknown, as for a relayed answer."""
+    timeout, in the thread that holds the connection's slot (``routing.Handler._send``), or in the timed-out
+    handler's thread (``routing.Handler._run``) under one of the gateway's model-request slots (``Gateway._finish``),
+    so reads on in handlers are bounded by the same limit as the requests waiting for their upstream. A broken
+    upstream ends it; the cost then stays unknown, as for a relayed answer."""
     with contextlib.suppress(OSError, http.client.HTTPException, ValueError):
         while chunk := stream.upstream.read1(CHUNK):
             stream.meter.feed(chunk)
@@ -654,7 +656,8 @@ class Relay:
     last chunk, on a read error, or on ``close()`` - which ``routing.Handler._send`` calls in the connection's thread
     once the sending ended, also when the client went away before or while the body was written, and
     ``routing.Handler._run`` in the handler's thread when the handler timed out after the headers (AUD-01 A-26). A
-    platform answer left before its end is read to its end there while a model-request slot is free (``_drain``). A
+    platform answer left before its end is read to its end there (``_drain``; in the handler's thread only while a
+    model-request slot is free). A
     generator's ``finally`` would not run when the body was never started, because a generator that never started has
     nothing to finish. A body dropped without any of these is finished by a backstop in a thread of its own, which
     closes the upstream unread (the router sends or closes every body, so it does not reach the backstop).
