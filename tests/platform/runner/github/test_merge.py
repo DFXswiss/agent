@@ -18,6 +18,7 @@ from agent_runner.github.op_prechecks import PRECHECKS as GITHUB_PRECHECKS
 from agent_runner.operations import records
 from agent_runner.orgs.db import session as store_session
 from agent_runner.reviews import store
+from agent_runner.reviews.criteria import SEPARATE
 from agent_runner.reviews.executors import EXECUTORS as REVIEW_EXECUTORS
 from agent_runner.reviews.op_prechecks import PRECHECKS as REVIEW_PRECHECKS
 
@@ -287,9 +288,10 @@ def test_the_commits_a_rebase_wrote_belong_to_its_session(
 
         own = await r.run(writer, "review.verdict", {**verdict(head), "number": pull.number})
         assert refused(own) == "rights_denied"
-        assert "separate duties" in own.answer["error"]["message"]  # type: ignore[index]
+        assert SEPARATE in own.answer["error"]["message"]  # type: ignore[index]
         mine = await r.run(writer, "github.merge", {**merge(head), "number": pull.number})
         assert refused(mine) == "rights_denied"
+        assert SEPARATE in mine.answer["error"]["message"]  # type: ignore[index]
         assert (pull.state, pull.merged_sha) == ("open", None)
 
         # a result stored before `written` was recorded names only its new head, which still counts
