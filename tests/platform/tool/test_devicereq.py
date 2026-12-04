@@ -229,17 +229,22 @@ def test_device_choice(tool: Tool, hub: HubFake, account: User) -> None:
     tool.run("device", "assign", "--wg", wg)
     relay(hub).offline.add(min(device, second))
     online = max(device, second)
+    # the hub's preferred device (E-57: online first), the purpose `github_sign_in` for the device flow
     assert tool.run("github", "connect", "--wait", "0")[1]["device_id"] == online
-    relay(hub).offline.add(online)
-    assert tool.run("github", "connect", "--wait", "0")[1]["device_id"] == min(device, second)
-    # the hub lists a device twice (two orgs) and one the logs do not know
+    assert [request.query.get("purpose") for request in hub.requests if request.path == "/v1/me/devices"][-1] == (
+        "github_sign_in"
+    )
+    relay(hub).offline.add(online)  # none online: the hub prefers none, as the web preselects none
+    assert tool.run("github", "connect", "--wait", "0")[1]["error"] == "no_device"
+    # the hub prefers a device the logs do not know: the tool does not use it (its own zero-trust check)
+    row = {"kind": "platform", "org_id": org, "wg_ids": [wg], "last_seen_at": None}
     hub.devices[account.id] = [
-        {"device_id": uuid7(), "online": True},
-        {"device_id": device, "online": False},
-        {"device_id": device, "online": True},
-        {"device_id": 5},
+        {**row, "device_id": uuid7(), "online": True},
+        {**row, "device_id": device, "online": False},
     ]
+    assert tool.run("github", "connect", "--wait", "0")[1]["error"] == "no_device"
     assert tool.run("github", "connect", "--wait", "0", "--device", second)[1]["device_id"] == second
+    hub.devices[account.id] = [{**row, "device_id": device, "online": True}]
     assert tool.run("github", "connect", "--wait", "0")[1]["device_id"] == device
     for refused in (uuid7(), account.id):
         assert tool.run("github", "connect", "--device", refused)[1]["reason"] == "device_not_assigned"

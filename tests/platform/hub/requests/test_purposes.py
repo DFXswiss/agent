@@ -1,0 +1,183 @@
+"""U-HUB-requests (03-api.md section 4.1, E-57): which device serves which purpose. Every row of `GET /v1/me/devices`
+names what its device `can`; with `purpose` the hub orders the rows for it and names the `preferred` device, one rule
+for the web client and the agent tool (`agent_hub.requests.purposes`). The answer of the scene of
+`test_the_hub_prefers_a_device_for_a_login` is the committed fixture
+`contracts/fixtures/api/me-devices.response/valid/purpose.json`, which the web client's and the agent tool's tests
+read."""
+
+from __future__ import annotations
+
+import json
+from datetime import timedelta
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+from agent_hub.requests import purposes
+from tests.platform.hub.credentials.support import Desk
+from tests.platform.hub.github.test_choices import named, produce
+
+FIXTURE = Path(__file__).resolve().parents[4] / "contracts/fixtures/api/me-devices.response/valid/purpose.json"
+NO_CONTRACT = {"contract": False}
+
+
+@pytest.mark.parametrize(
+    ("features", "expected"),
+    [
+        ([], ["github_sign_in"]),  # an older runner announces no GitHub ways: it runs the sign-in as before
+        (["log.admit"], ["github_sign_in"]),
+        (["github.ways"], []),
+        (["github.ways", "github.device_flow"], ["github_sign_in"]),
+        (["github.ways", "github.operator", "github.oauth_app"], ["github_sign_in", "github_oauth_app"]),
+        (["github.ways", "subscriptions"], ["subscription_login"]),
+        (["github.ways", "subscriptions.parallel", "vnc"], []),  # nothing without `subscriptions`
+        (["github.ways", "subscriptions", "vnc"], ["subscription_login"]),  # a screen only with parallel logins
+        (
+            ["github.ways", "subscriptions", "subscriptions.parallel", "vnc"],
+            ["subscription_login", "subscription_parallel", "subscription_screen"],
+        ),
+    ],
+)
+def test_what_a_device_can_serve(features: list[str], expected: list[str]) -> None:
+    assert purposes.can(features) == expected
+
+
+def _row(device: str, *, online: bool, can: list[str], org: str = "o", wgs: tuple[str, ...] = ("w",)) -> dict[str, Any]:
+    return {"device_id": device, "org_id": org, "wg_ids": list(wgs), "online": online, "can": can}
+
+
+def _order(rows: list[dict[str, Any]], purpose: str, **scope: Any) -> tuple[list[str], str | None]:
+    options = {"org": None, "wg": None, "first": None, **scope}
+    ordered, preferred = purposes.choose(rows, purpose, **options)
+    return [item["device_id"] for item in ordered], preferred
+
+
+def test_the_order_and_the_preferred_device() -> None:
+    login = ["subscription_login"]
+    rows = [
+        _row("a", online=True, can=[]),
+        _row("b", online=False, can=login),
+        _row("c", online=True, can=login, wgs=("x",)),
+        _row("d", online=True, can=login),
+        _row("e", online=True, can=[], org="p", wgs=("y",)),
+    ]
+    # the devices that serve the purpose, then online ones, then those of the workgroup, then by ID
+    assert _order(rows, "subscription_login", wg="w") == (["d", "c", "b", "a", "e"], "d")
+    assert _order(rows, "subscription_login") == (["c", "d", "b", "a", "e"], "c")
+    # every device serves a request; only an online one is preferred
+    assert _order(rows, "request", wg="w") == (["a", "d", "c", "e", "b"], "a")
+    assert _order([_row("b", online=False, can=[])], "request") == (["b"], None)
+    assert _order(rows, "github_oauth_app") == (["a", "c", "d", "e", "b"], None)
+    # only the rows of an organization
+    assert _order(rows, "request", org="p") == (["e"], "e")
+    # `in_wg` with a workgroup in the query only
+    ordered, _preferred = purposes.choose(rows, "request", org=None, wg="w", first=None)
+    assert {item["device_id"]: item["in_wg"] for item in ordered} == {
+        "a": True,
+        "b": True,
+        "c": False,
+        "d": True,
+        "e": False,
+    }
+    assert "in_wg" not in purposes.choose(rows, "request", org=None, wg=None, first=None)[0][0]
+
+
+def test_the_pull_status_device() -> None:
+    rows = [
+        _row("a", online=True, can=[], wgs=("x",)),
+        _row("b", online=False, can=[]),
+        _row("c", online=False, can=[], wgs=("x",)),
+    ]
+    # the workgroup's devices, online or not (the read waits for its device)
+    assert _order(rows, "pull_status", wg="w") == (["b", "a", "c"], "b")
+    # the device of the task's main session first, also outside the workgroup
+    assert _order(rows, "pull_status", wg="w", first="c") == (["c", "b", "a"], "c")
+    assert _order([_row("a", online=True, can=[], wgs=("x",))], "pull_status", wg="w") == (["a"], None)
+
+
+def _presence(desk: Desk) -> None:
+    scene, now = desk.scene, desk.hub.clock()
+    with desk.hub.pool.connection() as connection, connection.transaction():
+        connection.execute(
+            "INSERT INTO hub.device_presence (device_id, hub_instance, connected_at, last_heartbeat_at)"
+            " VALUES (%s, 'test', %s, %s), (%s, 'test', %s, %s)",
+            (
+                scene.device.id,
+                now,
+                now - timedelta(seconds=5),
+                scene.other_device.id,
+                now - timedelta(minutes=5),
+                now - timedelta(minutes=2),
+            ),
+        )
+        features = ["github.ways", "github.device_flow", "subscriptions", "subscriptions.parallel"]
+        connection.execute("UPDATE hub.device SET features = %s WHERE id = %s", (features, scene.device.id))
+        connection.execute("UPDATE hub.device SET features = '{}' WHERE id = %s", (scene.other_device.id,))
+
+
+def test_the_hub_prefers_a_device_for_a_login(desk: Desk) -> None:
+    """The online device that runs logins side by side, before the older runner; the answer is the shared fixture."""
+    scene = desk.scene
+    _presence(desk)
+    query = {"purpose": "subscription_login", "wg": scene.wg}
+    answer = scene.writer.browser.get("/v1/me/devices", params=query).json()
+    names = {
+        scene.device.id: "01930014-0000-7000-8000-000000000014",
+        scene.other_device.id: "01930015-0000-7000-8000-000000000015",
+        scene.org: "01930001-0000-7000-8000-000000000001",
+        scene.wg: "01930002-0000-7000-8000-000000000002",
+    }
+    produce(FIXTURE, named(answer, names))
+    assert named(answer, names) == json.loads(FIXTURE.read_text())
+    # without a purpose every row names what it can and nothing is preferred
+    plain = scene.writer.browser.get("/v1/me/devices").json()
+    assert "preferred" not in plain
+    assert {item["device_id"]: item["can"] for item in plain["devices"]} == {
+        scene.device.id: ["github_sign_in", "subscription_login", "subscription_parallel"],
+        scene.other_device.id: ["github_sign_in"],
+    }
+    # only the devices of an organization; the stranger's organization lists none of them
+    elsewhere = scene.writer.browser.get("/v1/me/devices", params={"purpose": "request", "org": scene.stranger.id})
+    assert elsewhere.json() == {"devices": [], "preferred": None}
+
+
+def test_the_device_of_the_task_comes_first_for_a_pull_status(desk: Desk) -> None:
+    scene = desk.scene
+    _presence(desk)
+    task, _session = scene.start_session(scene.other_device)
+    query = {"purpose": "pull_status", "wg": scene.wg, "task": task}
+    answer = scene.writer.browser.get("/v1/me/devices", params=query).json()
+    assert ([item["device_id"] for item in answer["devices"]], answer["preferred"]) == (
+        [scene.other_device.id, scene.device.id],
+        scene.other_device.id,
+    )
+    # a task without a placed session names no device: the workgroup's online device
+    unplaced, _session = scene.start_session(placed=False)
+    answer = scene.writer.browser.get("/v1/me/devices", params={**query, "task": unplaced}).json()
+    assert answer["preferred"] == scene.device.id
+
+
+@pytest.mark.parametrize(
+    ("query", "expected"),
+    [
+        ({"purpose": "everything"}, (400, "request_invalid", "/purpose")),
+        ({"wg": "W"}, (400, "request_invalid", "/purpose")),
+        ({"purpose": "pull_status"}, (400, "request_invalid", "/wg")),
+        ({"purpose": "request", "org": "not-a-uuid"}, (400, "request_invalid", "/org")),
+        ({"purpose": "request", "task": "TASK"}, (404, "not_found", None)),
+        ({"purpose": "request", "task": "STRANGER"}, (404, "not_found", None)),
+    ],
+)
+def test_refused_queries(desk: Desk, query: dict[str, str], expected: tuple[int, str, str | None]) -> None:
+    scene = desk.scene
+    task, _session = scene.start_session()
+    stranger_task = "01930099-0000-7000-8000-000000000099"
+    values = {"W": scene.wg, "TASK": stranger_task, "STRANGER": task}
+    caller = scene.stranger if query.get("task") == "STRANGER" else scene.writer
+    sent = {name: values.get(value, value) for name, value in query.items()}
+    response = caller.browser.get("/v1/me/devices", params=sent, extensions=NO_CONTRACT)
+    status, code, pointer = expected
+    assert (response.status_code, response.json()["error"]) == (status, code)
+    if pointer is not None:
+        assert response.json()["detail"]["pointers"] == [pointer]

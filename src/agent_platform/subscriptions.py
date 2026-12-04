@@ -123,7 +123,6 @@ from agent_runner.crypto.errors import CryptoError
 from agent_runner.crypto.ids import uuid7
 
 KIND = "claude_subscription"
-FEATURE = "subscriptions"
 CONCURRENT = frozenset({"version_conflict", "epoch_stale"})
 REVOKE_AT = "https://claude.ai/settings"
 PRIMARY_NAME = "own sessions"
@@ -145,8 +144,10 @@ ESTIMATE_NOTE = (
     "estimated_percent is an estimate: the provider measures the quota per subscription only; each person's share of"
     " the tokens on the subscription in the window times the measured use of the window"
 )
-PARALLEL = "subscriptions.parallel"
-"""The device keys logins by slot, reads the record's mailbox and knows `account`, `verify`, `click` and `relay`."""
+LOGIN, PARALLEL_LOGIN, SCREEN_LOGIN = "subscription_login", "subscription_parallel", "subscription_screen"
+"""The purposes of `GET /v1/me/devices` for a login (03-api.md section 4.1; the hub computes which device `can`:
+`subscriptions`, with `subscriptions.parallel` - the device keys logins by slot, reads the record's mailbox and knows
+`account`, `verify`, `click` and `relay` - and with `vnc` as well)."""
 CONSENTS = ("terms", "age", "marketing")
 DATE_RE = re.compile(r"^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])$")
 ENTRY_FIELDS = frozenset({"name", "note", "email", "automatic", "mailbox", "orgs", "account"})
@@ -386,31 +387,17 @@ def overview(account: Account) -> dict[str, Any]:
 
 
 def _device(account: Account, device: str | None, *, parallel: bool = False, screen: bool = False) -> Target:
-    """The named device, else an online one that announced `subscriptions` (with `parallel`: also
-    `subscriptions.parallel`; with `screen`: also `vnc`), preferring one that runs logins side by side (module
-    docstring)."""
-    rows = rows_of(account.call("GET", "/v1/me/devices"), "devices")
-    able: dict[str, tuple[bool, bool]] = {}
-    for row in rows:
-        features = row.get("features")
-        if not isinstance(row.get("device_id"), str) or not isinstance(features, list) or FEATURE not in features:
-            continue
-        if (parallel and PARALLEL not in features) or (screen and vnc.FEATURE not in features):
-            continue
-        online, side = able.get(row["device_id"], (False, False))
-        able[row["device_id"]] = (online or row.get("online") is True, side or PARALLEL in features)
-    if device is not None:
-        wanted = uuid_argument(device)
-        if wanted not in able:
-            raise PlatformError("no_device", reason="device_outdated")
-        candidates = [wanted]
-    else:
-        candidates = sorted(able, key=lambda item: (not able[item][0], not able[item][1], item))
-    for candidate in candidates:
-        keys = device_keys(account, candidate)
-        if keys is not None:
-            return candidate, keys, able[candidate][1]
-    raise PlatformError("no_device", reason="device_outdated" if rows else "device_not_assigned")
+    """The named device when it can serve the login, else the one the hub prefers for it (`devicereq.for_purpose`:
+    `subscription_login`, with `parallel` `subscription_parallel`, with `screen` `subscription_screen`; the default
+    workgroup first), with its keys from the verified logs (module docstring)."""
+    purpose = SCREEN_LOGIN if screen else PARALLEL_LOGIN if parallel else LOGIN
+    rows, preferred = devicereq.for_purpose(account, purpose, wg=devicereq.home_wg(account))
+    able = {str(row.get("device_id")): row.get("can") or [] for row in rows}
+    chosen = preferred if device is None else uuid_argument(device)
+    found = None if chosen is None or purpose not in able.get(chosen, []) else devicereq.confirmed(account, chosen)
+    if found is None:
+        raise PlatformError("no_device", reason="device_outdated" if rows else "device_not_assigned")
+    return found[0], found[1], PARALLEL_LOGIN in able[found[0]]
 
 
 def _shown(found: dict[str, Any]) -> dict[str, Any]:

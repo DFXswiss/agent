@@ -2,8 +2,30 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://agent.dfx.swiss/contracts/api/me-devices.request.json",
   "title": "GET /v1/me/devices request",
-  "description": "query parameters",
+  "description": "query parameters: purpose - the hub orders the devices for this purpose and names the preferred one (03-api.md section 4.1, E-57); org - only the devices of this organization; wg - the workgroup the devices are preferred in (required for pull_status); task - the task whose main session's device comes first; org, wg and task only together with purpose",
   "type": "object",
-  "properties": {},
+  "properties": {
+    "purpose": {
+      "type": "string",
+      "enum": [
+        "request",
+        "github_sign_in",
+        "github_oauth_app",
+        "subscription_login",
+        "subscription_parallel",
+        "subscription_screen",
+        "pull_status"
+      ]
+    },
+    "org": {
+      "$ref": "../common.json#/$defs/uuid"
+    },
+    "wg": {
+      "$ref": "../common.json#/$defs/uuid"
+    },
+    "task": {
+      "$ref": "../common.json#/$defs/uuid"
+    }
+  },
   "additionalProperties": false
 }

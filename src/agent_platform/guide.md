@@ -509,7 +509,8 @@ agent-platform pr fix-conflicts https://github.com/<owner>/<name>/pull/<n> # the
 The platform keeps no readable list of pull requests: each link is encrypted with the workgroup's key, and the tool
 opens it on this computer. `details: unavailable` is a link an older runner registered (its task is known, the pull
 request is not), `locked` one under a key your user does not hold. The state (`pull`) comes fresh from an execution
-device that reads GitHub with your user's connection. `merge_state` is `conflict`, `clean`, `checking` (GitHub is
+device that reads GitHub with your user's connection - the one the platform prefers: the task's device, else one of
+the workgroup, online first. `merge_state` is `conflict`, `clean`, `checking` (GitHub is
 still computing it: ask again in a few seconds), `closed` or `merged`; `status_error` names a failed read
 (`github_not_connected`: connect GitHub first, `no_device`, `timeout`). `pr link` never moves a pull request that is
 linked already: it reports the task it belongs to (`created: false`).
@@ -638,7 +639,7 @@ agent-platform github connect              # opens GitHub's device page for your
 agent-platform github connect --request <request_id> --wait 120  # until done
 printf '%s' "$GITHUB_TOKEN" | agent-platform github connect --token -  # an existing token instead (see below)
 agent-platform github disconnect
-agent-platform github accounts             # every GitHub account: own ones, company ones, the defaults (no token)
+agent-platform github accounts             # every GitHub account: own ones, company ones, the defaults, choices (no token)
 agent-platform github connect --identity <identity_id> --signing-key   # reconnect that account, with a signing key
 agent-platform github primary --identity <identity_id>                 # the account used when nothing is chosen
 agent-platform github remove --identity <identity_id>
@@ -665,7 +666,8 @@ there (`revoke_at` names the page).
 (`github accounts`). The primary one is used when nothing else is chosen. A task, a workgroup default or an
 organization default can name another one: the platform takes the task's choice, then the workgroup's default, then
 the organization's default, then the primary account of the human who gave the latest prompt. Defaults can only be
-company accounts. A company account belongs to an organization: only its admins connect one (`github connect --org`);
+company accounts. `choices` of `github accounts` names per workgroup the accounts a task there may choose (`usable`)
+and the one "Automatic" acts with (`automatic`, null: the person's own account), as the platform computes them. A company account belongs to an organization: only its admins connect one (`github connect --org`);
 the device's answer is sealed on this computer for the organization's execution devices only, so afterwards neither
 your user nor you can read it back, and `github accounts` shows it by organization and date only. `--identity` with
 `--org` reconnects that company account. `--signing-key` asks the device for an own SSH signing key of the account

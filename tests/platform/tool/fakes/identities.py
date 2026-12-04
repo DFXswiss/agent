@@ -5,7 +5,8 @@
   further own records and company records live in `records` by ID; `org_epochs` holds each organization's `cred`
   epoch;
 - `GET /v1/me/github-identities`: the own records and the company records of the caller's orgs (newest change
-  first), the defaults of those orgs and of their workgroups;
+  first), the defaults of those orgs and of their workgroups, the enablement and per workgroup the caller has access
+  to the `choices` (with the hub's own rule, `agent_hub.github.identities.choosable`);
 - `GET /v1/github-identities/{id}`: a visible record (own, or a company record of an org the caller is a member of),
   else `404`;
 - `PUT /v1/github-identities/{id}`: an own record signed by the caller under the current `CK` epoch (`409
@@ -26,6 +27,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import Any, cast
 
+from agent_hub.github import identities
 from agent_runner.crypto.credential import verify_credential
 from agent_runner.crypto.errors import CryptoError
 from agent_runner.crypto.log.wraps import CRED, check_cred_wrap, cred_readers
@@ -142,7 +144,33 @@ def install(hub: HubFake) -> None:  # noqa: PLR0915
             if identity in found.records and found.records[identity]["owner_id"] in orgs
             for wg in wg_ids
         ]
-        return 200, {"identities": [meta(row) for row in listed], "defaults": defaults, "enablement": enablement}
+        answer = {"identities": [meta(row) for row in listed], "defaults": defaults, "enablement": enablement}
+        return 200, {**answer, "choices": choices(user, orgs, listed)}
+
+    def choices(user: str, orgs: list[str], listed: list[Json]) -> list[Json]:
+        """`choices` as `agent_hub.github.identities._choices` computes them, with the hub's own rule
+        (`identities.choosable`) over the workgroups the caller has access to."""
+        own = [row["id"] for row in listed if row["owner_kind"] == USER]
+        company = [row for row in listed if row["owner_kind"] == ORG]
+        places = sorted(
+            (wg, org)
+            for org in orgs
+            for wg in hub.orgs[org].log.state.workgroups
+            if hub.orgs[org].log.state.wg_access(user, wg) is not None
+        )
+        made: list[Json] = []
+        for wg, org in places:
+            private = hub.orgs[org].log.state.private
+            enabled = {identity for identity, wgs in found.enabled.items() if wg in wgs}
+            usable = [
+                row["id"]
+                for row in company
+                if not private and identities.choosable(row["owner_id"], org, enabled=row["id"] in enabled)
+            ]
+            named = [found.defaults.get(key, {}).get("identity_id") for key in (("wg", wg), (ORG, org))]
+            automatic = None if private else next((item for item in named if item in enabled), None)
+            made.append({"wg_id": wg, "usable": own + usable, "automatic": automatic})
+        return made
 
     def enable(request: Request, body: Json, identity: str) -> tuple[int, Any]:
         """`PUT /v1/github-identities/{id}/workgroups` (ADR-113): admins of the owning org, company records only."""
