@@ -529,24 +529,42 @@ def test_an_answer_the_client_stops_reading_is_metered_and_charged_to_its_end(
         assert secret not in err
 
 
-def test_the_rest_of_an_answer_is_read_at_most_to_its_bound(
-    raw_upstream: Callable[..., Any],
-    provision: Provision,
-    api: Api,
-    context: ControlContext,
-    monkeypatch: pytest.MonkeyPatch,
+def test_an_upstream_that_breaks_while_the_rest_is_read_still_records_usage(
+    raw_upstream: Callable[..., Any], provision: Provision, api: Api, context: ControlContext
 ) -> None:
-    """The rest of an answer the client stopped reading is read up to ``MAX_USAGE_JSON`` bytes only; then the
-    upstream is closed and the usage written with what was read."""
-    monkeypatch.setattr(gateway_module, "MAX_USAGE_JSON", 1)
-    upstream = raw_upstream(hold=True)
+    """The upstream breaks off mid-chunk while the gateway reads the rest of an answer the client stopped reading: the
+    reading ends there and the usage is written with what was read (no final cost arrived)."""
+    upstream = raw_upstream(hold_cut=True)
     provision("platform", upstream.url)
     stop_reading_after_message_start(api)
     upstream.release()
     [usage] = wait_for_usage(context, 1)
-    assert (usage["input_tokens"], "cost_usd" in usage) == (5, False)
-    assert upstream.closed.wait(10)
-    assert not upstream.completed.is_set()
+    assert (usage["status"], usage["input_tokens"], usage["output_tokens"], "cost_usd" in usage) == (200, 5, 1, False)
+    assert upstream.completed.wait(10)
+
+
+def test_a_body_never_handed_to_a_connection_is_read_to_its_end(
+    raw_upstream: Callable[..., Any], provision: Provision, context: ControlContext, api: Api
+) -> None:
+    """A handler that timed out after the upstream headers drops the body without sending it: the finish runs in a
+    thread of its own and still reads the answer to its end, so its cost is journaled."""
+    upstream = raw_upstream(hold=True)
+    provision("platform", upstream.url)
+    request = routing.Request(
+        method="POST",
+        path=MESSAGES,
+        query={"beta": "true"},
+        headers=email.message_from_string(f"Authorization: Bearer {SESSION_TOKEN}\n\n"),
+        stream=io.BytesIO(json.dumps(messages(DEEPSEEK)).encode()),  # type: ignore[arg-type]
+    )
+    gateway = gateway_module.Gateway(ApiClient(context.config.api_socket))
+    response = gateway.forward(request, "/v1/messages", record_usage=True)
+    assert isinstance(response.body, gateway_module.Relay)
+    del response  # dropped unread: the finalizer starts the finish
+    upstream.release()
+    [usage] = wait_for_usage(context, 1)
+    assert (usage["status"], usage["response_bytes"], usage["cost_usd"]) == (200, 0, HOLD_COST)
+    assert upstream.completed.wait(10)
 
 
 def test_upstream_abort_breaks_the_client_stream(

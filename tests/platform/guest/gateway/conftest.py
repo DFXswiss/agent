@@ -222,7 +222,8 @@ class RawUpstream:
 
     ``hold``: SSE headers and ``message_start``, then (after ``release``) 40 ping chunks over one second and the final
     ``message_delta`` with ``output_tokens`` 7 and cost ``HOLD_COST`` (``completed`` is set), unless the gateway hangs
-    up first (``closed`` is set). ``cut``: a chunk shorter than announced, then the connection drops. ``silent``: reads
+    up first (``closed`` is set). ``hold_cut``: as ``hold``, but instead of the final events a chunk shorter than
+    announced, then the connection drops. ``cut``: a chunk shorter than announced, then the connection drops. ``silent``: reads
     the request and closes without an answer. ``plain``: a JSON answer without ``Content-Type`` and ``request-id``,
     with a repeated header, a cookie and a cache header.
     """
@@ -270,7 +271,10 @@ class RawUpstream:
             self._read_request(connection)
             getattr(self, f"_{self.mode}")(connection)
 
-    def _hold(self, connection: socket.socket) -> None:
+    def _hold_cut(self, connection: socket.socket) -> None:
+        self._hold(connection, final=False)
+
+    def _hold(self, connection: socket.socket, *, final: bool = True) -> None:
         start = {"type": "message_start", "message": {"usage": {"input_tokens": 5, "output_tokens": 1}}}
         event = f"event: message_start\ndata: {json.dumps(start)}\n\n".encode()
         connection.sendall(
@@ -287,7 +291,10 @@ class RawUpstream:
             for _ in range(40):
                 connection.sendall(b"%x\r\n%s\r\n" % (len(ping), ping))
                 time.sleep(0.025)
-            connection.sendall(b"%x\r\n%s\r\n0\r\n\r\n" % (len(end_bytes), end_bytes))
+            if final:
+                connection.sendall(b"%x\r\n%s\r\n0\r\n\r\n" % (len(end_bytes), end_bytes))
+            else:
+                connection.sendall(b"64\r\nevent: mes")  # a chunk shorter than announced, then the connection drops
             self.completed.set()
         except OSError:
             self.closed.set()
@@ -313,8 +320,11 @@ class RawUpstream:
 def raw_upstream() -> Iterator[Callable[..., RawUpstream]]:
     started: list[RawUpstream] = []
 
-    def start(*, hold: bool = False, cut: bool = False, silent: bool = False, plain: bool = False) -> RawUpstream:
-        mode = next(name for name, on in (("hold", hold), ("cut", cut), ("silent", silent), ("plain", plain)) if on)
+    def start(
+        *, hold: bool = False, hold_cut: bool = False, cut: bool = False, silent: bool = False, plain: bool = False
+    ) -> RawUpstream:
+        modes = (("hold", hold), ("hold_cut", hold_cut), ("cut", cut), ("silent", silent), ("plain", plain))
+        mode = next(name for name, on in modes if on)
         upstream = RawUpstream(mode)
         started.append(upstream)
         return upstream

@@ -59,8 +59,9 @@ Small decisions of the gateway/MCP package (05-runner.md §10.2–§10.5, §4.2,
 13. Response: status and body unchanged, chunks of at most 64 KiB via `read1`; headers except hop-by-hop,
     `content-length`, `cache-control`, `date`, `server`, `set-cookie`; repeated headers are joined with `, `.
     An upstream that breaks mid-stream breaks the client stream too (no clean end-of-stream that would hide the
-    failure); when a client hangs up, the gateway reads the rest of the upstream answer (at most 16 MiB) for its
-    usage and cost, then closes it, so the request is charged against the budget. Both still write the usage record.
+    failure); when a client hangs up, the gateway reads the rest of the upstream answer for its usage and cost in the
+    connection's own thread, as if the client still read it, then closes it, so the request is charged against the
+    budget. Both still write the usage record.
 14. Usage: SSE `message_start` (usage, `provider`) and `message_delta` (cumulative usage, `cost`,
     `output_tokens_details.thinking_tokens`), JSON `usage`/`provider`; events over 1 MiB and JSON bodies over 16 MiB
     are not parsed (forwarded anyway). `request_id` from `request-id`, `x-request-id` or `x-generation-id`, else
@@ -116,9 +117,10 @@ Small decisions of the gateway/MCP package (05-runner.md §10.2–§10.5, §4.2,
       belongs to GST-07, which adds the remaining tools and the call accounting.
     - MCP waits of 20 s (route 35 s) against "handlers time out after 10 s" of 05 §5.1: 03 §12 sets 20/30 s for MCP
       waits explicitly and GST-01 decision 11 resolved the conflict in favour of route-specific limits.
-    - Budget overrun by parallel requests and cost of streams that end before `message_delta` are not charged in the
-      guest: the budget is a daily organization limit maintained by the runner from the usage records (RUN-12); the
-      guest check only stops further requests once the limit is known to be reached.
+    - Budget overrun by parallel requests is not charged in the guest: the budget is a daily organization limit
+      maintained by the runner from the usage records (RUN-12); the guest check only stops further requests once the
+      limit is known to be reached. A stream the session stops reading is read to its end for its `message_delta`
+      (decision 13), so its cost is charged; only an upstream that breaks before `message_delta` leaves it unknown.
     - Other HTTP methods (`PATCH`, `OPTIONS`) under `/model` get `404 {"error":"not_found"}` from `http.server` without
       `guest.error`: adding methods to the shared handler would change GST-01's behaviour for every route.
     - Usage of a response that is never iterated (handler timeout after the headers, client gone before the first

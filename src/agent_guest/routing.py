@@ -15,6 +15,8 @@ Routes are data (``Route``) contributed by the discovered modules ``control_rout
   other exception is logged to stderr and answered ``503 unavailable`` without exception text
 * ``handler_timeout`` (API process: 10 s) bounds a handler; after it the client gets ``503 unavailable`` (or the
   route's ``on_timeout`` answer: the closed answer of a decision hook, HOT-51 stage 2)
+* a streamed body with a ``close()`` is closed in the connection's thread once its sending ends, also when the client
+  went away (the model gateway then reads the rest of the answer for its usage, GST-04 decision 13)
 """
 
 from __future__ import annotations
@@ -405,6 +407,14 @@ class Handler(BaseHTTPRequestHandler):
             return error_response(HttpError("unavailable"))
 
     def _send(self, response: Response) -> None:
+        try:
+            self._write(response)
+        finally:
+            close = getattr(response.body, "close", None)
+            if close is not None:
+                close()
+
+    def _write(self, response: Response) -> None:
         self.send_response(response.status)
         self.send_header("Content-Type", response.content_type)
         self.send_header("Cache-Control", "no-store")
