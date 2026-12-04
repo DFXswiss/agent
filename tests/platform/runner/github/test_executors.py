@@ -431,13 +431,18 @@ def test_create_pull_request_with_a_race_that_left_nothing_open(store_dsn: str) 
 
 
 def test_create_pull_request_on_a_retry_keeps_the_pull_request_its_earlier_attempt_opened(store_dsn: str) -> None:
-    pull = {"number": 9, "html_url": "https://github.com/o/r/pull/9", "id": 90, "draft": True}
+    url = "https://github.com/o/r/pull/9"
+    pull = {"number": 9, "html_url": url, "id": 90, "draft": True, "title": "T", "body": "B"}
     listed: list[dict[str, Any]] = [
-        # the identity's own account opened it, GitHub's clock 4.5 s behind the device's (within the accepted skew):
-        # its earlier attempt
+        # the identity's own account opened it with the operation's title, body and draft flag, GitHub's clock 4.5 s
+        # behind the device's (within the accepted skew): its earlier attempt
         {**pull, "created_at": "2026-12-04T09:59:56Z", "user": {"id": 42}},
         # opened before the operation reached the runner (beyond the skew), by the same account: not this operation's
         {**pull, "created_at": "2026-12-04T09:59:55Z", "user": {"id": 42}},
+        # another title, body or draft flag than the operation sent: not this operation's
+        {**pull, "created_at": "2026-12-04T10:00:01Z", "user": {"id": 42}, "title": "Other"},
+        {**pull, "created_at": "2026-12-04T10:00:01Z", "user": {"id": 42}, "body": None},
+        {**pull, "created_at": "2026-12-04T10:00:01Z", "user": {"id": 42}, "draft": False},
         # opened by another account, or GitHub names no author or no time: not this operation's
         {**pull, "created_at": "2026-12-04T10:00:01Z", "user": {"id": 43}},
         {**pull, "created_at": "2026-12-04T10:00:01Z"},
@@ -456,15 +461,15 @@ def test_create_pull_request_on_a_retry_keeps_the_pull_request_its_earlier_attem
             env.context.github_options = GitHubOptions(transport=httpx.MockTransport(handle))
             env.hub.records[(ALICE, "github")] = make_record(github_body())
             await env.add_ck()
-            params = {"repo": "o/r", "head": "h", "base": "main", "title": "T", "draft": True}
+            params = {"repo": "o/r", "head": "h", "base": "main", "title": "T", "body": "B", "draft": True}
             retry = {"attempt": 2, "created_at": datetime(2026, 12, 4, 10, 0, 0, 500000, tzinfo=UTC)}
             mine = {"number": 9, "url": "https://github.com/o/r/pull/9", "id": 90, "draft": True}
             assert await execute(env, "github.create_pull_request", params, **retry) == mine
-            for _ in range(4):
+            for _ in range(7):
                 found = await execute(env, "github.create_pull_request", params, **retry)
-                assert found == {**mine, "existing": True}
+                assert {**found, "draft": True} == {**mine, "existing": True}
             listing, account = "GET /repos/o/r/pulls", "GET /user"
-            assert paths == [listing, account, listing, listing, account, listing, account, listing]
+            assert paths == [listing, account, *[listing] * 4, listing, account, listing, account, listing]
 
     asyncio.run(main())
 
