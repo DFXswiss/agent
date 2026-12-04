@@ -428,19 +428,23 @@ class Turns:
         self.turned.add(key)
         if newest is not None:
             # the result is kept now, from the instruction's own transcript turn (KONZEPT E-56); its row is read again
-            # here, not taken from the tick's survey
-            async with self.env.transaction() as conn:
-                current = await instructions.get(conn, newest.operation_id) or newest
-                found = await results.final(
-                    conn,
-                    self.env.storage_key,
-                    child,
-                    current.result_message,
-                    floor=current.turn_floor,
-                    ceiling=current.turn_ceiling,
-                    ceiling_message=current.ceiling_message,
-                )
-                await instructions.result_message(conn, newest.operation_id, found[1])
+            # here, not taken from the tick's survey. A failure leaves the end unhandled, for the next tick.
+            try:
+                async with self.env.transaction() as conn:
+                    current = await instructions.get(conn, newest.operation_id) or newest
+                    found = await results.final(
+                        conn,
+                        self.env.storage_key,
+                        child,
+                        current.result_message,
+                        floor=current.turn_floor,
+                        ceiling=current.turn_ceiling,
+                        ceiling_message=current.ceiling_message,
+                    )
+                    await instructions.result_message(conn, newest.operation_id, found[1])
+            except BaseException:
+                self.turned.discard(key)
+                raise
             self.texts[key] = found[0]
         instruction = "-" if newest is None else newest.operation_id
         self.c.line(f"turn_ended child_session_id={child.id} instruction_id={instruction}")

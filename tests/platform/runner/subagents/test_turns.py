@@ -21,7 +21,7 @@ from agent_runner.crypto.ids import uuid7
 from agent_runner.guestlink.errors import GuestRefused, GuestUnreachable
 from agent_runner.operations.extensions import OperationContext, OperationFailed, prechecks
 from agent_runner.prompts.resume import RESUMED, RETRY, TERMINAL_WAKE
-from agent_runner.subagents import instructions, session_state, store, target_checks, turns
+from agent_runner.subagents import instructions, results, session_state, store, target_checks, turns
 from agent_runner.subagents.controller import GRACE_S, SETTLE_S, Subagents, ping_id
 from agent_runner.subagents.instructions import Instruction
 from agent_runner.terminal import attached
@@ -676,6 +676,40 @@ def test_a_turn_count_that_began_again_keeps_the_instructions_answer(rig: Rig) -
         assert (answer["final_text"], answer["instruction_id"]) == ("Second answer.", op.id)
         assert await bounds(found, op.id) == (6, 7, "msg_b")
         assert await bounds(found, first) == (1, 6, "msg_a")
+
+    run(rig, body)
+
+
+def test_a_turn_end_whose_result_could_not_be_kept_is_handled_on_the_next_tick(
+    rig: Rig, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Reading and keeping the result fails once (a busy store): the end stays unhandled, so the next tick keeps the
+    result and pings the parent - the end is not marked handled before its result is kept."""
+
+    async def body(env: Any) -> None:
+        found = await setup(env)
+        parent, child, first = await full_child(found)
+        await found.output(child, "Answer.", "msg_a")
+        await turn_ends(found, child)
+        real = results.final
+        calls: list[int] = []
+
+        async def failing_once(*args: Any, **kwargs: Any) -> tuple[str, str | None]:
+            calls.append(1)
+            if len(calls) == 1:
+                raise RuntimeError("store busy")
+            found_result: tuple[str, str | None] = await real(*args, **kwargs)
+            return found_result
+
+        monkeypatch.setattr(results, "final", failing_once)
+        await settle_turn(found)
+        assert any(f"end_failed child_session_id={child} error=RuntimeError" in line for line in found.lines)
+        assert found.pinged == []
+        await found.tick()
+        assert [p.ping_id for p in found.pinged] == [turns.ping_id(child, first)]
+        assert await bounds(found, first) == (1, None, "msg_a")
+        answer = await result(found, parent, child)
+        assert (answer["final_text"], answer["instruction_id"]) == ("Answer.", first)
 
     run(rig, body)
 
