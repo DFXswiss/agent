@@ -94,5 +94,5 @@ def remove(context: HubContext, principal: Principal, credential_text: str) -> d
                 detail={"passkey_id": credential_reference(credential_id)},
             ),
         )
-    publish_rows(notices)
+    publish_rows(notices, context.pool)
     return {}

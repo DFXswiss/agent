@@ -47,6 +47,7 @@ from agent_hub.http.routing import HubRouter
 from agent_hub.me import recovery_code
 from agent_hub.me.recovery_code import RecoveryAssertion
 from agent_hub.notifications.rules import Notification, publish_rows
+from agent_hub.push.store import unread as unread_count
 from agent_hub.stream.publish import hint
 
 router = HubRouter()
@@ -121,11 +122,8 @@ def load_me(context: HubContext, user_id: uuid.UUID) -> dict[str, Any]:
         roles = connection.execute(
             "SELECT role FROM hub.platform_role WHERE user_id = %s AND revoked_seq IS NULL ORDER BY role", (user_id,)
         ).fetchall()
-        unread = connection.execute(
-            # account notifications (KOR-24) are not counted: a web client of before KOR-24 cannot list them
-            "SELECT count(*) FROM hub.notification WHERE recipient_id = %s AND read_at IS NULL AND org_id IS NOT NULL",
-            (user_id,),
-        ).fetchone()
+        # account notifications (KOR-24) are not counted: a web client of before KOR-24 cannot list them
+        unread = unread_count(connection, user_id)
         passkeys = connection.execute(
             "SELECT credential_id, created_at, last_used_at, prf_seen FROM hub.passkey"
             " WHERE user_id = %s AND removed_at IS NULL ORDER BY created_at DESC, credential_id DESC",
@@ -147,7 +145,7 @@ def load_me(context: HubContext, user_id: uuid.UUID) -> dict[str, Any]:
             for org_id, role, private, default_wg, head_seq, head_hash in orgs
         ],
         "platform_roles": [role for (role,) in roles],
-        "unread_notifications": int(cast(tuple[int], unread)[0]),
+        "unread_notifications": unread,
         "passkeys": [
             {
                 "credential_id": b64url_encode(bytes(credential_id)),
@@ -249,7 +247,7 @@ def put_bundle(
             # an agent overwrote the bundle slot of a passkey (KOR-24)
             target = credential_reference(credential_id)
             notices = account_change(connection, user_id, "bundle_replaced", now, target=target)
-    publish_rows(notices)
+    publish_rows(notices, context.pool)
     return {}
 
 

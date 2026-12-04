@@ -51,7 +51,8 @@ Whiteboards on three levels, history, notification center (06-web.md sections 1,
 11. **Unread count.** The bell starts from `unread_notifications` of `GET /v1/me`; a live row that is new and unread adds
     one, marking read subtracts, "Mark all read" sets 0. The adjusted count remembers the profile count it started from
     and wins while the profile reports the same number (a profile copy, e.g. after saving the language), a different
-    number from the hub replaces it.
+    number from the hub replaces it. Replaced on 2026-12-04 (rule E-57): the hub counts; the bell shows the `unread` of
+    the newest `notification` frame or read answer instead of adding and subtracting (06-web.md §6.2).
 12. **Live notifications of other orgs.** The hub sends a `notification` frame only on streams of its org; rows of other
     orgs appear in the center (list) and in the badge after the next `GET /v1/me`, not as toasts.
 13. **Texts.** Built client-side from the kind and names decrypted from verified events (`org.profile`, `wg.profile`,

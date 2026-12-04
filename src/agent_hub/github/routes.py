@@ -56,7 +56,7 @@ from agent_hub.errors import HubError
 from agent_hub.github import identities
 from agent_hub.http.context import Context, CurrentPrincipal, HubContext
 from agent_hub.http.routing import EVENT_BATCH_BYTES, HubRouter
-from agent_hub.notifications.rules import Notification, publish_rows
+from agent_hub.notifications.rules import Notification, publish_rows_async
 from agent_hub.orgs import rights
 from agent_hub.orgs.routes import parse_id, user_id
 from agent_hub.requests.store import authorizes_write, request_org
@@ -146,11 +146,11 @@ def _owner(connection: Any, owner_id: UUID, user: UUID) -> records.Owner:
     return records.Owner(owner_id, records.ORG)
 
 
-def _after_change(change: records.Change, owner: UUID, account: list[Notification]) -> None:
+async def _after_change(context: HubContext, change: records.Change, owner: UUID, account: list[Notification]) -> None:
     notices.hint_devices(change.devices, owner)
     for recipient in sorted(change.recipients):
         publish(Audience("device", UUID(recipient)), "wraps", {})
-    publish_rows(account)
+    await publish_rows_async(context, account)
 
 
 @router.get("/v1/me/github-identities", auth="browser", right="user", read_resource="me.github_identities")
@@ -187,7 +187,7 @@ async def put_identity(context: Context, principal: CurrentPrincipal, id: str, b
         return change, owner, account_change(connection, user, "credential_changed", now, target=GITHUB)
 
     change, owner, account = await _in_transaction(context, work)
-    _after_change(change, owner.id, account)
+    await _after_change(context, change, owner.id, account)
     return {"version": change.version}
 
 
@@ -214,7 +214,7 @@ async def delete_identity(context: Context, principal: CurrentPrincipal, id: str
         return change, identity, account_change(connection, user, "credential_changed", now, target=GITHUB)
 
     change, identity, account = await _in_transaction(context, work)
-    _after_change(change, identity.owner.id, account)
+    await _after_change(context, change, identity.owner.id, account)
     return {}
 
 
@@ -233,7 +233,7 @@ async def put_primary(context: Context, principal: CurrentPrincipal, id: str, bo
         return change, account_change(connection, user, "credential_changed", now, target=GITHUB)
 
     change, account = await _in_transaction(context, work)
-    _after_change(change, user, account)
+    await _after_change(context, change, user, account)
     return {}
 
 

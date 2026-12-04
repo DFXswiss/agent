@@ -2,12 +2,14 @@
 // notification rows (`GET /v1/notifications` pages and live `notification` frames), the load state of the list, the
 // unread count of the bell and the live toasts.
 //
-// Unread count: `GET /v1/me` carries `unread_notifications`; a live frame of a new unread row adds one, marking read
-// subtracts. The adjusted count remembers the profile count it started from (`base`): as long as the profile reports
-// that same number the adjusted count wins (a profile copy with unchanged count, e.g. after saving the language), a
-// different number from the hub replaces it.
+// Unread count (rule E-57: the hub counts, the client shows its number): `GET /v1/me` carries `unread_notifications`,
+// every `notification` frame and the answer of `POST /v1/notifications/read` the hub's `unread` at that moment. The
+// latest of them is shown; it remembers the profile count it arrived with (`base`): as long as the profile reports that
+// same number the later count wins (a profile copy with unchanged count, e.g. after saving the language), a different
+// number from a newer profile replaces it.
 import { isRecord } from '../../registry';
 import type { FrameHandlers } from '../../net/frames';
+import { type Level, LEVELS } from '../../whiteboards/location';
 import type { Slice, Store, StoreState } from '../store';
 
 export const NOTIFICATION_KINDS = [
@@ -33,17 +35,40 @@ export const NOTIFICATION_KINDS = [
 ] as const;
 
 /** The account-level kind (no org): an account-changing action of one of the user's agents (11-agent-access.md
- *  section 8); `ref` is `<action>:<agent id>`. */
+ *  section 8); its detail is `{action, agent, target}`. */
 export const ACCOUNT_KIND = 'agent.account_change';
-/** The other account-level kind: a request to the operator (ADR-079); `ref` is `<reason>:<org id>`. */
+/** The other account-level kind: a request to the operator (ADR-079); its detail is `{reason, org}`. */
 export const OPERATOR_KIND = 'operator.request';
-/** An account-level kind as well: a subscription of the user needs its owner; `ref` is
- *  `<blocker>:<subscription id>:<cause>`. */
+/** An account-level kind as well: a subscription of the user needs its owner; its detail is
+ *  `{blocker, subscription, cause}`. */
 export const SUBSCRIPTION_KIND = 'subscription.attention';
 const ACCOUNT_KINDS: readonly string[] = [ACCOUNT_KIND, OPERATOR_KIND, SUBSCRIPTION_KIND];
 
 /** At most this many toasts at a time (the oldest leaves first). */
 export const MAX_TOASTS = 3;
+
+/** Where opening a row leads (`notification_target` of `contracts/api/objects.json`), as the hub names it. */
+export interface NotificationTarget {
+  readonly kind: string;
+  readonly org?: string;
+  readonly wg?: string;
+  readonly task?: string;
+  readonly level?: Level;
+  readonly subscription?: string;
+}
+
+/** The IDs each target kind needs; a target without them is refused like a malformed row. */
+export const TARGET_IDS: Readonly<Record<string, readonly ('org' | 'wg' | 'task')[]>> = {
+  subscriptions: [],
+  settings: [],
+  board: ['org'],
+  task: ['org', 'task'],
+  org: ['org'],
+  members: ['org'],
+  devices: ['org'],
+  workgroups: ['org'],
+  workgroup_settings: ['org', 'wg'],
+};
 
 /** One row (`notification_row` of `contracts/api/objects.json`). */
 export interface NotificationRow {
@@ -53,7 +78,11 @@ export interface NotificationRow {
   readonly org_id: string | null;
   readonly wg_id: string | null;
   readonly task_id: string | null;
+  /** Kept by the hub for clients of before E-57; this client reads `detail`. */
   readonly ref: string | null;
+  /** The hub's split of the reference (`core/notifications/text.ts`); null when the hub could not split it. */
+  readonly detail: Readonly<Record<string, unknown>> | null;
+  readonly target: NotificationTarget;
   readonly created_at: string;
   readonly read_at: string | null;
 }
@@ -87,6 +116,20 @@ export const slice: Slice<'notifications'> = {
 const isId = (value: unknown): value is string => typeof value === 'string' && value !== '';
 const isIdOrNull = (value: unknown): boolean => value === null || isId(value);
 
+function isTarget(value: unknown): value is NotificationTarget {
+  if (!isRecord(value) || typeof value.kind !== 'string' || !Object.hasOwn(TARGET_IDS, value.kind)) return false;
+  const optional = ['org', 'wg', 'task', 'subscription'].every(
+    (name) => value[name] === undefined || isId(value[name]),
+  );
+  const level = value.level === undefined || LEVELS.includes(value.level as Level);
+  // a board names its level and the workgroup (and task) the level needs
+  const board =
+    value.kind !== 'board' ||
+    value.level === 'org' ||
+    (isId(value.wg) && (value.level === 'workgroup' || (value.level === 'task' && isId(value.task))));
+  return optional && level && board && TARGET_IDS[value.kind]!.every((name) => isId(value[name]));
+}
+
 export function isNotificationRow(value: unknown): value is NotificationRow {
   return (
     isRecord(value) &&
@@ -96,15 +139,27 @@ export function isNotificationRow(value: unknown): value is NotificationRow {
     isIdOrNull(value.wg_id) &&
     isIdOrNull(value.task_id) &&
     isIdOrNull(value.ref) &&
+    (value.detail === null || isRecord(value.detail)) &&
+    isTarget(value.target) &&
     typeof value.created_at === 'string' &&
     (value.read_at === null || typeof value.read_at === 'string')
   );
 }
 
+/** A text field of the row's detail, '' when the hub sent none. */
+export function detailText(row: Pick<NotificationRow, 'detail'>, name: string): string {
+  const value = row.detail?.[name];
+  return typeof value === 'string' ? value : '';
+}
+
+/** A count the hub sent (`unread`), null for anything else. */
+export function hubCount(value: unknown): number | null {
+  return Number.isSafeInteger(value) && (value as number) >= 0 ? (value as number) : null;
+}
+
 /** `unread_notifications` of the `GET /v1/me` body (0 when absent). */
 export function profileUnread(state: StoreState): number {
-  const count = state.me.profile?.unread_notifications;
-  return Number.isSafeInteger(count) && (count as number) >= 0 ? (count as number) : 0;
+  return hubCount(state.me.profile?.unread_notifications) ?? 0;
 }
 
 /** The bell's count (module comment). */
@@ -114,9 +169,9 @@ export function selectUnread(state: StoreState): number {
   return unread !== null && unread.base === base ? unread.count : base;
 }
 
-function withUnread(state: StoreState, notifications: NotificationsState, delta: number | 'zero'): NotificationsState {
-  const count = delta === 'zero' ? 0 : Math.max(0, selectUnread(state) + delta);
-  return { ...notifications, unread: { count, base: profileUnread(state) } };
+/** The hub's newest count; null (no number from the hub) keeps the shown one. */
+function withUnread(state: StoreState, notifications: NotificationsState, count: number | null): NotificationsState {
+  return count === null ? notifications : { ...notifications, unread: { count, base: profileUnread(state) } };
 }
 
 /** Rows newest first (`created_at`, then ID, both descending). */
@@ -145,16 +200,18 @@ export function setListError(store: Store, code: string): void {
   store.update('notifications', (state) => ({ ...state, list: { ...state.list, status: 'error', code } }));
 }
 
-/** A live notification: a new unread row counts and opens a toast; a known row is only updated. */
+/** A live notification: the bell takes the frame's `unread`; a new unread row opens a toast, a known row is only
+ *  updated. */
 export function receive(store: Store, data: unknown): void {
   if (!isNotificationRow(data)) return;
+  const { unread, ...row } = data as NotificationRow & { readonly unread?: unknown };
   const whole = store.getState();
   store.update('notifications', (state) => {
-    const known = Object.hasOwn(state.rows, data.notification_id);
-    const rows = { ...state.rows, [data.notification_id]: data };
-    if (known || data.read_at !== null) return { ...state, rows };
-    const toasts = [...state.toasts, data.notification_id].slice(-MAX_TOASTS);
-    return { ...withUnread(whole, state, 1), rows, toasts };
+    const known = Object.hasOwn(state.rows, row.notification_id);
+    const counted = withUnread(whole, state, hubCount(unread));
+    const rows = { ...state.rows, [row.notification_id]: row };
+    if (known || row.read_at !== null) return { ...counted, rows };
+    return { ...counted, rows, toasts: [...state.toasts, row.notification_id].slice(-MAX_TOASTS) };
   });
 }
 
@@ -168,26 +225,24 @@ export function selectSubscriptionSignal(state: StoreState): string | null {
   return newest?.notification_id ?? null;
 }
 
-/** Marks rows read (the hub accepted `POST /v1/notifications/read`); the count drops by the rows that were unread. */
-export function markRead(store: Store, ids: readonly string[], at: string): void {
+/** Marks rows read (the hub accepted `POST /v1/notifications/read`); the bell takes the answer's `unread`. */
+export function markRead(store: Store, ids: readonly string[], at: string, unread: number | null): void {
   const whole = store.getState();
   store.update('notifications', (state) => {
-    const unread = ids.filter((id) => state.rows[id]?.read_at === null);
-    if (unread.length === 0) return state;
     const rows = { ...state.rows };
-    for (const id of unread) rows[id] = { ...rows[id]!, read_at: at };
-    return { ...withUnread(whole, state, -unread.length), rows };
+    for (const id of ids.filter((item) => state.rows[item]?.read_at === null)) rows[id] = { ...rows[id]!, read_at: at };
+    return { ...withUnread(whole, state, unread), rows };
   });
 }
 
-/** Every row read and the count 0 (`{all:true}`). */
-export function markAllRead(store: Store, at: string): void {
+/** Every row read (`{all:true}`); the bell takes the answer's `unread`. */
+export function markAllRead(store: Store, at: string, unread: number | null): void {
   const whole = store.getState();
   store.update('notifications', (state) => {
     const rows = Object.fromEntries(
       Object.entries(state.rows).map(([id, row]) => [id, row.read_at === null ? { ...row, read_at: at } : row]),
     );
-    return { ...withUnread(whole, state, 'zero'), rows };
+    return { ...withUnread(whole, state, unread), rows };
   });
 }
 

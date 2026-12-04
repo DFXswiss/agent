@@ -1,0 +1,257 @@
+"""The structured detail and the target of a notification row (03-api.md section 4.9, rule E-57 of KONZEPT: a business
+figure, state or rule is computed once, by the hub).
+
+A row keeps its content-free reference `ref` (for clients of before E-57); the hub splits it once into `detail`, an
+object of checked IDs and words per kind, and names `target`, where opening the row leads. Clients show the hub's
+values and split nothing themselves.
+
+| kind | `ref` | `detail` |
+|---|---|---|
+| `whiteboard.entry` | the entry | `{entry}` |
+| `task.idle`, `task.failed`, `rotation.required` | none | `{}` |
+| `task.attention` | `<category>:<reason>:<seq or wg>` | `{category, reason, occasion}` (`occasion` the seq or `wg`) |
+| `task.reply` | the entry, or `completed` | `{completed: false, entry}` / `{completed: true}` |
+| `prompt.waiting_for_device` | the prompt event | `{prompt}` |
+| `invite.accepted` | the subject (user or device) | `{subject}` |
+| `org.admitted` | the admitting admin | `{admin}` |
+| `device.needed` | the workgroup | `{wg}` |
+| `model.switched` | `<from>:<to>:<until or empty>` | `{from, to, until}` (`until` null without a release) |
+| `agent.account_change` | `<action>:<agent or empty>:<target>` | `{action, agent, target}` (`agent` null for none) |
+| `operator.request` | `<reason>:<org>` | `{reason, org}` |
+| `support.release` | `grant:read`, `grant:write`, `revoke` | `{change}` (`read`, `write`, `revoke`) |
+| `support.access` | the support person | `{person}` |
+| `support.people` | `joined:<user>`, `left:<user>` | `{change, user}` |
+| `subscription.attention` | `<blocker>:<subscription>:<cause>` | `{blocker, subscription, cause}` |
+
+`detail` is null when the row's `ref` does not have the form of its kind (a row written by an older hub). `target` is
+`{kind, ...}` with the IDs the route needs: `subscriptions` (`subscription` when known: its login), `settings` (every
+other account-level row), `board` (`level`, `org`, `wg`, `task` as the level has them), `task` (`org`, `task`), `org`,
+`members`, `devices`, `workgroups` (`org`) and `workgroup_settings` (`org`, `wg`). Only the viewer's own check stays in
+the client: a support person who is no member of the row's organization opens the support area instead (the client
+verifies membership from the signed log, which the hub does not take over).
+"""
+
+from __future__ import annotations
+
+import re
+from collections.abc import Callable
+from typing import Any, get_args
+from uuid import UUID
+
+from agent_hub.attention.derive import ASSIGNED, BLOCKED, NEEDS_DECISION
+from agent_hub.crypto.encoding import parse_time
+from agent_hub.crypto.errors import CryptoError
+from agent_hub.crypto.ids import is_uuid7
+from agent_hub.outbox.bodies import ModelAccessKind
+
+Detail = dict[str, Any]
+WORD_RE = re.compile(r"[a-z][a-z0-9_]{0,63}")
+SEQ_RE = re.compile(r"[1-9][0-9]{0,15}")
+ACCOUNT_ACTIONS = frozenset(
+    {
+        "passkey_removed",
+        "recovery_replaced",
+        "recovery_finished",
+        "agent_revoked",
+        "role_changed",
+        "credential_changed",
+        "bundle_replaced",
+        "invite_created",
+        "device_request",
+        "agent_paired_remote",
+    }
+)
+"""The account-changing actions of an agent (`agent_hub.agents.notify`)."""
+ACCOUNT_TARGET_RE = re.compile(r"[A-Za-z0-9_:-]{0,128}")
+"""The target part of an `agent.account_change` reference: UUIDs, credential kinds, b64u IDs."""
+SWITCH_ACCESSES = frozenset(get_args(ModelAccessKind))
+OPERATOR_REASONS = frozenset({"credit_exhausted", "platform_access_required"})
+RELEASES = {"grant:read": "read", "grant:write": "write", "revoke": "revoke"}
+PEOPLE_CHANGES = frozenset({"joined", "left"})
+COMPLETED = "completed"
+WG_OCCASION = "wg"
+
+
+def _split(ref: str | None, count: int) -> list[str] | None:
+    """The `count` parts of `ref` (the last one keeps further colons); None for fewer parts."""
+    parts = None if ref is None else ref.split(":", count - 1)
+    return parts if parts is not None and len(parts) == count else None
+
+
+def _id(name: str) -> Callable[[str | None], Detail | None]:
+    def detail(ref: str | None) -> Detail | None:
+        return {name: ref} if is_uuid7(ref) else None
+
+    return detail
+
+
+def _time(text: str) -> bool:
+    try:
+        parse_time(text)
+    except CryptoError:
+        return False
+    return True
+
+
+def _none(ref: str | None) -> Detail | None:
+    return {} if ref is None else None
+
+
+def _attention(ref: str | None) -> Detail | None:
+    parts = _split(ref, 3)
+    if parts is None:
+        return None
+    category, reason, occasion = parts
+    if category not in (NEEDS_DECISION, BLOCKED) or not WORD_RE.fullmatch(reason):
+        return None
+    if occasion == WG_OCCASION:
+        return {"category": category, "reason": reason, "occasion": WG_OCCASION}
+    return {"category": category, "reason": reason, "occasion": int(occasion)} if SEQ_RE.fullmatch(occasion) else None
+
+
+def _reply(ref: str | None) -> Detail | None:
+    if ref == COMPLETED:
+        return {"completed": True}
+    return {"completed": False, "entry": ref} if is_uuid7(ref) else None
+
+
+def _switched(ref: str | None) -> Detail | None:
+    parts = _split(ref, 3)
+    if parts is None:
+        return None
+    start, end, until = parts
+    if start not in SWITCH_ACCESSES or end not in SWITCH_ACCESSES or not (until == "" or _time(until)):
+        return None
+    return {"from": start, "to": end, "until": until or None}
+
+
+def _account(ref: str | None) -> Detail | None:
+    parts = _split(ref, 3)
+    if parts is None:
+        return None
+    action, agent, target = parts
+    if action not in ACCOUNT_ACTIONS or not (agent == "" or is_uuid7(agent)):
+        return None
+    return {"action": action, "agent": agent or None, "target": target} if ACCOUNT_TARGET_RE.fullmatch(target) else None
+
+
+def _operator(ref: str | None) -> Detail | None:
+    parts = _split(ref, 2)
+    if parts is None or parts[0] not in OPERATOR_REASONS or not is_uuid7(parts[1]):
+        return None
+    return {"reason": parts[0], "org": parts[1]}
+
+
+def _release(ref: str | None) -> Detail | None:
+    change = RELEASES.get(ref or "")
+    return None if change is None else {"change": change}
+
+
+def _people(ref: str | None) -> Detail | None:
+    parts = _split(ref, 2)
+    if parts is None or parts[0] not in PEOPLE_CHANGES or not is_uuid7(parts[1]):
+        return None
+    return {"change": parts[0], "user": parts[1]}
+
+
+def _subscription(ref: str | None) -> Detail | None:
+    parts = _split(ref, 3)
+    if parts is None:
+        return None
+    blocker, subscription, cause = parts
+    if not WORD_RE.fullmatch(blocker) or not is_uuid7(subscription) or not WORD_RE.fullmatch(cause):
+        return None
+    return {"blocker": blocker, "subscription": subscription, "cause": cause}
+
+
+DETAILS: dict[str, Callable[[str | None], Detail | None]] = {
+    "whiteboard.entry": _id("entry"),
+    "task.idle": _none,
+    "task.failed": _none,
+    "rotation.required": _none,
+    "task.attention": _attention,
+    "task.reply": _reply,
+    "prompt.waiting_for_device": _id("prompt"),
+    "invite.accepted": _id("subject"),
+    "org.admitted": _id("admin"),
+    "device.needed": _id("wg"),
+    "model.switched": _switched,
+    "agent.account_change": _account,
+    "operator.request": _operator,
+    "support.release": _release,
+    "support.access": _id("person"),
+    "support.people": _people,
+    "subscription.attention": _subscription,
+}
+
+
+def detail(kind: str, ref: str | None) -> Detail | None:
+    """The structured detail of a row (module docstring); null for a `ref` of another form or an unknown kind."""
+    split = DETAILS.get(kind)
+    return None if split is None else split(ref)
+
+
+def _text(value: UUID | None) -> str | None:
+    return None if value is None else str(value)
+
+
+def target(kind: str, org_id: UUID | None, wg_id: UUID | None, task_id: UUID | None, ref: str | None) -> Detail:
+    """Where opening the row leads (module docstring)."""
+    if kind == "subscription.attention":
+        found = _subscription(ref)
+        # one click opens the subscription's login (and with it a new check for humans) on "My subscriptions"
+        return (
+            {"kind": "subscriptions"}
+            if found is None
+            else {"kind": "subscriptions", "subscription": found["subscription"]}
+        )
+    if org_id is None:
+        return {"kind": "settings"}
+    return _org_target(kind, str(org_id), _text(wg_id), _text(task_id), ref)
+
+
+def _board(org: str, wg: str | None, task: str | None) -> Detail:
+    if task is not None and wg is not None:
+        return {"kind": "board", "level": "task", "org": org, "wg": wg, "task": task}
+    if wg is not None:
+        return {"kind": "board", "level": "workgroup", "org": org, "wg": wg}
+    return {"kind": "board", "level": "org", "org": org}
+
+
+def _task_or_org(org: str, task: str | None) -> Detail:
+    return {"kind": "org", "org": org} if task is None else {"kind": "task", "org": org, "task": task}
+
+
+TASK_KINDS = frozenset({"task.idle", "task.failed", "model.switched", "prompt.waiting_for_device"})
+"""Kinds that open their task (the org's home without one)."""
+ORG_PAGES = {
+    "support.people": "workgroups",
+    "invite.accepted": "members",
+    "rotation.required": "members",
+    "device.needed": "devices",
+}
+"""Kinds that open a page of the organization; every other kind opens the org's home (`org`)."""
+
+
+def _org_target(kind: str, org: str, wg: str | None, task: str | None, ref: str | None) -> Detail:
+    if kind in ("support.release", "support.access"):
+        return (
+            {"kind": "workgroups", "org": org} if wg is None else {"kind": "workgroup_settings", "org": org, "wg": wg}
+        )
+    if kind == "whiteboard.entry":
+        return _board(org, wg, task)
+    if kind == "task.reply":
+        # the conversation of a task captured for another person is its whiteboard; its close is the task (ADR-351)
+        return (
+            _board(org, wg, task)
+            if task is not None and ref != COMPLETED and wg is not None
+            else _task_or_org(org, task)
+        )
+    if kind == "task.attention":
+        # a task assigned to the user opens at the task, where it is answered; every other occasion at the situation
+        # view (the org's home)
+        found = _attention(ref)
+        return _task_or_org(org, task if found is not None and found["reason"] == ASSIGNED[1] else None)
+    if kind in TASK_KINDS:
+        return _task_or_org(org, task)
+    return {"kind": ORG_PAGES.get(kind, "org"), "org": org}
