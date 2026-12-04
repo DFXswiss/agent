@@ -1,11 +1,12 @@
 # ADR-640: The business agent – a task with the working mode `business` that works on the revenue of agent.dfx.swiss around the clock and mails the owner one report a day
 
 Status: Proposed (2026-12-04; concept only – nothing is built until the owner takes the decisions of §10 and orders
-the steps of §9)
+the steps of §9). On acceptance it amends [ADR-098](098-working-modes.md) §5 (outside messages are content-free) by the
+one exception `report.mail` (§4).
 
 - [KONZEPT](../KONZEPT.md): [E-57](../KONZEPT.md#e-57), [E-14](../KONZEPT.md#e-14), [E-15](../KONZEPT.md#e-15), [E-32](../KONZEPT.md#e-32), [E-46](../KONZEPT.md#e-46), [E-49](../KONZEPT.md#e-49), [E-50](../KONZEPT.md#e-50), [E-56](../KONZEPT.md#e-56), [§5 Punkt 2](../KONZEPT.md#k-5-b2), [§8 Punkt 5](../KONZEPT.md#k-8-b5), [§8 Punkt 6](../KONZEPT.md#k-8-b6), [§10 Punkt 3](../KONZEPT.md#k-10-b3), [§12 Punkt 5](../KONZEPT.md#k-12-b5), [A4](../KONZEPT.md#a-4), [A15](../KONZEPT.md#a-15), [A22](../KONZEPT.md#a-22)
 - Deviates from DESIGN.md: no
-- Summary: The business agent is an ordinary task in a workgroup "Business" of the operator's organization with the new working mode `business` and the new built-in profile `business`; the mode's driver wakes its main session every few hours and once a day at a fixed time (models never poll), the session reads aggregated business figures through a new read operation `business.figures`, researches, keeps its notes in its workspace (context checkpoints) and sends one report a day to the task owner with a new operation `report.mail` from a mailbox the owner released; everything that changes something goes through the normal process as a task the owner orders
+- Summary: The business agent is an ordinary task in a workgroup "Business" of the operator's organization with the new working mode `business` and an own read-mostly profile `business`; the mode's driver wakes its main session every few hours and once a day at a fixed time (models never poll), the session reads aggregated business figures through a new read operation `business.figures`, researches, keeps its notes in its workspace (context checkpoints) and sends one report a day to the task owner with a new operation `report.mail` from a mailbox the owner released; everything that changes something goes through the normal process as a task the owner orders
 
 ## Context
 
@@ -26,7 +27,7 @@ What exists and what this concept builds on:
 | Context continuity | [ADR-072](072-session-context-resume.md), [ADR-371](371-stuck-tasks-the-platform-repairs-itself.md), [ADR-087](087-device-failure.md) | encrypted checkpoints of transcript and workspace, restore on any VM; the hub restarts failed main sessions; drivers survive device moves |
 | Billing | [ADR-062](062-prepaid-credit-and-usage-billing.md), [E-14](../KONZEPT.md#e-14)–[E-17](../KONZEPT.md#e-17) | credit per organization, `hub.charge`, `hub.credit_account`, `hub.price_list`, provider cost in `hub.usage_counter`; the organization is the cost bearer |
 | Mailboxes | [ADR-099](099-mailboxes-read-by-the-platform.md) | mailbox credentials of a member, released to workgroups, read by the device (`mail.find`); never in a VM |
-| Outside messages | [ADR-098](098-working-modes.md) §5 (`notifications`, `notify.send`, access D4) | planned, not built; content-free by rule ([§12 Punkt 5](../KONZEPT.md#k-12-b5)) |
+| Outside messages | [ADR-098](098-working-modes.md) §5 (`notifications`, `notify.send`), §7 (access D4) | planned, not built; ADR-098 §5 makes every message to a person outside the platform content-free (by analogy with the session pings of [§12 Punkt 5](../KONZEPT.md#k-12-b5)) |
 | Talking to a task | [ADR-484](484-cloud-task-window.md), [ADR-544](544-window-ssh-tmux-attach.md) ([E-56](../KONZEPT.md#e-56)) | the task page and `agent-platform window open <task>` (real `tmux attach` to the main session) |
 | The platform role `operator` | [03-api.md](../spec/03-api.md) (`platform:admin`), [ADR-465](465-operator-profiles.md) §2 | a role of the verified platform log; operator-only reads like `/v1/platform/fleet` |
 
@@ -52,14 +53,20 @@ Three existing forms were considered and are **not** the business agent:
   §1): brief = the harness section "Working mode: business", operations = `business.figures` and `report.mail` (§3, §4),
   driver = `business` (§2), settings (sealed under the workgroup key like every mode setting, ADR-098 §3):
   `cycle_hours` (default 4), `report_at` (default `07:00`), `report_tz` (default `Europe/Zurich`), `report_mailbox`
-  (the *name* of a mailbox record, never an address), `daily_cap_usd` (default 20), `fixed_costs_usd_month` (hardware
-  and other costs the platform does not know). `needs`: none. As every mode it is never on by default and the owner
-  switches it on (web, tool, or a sentence with `task.mode`); switching it off stops the cycles at the next step.
-- **The built-in profile `business`** ([ADR-094](094-rights-profiles-and-agent-roles.md)): the classes `read`,
-  `delegate`, `ask` (as `read_only`) plus exactly `business.figures`, `report.mail`, `browser.open`, `browser.close`,
-  `workvm.request`, `workvm.release`; reach `workgroup` for the DFX workgroups the owner reads (ADR-089). Not allowed:
-  every class `write`, `review`, `merge`, `scan` (so also `task.mode`: the owner switches the mode on and off), the
-  types `test.run`, `mac.request`, `mac.release` and `dfx.debug`. Its subagents (research helpers) are bounded by it (ADR-094 intersection).
+  (the *name* of a mailbox record, never an address), `daily_cap_usd` (default 40, §2.5), `fixed_costs_usd_month`
+  (hardware and other costs the platform does not know). `needs`: none. As every mode it is never on by default. The
+  owner switches it on and off in the web or with the agent tool (ADR-098 §3); the sentence path (`task.mode`) is not
+  open to this task's own session, because its profile has no class `write`. Switching it off stops the cycles at the
+  next step.
+- **An own profile `business` of the operator's organization** (the own profiles of
+  [ADR-094](094-rights-profiles-and-agent-roles.md) §2 at organization scope, created by the owner, put on the task;
+  not a built-in role, because built-in roles are derived from classes and this one is a hand-picked set): the types
+  of the classes `read`, `delegate` and `ask` except `dfx.debug`, plus exactly `browser.open`, `browser.close`,
+  `workvm.request` and `workvm.release`; `business.figures` and `report.mail` come in by their classes (§3.3, §4.1).
+  Read reach `all`, which is still only what the owner and the instructing person may both read
+  ([ADR-089](089-sessions-read-like-their-human.md)), i.e. the operator organization's workgroups. Not allowed: every
+  type of the classes `write`, `review`, `merge`, `scan` (so also `task.mode`), `test.run`, `mac.request`,
+  `mac.release`, `dfx.debug`. Its subagents (research helpers) are bounded by it (ADR-094 intersection).
 - **One per operator organization:** the mode refuses a second task with `business` on in the same organization
   (`mode_conflict`, E-05: the answer names the running one).
 - **Urgency `low`** (A22). The business agent never does time-critical work; it is the first to wait when the quota
@@ -78,6 +85,11 @@ steps:
 |---|---|---|---|
 | `cycle` | every `cycle_hours` after the last cycle | `business.figures {since: last cycle}` | "The business mode has new figures (operation X). Work one cycle as your rules say." |
 | `report` | daily at `report_at` in `report_tz` | `business.figures {since: last report}` | "The business mode asks for today's report (operation X). Write it and send it with `report.mail`." |
+
+**Additions to the driver frame this needs (§8):** `Current` carries no mode settings today (drivers.py `Current`)
+and the catalogue's settings schema allows only the empty object (`contracts/modes/mode.json` `settings`), so the frame
+passes the task's mode settings to `step()` and the schema admits the settings of `business`; the frame has one fixed
+wake text (drivers.py `WAKE`), so a driver may name its own content-free wake text.
 
 `Step.next_in` is the time to the earlier of the two. The driver never runs a model (drivers.py docstring); it only
 requests the read and wakes the session.
@@ -115,20 +127,28 @@ the workgroup ([ADR-072](072-session-context-resume.md) §3).
   requests (§4.4) – no model is needed for it.
 - **Credit:** the operator's organization is billed like every organization (ADR-062 §6); an exhausted organization
   pauses it like every task.
-- **Daily cap:** the driver reads the task's consumption of the day (`get_usage` by task, comparison value) before a
-  `cycle`; above `daily_cap_usd` it skips the cycle (counter `skipped_cap`). The report always runs; at the cap it is
-  the fixed-text mail.
+- **Daily cap:** a driver requests operations and cannot call a session's read tool such as `get_usage`. So the hub's
+  answer to the driver report (`PUT /v1/device/tasks/{task}/modes/{mode}/driver`, drivers.py step 6) carries the
+  task's consumption of the current day (comparison value and charged amount, from `hub.usage_counter` and
+  `hub.charge`, figures the hub holds already) – an addition to the frame (§8). Before a `cycle` the driver compares the
+  last answer with `daily_cap_usd`; above it, it skips the cycle (counter `skipped_cap`). The report always runs; at
+  the cap it is the fixed-text mail.
 
 #### 2.5 What it costs and who pays
 - Measured on 2026-12-03 in the DFX default workgroup (`get_usage` by task): a task of about 90 model requests had a
-  comparison value of about 3.9 USD; 168 tasks used 10 009 USD comparison value that day; the charged amount of DFX's
-  own tasks was 0 USD (operator subscriptions in the operator's own organization).
+  comparison value of about 3.9 USD (≈ 0.04 USD a request); 168 tasks used 10 009 USD comparison value over
+  104 595 requests that day (≈ 0.096 USD a request on average); the charged amount in that workgroup was 0 USD.
 - Estimate: 6 cycles of about 30–40 requests and one report of about 90 requests ≈ 300–330 requests a day ≈
-  **10–15 USD comparison value a day** (about 0.1–0.15 % of that day's volume), plus the work VMs and browser minutes
-  of research. The cap of 20 USD a day bounds it.
+  **10–32 USD comparison value a day** (the cheap task's rate to the day's average; a long-lived context tends to the
+  upper end), about 0.1–0.3 % of that day's volume, plus work VM and browser minutes of research. The cap
+  (`daily_cap_usd`, recommended 40 USD, §10 D10) bounds it without skipping cycles on an ordinary day.
 - **Who pays:** the organization of the task, i.e. the operator's organization (ADR-062 §4, the organization is the
-  cost bearer). On operator subscriptions it consumes subscription quota, not credit; a provider key would be booked
-  as usual.
+  cost bearer). Its consumption is booked like every organization's: while a price list is in force, tokens on
+  operator subscriptions are charged with the factor `operator` and on the platform key with `platform`
+  (ADR-062 §1, `src/agent_hub/billing/outbox.py:7`), and VM runtime on platform devices is charged as well; the
+  bookings reduce the operator organization's credit, which the operator sets ([E-14](../KONZEPT.md#e-14)). The
+  operator therefore pays the provider cost and books the business agent against its own credit; the comparison value
+  above is the upper bound of the provider cost.
 
 ### 3. Data access
 
@@ -161,7 +181,7 @@ the workgroup ([ADR-072](072-session-context-resume.md) §3).
 | Landing page and web analytics | marketing funnel | nothing (no analytics in this repository) | optional: cookie-less daily counts at the web server (page views per path, referring domain, clicks on "Login"/`/app`), no IP, no cookie, no person (§10 D5) |
 | GitHub (public repository, issues, pull requests) | product pace, public interest | `github.list_*`, `github.get_*` (class `read`) | – |
 | Community ([E-20](../KONZEPT.md#e-20), [ADR-069](069-community-chat.md)) | engagement | content is sealed under the community key | optional: counts only (messages per day, distinct posters per week) in `business.figures` (§10 D6) |
-| Mailboxes (sales or support inbox) | leads, complaints | `mail.find` of a mailbox released to workgroup Business ([ADR-099](099-mailboxes-read-by-the-platform.md)) | – (the owner releases one; contents are summarised without names) |
+| Mailboxes (sales or support inbox) | leads, complaints | `mail.find` of a mailbox released to workgroup Business ([ADR-099](099-mailboxes-read-by-the-platform.md)) | nothing to build, but **not by default**: `mail.find` returns sender, recipients, subject and text (ADR-099 §4), i.e. customer content and personal data, which [E-57](../KONZEPT.md#e-57) and §3.1 exclude. Only if the owner decides the exception (§10 D11) and releases a mailbox; then its contents never leave the task except as counts and anonymous themes |
 | The DFX exchange database (`dfx.debug`, [ADR-110](110-dfx-debug-queries-by-the-platform.md)) | – (another product) | – | not used; the profile excludes it |
 
 #### 3.3 The new read operation `business.figures`
@@ -171,8 +191,11 @@ the workgroup ([ADR-072](072-session-context-resume.md) §3).
   task, session and operation rows, membership counts, fleet samples, the net free figure of #637). Sums per day and
   per kind; per-organization rows by organization ID only for organizations that are not private (§3.1).
 - **Who may:** only a session of a task that has the mode `business` on, in an organization the verified platform log
-  names as the operator's, whose mode chooser holds the platform role `operator` (the role check of ADR-465 §2 and
-  `platform:admin`). Anyone else: `forbidden`. Hub and runner check it (ADR-094 enforcement); the runner checks the
+  names as the operator's, when **both** the mode chooser and the person of the current turn hold the platform role
+  `operator` (the role check of ADR-465 §2 and `platform:admin`). The person of the turn is the instructing person
+  of ADR-089 – for a driver wake the chooser, for a typed turn the attached writer the hub names. This keeps the
+  intersection of ADR-089: another writer of workgroup Business without the role gets `forbidden` and never reads
+  figures across organizations through the agent. Anyone else: `forbidden`. Hub and runner check it (ADR-094 enforcement); the runner checks the
   form of every row and drops the rest (ADR-097 §3).
 - Audit: `read.session.business_figures` and `read.device.business.figures`.
 
@@ -180,12 +203,20 @@ the workgroup ([ADR-072](072-session-context-resume.md) §3).
 
 #### 4.1 A new operation `report.mail`, executed by the device
 - No operation sends mail today: `mail.find` only reads, `notify.send` of ADR-098 is planned, not built, and is
-  content-free by rule. The report carries content, so it is a **new operation** `report.mail` (class `ask`, like
-  `human.question`: a message to the person responsible for the task), not `notify.send`.
+  content-free by ADR-098 §5. The report carries content, so it is a **new operation** `report.mail` (class `ask`, like
+  `human.question`: a message to the person responsible for the task), not `notify.send`, and on acceptance this ADR
+  amends ADR-098 §5 by this one exception.
+- **Bound to the mode, not to a class:** by ADR-094 §2 a new `ask` type falls into every built-in role. So hub and
+  runner refuse `report.mail` (`forbidden`, audited) for every task that does not have the mode `business` on, exactly
+  like `business.figures` (§3.3); an analysis task, a review child or any other task can never send it, whatever its
+  profile.
 - **The device sends it, never the hub**: the parameters are sealed like every operation's; the runner opens them and
   sends the mail over SMTP of the mailbox record named by `report_mailbox` ([§5 Punkt 2](../KONZEPT.md#k-5-b2): the hub
-  never sees the text). This extends the mailbox record of ADR-099 by its SMTP part (host, port, the same secret) –
-  the access D4 "Mailboxes (sending notifications)" of ADR-098 §7, which is the owner's to give.
+  never sees the text). **Credential model:** the owner's own mailbox record of ADR-099 (§2 store, §3 release to a
+  workgroup), extended by its SMTP part (host, port, the same secret), used by the runner like `mail.find` uses it
+  (`src/agent_runner/mail/executors.py`). It is not an access of ADR-098 §7 (an organization's credential used only
+  by drivers), because the sender is a person's own mailbox and the session's operation sends it; only the fixed-text
+  mail of §4.4 is requested by the driver, with the same record.
 - **Sender and recipient come from the platform**, never from a repository or a parameter: the mailbox must be an own
   mailbox of the task owner released to workgroup Business; it sends **to its own address** (the owner writes to
   themself). When the account e-mail of [E-55](../KONZEPT.md#e-55) exists, the recipient becomes that address.
@@ -226,9 +257,15 @@ day is then not sent (at most one mail per 24 hours).
   `agent-platform window open <task>` (a real `tmux attach` to the main session, [E-56](../KONZEPT.md#e-56),
   [ADR-544](544-window-ssh-tmux-attach.md)), and writes as in any task.
 - **Coexistence:** a person's instruction always goes first – the driver hands a waiting instruction over before its
-  wake, and a wake that must wait is deferred, never lost (drivers.py step 5). While the owner talks, cycles wait; the
-  conversation and the cycles are the same session with the same notes file, so a decision the owner gives in the chat
-  is in the notes before the next cycle (the brief says so).
+  wake, and a wake that must wait is deferred, never lost (drivers.py step 5). That covers prompts sent through the
+  platform (web, `task prompt`), which wait in the runner's queue (drivers.py `_instruction_waits`). **It does not yet
+  cover the window:** a turn typed into the pane never enters that queue ([ADR-544](544-window-ssh-tmux-attach.md),
+  `typed_prompt`), so today a wake could arrive in the middle of the owner's conversation. Addition to the driver frame
+  (§8): a wake is deferred while a writer is attached to the session's pane (`src/agent_runner/terminal/attached.py`
+  `sessions()`) or a typed turn is running, and for a quiet period (a frame setting, default 15 minutes) after the
+  last typed turn. With that, cycles wait while the owner talks, in the web and in the window alike.
+- The conversation and the cycles are the same session with the same notes file, so a decision the owner gives in the
+  chat is in the notes before the next cycle (the brief says so).
 - A typed turn in the window acts as the task's agent like a prompt (task 01a24211, pull request #636, in progress); the
   business agent needs nothing beyond that.
 
@@ -259,19 +296,29 @@ reports it. It captures no task itself (no operation creates a task, ADR-097 §2
 | Nothing local, everything central ([E-32](../KONZEPT.md#e-32), [E-50](../KONZEPT.md#e-50)) | mode, settings, mailbox and notes live on the platform |
 | No secrets in chat or repository | the SMTP secret stays in the mailbox record (ADR-099); the address is never written down; fixed costs are a sealed setting |
 | Text only ([E-46](../KONZEPT.md#e-46)) | notes, reports and mails are text |
-| Read scope ([§8 Punkt 5](../KONZEPT.md#k-8-b5), [ADR-089](089-sessions-read-like-their-human.md)) | unchanged for everything but `business.figures`, which reads figures only, for the operator |
+| Read scope ([§8 Punkt 5](../KONZEPT.md#k-8-b5), [ADR-089](089-sessions-read-like-their-human.md)) | unchanged; `business.figures` reads figures across organizations only when both the chooser and the person of the turn hold the role `operator`, so the intersection of ADR-089 holds (§3.3) |
 | Urgency and quota pauses (task 01a2421b, #639) | urgency `low`; paused first, resumed by itself |
-| Content-free notifications ([§12 Punkt 5](../KONZEPT.md#k-12-b5), ADR-098 §5) | unchanged; `report.mail` is the one written exception of [E-57](../KONZEPT.md#e-57), only to the owner, only once a day |
+| Content-free outside messages ([ADR-098](098-working-modes.md) §5) | unchanged for every other task and person; `report.mail` is the one written exception of [E-57](../KONZEPT.md#e-57), bound to the mode `business`, only to the owner, only once a day |
 
 ### 8. What is built and what is new
 
-Reused unchanged: tasks and urgency (ADR-107), the mode frame and the driver frame (ADR-098, `drivers.py`), profiles
-(ADR-094), the read tools of ADR-097, checkpoints and recovery (ADR-072, ADR-371, ADR-087), billing (ADR-062), the
-mailbox store (ADR-099), the window (ADR-544), the platform browser (ADR-085) and work VMs (ADR-059).
+Reused unchanged: tasks and urgency (ADR-107), own profiles (ADR-094 §2), the read tools of ADR-097
+(`src/agent_runner/queries/analysis_api.py`), checkpoints (ADR-072, `src/agent_runner/contexts/checkpoint.py`),
+recovery (ADR-371, `src/agent_hub/sessions/recovery.py`), device moves (ADR-087), billing (ADR-062,
+`src/agent_hub/billing/`), the mailbox store and reader (ADR-099, `src/agent_runner/mail/`), the window (ADR-544),
+the platform browser (ADR-085) and work VMs (ADR-059).
 
-New (each a step of §9): the mode `business` with its driver and brief; the profile `business`; the driver frame's
-restart of an ended main session (§2.2); `business.figures` with its hub route; `report.mail` with the SMTP part of
-the mailbox record; optionally the landing-page counts and the community counts.
+Reused and extended – the driver frame (ADR-098 §4, `src/agent_runner/modes/drivers.py`) needs, for every mode, not
+only for `business`:
+- the mode settings in `Current` and a settings schema per mode in `contracts/modes/mode.json` (§2.1);
+- a wake text per driver instead of the one `WAKE` (§2.1);
+- the task's consumption of the day in the hub's answer to the driver report (§2.4);
+- a new main session started by the wake when the task's main session ended (§2.2);
+- wakes deferred while a writer is attached to the pane or a typed turn runs (§5).
+
+New: the mode `business` with its driver and brief; the own profile `business` (a configuration, no code);
+`business.figures` with its hub route and its gate; `report.mail` with its gate and the SMTP part of the mailbox record;
+optionally the landing-page counts and the community counts.
 
 ### 9. Rollout – small steps, each testable
 
@@ -280,12 +327,13 @@ Each step is its own task with a draft pull request first, both reviews and the 
 | Step | What | Test that proves it |
 |---|---|---|
 | 0 | No build: workgroup Business, a task "Business agent" with urgency `low` and profile `read_only`, the brief as its first prompt; the owner asks it for a report by hand | one report in the chat from `get_usage`, `list_workgroup_operations`, `get_metrics` of DFX's workgroups and web research |
-| 1 | `business.figures` (contract, hub route, runner check, audit) | the sums equal `agent-hub billing show`; private organizations only in sums ≥ 5; a non-operator chooser is `forbidden`; read audit present |
-| 2 | Profile `business`, mode `business` (catalogue, settings, brief), driver with `cycle` only | the driver wakes on the rhythm, defers while an instruction waits, is taken over after a device move, skips above the cap; a write operation is refused and audited |
-| 3 | The driver frame restarts an ended main session | after `runtime_exceeded` the next wake starts a session that restores the conversation and reads the notes |
-| 4 | `report.mail` (SMTP part of the mailbox record, 24 h bound, fixed-text mail) | with the mail double (`src/agent_doubles/mail/smtp.py`): exactly one mail per 24 h, the recipient is the mailbox's own address, no recipient parameter accepted, the hub never holds the text |
-| 5 | Step `report` on; one week of daily reports; the owner judges and tunes rhythm and cap | the owner's verdict on the week |
-| 6 | Optional (D5, D6): landing-page counts, community counts | counts without IP, cookie or person; refused for non-operators |
+| 1 | `business.figures` (contract, hub route, runner check, gate, audit) | the sums equal `agent-hub billing show`; private organizations only in sums ≥ 5; `forbidden` without the mode, for a chooser or a person of the turn without the role `operator`; read audit present |
+| 2 | Driver frame additions of §8 (settings in `Current` and the schema, wake text per driver, the day's consumption in the driver report answer, deferral while a writer is attached or a typed turn runs) | for the test mode and a test driver: settings reach `step()`; the own wake text is delivered; the answer carries the day's figures; a wake waits while a writer is attached and goes out after the quiet period |
+| 3 | Own profile `business` (configuration), mode `business` (catalogue, settings, brief), driver with `cycle` only | the driver wakes on the rhythm, defers while an instruction waits or the owner types, is taken over after a device move, skips above the cap; a write operation is refused and audited |
+| 4 | The driver frame starts a new main session when the task's main session ended | after `runtime_exceeded` the next wake starts a session that restores the conversation and reads the notes |
+| 5 | `report.mail` (gate on the mode, SMTP part of the mailbox record, 24 h bound, fixed-text mail) | with the mail double (`src/agent_doubles/mail/smtp.py`): exactly one mail per 24 h, the recipient is the mailbox's own address, no recipient parameter accepted, `forbidden` for a task without the mode (also an analysis task), the hub never holds the text |
+| 6 | Step `report` on; one week of daily reports; the owner judges and tunes rhythm and cap | the owner's verdict on the week |
+| 7 | Optional (D5, D6): landing-page counts, community counts | counts without IP, cookie or person; refused for non-operators |
 
 ### 10. Decisions of the owner (each with a recommendation)
 
@@ -294,13 +342,14 @@ Each step is its own task with a draft pull request first, both reviews and the 
 | D1 | May the report's content leave the platform by mail (exception to the content-free notifications)? | **Yes**, only to the owner's own address, figures and recommendations without personal data or secrets |
 | D2 | Which mailbox sends and receives? | an own mailbox of the owner, released to workgroup Business, sending to itself; later the account e-mail of E-55 |
 | D3 | Rhythm and time | a cycle every 4 hours, the report daily at 07:00 Europe/Zurich, also when nothing changed |
-| D4 | May the business agent read figures of all customers (`business.figures`)? | **Yes**, figures only, private organizations only in sums ≥ 5, only for a chooser with the role `operator` |
+| D4 | May the business agent read figures of all customers (`business.figures`)? | **Yes**, figures only, private organizations only in sums ≥ 5, only when the chooser and the person of the turn hold the role `operator` |
 | D5 | Web analytics on the landing page | cookie-less daily counts at the web server, no IP, no cookie; the privacy text says so |
 | D6 | Community | counts only, no reading of messages |
 | D7 | Browser and web research | yes, for reading; no sign-ins, no purchases, no posts |
 | D8 | May it capture tasks itself? | **No** for now: it writes the task text, the owner or the hosted orchestrator captures it |
 | D9 | Who reads workgroup Business (its reports and notes)? | the owner alone; more readers later by the owner |
-| D10 | Daily cap and urgency | 20 USD comparison value a day, urgency `low` |
+| D10 | Daily cap and urgency | 40 USD comparison value a day (above the estimate of 10–32 USD, §2.5), urgency `low` |
+| D11 | May it read a sales or support mailbox (customer content and personal data, an exception to E-57 and §3.1)? | **No** for now; if yes, only a mailbox the owner releases, and its contents leave the task only as counts and anonymous themes |
 
 ## Consequences
 - The owner gets one mail a day with the most urgent business points, figures with sources and the decisions to take,

@@ -1639,8 +1639,9 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   Wirtschaftlichkeit verbessert. Er ist ein gewöhnlicher Task mit der Arbeitsweise `business`, deren Treiber ihn in
   einem festen Rhythmus weckt. Er liest Zahlen, keine Inhalte von Kunden, und keine Personendaten über das Nötige
   hinaus. Einmal alle 24 Stunden schreibt er dem Owner eine E-Mail mit dem, was seiner Meinung nach am dringendsten
-  ist; das ist die einzige geschriebene Ausnahme von den inhaltsfreien Benachrichtigungen ([§12 Punkt 5](#k-12-b5)):
-  nur an die eigene Adresse des Owners, nur Zahlen, Befunde und Empfehlungen. Der Owner spricht mit ihm wie mit jedem
+  ist; das ist die einzige geschriebene Ausnahme davon, dass Nachrichten an Personen ausserhalb der Plattform
+  inhaltsfrei sind ([ADR-098](adr/098-working-modes.md) §5, nach dem Vorbild der Pings von [§12 Punkt 5](#k-12-b5)):
+  nur für diesen Task, nur an die eigene Adresse des Owners, nur Zahlen, Befunde und Empfehlungen. Der Owner spricht mit ihm wie mit jedem
   Task im Web oder im Terminal ([E-56](#e-56)). Er ändert selbst nichts: Jede Änderung an Produktion, Preisen, Kunden,
   Geld, öffentlichen Inhalten oder Repositories wird ein gewöhnlicher Task, den der Owner beauftragt (Draft-PR zuerst,
   beide Reviews, der Owner mergt); Geld gibt er nie ohne den Owner aus. Bisher ist das **nur ein Konzept**
@@ -1660,8 +1661,8 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   E-Mails schreiben kann und so weiter und so fort. Das Ganze soll konsistent sein zu unseren bestehenden Prozessen.“
 - **Bezug:** eine Arbeitsweise nach [E-32](#e-32) ([ADR-098](adr/098-working-modes.md)), nie Pflicht und nie von
   selbst an; liest nach [§8 Punkt 5](#k-8-b5) und [§8 Punkt 6](#k-8-b6) und baut auf der Prozessanalyse
-  ([Idee 33](#k-idee-33), [ADR-097](adr/097-process-analysis.md)) auf; ergänzt [§12 Punkt 5](#k-12-b5) um die eine
-  Tages-E-Mail; [§5 Punkt 2](#k-5-b2) bleibt (das Gerät verschickt sie, der Hub sieht den Text nie); Abrechnung nach
+  ([Idee 33](#k-idee-33), [ADR-097](adr/097-process-analysis.md)) auf; ergänzt mit der Annahme
+  [ADR-098](adr/098-working-modes.md) §5 um die eine Tages-E-Mail, [§12 Punkt 5](#k-12-b5) bleibt unverändert; [§5 Punkt 2](#k-5-b2) bleibt (das Gerät verschickt sie, der Hub sieht den Text nie); Abrechnung nach
   [E-14](#e-14) (die Organisation des Betreibers trägt die Kosten); Preise nach [E-15](#e-15).
 - **Umsetzung:** nicht beauftragt – Konzept [ADR-640](adr/640-business-agent.md) mit Schritten (§9) und den
   Entscheiden des Owners (§10).
