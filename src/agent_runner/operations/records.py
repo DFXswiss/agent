@@ -224,18 +224,67 @@ async def key_conflict(conn: AsyncConnection[Any], op: Operation, *, epoch: int,
     return await cur.fetchone() is not None
 
 
+TASK_COMMIT_TYPES = ("github.commit", "github.rebase")
+"""The types whose succeeded results name a commit the task created (`task_commits`)."""
+RESULT_KEYS = {
+    "github.commit": (
+        frozenset({"commit_sha", "parent_sha", "tree_sha", "files_changed"}),
+        frozenset({"merge_parent", "fork"}),
+    ),
+    "github.rebase": (
+        frozenset({"branch", "onto", "upstream", "old_sha", "new_sha", "base_sha", "commits", "up_to_date", "url"}),
+        frozenset({"written"}),
+    ),
+}
+"""The required and the further allowed keys of the results of `TASK_COMMIT_TYPES` (`contracts/ops/objects.json`
+`result_github_commit`, `result_github_rebase`; both `additionalProperties: false`). No other type's result has this
+shape, so the signed result itself shows its type: a type named for it by someone else (the hub,
+`results.task_commits`) never makes another result - a checkout's `commit_sha` - a commit of the task."""
+
+
+def shaped(op_type: str, result: Mapping[str, Any]) -> bool:
+    """The result has exactly the keys of the result of `op_type` (`RESULT_KEYS`; False for another type)."""
+    if op_type not in RESULT_KEYS:
+        return False
+    required, optional = RESULT_KEYS[op_type]
+    return required <= result.keys() <= required | optional
+
+
+def created_commit(op_type: str, result: Mapping[str, Any]) -> str | None:
+    """The commit a succeeded result of `TASK_COMMIT_TYPES` created: `commit_sha` of `github.commit`, `new_sha` of a
+    `github.rebase` that wrote commits (one that wrote none names the old head, never an upstream commit); else None.
+    A result another device wrote is taken only with the shape of its type (`shaped`, `results.task_commits`)."""
+    if op_type == "github.commit":
+        found = result.get("commit_sha")
+    elif op_type == "github.rebase":
+        commits = result.get("commits")
+        wrote = isinstance(commits, int) and not isinstance(commits, bool) and commits > 0
+        found = result.get("new_sha") if wrote else None
+    else:
+        found = None
+    return found if isinstance(found, str) else None
+
+
+@dataclass(frozen=True)
+class Attested:
+    """A succeeded operation of a task as the hub registered it (`GET /v1/device/tasks/{task}`): its type and the
+    `operation.result` event of the device that ran it (`queries.device_api.succeeded_operations`)."""
+
+    operation_id: str
+    type: str
+    result_event_id: str
+
+
 async def task_commits(conn: AsyncConnection[Any], task_id: str) -> set[str]:
-    """Commit SHAs created by succeeded `github.commit` operations of the task on this device (`github.push`), and the
-    new heads its succeeded `github.rebase` operations wrote (FIX-02; only a rebase that wrote commits: one that wrote
-    none names the old head, never an upstream commit)."""
+    """`created_commit` of the task's succeeded `github.commit` and `github.rebase` operations **on this device**; the
+    attribution across devices is `results.task_commits`."""
     cur = await conn.execute(
-        "SELECT result->>'commit_sha' FROM runner.operation WHERE task_id = %s AND type = 'github.commit'"
-        " AND state = 'succeeded' AND result ? 'commit_sha'"
-        " UNION SELECT result->>'new_sha' FROM runner.operation WHERE task_id = %s AND type = 'github.rebase'"
-        " AND state = 'succeeded' AND result ? 'new_sha' AND (result->>'commits')::int > 0",
-        (task_id, task_id),
+        "SELECT type, result FROM runner.operation WHERE task_id = %s AND type = ANY(%s) AND state = 'succeeded'"
+        " AND result IS NOT NULL",
+        (task_id, list(TASK_COMMIT_TYPES)),
     )
-    return {str(row[0]) for row in await cur.fetchall()}
+    found = {created_commit(str(row[0]), row[1]) for row in await cur.fetchall()}
+    return {sha for sha in found if sha is not None}
 
 
 async def lock_session(conn: AsyncConnection[Any], session_id: str) -> None:

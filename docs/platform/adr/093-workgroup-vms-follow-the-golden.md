@@ -298,7 +298,8 @@ kept its VM; a guest without the export route kept it until a member switched by
 ### Decision
 1. **Idle sessions do not hold** (section 1). `idle` counts as not working, like `suspended`. Once nothing else keeps
    an outdated VM, the switch pauses its idle main sessions (retire hook `pause`, `prompts/vm_retire.py`: the guest's
-   `suspend`, as after `SESSION_IDLE_SECONDS`; never a session with an open prompt or the main orchestrator's session),
+   `suspend`, as after `SESSION_IDLE_SECONDS`; never a session with an open prompt, the main orchestrator's session or
+   a session a person's terminal is attached to, ADR-544),
    judges again, stops the VM with the final checkpoints of its main sessions and replaces it; the sessions continue
    on the new VM at their next prompt. A session that cannot be paused holds the VM as `session_active` (unchanged
    report); a working session is never touched and no session is ended. Child sessions hold as before.

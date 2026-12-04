@@ -131,6 +131,8 @@ RESUMABLE = frozenset({"suspended", "resuming"})
 SUSPENDABLE = frozenset({"idle", "prompt_delivering"})
 """States of a main session without an open prompt that `suspend_idle` suspends after the idle time (module
 docstring)."""
+WAITING_TERMINAL = guest_features.Change("ADR-544")
+"""The guest change that suspends a session waiting in its terminal (`prompt_delivering`); an older guest refuses it."""
 ENDED = frozenset({"stopping", "stopped", "failed"})
 CONTROL_ACTIONS = frozenset({"interrupt", "stop"})
 _UUID_RE = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$")
@@ -700,13 +702,21 @@ class Deliverer:
             busy = set(await queue.sessions_with_open_rows(conn))
             # the main orchestrator's session stays: a suspend would end its keys in the VM (05-runner.md section 17.6)
             busy |= await orchestrator_store.session_ids(conn)
-        busy |= attached.sessions()  # a person's terminal is on its pane (KONZEPT E-56): nobody suspends it
+            # a session waiting in its terminal is suspended only by a guest that takes it (an older one refuses)
+            busy |= {
+                session.id
+                for session in local
+                if session.state == "prompt_delivering"
+                and not await guest_features.current_guest(conn, session.vm_id, WAITING_TERMINAL)
+            }
+        # a person's terminal is or was on its pane (KONZEPT E-56): nobody suspends it, and its idle time restarts
+        on_pane = attached.touched()
         idle = {session.id: session for session in local if session.state in SUSPENDABLE}
         for session_id in list(self.idle_since):
             if session_id not in idle:
                 del self.idle_since[session_id]
         for session_id, session in idle.items():
-            if session_id in attached.sessions():
+            if session_id in on_pane:
                 self.idle_since[session_id] = now  # the idle time counts from when the last terminal left
                 continue
             since = self.idle_since.setdefault(session_id, now)
@@ -758,7 +768,8 @@ class Deliverer:
     async def pause(self, session_ids: Sequence[str]) -> dict[str, bool]:
         """Pause idle main sessions now, before their VM moves to the newest golden (`prompts/vm_retire.py`, HOT-38):
         the same suspend as after `SESSION_IDLE_SECONDS`, with the same exceptions (a session with an open prompt, the
-        main orchestrator's session). True for a session that is `suspended` afterwards."""
+        main orchestrator's session, a session a person's terminal is attached to). True for a session that is
+        `suspended` afterwards."""
         env = self.env
         async with env.transaction() as conn:
             busy = set(await queue.sessions_with_open_rows(conn)) | await orchestrator_store.session_ids(conn)

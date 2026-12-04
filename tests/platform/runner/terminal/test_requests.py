@@ -213,6 +213,9 @@ def test_a_session_without_its_pane_here_fails_no_terminal() -> None:
     flow.context.terminal_options = options(Wire())
     asyncio.run(terminal.terminal_attach(flow))  # type: ignore[arg-type]
     assert flow.responses == [({"step": "failed", "code": "no_terminal"}, True)]
+    # the session counted as attached from the right check on, so a suspension never races the connecting person
+    assert "0193a000-0000-7000-8000-0000000000ff" in attached.touched()
+    assert attached.sessions() == frozenset()
 
 
 @pytest.mark.parametrize(("status", "out"), [(1, HOST.encode()), (0, b"ssh-rsa AAAA"), (124, b"")])
