@@ -1,11 +1,12 @@
 // The counters of the task dashboard (ADR-108 section 1): the open tasks in the start page's tiles (the situations,
 // HOT-53), and per status and per urgency the number of tasks of the shown
-// organizations under the hub filters of the list (`core/tasks/counts.ts`). A click on a counter sets that filter, a
+// organizations under the hub filters of the list (`core/tasks/counts.ts`; over several organizations summed by the
+// hub, HOME-TOTALS). A click on a counter sets that filter, a
 // click on the chosen one clears it. They load again when a filter changes, when a row of the shown workgroups appears
 // or changes its state, status or urgency (a live row frame), and after a reconnect (KOR-11).
 import { useEffect, useMemo, useState } from 'react';
 import { formatNumber } from '../../../core/i18n';
-import { loadCounts, selectCountsSignature, sumCounts, type TaskCounts } from '../../../core/tasks/counts';
+import { loadCounts, NO_COUNTS, selectCountsSignature, type TaskCounts } from '../../../core/tasks/counts';
 import { OVERVIEWS } from '../../../core/tasks/filters';
 import { STATUSES, URGENCIES } from '../../../core/tasks/tickets';
 import { useLiveReload } from '../../hooks/useLiveReload';
@@ -18,7 +19,8 @@ interface Loaded {
   readonly failed: boolean;
 }
 
-/** The summed counters of `orgs` for the list key `filter` (one workgroup: `wg`); null until the first answer. */
+/** The counters of `orgs` for the list key `filter` (one workgroup: `wg`): of one org its own, of several the hub's sum
+ *  over every org of the user, of none zero; null until the first answer. */
 export function useTaskCounts(
   orgs: readonly string[],
   filter: string | null,
@@ -35,9 +37,14 @@ export function useTaskCounts(
   useLiveReload(app.store, () => setRound((value) => value + 1));
   useEffect(() => {
     let current = true;
-    Promise.all((key === '' ? [] : key.split(',')).map((org) => loadCounts(app.tasks, org, filter, wg))).then(
-      (all) => {
-        if (current) setLoaded({ counts: sumCounts(all), failed: false });
+    const orgs = key === '' ? [] : key.split(',');
+    const load =
+      orgs.length === 0
+        ? Promise.resolve(NO_COUNTS)
+        : loadCounts(app.tasks, orgs.length === 1 ? orgs[0]! : null, filter, wg);
+    load.then(
+      (counts) => {
+        if (current) setLoaded({ counts, failed: false });
       },
       () => {
         if (current) setLoaded((before) => ({ counts: before.counts, failed: true }));

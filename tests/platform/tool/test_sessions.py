@@ -169,6 +169,41 @@ def test_task_overview(tool: Tool, hub: HubFake, account: User) -> None:
     assert private_org(hub, account) == org
 
 
+def test_task_overview_counts_over_organizations_are_the_hubs(tool: Tool, hub: HubFake, account: User) -> None:
+    """HOME-TOTALS: over several organizations the tool shows the hub's counters (`GET /v1/me/tasks/counts`) and adds
+    nothing up; one organization keeps its own route."""
+    org, wg, _device = assign_device(tool, hub, account)
+    new_task(tool, wg)
+    second = str(tool.run("org", "create", "--name", "Acme")[1]["org_id"])
+    counted = tool.run("task", "overview")[1]
+    assert sorted(counted["organizations"]) == sorted([org, second])
+    assert counted["counts"]["total"] == 1
+    assert counted["counts"]["by_overview"] == {"working": 0, "waiting": 0, "no_agent": 0}
+    asked = [request.path for request in hub.requests if request.path.endswith("/tasks/counts")]
+    assert asked[-1] == "/v1/me/tasks/counts"
+    hub.hooks[("GET", "/v1/me/tasks/counts")] = lambda body, request: (
+        200,
+        {**hub.r_me_task_counts(request, body)[1], "by_overview": {"working": 1}, "total": 7},
+    )
+    assert tool.run("task", "overview", "--status", "todo")[1]["counts"]["total"] == 7
+    assert tool.run("task", "overview")[1]["counts"]["by_overview"] == {"working": 1, "waiting": 0, "no_agent": 0}
+    hub.hooks[("GET", "/v1/me/tasks/counts")] = lambda body, request: (200, {"total": 1})
+    assert tool.run("task", "overview")[1]["reason"] == "response_invalid"
+    del hub.hooks[("GET", "/v1/me/tasks/counts")]
+    assert tool.run("task", "overview", "--org", org)[1]["counts"]["total"] == 1
+    assert [request.path for request in hub.requests if request.path.endswith("/tasks/counts")][-1] == (
+        f"/v1/orgs/{org}/tasks/counts"
+    )
+    # an answer of `GET /v1/me` without organizations: the counters are still the hub's, over its memberships
+    hub.hooks[("GET", "/v1/me")] = lambda body, request: (200, {**hub.r_me(request, body)[1], "orgs": []})
+    alone = tool.run("task", "overview")[1]
+    assert (alone["organizations"], alone["counts"]["total"]) == ([], 1)
+    assert tool.run("task", "overview", "--state", "asleep")[1]["error"] == "invalid_argument"
+    assert [request.path for request in hub.requests if request.path.endswith("/tasks/counts")][-1] == (
+        "/v1/me/tasks/counts"
+    )
+
+
 def test_search_text() -> None:
     assert sessions.search_text("  ÄBC ") == "äbc"
 

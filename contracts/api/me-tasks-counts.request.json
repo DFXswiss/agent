@@ -1,0 +1,65 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/api/me-tasks-counts.request.json",
+  "title": "GET /v1/me/tasks/counts request",
+  "description": "query parameters: the filters of the task dashboard (ADR-108 section 1) as in GET /v1/orgs/{org}/tasks/counts; one workgroup is a question to that org's route (HOME-TOTALS)",
+  "type": "object",
+  "properties": {
+    "state": {
+      "$ref": "../common.json#/$defs/task_state"
+    },
+    "status": {
+      "$ref": "../common.json#/$defs/task_status"
+    },
+    "urgency": {
+      "$ref": "../common.json#/$defs/task_urgency"
+    },
+    "assignee": {
+      "anyOf": [
+        {
+          "$ref": "../common.json#/$defs/uuid"
+        },
+        {
+          "type": "string",
+          "const": "none"
+        }
+      ]
+    },
+    "topic": {
+      "anyOf": [
+        {
+          "$ref": "../common.json#/$defs/uuid"
+        },
+        {
+          "type": "string",
+          "const": "none"
+        }
+      ]
+    },
+    "overview": {
+      "type": "string",
+      "enum": [
+        "working",
+        "waiting",
+        "no_agent"
+      ],
+      "description": "the overview of the open tasks as in GET /v1/workgroups/{wg}/tasks"
+    },
+    "situation": {
+      "type": "string",
+      "enum": [
+        "answer",
+        "person",
+        "merge",
+        "decision",
+        "stuck",
+        "paused",
+        "result",
+        "todo",
+        "working"
+      ],
+      "description": "only the open tasks of one situation of the start page, read from their attention record (agent_hub.attention.derive.SITUATIONS, HOT-53)"
+    }
+  },
+  "additionalProperties": false
+}

@@ -30,7 +30,8 @@ from urllib.parse import parse_qs, urlsplit
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
 from agent_cli.keys import request_text, response_text
-from agent_hub.attention.derive import OVERVIEW, overview_of
+from agent_hub.attention.derive import OVERVIEW, SITUATIONS, overview_of, situation_of
+from agent_hub.attention.read import SUMMARY_FIELDS
 from agent_platform.batch import build_batch, make_wrap
 from agent_runner.crypto import agent as agent_crypto
 from agent_runner.crypto import enroll
@@ -545,7 +546,9 @@ class HubFake:
             ("GET", r"/v1/workgroups/(?P<wg>[0-9a-f-]+)/tasks", self.r_wg_tasks),
             ("GET", r"/v1/orgs/(?P<org>[0-9a-f-]+)/attention", self.r_attention),
             ("GET", r"/v1/orgs/(?P<org>[0-9a-f-]+)/attention/summary", self.r_attention_summary),
+            ("GET", r"/v1/me/attention/summary", self.r_me_attention_summary),
             ("GET", r"/v1/orgs/(?P<org>[0-9a-f-]+)/tasks/counts", self.r_task_counts),
+            ("GET", r"/v1/me/tasks/counts", self.r_me_task_counts),
             *self.routes,
         ]
         for route_method, pattern, handler in table:
@@ -974,6 +977,23 @@ class HubFake:
             by_urgency[row.get("urgency", "normal")] += 1
         return 200, {"by_status": by_status, "by_urgency": by_urgency, "total": len(rows)}
 
+    def r_me_task_counts(self, request: Request, body: Any) -> tuple[int, Any]:
+        """`GET /v1/me/tasks/counts` (HOME-TOTALS): the dashboard counters over every org of the user, as the hub
+        counts them."""
+        each = [
+            self.r_task_counts(request, body, org.id)[1]
+            for org in self.orgs.values()
+            if org.log.state.member(cast(str, request.user)) is not None
+        ]
+        groups = {"by_status": ("todo", "inProgress", "completed"), "by_urgency": ("low", "normal", "high", "urgent")}
+        return 200, {
+            **{
+                group: {name: sum(item[group][name] for item in each) for name in names}
+                for group, names in groups.items()
+            },
+            "total": sum(item["total"] for item in each),
+        }
+
     # --- the situation view (the shapes of 03-api.md section 4.6 and agent_hub's attention endpoints) ---
 
     def _attention_rows(self, request: Request, org: str) -> list[tuple[Json, Json]]:
@@ -1023,17 +1043,33 @@ class HubFake:
         def count(category: str, mine: bool = False) -> int:
             return sum(1 for t, a in rows if a["category"] == category and (not mine or t["owner_id"] == request.user))
 
+        situations = {
+            name: sum(1 for _t, a in rows if situation_of(a["category"], a["reason"]) == name) for name in SITUATIONS
+        }
         return 200, {
             "needs_decision": count("needs_decision"),
             "needs_decision_mine": count("needs_decision", mine=True),
             "blocked": count("blocked"),
             "working": count("working"),
             "done_since": count("done"),
+            "closed_since": sum(1 for _t, a in rows if (a["category"], a["reason"]) == ("done", "closed")),
+            **{f"open_{name}": number for name, number in situations.items()},
             **{
                 f"open_{name}": sum(1 for _t, a in rows if overview_of(a["category"], a["reason"]) == name)
                 for name in OVERVIEW
             },
+            "open_total": sum(situations.values()),
         }
+
+    def r_me_attention_summary(self, request: Request, body: Any) -> tuple[int, Any]:
+        """`GET /v1/me/attention/summary` (HOME-TOTALS): the summary of every org of the user and their sums."""
+        each = [
+            {"org_id": org.id, "summary": self.r_attention_summary(request, body, org.id)[1]}
+            for org in self.orgs.values()
+            if org.log.state.member(cast(str, request.user)) is not None
+        ]
+        total = {name: sum(entry["summary"][name] for entry in each) for name in SUMMARY_FIELDS}
+        return 200, {"total": total, "orgs": each}
 
 
 def head_of(log: VerifiedLog) -> Head:

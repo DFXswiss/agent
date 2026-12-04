@@ -22,7 +22,8 @@
   account; the hub's `owner_id` is ignored) and the ticket fields of ADR-107. Status, urgency, person and topic filter
   at the hub; `--mine` (the owner or the person of the owning agent account), `--search`, GitHub organisation and
   repository here because they are sealed. `counts` are the hub's counters per status and urgency
-  (`GET /v1/orgs/{org}/tasks/counts`) summed over the organizations.
+  (`GET /v1/orgs/{org}/tasks/counts` of one organization; over several `GET /v1/me/tasks/counts`, summed by the hub,
+  HOME-TOTALS).
 """
 
 from __future__ import annotations
@@ -303,36 +304,31 @@ def _org_rows(account: Account, org: str, wgs: list[str], query: Dashboard) -> l
     return rows
 
 
-def _counts(account: Account, org: str, query: Dashboard) -> dict[str, Any]:
-    """The hub's counters of one organization (`GET /v1/orgs/{org}/tasks/counts`) for the hub filters."""
-    params = dict(parse_qsl(tickets.list_query(account, org, query.filters).lstrip("&")))
+def _counts(account: Account, orgs: list[str], query: Dashboard) -> dict[str, Any]:
+    """The hub's counters for the hub filters: of one organization `GET /v1/orgs/{org}/tasks/counts`, of several (or
+    none) `GET /v1/me/tasks/counts`, which the hub counts over every organization of the user (HOME-TOTALS, rule E-57:
+    the tool adds nothing up)."""
+    query_text = tickets.list_query(account, orgs[0], query.filters) if orgs else ""
+    params = dict(parse_qsl(query_text.lstrip("&")))
     state = None if query.state == OPEN else query.state  # the counters cover every task state but closed alike
     params.update({**({"state": state} if state else {}), **({"wg": query.wg} if query.wg else {})})
+    path = f"/v1/orgs/{segment(orgs[0])}/tasks/counts" if len(orgs) == 1 else "/v1/me/tasks/counts"
     # no bare "?" without parameters: the signed target must be the path alone then
-    target = f"/v1/orgs/{segment(org)}/tasks/counts" + (f"?{urlencode(params)}" if params else "")
-    answer = account.call("GET", target)
+    answer = account.call("GET", path + (f"?{urlencode(params)}" if params else ""))
     if not all(isinstance(answer.get(name), dict) for name in ("by_status", "by_urgency")):
         raise unverified("response_invalid")
-    return answer
+    # the open tasks per overview of the start page (an older hub answers none: zero)
+    overview = answer.get("by_overview") or {}
+    return {
+        "by_status": {name: int(answer["by_status"].get(name, 0)) for name in tickets.STATUSES},
+        "by_urgency": {name: int(answer["by_urgency"].get(name, 0)) for name in tickets.URGENCIES},
+        "by_overview": {name: int(overview.get(name, 0)) for name in OVERVIEW_KEYS},
+        "total": int(answer.get("total", 0)),
+    }
 
 
 OVERVIEW_KEYS = ("working", "waiting", "no_agent")
 OVERVIEW_HELP = "only open tasks: in progress (working), waiting for a question (waiting), without an agent (no-agent)"
-
-
-def _summed(found: list[dict[str, Any]]) -> dict[str, Any]:
-    by_status = {name: sum(int(item["by_status"].get(name, 0)) for item in found) for name in tickets.STATUSES}
-    by_urgency = {name: sum(int(item["by_urgency"].get(name, 0)) for item in found) for name in tickets.URGENCIES}
-    # the open tasks per overview of the start page (an older hub answers none: zero)
-    by_overview = {
-        name: sum(int((item.get("by_overview") or {}).get(name, 0)) for item in found) for name in OVERVIEW_KEYS
-    }
-    return {
-        "by_status": by_status,
-        "by_urgency": by_urgency,
-        "by_overview": by_overview,
-        "total": sum(int(item.get("total", 0)) for item in found),
-    }
 
 
 def task_overview(account: Account, query: Dashboard) -> dict[str, Any]:
@@ -359,7 +355,7 @@ def task_overview(account: Account, query: Dashboard) -> dict[str, Any]:
         "org_id": query.org,
         "organizations": [org for org, _wgs in places],
         "workgroups": [wg for _org, wgs in places for wg in wgs],
-        "counts": _summed([_counts(account, org, query) for org, _wgs in places]),
+        "counts": _counts(account, [org for org, _wgs in places], query),
         "tasks": rows,
     }
 

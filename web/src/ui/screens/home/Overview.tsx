@@ -6,14 +6,15 @@
 // switch "By situation | By person" (section 4.0a) of the same overview. "Needs a decision" also counts the user's
 // subscriptions that need their owner (`requests`, 2026-12-01); the sum "open" counts only tasks.
 //
-// The counters of the shown org follow its live channel (`useSummary`, after every batch of `attention` frames and
-// every reconnect); those of the other orgs are loaded when shown, after every reconnect and every `OTHER_ORGS_MS`
-// (the live channel runs for one org at a time, 03-api.md section 5).
-import { useEffect, useMemo } from 'react';
+// Every number is the hub's (`GET /v1/me/attention/summary`, HOME-TOTALS, rule E-57: the sums over the orgs,
+// `open_total` and each org's counters); the overview shows them and adds nothing up but the subscriptions above.
+// They are loaded when shown, after every batch of `attention` frames of the shown org's live channel, after every
+// reconnect and every `OTHER_ORGS_MS` for the other orgs (the live channel runs for one org at a time, 03-api.md
+// section 5) – at most once a second (`refreshAcross`).
+import { useEffect } from 'react';
 import { Link } from 'react-router-dom';
-import { meOrgs } from '../../../core/account/session';
-import { refreshSummary } from '../../../core/attention/load';
-import { OPEN_TILES, openCount, TILE_FIELD, type Tile, tileCounts } from '../../../core/attention/tiles';
+import { refreshAcross } from '../../../core/attention/load';
+import { OPEN_TILES, TILE_FIELD, type Tile } from '../../../core/attention/tiles';
 import { formatNumber } from '../../../core/i18n';
 import { orgEntry } from '../../../core/store/slices/orgs';
 import { useLiveReload } from '../../hooks/useLiveReload';
@@ -21,23 +22,12 @@ import { useStore } from '../../hooks/useStore';
 import { useI18n } from '../../i18n';
 import { useAppEnv } from '../../shell/context';
 import { useDirectory } from '../tasks/hooks';
-import { useSummary } from './hooks';
 
 /** The counters of the other orgs are loaded again this often. */
 export const OTHER_ORGS_MS = 30_000;
 
 /** The grouping of the list below the overview (`?by=person`; anything else is "by situation"). */
 export type GroupBy = 'situation' | 'person';
-
-/** Every org of the user, the shown one first. */
-export function useOrgs(org: string): readonly string[] {
-  const { app } = useAppEnv();
-  const profile = useStore((state) => state.me.profile, app.store);
-  return useMemo(
-    () => [org, ...meOrgs(profile).map((item) => item.org_id)].filter((id, at, all) => all.indexOf(id) === at),
-    [org, profile],
-  );
-}
 
 function OrgName({ org }: { readonly org: string }) {
   const { app } = useAppEnv();
@@ -125,29 +115,24 @@ export interface OverviewProps {
 export function Overview({ org, show, onShow, by, onBy, requests = 0 }: OverviewProps) {
   const { app } = useAppEnv();
   const { t, locale } = useI18n();
-  const orgs = useOrgs(org);
-  const others = useMemo(() => orgs.slice(1), [orgs]);
-  const summaries = useStore((state) => state.attention.summaries, app.store);
-  useSummary(org);
+  const across = useStore((state) => state.attention.across, app.store);
+  const changes = useStore((state) => state.attention.changes, app.store);
   useEffect(() => {
-    const load = () => {
-      for (const other of others) refreshSummary(app.tasks, other);
-    };
-    load();
-    const timer = setInterval(load, OTHER_ORGS_MS);
+    refreshAcross(app.tasks);
+  }, [app, changes]);
+  useEffect(() => {
+    const timer = setInterval(() => refreshAcross(app.tasks), OTHER_ORGS_MS);
     return () => clearInterval(timer);
-  }, [app, others]);
-  useLiveReload(app.store, () => {
-    for (const other of others) refreshSummary(app.tasks, other);
-  });
-  const counts = tileCounts(orgs, summaries);
-  // the other orgs whose counters are known; by person (the list shows the people of this org) named for the open tasks
-  const elsewhere = others
-    .filter((other) => other in summaries)
-    .map((other) => {
-      const summary = summaries[other]!;
-      return { org: other, count: by === 'person' ? openCount(summary) : summary[TILE_FIELD[show]] };
-    })
+  }, [app]);
+  useLiveReload(app.store, () => refreshAcross(app.tasks));
+  const counts = across?.total ?? null;
+  // the other orgs with tasks of the tile; by person (the list shows the people of this org) named for the open tasks
+  const elsewhere = (across?.orgs ?? [])
+    .filter((entry) => entry.org_id !== org)
+    .map((entry) => ({
+      org: entry.org_id,
+      count: by === 'person' ? entry.summary.open_total : entry.summary[TILE_FIELD[show]],
+    }))
     .filter((item) => item.count > 0);
   const pressed = (name: Tile) => by === 'situation' && show === name;
   return (
@@ -157,10 +142,10 @@ export function Overview({ org, show, onShow, by, onBy, requests = 0 }: Overview
           <h1 id="home-overview-title" className="text-xl font-semibold">
             {t('attention.overview.label')}
           </h1>
-          <p className="text-sm text-gray-700" data-testid="overview.total" data-count={counts?.open ?? ''}>
+          <p className="text-sm text-gray-700" data-testid="overview.total" data-count={counts?.open_total ?? ''}>
             {counts === null
               ? t('attention.overview.scope')
-              : t('attention.overview.total', { count: formatNumber(counts.open, locale) })}
+              : t('attention.overview.total', { count: formatNumber(counts.open_total, locale) })}
           </p>
         </div>
         {/* the task dashboard with every task of every organization, one click away (ADR-108) */}
@@ -182,7 +167,7 @@ export function Overview({ org, show, onShow, by, onBy, requests = 0 }: Overview
             <li key={name} className="flex">
               <TileButton
                 name={name}
-                count={counts === null ? null : counts[name] + (name === 'decision' ? requests : 0)}
+                count={counts === null ? null : counts[TILE_FIELD[name]] + (name === 'decision' ? requests : 0)}
                 pressed={pressed(name)}
                 onShow={onShow}
               />
@@ -190,7 +175,7 @@ export function Overview({ org, show, onShow, by, onBy, requests = 0 }: Overview
           ))}
         </ul>
         <div className="flex border-t border-gray-200 pt-2 sm:border-l sm:border-t-0 sm:pl-2 sm:pt-0">
-          <TileButton name="done" count={counts?.done ?? null} pressed={pressed('done')} onShow={onShow} />
+          <TileButton name="done" count={counts?.closed_since ?? null} pressed={pressed('done')} onShow={onShow} />
         </div>
       </div>
       <GroupSwitch by={by} onChange={onBy} />

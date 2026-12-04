@@ -7,12 +7,14 @@ import {
   DONE_DAYS,
   ensureTask,
   groupTarget,
+  loadAcross,
   loadGroup,
   loadGroupMore,
   loadQuestion,
   loadSummary,
   localMidnight,
   PAGE_SIZE,
+  refreshAcross,
   refreshSummary,
   SUMMARY_MS,
 } from '../../../src/core/attention/load';
@@ -204,7 +206,42 @@ describe('counters', () => {
     open_paused: 0,
     open_result: 1,
     open_todo: 0,
+    open_total: 6,
   };
+
+  it('over every org of the user load since local midnight as the hub sums them; failures keep the old ones', async () => {
+    const t = await taskWorld();
+    const across = { total: summary, orgs: [{ org_id: t.org, summary }] };
+    let answer: unknown = across;
+    t.client.on('GET /v1/me/attention/summary', () => {
+      if (answer instanceof Error) throw answer;
+      return answer;
+    });
+    await loadAcross(t.context);
+    expect(t.store.getState().attention.across).toEqual(across);
+    expect(t.store.getState().attention.summaries[t.org]).toEqual(summary);
+    expect(t.client.calls[0]!.target).toBe(
+      `/v1/me/attention/summary?since=${encodeURIComponent(formatTime(localMidnight(T0)))}`,
+    );
+    // a hub of before HOME-TOTALS (no open_total) and failures leave the counters as they were
+    answer = { ...across, total: { ...summary, open_total: undefined } };
+    await loadAcross(t.context);
+    answer = new HubError('unavailable', 503);
+    await loadAcross(t.context);
+    expect(t.store.getState().attention.across).toEqual(across);
+    answer = across;
+    const load = loadAcross(t.context);
+    t.store.reset();
+    await load;
+    expect(t.store.getState().attention.across).toBeNull();
+    // at most once per second, apart from the counters of each org
+    t.clock.now += SUMMARY_MS;
+    const calls = () => t.client.of('GET /v1/me/attention/summary').length;
+    const before = calls();
+    refreshAcross(t.context);
+    refreshAcross(t.context);
+    expect(calls()).toBe(before + 1);
+  });
 
   it('load since local midnight; failures and malformed answers keep the old ones', async () => {
     const t = await taskWorld();

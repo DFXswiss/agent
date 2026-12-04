@@ -1,0 +1,27 @@
+{
+  "description": "Endpoints of the counters over every organization of the user (03-api.md section 4.6, HOME-TOTALS, rule E-57): the start page's attention counters and the task dashboard's counters, summed by the hub.",
+  "rights": [
+    "user"
+  ],
+  "auth": [
+    "browser"
+  ],
+  "endpoints": [
+    {
+      "method": "GET",
+      "path": "/v1/me/attention/summary",
+      "rights": [
+        "user"
+      ],
+      "section": "4.6"
+    },
+    {
+      "method": "GET",
+      "path": "/v1/me/tasks/counts",
+      "rights": [
+        "user"
+      ],
+      "section": "4.6"
+    }
+  ]
+}

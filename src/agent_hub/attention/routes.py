@@ -1,8 +1,10 @@
-"""Routes of the attention area (03-api.md section 4.6, ADR-076): `GET /v1/orgs/{org}/attention` and
-`GET /v1/orgs/{org}/attention/summary`.
+"""Routes of the attention area (03-api.md section 4.6, ADR-076): `GET /v1/orgs/{org}/attention`,
+`GET /v1/orgs/{org}/attention/summary` and `GET /v1/me/attention/summary` (the counters of every org of the caller and
+their sums, right `user`; rule E-57).
 
-Both need `org:member` (`404 not_found` for an unknown org, a malformed ID and a non-member alike) and answer only
-records of the workgroups the caller reads (`agent_hub.attention.read`). Query values outside their form are
+The two routes of an org need `org:member` (`404 not_found` for an unknown org, a malformed ID and a non-member
+alike); all three answer only records of the workgroups the caller reads (`agent_hub.attention.read`). Query values
+outside their form are
 `400 request_invalid` with the pointer of the parameter. The list takes either `category` or `overview` (the open
 tasks of one overview of the start page, `working`, `waiting` or `no_agent`) or `situation` (HOT-53: the open tasks of
 one situation, `answer`, `person`, `merge`, `decision`, `stuck`, `paused`, `result`, `todo` or `working`, or
@@ -111,3 +113,17 @@ async def attention_summary(
 ) -> dict[str, int]:
     user = cast(UUID, principal.principal_id)
     return await asyncio.to_thread(_summary, context, user, path_id(org), parse_since(since))
+
+
+def _summary_across(context: HubContext, user: UUID, since: datetime | None) -> dict[str, Any]:
+    with context.pool.connection() as connection:
+        return read.summary_across(connection, user, since, context.clock())
+
+
+@router.get("/v1/me/attention/summary", auth="browser", right="user", read_resource="me.attention.summary")
+async def attention_summary_across(
+    context: Context, principal: CurrentPrincipal, *, since: str | None = None
+) -> dict[str, Any]:
+    """The counters of every org of the caller and their sums (`agent_hub.attention.read.summary_across`, E-57)."""
+    user = cast(UUID, principal.principal_id)
+    return await asyncio.to_thread(_summary_across, context, user, parse_since(since))
