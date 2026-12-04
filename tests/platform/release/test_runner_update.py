@@ -71,7 +71,7 @@ def document(ok: bool, *items: dict[str, Any]) -> str:
 class FakeDevice:
     """The device as the script sees it (module docstring)."""
 
-    def __init__(self, base: Path, home: Path) -> None:
+    def __init__(self, base: Path, home: Path) -> None:  # noqa: PLR0915 - one attribute per behaviour of the fake
         self.base = base
         self.home = home
         self.calls: list[list[str]] = []

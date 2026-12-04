@@ -464,8 +464,9 @@ def plan(device: Device, sha: str, *, say: bool = False) -> Plan:
     """Which of the runner and the configured images the release commit changes, each against the commit it runs or
     was built from: the runner against `current`, an image against `BUILT`. Nothing else is decided here."""
     started = device.system.clock()
-    if switch_pending(device):
+    if "previous" not in device.facts and switch_pending(device):
         # a device an earlier switch left unfinished is never `keep`: the release must not pass it by as unchanged
+        # (a switch that ended green in this run set `previous`: a record it could not remove is no unfinished switch)
         raise Red("switch_unfinished", EXIT_BROKEN)
     cached = device.plans.get(sha)
     if cached is None:
@@ -723,20 +724,26 @@ def switch(device: Device, sha: str) -> None:
     except Red as red:
         ok, reason = False, red.reason
     if ok:
-        resume(device, device.release(sha), drained)  # only now: nothing ran twice if the way back had come
-        device.system.run(device.as_user(["/bin/rm", "-rf", str(clone)]))
-        link(device, previous, "previous")  # kept by `cleanup`; a failure here costs only that
-        # a record left behind makes the next switch red `switch_unfinished` (runbook): never a wrong green
-        if device.system.run(device.as_user(["/bin/rm", "-f", str(pending)])).returncode != 0:
-            device.system.out(f"release.switch record_left={pending}")
-        device.facts["previous"] = previous
-        device.say("switch", started, commit=sha[:12], previous=previous[:12], drain=drained, state="running")
+        switched(device, sha, previous, drained, started)
         return
     device.system.out(f"release.switch commit={sha[:12]} state={reason} way_back={previous[:12]}")
     rollback(device, sha, previous, clone, before, rewind=not started_new)
     resume(device, old, drained)
     device.system.run(device.as_user(["/bin/rm", "-f", str(pending)]))  # the way back is complete
     raise Red(reason, EXIT_ROLLED_BACK)
+
+
+def switched(device: Device, sha: str, previous: str, drained: str, started: float) -> None:
+    """The new release is healthy: end the drain, drop the clone and the switch record, point `previous` back."""
+    pending = device.conf.base / SWITCH_PENDING
+    resume(device, device.release(sha), drained)  # only now: nothing ran twice if the way back had come
+    device.system.run(device.as_user(["/bin/rm", "-rf", str(device.store.with_name(STORE_CLONE))]))
+    link(device, previous, "previous")  # kept by `cleanup`; a failure here costs only that
+    # a record left behind makes the next switch red `switch_unfinished` (runbook): never a wrong green
+    if device.system.run(device.as_user(["/bin/rm", "-f", str(pending)])).returncode != 0:
+        device.system.out(f"release.switch record_left={pending}")
+    device.facts["previous"] = previous
+    device.say("switch", started, commit=sha[:12], previous=previous[:12], drain=drained, state="running")
 
 
 def keep_old(device: Device, old: Path, drained: str, red: Red) -> NoReturn:
