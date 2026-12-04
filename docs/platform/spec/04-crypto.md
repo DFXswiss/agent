@@ -742,7 +742,8 @@ wraps that violate them (`wrap_unauthorized`).
 ### 6.4 Event checks (hub, runner, browser)
 
 E1 exact header key set and value formats; E2 `alg`, `v`; E3 kind allowed for scope and author kind (§4.3);
-E4 author signature; E5 author right at `lh` and (hub only) at receipt; E6 epoch equals the current epoch of
+E4 author signature; E5 author right at `lh` and at receipt (the hub for every event, the runner for a `prompt`
+against its verified head); E6 epoch equals the current epoch of
 the scope at receipt (hub), with one exception: the previous epoch is accepted for 600 s after the rotation
 when the author is entitled to the new epoch as well (in-flight outbox items, open browser tabs); a removed
 author is never covered by the grace period – readers accept any epoch they hold a key for; E7 for device-authored session kinds
@@ -750,7 +751,7 @@ the session belongs to the author device (hub); E8 sizes: `ct` ≤ 256 KiB decod
 E9 `id` unique (same `id` + identical bytes → idempotent success; different bytes → `event_conflict`).
 Support authors (ADR-096): an author outside the org log is looked up in the support authors of the reader's platform
 state (the hub: its current roster); E3 allows such an author only `prompt` and the workgroup whiteboard kinds, E5
-needs a `write` release at `lh` (hub: also at receipt); a member that is also support writes when either right holds.
+needs a `write` release at `lh` (hub, and the runner for a `prompt`: also at receipt); a member that is also support writes when either right holds.
 
 ## 7. What the hub sees in plaintext (exhaustive)
 

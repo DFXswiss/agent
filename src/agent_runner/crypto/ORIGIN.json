@@ -160,7 +160,7 @@
     {
       "adaptations": [],
       "copy": "src/agent_runner/crypto/log/events.py",
-      "sha256": "9041e3ac80d57810d79844acb69649d0eb3899ea6583a9249ffbc47ce81d5b6e",
+      "sha256": "730c6ba62ba6d62b3300e574a754def288ce94910668ccb4c41df93ee79c161d",
       "source": "src/agent_hub/log/events.py"
     },
     {
@@ -301,8 +301,8 @@
     },
     {
       "copy": "tests/platform/runner/crypto/log/test_events.py",
-      "copy_sha256": "b2b0ff0dffa67936de9c8d5580c0ff0d34d973f8118ffc258e15421ef5b58477",
-      "sha256": "8b09881f21d825fe0e550d972804dc3b55fb610587349317fc9201292f16fc8a",
+      "copy_sha256": "59bba29d972dce4bf2c0eedbec3666cbdbe37e57a90bec53284acb26b0543b69",
+      "sha256": "52bc739246165912d48e75f5f3e5b7beee5fb4cc5470b57d8b4fad1051ad4a87",
       "source": "tests/platform/hub/log/test_events.py"
     },
     {
