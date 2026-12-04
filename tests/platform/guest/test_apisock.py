@@ -383,6 +383,22 @@ def test_a_new_connection_that_breaks_before_the_send_waits_for_the_control_proc
     assert error.value.detail == []  # nothing was sent
 
 
+def test_a_send_that_fails_otherwise_is_unavailable_at_once(sock_path: str, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Not a broken connection (an I/O error, a time-out of the send): no wait, `unavailable` without `SENT`."""
+
+    def failing(self: socket.socket, data: bytes) -> None:
+        raise TimeoutError
+
+    time = Clock()
+    client = ApiClient(sock_path, timeout=5, clock=time.clock, sleep=time.sleep)
+    with monkeypatch.context() as patched:
+        patched.setattr(socket.socket, "sendall", failing)
+        with pytest.raises(ApiSockError) as error:
+            client.call("echo")
+    assert (error.value.code, error.value.detail, time.slept) == ("unavailable", [], [])
+    assert client._idle == []
+
+
 def test_a_wait_that_broke_after_its_send_is_asked_again(short_tmp: Path) -> None:
     """`pending.wait` only reads: a connection that ended under it is replaced and the wait goes on for its rest."""
     path = str(short_tmp / "w.sock")
