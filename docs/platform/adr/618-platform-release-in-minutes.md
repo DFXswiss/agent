@@ -66,11 +66,11 @@ before a way back can run once more on the old one.
 
 The drain is a marker in the runner store (`operations/drain.py`) that lasts across the restart: the new daemon
 executes nothing until the release saw it healthy and ended the drain, so an operation accepted before the stop is
-executed once - by the new daemon, or after the way back by the old one from the cloned store. An operation a session
-requests while the new daemon runs lives only in the new store and is lost on the way back (its call is not answered).
-The way back restores the clone only while the new daemon never reached the hub (read again after its stop); once it
-did, the release ends with exit 3 instead of rewinding what the hub already has. The marker is checked in the
-transaction that sets an operation `executing`, under an advisory lock the drain takes to set it, so no executor slips
+executed once - by the new daemon while it is healthy, or after the way back by the old one, which starts on the store
+the new daemon left: once the new daemon was started it may have reached the hub (its WebSocket, pushes and
+registrations over HTTP), so its store is never rewound (forward-only, ADR-504 §8) and the clone stays only for a
+restore by hand. The clone goes back only when the new daemon never started (its link failed). The marker is checked
+in the transaction that sets an operation `executing`, under an advisory lock the drain takes to set it, so no executor slips
 past a drain that reported none. A marker older than 20 minutes holds nothing (the hub keeps an accepted operation 30
 minutes), so a release that stopped halfway never blocks a device for long.
 
@@ -78,7 +78,7 @@ The own-device updater (`install/update.py`, ADR-074 §6) does the same job for 
 package from the hub's feed, installed by root into a versioned payload in a root-owned layout, in a nightly window
 when no session works. Platform devices run from a checkout with a virtual environment of the runner account, so their
 updater is `scripts/release/runner_update.py`; it takes over that updater's rules - the store is stopped and cloned
-before the switch and restored on the way back, healthy means a running daemon with a hub connection newer than before,
+before the switch (restored on the way back only when the new daemon never started), healthy means a running daemon with a hub connection newer than before,
 within the same window of 600 s (`HEALTH_TIMEOUT_S`).
 
 ### 3. One command, every device from a list
@@ -114,7 +114,7 @@ is the same hub as the release's, because nothing it is built from differs.
   (measured in the pull request of this ADR) instead of a dump with recompression and exports.
 - Operations no longer end with `timeout` at a release; only an operation that executes longer than the drain's wait
   (a long test run) still does, and the drain names it. Operations accepted before the stop wait until the new runner
-  is healthy; one requested while a new runner that then goes back was running is lost with its store.
+  is healthy; after a way back the old runner executes them, and what the new one recorded stays in the store.
 - A device switch costs the daemon's stop and start plus its first hub connection; image builds no longer hold the
   release. A device whose new release does not link, start or connect goes back on its own; one whose drain, stop or
   store clone fails keeps the old release running; the command says which.
@@ -124,5 +124,6 @@ is the same hub as the release's, because nothing it is built from differs.
   changed it. `current`, the hub's `RELEASE_COMMIT` and `components.json` of a device say which.
 - Release automation after every merge to `develop` is not part of this decision: `develop` moves many times a day and
   a release still needs the operator's decision which commit to ship.
-- Way back of the runner store stays forward-only beyond the switch (ADR-504 §8): the store clone is the way back only
-  until the new daemon connected; it is dropped then.
+- Way back of the runner store stays forward-only beyond the switch (ADR-504 §8): the store clone goes back only when
+  the new daemon never started; otherwise the previous release starts on the new store and the clone is kept for a
+  restore by hand until the next green switch.
