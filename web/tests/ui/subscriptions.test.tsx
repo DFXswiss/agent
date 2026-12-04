@@ -12,7 +12,11 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { formatClock, localTimeZone } from '../../src/core/i18n/format';
 import { HubError } from '../../src/core/net/signedFetch';
 import { setPhase } from '../../src/core/store/slices/session';
-import { KIND } from '../../src/core/subscriptions/subscriptions';
+import { ed25519KeyPair } from '../../src/core/crypto/keys';
+import { buildPlatformEntries } from '../../src/core/log/entries';
+import { appendPlatform } from '../../src/core/log/platform';
+import { setPlatform } from '../../src/core/store/slices/orgs';
+import { KIND, OPERATOR_ROLE } from '../../src/core/subscriptions/subscriptions';
 import { routes } from '../../src/ui/screens/subscriptions/routes';
 import { SubscriptionsScreen } from '../../src/ui/screens/subscriptions/SubscriptionsScreen';
 import { section as settingsSection, SubscriptionsLink } from '../../src/ui/settings/sections/subscriptions';
@@ -33,13 +37,14 @@ import {
   figure,
   headline,
   part,
+  ranked,
   section,
   SUMMARY,
   totals,
   variant,
   window as uncounted,
 } from '../core/subscriptions/answer';
-import { actor, T0 } from '../core/log/world';
+import { actor, seed, T0 } from '../core/log/world';
 import { mount } from './chat-world';
 
 const IMAGE = { width: 960, height: 600, data: '/9j/4AAQSkZJRgABAQ==' };
@@ -99,6 +104,17 @@ async function world(): Promise<CredWorld> {
 async function serveRecord(t: CredWorld, n: number, body: unknown, options: Parameters<typeof storedRecord>[3] = {}) {
   const record = await storedRecord(t, KIND, body, { id: id(n), ...options });
   t.client.on(`GET /v1/subscriptions/${id(n)}`, () => ({ owner_id: t.me.id, primary: false, record }));
+}
+
+/** The platform role `operator` with the operator subscriptions of the world's org granted. */
+async function operator(t: CredWorld) {
+  const root = await ed25519KeyPair(await seed('platform root'));
+  const fresh = await appendPlatform(null, t.platform.entries, t.platform.root);
+  const entries = await buildPlatformEntries(t.platform.state.headValue(), root.privateKey, [
+    { type: 'role_grant', subject: t.me.id, role: OPERATOR_ROLE },
+    { type: 'org_operator_subscriptions', org: t.org, granted: true },
+  ]);
+  setPlatform(t.store, await appendPlatform(fresh, entries, t.platform.root));
 }
 
 /** Serves `body` as the summary. */
@@ -161,8 +177,12 @@ const WORKSPACE_TOTALS = { headline: headline(48.75, 4, OLD), unreadable: 1, cou
 
 const GENERAL = variant(NOW, GENERAL_SUBS, {
   orders: {
-    least_free: [id(1), id(2), 'operator:team-a', id(5), id(3), id(4), id(6), id(7), 'operator:team-b'],
-    usable_again: [id(5), id(1), 'operator:team-a', id(2), id(4), id(3), id(6), id(7), 'operator:team-b'],
+    least_free: ranked([id(1), id(2), 'operator:team-a', id(5), [id(3), id(4), id(6), id(7), 'operator:team-b']]),
+    // usable now share rank 0: the page orders them by name
+    usable_again: ranked([
+      [id(5), id(1), 'operator:team-a', id(2)],
+      [id(4), id(3), id(6), id(7), 'operator:team-b'],
+    ]),
   },
   sections: [section('workspace', WORKSPACE_PARTS, WORKSPACE_TOTALS), section('view', VIEW_PARTS, { view_only: 2 })],
   providers: [
@@ -841,10 +861,18 @@ describe('the page', () => {
     const t = await fullWorld();
     mount(t, [{ path: '/subscriptions', element: <SubscriptionsScreen /> }], '/subscriptions');
     await screen.findAllByTestId('subscriptions.section');
-    const query = lastQuery(t);
+    let query = lastQuery(t);
     expect(query.get('skip')).toBe(id(7));
     expect(query.get('unloaded')).toBeNull();
-    // every opened record with a name, by the key of its name – never the name
+    // without the platform role `operator` the hub shows no token file: no keys of names
+    expect(query.get('names')).toBeNull();
+    cleanup();
+    // the holder of the role with a granted organization: every opened record with a name, by the key of its name –
+    // never the name
+    await operator(t);
+    mount(t, [{ path: '/subscriptions', element: <SubscriptionsScreen /> }], '/subscriptions');
+    await screen.findAllByTestId('subscriptions.section');
+    query = lastQuery(t);
     const names = query.get('names')!.split(',');
     expect(names.map((found) => found.split(':')[0])).toEqual([id(4), id(6), id(5), id(3), id(1)]);
     expect(names.every((found) => /^[0-9a-f-]{36}:[0-9a-f]{16}$/.test(found))).toBe(true);
@@ -916,11 +944,13 @@ describe('the page', () => {
       within(category('view'))
         .getAllByTestId('subscriptions.account')
         .map((line) => line.dataset.key);
+    // by the hub's ranks; within one rank alphabetical (the one that does not verify by its key, which sorts first)
     fireEvent.change(control, { target: { value: 'least-free' } });
-    expect(workspace()).toEqual([id(1), id(2), 'operator:team-a', id(5), id(4), id(7), 'operator:team-b']);
-    expect(view()).toEqual([id(3), id(6)]);
+    expect(workspace()).toEqual([id(1), id(2), 'operator:team-a', id(5), id(7), id(4), 'operator:team-b']);
+    expect(view()).toEqual([id(6), id(3)]);
+    // the usable ones share rank 0: the own one first, then Gamma, Team, team-a
     fireEvent.change(control, { target: { value: 'usable-again' } });
-    expect(workspace()).toEqual([id(5), id(1), 'operator:team-a', id(2), id(4), id(7), 'operator:team-b']);
+    expect(workspace()).toEqual([id(2), id(5), id(1), 'operator:team-a', id(7), id(4), 'operator:team-b']);
     // nothing is left out by an order
     expect(shownKeys()).toHaveLength(9);
     fireEvent.change(control, { target: { value: 'name' } });
@@ -942,7 +972,7 @@ describe('the page', () => {
       t,
       answer(NOW, GENERAL, {
         ...FABLE,
-        orders: { least_free: fableOrder, usable_again: fableOrder },
+        orders: { least_free: ranked(fableOrder), usable_again: ranked(fableOrder) },
       }),
     );
     mount(t, [{ path: '/subscriptions', element: <SubscriptionsScreen /> }], '/subscriptions');

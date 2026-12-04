@@ -9,7 +9,10 @@ import { operatorSubscription } from '../../../src/core/credentials/orgQuotas';
 import { HubError } from '../../../src/core/net/signedFetch';
 import { createStore } from '../../../src/core/store';
 import { setIdentity, setProfile } from '../../../src/core/store/slices/me';
-import { blockOrg } from '../../../src/core/store/slices/orgs';
+import { blockOrg, setPlatform } from '../../../src/core/store/slices/orgs';
+import { ed25519KeyPair } from '../../../src/core/crypto/keys';
+import { buildPlatformEntries } from '../../../src/core/log/entries';
+import { appendPlatform } from '../../../src/core/log/platform';
 import {
   ageParts,
   freeLevel,
@@ -19,13 +22,15 @@ import {
   listedItems,
   loadSubscriptions,
   openedBody,
+  OPERATOR_ROLE,
+  operatorOrgs,
   operatorRow,
   providerName,
   reading,
   untilParts,
 } from '../../../src/core/subscriptions/subscriptions';
 import { credWorld, type CredWorld, storedRecord, SUBSCRIPTION } from '../credentials/world';
-import { actor, idOf } from '../log/world';
+import { actor, idOf, seed } from '../log/world';
 
 const AT = '2026-11-24T13:05:00.000Z';
 const LATER = '2026-11-24T14:05:00.000Z';
@@ -421,6 +426,28 @@ describe('names, colours, times and token files', () => {
     expect(providerName('claude')).toBe('Claude');
     expect(providerName('openai')).toBe('ChatGPT');
     expect(providerName('mistral')).toBe('mistral');
+  });
+
+  it('names the organizations whose token files the hub shows: only the operator, only the granted ones', async () => {
+    const t = await credWorld();
+    const [second, refused] = await Promise.all([idOf('org second'), idOf('org refused')]);
+    // without the role: none
+    expect(operatorOrgs(t.context)).toEqual([]);
+    const root = await ed25519KeyPair(await seed('platform root'));
+    const fresh = await appendPlatform(null, t.platform.entries, t.platform.root);
+    const entries = await buildPlatformEntries(t.platform.state.headValue(), root.privateKey, [
+      { type: 'role_grant', subject: t.me.id, role: OPERATOR_ROLE },
+      { type: 'org_operator_subscriptions', org: t.org, granted: true },
+      { type: 'org_operator_subscriptions', org: refused, granted: false },
+    ]);
+    setPlatform(t.store, await appendPlatform(fresh, entries, t.platform.root));
+    setProfile(t.store, {
+      orgs: [t.org, second, refused].map((org) => ({ org_id: org, role: 'admin', private: false, default_wg: t.wg })),
+    });
+    expect(operatorOrgs(t.context)).toEqual([t.org]);
+    // without the platform log or a user: none
+    expect(operatorOrgs((await credWorld({ noPlatform: true })).context)).toEqual([]);
+    expect(operatorOrgs({ ...t.context, store: createStore() })).toEqual([]);
   });
 
   it("shows a token file by its entry in the hub's summary: its label, its plan and what it needs", () => {

@@ -111,13 +111,18 @@ export const preview = (at: number, lines: readonly Json[] = [], x?: readonly nu
   lines,
 });
 
+/** An order of the hub: `{key, rank}` per key, each key its own rank in the order given; a nested list is one rank
+ *  shared by its keys. */
+export const ranked = (keys: readonly (unknown | readonly unknown[])[]): Json[] =>
+  keys.flatMap((found, rank) => (Array.isArray(found) ? found : [found]).map((key) => ({ key, rank })));
+
 /** A variant with the subscriptions of `subscriptions`, in their order also for both orders of "Sorted by" unless
  *  `overrides` name them. */
 export const variant = (at: number, subscriptions: readonly Json[], overrides: Json = {}): Json => ({
   subscriptions,
   orders: {
-    least_free: subscriptions.map((found) => found.key),
-    usable_again: subscriptions.map((found) => found.key),
+    least_free: ranked(subscriptions.map((found) => found.key)),
+    usable_again: ranked(subscriptions.map((found) => found.key)),
   },
   sections: [],
   providers: [],

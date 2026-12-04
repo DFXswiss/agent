@@ -39,6 +39,7 @@ import {
   iso,
   part,
   preview,
+  ranked,
   section,
   totals,
   variant,
@@ -99,9 +100,11 @@ describe('the query', () => {
   });
 
   it('asks for nothing but the figures without anything to tell', async () => {
-    expect(await summaryTarget([], null)).toBe(SUMMARY);
+    expect(await summaryTarget([], null, true)).toBe(SUMMARY);
     // a token file and a record without a name have nothing to tell
-    expect(await summaryTarget([row(id(1)), row('operator:a', { source: 'operator', name: 'a' })], null)).toBe(SUMMARY);
+    expect(await summaryTarget([row(id(1)), row('operator:a', { source: 'operator', name: 'a' })], null, true)).toBe(
+      SUMMARY,
+    );
   });
 
   it('names the records that do not verify, the ones not loaded now and the keys of the names it opened', async () => {
@@ -114,7 +117,7 @@ describe('the query', () => {
       row(id(5), { name: 'KUNO', primary: true }),
       row('operator:kuno', { source: 'operator', name: 'kuno' }),
     ];
-    const target = await summaryTarget(rows, null);
+    const target = await summaryTarget(rows, null, true);
     const query = new URLSearchParams(target.split('?')[1]);
     expect(target.startsWith(`${SUMMARY}?`)).toBe(true);
     expect(Object.fromEntries(query)).toEqual({
@@ -122,11 +125,14 @@ describe('the query', () => {
       unloaded: id(3),
       names: `${id(1)}:ca8b22d0db83a22d,${id(5)}:a960335d314304e1`,
     });
+    // the keys of the names only where the hub can use them (`operatorOrgs`): never else
+    const without = new URLSearchParams((await summaryTarget(rows, null, false)).split('?')[1]);
+    expect(Object.fromEntries(without)).toEqual({ skip: `${id(2)},${id(4)}`, unloaded: id(3) });
   });
 
   it('asks for the course of the window of the chosen range', async () => {
     const window = seriesWindow(historyRange('1h'), NOW);
-    const query = new URLSearchParams((await summaryTarget([], window)).split('?')[1]);
+    const query = new URLSearchParams((await summaryTarget([], window, false)).split('?')[1]);
     expect(Object.fromEntries(query)).toEqual({
       since: formatTime(window.from),
       until: formatTime(window.to),
@@ -137,13 +143,23 @@ describe('the query', () => {
   it('reads the summary with and without the course', async () => {
     const client = new FakeClient();
     client.on(`GET ${SUMMARY}`, () => answer(NOW, variant(NOW, [])));
-    const context = { client } as never;
+    // the holder of the platform role `operator` with a granted organization (`operatorOrgs`)
+    const store = (operator: boolean) => ({
+      getState: () => ({
+        me: { userId: 'u', profile: { orgs: [{ org_id: 'o', role: 'admin', private: false, default_wg: 'w' }] } },
+        orgs: { platform: { state: { hasRole: () => operator, operatorSubscribed: () => true } } },
+      }),
+    });
+    const context = { client, store: store(true) } as never;
     const found = await loadSummary(context, [row(id(1), { name: 'Team' })], null, NOW);
     expect(found.at).toBe(NOW);
     expect(client.calls[0]!.target).toBe(`${SUMMARY}?names=${encodeURIComponent(`${id(1)}:ca8b22d0db83a22d`)}`);
+    // anybody else: no names
+    await loadSummary({ client, store: store(false) } as never, [row(id(1), { name: 'Team' })], null, NOW);
+    expect(client.calls[1]!.target).toBe(SUMMARY);
     await loadSummary(context, [], historyRange('24h'), NOW);
     const window = seriesWindow(historyRange('24h'), NOW);
-    expect(new URLSearchParams(client.calls[1]!.target.split('?')[1]).get('since')).toBe(formatTime(window.from));
+    expect(new URLSearchParams(client.calls[2]!.target.split('?')[1]).get('since')).toBe(formatTime(window.from));
   });
 });
 
@@ -172,7 +188,18 @@ describe('the answer', () => {
           }),
         ],
         {
-          orders: { least_free: ['operator:team-a', id(1)], usable_again: [id(1), 'operator:team-a', 5] },
+          orders: {
+            least_free: ranked(['operator:team-a', id(1)]),
+            // a malformed item is left out, a repeated key keeps its first rank
+            usable_again: [
+              ...ranked([[id(1), 'operator:team-a']]),
+              { key: id(1), rank: 3 },
+              { key: 5, rank: 1 },
+              { key: 'x', rank: -1 },
+              { key: 'y', rank: 1.5 },
+              'x',
+            ],
+          },
           sections: [
             section('workspace', [part(id(1), 40), part('operator:team-a', 0)], {
               headline: headline(20, 2, NOW - 60_000),
@@ -247,8 +274,14 @@ describe('the answer', () => {
     });
     // a key that is no text is left out of an order
     expect(general.orders).toEqual({
-      leastFree: ['operator:team-a', id(1)],
-      usableAgain: [id(1), 'operator:team-a'],
+      leastFree: new Map([
+        ['operator:team-a', 0],
+        [id(1), 1],
+      ]),
+      usableAgain: new Map([
+        [id(1), 0],
+        ['operator:team-a', 0],
+      ]),
     });
     expect(general.sections).toEqual([
       {
@@ -500,8 +533,9 @@ describe('what the page shows', () => {
           ],
           {
             orders: {
-              least_free: ['operator:zed', id(2), id(1), id(3)],
-              usable_again: [id(2), id(1), 'operator:zed', id(3)],
+              // the used-up ones share rank 0 of least free, the usable ones rank 0 of usable again
+              least_free: ranked([['operator:zed', id(2)], id(1), id(3)]),
+              usable_again: ranked([[id(2), id(1)], 'operator:zed', id(3)]),
             },
           },
         ),
@@ -524,27 +558,58 @@ describe('what the page shows', () => {
     expect(found.get('operator:zed')!.row).toMatchObject({ key: 'operator:zed', source: 'operator', name: 'zed' });
   });
 
-  it('sorts by name, least free first or usable again; it never leaves one out', () => {
+  it('sorts by name, or by the rank of the hub and within one rank by name; it never leaves one out', () => {
     const variant_ = general();
     const found = entries(rows, variant_);
     const keys = [id(3), 'operator:zed', id(1), id(2), id(7)];
     const order = (name: 'name' | 'least-free' | 'usable-again') =>
       sorted(found, keys, name, variant_.orders).map((entry_) => entry_.row.key);
-    // alphabetical: the own subscription first, then by name (case-insensitive as the locale compares)
+    // alphabetical: the own subscription first, then by the name in lower case (a token file by its label)
     expect(order('name')).toEqual([id(2), id(1), id(3), 'operator:zed']);
-    expect(order('least-free')).toEqual(['operator:zed', id(2), id(1), id(3)]);
+    // rank 0 of least free holds the own one and zed: the own one first
+    expect(order('least-free')).toEqual([id(2), 'operator:zed', id(1), id(3)]);
     expect(order('usable-again')).toEqual([id(2), id(1), 'operator:zed', id(3)]);
-    // a key the hub's order does not name comes last, in the order given
-    const partial = { leastFree: [id(1)], usableAgain: [] };
+    // a key without a rank comes last, alphabetical among them
+    const partial = { leastFree: new Map([[id(1), 0]]), usableAgain: new Map<string, number>() };
     expect(sorted(found, keys, 'least-free', partial).map((entry_) => entry_.row.key)).toEqual([
       id(1),
+      id(2),
       id(3),
       'operator:zed',
-      id(2),
     ]);
-    // the same name: by key
+    // the same name in another case: by key
     const twins = entries([row(id(2), { name: 'Same' }), row(id(1), { name: 'same' })], variant_);
     expect(sorted(twins, [id(2), id(1)], 'name', partial).map((entry_) => entry_.row.key)).toEqual([id(1), id(2)]);
+  });
+
+  it('names a subscription for "alphabetical" as the tool does: code points, the key where no own name counts', () => {
+    const variant_ = parseSummary(
+      answer(
+        NOW,
+        variant(
+          NOW,
+          [1, 2, 3, 9].map((n) => account(id(n))),
+        ),
+      ),
+    ).general;
+    const order = (rows_: SubscriptionRow[]) =>
+      sorted(
+        entries(rows_, variant_),
+        rows_.map((found) => found.key),
+        'name',
+        variant_.orders,
+      ).map((entry_) => entry_.row.key);
+    // code point order, never the locale's: "é" comes after "f"
+    expect(order([row(id(1), { name: 'éa' }), row(id(2), { name: 'fa' })])).toEqual([id(2), id(1)]);
+    // a record that does not verify or was not loaded sorts by its key, whatever name it carries; one without a name too
+    expect(
+      order([
+        row(id(1), { name: '0' }),
+        row(id(2), { name: 'a', status: 'unverifiable', code: 'header_invalid' }),
+        row(id(3), { name: 'b', status: 'measured', code: 'forbidden' }),
+        row(id(9)),
+      ]),
+    ).toEqual([id(1), id(2), id(3), id(9)]);
   });
 
   it('adds the token files of the summary to the records for "Needs your decision"', () => {

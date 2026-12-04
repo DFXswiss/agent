@@ -12,12 +12,16 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { formatClock, localTimeZone } from '../../src/core/i18n/format';
 import { HubError } from '../../src/core/net/signedFetch';
 import { setPhase } from '../../src/core/store/slices/session';
-import { KIND } from '../../src/core/subscriptions/subscriptions';
+import { ed25519KeyPair } from '../../src/core/crypto/keys';
+import { buildPlatformEntries } from '../../src/core/log/entries';
+import { appendPlatform } from '../../src/core/log/platform';
+import { setPlatform } from '../../src/core/store/slices/orgs';
+import { KIND, OPERATOR_ROLE } from '../../src/core/subscriptions/subscriptions';
 import { nameKey } from '../../src/core/subscriptions/summary';
 import { SubscriptionsScreen } from '../../src/ui/screens/subscriptions/SubscriptionsScreen';
 import { credWorld, type CredWorld, storedRecord, SUBSCRIPTION } from '../core/credentials/world';
 import { SUMMARY } from '../core/subscriptions/answer';
-import { actor } from '../core/log/world';
+import { actor, seed } from '../core/log/world';
 import { mount } from './chat-world';
 
 // the chart of the course (uPlot needs a browser; drawn in the browser specs): its data are not what this test reads
@@ -57,10 +61,13 @@ const SHOWN = (
 const NOW = Date.parse(ANSWER.at);
 const RECORDS = ANSWER.general.subscriptions.filter((found) => found.source === 'record');
 
-/** The records of the hub's fixture (`test_subscription_summary.py`): a1 the primary one, a2 for the pool, a3 for an
- *  organization and named `seat-a` (the token file "Seat-A" is that record), a4 measure only. */
-const PRIMARY = '0193002d-0000-7000-8000-0000000000a1';
-const SEAT_A = '0193002d-0000-7000-8000-0000000000a3';
+const a = (n: number) => `0193002d-0000-7000-8000-0000000000a${n}`;
+/** The records of the hub's fixture (`test_subscription_summary.py`) with the names of the tool's test
+ *  (`tests/platform/tool/test_subsummary.py`): a1 the primary one "Main", a2 "Zeta" for the pool, a3 "seat-a" for an
+ *  organization (the token file "Seat-A" is that record), a4 "Look" measure only. */
+const PRIMARY = a(1);
+const SEAT_A = a(3);
+const NAMES: Readonly<Record<string, string>> = { [a(1)]: 'Main', [a(2)]: 'Zeta', [a(3)]: 'seat-a', [a(4)]: 'Look' };
 
 /** The list and the records of the fixture's keys, as the browser finds them: a record the hub's answer names
  *  `unloaded` is refused now, one it names `unverifiable` is written by somebody who may not, one of "View only" is
@@ -68,6 +75,14 @@ const SEAT_A = '0193002d-0000-7000-8000-0000000000a3';
 async function world(): Promise<CredWorld> {
   const t = await credWorld();
   setPhase(t.store, 'unlocked');
+  // the holder of the platform role `operator` with the token files of the org granted, as in the hub's fixture
+  const root = await ed25519KeyPair(await seed('platform root'));
+  const fresh = await appendPlatform(null, t.platform.entries, t.platform.root);
+  const granted = await buildPlatformEntries(t.platform.state.headValue(), root.privateKey, [
+    { type: 'role_grant', subject: t.me.id, role: OPERATOR_ROLE },
+    { type: 'org_operator_subscriptions', org: t.org, granted: true },
+  ]);
+  setPlatform(t.store, await appendPlatform(fresh, granted, t.platform.root));
   t.client.on('GET /v1/me/subscriptions', () => ({
     subscriptions: RECORDS.map((found) => ({
       id: found.key,
@@ -81,7 +96,7 @@ async function world(): Promise<CredWorld> {
     })),
   }));
   const stranger = await actor('no writer');
-  for (const [index, found] of RECORDS.entries()) {
+  for (const found of RECORDS) {
     const route = `GET /v1/subscriptions/${found.key}`;
     if (found.verdict === 'unloaded') {
       t.client.on(route, () => {
@@ -95,12 +110,10 @@ async function world(): Promise<CredWorld> {
         : found.key === SEAT_A
           ? { pool: false, orgs: [t.org] }
           : { pool: true, orgs: [] };
-    // the own subscription has no name of its own: the page names it "own sessions"
-    const name = found.key === PRIMARY ? {} : { name: found.key === SEAT_A ? 'seat-a' : `Seat ${index + 1}` };
     const record = await storedRecord(
       t,
       KIND,
-      { ...SUBSCRIPTION, ...name, use },
+      { ...SUBSCRIPTION, name: NAMES[found.key] ?? 'never shown', use },
       {
         id: found.key,
         ...(found.key === PRIMARY && { author: t.device }),
@@ -187,8 +200,24 @@ describe('the page shows the figures of the hub as they are', () => {
     );
     // the key of the name `seat-a` (as `name_key` of the hub): the token file "Seat-A" is that record
     expect(query.get('names')!.split(',')).toContain(`${SEAT_A}:${await nameKey('seat-a')}`);
-    // the own subscription is named as the page names it
-    const own = screen.getAllByTestId('subscriptions.account').find((line) => line.dataset.key === PRIMARY)!;
-    expect(within(own).getByTestId('subscriptions.account.toggle')).toHaveTextContent('own sessions');
+  });
+
+  it('orders "DFX Workspace" for every choice of "Sorted by" exactly as the tool does', async () => {
+    const t = await world();
+    mount(t, [{ path: '/subscriptions', element: <SubscriptionsScreen /> }], '/subscriptions');
+    const workspace = (await screen.findAllByTestId('subscriptions.section')).find(
+      (line) => line.dataset.category === 'workspace',
+    )!;
+    fireEvent.click(within(workspace).getByTestId('subscriptions.section.toggle'));
+    const order = (choice: string) => {
+      fireEvent.change(screen.getByTestId('subscriptions.sort'), { target: { value: choice } });
+      return within(workspace)
+        .getAllByTestId('subscriptions.account')
+        .map((line) => line.dataset.key);
+    };
+    // the orders of `tests/platform/tool/test_subsummary.py`, "Fable" off
+    expect(order('name')).toEqual([a(1), a(5), a(6), a(3), 'operator:seat-b', a(2)]);
+    expect(order('least-free')).toEqual(['operator:seat-b', a(2), a(3), a(1), a(5), a(6)]);
+    expect(order('usable-again')).toEqual([a(1), a(3), a(2), 'operator:seat-b', a(5), a(6)]);
   });
 });

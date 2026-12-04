@@ -32,6 +32,7 @@ import { type RequestsContext, RequestError, requestErrorCode } from '../request
 import { logsIncomplete } from '../store/slices/orgs';
 
 export const KIND = 'claude_subscription';
+export const OPERATOR_ROLE = 'operator';
 /** The window id of an operator subscription whose hub reading names only its binding window (KOR-50). */
 export const FULLEST = 'fullest';
 
@@ -368,12 +369,33 @@ export function operatorRow(sub: OperatorSubscription): SubscriptionRow {
 
 export type LoadContext = RequestsContext & { readonly refreshLog: (org: string) => Promise<boolean> };
 
-/** The page's alphabetical order (the default of "Sorted by", 2026-12-04): the own subscription first, then by name
- *  (one without a name by its key), then by key. The names are sealed: only the browser can sort by them. */
+/** What "alphabetical" sorts a subscription by: a token file its label, a record its own sealed name; a record that
+ *  does not verify, that the browser could not load or without a name its key (`_sort_name` of the tool). */
+const sortName = (row: SubscriptionRow): string =>
+  (row.source === 'record' && (unverifiable(row) || unloaded(row)) ? null : row.name) ?? row.key;
+
+/** Code point order (never the locale's: the page and the tool, `agent_platform/subsummary.py`, sort alike). */
+const compare = (a: string, b: string): number => (a < b ? -1 : a > b ? 1 : 0);
+
+/** The one alphabetical order of page and tool (the default of "Sorted by", 2026-12-04, and the order within one rank
+ *  of the hub's orders): the own subscription first, then by the name in lower case (`sortName`), then by key. The
+ *  names are sealed: only the client can sort by them. */
 export const byName = (a: SubscriptionRow, b: SubscriptionRow): number =>
   Number(b.primary) - Number(a.primary) ||
-  (a.name ?? a.key).localeCompare(b.name ?? b.key) ||
-  a.key.localeCompare(b.key);
+  compare(sortName(a).toLowerCase(), sortName(b).toLowerCase()) ||
+  compare(a.key, b.key);
+
+/** The organizations whose token files the hub shows the user: none without the platform role `operator`, else those
+ *  of the user's organizations the verified platform log grants the operator's subscriptions. Only then can the hub use
+ *  the keys of the names (`summary.ts`: a token file named like a record is that record). */
+export function operatorOrgs(context: RequestsContext): string[] {
+  const { userId, profile } = context.store.getState().me;
+  const platform = context.store.getState().orgs.platform?.state ?? null;
+  if (userId === null || platform === null || !platform.hasRole(userId, OPERATOR_ROLE)) return [];
+  return meOrgs(profile)
+    .map((org) => org.org_id)
+    .filter((org) => platform.operatorSubscribed(org));
+}
 
 /** Every own subscription record of the user (module comment), in the alphabetical order (`byName`). */
 export async function loadSubscriptions(context: LoadContext): Promise<SubscriptionRow[]> {

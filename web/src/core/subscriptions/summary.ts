@@ -29,6 +29,7 @@ import { isRecord } from '../registry';
 import type { RequestsContext } from '../requests/client';
 import {
   byName,
+  operatorOrgs,
   FULLEST,
   operatorRow,
   type QuotaWindow,
@@ -169,10 +170,12 @@ export interface Preview {
   readonly milestones: ReadonlyMap<string, readonly Milestone[] | null>;
 }
 
-/** The orders of "Sorted by" that follow a figure (2026-12-04): the keys of every subscription. */
+/** The orders of "Sorted by" that follow a figure (2026-12-04): the rank of every subscription by its key. The
+ *  subscriptions of one rank are equal for the order (all used-up ones are rank 0 of `leastFree`, all usable ones
+ *  rank 0 of `usableAgain`): the page orders them by name (`sorted`). */
 export interface Orders {
-  readonly leastFree: readonly string[];
-  readonly usableAgain: readonly string[];
+  readonly leastFree: ReadonlyMap<string, number>;
+  readonly usableAgain: ReadonlyMap<string, number>;
 }
 
 /** Every figure with the switch "Fable" off or on. */
@@ -201,10 +204,16 @@ export async function nameKey(name: string): Promise<string> {
   return toHex(await sha256(utf8(name.toLowerCase()))).slice(0, 16);
 }
 
-/** The target of the read (module comment): what the browser found of the own records and the course of `window`. */
-export async function summaryTarget(rows: readonly SubscriptionRow[], window: SeriesWindow | null): Promise<string> {
+/** The target of the read (module comment): what the browser found of the own records and the course of `window`;
+ *  the keys of the names only with `withNames` (the hub matches token files by them, so they are sent only to the
+ *  holder of the platform role `operator` with a granted organization, `operatorOrgs`). */
+export async function summaryTarget(
+  rows: readonly SubscriptionRow[],
+  window: SeriesWindow | null,
+  withNames: boolean,
+): Promise<string> {
   const records = rows.filter((row) => row.source === 'record');
-  const named = records.filter((row) => !unverifiable(row) && !unloaded(row) && row.name !== null);
+  const named = withNames ? records.filter((row) => !unverifiable(row) && !unloaded(row) && row.name !== null) : [];
   const names = await Promise.all(named.map(async (row) => `${row.key}:${await nameKey(row.name!)}`));
   const query = new URLSearchParams();
   const add = (name: string, items: readonly string[]) => {
@@ -235,7 +244,11 @@ export async function loadSummary(
   range: Range | null,
   now: number,
 ): Promise<Summary> {
-  const target = await summaryTarget(rows, range === null ? null : seriesWindow(range, now));
+  const target = await summaryTarget(
+    rows,
+    range === null ? null : seriesWindow(range, now),
+    operatorOrgs(context).length > 0,
+  );
   return parseSummary(await context.client.request('GET', target));
 }
 
@@ -385,8 +398,16 @@ function section(value: unknown): Section | null {
   return groups.length === 0 ? null : { ...totals, category: value.category, groups };
 }
 
-const keys = (value: unknown): string[] =>
-  (Array.isArray(value) ? value : unavailable()).filter((key): key is string => typeof key === 'string');
+/** The ranks of an order (`{key, rank}` per subscription): a malformed item is left out, a repeated key keeps its
+ *  first rank. */
+function ranks(value: unknown): Map<string, number> {
+  const found = new Map<string, number>();
+  for (const item of Array.isArray(value) ? value : unavailable()) {
+    if (isRecord(item) && typeof item.key === 'string' && isCount(item.rank) && !found.has(item.key))
+      found.set(item.key, item.rank);
+  }
+  return found;
+}
 
 /** A line's values, one per point (`length`), null when they are malformed. */
 function values(value: unknown, length: number): (number | null)[] | null {
@@ -451,7 +472,7 @@ function variant(value: unknown): Variant {
   if (!isRecord(value) || !isRecord(value.orders)) return unavailable();
   return {
     accounts: each(value.subscriptions, parseAccount),
-    orders: { leastFree: keys(value.orders.least_free), usableAgain: keys(value.orders.usable_again) },
+    orders: { leastFree: ranks(value.orders.least_free), usableAgain: ranks(value.orders.usable_again) },
     sections: each(value.sections, section),
     providers: each(value.providers, group),
     preview: preview(value.preview),
@@ -506,7 +527,8 @@ export interface Ordering {
 export type SortOrder = 'name' | 'least-free' | 'usable-again';
 export const SORT_ORDERS: readonly SortOrder[] = ['name', 'least-free', 'usable-again'];
 
-/** The entries of `keys` in `order` (sorting only, nothing is left out; a key the hub's order does not name last). */
+/** The entries of `keys` in `order` (sorting only, nothing is left out): alphabetical (`byName`), or by the hub's rank
+ *  and within one rank alphabetical; a key without a rank last (as `_order` of the tool, `agent_platform/subsummary.py`). */
 export function sorted(
   found: ReadonlyMap<string, Entry>,
   keys: readonly string[],
@@ -518,12 +540,9 @@ export function sorted(
     return entry === undefined ? [] : [entry];
   });
   if (order === 'name') return shown.sort((a, b) => byName(a.row, b.row));
-  const list = order === 'least-free' ? orders.leastFree : orders.usableAgain;
-  const rank = (entry: Entry) => {
-    const index = list.indexOf(entry.row.key);
-    return index < 0 ? list.length : index;
-  };
-  return shown.sort((a, b) => rank(a) - rank(b));
+  const ranks = order === 'least-free' ? orders.leastFree : orders.usableAgain;
+  const rank = (entry: Entry) => ranks.get(entry.row.key) ?? ranks.size;
+  return shown.sort((a, b) => rank(a) - rank(b) || byName(a.row, b.row));
 }
 
 /** The chart of the course continued by the preview on the same time axis: its steps before the preview's start, then
