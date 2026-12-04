@@ -71,22 +71,38 @@ def test_every_operation_that_touched_a_pull_request_is_registered_once(rig: Rig
         ck = await ckit(env)
         # task A: the initial push comes before the pull request; its subagents review it
         push = await op(ck, "github.push", {"repo": REPO, "branch": BRANCH, "commit_sha": "a" * 40}, {"commits": []})
-        created = await op(ck, "github.create_pull_request", {"repo": REPO, "head": BRANCH, "base": "develop"},
-                           {"number": 544})
+        created = await op(
+            ck, "github.create_pull_request", {"repo": REPO, "head": BRANCH, "base": "develop"}, {"number": 544}
+        )
         verdict = await op(ck, "review.verdict", pull(head_sha="b" * 40, outcome="passed", summary="ok"), session=2)
         a38 = await op(ck, "github.comment", pull(body="x", a38_review=True), session=3)
         # task B continues it on this device
-        read = await op(ck, "github.get_pull_request", pull(), {"head": {"ref": BRANCH, "sha": "c" * 40}},
-                        session=4, task=OTHER_TASK)
+        read = await op(
+            ck,
+            "github.get_pull_request",
+            pull(),
+            {"head": {"ref": BRANCH, "sha": "c" * 40}},
+            session=4,
+            task=OTHER_TASK,
+        )
         again = await op(ck, "github.list_commits", pull(), session=4, task=OTHER_TASK)
-        merged_base = await op(ck, "github.merge_base", pull(), {"branch": BRANCH, "up_to_date": False},
-                               session=4, task=OTHER_TASK)
-        fresh = await op(ck, "github.merge_base", pull(), {"branch": BRANCH, "up_to_date": True},
-                         session=4, task=OTHER_TASK)
-        fixed = await op(ck, "github.push", {"repo": REPO, "branch": BRANCH, "commit_sha": "d" * 40},
-                         session=4, task=OTHER_TASK)
-        rebased = await op(ck, "github.rebase", {"repo": "fork/repo", "branch": BRANCH, "onto": "develop"},
-                           {"upstream": REPO}, session=4, task=OTHER_TASK)
+        merged_base = await op(
+            ck, "github.merge_base", pull(), {"branch": BRANCH, "up_to_date": False}, session=4, task=OTHER_TASK
+        )
+        fresh = await op(
+            ck, "github.merge_base", pull(), {"branch": BRANCH, "up_to_date": True}, session=4, task=OTHER_TASK
+        )
+        fixed = await op(
+            ck, "github.push", {"repo": REPO, "branch": BRANCH, "commit_sha": "d" * 40}, session=4, task=OTHER_TASK
+        )
+        rebased = await op(
+            ck,
+            "github.rebase",
+            {"repo": "fork/repo", "branch": BRANCH, "onto": "develop"},
+            {"upstream": REPO},
+            session=4,
+            task=OTHER_TASK,
+        )
         comment = await op(ck, "github.comment", pull(body="done"), session=4, task=OTHER_TASK)
         updated = await op(ck, "github.update_pull_request", pull(draft=False), session=4, task=OTHER_TASK)
         merge = await op(ck, "github.merge", pull(head_sha="e" * 40), session=5, task=OTHER_TASK)
@@ -116,7 +132,13 @@ def test_every_operation_that_touched_a_pull_request_is_registered_once(rig: Rig
         # the sealed body names the pull request for a reader with WK, bound to the task and the session
         wk = scope_key("wg", WG, 1)
         sealed = ck.store.involved[fixed]["sealed"]
-        binding = {"wg_id": WG, "epoch": 1, "tag": tag(), "task_id": OTHER_TASK, "origin": f"device:{session_id(4)}"}
+        binding: dict[str, Any] = {
+            "wg_id": WG,
+            "epoch": 1,
+            "tag": tag(),
+            "task_id": OTHER_TASK,
+            "origin": f"device:{session_id(4)}",
+        }
         opened = crypto.open_pr_link(crypto.pr_link_body_key(wk), crypto.pr_link_key(wk), **binding, sealed=sealed)
         assert opened == (REPO, 544)
         assert any(f"pr_involvement_registered role=pushed operation_id={push}" in line for line in ck.lines)
@@ -131,14 +153,20 @@ def test_a_push_waits_for_its_pull_request(rig: Rig) -> None:
     async def body(env: Any) -> None:
         ck = await ckit(env)
         push = await op(ck, "github.push", {"repo": REPO, "branch": "later", "commit_sha": "a" * 40})
-        old = await op(ck, "github.push", {"repo": REPO, "branch": "gone", "commit_sha": "a" * 40},
-                       age=timedelta(days=3))
+        old = await op(
+            ck, "github.push", {"repo": REPO, "branch": "gone", "commit_sha": "a" * 40}, age=timedelta(days=3)
+        )
         assert await involvement.round(ck.contexts) == 2
         assert await states(ck) == {push: "pending", old: "skipped"}
         assert any(f"pr_involvement_retry operation_id={push} no_pull_request" in line for line in ck.lines)
         # the pull request of the branch, opened by another task of this device; due again after the backoff
-        await op(ck, "github.create_pull_request", {"repo": "owner/REPO", "head": "later", "base": "develop"},
-                 {"number": 7}, task=OTHER_TASK)
+        await op(
+            ck,
+            "github.create_pull_request",
+            {"repo": "owner/REPO", "head": "later", "base": "develop"},
+            {"number": 7},
+            task=OTHER_TASK,
+        )
         async with ck.contexts.sessions.transaction() as conn:
             await conn.execute("UPDATE runner.context_pr_involvement SET next_at = NULL")
         assert await involvement.round(ck.contexts) == 2
@@ -198,7 +226,9 @@ def test_registration_failures_are_retried_or_refused(rig: Rig) -> None:
         ck.hub.errors = [HubRefusal(503, "unavailable")]
         assert await again() == 1
         assert (await states(ck))[second] == "refused"
-        assert any(f"pr_involvement_refused gave_up code=unavailable operation_id={second}" in line for line in ck.lines)
+        assert any(
+            f"pr_involvement_refused gave_up code=unavailable operation_id={second}" in line for line in ck.lines
+        )
         # a workgroup without key waits for it
         async with ck.contexts.sessions.transaction() as conn:
             await conn.execute("DELETE FROM runner.scope_key WHERE scope = 'wg'")

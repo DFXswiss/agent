@@ -10,16 +10,17 @@ the workgroup, epoch, tag, the row's task and its origin (`device:<session>` or 
 serves (`403 forbidden`; a subagent's session too), the epoch must be one of the workgroup (`400 request_invalid` at
 `/epoch`). The operation must be one the hub knows and whose end reached it (`404 not_found` otherwise, so the runner
 retries while the operation's registration or its last transition is still on its way through the outbox), of that
-session and `succeeded` (`400` at `/operation_id`), and its type must
-allow the role (`ROLES`, `400` at `/role`). The row takes the operation's ID, the session's task and the hub's time of
-the operation's end. The same row again - also sealed anew, as a retry does; the stored body stays - is `replayed`;
-the operation's ID with another tag or role is `409 id_conflict`. A new row is audited `pr.involved {epoch, role}` (actor the device).
+session and `succeeded` (`400` at `/operation_id`), and its type must allow the role (`ROLES`, `400` at `/role`). The
+row takes the operation's ID, the session's task and the hub's time of the operation's end. The same row again - also
+sealed anew, as a retry does; the stored body stays - is `replayed`; the operation's ID with another tag or role is
+`409 id_conflict`. A new row is audited `pr.involved {epoch, role}` (actor the device).
 
 **A person's row** (`ask`, `POST /v1/workgroups/{wg}/pr-involvement {id, epoch, tag, sealed, task_id, role}`, `wg:write`
 checked by the route): a person asked a task to work on the pull request (`role` `asked`, e.g. `pr fix-conflicts`).
 The task must lie in the workgroup (`400` at `/task_id`) and the epoch be the workgroup's current one (`400
 epoch_stale`). The client chooses `id` (a UUIDv7): the same request again (also sealed anew) answers `created: false`
-with the stored row; another person, task, tag or role under that ID is `409 id_conflict`. A new row is audited `pr.involved {epoch, role}` (actor the user).
+with the stored row; another person, task, tag or role under that ID is `409 id_conflict`. A new row is audited
+`pr.involved {epoch, role}` (actor the user).
 
 **Reading** (`read`, `GET /v1/workgroups/{wg}/pr-involvement/{epoch}/{tag}`, `wg:read` checked by the route): the
 link of the tag (`link`, the `pr_link` row without epoch and tag, or null: a pull request a session pushed to or

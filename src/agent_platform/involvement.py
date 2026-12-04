@@ -38,7 +38,18 @@ from agent_runner.crypto.ids import is_uuid7, uuid7
 from agent_runner.crypto.log.state import WG
 
 ROLES = frozenset(
-    {"created", "pushed", "rebased", "resolved_conflicts", "commented", "reviewed", "updated", "merged", "read", "asked"}
+    {
+        "created",
+        "pushed",
+        "rebased",
+        "resolved_conflicts",
+        "commented",
+        "reviewed",
+        "updated",
+        "merged",
+        "read",
+        "asked",
+    }
 )
 COMMIT_ROLES = {"pushed": "commits", "rebased": "written"}
 """Roles whose operation result names the commits it brought, and the result field that does."""
@@ -185,6 +196,43 @@ OpenLink = Callable[..., "dict[str, Any] | None"]
 """`pulls.open_row`: the verified link item of a hub row."""
 
 
+class _Found:
+    """What the hub answered for the pull request, verified (`read`)."""
+
+    def __init__(self, open_link: OpenLink, pull: tuple[str, int]) -> None:
+        self.open_link, self.pull = open_link, pull
+        self.links: list[dict[str, Any]] = []
+        self.entries: list[dict[str, Any]] = []
+        self.rows: dict[str, dict[str, Any]] = {}
+        self.order: list[str] = []
+        self.skipped = 0
+
+    def add(self, account: Account, place: tuple[str, str], at: tuple[int, str], answer: dict[str, Any]) -> None:
+        """The verified link, rows and tasks of one answer of `place = (org, wg)` for the tag `at = (epoch, tag)`."""
+        org, wg = place
+        epoch, tag = at
+        ring = account.keys(org)
+        link = answer.get("link")
+        if isinstance(link, dict):
+            opened = self.open_link(org, wg, epoch, tag, link, ring=ring)
+            if opened is None:
+                self.skipped += 1
+            else:
+                self.links.append({**opened, "repo": opened["repo"] or self.pull[0], "number": self.pull[1]})
+                self.order.append(str(opened["task_id"]))
+        for row in rows_of(answer, "involved"):
+            entry = open_entry(place, epoch, tag, row, ring=ring)
+            if entry is None:
+                self.skipped += 1
+                continue
+            if entry["role"] in COMMIT_ROLES:
+                entry["commits"] = _commits(account, place, entry)
+            self.entries.append(entry)
+        for task in rows_of(answer, "tasks"):
+            if is_uuid7(task.get("task_id")):
+                self.rows[task["task_id"]] = task
+
+
 def read(
     account: Account,
     places: list[tuple[str, str]],
@@ -194,46 +242,40 @@ def read(
 ) -> dict[str, Any]:
     """`{links, entries, tasks, platform, note, unverified}` of the pull request (module docstring) in `places`."""
     repo, number = pull_request
-    links: list[dict[str, Any]] = []
-    entries: list[dict[str, Any]] = []
-    rows: dict[str, dict[str, Any]] = {}
-    order: list[str] = []
-    skipped = 0
+    found = _Found(open_link, pull_request)
     for org, wg in places:
         ring = account.keys(org)
         for epoch in sorted(slot[2] for slot in ring if slot[:2] == (WG, wg)):
             tag = crypto.pr_link_tag(crypto.pr_link_key(ring[(WG, wg, epoch)]), repo, number)
             answer = _answer(account, wg, epoch, tag)
-            if answer is None:
-                continue
-            link = answer.get("link")
-            if isinstance(link, dict):
-                opened = open_link(org, wg, epoch, tag, link, ring=ring)
-                if opened is None:
-                    skipped += 1
-                else:
-                    links.append({**opened, "repo": opened["repo"] or repo, "number": number})
-                    order.append(str(opened["task_id"]))
-            here: list[dict[str, Any]] = []
-            for row in rows_of(answer, "involved"):
-                entry = open_entry((org, wg), epoch, tag, row, ring=ring)
-                if entry is None:
-                    skipped += 1
-                    continue
-                if entry["role"] in COMMIT_ROLES:
-                    entry["commits"] = _commits(account, (org, wg), entry)
-                here.append(entry)
-            entries.extend(here)
-            for task in rows_of(answer, "tasks"):
-                if is_uuid7(task.get("task_id")):
-                    rows[task["task_id"]] = {**task, "org_id": org, "wg_id": wg}
+            if answer is not None:
+                found.add(account, (org, wg), (epoch, tag), answer)
+    links, entries = found.links, found.entries
     for link in links:
-        found = _link_entry(link, entries)
-        if found is not None:
-            entries.append(found)
+        made = _link_entry(link, entries)
+        if made is not None:
+            entries.append(made)
     entries.sort(key=lambda entry: (str(entry["at"]), str(entry["id"] or "")))
     _mark(entries)
-    order.extend(str(entry["task_id"]) for entry in entries)
+    involved = _tasks(account, entries, found.rows, [*found.order, *(str(entry["task_id"]) for entry in entries)])
+    titles = {(task["org_id"], task["wg_id"], task["task_id"]): task["title"] for task in involved}
+    for link in links:  # its task is in the order, so it is among the tasks
+        link["title"] = titles[(str(link["org_id"]), str(link["wg_id"]), str(link["task_id"]))]
+    platform = bool(involved)
+    return {
+        "links": links,
+        "entries": entries,
+        "tasks": involved,
+        "platform": platform,
+        "note": None if platform else NOTE.replace("{ref}", ref),
+        "unverified": found.skipped,
+    }
+
+
+def _tasks(
+    account: Account, entries: list[dict[str, Any]], rows: dict[str, dict[str, Any]], order: list[str]
+) -> list[dict[str, Any]]:
+    """The involved tasks in `order` (module docstring)."""
     titles: dict[tuple[str, str], dict[str, str]] = {}
     involved: list[dict[str, Any]] = []
     for task_id in dict.fromkeys(order):
@@ -257,17 +299,7 @@ def read(
                 "sessions": _sessions(row, mine),
             }
         )
-    for link in links:  # its task is in `order`, so the titles of its workgroup are read
-        link["title"] = titles[(str(link["org_id"]), str(link["wg_id"]))].get(str(link["task_id"]))
-    platform = bool(involved)
-    return {
-        "links": links,
-        "entries": entries,
-        "tasks": involved,
-        "platform": platform,
-        "note": None if platform else NOTE.replace("{ref}", ref),
-        "unverified": skipped,
-    }
+    return involved
 
 
 def record_ask(account: Account, place: tuple[str, str], pull_request: tuple[str, int], task: str) -> dict[str, Any]:
@@ -295,5 +327,8 @@ def record_ask(account: Account, place: tuple[str, str], pull_request: tuple[str
         body = {"id": uuid7(), "epoch": epoch, "tag": tag, "sealed": sealed, "task_id": task, "role": "asked"}
         account.call("POST", f"/v1/workgroups/{segment(wg)}/pr-involvement", body)
     except PlatformError as error:
-        return {"recorded": False, "code": str(error.fields.get("hub_error") or error.fields.get("reason") or error.code)}
+        return {
+            "recorded": False,
+            "code": str(error.fields.get("hub_error") or error.fields.get("reason") or error.code),
+        }
     return {"recorded": True, "code": None}

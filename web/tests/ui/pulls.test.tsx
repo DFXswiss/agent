@@ -7,6 +7,7 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { createMemoryRouter, RouterProvider } from 'react-router-dom';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { prLinkBodyKey, sealPrLink } from '../../src/core/crypto/context';
 import { b64uDecode } from '../../src/core/encoding/b64u';
 import { fromUtf8 } from '../../src/core/encoding/bytes';
 import { openEvent } from '../../src/core/crypto/event';
@@ -711,5 +712,110 @@ describe('situation view line', () => {
     line(u, false);
     expect(await screen.findByTestId('attention.pull')).toHaveAttribute('data-conflict', 'conflict');
     expect(screen.queryByTestId('attention.fix-conflicts')).toBeNull();
+  });
+});
+
+describe('Who worked on it (ADR-650)', () => {
+  const REVIEW = '0190f000-0000-7000-8000-0000000000b1';
+  const SUB = '0190f000-0000-7000-8000-0000000000a1';
+
+  async function row(t: TaskWorld, tag: string, task: string, session: string, role: string, at: string) {
+    const key = wgKey(t);
+    const sealed = await sealPrLink(await prLinkBodyKey(key), {
+      wgId: t.wg,
+      epoch: 1,
+      tag,
+      taskId: task,
+      origin: `device:${session}`,
+      repo: A.repo,
+      number: A.number,
+    });
+    return {
+      id: `0190f000-0000-7000-8000-0000000000${role.length}${at.slice(-6, -5)}`,
+      task_id: task,
+      session_id: session,
+      user_id: null,
+      role,
+      sealed,
+      at,
+    };
+  }
+
+  it('shows every task and session with its roles, on request', async () => {
+    const t = await taskWorld();
+    base(t, [taskRow(t, { task_id: TASK }) as TaskRow, taskRow(t, { task_id: OTHER }) as TaskRow]);
+    putEvents(t.store, t.wg, [title(t, TASK, 'Release notes', 1)]);
+    const link = await sealedRow(t, { task: TASK, ref: A });
+    t.client.on(`GET /v1/workgroups/${t.wg}/pr-links`, () => ({ items: [link], next_cursor: null }));
+    statuses(t, [[A, ready(A)]]);
+    const route = `GET /v1/workgroups/${t.wg}/pr-involvement/1/${link.tag}`;
+    const rows = [
+      await row(t, link.tag, TASK, SUB, 'created', '2026-12-04T10:01:00.000Z'),
+      await row(t, link.tag, TASK, REVIEW, 'reviewed', '2026-12-04T10:02:00.000Z'),
+      await row(t, link.tag, OTHER, DEVICE, 'pushed', '2026-12-04T10:03:00.000Z'),
+    ];
+    const sessions = [
+      {
+        session_id: SUB,
+        parent_session_id: null,
+        depth: 0,
+        state: 'idle',
+        model_id: null,
+        created_at: rows[0]!.at,
+        ended_at: null,
+      },
+      {
+        session_id: REVIEW,
+        parent_session_id: SUB,
+        depth: 1,
+        state: 'stopped',
+        model_id: 'claude-fable-5-2',
+        created_at: rows[0]!.at,
+        ended_at: null,
+      },
+    ];
+    t.client.on(route, () => ({
+      link,
+      involved: [...rows, { ...rows[0], role: 'linked' }],
+      truncated: false,
+      tasks: [{ task_id: TASK, state: 'idle', created_at: rows[0]!.at, sessions, sessions_truncated: false }],
+      tasks_truncated: false,
+    }));
+    mount(t, SCREEN, `/o/${t.org}/pulls`);
+    const first = await screen.findByTestId('pulls.item');
+    expect(t.client.of(route)).toHaveLength(0); // read only when opened
+    fireEvent.click(within(first).getByTestId('pulls.involved.open'));
+    const panel = await within(first).findByTestId('pulls.involved');
+    const tasks = within(panel).getAllByTestId('pulls.involved.task');
+    expect(tasks.map((node) => node.dataset.task)).toEqual([TASK, OTHER]);
+    expect(within(tasks[0]!).getByTestId('pulls.involved.task-link')).toHaveTextContent('Release notes');
+    expect(within(tasks[1]!).getByTestId('pulls.involved.task-link')).toHaveTextContent('Untitled task');
+    expect(within(tasks[0]!).getByTestId('pulls.involved.roles')).toHaveTextContent('Opened it, Reviewed it');
+    const kinds = within(tasks[0]!).getAllByTestId('pulls.involved.session');
+    expect(kinds.map((node) => node.dataset.kind)).toEqual(['main', 'subagent']);
+    expect(kinds[1]).toHaveTextContent('Subagent · claude-fable-5-2');
+    expect(kinds[1]).toHaveTextContent('Review 1');
+    // the other task's session is not named by the hub: its push stands under the task, as a fix after the review
+    expect(within(tasks[1]!).getByTestId('pulls.involved.unplaced')).toHaveTextContent('Pushed fixes after a review');
+    expect(within(panel).getByTestId('pulls.involved.unverified')).toHaveTextContent('1 entries could not be verified');
+  });
+
+  it('shows the loading state and a failure', async () => {
+    const t = await taskWorld();
+    base(t, [taskRow(t, { task_id: TASK }) as TaskRow]);
+    const link = await sealedRow(t, { task: TASK, ref: A });
+    t.client.on(`GET /v1/workgroups/${t.wg}/pr-links`, () => ({ items: [link], next_cursor: null }));
+    statuses(t, [[A, ready(A)]]);
+    let release: (value: unknown) => void = () => undefined;
+    t.client.on(
+      `GET /v1/workgroups/${t.wg}/pr-involvement/1/${link.tag}`,
+      () => new Promise((resolve) => (release = resolve)),
+    );
+    mount(t, SCREEN, `/o/${t.org}/pulls`);
+    const first = await screen.findByTestId('pulls.item');
+    fireEvent.click(within(first).getByTestId('pulls.involved.open'));
+    expect(await within(first).findByTestId('pulls.involved.loading')).toBeInTheDocument();
+    act(() => release(null));
+    expect(await within(first).findByTestId('pulls.involved.error')).toHaveAttribute('data-code', 'unavailable');
   });
 });

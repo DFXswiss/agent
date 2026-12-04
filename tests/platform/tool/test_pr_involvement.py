@@ -39,13 +39,14 @@ def session(task_session: str, parent: str | None = None, model: str = "claude-o
     }
 
 
-def result(hub: HubFake, account: User, device: str, wg: str, row: dict[str, Any], body: dict[str, Any]) -> None:
-    """The verified `operation.result` event of the row's operation, as its device wrote it."""
-    device_event(hub, account, device, "operation.result", {"operation_id": row["id"], **body}, wg=wg, ref=row["id"])
-
-
 def test_a_pull_request_shows_every_task_and_session_with_its_role(tool: Tool, hub: HubFake, account: User) -> None:
     org, wg, device = assign_device(tool, hub, account)
+
+    def result(row: dict[str, Any], body: dict[str, Any]) -> None:
+        """The verified `operation.result` event of the row's operation, as its device wrote it."""
+        event = {"operation_id": row["id"], **body}
+        device_event(hub, account, device, "operation.result", event, wg=wg, ref=row["id"])
+
     first, second, third = new_task(tool, wg), new_task(tool, wg, "Finish it"), new_task(tool, wg, "Review it")
     main, review_1, review_2, other, last = (uuid7() for _ in range(5))
     found = index(hub)
@@ -62,14 +63,14 @@ def test_a_pull_request_shows_every_task_and_session_with_its_role(tool: Tool, h
     row(first, review_1, "reviewed", 2)
     row(first, review_2, "reviewed", 3)
     pushed = row(second, other, "pushed", 4)
-    result(hub, account, device, wg, pushed, {"status": "succeeded", "result": {"commits": [{"sha": "a" * 40}, "x"]}})
+    result(pushed, {"status": "succeeded", "result": {"commits": [{"sha": "a" * 40}, "x"]}})
     rebased = row(second, other, "rebased", 5)
-    result(hub, account, device, wg, rebased, {"status": "succeeded", "result": {"written": [{"sha": "b" * 40}]}})
+    result(rebased, {"status": "succeeded", "result": {"written": [{"sha": "b" * 40}]}})
     row(second, other, "resolved_conflicts", 6)
     failed = row(third, last, "pushed", 7)
-    result(hub, account, device, wg, failed, {"status": "failed", "error": {"code": "conflict"}})
+    result(failed, {"status": "failed", "error": {"code": "conflict"}})
     odd = row(third, last, "pushed", 8)
-    result(hub, account, device, wg, odd, {"status": "succeeded", "result": {"commits": "x"}})
+    result(odd, {"status": "succeeded", "result": {"commits": "x"}})
     row(third, last, "read", 9)
     code, shown = tool.run("pr", "show", REF, "--no-status")
     assert code == 0, shown
@@ -86,7 +87,11 @@ def test_a_pull_request_shows_every_task_and_session_with_its_role(tool: Tool, h
     assert (tasks[0]["first_at"], tasks[0]["last_at"], tasks[0]["state"]) == (at(1), at(3), "working")
     assert (tasks[0]["org_id"], tasks[0]["wg_id"], tasks[0]["asked"]) == (org, wg, [])
     trees = [(s["session_id"], s["kind"], [r["role"] for r in s["roles"]]) for s in tasks[0]["sessions"]]
-    assert trees == [(main, "main", ["created"]), (review_1, "subagent", ["reviewed"]), (review_2, "subagent", ["reviewed"])]
+    assert trees == [
+        (main, "main", ["created"]),
+        (review_1, "subagent", ["reviewed"]),
+        (review_2, "subagent", ["reviewed"]),
+    ]
     assert tasks[0]["sessions"][2]["model_id"] == "claude-fable-5-2"
     assert tasks[2]["sessions"] == []  # the hub named none
     entries = found_involved["entries"]
@@ -115,7 +120,12 @@ def test_an_unlinked_pull_request_says_so_and_a_person_links_it(tool: Tool, hub:
     assert tool.run("pr", "link", "Octo/Repo#614", "--task", task)[1]["created"] is True
     shown = tool.run("pr", "show", "Octo/Repo#614", "--no-status")[1]
     [entry] = shown["involved"]["entries"]
-    assert (entry["role"], entry["task_id"], entry["user_id"], entry["session_id"]) == ("linked", task, account.id, None)
+    assert (entry["role"], entry["task_id"], entry["user_id"], entry["session_id"]) == (
+        "linked",
+        task,
+        account.id,
+        None,
+    )
     assert shown["involved"]["tasks"][0]["state"] == "working"
     # the state is read through the task of the involvement when nothing else names one
     script(hub, answers())
@@ -200,7 +210,9 @@ def test_fix_conflicts_records_that_the_task_was_asked(
     assert tool.run("pr", "fix-conflicts", REF, "--anyway")[1]["asked"] == {"recorded": False, "code": "epoch_stale"}
 
 
-def test_a_reader_sees_only_the_workgroups_they_may_read(tool: Tool, hub: HubFake, account: User, tmp_path: Any) -> None:
+def test_a_reader_sees_only_the_workgroups_they_may_read(
+    tool: Tool, hub: HubFake, account: User, tmp_path: Any
+) -> None:
     other, _bob, _org, read_wg = reader(tool, hub, tmp_path)
     shared = new_task(tool, read_wg, "Shared")
     _own_org, own_wg, _device = assign_device(tool, hub, account)

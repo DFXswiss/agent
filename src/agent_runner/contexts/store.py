@@ -658,7 +658,7 @@ async def pull_of_branch(conn: AsyncConnection[Any], task_id: str, repo: str, br
         )
     )
     cur = await conn.execute(
-        f"SELECT number FROM ({union}) found ORDER BY task_id = %(task)s DESC, created_at DESC LIMIT 1",  # noqa: S608
+        f"SELECT number FROM ({union}) found ORDER BY task_id = %(task)s DESC, created_at DESC LIMIT 1",
         {"branch": branch, "repo": repo, "task": task_id},
     )
     row = await cur.fetchone()

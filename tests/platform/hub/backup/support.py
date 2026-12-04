@@ -646,7 +646,16 @@ class Estate:
             (
                 "INSERT INTO hub.pr_involvement (id, wg_id, epoch, tag, task_id, session_id, role, sealed, at,"
                 " created_at) VALUES (%s, %s, 1, %s, %s, %s, 'pushed', %s, %s, %s)",
-                ("01930033-0000-7000-8000-0000000006a0", wg, "T" * 42 + "Q", self.task, self.session, "S" * 378 + "Q", now, now),
+                (
+                    "01930033-0000-7000-8000-0000000006a0",
+                    wg,
+                    "T" * 42 + "Q",
+                    self.task,
+                    self.session,
+                    "S" * 378 + "Q",
+                    now,
+                    now,
+                ),
             ),
             # an attachment of a prompt (ATT-01, ADR-109)
             (

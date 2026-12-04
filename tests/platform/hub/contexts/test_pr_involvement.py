@@ -80,9 +80,7 @@ def done(ops: Ops, session: str, op_type: str) -> str:
     return operation
 
 
-def involve(
-    ops: Ops, session: str, operation: str, role: str, *, tag: str = TAG, **changes: Any
-) -> tuple[int, Any]:
+def involve(ops: Ops, session: str, operation: str, role: str, *, tag: str = TAG, **changes: Any) -> tuple[int, Any]:
     task, wg = ops.scene.sessions[session]
     body = {
         "session_id": session,
@@ -157,7 +155,7 @@ def test_a_pull_request_leads_to_every_task_and_session(checkpoints: Checkpoints
     assert all(row["user_id"] is None for row in found["involved"])
     times = [row["at"] for row in found["involved"]]
     assert times == sorted(times)
-    assert found["truncated"] is False and found["tasks_truncated"] is False
+    assert (found["truncated"], found["tasks_truncated"]) == (False, False)
     tasks = {task["task_id"]: task for task in found["tasks"]}
     assert [task["task_id"] for task in found["tasks"]] == [first, second]
     trees = [(s["session_id"], s["parent_session_id"], s["depth"]) for s in tasks[first]["sessions"]]

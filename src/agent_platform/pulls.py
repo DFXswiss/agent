@@ -561,9 +561,10 @@ def register(tree: Tree) -> None:
         group,
         "show",
         _show,
-        "a pull request: the task and session it belongs to and its fresh state (conflict, checking, clean)",
+        "a pull request: every task and session that worked on it with their roles, and its fresh state",
         example="agent-platform pr show https://github.com/<owner>/<name>/pull/<n>",
-        words="pullrequest pull request ansehen aufgabe sitzung konflikt prüfen pr view task session conflict check",
+        words="pullrequest pull request ansehen aufgabe sitzung beteiligt wer konflikt prüfen pr view task session"
+        " involved who subagent review conflict check",
         then="agent-platform pr fix-conflicts <owner>/<name>#<n>",
     )
     sub.add_argument("pull", help=PULL_HELP)

@@ -23,6 +23,7 @@ With `Index.older` both involvement routes answer `404` like a hub before ADR-65
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Any, cast
 
@@ -199,6 +200,22 @@ def install(hub: HubFake) -> None:
             return 404, {"error": "not_found"}
         return 200, {key: known[key] for key in ROW_KEYS if key not in ("epoch", "tag")}
 
+    links = r"/v1/workgroups/(?P<wg>[0-9a-f-]+)/pr-links"
+    hub.add_route("GET", links, listing)
+    hub.add_route("POST", links, create)
+    hub.add_route("DELETE", links + r"/(?P<epoch>[0-9]+)/(?P<tag>[A-Za-z0-9_-]+)", delete)
+    hub.add_route("GET", links + r"/(?P<epoch>[0-9]+)/(?P<tag>[A-Za-z0-9_-]+)", single)
+    install_involvement(hub, place, find)
+
+
+def install_involvement(
+    hub: HubFake,
+    place: Callable[[Request, str, bool], tuple[int, Json] | None],
+    find: Callable[[str, str, str], Json | None],
+) -> None:
+    """The involvement routes of ADR-650 (module docstring), with the right check and link lookup of `install`."""
+    found = index(hub)
+
     def involvement(request: Request, body: Any, wg: str, epoch: str, tag: str) -> tuple[int, Any]:
         if found.older:
             return 404, {"error": "not_found"}
@@ -246,11 +263,6 @@ def install(hub: HubFake) -> None:
         found.involved.append(row)
         return 201, {"created": True, "involvement": {key: row[key] for key in INVOLVED_KEYS}}
 
-    links = r"/v1/workgroups/(?P<wg>[0-9a-f-]+)/pr-links"
-    hub.add_route("GET", links, listing)
-    hub.add_route("POST", links, create)
-    hub.add_route("DELETE", links + r"/(?P<epoch>[0-9]+)/(?P<tag>[A-Za-z0-9_-]+)", delete)
-    hub.add_route("GET", links + r"/(?P<epoch>[0-9]+)/(?P<tag>[A-Za-z0-9_-]+)", single)
     involved = r"/v1/workgroups/(?P<wg>[0-9a-f-]+)/pr-involvement"
     hub.add_route("GET", involved + r"/(?P<epoch>[0-9]+)/(?P<tag>[A-Za-z0-9_-]+)", involvement)
     hub.add_route("POST", involved, ask)

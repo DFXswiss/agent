@@ -9,7 +9,19 @@
       "$ref": "../common.json#/$defs/epoch"
     },
     "role": {
-      "$ref": "../api/objects.json#/$defs/pr_involvement_role"
+      "type": "string",
+      "enum": [
+        "created",
+        "pushed",
+        "rebased",
+        "resolved_conflicts",
+        "commented",
+        "reviewed",
+        "updated",
+        "merged",
+        "read",
+        "asked"
+      ]
     }
   },
   "required": [

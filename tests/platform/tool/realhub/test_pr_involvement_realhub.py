@@ -122,8 +122,16 @@ def test_a_pull_request_leads_to_every_task_and_session(real: RealHub) -> None:
         (third, "Resolve its conflicts", ["resolved_conflicts", "pushed"]),
     ]
     sessions = [(s["session_id"], s["kind"], [r["role"] for r in s["roles"]]) for s in tasks[0]["sessions"]]
-    assert sessions == [(main, "main", ["created"]), (review_1, "subagent", ["reviewed"]), (review_2, "subagent", ["reviewed"])]
-    assert [s["model_id"] for s in tasks[0]["sessions"]] == [None, "claude-opus-5-5", "claude-fable-5-2"]  # no model before the start
+    assert sessions == [
+        (main, "main", ["created"]),
+        (review_1, "subagent", ["reviewed"]),
+        (review_2, "subagent", ["reviewed"]),
+    ]
+    assert [s["model_id"] for s in tasks[0]["sessions"]] == [
+        None,
+        "claude-opus-5-5",
+        "claude-fable-5-2",
+    ]  # no model before the start
     entries = shown["involved"]["entries"]
     assert entries[0]["id"] == created
     assert [e.get("review") for e in entries if e["role"] == "reviewed"] == [1, 2]
@@ -132,7 +140,8 @@ def test_a_pull_request_leads_to_every_task_and_session(real: RealHub) -> None:
     with real.harness.pool.connection() as connection:
         stored = connection.execute("SELECT * FROM hub.pr_involvement WHERE wg_id = %s", (wg,)).fetchall()
     assert len(stored) == 7
-    assert "DFXswiss" not in str(stored) and "544" not in str([row[3] for row in stored])
+    assert "DFXswiss" not in str(stored)
+    assert "544" not in str([row[3] for row in stored])
     # a person asks task 2 to resolve conflicts: recorded as `asked`
     sent = run_ok(ada.tool, "pr", "fix-conflicts", ADDRESS, "--task", first, "--anyway")
     assert sent["asked"] == {"recorded": True, "code": None}

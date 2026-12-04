@@ -2,7 +2,8 @@
 never delays an export -
 
 - exports: due checkpoints (`checkpoint.Checkpointer.round`), the pull-request registrations (`prlinks.round`) and
-  the operations that touched a pull request (`involvement.round`, ADR-650), every `POLL_S` or at once when a checkpoint became due (`ContextEnv.wake`);
+  the operations that touched a pull request (`involvement.round`, ADR-650), every `POLL_S` or at once when a
+  checkpoint became due (`ContextEnv.wake`);
 - uploads: sealed objects to the hub and the cache (`Checkpointer.upload_round`), every `POLL_S` or at once when an
   object was sealed (`ContextEnv.upload_wake`);
 - outcomes: what became of the pull requests of this device's tasks (`outcomes.round`, HOT-53), every

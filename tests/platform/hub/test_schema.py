@@ -1132,8 +1132,9 @@ def test_no_project_level_and_no_pull_request_table(owner: psycopg.Connection[An
     ).fetchall()
     for (name,) in names:
         assert "project" not in name
-        if name.startswith("pr_link"):
-            continue  # an opaque HMAC tag of a pull request, no pull-request data (KOR-33, ADR-072 section 8)
+        if name.startswith(("pr_link", "pr_involvement")):
+            # an opaque HMAC tag of a pull request, no pull-request data (KOR-33, ADR-072 section 8; ADR-650)
+            continue
         assert not re.search(r"(^|_)(pr|pull|pulls|pull_request)(_|$)", name), name
 
 

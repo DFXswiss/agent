@@ -17,7 +17,9 @@ learns the role and the time but never the repository or the number.
 | `review.verdict` | `params.repo`, `params.number` | `reviewed` |
 | `github.update_pull_request` | `params.repo`, `params.number` | `updated` |
 | `github.merge` | `params.repo`, `params.number` | `merged` |
-| `github.get_pull_request`, `github.list_commits`, `github.list_reviews` | `params.repo`, `params.number`; the first read of the session only | `read` |
+| `github.get_pull_request`, `github.list_commits`, `github.list_reviews` | `params.repo`, `params.number` | `read` |
+
+A read counts once per session and pull request (the first one).
 
 A push or rebase names a branch, not a pull request: the pull request is the one an operation of this device names
 with that head (`store.pull_of_branch`: opened, read or merged into; the task's own first). While none does, the
@@ -107,6 +109,12 @@ async def register(env: ContextEnv, touch: Touch) -> str:
         if env.now() - touch.created_at > RESOLVE_WINDOW:
             return await _state(env, touch, "skipped", "pr_involvement_skipped reason=no_pull_request")
         return await _retry(env, touch, "no_pull_request")
+    return await _post(env, touch, (repo, number), role)
+
+
+async def _post(env: ContextEnv, touch: Touch, pull: tuple[str, int], role: str) -> str:
+    """Seal and send the row of a known pull request (module docstring)."""
+    repo, number = pull
     async with env.sessions.transaction() as conn:
         key = await current_key(conn, env.sessions.storage_key, touch.wg_id)
     if key is None:

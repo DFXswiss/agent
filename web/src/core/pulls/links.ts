@@ -260,7 +260,7 @@ export type LinkOutcome =
   | { readonly status: 'exists'; readonly links: readonly PullLink[] };
 
 /** The current epoch of `wg` and its key (the log job is asked once when the key is not in memory yet). */
-async function currentKey(context: TasksContext, org: string, wg: string): Promise<[number, Secret]> {
+export async function currentKey(context: TasksContext, org: string, wg: string): Promise<[number, Secret]> {
   const lookup = (): [number, Secret] | null => {
     const epoch = orgEntry(context.store.getState().orgs, org).log!.state.epoch(WG, wg);
     const key = keyOf(context.store, org, wg, epoch);
