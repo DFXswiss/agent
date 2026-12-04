@@ -247,7 +247,7 @@ def put_bundle(
             # an agent overwrote the bundle slot of a passkey (KOR-24)
             target = credential_reference(credential_id)
             notices = account_change(connection, user_id, "bundle_replaced", now, target=target)
-    publish_rows(notices)
+    publish_rows(notices, context.pool)
     return {}
 
 

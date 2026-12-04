@@ -61,11 +61,12 @@ The after-commit rules run from the subscribers of `agent_hub.notifications.sign
 recipient, kind, org, task, reference and time match an existing row is not written again (task and invitation rules),
 so a repeated signal never notifies twice. Every created row goes to the recipient's browsers as the stream frame
 `notification` (`publish_rows`, after the commit), with the hub's `detail` and `target` (`agent_hub.notifications.view`)
-and the recipient's unread count, counted in the transaction that wrote or read the row (`counted`).
+and the recipient's unread count, read after the commit.
 """
 
 from __future__ import annotations
 
+import asyncio
 import logging
 from collections.abc import Iterable
 from dataclasses import dataclass, replace
@@ -114,8 +115,8 @@ class Notification:
     created_at: datetime
     read_at: datetime | None
     unread: int = 0
-    """The recipient's unread count (`agent_hub.push.store.unread`) when the row was written or read for its frame
-    (`counted`); only the stream frame carries it."""
+    """The recipient's unread count (`agent_hub.push.store.unread`), read by `publish_rows` after the commit; only the
+    stream frame and the push payload carry it."""
 
     def to_json(self) -> dict[str, Any]:
         """The `notification_row` of the API, with the hub's `detail` and `target` (`agent_hub.notifications.view`)."""
@@ -140,18 +141,6 @@ class Notification:
 def row(values: tuple[Any, ...]) -> Notification:
     """A `Notification` from a row in the order of `COLUMNS`."""
     return Notification(*values)
-
-
-def counted(connection: Connection, rows: Iterable[Notification]) -> list[Notification]:
-    """`rows` with the unread count of each recipient as this transaction sees it (one count per recipient)."""
-    listed = list(rows)
-    counts = {recipient: store.unread(connection, recipient) for recipient in {item.recipient_id for item in listed}}
-    return [replace(item, unread=counts[item.recipient_id]) for item in listed]
-
-
-def written(connection: Connection, found: Iterable[tuple[Any, ...]]) -> list[Notification]:
-    """The rows of an `INSERT ... RETURNING {COLUMNS}` with their recipients' unread counts (`counted`)."""
-    return counted(connection, [row(item) for item in found])
 
 
 def new_id(at: datetime) -> UUID:
@@ -182,11 +171,12 @@ def _write(
     ref: str | None = None,
     once: bool = False,
 ) -> list[Notification]:
-    """Write one row and return it with the recipient's unread count; with `once` nothing (empty list) if a row with
-    the same recipient, kind, org, task, ref and time exists."""
+    """Write one row and return it; with `once` nothing (empty list) if a row with the same recipient, kind, org,
+    task, ref and time exists."""
     values = {"id": new_id(at), "recipient": recipient, "kind": kind, "org": org_id, "wg": wg_id, "task": task_id}
     values.update({"ref": ref, "at": at})
-    return written(connection, connection.execute(_INSERT + (_ONCE if once else "") + f" RETURNING {COLUMNS}", values))
+    rows = connection.execute(_INSERT + (_ONCE if once else "") + f" RETURNING {COLUMNS}", values).fetchall()
+    return [row(found) for found in rows]
 
 
 def write_account(connection: Connection, recipient: UUID, kind: str, at: datetime, *, ref: str) -> list[Notification]:
@@ -228,10 +218,16 @@ def notify_whiteboard(connection: Connection, event: BoardEvent) -> int:
     of recipients (module docstring)."""
     recipients = whiteboard_recipients(connection, event)
     for recipient in recipients:
-        # the frames are read after the commit (`whiteboard_rows`), which counts the unread rows then
-        values = {"id": new_id(event.received_at), "recipient": recipient, "kind": WHITEBOARD, "org": event.org_id}
-        values.update({"wg": event.wg_id, "task": event.task_id, "ref": str(event.ref), "at": event.received_at})
-        connection.execute(_INSERT, values)
+        _write(
+            connection,
+            recipient,
+            WHITEBOARD,
+            event.received_at,
+            org_id=event.org_id,
+            wg_id=event.wg_id,
+            task_id=event.task_id,
+            ref=str(event.ref),
+        )
     pings.create_whiteboard_pings(connection, event)
     append_audit(
         connection,
@@ -254,12 +250,12 @@ def notify_whiteboard(connection: Connection, event: BoardEvent) -> int:
 
 
 def whiteboard_rows(connection: Connection, entry_id: UUID) -> list[Notification]:
-    """The notification rows of an entry with their recipients' unread counts (sent after the commit)."""
+    """The notification rows of an entry (sent after the commit)."""
     rows = connection.execute(
         f"SELECT {COLUMNS} FROM hub.notification WHERE kind = %s AND ref = %s ORDER BY recipient_id",
         (WHITEBOARD, str(entry_id)),
-    )
-    return written(connection, rows)
+    ).fetchall()
+    return [row(found) for found in rows]
 
 
 _IDLE_AT = (
@@ -519,12 +515,12 @@ def notify_reply(connection: Connection, event: BoardEvent, *, broadcast: bool) 
 
 
 def reply_rows(connection: Connection, entry_id: UUID) -> list[Notification]:
-    """The `task.reply` rows of an entry with their recipients' unread counts (sent after the commit)."""
+    """The `task.reply` rows of an entry (sent after the commit)."""
     rows = connection.execute(
         f"SELECT {COLUMNS} FROM hub.notification WHERE kind = %s AND ref = %s ORDER BY recipient_id",
         (TASK_REPLY, str(entry_id)),
-    )
-    return written(connection, rows)
+    ).fetchall()
+    return [row(found) for found in rows]
 
 
 def closed_rule(connection: Connection, task_id: UUID) -> list[Notification]:
@@ -540,12 +536,28 @@ def closed_rule(connection: Connection, task_id: UUID) -> list[Notification]:
     return _reply(connection, task_id, found[1], found[0], COMPLETED_REF)
 
 
-def publish_rows(rows: Iterable[Notification]) -> None:
-    """The stream frame `notification` of every row (`Notification.frame`: with the recipient's unread count, which the
-    bell shows as it is) to its recipient's browsers (after the commit); an account notification (no org, KOR-24)
-    reaches only the streams opened with `account=1` (`agent_hub.stream.sse`). The rows of the pushed kinds also go to
-    the recipient's installed apps as push notifications (`agent_hub.push.sender`)."""
+def publish_rows(rows: Iterable[Notification], pool: Any) -> None:
+    """The stream frame `notification` of every row to its recipient's browsers, after the commit of the rows.
+
+    The recipient's unread count is read here, after the commit, once per recipient (`agent_hub.push.store.unread`),
+    so the newest frame never carries a count from before a marking or another row that committed in the meantime; the
+    frame (`Notification.frame`, the number the bell shows as it is) and the push payload carry that same number. An
+    account notification (no org, KOR-24) reaches only the streams opened with `account=1` (`agent_hub.stream.sse`). The
+    rows of the pushed kinds also go to the recipient's installed apps as push notifications (`agent_hub.push.sender`).
+    It reads the database: call it off the event loop (`publish_rows_async`)."""
     listed = list(rows)
-    for notification in listed:
+    if not listed:
+        return
+    with pool.connection() as connection:
+        counts = {recipient: store.unread(connection, recipient) for recipient in {n.recipient_id for n in listed}}
+    counted = [replace(notification, unread=counts[notification.recipient_id]) for notification in listed]
+    for notification in counted:
         publish(Audience("user", notification.recipient_id), "notification", notification.frame())
-    sender.deliver(listed)
+    sender.deliver(counted)
+
+
+async def publish_rows_async(context: Any, rows: Iterable[Notification]) -> None:
+    """`publish_rows` from a request handler: on a worker thread, so the event loop never waits for the count."""
+    listed = list(rows)
+    if listed:
+        await asyncio.to_thread(publish_rows, listed, context.pool)

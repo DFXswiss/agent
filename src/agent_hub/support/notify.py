@@ -19,7 +19,7 @@ from uuid import UUID
 
 import psycopg
 
-from agent_hub.notifications.rules import COLUMNS, Notification, new_id, written
+from agent_hub.notifications.rules import COLUMNS, Notification, new_id, row
 
 Connection = psycopg.Connection[Any]
 RELEASE, ACCESS, PEOPLE = "support.release", "support.access", "support.people"
@@ -38,15 +38,15 @@ def _admins(connection: Connection, org: UUID) -> list[UUID]:
 def _write(
     connection: Connection, recipients: Iterable[UUID], kind: str, at: datetime, *, org: UUID, wg: UUID | None, ref: str
 ) -> list[Notification]:
-    rows: list[Notification] = []
+    written: list[Notification] = []
     for recipient in sorted(set(recipients), key=str):
         found = connection.execute(
             "INSERT INTO hub.notification (id, recipient_id, kind, org_id, wg_id, task_id, ref, created_at)"
             f" VALUES (%s, %s, %s, %s, %s, NULL, %s, %s) RETURNING {COLUMNS}",
             (new_id(at), recipient, kind, org, wg, ref, at),
-        )
-        rows += written(connection, found)
-    return rows
+        ).fetchone()
+        written.append(row(tuple(found or ())))
+    return written
 
 
 def release_notices(

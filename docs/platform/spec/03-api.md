@@ -552,8 +552,9 @@ task?,level?,subscription?}`, kinds `board`, `task`, `org`, `members`, `devices`
 `settings`, `subscriptions`). Clients split no `ref` and decide no target themselves; only the web client's own check
 that a support person who is no member of the organization opens the support area stays with the client (it verifies
 membership from the signed log). The unread count is the hub's as well: `unread_notifications` of `GET /v1/me`, `unread`
-of the answer of `POST /v1/notifications/read` and of every `notification` frame (the recipient's count when the row
-was written or read for its frame); clients show the latest and count nothing themselves.
+of the answer of `POST /v1/notifications/read` and of every `notification` frame (the recipient's count read after the
+commit of the row, once per recipient, and the same number as the row's push payload); clients show the latest and
+count nothing themselves.
 
 Notification fan-out on `whiteboard.entry` with `notify:true`: recipients = all users with read right on the
 level (org level: org members; wg/task level: wg readers) except the author; each gets a `notification` row and

@@ -24,7 +24,7 @@ from uuid import UUID
 import psycopg
 
 from agent_hub.audit.chain import ACTING_AGENT
-from agent_hub.notifications.rules import COLUMNS, Notification, new_id, written
+from agent_hub.notifications.rules import COLUMNS, Notification, new_id, row
 from agent_hub.notifications.view import ACCOUNT_ACTIONS as ACTIONS
 from agent_hub.notifications.view import ACCOUNT_TARGET_RE as _TARGET_RE
 
@@ -40,8 +40,8 @@ def _insert(
         "INSERT INTO hub.notification (id, recipient_id, kind, org_id, wg_id, task_id, ref, created_at)"
         f" VALUES (%s, %s, %s, NULL, NULL, NULL, %s, %s) RETURNING {COLUMNS}",
         (new_id(now), user, KIND, f"{action}:{'' if agent is None else agent}:{target}", now),
-    )
-    return written(connection, found)
+    ).fetchall()
+    return [row(item) for item in found]
 
 
 def account_change(

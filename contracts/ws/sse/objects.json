@@ -172,7 +172,7 @@
         "unread": {
           "type": "integer",
           "minimum": 0,
-          "description": "the recipient's unread notifications (unread_notifications of GET /v1/me) when the row was written"
+          "description": "the recipient's unread notifications (unread_notifications of GET /v1/me), read after the commit of the row"
         }
       },
       "required": [

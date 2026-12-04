@@ -17,8 +17,9 @@ opening it leads, and the unread count.
   (fixture `notifications-read.response/invalid/old-empty-answer`).
 
 ## Stream (`ws/sse/objects.json`)
-- `data_notification`: the row as above plus the required `unread`, the recipient's unread count when the row was
-  written or read for its frame (fixture `ws/sse/notification/invalid/old-frame-without-unread`).
+- `data_notification`: the row as above plus the required `unread`, the recipient's unread count read after the
+  commit of the row, once per recipient; the push payload of the row carries the same number (fixture
+  `ws/sse/notification/invalid/old-frame-without-unread`).
 
 ## Shared fixture
 - `notifications-list.response/valid/every-kind.json`: a row of every kind; the hub test produces it, the web client

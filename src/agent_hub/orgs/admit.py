@@ -25,7 +25,7 @@ from agent_hub.device.features import outdated_devices
 from agent_hub.errors import HubError
 from agent_hub.log.state import DEVICE
 from agent_hub.log.verify import VerifiedLog
-from agent_hub.notifications.rules import COLUMNS, Notification, new_id, written
+from agent_hub.notifications.rules import COLUMNS, Notification, new_id, row
 from agent_hub.orgs import logs
 
 Connection = psycopg.Connection[Any]
@@ -75,6 +75,6 @@ def admitted_notices(connection: Connection, org: UUID, admits: Sequence[Body], 
             "INSERT INTO hub.notification (id, recipient_id, kind, org_id, wg_id, task_id, ref, created_at)"
             f" VALUES (%s, %s, %s, %s, NULL, NULL, %s, %s) RETURNING {COLUMNS}",
             (new_id(now), body["subject"], KIND, org, body["by"], now),
-        )
-        notices += written(connection, found)
+        ).fetchall()
+        notices += [row(item) for item in found]
     return notices
