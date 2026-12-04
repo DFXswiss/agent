@@ -150,6 +150,7 @@ def test_a_ck_wrap_of_a_former_agent_above_the_readers_epochs_is_refused_and_kee
             await env.verify_logs()  # the owner's epoch 7 is held now: epoch 5 is judged again and kept
             assert await held(env) == [(5, "former_agent"), (7, "wrap")]
             assert [a["detail"]["code"] for a in await env.audits()] == ["wrap_unauthorized"] * 2
+            # the device does not rely on the hub's one wrap per slot: it may serve the owner's wrap next to the other
             world.wraps.append(wrap_for("alice", "cred", ALICE, 5))
             await env.verify_logs()  # the owner's own wrap of epoch 5 takes the slot the former agent's key held
             assert await held(env) == [(5, "wrap"), (7, "wrap")]

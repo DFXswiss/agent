@@ -78,7 +78,7 @@ def test_a_former_agents_key_above_the_newest_epoch_of_another_source_is_dropped
             assert await drop_former_above(conn) == {("cred", alice, 4), ("cred", bob, 1)}
             assert await drop_former_above(conn) == set()
             assert await held_slots(conn, source=FORMER_AGENT) == {("cred", alice, 2), ("cred", carol, 4)}
-            # dropping carol's key taken through the platform key lowers her bound: her former agent's key goes with it
+            # dropping carol's key from the platform key lowers her bound: her former agent's key goes with it
             await drop_platform_creds(conn, [("cred", carol, 5)])
             assert await held_slots(conn) == {("cred", alice, 2), ("cred", alice, 3)}
 

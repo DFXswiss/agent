@@ -11,9 +11,12 @@ records, nothing new is sealed under it, ADR-082 section 9.5), `package` (an inv
 devices, RUN-06) or `platform` (ADR-470: the platform key itself, scope `platform` with the nil scope ID, or a user's
 `CK` that came sealed for the platform key; platform devices only). Such a `CK` keeps the platform device that sealed
 it and the `seq` of that device's certification (`wrapped_by`, `wrapper_seq`), so the device can drop it once that
-certification is no longer valid (`drop_platform_creds`, which then also applies `drop_former_above`). A stored key never changes: storing the same slot again is a
-no-op, so a repeated reconcile is idempotent. The one exception is a key of source `former_agent`: it holds its slot
-only until a key of that slot comes from any other source, which replaces it (the owner's own wrap of that epoch).
+certification is no longer valid (`drop_platform_creds`, which then also applies `drop_former_above`). A stored key
+never changes: storing the same slot again is a no-op, so a repeated reconcile is idempotent. The one exception is a
+key of source `former_agent`: it holds its slot only until a key of that slot comes from any other source, which
+replaces it (the owner's own wrap of that epoch, or the user's `CK` through the platform key). The device does not
+rely on the hub keeping one wrap per slot and recipient: when a hub serves another source's key of the slot next to
+the former agent's wrap, that key is stored.
 """
 
 from __future__ import annotations

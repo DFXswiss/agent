@@ -392,7 +392,8 @@ def test_only_a_key_of_its_own_source_is_sealed_for_a_new_epoch(rig: Rig) -> Non
 
 def test_a_former_agents_key_gives_its_slot_up_and_ends_with_the_bound(rig: Rig) -> None:
     """A `CK` a former agent of the user wrapped holds its slot only until a key of that epoch comes from another
-    source, here a certified platform device's row; once the keys of other sources above it are dropped, it goes too."""
+    source, here a certified platform device's row; once the keys of other sources above it are dropped, it goes
+    too."""
 
     async def body() -> None:
         world = world_with_other()
@@ -412,7 +413,7 @@ def test_a_former_agents_key_gives_its_slot_up_and_ends_with_the_bound(rig: Rig)
             assert found == {(1, "platform"), (2, FORMER_AGENT), (3, "platform")}
             async with session(env.pool) as conn:
                 assert await load_scope_key(conn, env.sync.storage_key, "cred", pid("alice"), 1) == ck("alice", 1)
-            # the wrapper is decertified: its keys are dropped, and the former agent's key above what is left with them
+            # the wrapper is decertified: its keys are dropped, the former agent's key above what is left with them
             world.platform.add("device_decertify", device=pid(OTHER))
             book = book_for(env.context)
             book.platform = verify_platform_log(world.platform.entries, v.sig_pk("root"))
