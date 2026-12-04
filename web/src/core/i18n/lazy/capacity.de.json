@@ -1,7 +1,7 @@
 {
   "cpu": "CPU-Last {load} von {cores} Kernen · Grenze {bound}",
   "promised": "{promised} von höchstens {max} GiB an VMs zugesagt",
-  "queued": "Warteschlange: {count} VMs mit {memory} GiB",
+  "queued": "Warteschlange: {count} VM(s) mit {memory} GiB",
   "low.host": "Kapazität knapp: {what}",
   "low.and": "{first} und {second}",
   "name.cpu": "CPU",
@@ -24,9 +24,9 @@
   "why.room.short": "Arbeitsspeicher: {free} von {total} GiB für neue VMs frei, weniger als 10 % ({threshold} GiB) – knapp.",
   "why.room.ok": "Arbeitsspeicher: {free} von {total} GiB für neue VMs frei, mindestens 10 % ({threshold} GiB) – nicht knapp.",
   "why.promised.short": "Zusagen: {promised} von höchstens {max} GiB an VMs zugesagt, für neue VMs bleiben {free} GiB, weniger als 10 % ({threshold} GiB) – alle VM-Plätze zugesagt.",
-  "why.promised.ok": "Zusagen: {promised} von höchstens {max} GiB an VMs zugesagt, für neue VMs bleiben {free} GiB – nicht knapp.",
-  "why.queued.short": "Warteschlange: {count} VMs warten auf {memory} GiB; danach bleiben weniger als 10 % ({threshold} GiB) frei – sie belegen den freien Arbeitsspeicher.",
-  "why.queued.ok": "Warteschlange: {count} VMs warten auf {memory} GiB; danach bleiben mindestens 10 % ({threshold} GiB) frei – nicht knapp.",
+  "why.promised.ok": "Zusagen: {promised} von höchstens {max} GiB an VMs zugesagt – nicht knapp.",
+  "why.queued.short": "Warteschlange: {count} VM(s) warten auf {memory} GiB; danach bleiben weniger als 10 % ({threshold} GiB) frei – sie belegen den freien Arbeitsspeicher.",
+  "why.queued.ok": "Warteschlange: {count} VM(s) warten auf {memory} GiB; danach bleiben mindestens 10 % ({threshold} GiB) frei – nicht knapp.",
   "why.unknown": "Das Gerät meldet seine CPU-Last und seinen freien Arbeitsspeicher noch nicht (ältere Runner-Version). Der Hub sieht weniger als 10 % seines Platzes für neue VMs frei.",
   "why.hub": "Der Hub nennt noch nicht, was knapp ist (ältere Hub-Version): er meldet nur, dass die Kapazität knapp ist."
 }

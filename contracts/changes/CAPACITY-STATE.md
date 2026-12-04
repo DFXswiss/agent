@@ -20,8 +20,9 @@ that is short of memory, and `vm_slots_free = 1` (derived from the room before t
   API (`org-devices`, `workgroup-get` (`objects.json` workgroup device), `workgroup-device-candidates`,
   `monitoring-overview`, `platform-fleet`): the hub's reasons (`agent_hub.scheduler.core.Capacity.reasons`), each figure
   short below a tenth of `vm_memory_budget_mib`: `cpu`; `memory` (really free RAM short); `promised` (the RAM is free,
-  the promise leaves too little); `queued` (neither, but the queue will take the free RAM); `slots` (a runner that
-  reports no free memory). `capacity_low` is true exactly when the list is not empty; it is the same warning as before,
+  the promise leaves too little); `queued` (the VMs waiting in the queue leave too little once they have their RAM -
+  beside `memory` or `promised` as well, alone when the RAM itself is free); `slots` (a runner that reports no free
+  memory). `capacity_low` is true exactly when the list is not empty; it is the same warning as before,
   so the placement order does not change: the hub still ranks a device by its free RAM less its queue
   (`Capacity.host_free_mib`).
 - Old data: a stored `device.capacity` of a runner before this change has `memory_free_mib` less its queue and none of

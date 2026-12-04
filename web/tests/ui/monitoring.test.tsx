@@ -155,6 +155,10 @@ describe('monitoring screen', () => {
     const promised = within(device(DEV2)).getByTestId('monitoring.device.capacity-low');
     expect(promised).toHaveTextContent(/^All VM places promised$/);
     expect(promised).toHaveAttribute('data-reasons', 'promised');
+    // no host is short: the banner is amber and states no cause of its own, the badges name it
+    const banner = screen.getByTestId('monitoring.capacity-warning');
+    expect(banner).toHaveTextContent('Capacity low on 2 device(s): the badge of each device names what is short.');
+    expect(banner).toHaveAttribute('data-tone', 'amber');
   });
 
   it('shows the tree with units, freshness, names and the capacity warning', async () => {
@@ -164,6 +168,8 @@ describe('monitoring screen', () => {
     expect(t.watchMonitoring).toHaveBeenCalledWith(t.w.org);
     await screen.findAllByTestId('monitoring.device');
     expect(screen.getByTestId('monitoring.capacity-warning')).toHaveTextContent('Capacity low on 1 device(s)');
+    // a hub that names no reasons: red, as before
+    expect(screen.getByTestId('monitoring.capacity-warning')).toHaveAttribute('data-tone', 'red');
     expect(screen.queryByTestId('monitoring.memory-warning')).toBeNull(); // no VM reports the memory inside
     const first = within(device(DEV));
     expect(first.getByTestId('monitoring.device.name')).toHaveTextContent('Device without a name');

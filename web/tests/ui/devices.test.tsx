@@ -972,7 +972,7 @@ describe('what is short, with its numbers (CAPACITY-STATE)', () => {
     // 12 GB are really free: the memory bar is not red
     expect(memory).toHaveAttribute('data-short', 'false');
     expect(within(row).getByTestId('devices.item.memory.promise')).toHaveTextContent(
-      '16.4 of at most 56 GiB promised to VMs · Queue: 2 VMs with 16 GiB',
+      '16.4 of at most 56 GiB promised to VMs · Queue: 2 VM(s) with 16 GiB',
     );
     // the number of waiting VMs stands once on the card: in the queue line, not in the badge as well (12.3b)
     const badge = within(row).getByTestId('devices.item.capacity-low');
@@ -986,10 +986,11 @@ describe('what is short, with its numbers (CAPACITY-STATE)', () => {
       'Memory: 11.5 of 28 GiB really free (measured), at least 10 % (2.8 GiB) – not low.',
     );
     expect(line('promised')).toHaveTextContent(
-      'Promises: 16.4 of at most 56 GiB promised to VMs, 11.5 GiB left for new VMs – not low.',
+      // the promise does not bind here: its line names the promise alone, no free figure that is not its own
+      'Promises: 16.4 of at most 56 GiB promised to VMs – not low.',
     );
     expect(line('queued')).toHaveTextContent(
-      'Queue: 2 VMs wait for 16 GiB; after them less than 10 % (2.8 GiB) is left free – they will take the free memory.',
+      'Queue: 2 VM(s) wait for 16 GiB; after them less than 10 % (2.8 GiB) is left free – they will take the free memory.',
     );
     expect(screen.queryByTestId('devices.capacity-low.why.unknown')).toBeNull();
     expect(screen.queryByTestId('devices.capacity-low.why.hub')).toBeNull();
@@ -998,7 +999,13 @@ describe('what is short, with its numbers (CAPACITY-STATE)', () => {
   });
 
   it('says that every VM place is promised while the RAM is free', async () => {
-    const capacity = { ...M6.capacity, memory_free_mib: 0, memory_promised_mib: 57_344, memory_queued_mib: 0 };
+    const capacity = {
+      ...M6.capacity,
+      memory_free_mib: 0,
+      memory_promised_mib: 57_344,
+      memory_queued_mib: 0,
+      vms_queued: 0,
+    };
     const row = await card({ capacity, capacity_low: true, capacity_reasons: ['promised'] });
     expect(within(row).getByTestId('devices.item.memory')).toHaveAttribute('data-short', 'false');
     const badge = within(row).getByTestId('devices.item.capacity-low');
@@ -1008,7 +1015,18 @@ describe('what is short, with its numbers (CAPACITY-STATE)', () => {
     expect(line('promised')).toHaveTextContent(
       'Promises: 56 of at most 56 GiB promised to VMs, 0 GiB left for new VMs, less than 10 % (2.8 GiB) – all VM places promised.',
     );
-    expect(line('queued')).toHaveTextContent('after them at least 10 % (2.8 GiB) is left free – not low.');
+    expect(screen.queryByTestId('devices.capacity-low.why.queued')).toBeNull();
+  });
+
+  it('names the queue beside really short memory, with the verdict of the hub for both', async () => {
+    const capacity = { ...M6.capacity, memory_free_mib: 1024, memory_measured_free_mib: 1024 };
+    const row = await card({ capacity, capacity_low: true, capacity_reasons: ['memory', 'queued'] });
+    expect(within(row).getByTestId('devices.item.capacity-low')).toHaveTextContent(
+      /^Capacity low: memory · VMs waiting for memory$/,
+    );
+    const line = why(row);
+    expect(line('memory')).toHaveTextContent('– low.');
+    expect(line('queued')).toHaveTextContent('– they will take the free memory.');
   });
 
   it('says that the memory is really short, red, and leaves out an empty queue', async () => {
@@ -1070,7 +1088,7 @@ describe('what is short, with its numbers (CAPACITY-STATE)', () => {
     cleanup();
     const { memory_promised_mib: _p, ...queueOnly } = M6.capacity;
     row = await card({ capacity: queueOnly, capacity_low: false, capacity_reasons: [] });
-    expect(within(row).getByTestId('devices.item.memory.promise')).toHaveTextContent(/^Queue: 2 VMs with 16 GiB$/);
+    expect(within(row).getByTestId('devices.item.memory.promise')).toHaveTextContent(/^Queue: 2 VM\(s\) with 16 GiB$/);
     expect(within(row).queryByTestId('devices.item.memory.promised')).toBeNull();
   });
 

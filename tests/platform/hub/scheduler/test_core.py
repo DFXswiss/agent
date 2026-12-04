@@ -415,14 +415,22 @@ one VM slot free, the CPU at 2 of 12 cores (the tenth of the RAM above the reser
         # on the tenth: 2868 MiB left is not short, 2867 MiB is (exact integer form)
         ({"memory_free_mib": 11818, "memory_measured_free_mib": 11818, "memory_queued_mib": 8950}, [], 2868),
         ({"memory_free_mib": 11818, "memory_measured_free_mib": 11818, "memory_queued_mib": 8951}, ["queued"], 2867),
-        # really short of memory (measured): `memory`, and a queue is not named beside it
+        # really short of memory (measured) with VMs waiting: both are named (the queue's verdict is never a guess)
         (
             {"memory_free_mib": 1000, "memory_measured_free_mib": 1000, "memory_queued_mib": 8192, "vms_queued": 1},
-            ["memory"],
+            ["memory", "queued"],
             0,
         ),
+        # really short of memory, nothing waits: `memory` alone
+        ({"memory_free_mib": 1000, "memory_measured_free_mib": 1000, "memory_queued_mib": 0}, ["memory"], 1000),
         # the RAM is free, but every place is promised: the promise room is the smaller one
         ({"memory_free_mib": 0, "memory_measured_free_mib": 11818, "memory_queued_mib": 0}, ["promised"], 0),
+        # every place promised and VMs waiting: both
+        (
+            {"memory_free_mib": 0, "memory_measured_free_mib": 11818, "memory_queued_mib": 8192, "vms_queued": 1},
+            ["promised", "queued"],
+            0,
+        ),
         # both the measured RAM and, below it, the promise
         (
             {"memory_free_mib": 500, "memory_measured_free_mib": 2000, "memory_queued_mib": 0},

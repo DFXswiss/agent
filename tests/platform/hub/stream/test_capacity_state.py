@@ -92,6 +92,8 @@ M6 = HEARTBEAT["capacity"]
         ({"memory_queued_mib": 0, "vms_queued": 0}, []),
         # the CPU over its bound beside the queue
         ({"cpu_load_pct": 99}, ["cpu", "queued"]),
+        # really short of memory while VMs wait: both named
+        ({"memory_free_mib": 1024, "memory_measured_free_mib": 1024}, ["memory", "queued"]),
     ],
 )
 def test_every_list_names_what_is_short(

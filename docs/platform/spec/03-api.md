@@ -375,7 +375,8 @@ without that RAM is short). Next to it every device list carries `capacity_reaso
 (`contracts/changes/CAPACITY-STATE.md`, `scheduler.core.Capacity.reasons`; each figure short below a tenth of the RAM
 above the reserve): `cpu`; `memory` – the RAM really free (`memory_measured_free_mib`) is short; `promised` – the RAM
 is free, but the room the promise to the VMs leaves (`memory_free_mib` below the measured figure) is not; `queued` –
-neither, but the waiting work VMs will take the free RAM; `slots` – see below. Web and agent tool show these reasons;
+the work and CI VMs waiting in the device's queue leave too little once they have their RAM (beside `memory` or
+`promised` as well; alone when the RAM itself is free); `slots` – see below. Web and agent tool show these reasons;
 they decide none themselves. A runner that does not report these inputs yet is judged by its VM slots: `vm_slots_free /
 vm_slots_total < 0.1` (`slots`); a runner before CAPACITY-STATE reports `memory_free_mib` already less its queue and no
 `memory_measured_free_mib` (a short figure is `memory`). Such a runner (ADR-364) derives both counters from the bytes of the real host -

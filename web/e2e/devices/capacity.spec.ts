@@ -65,7 +65,7 @@ test('a device card shows a memory and a CPU bar and the warning names the CPU, 
     'Memory: 48 of 64 GiB really free (measured), at least 10 % (6.4 GiB) – not low.',
   );
   await expect(page.getByTestId('devices.capacity-low.why.promised')).toHaveText(
-    'Promises: 16 of at most 128 GiB promised to VMs, 48 GiB left for new VMs – not low.',
+    'Promises: 16 of at most 128 GiB promised to VMs – not low.',
   );
   expect(await layoutProblems(page)).toEqual([]);
   await page.keyboard.press('Escape');
@@ -97,7 +97,7 @@ test('VMs waiting in the queue of a device with free RAM: an amber badge that na
   await expect(item.getByTestId('devices.item.memory')).toHaveText('56 of 64 GiB memory in use');
   await expect(item.getByTestId('devices.item.memory')).toHaveAttribute('data-short', 'false');
   await expect(item.getByTestId('devices.item.memory.promise')).toHaveText(
-    '56 of at most 128 GiB promised to VMs · Queue: 2 VMs with 16 GiB',
+    '56 of at most 128 GiB promised to VMs · Queue: 2 VM(s) with 16 GiB',
   );
   const badge = item.getByTestId('devices.item.capacity-low');
   await expect(badge).toHaveText('VMs waiting for memory');
@@ -105,7 +105,7 @@ test('VMs waiting in the queue of a device with free RAM: an amber badge that na
   expect(await layoutProblems(page)).toEqual([]);
   await item.getByTestId('devices.item.capacity-low.why').click();
   await expect(page.getByTestId('devices.capacity-low.why.queued')).toHaveText(
-    'Queue: 2 VMs wait for 16 GiB; after them less than 10 % (6.4 GiB) is left free – they will take the free memory.',
+    'Queue: 2 VM(s) wait for 16 GiB; after them less than 10 % (6.4 GiB) is left free – they will take the free memory.',
   );
   await expect(page.getByTestId('devices.capacity-low.why.memory')).toHaveText(
     'Memory: 8 of 64 GiB really free (measured), at least 10 % (6.4 GiB) – not low.',

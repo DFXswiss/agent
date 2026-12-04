@@ -720,7 +720,7 @@
     },
     "capacity_reasons": {
       "type": "array",
-      "description": "what makes a device's capacity low, in this order (contracts/changes/CAPACITY-STATE.md): cpu - the CPU load is over the bound; memory - less than 10 % of the RAM above the reserve is really free; promised - the RAM is free, but the promise to the VMs leaves less than 10 %; queued - neither, but the VMs waiting in the device's queue will take the free RAM; slots - a runner that reports no free memory has less than 10 % of its VM slots free. Empty while nothing is short.",
+      "description": "what makes a device's capacity low, in this order (contracts/changes/CAPACITY-STATE.md): cpu - the CPU load is over the bound; memory - less than 10 % of the RAM above the reserve is really free; promised - the RAM is free, but the promise to the VMs leaves less than 10 %; queued - the VMs waiting in the device's queue leave less than 10 % once they have their RAM (alone when the RAM itself is free and promisable); slots - a runner that reports no free memory has less than 10 % of its VM slots free. Empty while nothing is short.",
       "items": {
         "type": "string",
         "enum": [

@@ -42,11 +42,12 @@ capacity warning of every device list and `Capacity.reasons` says what is short,
 (contracts/changes/DEVICE-CPU.md, CAPACITY-STATE.md), each figure short below a tenth of the RAM above the reserve:
 `cpu` - the CPU load over the admission's bound (`cpu_load_pct > cpu_load_max_pct`); `memory` - the RAM really free
 (`memory_measured_free_mib`); `promised` - the RAM is really free, but the room the promise leaves (`memory_free_mib`
-below the measured figure) is not; `queued` - neither, but the work VMs waiting in the device's queue will take the free
-RAM (`memory_free_mib - memory_queued_mib`). A runner before CAPACITY-STATE reports only `memory_free_mib`, already less
-its queue: `memory` then means that figure. A runner that reports no free memory: `slots` - `vm_slots_free` is under
-10 % of `vm_slots_total` (a device without them is low). The warning is the same as before the reasons (a device with a
-reason ranks after one without); the reasons only name it.
+below the measured figure) is not; `queued` - the work and CI VMs waiting in the device's queue leave too little once
+they have their RAM (`memory_free_mib - memory_queued_mib`; alone when the RAM itself is free). A runner before
+CAPACITY-STATE reports only `memory_free_mib`, already less its queue: `memory` then means that figure. A runner that
+reports no free memory: `slots` - `vm_slots_free` is under 10 % of `vm_slots_total` (a device without them is low).
+The warning is the same as before the reasons (a device with a reason ranks after one without); the reasons only name
+it.
 """
 
 from __future__ import annotations
@@ -109,7 +110,8 @@ REASON_MEMORY = "memory"
 REASON_PROMISED = "promised"
 """The RAM is really free, but the VMs were promised so much that the bound of the promise leaves less than a tenth."""
 REASON_QUEUED = "queued"
-"""Neither is short, but the work and CI VMs waiting in the device's queue will take the free RAM."""
+"""The work and CI VMs waiting in the device's queue leave less than a tenth free once they have their RAM (named beside
+`memory` and `promised` as well; alone it means the RAM is free and promisable, but taken by the queue)."""
 REASON_SLOTS = "slots"
 """A runner that does not report its free memory (before DEVICE-CPU): less than a tenth of its VM slots are free."""
 CAPACITY_REASONS = (REASON_CPU, REASON_MEMORY, REASON_PROMISED, REASON_QUEUED, REASON_SLOTS)
@@ -211,15 +213,17 @@ class Capacity:
         # promise is what bounds it
         if self._short(free) and free < measured:
             found.append(REASON_PROMISED)
-        if not found and self._short(self.host_free_mib):
+        # the waiting VMs will take what is left: named whenever they leave too little, also beside the others
+        if self.optional.get("memory_queued_mib", 0) > 0 and self._short(self.host_free_mib):
             found.append(REASON_QUEUED)
         return found
 
     @property
     def reasons(self) -> tuple[str, ...]:
         """The reasons of the capacity warning (module docstring, `CAPACITY_REASONS`): the CPU, then what is short of
-        the memory - the really free RAM (`memory`), the promise (`promised`), or else the queue that will take the free
-        RAM (`queued`); `slots` for a runner that reports no free memory. Empty while nothing is short."""
+        the memory - the really free RAM (`memory`), the promise (`promised`), and the queue whose VMs leave too little
+        once they have their RAM (`queued`); `slots` for a runner that reports no free memory. Empty while nothing is
+        short."""
         return (*([REASON_CPU] if self.cpu_short else []), *self._memory_reasons())
 
     @property

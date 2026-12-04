@@ -1,7 +1,7 @@
 {
   "cpu": "CPU load {load} of {cores} cores · limit {bound}",
   "promised": "{promised} of at most {max} GiB promised to VMs",
-  "queued": "Queue: {count} VMs with {memory} GiB",
+  "queued": "Queue: {count} VM(s) with {memory} GiB",
   "low.host": "Capacity low: {what}",
   "low.and": "{first} and {second}",
   "name.cpu": "CPU",
@@ -24,9 +24,9 @@
   "why.room.short": "Memory: {free} of {total} GiB free for new VMs, less than 10 % ({threshold} GiB) – low.",
   "why.room.ok": "Memory: {free} of {total} GiB free for new VMs, at least 10 % ({threshold} GiB) – not low.",
   "why.promised.short": "Promises: {promised} of at most {max} GiB promised to VMs, {free} GiB left for new VMs, less than 10 % ({threshold} GiB) – all VM places promised.",
-  "why.promised.ok": "Promises: {promised} of at most {max} GiB promised to VMs, {free} GiB left for new VMs – not low.",
-  "why.queued.short": "Queue: {count} VMs wait for {memory} GiB; after them less than 10 % ({threshold} GiB) is left free – they will take the free memory.",
-  "why.queued.ok": "Queue: {count} VMs wait for {memory} GiB; after them at least 10 % ({threshold} GiB) is left free – not low.",
+  "why.promised.ok": "Promises: {promised} of at most {max} GiB promised to VMs – not low.",
+  "why.queued.short": "Queue: {count} VM(s) wait for {memory} GiB; after them less than 10 % ({threshold} GiB) is left free – they will take the free memory.",
+  "why.queued.ok": "Queue: {count} VM(s) wait for {memory} GiB; after them at least 10 % ({threshold} GiB) is left free – not low.",
   "why.unknown": "The device does not report its CPU load and free memory yet (an older runner version). The hub sees less than 10 % of its room for new VMs free.",
   "why.hub": "The hub does not name what is short yet (an older hub version): it only reports that capacity is low."
 }
