@@ -68,13 +68,17 @@ removed at every stage and by the session cleanup (``prune``).
 files into ``home/.claude`` (an existing file or directory of the same name - a suspended session restored under its
 own ID, A->B->A, review no. 14 - is replaced), the staged workspace replaces ``work``, the baseline file goes to the
 session directory; then everything below ``home/.claude`` and ``work`` is handed to the session user (``chown``
-without following links). ``discard(staged)`` removes the staging afterwards. Claude Code resumes the conversation
+without following links). The session user owns ``home`` and everything below it, so every directory there is opened
+relative to its parent without following a link (``files.open_dir``) and every create, rename and ``chown`` names an
+entry of such an open directory; a link where the restore needs a directory fails it (the caller fails the sandbox),
+and the hand-over hands a link over itself and never enters it. ``discard(staged)`` removes the staging afterwards. Claude Code resumes the conversation
 under the same ID and appends to the same file (``--resume``, never ``--fork-session``).
 """
 
 from __future__ import annotations
 
 import contextlib
+import errno
 import json
 import os
 import posixpath
@@ -748,33 +752,107 @@ def _tree(path: str) -> Iterator[str]:
             yield os.path.join(directory, name)
 
 
-def _move(source: str, target: str, trash: str) -> None:
-    """``source`` becomes ``target``; an existing ``target`` (file, directory or link) is moved into ``trash``."""
-    if os.path.lexists(target):
-        os.rename(target, f"{trash}/{uuid.uuid4().hex}")
-    os.rename(source, target)
+Chown = Callable[[int, str], None]
+"""``chown(parent, name)``: hand the entry ``name`` of the open directory ``parent`` to the session user without
+following a link."""
 
 
-def restore(found: Staged, base: str, chown: Callable[[str], None]) -> None:
-    """Move the staged context into the sandbox ``base`` (see the module docstring)."""
-    work = f"{base}/work"
-    claude = f"{base}/home/.claude"
+def _open_dir(parent: int, name: str, *, create: bool = False) -> int:
+    """``name`` below ``parent`` as a directory descriptor, never through a link (``files.open_dir``); with ``create``
+    a missing one is made (``0700``, root's until the hand-over). A link, a file or a missing directory there is an
+    ``OSError``: the restore fails and the caller fails the sandbox."""
+    if create:
+        with contextlib.suppress(FileExistsError):
+            os.mkdir(name, 0o700, dir_fd=parent)
+    try:
+        return files.open_dir(parent, name)
+    except FilesError as error:
+        raise NotADirectoryError(errno.ENOTDIR, error.code, name) from None
+
+
+def _move_into(source: str, target: int, name: str, trash: str) -> None:
+    """The root-owned ``source`` becomes ``name`` below the open directory ``target``; an existing entry of that name
+    (file, directory or link) is moved into ``trash`` first."""
+    try:
+        os.stat(name, dir_fd=target, follow_symlinks=False)
+    except FileNotFoundError:
+        pass
+    else:
+        os.rename(name, f"{trash}/{uuid.uuid4().hex}", src_dir_fd=target)
+    os.rename(source, name, dst_dir_fd=target)
+
+
+def _hand_over(parent: int, name: str, chown: Chown) -> None:
+    """``name`` below ``parent`` and everything below it to the session user: every directory is opened relative to
+    its parent without following a link, so a link is handed over itself and never entered."""
+    chown(parent, name)
+    levels: list[tuple[int, list[str]]] = []
+    try:
+        _enter(parent, name, levels)
+        while levels:
+            directory, names = levels[-1]
+            if not names:
+                levels.pop()
+                os.close(directory)
+                continue
+            child = names.pop()
+            chown(directory, child)
+            _enter(directory, child, levels)
+    finally:
+        for directory, _ in levels:
+            os.close(directory)
+
+
+def _enter(parent: int, name: str, levels: list[tuple[int, list[str]]]) -> None:
+    """Push the directory ``name`` below ``parent`` with its names (the first one last) onto ``levels``; a link or
+    anything else that is no directory is not entered."""
+    try:
+        opened = _open_dir(parent, name)
+    except NotADirectoryError:
+        return
+    levels.append((opened, []))
+    levels[-1][1].extend(sorted(os.listdir(opened), reverse=True))
+
+
+def restore(found: Staged, base: str, chown: Chown) -> None:
+    """Move the staged context into the sandbox ``base`` (see the module docstring). ``home`` and everything below it
+    belong to the session user, so every step there runs relative to directory descriptors opened without following
+    a link (``files.open_dir``); a link where the restore needs a directory is an ``OSError``."""
     trash = f"{found.path}/{TRASH}"
     _ensure_dir(trash)
     transcript_dir = f"{found.path}/{TRANSCRIPT}"
-    for top in sorted(os.listdir(transcript_dir)) if os.path.isdir(transcript_dir) else ():
-        _ensure_dir(f"{claude}/{top}")
-        inner = ["projects", cwd_key(work)] if top == "projects" else [top]
-        source = "/".join([transcript_dir, *inner])
-        if top == "projects":
-            _ensure_dir(f"{claude}/projects/{inner[1]}")
-        for name in sorted(os.listdir(source)) if os.path.isdir(source) else ():
-            _move(f"{source}/{name}", "/".join([claude, *inner, name]), trash)
-    staged_work = f"{found.path}/{WORK}"
-    if os.path.isdir(staged_work):
-        _move(staged_work, work, trash)
-        os.chmod(work, 0o700)
-    _move(f"{found.path}/{transcript.BASELINE_FILE}", f"{base}/{transcript.BASELINE_FILE}", trash)
-    for top in (claude, work):
-        for path in _tree(top):
-            chown(path)
+    root = os.open(base, files.DIR_FLAGS)
+    try:
+        home = _open_dir(root, "home")
+        try:
+            claude = _open_dir(home, ".claude")
+            try:
+                for top in sorted(os.listdir(transcript_dir)) if os.path.isdir(transcript_dir) else ():
+                    inner = ["projects", cwd_key(f"{base}/{WORK}")] if top == "projects" else [top]
+                    target = files.walk(claude, [])
+                    try:
+                        for part in inner:
+                            parent, target = target, _open_dir(target, part, create=True)
+                            os.close(parent)
+                        source = "/".join([transcript_dir, *inner])
+                        for name in sorted(os.listdir(source)) if os.path.isdir(source) else ():
+                            _move_into(f"{source}/{name}", target, name, trash)
+                    finally:
+                        os.close(target)
+            finally:
+                os.close(claude)
+            staged_work = f"{found.path}/{WORK}"
+            if os.path.isdir(staged_work):
+                _move_into(staged_work, root, WORK, trash)
+                work = _open_dir(root, WORK)
+                try:
+                    os.fchmod(work, 0o700)
+                finally:
+                    os.close(work)
+            _move_into(f"{found.path}/{transcript.BASELINE_FILE}", root, transcript.BASELINE_FILE, trash)
+            _hand_over(home, ".claude", chown)
+        finally:
+            os.close(home)
+        _hand_over(root, WORK, chown)
+    finally:
+        os.close(root)

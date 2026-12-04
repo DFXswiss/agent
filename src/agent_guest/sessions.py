@@ -221,7 +221,8 @@ class System(Protocol):
 
     def remove_user(self, name: str) -> bool: ...
 
-    def chown(self, path: str, uid: int) -> None: ...
+    def chown(self, path: str, uid: int, dir_fd: int | None = None) -> None:
+        """``path`` (a name below the open directory ``dir_fd`` when given) to ``uid``, never through a link."""
 
     def stop_unit(self, name: str) -> None: ...
 
@@ -263,8 +264,8 @@ class LinuxSystem:
         self._call(["groupdel", name])
         return removed
 
-    def chown(self, path: str, uid: int) -> None:
-        os.chown(path, uid, uid, follow_symlinks=False)
+    def chown(self, path: str, uid: int, dir_fd: int | None = None) -> None:
+        os.chown(path, uid, uid, dir_fd=dir_fd, follow_symlinks=False)
 
     def stop_unit(self, name: str) -> None:
         self._call(["systemctl", "stop", name])
@@ -565,7 +566,7 @@ class SessionManager:
             for path in (f"{base}/work", f"{base}/home", f"{base}/home/.claude", seeded):
                 self.system.chown(path, uid)
             if staged is not None:
-                contexts.restore(staged, base, lambda path: self.system.chown(path, uid))
+                contexts.restore(staged, base, lambda parent, name: self.system.chown(name, uid, dir_fd=parent))
             forget_logins(base)
             harness.write(self.paths.harness_file(session_id), text)
             undo.append(lambda: Path(self.paths.harness_file(session_id)).unlink(missing_ok=True))
@@ -663,7 +664,9 @@ class SessionManager:
         try:
             base = self.paths.session_dir(existing.id)
             if staged is not None:
-                contexts.restore(staged, base, lambda path: self.system.chown(path, existing.uid))
+                contexts.restore(
+                    staged, base, lambda parent, name: self.system.chown(name, existing.uid, dir_fd=parent)
+                )
             forget_logins(base)
             harness.write(self.paths.harness_file(existing.id), text)
             meta = {
