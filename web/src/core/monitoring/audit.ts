@@ -307,6 +307,7 @@ export const AUDIT_ACTIONS: readonly string[] = [
   'task.mode_off',
   'task.mode_on',
   'task.model_consent',
+  'task.moved',
   'task.placement',
   'terminal.close',
   'terminal.connect',

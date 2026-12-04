@@ -1367,6 +1367,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "dfx_key_issued",
                         "dfx_key_usage",
                         "session_wait",
+                        "session_release",
                     ],
                 }
             ],
@@ -2457,6 +2458,19 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
         "required": ["mode", "version", "way", "chosen_by", "operation_id", "origin_task"],
     },
     "task.model_consent": {"properties": {"changed": [{"type": "boolean"}]}, "required": ["changed"]},
+    "task.moved": {
+        "properties": {
+            "from_device": [
+                {"type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"}
+            ],
+            "to_device": [
+                {"type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"}
+            ],
+            "reason": [{"type": "string", "enum": ["device_short"]}],
+            "cut": [{"type": "boolean"}],
+        },
+        "required": ["from_device", "to_device", "reason", "cut"],
+    },
     "task.placement": {
         "properties": {
             "device_id": [

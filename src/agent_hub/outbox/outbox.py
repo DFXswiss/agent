@@ -14,6 +14,7 @@ from agent_hub.outbox import (
     handlers_event,
     handlers_metrics,
     handlers_operation,
+    handlers_release,
     handlers_session,
     handlers_vm,
     handlers_wrap,
@@ -28,4 +29,5 @@ HANDLERS: Mapping[str, Handler] = {
     "metrics": handlers_metrics.handle,
     "audit": handlers_audit.handle,
     "wrap": handlers_wrap.handle,
+    "session_release": handlers_release.handle,
 }

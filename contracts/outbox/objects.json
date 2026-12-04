@@ -3825,6 +3825,27 @@
             "body"
           ],
           "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "origin_seq": {
+              "$ref": "../common.json#/$defs/positive"
+            },
+            "item_kind": {
+              "type": "string",
+              "const": "session_release"
+            },
+            "body": {
+              "$ref": "#/$defs/body_session_release"
+            }
+          },
+          "required": [
+            "origin_seq",
+            "item_kind",
+            "body"
+          ],
+          "additionalProperties": false
         }
       ]
     },
@@ -4105,6 +4126,27 @@
         "session_id",
         "wait_until",
         "dfx_choice",
+        "at"
+      ],
+      "additionalProperties": false
+    },
+    "body_session_release": {
+      "type": "object",
+      "description": "the device's answer to the release request of a main session (ADR-631 sections 3 and 6, the release of its device state): releasing or cutting - the session is stopping with reason device_short and ends stopped with that reason; busy - the device keeps it. Sent once per request, at once, only to a hub that sends capacity_move; the hub accepts it only from the device the session runs on. at is the device time of the decision",
+      "properties": {
+        "session_id": {
+          "$ref": "../common.json#/$defs/uuid"
+        },
+        "outcome": {
+          "$ref": "../common.json#/$defs/release_outcome"
+        },
+        "at": {
+          "$ref": "../common.json#/$defs/time"
+        }
+      },
+      "required": [
+        "session_id",
+        "outcome",
         "at"
       ],
       "additionalProperties": false

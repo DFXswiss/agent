@@ -1050,6 +1050,10 @@
       "group": "session"
     },
     {
+      "action": "task.moved",
+      "group": "task"
+    },
+    {
       "action": "task.model_consent",
       "group": "task"
     },

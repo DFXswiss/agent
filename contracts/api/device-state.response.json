@@ -232,6 +232,15 @@
               "model_consent": {
                 "type": "boolean",
                 "description": "a person allowed DFX access for the session's task (ADR-081 section 5; KOR-50, absent: false)"
+              },
+              "release": {
+                "$ref": "../common.json#/$defs/release_request",
+                "description": "ADR-631 section 3: the hub asks the device to release this main session so that its task moves to a device with room; the device answers with the outbox item session_release. Absent: no request"
+              },
+              "parent_elsewhere": {
+                "type": "boolean",
+                "const": true,
+                "description": "ADR-631 section 7: this child's parent (parent_session_id) runs on another device and the hub placed the child here; the device starts it although it did not ask for it, takes its instructions as prompts routed by the hub and stops it when the hub lists it stopping. Absent: the parent runs on this device"
               }
             },
             "required": [
@@ -982,6 +991,52 @@
           },
           "minItems": 1,
           "maxItems": 50
+        },
+        "capacity_move": {
+          "type": "object",
+          "description": "ADR-631: sent by a hub that accepts the outbox item session_release, the stop reason device_short, the object kind workspace and workspace_copy of a test.run registration; the runner sends them only to such a hub. Absent from older hubs",
+          "properties": {
+            "api": {
+              "type": "integer",
+              "minimum": 1,
+              "description": "capacity move interface version"
+            }
+          },
+          "required": [
+            "api"
+          ],
+          "additionalProperties": false
+        },
+        "remote_children": {
+          "type": "array",
+          "description": "ADR-631 section 7: live children of this device's sessions that the hub placed on another device; the device reaches them through the hub (instructions as prompts of the child, results from the synchronised events of the task) instead of locally. Absent: none",
+          "items": {
+            "type": "object",
+            "properties": {
+              "session_id": {
+                "$ref": "../common.json#/$defs/uuid"
+              },
+              "parent_session_id": {
+                "$ref": "../common.json#/$defs/uuid"
+              }
+            },
+            "required": [
+              "session_id",
+              "parent_session_id"
+            ],
+            "additionalProperties": false
+          },
+          "minItems": 0,
+          "maxItems": 10000
+        },
+        "handed_runs": {
+          "type": "array",
+          "description": "ADR-631 section 8: test runs of sessions of other devices that the hub handed to this device; the device fetches the workspace copy (GET /v1/device/contexts/{object}, kind workspace), decrypts it with the task's scope key, runs the command in a fresh VM and reports the operation and its log as the session's device would. Absent: none",
+          "items": {
+            "$ref": "../common.json#/$defs/handed_run"
+          },
+          "minItems": 0,
+          "maxItems": 1000
         }
       },
       "required": [

@@ -98,6 +98,19 @@
             "meta_event"
           ],
           "additionalProperties": false
+        },
+        "workspace_copy": {
+          "type": "object",
+          "description": "for test.run, only to a hub that sends capacity_move (ADR-631 section 8): the device is short of room for the run's VM and uploaded the sealed copy of the workspace the run uses as an object of kind workspace; the hub hands the operation to a device with room (handed_runs of its device state). Absent: the run starts on the session's device as today",
+          "properties": {
+            "object_id": {
+              "$ref": "../common.json#/$defs/uuid"
+            }
+          },
+          "required": [
+            "object_id"
+          ],
+          "additionalProperties": false
         }
       },
       "required": [

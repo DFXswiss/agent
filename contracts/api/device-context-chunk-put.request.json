@@ -18,9 +18,10 @@
       "type": "string",
       "enum": [
         "context",
-        "log"
+        "log",
+        "workspace"
       ],
-      "description": "kind of the object, read with its first chunk (absent: context); a log is the output of a test run or a work VM job (ADR-080 section 3)"
+      "description": "kind of the object, read with its first chunk (absent: context); a log is the output of a test run or a work VM job (ADR-080 section 3); a workspace is the copy of the workspace a test.run is handed to another device with (ADR-631 section 8: sealed with the task's scope key like a checkpoint and committed with a context manifest; only to a hub that sends capacity_move)"
     }
   },
   "required": [

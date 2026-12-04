@@ -318,6 +318,74 @@
       ],
       "description": "enums/session-failure-reasons.json"
     },
+    "move_reason": {
+      "type": "string",
+      "enum": [
+        "device_short"
+      ],
+      "description": "why the hub moves a task off its device while that device works (ADR-631 section 3): device_short - the device is over its bound and a work VM start of it waits, while another device has room. Also the reason (error_code) of the transitions stopping and stopped of a session the device released for a move; never a session failure reason"
+    },
+    "release_request": {
+      "type": "object",
+      "description": "the hub's request to release a main session for a move (ADR-631 sections 3 and 6): reason, within_s - the seconds after the device read the request within which it may still answer releasing or cutting (the hub's RELEASE_TIMEOUT), cut - the session's turn waits for a work VM start and may be cut and repeated on the target (section 6) instead of a release between turns",
+      "properties": {
+        "reason": {
+          "$ref": "#/$defs/move_reason"
+        },
+        "within_s": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 3600
+        },
+        "cut": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "reason",
+        "within_s",
+        "cut"
+      ],
+      "additionalProperties": false
+    },
+    "release_outcome": {
+      "type": "string",
+      "description": "the device's answer to a release request (ADR-631 section 3 step 2 and section 6 step 3): releasing - it ends the session between turns, cutting - it cuts the waiting turn and ends the session, busy - it keeps the session (the request is over)",
+      "enum": [
+        "releasing",
+        "cutting",
+        "busy"
+      ]
+    },
+    "handed_run": {
+      "type": "object",
+      "description": "a test.run the hub handed from the session's device to another device with room (ADR-631 section 8): the operation, its session, task and workgroup, and the object that holds the encrypted copy of the workspace the run uses",
+      "properties": {
+        "operation_id": {
+          "$ref": "#/$defs/uuid"
+        },
+        "session_id": {
+          "$ref": "#/$defs/uuid"
+        },
+        "task_id": {
+          "$ref": "#/$defs/uuid"
+        },
+        "wg_id": {
+          "$ref": "#/$defs/uuid"
+        },
+        "object_id": {
+          "$ref": "#/$defs/uuid"
+        }
+      },
+      "required": [
+        "operation_id",
+        "session_id",
+        "task_id",
+        "wg_id",
+        "object_id"
+      ],
+      "additionalProperties": false
+    },
     "prf_input": {
       "type": "string",
       "description": "prf.eval.first = SHA-256('agent.dfx.swiss/prf/v1') (04-crypto.md section 3)",

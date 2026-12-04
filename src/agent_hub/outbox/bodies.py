@@ -40,6 +40,7 @@ ITEM_KINDS = (
     "dfx_key_issued",
     "dfx_key_usage",
     "session_wait",
+    "session_release",
 )
 """A copy of `contracts/enums/outbox-item-kinds.json` (a test compares them)."""
 OUTBOX_AUDIT_ACTIONS = (
@@ -133,6 +134,7 @@ ItemKind = Literal[
     "dfx_key_issued",
     "dfx_key_usage",
     "session_wait",
+    "session_release",
 ]
 Time = Annotated[
     str,
@@ -561,6 +563,14 @@ class SessionWaitBody(Strict):
     at: Time
 
 
+class SessionReleaseBody(Strict):
+    """`session_release` (ADR-631 sections 3 and 6): the device's answer to the release request of a main session."""
+
+    session_id: Uuid7
+    outcome: Literal["releasing", "cutting", "busy"]
+    at: Time
+
+
 class VmQueueCounts(Strict):
     """The waiting VM starts of a device per kind (VM-QUEUE)."""
 
@@ -912,6 +922,7 @@ BODIES: dict[str, type[Strict]] = {
     "dfx_key_issued": DfxKeyIssuedBody,
     "dfx_key_usage": DfxKeyUsageBody,
     "session_wait": SessionWaitBody,
+    "session_release": SessionReleaseBody,
 }
 
 
