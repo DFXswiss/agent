@@ -216,6 +216,34 @@ def test_load_or_create_token_refuses_a_file_of_another_user(tmp_path: Path, mon
 
 
 @pytest.mark.no_pg
+@pytest.mark.parametrize("swap", ["symlink", "shared-file"])
+def test_load_or_create_token_checks_the_file_it_reads(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, swap: str
+) -> None:
+    path = tmp_path / "cli-bridge.token"
+    load_or_create_token(tmp_path)
+    other = tmp_path / "other"
+    other.write_text("f" * 64, encoding="ascii")
+    real_open = os.open
+
+    def open_after_swap(file: Any, flags: int, *args: Any) -> int:
+        if Path(file) == path and flags & os.O_NOFOLLOW:
+            path.unlink()
+            if swap == "symlink":
+                os.chmod(other, 0o600)
+                path.symlink_to(other)
+            else:
+                os.link(other, path)
+                os.chmod(path, 0o644)
+        return real_open(file, flags, *args)
+
+    monkeypatch.setattr("agent_cli.cli_bridge.os.open", open_after_swap)
+    expected: type[BaseException] = OSError if swap == "symlink" else StoreError
+    with pytest.raises(expected):
+        load_or_create_token(tmp_path)
+
+
+@pytest.mark.no_pg
 def test_load_or_create_token_names_the_token_only_once_it_is_complete(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
