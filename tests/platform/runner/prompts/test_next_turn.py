@@ -155,6 +155,28 @@ def test_a_cleared_task_model_applies_from_the_next_turn_without_a_loop(rig: Rig
     run(rig, body)
 
 
+def test_a_changed_personal_default_never_switches_a_running_session(rig: Rig) -> None:
+    """`PUT /v1/me/settings` with a new default model: the entry's preference changes, never required. The idle
+    session keeps its model through the idle round and its next prompt; its next start or resume takes the new one."""
+
+    async def body(env: Any) -> None:
+        pk = await setup(env, idle_seconds=60)
+        senv = pk.kit.session_env
+        sid = await pk.add_session(state="suspended")
+        senv.desired = task_state(1, model=MODEL, required=False)  # the person's default
+        await turn(env, pk, sid, 1)  # resumed: resolved with the preference
+        assert access.provisions(env.context).models[sid] == (MODEL, False)
+        senv.desired = task_state(1, required=False)  # the person chose another default
+        await pk.deliverer.suspend_idle()
+        await turn(env, pk, sid, 2)
+        assert suspends(pk, sid) == 0
+        assert [request["model"]["model_id"] for request in created(pk)] == [MODEL]
+        assert (await pk.session(sid)).model_id == MODEL
+        assert not any("model_switch" in line for line in pk.lines)
+
+    run(rig, body)
+
+
 def test_what_a_cleared_or_unchanged_entry_switches_to(rig: Rig) -> None:
     async def body(env: Any) -> None:
         pk = await setup(env, idle_seconds=60)
@@ -166,6 +188,10 @@ def test_what_a_cleared_or_unchanged_entry_switches_to(rig: Rig) -> None:
         # the entry names what the session was resolved with: nothing to change
         models[sid] = (PRO, False)
         senv.desired = task_state(1, required=False)
+        assert deliverer._new_model(session) is None
+        # a changed personal default (resolved with a preference, never required) that resolves to another model:
+        # nothing either - it applies at the next start or resume
+        models[sid] = (MODEL, False)
         assert deliverer._new_model(session) is None
         # another preference that the access kind resolves to the model it runs: nothing either
         models[sid] = (PRO, True)

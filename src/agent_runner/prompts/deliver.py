@@ -71,15 +71,17 @@
   the same at once for the idle sessions of a VM that moves to the newest golden (HOT-38, `prompts/vm_retire.py`).
   Neither touches a session a person's terminal is attached to (`terminal.attached`, KONZEPT E-56).
 - **The task's model from the next turn** (ADR-641 section 3, `_new_model`): a main session whose entry in the device
-  state requires a model (`model_required`) other than the one it runs on (`LocalSession.model_id`) - or, once the
-  task's model was cleared, names another model than its last resolution was made with and would resolve to another
-  model than it runs (`selection.choose_model` for its access kind; Claude Code's default included) - is suspended by
-  `suspend_idle` at once, without waiting for `SESSION_IDLE_SECONDS`, when it is suspendable without an open prompt -
-  with the same exceptions (the main orchestrator's session, a person's terminal); a prompt that reaches such an
-  `idle` session first suspends and then resumes it (`_send_ready`, `_resume_then_send`), so the resume runs the new
-  model (`claude --resume` with the new `--model`, `resume.desired_of`). A working session finishes its turn on its
-  model. A suspend that is refused or fails is not tried again at once for the same model while the session stays
-  idle (`switched`): the prompt goes to it on its model, and the idle rule applies.
+  state requires a model (`model_required`) other than the one it runs on (`LocalSession.model_id`) - or whose task's
+  model was cleared (last resolved with a required model, its entry no longer required) and whose access kind would
+  resolve the person's default to another model than it runs (`selection.choose_model`; Claude Code's default
+  included) - is suspended by `suspend_idle` at once, without waiting for `SESSION_IDLE_SECONDS`, when it is
+  suspendable without an open prompt - with the same exceptions (the main orchestrator's session, a person's
+  terminal); a prompt that reaches such an `idle` session first suspends and then resumes it (`_send_ready`,
+  `_resume_then_send`), so the resume runs the new model (`claude --resume` with the new `--model`,
+  `resume.desired_of`). A working session finishes its turn on its model. A suspend that is refused or fails is not
+  tried again at once for the same model while the session stays idle (`switched`): the prompt goes to it on its
+  model, and the idle rule applies. A changed personal default (`PUT /v1/me/settings`) never switches a running
+  session: it applies at its next start or resume.
 - **Wake for a terminal** (`wake_session`): a person opens the window of a suspended main session
   (`terminal.attach`): it is resumed without a prompt, as for a prompt but with nothing to deliver; the person's
   terminal attaches once its pane is there.
@@ -666,11 +668,13 @@ class Deliverer:
         resume takes as well) gives it:
 
         - a required model (`model_required`, the task's): that model;
-        - else (the task's model was cleared: the person's default) what the resume would resolve for the session's
-          access kind (`selection.choose_model`; the operator's pool is kind `subscription`) - only when the entry
-          names another model or requirement than the session's last resolution was made with (`access.Provisions.
-          models`), so a session whose entry did not change (also one resolved by an older runner, or before a
-          restart of the daemon: unknown) never moves, and the resume stores exactly that model."""
+        - else, only when the task's model was cleared - the session's last resolution was made with a required model
+          (`access.Provisions.models`, `model_required` true) and its entry is no longer required -: what the resume
+          would resolve for the session's access kind from the person's default (`selection.choose_model`; the
+          operator's pool is kind `subscription`), and the resume stores exactly that model. A changed personal default
+          (`PUT /v1/me/settings`: the entry's preference changes, never required) never switches a running session; it
+          applies at the session's next start or resume. Neither does a session whose last resolution this daemon does
+          not know (resolved by an older runner or before a restart of the daemon)."""
         wanted = desired_of(self.env, session)
         kind = session.model_access
         if session.depth != 0 or kind is None:
@@ -681,8 +685,8 @@ class Deliverer:
             target: str | None = wanted.model_id_pref
         else:
             resolved = access.provisions(self.env.context).models.get(session.id)
-            if resolved is None or resolved == (wanted.model_id_pref, False):
-                return None
+            if resolved is None or not resolved[1]:
+                return None  # not a cleared task model: a preference only, also a changed personal default
             target = selection.choose_model(self.env.catalog, kind, wanted.model_id_pref)
         if target == session.model_id:
             return None

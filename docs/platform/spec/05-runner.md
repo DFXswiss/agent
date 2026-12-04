@@ -1455,12 +1455,14 @@ the pool whose binding ended, and for any other access. Deltas of different subs
   and then resumes it. The resume takes the new model (`--resume` with the new `--model`, the same conversation). A
   `working` session finishes its turn on its model; a suspend that is refused or fails is not repeated at once for the
   same model while the session stays idle (the prompt goes to it on its model; the idle rule applies). A cleared task
-  model (back to the person's default, not required) applies from the next turn the same way: when the entry names
-  another model or requirement than the session's last resolution on this daemon was made with and the session's
-  access kind would resolve it to another model than it runs (the catalog's choice for that kind, the operator pool
-  as `subscription`, Claude Code's default without `--model` included); the resume stores exactly that model, so it
-  never repeats. A session whose last resolution this daemon does not know (resolved before a restart) keeps its model
-  until its next resume. The runner announces `task.model` (`Agent-Features`): it reads `model_required` and runs a
+  model (back to the person's default, not required) applies from the next turn the same way: only when the session's
+  last resolution on this daemon was made with a required model (the task's) and its entry is no longer required, and
+  the session's access kind would resolve the person's default to another model than it runs (the catalog's choice
+  for that kind, the operator pool as `subscription`, Claude Code's default without `--model` included); the resume
+  stores exactly that model, so it never repeats. A changed personal default (`PUT /v1/me/settings`: the entry's
+  preference changes, never required) never switches a running session; it applies at the session's next start or
+  resume. A session whose last resolution this daemon does not know (resolved before a restart) keeps its model until
+  its next resume. The runner announces `task.model` (`Agent-Features`): it reads `model_required` and runs a
   task's model as a required model (ADR-641).
 - Prompts of the platform (PROMPT-UNDELIVERED): the branch keeper (`github.keeper`) never resumes a session or hands
   over its notice while a prompt of a person waits for it - routed, or stored for the task and still on its way
