@@ -5,7 +5,7 @@ private organization only the own record of the person who gave the instruction 
 no operator's account); in a team organization a company record acts only in the workgroups an admin enabled it for;
 a commit of a company record has it as author and committer, is signed with its key and names that person as
 `Co-authored-by`.
-Superseded in part by [ADR-538](538-a-runner-is-only-hardware.md) (2026-12-03, rule E-53): §7: the operator's token file is replaced by a GitHub identity record of the operator.
+Superseded in part by [ADR-538](538-a-runner-is-only-hardware.md) (2026-12-03, rule E-55): §7: the operator's token file is replaced by a GitHub identity record of the operator.
 
 - [KONZEPT](../KONZEPT.md): [Idee 31](../KONZEPT.md#k-idee-31), [Idee 37](../KONZEPT.md#k-idee-37), [Idee 42](../KONZEPT.md#k-idee-42), [§16 Punkt 7](../KONZEPT.md#k-16-b7)
 - Deviates from DESIGN.md: yes (as ADR-015)
@@ -125,7 +125,10 @@ does not open is `github_not_connected` and held like a missing connection (ADR-
 record cannot be opened yet (for example before the device received the key's epoch): reconnecting the account
 restores the same record ID (§1), or a writer changes the task's choice. A default that H may not use is skipped. The
 hub deletes defaults together with their record. Without any usable identity the operation is held for the
-connection as before (E-05).
+connection as before (E-05) - on a device that may receive H's credential key (a `cred` reader of H in the verified
+logs, judged again after bringing the logs up to the hub's heads); on any other device H's connection can never
+arrive, and the operation is rejected at once with `identity_unavailable`, naming the causes and their repairs
+(ADR-082 §9.1, 2026-12-02).
 
 Choices and defaults are hub columns (`task.github_identity`, `session.github_identity`, `github_default (scope,
 scope_id)`), set through `POST /v1/tasks`, `PUT /v1/tasks/{task}/github-identity` (writers of the workgroup),

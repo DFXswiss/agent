@@ -6,7 +6,7 @@ LaunchDaemon, checking it with `doctor`, and the faults that need an operator
 [00 §7](../spec/00-overview.md#7-coexistence-with-the-legacy-code), ADR-022, ADR-039). The legacy runner
 (`swiss.dfx.agent`, `~/.local/share/agent`) is independent and stays untouched.
 
-**A runner device is only hardware** ([KONZEPT E-53](../KONZEPT.md#e-53),
+**A runner device is only hardware** ([KONZEPT E-55](../KONZEPT.md#e-55),
 [ADR-538](../adr/538-a-runner-is-only-hardware.md)). It provides Lima VMs to the platform and nothing else. Never put a
 subscription, a token, a key file, a mailbox or a login program on a runner device, and never set an `AGENT_RUNNER_*`
 setting that names a credential file. Every credential function belongs to the central executor of the platform. The
@@ -46,12 +46,12 @@ doctor` reports in `hardware_only` (§4) what of them is left on a device.
   claude --version        # "<V> (Claude Code)"
   ```
 
-  Check: `claude --version` as the runner account with the service `PATH` prints `<V> (Claude Code)`; `agent-runner
-  doctor` no longer checks it and lists it in `hardware_only` as left over (§4). The runner starts this program only
+  Check: `agent-runner doctor` prints `runner.doctor.check name=login_cli result=ok detail=version value=<V>` (§4);
+  `hardware_only` lists the program as left over until the strip. The runner starts this program only
   with an empty temporary home (no account profile on the host is read or written); never log in with it by hand. Update it
   only together with the golden: after a pin change passed the
   [Claude Code upgrade gate](claude-code-upgrade-gate.md), install the new version on the host when the new golden is
-  released ([golden-image-release.md](golden-image-release.md)).
+  released ([golden-image-release.md](golden-image-release.md)); doctor warns `version_mismatch` while they differ.
 
 ## 2. Configuration
 
@@ -115,7 +115,8 @@ Never set one on a new device. `AGENT_RUNNER_TEST_MODE` MUST be `0` in productio
    the disable survives a restart); after the enrollment `sudo launchctl enable system/swiss.dfx.agent-runner` and
    run the install command again.
 4. Check as the runner account, with the runner's settings and the `PATH` of step 3 (Lima and PostgreSQL are
-   looked up there; the `hardware_only` check reads the `PATH` and the settings from the installed plist itself):
+   looked up there; the `login_cli` and `hardware_only` checks read the `PATH`, `hardware_only` also the settings,
+   from the installed plist itself):
    `PATH=/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin <venv>/bin/agent-runner status` (identity,
    hub connection, outbox backlog, VMs, sessions, pool, capacity) and the same with `doctor`.
 
@@ -170,7 +171,8 @@ One line per check, in fixed order, result `ok`, `warn` or `fail` with a closed 
 | `postgresql` | store answers | warn `store_missing` before the first `run`/`enroll`; `store_unavailable` – see the daemon log |
 | `golden` | a `ready` golden | `no_golden` – build one |
 | `landlock` | ABI ≥ 4 in the build record | warn `record_missing`; fail – rebuild the golden |
-| `hardware_only` | `clean`: nothing of a credential function is on the device (rule E-53, ADR-538 §6) | warn `credential_functions`, the value names each item left, never its value: `setting:<NAME>` (a credential setting in the caller's environment or in the installed plist), `program:claude` (a login program in the daemon's `PATH`), `extra:login` (Playwright importable), `browser:chromium` (`<home>/ms-playwright`), `store:<table>` (a credential table of the store with a row; `store:scope_key` – a credential or platform key). Expected on the legacy path; after the strip it must read `clean` (§7) |
+| `login_cli` (legacy path, until the strip of ADR-538) | the login command (`LOGIN_ARGV`, default `claude setup-token`) is found in the daemon's `PATH` (from the installed plist; before the install the caller's) and runs; for the default command `claude --version` equals the golden's pin (value: the version) | `login_cli_missing` – not found, not executable or `--version` fails: install Claude Code (§1) or fix the service `PATH`; warn `version_mismatch` (value: the host's version) – install the pinned version; warn `version_unknown` – no answer within 10 s or no version in the output, check `claude --version` by hand; warn `pin_missing` – `images/versions.json` of the checkout is unreadable. A different `LOGIN_ARGV` (test double) is only checked for being executable: ok `executable`. The release of step P6 removes this check |
+| `hardware_only` | `clean`: nothing of a credential function is on the device (rule E-55, ADR-538 §6) | warn `credential_functions`, the value names each item left, never its value: `setting:<NAME>` (a credential setting in the caller's environment or in the installed plist), `program:claude` (a login program in the daemon's `PATH`), `extra:login` (Playwright importable), `browser:chromium` (`<home>/ms-playwright`), `store:<table>` (a credential table of the store with a row; `store:scope_key` – a credential or platform key). Expected on the legacy path; after the strip it must read `clean` (§7) |
 | `hub` | signed device state verifies with the pinned hub key | `hub_unreachable`, `response_unsigned`, `key_revoked`, `platform_root_mismatch`; warn `not_enrolled` |
 | `clock` | skew to the hub < 5 s | `skew_seconds` – fix NTP |
 | `textfile` | textfile directory writable or sink off | `textfile_unwritable` |
@@ -216,7 +218,7 @@ The `--clear` of a marker takes effect at the next daemon start (`sudo launchctl
 
 ## 7. Strip an existing runner device
 
-Rule E-53 holds on devices that run today ([ADR-538](../adr/538-a-runner-is-only-hardware.md) §7, step P6). Strip one
+Rule E-55 holds on devices that run today ([ADR-538](../adr/538-a-runner-is-only-hardware.md) §7, step P6). Strip one
 device, watch it for a day, then the next. Never strip a device before every precondition holds: its sessions would
 lose model access.
 
@@ -252,12 +254,26 @@ lose model access.
    - `<venv>/bin/agent-runner doctor` prints `runner.doctor.check name=hardware_only result=ok detail=clean`; any other
      value names what is left – remove it and run `doctor` again;
    - `command -v claude` prints nothing;
-   - `sudo plutil -p /Library/LaunchDaemons/swiss.dfx.agent-runner.plist | grep -E 'OPERATOR_|OPENROUTER|LOGIN_|CLAUDE_|GITHUB_|USAGE_URL|DFX_KEY'`
+   - the plist names none of the settings of step 1 (exact names; `GUEST_OPERATOR_ROOT`, `MODEL_UPSTREAM_*` and
+     `GITHUB_API_URL`/`GITHUB_WEB_URL` stay):
+
+     ```sh
+     sudo plutil -p /Library/LaunchDaemons/swiss.dfx.agent-runner.plist | grep -E \
+       'AGENT_RUNNER_(OPENROUTER_KEY_FILE|OPENROUTER_MANAGEMENT_KEY_FILE|DFX_KEY_MAX_HEADROOM_USD|DFX_KEY_MAX_PER_ORG|OPERATOR_SUBSCRIPTION_DIR|OPERATOR_SUBSCRIPTION_ORGS|OPERATOR_GITHUB_TOKEN_FILE|OPERATOR_GITHUB_USERS|OPERATOR_GITHUB_ORG|LOGIN_ARGV|SUBSCRIPTION_LOGIN_ARGV|LOGIN_AUTOMATION|LOGIN_SANDBOX|CLAUDE_TOKEN_URL|CLAUDE_OAUTH_CLIENT_ID|ANTHROPIC_USAGE_URL|GITHUB_CLIENT_ID|GITHUB_OAUTH_CLIENT_ID|GITHUB_APP_SLUG)\b'
+     ```
+
      prints nothing;
    - `find <runner home> -maxdepth 3 \( -name '*.token' -o -name ms-playwright \)` prints nothing;
    - `agent-runner status` shows the hub connection, the pool and the sessions as before.
 6. Watch the device for a day (sessions start and answer, no `credential_missing` in the daemon log), then strip the
    next one.
+
+**An own Mac installed from the package** ([05 §16](../spec/05-runner.md#16-own-device-installation-without-a-terminal),
+ADR-074) has no settings to remove, but its installer put Claude Code into the package (`<payload>/host/claude-code-*`,
+linked from `<payload>/host/bin/claude`, which is on the daemon's `PATH`). The package release of step P6 no longer
+carries the `claude-code` entry in its signed manifest and its update removes both paths; until that update, delete
+them as the administrator (`sudo rm -rf <payload>/host/claude-code-* <payload>/host/bin/claude`) and check `doctor`
+as in step 5.
 
 Way back: none for the credentials – they are central now. Do not install a release before P6 again: it would hold
 and ask for credentials. If the device misbehaves, install the service of the current release again (§3) and compare

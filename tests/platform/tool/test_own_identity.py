@@ -13,11 +13,12 @@ from typing import Any
 
 import pytest
 
-from agent_platform import convert, credentials, credkey, delegate, membership, revoke, selfadd, upkeep
+from agent_platform import convert, credentials, credkey, delegate, membership, revoke, selfadd, trust, upkeep
 from agent_platform.account import Account
 from agent_platform.batch import build_batch
 from agent_platform.errors import PlatformError
 from agent_platform.hub import AgentClient
+from agent_platform.state import SELF_REVOKED_REASON
 from agent_runner.crypto import agent as agent_crypto
 from agent_runner.crypto.credential import new_header, seal_credential
 from agent_runner.crypto.encoding import body_json
@@ -181,10 +182,15 @@ def test_revoking_another_agent_removes_it_and_rotates_the_credential_key(monkey
     assert (result["revoked"], result["this_agent_revoked"], result["credentials"]) == (1, False, {"status": "rotated"})
     assert stub.calls == [("DELETE", f"/v1/me/agents/{v.pid('bot')}")]
     # --all: the others first, then this agent leaves and the hub revokes every agent
-    deleted: list[tuple[str, Any]] = []
-    stub = Stub({v.ORG: two_agents()}, v.pid("bot9"), home=SimpleNamespace(delete=lambda *a: deleted.append(a)))
+    deleted: list[tuple[Any, ...]] = []
+    home = SimpleNamespace(
+        check_journal=lambda: deleted.append(("checked",)), revoked_state=lambda *a: deleted.append(a)
+    )
+    stub = Stub({v.ORG: two_agents()}, v.pid("bot9"), home=home)
     every = revoke.agents_revoke(stub, None, True)  # type: ignore[arg-type]
     assert (every["revoked"], every["this_agent_revoked"], every["left"]) == (2, True, [])
+    # the journal is checked before the hub, and its state goes, journaled first (ADR-082 section 9.14)
+    assert deleted == [("checked",), ({}, SELF_REVOKED_REASON)]
     assert stub.calls == [("DELETE", "/v1/me/agents")]
     assert rotations == ["x", "x"]
 
@@ -197,6 +203,8 @@ def test_a_failing_cleanup_is_reported_and_a_removal_is_shown(monkeypatch: pytes
     monkeypatch.setattr(selfadd, "add_everywhere", lambda account: ([], []))
     monkeypatch.setattr(upkeep, "_orgs", lambda account, report: [])
     monkeypatch.setattr(credkey, "rotate_if_owed", lambda account: {"status": "not_owed"})
+    monkeypatch.setattr(credkey, "follow_replacements", lambda account: {})
+    monkeypatch.setattr(trust, "pending", lambda account, orgs: [])
     report: Json = {}
     upkeep.prepare(None, report)  # type: ignore[arg-type]
     assert report["errors"][0]["step"] == "agents"
@@ -213,13 +221,19 @@ def test_a_record_of_another_owner_has_no_body(monkeypatch: pytest.MonkeyPatch) 
     key = bytes(32)
     fields = new_header(id=uuid7(), owner=v.pid("bob"), kind="github", version=1, epoch=1, author=ALICE, ts=v.ts(0))
     record = seal_credential(key, fields, body_json({"token": "x"}), v.identity("alice").sig)
+    served = {"record": record}
     account = SimpleNamespace(
-        call=lambda method, path: {"record": record},
-        author_key=lambda author: v.identity("alice").sig_public(),
+        call=lambda method, path: served,
+        key_of=lambda author: v.identity("alice").sig_public(),
         cred_keys=lambda: {1: key},
         user_id=ALICE,
+        actor=v.pid("bot6"),
     )
     assert credentials.read_record(account, "github") == (record, None)  # type: ignore[arg-type]
+    # a record a former agent of the user wrote has no body either, until the rotation re-signs it (ADR-082 9.14)
+    mine = {**fields, "owner": ALICE, "author": v.pid("bot")}
+    served["record"] = former = seal_credential(key, mine, body_json({"token": "x"}), v.identity("bot").sig)
+    assert credentials.read_record(account, "github") == (former, None)  # type: ignore[arg-type]
 
 
 def test_a_batch_the_builder_refuses_and_a_moved_log_retry(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -313,6 +327,8 @@ def test_the_self_add_reports_refusals_and_skips_without_an_org_list(monkeypatch
     monkeypatch.setattr(selfadd, "add_everywhere", lambda account: ([], [(v.ORG, PlatformError("hub_unreachable"))]))
     monkeypatch.setattr(upkeep, "_orgs", lambda account, report: [])
     monkeypatch.setattr(credkey, "rotate_if_owed", lambda account: {"status": "not_owed"})
+    monkeypatch.setattr(credkey, "follow_replacements", lambda account: {})
+    monkeypatch.setattr(trust, "pending", lambda account, orgs: [])
     report: Json = {}
     upkeep.prepare(None, report)  # type: ignore[arg-type]
     assert [(item["step"], item["org_id"]) for item in report["errors"]] == [("agent_add", v.ORG)]

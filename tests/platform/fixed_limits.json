@@ -302,6 +302,7 @@
    "MAX_CT_CHARS": "size",
    "MAX_GITHUB_RECORDS": "open",
    "MAX_MAILBOXES": "open",
+   "MAX_PERSONAL_RULES": "open",
    "MAX_RECORDS": "open",
    "MAX_SUBSCRIPTIONS": "open"
   },
@@ -806,6 +807,11 @@
   "src/agent_runner/github/merge3.py": {
    "TEXT_LIMIT": "size"
   },
+  "src/agent_runner/github/keeper_migrations.py": {
+   "NAMED_MAX": "size",
+   "OTHERS_MAX_PAGES": "page",
+   "TEXT_MAX": "size"
+  },
   "src/agent_runner/github/migration_numbers.py": {
    "DESCRIPTION_MAX": "size",
    "FILE_MAX": "size",
@@ -1190,6 +1196,7 @@
   },
   "src/agent_runner/subagents/controller.py": {
    "MAX_READS_PER_SESSION": "rate",
+   "MAX_WAITING_READS_PER_SESSION": "rate",
    "MAX_WAIT_S": "time",
    "PLACE_WAIT_S": "time",
    "SETTLE_MAX_S": "time"
@@ -1345,6 +1352,9 @@
    "MAX_PACKED_BYTES": "size",
    "MAX_RATE": "rate",
    "MAX_SECONDS": "time"
+  },
+  "src/agent_runner/platformjoin/reconcile.py": {
+   "MAX_JOINS": "page"
   },
   "src/agent_runner/profiling/install.py": {
    "MAX_WHEEL": "size"
@@ -1540,6 +1550,7 @@
    "/oneOf/1/properties/github_defaults/maxItems": "answer",
    "/oneOf/1/properties/orchestrators/maxItems": "answer",
    "/oneOf/1/properties/orgs/maxItems": "answer",
+   "/oneOf/1/properties/platform_join/maxItems": "page",
    "/oneOf/1/properties/pending_prompts/maxItems": "answer",
    "/oneOf/1/properties/pings/maxItems": "answer",
    "/oneOf/1/properties/prompt_queue/properties/via_agent/maxItems": "answer",
@@ -1757,6 +1768,9 @@
   },
   "contracts/api/people-agents.response.json": {
    "/properties/people/maxItems": "page"
+  },
+  "contracts/api/personal-rules-list.response.json": {
+   "/properties/personal_rules/maxItems": "open"
   },
   "contracts/api/platform-enrollments.response.json": {
    "/properties/enrollments/maxItems": "answer",
@@ -2287,6 +2301,7 @@
   },
   "contracts/requests/objects.json": {
    "/$defs/github_body/properties/scopes/maxItems": "answer",
+   "/$defs/migration_check/properties/added/items/properties/late/maximum": "integer",
    "/$defs/migration_check/properties/added/items/properties/version/maximum": "integer",
    "/$defs/migration_check/properties/added/maxItems": "answer",
    "/$defs/migration_check/properties/findings/maxItems": "answer",

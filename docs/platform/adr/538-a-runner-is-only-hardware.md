@@ -1,10 +1,10 @@
 # ADR-538: A runner device is only hardware – every credential function runs centrally
 
-Status: Accepted (2026-12-03; rule E-53 of the owner). Supersedes in part ADR-011, ADR-015, ADR-052, ADR-053,
+Status: Accepted (2026-12-03; rule E-55 of the owner). Supersedes in part ADR-011, ADR-015, ADR-052, ADR-053,
 ADR-078 §7, ADR-081 §7, ADR-090 §2 and §4, ADR-092, ADR-100, ADR-465 (the `login` part of the platform profile) and
 ADR-470 §2 and §3 (who holds the platform key); section 10 lists each part.
 
-- [KONZEPT](../KONZEPT.md): [E-53](../KONZEPT.md#e-53), [E-50](../KONZEPT.md#e-50), [E-31](../KONZEPT.md#e-31), [§5](../KONZEPT.md#k-5), [§3 Punkt 8](../KONZEPT.md#k-3-b8)
+- [KONZEPT](../KONZEPT.md): [E-55](../KONZEPT.md#e-55), [E-50](../KONZEPT.md#e-50), [E-31](../KONZEPT.md#e-31), [§5](../KONZEPT.md#k-5), [§3 Punkt 8](../KONZEPT.md#k-3-b8)
 - Deviates from DESIGN.md: no
 - Summary: A runner device only provides Lima VMs: it authenticates as a device, takes orders, runs VMs from the golden, reports capacity, health and metrics and carries data between the platform and its VMs. Every function that holds, opens, renews, measures or logs in a credential - Claude subscriptions (also the operator's), mailboxes, GitHub, the model-access keys, `dfx.debug` - moves to the central executor, a principal of the platform that runs on a host the platform operates and never on a runner device. Model requests of a session leave its VM through the central model relay, which injects the provider credential, so no provider credential reaches a runner device or a VM. The rollout makes the central path live first and strips the runner devices last; running tasks keep their model access at every step.
 
@@ -100,10 +100,24 @@ request, `adr/README.md`.)
   every device request of that kind (`claude.login`, `credential.check`, `mailbox.check`, `github.connect`,
   `github.pull_status`) to a central executor. Registration, rights and dedupe at the hub do not change.
 - The runner keeps the operations that act on VMs (`workvm.*`, `test.run`, `browser.*`, `subagent.*`, `mac.*`, task
-  operations). Where a GitHub operation touches a workspace, the runner is the transport: `github.checkout` – the
-  central executor fetches the archive and hands it to the runner, which writes it into the VM; `github.commit` – the
-  runner takes the workspace snapshot from the VM and hands it to the central executor, which builds, signs and pushes.
-  The signing keys stay central.
+  operations). Where a GitHub operation touches a workspace, the runner only carries ciphertext between the central
+  executor and the guest: `github.checkout` – the central executor fetches the archive and seals it to the guest's key
+  of the current boot (the key of section 3); the guest opens it and writes it into the workspace. `github.commit` –
+  the guest seals the workspace snapshot to the central executor's key, which builds, signs and pushes. The signing
+  keys stay central.
+
+### 4a. Session content is sealed between the platform and the guest
+
+- What a runner carries for a session – prompts, results, journal records, checkpoints, workspace archives and
+  snapshots – is sealed end to end between the guest of the VM and the party that reads it (the person's client, the
+  central executor), with the guest's key of the current boot and the keys of the organization that the central
+  executor seals to that key. The runner keeps no scope key of an organization or workgroup; it forwards opaque items
+  and their metadata (sizes, IDs, sequence numbers, times) and can neither read nor use them.
+- Today the runner opens prompts and session records with the keys of the organization (05-runner.md §2, §6); that is
+  part of the open deviation of rule E-55 until package P7.
+- Residual, stated plainly: the host of a VM controls its memory and disk. A runner whose host is compromised can read
+  a running session's content inside its VM; sealing removes the content from the runner process, its store and its
+  logs, not from an attacked host (section 8).
 
 ### 5. Migration of existing data
 
@@ -114,9 +128,10 @@ request, `adr/README.md`.)
   imports the current token of the file into such a record with the operator CLI, which seals it to the platform key's
   public `kem`; no device is needed for that). The files are deleted when the strip of section 7 runs.
 - Operator GitHub token, OpenRouter key and management key: imported once with the operator CLI as records (section 2).
-- After the strip the platform key moves to a new epoch without the runner devices (section 7 step P5). A runner device
-  that held `CK` of persons keeps the epochs it held (ADR-470 §5); a rotation of the affected users' `CK` is
-  recommended and stays a later step of ADR-470.
+- Before the strip (step P5 of section 7) the platform key moves to a new epoch without the runner devices; the strip
+  (P6) then deletes the epochs and `CK` they still hold from their stores. Until then a runner device that held `CK`
+  of persons keeps the epochs it held (ADR-470 §5); a rotation of the affected users' `CK` is recommended and stays a
+  later step of ADR-470.
 
 ### 6. Settings, programs and checks of a runner device after the strip
 
@@ -127,19 +142,23 @@ request, `adr/README.md`.)
   `GITHUB_APP_SLUG`, `DFX_KEY_MAX_HEADROOM_USD`, `DFX_KEY_MAX_PER_ORG`. They become settings of the central executor.
 - Removed from the runner: the `login` area, the quota, renewal and DFX key issuer tasks, the credential cache, the
   platform-key sync, the GitHub, mail and `dfx.debug` executors with credentials, the `login` extra in the install
-  profile and the download of Claude Code for the host. A store migration deletes every row of the credential tables
-  and the scope keys of the scopes `cred` and `platform` at the first start of that release.
-- `doctor` has no `login_cli` check. The check `hardware_only` reports every credential setting set, every login
-  program on the service `PATH` and every login tool left in the runner home; it warns while anything is left (from
-  this decision on) and fails after the strip (step P6).
+  profile, the download of Claude Code for the host (`install/hosttools.py`) and the `claude-code` entry of the signed
+  manifest of the own-device package (ADR-074), whose update removes the copy it installed. A store migration deletes
+  every row of the credential tables (`credential_cache`, `github_identity_cache`, `github_minted`,
+  `subscription_cache`, `subscription_renewal`, `operator_binding`, `operator_github_user`, `mailbox_seen`, `dfx_key`,
+  `dfx_key_issued`) and the scope keys of the scopes `cred` and `platform` at the first start of that release.
+- `doctor` has no `login_cli` check after the strip; until then it stays, because the login still runs on the device.
+  The check `hardware_only` (added in P0) reports every credential setting set, every login program on the service
+  `PATH`, every login tool left in the runner home and every credential table of the store with a row; it warns while
+  anything is left and fails from the release of step P6 on.
 
 ### 7. Rollout – the central path first, the runner devices last
 
 Running tasks keep their model access at every step: each step adds the central path next to the old one, and the old
 path is removed only after every running session moved over by itself.
 
-1. **P0** (this pull request): rule E-53, this decision, the `hardware_only` check, the runbooks with the strip
-   procedure. No behaviour of a running device changes.
+1. **P0** (this pull request): rule E-55, this decision, the `hardware_only` check next to `login_cli`, the runbooks
+   with the strip procedure. No behaviour of a running device changes; nothing new is moved onto a runner device.
 2. **P1 hub**: central certificate, routing of device requests and operations to central executors, a flag in the
    desired state that tells runner devices which functions are central. Without a central executor nothing changes.
 3. **P2 central executor live**: enrolled, certified, holds the platform key; takes `claude.login`, the checks,
@@ -153,6 +172,9 @@ path is removed only after every running session moved over by itself.
 7. **P6 strip**: the runner code of section 6 is removed, the settings are refused, `hardware_only` fails on anything
    left, and every existing runner device is stripped with the runbook
    ([runner-installation.md](../runbooks/runner-installation.md) "Strip an existing runner device").
+8. **P7 sealed content** (section 4a): the guest's boot key, the organization keys sealed to it by the central
+   executor, prompts, records, checkpoints and workspace transfers sealed between guest and reader; the runner drops
+   its scope keys of organizations and workgroups. Running sessions move at their next start or restore.
 
 ### 8. Threat model
 
@@ -197,7 +219,7 @@ path is removed only after every running session moved over by itself.
 
 ## Consequences
 
-- The rule [E-53](../KONZEPT.md#e-53) is new, with an open deviation in [part D](../KONZEPT.md#d-offen) until P6;
+- The rule [E-55](../KONZEPT.md#e-55) is new, with an open deviation in [part D](../KONZEPT.md#d-offen) until P6;
   [05-runner.md](../spec/05-runner.md) §10 and §11 describe today's state until their packages change them.
 - Model traffic of every platform session passes the central executor's host: its bandwidth and availability become a
   limit of the platform (more than one central executor, section 1).

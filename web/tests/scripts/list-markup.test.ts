@@ -63,6 +63,13 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
     reason: 'attachments of one prompt (at most 10, ADR-109)',
   },
   'src/ui/screens/security/SecurityScreen.tsx': { count: 1, reason: 'static points of the security page' },
+  // the public landing page (06-web.md section 2.4a): fixed texts of the catalog, nothing of a user
+  'src/ui/screens/landing/LandingScreen.tsx': {
+    count: 5,
+    reason: 'the static anchors, steps, feature cards and points of the landing page',
+  },
+  'src/ui/screens/landing/LandingFooter.tsx': { count: 1, reason: 'the fixed entries of the DFX footer' },
+  'src/ui/screens/landing/art.tsx': { count: 1, reason: 'the three subagents of the hero picture' },
   'src/ui/screens/errors/Unsupported.tsx': { count: 1, reason: 'the list of supported browsers (static)' },
   'src/ui/screens/wg-settings/WgSettingsScreen.tsx': {
     count: 3,
@@ -186,6 +193,30 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
       'facts of one operation; one GitHub page of issues or pull requests and one page of comments (per_page at most ' +
       '100) and the labels of one entry (at most 100, runner github/issues.py)',
   },
+  'src/ui/claude-items/parts/Operation.tsx': {
+    count: 3,
+    reason:
+      'the Claude Code form of the operation card (ADR-105 addendum): the labels of one entry (at most 100), one ' +
+      'GitHub page of issues or pull requests (per_page at most 100) and the facts of one operation',
+  },
+  'src/ui/claude-items/parts/File.tsx': {
+    count: 2,
+    reason:
+      'the two parts of a change summary (added, removed) and the rows of one diff: DIFF_ROWS (50) or WRITE_ROWS ' +
+      '(10) until opened, a patch of at most 64 KiB (agent_guest/scanner.py PATCH_LIMIT)',
+  },
+  'src/ui/claude-items/parts/Hook.tsx': {
+    count: 1,
+    reason: 'the denials of one run of tool calls (at most RUN_MAX = 50 items, core/chat/claude.ts groupTools)',
+  },
+  'src/ui/claude-items/tool-group.tsx': {
+    count: 3,
+    reason:
+      'the parts of one summary line (read, searched, ran and one per MCP server) and the calls and hook decisions ' +
+      'of one run (at most RUN_MAX = 50, core/chat/claude.ts groupTools)',
+  },
+  'src/ui/claude-items/mac.state.tsx': { count: 1, reason: 'the at most four fixed lines of one Mac state' },
+  'src/ui/browser/ClaudeState.tsx': { count: 1, reason: 'the at most four fixed lines of one browser state' },
   'src/ui/countdown/CountdownPanel.tsx': { count: 1, reason: 'the fixed steps of the countdown' },
   'src/ui/shell/header/bell.tsx': { count: 1, reason: 'at most 3 toasts (core/store/slices/notifications.ts)' },
   'src/ui/shell/header/credentials.tsx': { count: 1, reason: 'at most 3 toasts (core/store/slices/credentials.ts)' },
@@ -326,6 +357,10 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
   'src/ui/settings/sections/agents/index.tsx': {
     count: 1,
     reason: 'agents the account paired, each an explicit pairing by the user',
+  },
+  'src/ui/settings/sections/agents/Unconfirmed.tsx': {
+    count: 1,
+    reason: 'organisations the user belongs to that wait for its confirmation (a handful)',
   },
   'src/ui/screens/community/MessageActions.tsx': { count: 1, reason: 'the actions on one message (closed list)' },
   'src/ui/screens/community/parts.tsx': {

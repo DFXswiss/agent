@@ -71,7 +71,7 @@ describe('the need of a subscription', () => {
     ).toMatchObject([{ need: { cause: 'token_expired', blocker: null, since: ms(AT) } }]);
   });
 
-  it('never shows "not readable": a record shows its need, also one that does not open here', async () => {
+  it('never shows "not readable": a record shows its need; one that does not open here is "not verifiable"', async () => {
     const t = await credWorld();
     t.client.on('GET /v1/me/subscriptions', () => ({
       subscriptions: [
@@ -93,11 +93,20 @@ describe('the need of a subscription', () => {
     const rows = await loadSubscriptions(t.context);
     const byKey = Object.fromEntries(rows.map((row) => [row.key, row]));
     expect(byKey[id(1)]).toMatchObject({ status: 'check_needed', mailbox: true, name: 'Night' });
-    expect(byKey[id(2)]).toMatchObject({ status: 'login_needed', code: 'header_invalid', mailbox: false });
+    // a record that does not open takes nothing from the hub's plaintext: "not verifiable" with its code, no need, no
+    // state - never usable, never asking for a login (ADR-082 section 9.14)
+    expect(byKey[id(2)]).toMatchObject({
+      status: 'unverifiable',
+      code: 'header_invalid',
+      need: null,
+      usage: null,
+      fableUsage: null,
+      mailbox: false,
+    });
     expect(byKey[id(3)]).toMatchObject({ status: 'renewing', mailbox: false });
     expect(rows.some((row) => (row.status as string) === 'not_readable')).toBe(false);
     // the provider total counts who asks its owner
-    expect(providerGroups(rows, ms(AT))[0]!.asking).toBe(2);
+    expect(providerGroups(rows, ms(AT))[0]!.asking).toBe(1);
   });
 
   it('lists who asks the owner, the longest waiting first, and where one click leads', () => {

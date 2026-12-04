@@ -24,8 +24,8 @@ from agent_doubles.github.objects import Commit, Signature
 from agent_runner.billing import pause as credit
 from agent_runner.crypto.encoding import b64u_encode
 from agent_runner.crypto.ids import uuid7
-from agent_runner.github import keeper, merge_prep, signing, snapshot, tasks
-from agent_runner.github.client import GitHubError
+from agent_runner.github import keeper, merge_base, merge_prep, ops, pulls, signing, snapshot, tasks
+from agent_runner.github.client import GitHubClient, GitHubError
 from agent_runner.guestlink.errors import GuestUnreachable
 from agent_runner.operations.extensions import CheckFailed
 from agent_runner.prompts.resume import RESUMED
@@ -504,11 +504,13 @@ async def fork_pull(r: R10) -> tuple[str, Deliverer, keeper.Candidate]:
     (r.guest.work(sid) / "repos" / "octo-org" / "hello" / APP).write_text("x = 2\n")
     committed = await r.run(sid, "github.commit", {"repo": REPO, "branch": "work", "message": "Change."})
     assert committed.state == "succeeded", committed.answer
+    assert committed.result is not None
     sha = str(committed.result["commit_sha"])
     assert (await r.run(sid, "github.push", {"repo": REPO, "branch": "work", "commit_sha": sha})).state == "succeeded"
     params = {"repo": REPO, "head": "work", "base": "main", "title": "Change from the fork", "body": FORK_SUMMARY}
     made = await r.run(sid, "github.create_pull_request", params)
     assert made.state == "succeeded", made.answer
+    assert made.result is not None
     assert made.result["fork"] == FORK
     await state(r, sid, "idle")
     return sid, Deliverer(r.ok.kit.session_env), keeper.Candidate(sid, REPO, int(made.result["number"]), FORK)
@@ -570,10 +572,10 @@ def test_a_fork_round_keeps_the_quota_and_a_closed_pull_request_or_a_paused_sess
         monkeypatch.setattr(credit, "deferred", lambda *_args: True)
         assert await keeper.keep(deliverer, watched) is None  # told in the first round after the pause
         monkeypatch.undo()
-        monkeypatch.setattr(keeper.merge_base, "_tip", raising_tip)
+        monkeypatch.setattr(merge_base, "_tip", raising_tip)
         assert await keeper.keep(deliverer, watched) is None  # the base cannot be read now: the next round
         monkeypatch.undo()
-        monkeypatch.setattr(keeper.GitHubClient, "low", lambda _self: True)
+        monkeypatch.setattr(GitHubClient, "low", lambda _self: True)
         with pytest.raises(keeper.Skip, match="quota_low"):
             await keeper.keep(deliverer, watched)
         monkeypatch.undo()
@@ -582,8 +584,8 @@ def test_a_fork_round_keeps_the_quota_and_a_closed_pull_request_or_a_paused_sess
             head = {"ref": "work", "sha": "a" * 40}
             return {"state": "open", "mergeable": False, "head": head, "base": {"ref": "bad..ref"}}
 
-        monkeypatch.setattr(keeper.pulls, "read_pull", bad_base)
-        with pytest.raises(type(keeper.ops.invalid())):  # an answer of GitHub that cannot be read
+        monkeypatch.setattr(pulls, "read_pull", bad_base)
+        with pytest.raises(type(ops.invalid())):  # an answer of GitHub that cannot be read
             await keeper.keep(deliverer, watched)
         monkeypatch.undo()
         held = repo(github)
@@ -667,6 +669,83 @@ def test_a_migration_number_the_base_took_is_renamed_in_the_merge_commit(
         assert "renumbered them in the merge commit, in their order: db/0002_mine.sql -> db/0003_mine.sql" in text
         assert "updated in the branch's own files: docs/notes.md" in text
         assert any("migrations=yes" in line for line in r.ok.lines)
+
+    run10(store_dsn, github, tmp_path, body, guest=files, extra=SIGNED)
+
+
+IDS = {
+    ".agent/migrations.json": DECLARATION,
+    ".agent/migration-ids.json": json.dumps({"series": ["db"]}),
+    "db/0001_a.sql": "a\n",
+    "db/20261203101530_theirs.sql": "theirs\n",
+}
+"""The base switched `db` to IDs (ADR-504 section 6) and took the ID `20261203101530` the branch's `OWN_ID` has too."""
+OWN_ID = "db/20261203101530_own.sql"
+
+
+def test_an_id_series_converts_and_restamps_the_branch_in_the_merge_commit(
+    store_dsn: str, start_github: Any, tmp_path: Path
+) -> None:
+    """ADR-504 section 6: the branch's numbered `MINE` is converted to an ID from the time of the round and its own ID
+    that the base took moves after it; the requirement between them follows (`rivals` reads the blob and the open pull
+    requests at the double)."""
+    own = "-- requires: 0002_mine\nCREATE TABLE own ();\n"
+    github = start_github(world=keyed_world(**{MINE: "CREATE TABLE mine ();\n", OWN_ID: own}))
+    advance(github, "main", IDS)
+    files = guest(tmp_path)
+
+    async def body(r: R10) -> None:
+        sid, deliverer = await ready(r)
+        assert await keeper.keep(deliverer, item(sid)) == keeper.MERGED
+        tree = files_of(github, repo(github).refs["refs/heads/feature"])
+        new = sorted(path for path in tree if path.startswith("db/2") and path != "db/20261203101530_theirs.sql")
+        assert [path[17:] for path in new] == ["_mine.sql", "_own.sql"]  # the converted one first
+        assert int(new[1][3:17]) == int(new[0][3:17]) + 1 > 20261203101530
+        assert tree[new[0]][1] == b"CREATE TABLE mine ();\n"  # converted: the same bytes
+        # restamped: its requirement takes the converted migration's new name
+        assert tree[new[1]][1] == f"-- requires: {new[0][3:-4]}\nCREATE TABLE own ();\n".encode()
+        assert MINE not in tree
+        assert OWN_ID not in tree
+        [(_to, _id, text, _line)] = files.prompts
+        assert "the platform gave them new IDs in the merge commit, in their order:" in text
+        assert f"db/0002_mine.sql -> {new[0]}" in text
+        reads = [line for line in github.paths() if line.startswith("GET ")]
+        assert f"GET /repos/{REPO}/pulls" in reads  # the other open pull requests of the base, for the tie-break
+
+    run10(store_dsn, github, tmp_path, body, guest=files, extra=SIGNED)
+
+
+REPAIR_BASE = {
+    ".agent/migrations.json": DECLARATION,
+    "db/0001_a.sql": "a\n",
+    "db/0002_b.sql": "b\n",
+    "db/0002_c.sql": "c\n",
+    "db/released.txt": "# seed 1\n0001_a 1\n",
+}
+"""A base with `0002` twice (ADR-504 section 7); `released.txt` lists no release above its seed."""
+
+
+def test_a_repair_branch_is_never_renumbered_and_its_notice_names_the_repair(
+    store_dsn: str, start_github: Any, tmp_path: Path
+) -> None:
+    """The branch moves `0002_c` to `0003_c` with its bytes; the base then takes `0003` once more. The keeper renames
+    nothing in the repaired series (`rivals` reads `released.txt` from the base tree at the double) and its notice
+    names the repair text and the closing sentence of ADR-504 section 7, never the undo text."""
+    data = keyed_world(**{"db/0002_c.sql": None, "db/0003_c.sql": "c\n"})
+    data["repositories"][0]["branches"][0]["commits"].append({"files": REPAIR_BASE})
+    github = start_github(world=data)
+    head = repo(github).refs["refs/heads/feature"]
+    advance(github, "main", {"db/0003_new.sql": "new\n"})
+    files = guest(tmp_path)
+
+    async def body(r: R10) -> None:
+        sid, deliverer = await ready(r)
+        assert await keeper.keep(deliverer, item(sid)) == keeper.FINDINGS
+        assert repo(github).refs["refs/heads/feature"] == head  # nothing merged, nothing renamed
+        [(_to, _id, text, _line)] = files.prompts
+        assert "db 0002_c.sql: repair of a duplicate: the series is not unique and gapless after it" in text
+        assert "undo the change" not in text
+        assert "This branch repairs a duplicate on main: move only unreleased migrations" in text
 
     run10(store_dsn, github, tmp_path, body, guest=files, extra=SIGNED)
 

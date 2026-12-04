@@ -50,7 +50,7 @@ from agent_runner.store.migrate import (
 from agent_runner.store.pool import open_pool
 
 TABLES = {
-    "scope_key": ["scope", "scope_id", "epoch", "key_ct", "source", "created_at"],
+    "scope_key": ["scope", "scope_id", "epoch", "key_ct", "source", "created_at", "wrapped_by", "wrapper_seq"],
     "log_entry": ["org_id", "seq", "entry_text", "entry_hash"],
     "log_head": ["org_id", "seq", "hash"],
     "platform_log_entry": ["seq", "entry_text", "entry_hash"],
@@ -104,6 +104,9 @@ TABLES = {
         # 0016 (HOT-14): the acting user of the current turn
         "turn_actor",
         "turn_open",
+        # 0068_session_model_label: the access a session last ran on (the pool is no own subscription)
+        "model_label",
+        "model_key",
     ],
     # 0003 (RUN-05) adds task_id, scope_seq, channel and attempts
     # 0026 (KOR-46, ADR-083) adds via_agent
@@ -579,6 +582,30 @@ def test_mig01_every_table_and_column(runner_dsn: str) -> None:
     for table, column in rows:
         found.setdefault(table, []).append(column)
     assert found == TABLES
+
+
+def test_the_wrapper_migration_drops_platform_keys_without_a_wrapper(runner_dsn: str, tmp_path: Path) -> None:
+    """`0065_scope_key_wrapper` (ADR-470): a `CK` taken through the platform key before the wrapper was kept has no
+    known wrapper and is deleted (the next run takes it again with its wrapper); every other key stays."""
+    early = tmp_path / "early"
+    early.mkdir()
+    for path in sorted(MIGRATIONS_DIR.glob("*.sql")):
+        if path.name < "0065_":
+            (early / path.name).write_bytes(path.read_bytes())
+    migrate(runner_dsn, early)
+    owner = uid()
+    with psycopg.connect(runner_dsn, autocommit=True) as conn:
+        conn.execute(
+            "INSERT INTO runner.scope_key (scope, scope_id, epoch, key_ct, source)"
+            " VALUES ('cred', %s, 1, %s, 'platform'), ('cred', %s, 2, %s, 'wrap')",
+            (owner, b"sealed", owner, b"sealed"),
+        )
+    migrate(runner_dsn)
+    with psycopg.connect(runner_dsn) as conn:
+        rows = conn.execute(
+            "SELECT epoch, source, wrapped_by FROM runner.scope_key WHERE scope_id = %s", (owner,)
+        ).fetchall()
+    assert rows == [(2, "wrap", None)]
 
 
 def test_mig01_constraints_with_fixtures(runner_dsn: str) -> None:

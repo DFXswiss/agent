@@ -294,6 +294,102 @@ class _Run:
         self.sync = env.sync
 
 
+def test_a_key_of_a_decertified_wrapper_is_dropped_and_never_sealed_again(rig: Rig) -> None:
+    """ADR-470 section 3: a `CK` taken through the platform key ends with its wrapper's certification; the device takes
+    the user's `CK` again only from a certified device's row and never seals the dropped one for a new epoch."""
+
+    async def body() -> None:
+        world = world_with_other()
+        async with rig.env(world) as env:
+            hub = KeyHub(env)
+            hub.keys = [certificate(1, head(env))]
+            hub.wraps = [key_wrap(1)]
+            hub.cred = [cred_wrap("alice", OTHER)]
+            await once(env)
+            assert ("cred", pid("alice"), 1, "platform") in await held(env)
+            rows = await env.rows("SELECT wrapped_by::text FROM runner.scope_key WHERE scope = 'cred'")
+            assert rows == [(pid(OTHER),)]
+            # the wrapper is decertified: its key is dropped, the hub's old row is refused, nothing is sealed for it
+            world.platform.add("device_decertify", device=pid(OTHER))
+            book = book_for(env.context)
+            book.platform = verify_platform_log(world.platform.entries, v.sig_pk("root"))
+            hub.keys = [certificate(1, 0), certificate(2, head(env))]
+            hub.wraps = [key_wrap(1), key_wrap(2)]
+            posts = len(hub.posts)
+            await once(env)
+            assert ("cred", pid("alice"), 1, "platform") not in await held(env)
+            assert f"dropped user={pid('alice')} epoch=1 code=wrapper_decertified" in env.log()
+            sealed = [w["user_id"] for post in hub.posts[posts:] for w in post["cred_wraps"]]
+            assert pid("alice") not in sealed
+
+    asyncio.run(body())
+
+
+def test_a_key_of_a_wrapper_certified_again_is_dropped(rig: Rig) -> None:
+    """ADR-470 section 3, ADR-471: the key belongs to the wrapper's certification; a wrapper decertified and certified
+    again with new keys before the reader's next run never makes the key it sealed earlier valid again."""
+
+    async def body() -> None:
+        world = world_with_other()
+        async with rig.env(world) as env:
+            hub = KeyHub(env)
+            hub.keys = [certificate(1, head(env))]
+            hub.wraps = [key_wrap(1)]
+            hub.cred = [cred_wrap("alice", OTHER)]
+            await once(env)
+            book = book_for(env.context)
+            assert book.platform is not None
+            seq = book.platform.state.devices[pid(OTHER)]
+            rows = await env.rows("SELECT wrapped_by::text, wrapper_seq FROM runner.scope_key WHERE scope = 'cred'")
+            assert rows == [(pid(OTHER), seq)]
+            world.platform.add("device_decertify", device=pid(OTHER))
+            again = v.secrets("sdev-again")
+            world.platform.add("device_invite", invite_id=again.invite_id, pk_inv=again.pk_inv, expires=v.EXPIRES)
+            world.platform.certify(OTHER, code_label="sdev-again", key_label="sdev-new")
+            book.platform = verify_platform_log(world.platform.entries, v.sig_pk("root"))
+            assert platform_sync.device_key(book.platform.state, pid(OTHER)) is not None
+            await once(env)
+            assert ("cred", pid("alice"), 1, "platform") not in await held(env)
+            assert f"dropped user={pid('alice')} epoch=1 code=wrapper_decertified" in env.log()
+
+    asyncio.run(body())
+
+
+def test_only_a_key_of_its_own_source_is_sealed_for_a_new_epoch(rig: Rig) -> None:
+    """ADR-470 section 3: a device seals only a `CK` it holds from a wrap or a package, never one it took through the
+    platform key - so every sealed row's wrapper holds the key itself and a decertification reaches every copy."""
+
+    async def body() -> None:
+        world = world_with_other()
+        async with rig.env(world) as env:
+            hub = KeyHub(env)
+            hub.keys = [certificate(1, head(env))]
+            hub.wraps = [key_wrap(1)]
+            hub.cred = [cred_wrap("alice", OTHER)]
+            async with session(env.pool) as conn:
+                await store_scope_key(conn, env.sync.storage_key, ("cred", pid("bob"), 1), ck("bob"), source="wrap")
+            await once(env)
+            assert ("cred", pid("alice"), 1, "platform") in await held(env)
+            # another device is certified and decertified: epoch 2; the wrapper of alice's key stays certified
+            third = v.secrets("xdev")
+            world.platform.add("device_invite", invite_id=third.invite_id, pk_inv=third.pk_inv, expires=v.EXPIRES)
+            world.platform.certify("xdev")
+            world.platform.add("device_decertify", device=pid("xdev"))
+            book = book_for(env.context)
+            book.platform = verify_platform_log(world.platform.entries, v.sig_pk("root"))
+            hub.keys = [certificate(1, 0), certificate(2, head(env))]
+            hub.wraps = [key_wrap(1), key_wrap(2)]
+            posts = len(hub.posts)
+            await once(env)
+            assert ("platform", platform_sync.SCOPE_ID, 2, "platform") in await held(env)
+            sealed = [(w["user_id"], w["platform_epoch"]) for post in hub.posts[posts:] for w in post["cred_wraps"]]
+            assert (pid("bob"), 2) in sealed
+            assert all(user != pid("alice") for user, _epoch in sealed)
+            assert ("cred", pid("alice"), 1, "platform") in await held(env)
+
+    asyncio.run(body())
+
+
 def test_a_defect_never_halts_the_run(monkeypatch: pytest.MonkeyPatch) -> None:
     async def broken(_run: Any) -> int:
         raise RuntimeError("defect")
@@ -325,6 +421,8 @@ def test_malformed_items_and_the_page_bound(rig: Rig, monkeypatch: pytest.Monkey
             async with session(env.pool) as conn:
                 items: list[Any] = [None, {"user_id": pid("bob"), "cred_epoch": "1", "platform_epoch": 1}]
                 assert await platform_sync._take_cred_wraps(run, conn, items, platform_sync.Seen(), {}) == 0
+                keys: list[Any] = [None, {"epoch": "1"}, {"epoch": 1}]
+                assert await platform_sync._take_key_wraps(run, conn, keys, platform_sync.Seen(), {}) == 0
             # the run reads at most MAX_PAGES pages
             hub = KeyHub(env)
             hub.page = 1
@@ -350,6 +448,10 @@ def test_helpers() -> None:
     assert platform_sync.device_key(state, pid(OTHER), kem=True) == b64u_decode(v.pub(OTHER)["kem"], 32)
     assert platform_sync.certificates(v.sig_pk("root"), [{"cert": {}, "sig": ""}]) == {}
     assert not platform_sync.usable(state, {"seq": state.seq + 1})
+    # the epoch must be one more than the device decertifications of the log (none here): an epoch the root certified
+    # again under a later head after a decertification never counts
+    assert platform_sync.usable(state, {"epoch": 1, "seq": state.seq})
+    assert not platform_sync.usable(state, {"epoch": 2, "seq": state.seq})
     book: Any = _Book(state)
     with pytest.raises(CryptoError):
         platform_sync.open_cred_wrap(book, secret(1), {**cred_wrap("bob", OTHER), "platform_epoch": None})

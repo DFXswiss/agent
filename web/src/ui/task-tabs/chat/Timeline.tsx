@@ -7,16 +7,32 @@
 // rows are a `WindowedList` in follow mode at the end (`WINDOW` rows at first, "Show earlier items" adds `PAGE`, at
 // most `MAX_ROWS`), memoized on their content (`sameItem`) so a new event renders only the new row. "Jump to the
 // latest item" scrolls to and focuses the last row.
+//
+// The tab "Claude Code" renders the same rows in Claude Code's look (`look="claude"`, ADR-105 addendum of 2026-12-02):
+// its renderers (`ui/claude-items/<kind>.tsx`), a queued prompt after the turn it waited for, an edit drawn once as its
+// file change, runs of tool calls folded into one `tool-group` row and a `turn` row
+// after each finished turn (`core/chat/claude.ts`), one blank line between the items as Claude Code leaves it, a
+// subagent's items indented by two columns per level without a frame, an unverifiable item as a dim line.
+import '../../../core/i18n/lazy/chat-list';
 import type { TimelineItem } from '../../../core/chat/timeline';
+import { deliveredOrder, editedFiles, groupTools, turns, withoutFileCalls } from '../../../core/chat/claude';
 import { groupFiles, sameItem } from '../../../core/chat/files';
 import type { ListPaging } from '../../../core/lists/window';
-import { useMemo } from 'react';
+import { createContext, useContext, useMemo } from 'react';
 import { useI18n } from '../../i18n';
 import { WindowedList, type RowAttributes } from '../../lists/WindowedList';
-import { chatItems } from '../../registries/chat-items';
+import { chatItems, claudeItems, type ChatItem } from '../../registries/chat-items';
+import { ClaudeLine } from '../terminal/look';
 import { EventTime } from './EventTime';
 
 const RENDERERS = chatItems();
+const CLAUDE_RENDERERS = claudeItems();
+
+export type Look = 'chat' | 'claude';
+
+const LookContext = createContext<Look>('chat');
+
+const renderers = (look: Look): ReadonlyMap<string, ChatItem> => (look === 'claude' ? CLAUDE_RENDERERS : RENDERERS);
 
 /** Rows rendered at first and after "Jump to the latest item", rows added by "Show earlier items", the cap. */
 export const WINDOW = 100;
@@ -28,17 +44,20 @@ const UNVERIFIABLE = 'rounded border border-dashed border-gray-300 px-3 py-2 tex
 
 function Row({ item }: { readonly item: TimelineItem }) {
   const { t } = useI18n();
+  const look = useContext(LookContext);
   if (item.kind === 'unverifiable')
-    return (
+    return look === 'claude' ? (
+      <ClaudeLine dim>{t('task.chat.unverifiable', { code: item.code! })}</ClaudeLine>
+    ) : (
       <>
         <EventTime at={item.at} /> {t('task.chat.unverifiable', { code: item.code! })}
       </>
     );
-  const renderer = RENDERERS.get(item.kind)!;
+  const renderer = renderers(look).get(item.kind)!;
   const subagent = item.subagent;
   return (
     <>
-      {subagent !== null && (
+      {subagent !== null && look === 'chat' && (
         <span className="text-xs font-medium text-gray-600" data-testid="chat.item.subagent">
           {t('task.chat.subagent', { path: subagent.path.join('.') })}
         </span>
@@ -66,44 +85,92 @@ function attributes(item: TimelineItem): RowAttributes {
   };
 }
 
-const shown = (item: TimelineItem): boolean => item.kind === 'unverifiable' || RENDERERS.has(item.kind);
+/** Claude Code's look: no frame, a subagent's items indented by two columns per level, a row that draws nothing hidden. */
+function claudeAttributes(item: TimelineItem): RowAttributes {
+  const depth = item.subagent === null ? 0 : item.subagent.depth;
+  return {
+    className: `empty:hidden ${CLAUDE_DEPTH[Math.min(depth, CLAUDE_DEPTH.length - 1)]!}`,
+    'data-testid': 'chat.item',
+    'data-kind': item.kind,
+    ...(item.kind === 'unverifiable' ? { 'data-code': item.code! } : { 'data-seq': item.seq }),
+    ...(item.subagent !== null && { 'data-subagent': item.subagent.path.join('.') }),
+  };
+}
+
+const NONE: ReadonlySet<string> = new Set();
+
+/** The indent of a subagent's items per depth (two columns a level, as Claude Code nests below `⎿`). */
+const CLAUDE_DEPTH = ['', 'pl-[2ch]', 'pl-[4ch]', 'pl-[6ch]', 'pl-[8ch]', 'pl-[10ch]'];
 
 export function Timeline({
   items,
   empty,
   listId,
   paging,
+  look = 'chat',
+  working = false,
+  withdrawn = NONE,
 }: {
   readonly items: readonly TimelineItem[];
   readonly empty: string;
   readonly listId: 'task.chat' | 'session.chat';
   /** Server paging of earlier items, when the loader offers it. */
   readonly paging?: ListPaging;
+  /** The chat's cards or Claude Code's look (the tab "Claude Code"). */
+  readonly look?: Look;
+  /** The main session works: its last turn is not over yet (Claude Code's look). */
+  readonly working?: boolean;
+  /** Event IDs of withdrawn prompts: they start no turn (Claude Code's look). */
+  readonly withdrawn?: ReadonlySet<string>;
 }) {
-  const rows = useMemo(() => groupFiles(items.filter(shown)), [items]);
+  const claude = look === 'claude';
+  const rows = useMemo(() => {
+    const known = renderers(look);
+    const rendered = items.filter((item) => item.kind === 'unverifiable' || known.has(item.kind));
+    if (!claude) return groupFiles(rendered);
+    // Claude Code shows a queued prompt after the turn it waited for and draws an edit once, as its file change; its
+    // normal view folds runs of tool calls into one line and ends a finished turn with a line; an edit's file change
+    // stays its own `● Update(path)`, also when two edits follow without text between them
+    const ordered = deliveredOrder(rendered, withdrawn);
+    const edits = editedFiles(ordered);
+    const files = groupFiles(withoutFileCalls(ordered), (item) => edits.has(item.key));
+    return turns(groupTools(files), working, withdrawn);
+  }, [items, look, claude, working, withdrawn]);
   return (
-    <WindowedList
-      listId={listId}
-      items={rows}
-      getKey={key}
-      Row={Row}
-      same={sameItem}
-      newest="end"
-      size={WINDOW}
-      page={PAGE}
-      maxRows={MAX_ROWS}
-      as="ol"
-      className="flex flex-col gap-3"
-      rowAttributes={attributes}
-      testId="chat.timeline"
-      testIds={{ older: 'chat.earlier', newest: 'chat.latest', newer: 'chat.later', loadMore: 'chat.load-more' }}
-      labels={{ older: 'chat-list.earlier', newest: 'chat-list.latest' }}
-      {...(paging !== undefined && { hasMore: paging.hasMore, loading: paging.loading, onLoadMore: paging.loadMore })}
-      empty={
-        <p className="text-sm text-gray-600" data-testid="chat.empty">
-          {empty}
-        </p>
-      }
-    />
+    <LookContext.Provider value={look}>
+      <WindowedList
+        listId={listId}
+        items={rows}
+        getKey={key}
+        Row={Row}
+        same={sameItem}
+        newest="end"
+        size={WINDOW}
+        page={PAGE}
+        maxRows={MAX_ROWS}
+        as="ol"
+        className={claude ? 'flex flex-col gap-5' : 'flex flex-col gap-3'}
+        rowAttributes={claude ? claudeAttributes : attributes}
+        testId="chat.timeline"
+        testIds={{ older: 'chat.earlier', newest: 'chat.latest', newer: 'chat.later', loadMore: 'chat.load-more' }}
+        labels={{ older: 'chat-list.earlier', newest: 'chat-list.latest' }}
+        {...(paging !== undefined && {
+          hasMore: paging.hasMore,
+          loading: paging.loading,
+          onLoadMore: paging.loadMore,
+        })}
+        empty={
+          claude ? (
+            <ClaudeLine dim testId="chat.empty">
+              {empty}
+            </ClaudeLine>
+          ) : (
+            <p className="text-sm text-gray-600" data-testid="chat.empty">
+              {empty}
+            </p>
+          )
+        }
+      />
+    </LookContext.Provider>
   );
 }

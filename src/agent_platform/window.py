@@ -11,8 +11,13 @@ VM, no service, nothing as root, no device. The window sends nothing when it clo
 network or a switched-off computer never stop, pause or change the session.
 
 - `window install [--org ORG] [--wg WG]`: puts `DFX Cloud Task.command` on the desktop - a double click opens Terminal,
-  which runs `agent-platform window new --wg <wg>`. The workgroup is chosen once as for `local install`
-  (`local.choose_workgroup`); without tmux it runs `brew install tmux` (no Homebrew: `tmux_missing`). Nothing else.
+  which runs `agent-platform window new --wg <wg>`. The workgroup is chosen here once (`choose_workgroup`): `--wg`,
+  else the default workgroup of `--org`, else of the account's only organization; with several, in a terminal, of the
+  one the person picks from a numbered list, otherwise `org_ambiguous` naming them (`orgs`). Without tmux it runs
+  `brew install tmux` (no Homebrew: `tmux_missing`). It ends what the local session of KONZEPT E-47 left on this
+  computer, which this program replaces (ADR-484 section "The local session is removed", `retire_local_session`): the
+  icon `DFX Agent.command` on the desktop, the private tmux server of local sessions with the Claude Code sessions in
+  it, and the bridge that carried them to the platform; it says in words what it ended. Nothing else.
 - `window new [--wg WG] [--text TEXT|-]`: asks for the text in the terminal (Enter sends, a line ending in `\\` goes
   on in the next line) unless `--text` gives it, creates the task with it and opens its window. After a lost answer
   of the hub, Enter looks the task up under its ID and sends it again only when the hub does not know it.
@@ -22,14 +27,15 @@ network or a switched-off computer never stop, pause or change the session.
   Terminal window ends the window (`destroy-unattached`), not the task; a client that cannot attach creates nothing.
 - `window list`: the windows on this computer.
 - `window log TASK` / `window input TASK`: the two panes of a window (`open` starts them), the text log and the prompt
-  line. Both say in plain words what the person needs to know: the hub not reachable (and again reachable), the task
-  waiting for a place to run with its reason, starting, a start that is stuck, working, waiting for an answer,
-  finished its turn, failed, closed; a prompt that was not sent stays and is sent again with Enter on an empty line,
-  and a new text that replaces it says so.
+  line. The log names every author by the name the web app shows (`View.who`: an agent by its person, a device as
+  agent.dfx.swiss, an ID only without a name). Both say in plain words what the person needs to know: the hub not
+  reachable (and again reachable), the task waiting for a place to run with its reason, starting, a start that is
+  stuck, working, waiting for an answer, finished its turn, failed, closed; a prompt that was not sent stays and is
+  sent again with Enter on an empty line, and a new text that replaces it says so.
 
-The windows live on their own tmux server, `window` in the private directory of the local sessions
-(`localhost.socket_path`, 0700), named `w-<task_id>`. Nothing of the screen is read or recorded (E-46): the panes print
-text they read from the hub, and the text the person writes goes to the hub as a prompt.
+The windows live on their own tmux server, `window` in the account's private directory `/tmp/dfx-agent-<uid>` (0700,
+`Local.socket`), named `w-<task_id>`. Nothing of the screen is read or recorded (E-46): the panes print text they read
+from the hub, and the text the person writes goes to the hub as a prompt.
 """
 
 from __future__ import annotations
@@ -38,18 +44,23 @@ import argparse
 import contextlib
 import importlib
 import json
+import os
 import re
 import select
 import shlex
+import shutil
+import signal
+import stat
+import subprocess
+import sys
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
-from agent_platform import local as localcmd
-from agent_platform import localhost, tasks
+from agent_platform import tasks
 from agent_platform.account import Account
 from agent_platform.commands import Context, Tree, text_argument
 from agent_platform.diagnose import REASONS, start_stuck, task_next
@@ -58,6 +69,177 @@ from agent_platform.orgs import find_org
 from agent_runner.crypto.encoding import parse_time
 from agent_runner.crypto.errors import CryptoError
 from agent_runner.crypto.ids import is_uuid7, uuid7
+from agent_runner.crypto.log.state import AGENT, DEVICE, USER
+
+SOCKET_ROOT = Path("/tmp")
+TMUX_CANDIDATES = ("/opt/homebrew/bin/tmux", "/usr/local/bin/tmux", "/usr/bin/tmux")
+BREW_CANDIDATES = ("/opt/homebrew/bin/brew", "/usr/local/bin/brew")
+LSOF_CANDIDATES = ("/usr/sbin/lsof", "/usr/bin/lsof")
+OSASCRIPT = "/usr/bin/osascript"
+STATE_OPTION = "status-right"
+
+
+@dataclass
+class Local:
+    """This computer as the commands see it; tests replace the programs, the paths and the clock."""
+
+    environ: Mapping[str, str]
+    run: Callable[..., subprocess.CompletedProcess[str]] = subprocess.run
+    execv: Callable[..., Any] = os.execv
+    exists: Callable[[str], bool] = os.path.exists
+    which: Callable[[str], str | None] = shutil.which
+    uid: Callable[[], int] = os.getuid
+    isatty: Callable[[], bool] = field(default_factory=lambda: sys.stdin.isatty)
+    now: Callable[[], float] = time.time
+    sleep: Callable[[float], None] = time.sleep
+    socket_root: Path = SOCKET_ROOT
+    program: str = field(default_factory=lambda: os.path.abspath(sys.argv[0]))
+    ask: Callable[[str], str] = input
+    """A question in the terminal (the choice of the organization, the text of a new task, the prompt line)."""
+    say: Callable[[str], object] = field(default_factory=lambda: sys.stderr.write)
+    kill: Callable[[int, int], None] = os.kill
+    pid: Callable[[], int] = os.getpid
+
+    @property
+    def home(self) -> Path:
+        return Path(self.environ.get("HOME", str(Path.home())))
+
+    @property
+    def private(self) -> Path:
+        """The account's private directory of this program (`/tmp/dfx-agent-<uid>`)."""
+        return self.socket_root / f"dfx-agent-{self.uid()}"
+
+    def socket(self) -> Path:
+        """The socket of the windows' tmux server in the private directory, which is created 0700 when missing;
+        `local_unavailable` (`window_socket_dir_unsafe`) for a link, a directory of another account or one that group or
+        others may enter."""
+        folder = self.private
+        with contextlib.suppress(FileExistsError):
+            os.mkdir(folder, 0o700)
+        if self.private_state() != "safe":
+            raise PlatformError("local_unavailable", reason="window_socket_dir_unsafe")
+        return folder / SOCKET_NAME
+
+    def private_state(self) -> str:
+        """The private directory, decided once from `os.lstat`: `safe` when it is this account's own (a directory, no
+        link, owned by this account, closed to group and others), `missing` when there is none, `unsafe` for anything
+        else - a link, another owner, open to others, or one that cannot be read; nothing in it is trusted then."""
+        try:
+            info = os.lstat(self.private)
+        except FileNotFoundError:
+            return "missing"
+        except OSError:
+            return "unsafe"
+        unsafe = stat.S_ISLNK(info.st_mode) or not stat.S_ISDIR(info.st_mode)
+        return "unsafe" if unsafe or info.st_uid != self.uid() or info.st_mode & 0o077 else "safe"
+
+    def tmux(self) -> str | None:
+        """The tmux to use: the first of Homebrew and the system, else the one on `PATH`; None without tmux."""
+        return self.first(TMUX_CANDIDATES, "tmux")
+
+    def first(self, candidates: tuple[str, ...], name: str) -> str | None:
+        """The first of `candidates` that exists, else `name` on `PATH`; None when there is none."""
+        for candidate in candidates:
+            if self.exists(candidate):
+                return candidate
+        return self.which(name)
+
+
+def local_for(environ: Mapping[str, str]) -> Local:
+    return Local(environ)
+
+
+def _ask_org(account: Account, local: Local, candidates: list[str]) -> str:
+    local.say(f"This account is in several organizations. Which one are {PURPOSE} for?\n")
+    for number, org in enumerate(candidates, start=1):
+        try:
+            name = account.names(org).org or org
+        except PlatformError:
+            name = org
+        local.say(f"  {number}. {name} ({org})\n")
+    answer = local.ask(f"Number (1-{len(candidates)}): ").strip()
+    if not answer.isdigit() or not 1 <= int(answer) <= len(candidates):
+        raise PlatformError("invalid_argument", reason="org_ambiguous", orgs=candidates)
+    return candidates[int(answer) - 1]
+
+
+def choose_workgroup(account: Account, local: Local, org: str | None, wg: str | None) -> tuple[str, str]:
+    """`(org, workgroup)` of the new tasks of this program (module docstring, `window install`)."""
+    for given in (org, wg):
+        if given is not None and not is_uuid7(given):
+            raise PlatformError("invalid_argument")
+    if wg is not None:
+        found = find_org(account, wg)
+        if org is not None and found != org:
+            raise PlatformError("invalid_argument", reason="wg_not_in_org")
+        return found, wg
+    if org is None:
+        candidates = [str(item["org_id"]) for item in account.me().get("orgs", [])]
+        if not candidates:
+            raise PlatformError("no_org")
+        if len(candidates) == 1:
+            org = candidates[0]
+        elif local.isatty():
+            org = _ask_org(account, local, candidates)
+        else:
+            raise PlatformError("invalid_argument", reason="org_ambiguous", orgs=candidates)
+    return org, str(account.org_log(org).state.default_wg)
+
+
+# --- what the local session of E-47 left on this computer ---
+
+OLD_ICON = "DFX Agent.command"
+"""The desktop icon of the removed local session (KONZEPT E-47, ADR-308)."""
+OLD_SERVER = "tmux"
+"""The removed local sessions' tmux server in the private directory: its sessions ran Claude Code."""
+OLD_LOCK = "bridge.lock"
+"""The lock the bridge of the removed local sessions held while it ran."""
+
+
+def retire_local_session(local: Local) -> list[str]:
+    """Ends what the removed local session (KONZEPT E-47) left on this computer and says each in words: the icon
+    `DFX Agent.command` (only that file), the old tmux server of local sessions (`kill-server`, which ends the Claude
+    Code sessions in it) and the process that holds the old bridge's lock (SIGTERM). The windows' own server in the
+    same directory is not touched. The server and the lock are trusted only in a safe private directory
+    (`Local.private_state`): in `/tmp` another account could prepare that directory, so that a foreign server or a lock
+    held by other processes would be ended; a real old installation only ran in a safe one. What it ended, in the order
+    it was ended."""
+    ended: list[str] = []
+    icon = local.home / "Desktop" / OLD_ICON
+    if icon.is_symlink() or icon.is_file():
+        icon.unlink()
+        ended.append("icon")
+        local.say(f'Removed the old icon "DFX Agent" from the desktop: {COMMAND_FILE} replaces it.\n')
+    state = local.private_state()
+    if state != "safe":
+        if state == "unsafe":
+            local.say(
+                f"Left {local.private} alone: it is not this account's private directory (a link, another owner, open"
+                " to others or unreadable), so nothing in it is ended.\n"
+            )
+        return ended
+    binary = local.tmux()
+    old = local.private / OLD_SERVER
+    if binary is not None and local.exists(str(old)):
+        done = local.run([binary, "-S", str(old), "kill-server"], capture_output=True, text=True, check=False)
+        if done.returncode == 0:
+            ended.append("local_sessions")
+            local.say(
+                'Ended the local sessions of the old "DFX Agent" on this computer (their tmux server and the Claude'
+                " Code running in it); their tasks on agent.dfx.swiss keep their text log.\n"
+            )
+    lock = local.private / OLD_LOCK
+    lsof = local.first(LSOF_CANDIDATES, "lsof")
+    if lsof is not None and local.exists(str(lock)):
+        found = local.run([lsof, "-t", "--", str(lock)], capture_output=True, text=True, check=False)
+        pids = {int(word) for word in found.stdout.split() if word.isdigit()} - {local.pid()}
+        for pid in sorted(pids):
+            with contextlib.suppress(ProcessLookupError, PermissionError):
+                local.kill(pid, signal.SIGTERM)
+                ended.append(f"bridge:{pid}")
+                local.say(f"Ended the old bridge of the local sessions (process {pid}).\n")
+    return ended
+
 
 COMMAND_FILE = "DFX Cloud Task.command"
 COMMAND_TEXT = (
@@ -66,7 +248,7 @@ COMMAND_TEXT = (
     "exec {program} window new --wg {wg}\n"
 )
 PURPOSE = "new tasks of the DFX Cloud Task program"
-"""What the organization is chosen for (`local.choose_workgroup`), when the account has several."""
+"""What the organization is chosen for (`choose_workgroup`), when the account has several."""
 SOCKET_NAME = "window"
 PREFIX = "w-"
 INPUT_ROWS = "6"
@@ -109,17 +291,16 @@ def clean(text: str) -> str:
     return _CONTROL.sub("", text)
 
 
-def _server(local: localcmd.Local) -> tuple[str, Path]:
-    """The tmux program and the windows' tmux server, beside the local sessions' one in the same private directory; a
-    missing tmux or an unsafe directory is refused with a reason of the window (`window_tmux`,
-    `window_socket_dir_unsafe`), whose next step names `window install`, not the local session."""
-    try:
-        return local.tmux(), local.socket().parent / SOCKET_NAME
-    except PlatformError as error:
-        raise PlatformError(error.code, reason=f"window_{error.fields.get('reason', 'tmux')}") from None
+def _server(local: Local) -> tuple[str, Path]:
+    """The tmux program and the windows' tmux server; a missing tmux or an unsafe directory is refused with a reason of
+    the window (`window_tmux`, `window_socket_dir_unsafe`), whose next step names `window install`."""
+    binary = local.tmux()
+    if binary is None:
+        raise PlatformError("tmux_missing", reason="window_tmux")
+    return binary, local.socket()
 
 
-def _tmux(local: localcmd.Local, binary: str, socket: Path, *args: str) -> Any:
+def _tmux(local: Local, binary: str, socket: Path, *args: str) -> Any:
     return local.run(
         [binary, "-S", str(socket), *args], capture_output=True, text=True, check=False, env=dict(local.environ)
     )
@@ -142,7 +323,7 @@ More = Callable[[], bool] | None
 """Whether the next line belongs to the same text (`burst` on standard input when None)."""
 
 
-def read_text(local: localcmd.Local, more: More = None) -> str:
+def read_text(local: Local, more: More = None) -> str:
     """One text from the terminal: Enter ends it, a line ending in `\\` goes on in the next line, and the lines of a
     paste (they arrive together, `more`) stay one text; '' for an empty line. EOFError when the input ended."""
     more = more or burst
@@ -187,13 +368,13 @@ def problem(error: PlatformError) -> str:
 # --- the program on the desktop ---
 
 
-def window_install(account: Account, local: localcmd.Local, org: str | None, wg: str | None) -> dict[str, Any]:
-    """The desktop program for new cloud tasks of the chosen workgroup, with tmux when it is missing (module
-    docstring)."""
-    found_org, chosen = localcmd.choose_workgroup(account, local, org, wg, PURPOSE)
+def window_install(account: Account, local: Local, org: str | None, wg: str | None) -> dict[str, Any]:
+    """The desktop program for new cloud tasks of the chosen workgroup, with tmux when it is missing; it ends what the
+    removed local session left on this computer (module docstring, `retire_local_session`)."""
+    found_org, chosen = choose_workgroup(account, local, org, wg)
     steps: list[str] = []
-    if localhost.tmux_binary(local.exists, local.which) is None:
-        brew = localcmd._brew(local)
+    if local.tmux() is None:
+        brew = local.first(BREW_CANDIDATES, "brew")
         if brew is None:
             raise PlatformError("tmux_missing", reason="window_no_homebrew")
         if local.run([brew, "install", "tmux"], check=False).returncode != 0:
@@ -206,21 +387,20 @@ def window_install(account: Account, local: localcmd.Local, org: str | None, wg:
         path.write_text(text, encoding="utf-8")
         steps.append("icon")
     path.chmod(0o755)
-    return {"program": str(path), "org_id": found_org, "wg_id": chosen, "done": steps}
+    ended = retire_local_session(local)
+    return {"program": str(path), "org_id": found_org, "wg_id": chosen, "done": steps, "ended": ended}
 
 
-def window_new(
-    account: Account, local: localcmd.Local, wg: str | None, text: str | None, more: More = None
-) -> dict[str, Any]:
+def window_new(account: Account, local: Local, wg: str | None, text: str | None, more: More = None) -> dict[str, Any]:
     """A new task whose text and first prompt is the person's text, then its window (module docstring)."""
-    _org, chosen = localcmd.choose_workgroup(account, local, None, wg, PURPOSE)
+    _org, chosen = choose_workgroup(account, local, None, wg)
     created = _create(account, local, chosen, _ask(local, more) if text is None else text)
     task = created["task_id"]
     local.say(f"Task created: {created['title']} ({task}). It runs on {HUB}; this window only shows and prompts it.\n")
     return {**created, **window_open(account, local, task)}
 
 
-def _ask(local: localcmd.Local, more: More) -> str:
+def _ask(local: Local, more: More) -> str:
     """The text of a new task, asked in the terminal until it is not blank (a paste is one text, `read_text`);
     `invalid_argument` when the input ends."""
     line_editor()
@@ -233,7 +413,7 @@ def _ask(local: localcmd.Local, more: More) -> str:
     return text
 
 
-def _create(account: Account, local: localcmd.Local, wg: str, text: str) -> dict[str, Any]:
+def _create(account: Account, local: Local, wg: str, text: str) -> dict[str, Any]:
     """`task_create` with one task ID; after a lost answer (`hub_unreachable`, in a terminal) the person presses Enter
     and the task is looked up under that ID first: found, it is the task; only `not_found` sends it again (a second
     sealing under a known ID would be refused as `id_conflict`); any other answer is said and asked again."""
@@ -260,20 +440,20 @@ def _create(account: Account, local: localcmd.Local, wg: str, text: str) -> dict
 # --- the window ---
 
 
-def window_open(account: Account, local: localcmd.Local, task: str) -> dict[str, Any]:
+def window_open(account: Account, local: Local, task: str) -> dict[str, Any]:
     """Opens the window of `task` (module docstring); the task must be one the person may read."""
     name = window_name(task)
     tasks.task_answer(account, task)
     if not local.isatty():
         command = shlex.join([local.program, "window", "open", task])
-        if not local.exists(localcmd.OSASCRIPT):
+        if not local.exists(OSASCRIPT):
             # no terminal and no Terminal app (not a Mac): the task is there, the window opens with this command
             return {"task_id": task, "window": name, "opened": "none", "open": command}
         script = f'tell application "Terminal" to do script {json.dumps(command)}'
-        local.run([localcmd.OSASCRIPT, "-e", script, "-e", 'tell application "Terminal" to activate'], check=False)
+        local.run([OSASCRIPT, "-e", script, "-e", 'tell application "Terminal" to activate'], check=False)
         return {"task_id": task, "window": name, "opened": "terminal"}
     binary, socket = _server(local)
-    target = localhost.target(name)
+    target = f"={name}:"  # the exact target of the session for a command that takes a pane or window
     chain = [binary, "-S", str(socket)]
     if _tmux(local, binary, socket, "has-session", "-t", f"={name}").returncode == 0:
         chain += ["attach-session", "-t", f"={name}"]
@@ -284,13 +464,13 @@ def window_open(account: Account, local: localcmd.Local, task: str) -> dict[str,
         chain += [local.program, "window", "input", task]
         # a pane that ended keeps its last words on the screen (never silently)
         chain += [";", "set-option", "-t", target, "remain-on-exit", "on"]
-        chain += [";", "set-option", "-t", target, localhost.STATE_OPTION, f"{HUB} task {task[:8]}"]
+        chain += [";", "set-option", "-t", target, STATE_OPTION, f"{HUB} task {task[:8]}"]
     # set while attached: closing the Terminal window ends the window and its panes, never the task
     local.execv(binary, [*chain, ";", "set-option", "-t", target, "destroy-unattached", "on"])
     return {"task_id": task, "window": name, "opened": "attached"}
 
 
-def window_list(local: localcmd.Local) -> dict[str, Any]:
+def window_list(local: Local) -> dict[str, Any]:
     """The windows of this computer: task and attached terminals."""
     binary, socket = _server(local)
     done = _tmux(local, binary, socket, "list-sessions", "-F", "#{session_name} #{session_attached}")
@@ -308,23 +488,43 @@ def window_list(local: localcmd.Local) -> dict[str, Any]:
 
 @dataclass
 class View:
-    """What the text log of one task needs to show its events: the reader's user, the members' names and the types
-    of the operations seen so far."""
+    """What the text log of one task needs to show its events: the members' names, who each author of the org is and
+    the types of the operations seen so far."""
 
     account: Account
     org: str
     names: dict[str, str] | None = None
+    provisional: set[str] = field(default_factory=set)
+    """Members whose shown name is not their own (an admin gave it, or the invitation, ADR-073)."""
+    principals: dict[str, tuple[str, str | None]] = field(default_factory=dict)
+    """`author -> (kind, parent)` of the verified org log: `user`, `agent` (with its user) or `device`."""
     operations: dict[str, str] = field(default_factory=dict)
 
     def who(self, author: str) -> str:
-        if author == self.account.user_id:
-            return "You"
+        """The author's name from the same source as the web app (`web/src/ui/names/names.tsx` `personName`: the
+        verified profile names of the org, `Account.names`), also for the reader: an agent writes for its person and is
+        named by that person's name; a name an admin gave is marked `(provisional)` as in the web app; a device is the
+        platform (`agent.dfx.swiss`: a continuation or notice of the platform). An ID only where no name is known:
+        `member <id>`, `agent of member <id>`, `agent <id>` or `author <id>`."""
         if self.names is None:
             try:
-                self.names = self.account.names(self.org).members
+                found = self.account.names(self.org)
+                self.names = dict(found.members)
+                self.provisional = {key for key, source in found.sources.items() if source.get("source") != "own"}
+                state = self.account.org_log(self.org).state
+                self.principals = {p.id: (p.kind, p.parent) for p in state.principals.values()}
             except PlatformError:
                 self.names = {}
-        return clean(self.names.get(author) or f"member {author[:8]}")
+        kind, parent = self.principals.get(author, (None, None))
+        if kind == DEVICE:
+            return HUB
+        person = parent if kind == AGENT and parent else author
+        name = self.names.get(person)
+        if name:
+            return clean(f"{name} (provisional)" if person in self.provisional else name)
+        if kind == AGENT:
+            return f"agent of member {person[:8]}" if parent else f"agent {author[:8]}"
+        return f"member {author[:8]}" if kind == USER else f"author {author[:8]}"
 
 
 def _line(when: str, text: str) -> str:
@@ -463,7 +663,7 @@ def situation(answer: dict[str, Any]) -> str:
     return STATES.get(str(state), WORKS)
 
 
-def window_log(account: Account, local: localcmd.Local, task: str, rounds: int | None = None) -> dict[str, Any]:
+def window_log(account: Account, local: Local, task: str, rounds: int | None = None) -> dict[str, Any]:
     """The text log of `task` from its beginning and live, with its situation and the hub's reachability in words;
     `rounds` ends it after so many reads (tests), else it runs until the window closes."""
     window_name(task)
@@ -484,7 +684,7 @@ class Log:
     """The text log of one task as the window reads it: the position read so far, the line said last and the view."""
 
     account: Account
-    local: localcmd.Local
+    local: Local
     task: str
     after: int = 0
     shown: str = ""
@@ -542,7 +742,7 @@ def _prompt_text(text: str) -> str | None:
     return None if word == "/help" else text
 
 
-def window_input(account: Account, local: localcmd.Local, task: str, more: More = None) -> dict[str, Any]:
+def window_input(account: Account, local: Local, task: str, more: More = None) -> dict[str, Any]:
     """Reads prompts until the input ends and sends each to the task (module docstring); Ctrl-C and, in a terminal,
     Ctrl-D are said in words and the prompt line goes on."""
     window_name(task)
@@ -596,28 +796,28 @@ def window_input(account: Account, local: localcmd.Local, task: str, more: More 
 
 
 def _install(account: Account, args: argparse.Namespace, context: Context) -> dict[str, Any]:
-    return window_install(account, localcmd.local_for(context.environ), args.org, args.wg)
+    return window_install(account, local_for(context.environ), args.org, args.wg)
 
 
 def _new(account: Account, args: argparse.Namespace, context: Context) -> dict[str, Any]:
     text = None if args.text is None else text_argument(args, context)
-    return window_new(account, localcmd.local_for(context.environ), args.wg, text)
+    return window_new(account, local_for(context.environ), args.wg, text)
 
 
 def _open(account: Account, args: argparse.Namespace, context: Context) -> dict[str, Any]:
-    return window_open(account, localcmd.local_for(context.environ), args.task)
+    return window_open(account, local_for(context.environ), args.task)
 
 
 def _list(account: Account, args: argparse.Namespace, context: Context) -> dict[str, Any]:
-    return window_list(localcmd.local_for(context.environ))
+    return window_list(local_for(context.environ))
 
 
 def _log(account: Account, args: argparse.Namespace, context: Context) -> dict[str, Any]:
-    return window_log(account, localcmd.local_for(context.environ), args.task)
+    return window_log(account, local_for(context.environ), args.task)
 
 
 def _input(account: Account, args: argparse.Namespace, context: Context) -> dict[str, Any]:
-    return window_input(account, localcmd.local_for(context.environ), args.task)
+    return window_input(account, local_for(context.environ), args.task)
 
 
 WORDS = "fenster window cloud programm program schreibtisch desktop"

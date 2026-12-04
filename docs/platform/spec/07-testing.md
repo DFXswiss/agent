@@ -53,7 +53,7 @@ the end: no outbound connection except to the doubles (egress log of the orchest
 | E2E-09 | Zero knowledge at the hub | both | Run E2E-01, -06, -21, -25, -27 with canary strings in prompts, answers, whiteboard, titles, names, credentials, operation params | Canaries absent from full hub DB dump, hub logs, SSE frames captured server-side; present in browser and runner |
 | E2E-10 | Isolated sandboxes in one VM | T1 | Two tasks in one wg, parallel; adversary scenario in session A reads session B paths | Same VM; distinct UIDs/units; cross-reads denied (hook and OS); both tasks complete |
 | E2E-11 | One VM per workgroup | T1 | Two workgroups in one org, one task each on the same device | Two VMs with distinct `vm_id`; each assigned to exactly one wg |
-| E2E-12 | Read-only terminal view – retired | – | Gone with the terminal recording (KONZEPT E-46); the text view is checked by `web/tests/ui/claude-code.test.tsx`, the refused pane input by E2E-35 | – |
+| E2E-12 | Read-only terminal view – retired | – | Gone with the terminal recording (KONZEPT E-46); the text view is checked by `web/tests/ui/claude-code.test.tsx`, the pane input by E2E-35 | – |
 | E2E-13 | Chat and follow-ups | both | Prompt, tool use (Read/Write), answer; idle → suspend (short idle setting) → follow-up resumes | Chat shows prompts, outputs, tool summaries, file changes; `--resume` used; order correct |
 | E2E-14 | Offline and reconnect | both | Cut runner ↔ hub during a running turn (proxy kill); continue output; restore; also cut browser SSE | Runner outbox grows gapless; after reconnect all items acked in order, none duplicated; browser fills gaps; no `origin_seq_conflict` |
 | E2E-15 | Audit and read log | both | Run a task with operations, denied hook, whiteboard read; admin opens audit | Rows with actor, time, task, session, wg, device, target, result; `read.*` rows for API and session reads; `audit/verify` ok; tampering a row in a copy is detected Each change row's `event_id` references the encrypted change event (decryptable by an authorised reader). |
@@ -76,7 +76,7 @@ the end: no outbound connection except to the doubles (egress log of the orchest
 | E2E-32 | Role topology | T2 | Hub on second device, runner on runner device, browser on second device; full E2E-06 + E2E-21 | Works over LAN only; asserts the runner reaches only hub and doubles |
 | E2E-33 | Export and restore | T1 | §5.6 | Restored hub serves identical logs, events, audit head; clients continue without `log_rollback` |
 | E2E-34 | Hook and settings tamper protection | T1 | Adversary edits managed settings, `.claude/settings.json`, `.mcp.json`, harness; hooks forced to HTTP 500 | Managed deny + OS layer stop everything; config unchanged |
-| E2E-35 | Prompt origin | T1 | Text typed directly into the tmux pane (test hook); duplicate registered prompt | `prompt_refused`, audited; only platform prompts accepted |
+| E2E-35 | Prompt origin | T1 | Text typed directly into the tmux pane (test hook) between two platform prompts | KONZEPT E-52: the typed text runs as a turn without author (no `prompt_refused`, no `prompt` event); platform prompts as before, a replayed prompt event is never delivered twice |
 | E2E-36 | Own hardware uses own credentials | T1 | Org device, user without credentials sends prompt; then with API key | Without credential: `model_access_unavailable` (no platform key on org devices); with key: works |
 | E2E-37 | Workgroups and selection | both | Admin creates wg; user selects it; another prompt without selection | Task in selected wg; default wg used otherwise |
 | E2E-38 | Device assignment and scheduling | T1 | Two devices (second runner instance with its own home on the runner device) assigned to one wg; capacities differ; VM sticky | Scheduler order of 03 §4.6.2; estimate per path; capacity-based choice; sticky device for the wg |
@@ -406,17 +406,27 @@ heads without `log_rollback`/`log_fork`; a follow-up prompt works; `rebuild-proj
 
 ## 8. CI definitions
 
-| Workflow | Repo | Trigger | Jobs |
-|---|---|---|---|
-| `platform-hub.yml` | agent-core | PR to `ad5f2026-agent-platform`, push to it | `hub`: ubuntu-latest, service `postgres:16` (port 55432), Python 3.12, `pip install -e ".[platform-test]"`, `coverage run -m pytest tests/platform`, `coverage report`; contract checks |
-| `platform-web.yml` | agent-core | same | `web`: Node 24, `npm ci`, `npm run lint`, `npm run test:coverage` (Vitest gate), `npx playwright install chromium`, `npm run test:e2e` (component specs with merged monocart gate), `npm run build` + SRI/CSP check |
-| `platform-runner.yml` | agent | same | `runner`: ubuntu-latest (portable parts) and macos-latest (macOS-specific code paths with injected tools), Python 3.12, ephemeral PG, `.coveragerc-platform`, uploads `.coverage.*` |
-| `platform-guest-linux.yml` | agent | same | `guest-linux`: ubuntu-24.04, root via sudo, Landlock/systemd/nftables tests (marker `linux`), uploads `.coverage.linux.*`; `combine`: downloads all coverage artefacts, combines with path mapping, enforces 100 % |
+All jobs run on GitHub-hosted runners (this repository is public: its tests run on GitHub Actions, never in a work VM,
+[ADR-552](../adr/552-tests-of-public-repositories-run-on-github-actions.md)); the execution of every run stays under
+ten minutes: a suite that takes longer runs as a matrix of shards (`scripts/pytest_shard.py`,
+`PYTEST_SHARD=<index>/<count>`, the tests of every test file on one shard), the jobs another job waits for have at
+most 7 minutes and that job at most 2, and a newer head of a pull request cancels the run of the older one. One head
+starts about 20 jobs at once; waiting for runners beyond the organization's concurrent-job limit of its GitHub plan is
+not bounded by these limits (ADR-552, Consequences).
+
+| Workflow | Trigger | Jobs |
+|---|---|---|
+| `platform-static.yml` | PR to `develop`, push to it | `static`: ubuntu-latest, Python 3.12, `pip install -q -e ".[platform,platform-test,login]"`, `make PYTHON=python3 platform-lint platform-types`; the required A38 job `platform-static` of `.github/a38.json` runs the same commands |
+| `platform-runner.yml` | same | `runner`: twelve shards of `tests/platform` on ubuntu-latest, four xdist workers each, service `postgres:16` (port 55432, `AGENT_HUB_TEST_POSTGRES`) for the hub tests, ephemeral PG clusters for the runner tests, Node 24 with `npm ci --prefix contracts` for the contract harness, Chromium for the mailbox suites, `.coveragerc-platform`, uploads `.coverage.*`; `guest-linux` (the reusable `platform-guest-linux.yml`); `combine`: downloads all coverage artefacts, combines with path mapping, enforces 100 %. macOS is not needed: the macOS code paths run on Linux with injected tools |
+| `platform-guest-linux.yml` | `workflow_call` from `platform-runner.yml`, manual | `guest-linux`: ubuntu-24.04, root via sudo, Landlock/systemd/nftables tests (marker `linux`), uploads `.coverage.linux.*` |
+| `platform-web.yml` | PR to `develop`, push to it | `web`: Node 24, `npm ci`, `npm run build:check`, `npm run lint`, `npm run typecheck`, `npm run test:coverage` (Vitest thresholds), `npm run build` |
+| `platform-web-e2e.yml` | nightly on `develop`, manual on any branch | `e2e`: service `postgres:16` for the real hub, `npm run test:coverage`, `npx playwright install --with-deps chromium`, `npm run test:e2e` (merged monocart gate and volume gate in the global teardown); far longer than ten minutes, so never started by a pull request or a push |
+| `test.yml` | every PR, push to `develop` and `main` | `shard`: two shards of the legacy suite with coverage; `timing`: the tests marked `timing` without coverage; `pytest`: combines the coverage and checks `fail_under` (the check the pull-request lifecycle requires) |
 
 - E2E, ATK, PERF and LIVE are not in GitHub CI (they need macOS with Lima and nested virtualization); they run on
   the work devices and produce a local CI report (A38 style) attached to the PR.
-- If GitHub Actions are unavailable, `make platform-ci` (+ `make platform-ci-linux`) on the work devices is the
-  binding gate and its report is attached to the PR.
+- The GitHub checks above are the test evidence of a pull request; a work VM of the platform never runs them
+  instead (ADR-552). `make platform-ci` (+ `make platform-ci-linux`) stays for a person's own machine.
 - The attack suite (ATK-01..ATK-40) and PERF-01 are mandatory for every Claude Code version bump and every change
   of the golden image, managed settings, harness, sandbox code or gateway.
 

@@ -599,7 +599,7 @@ the latest every two to three weeks (§3.3), with digest and fallback version (r
 | Script tests of the macOS fleet | Only partly: the current job is on its large label for its size (16 workers), not for macOS [OPS]. Real macOS/BSD needs (`/usr/bin/plutil`, `stat -f` without GNU alternative) in a sample of five tests; several tests are portable or stub `launchctl`, `diskutil`, `plutil`, `sysctl`, `vm_stat`; one test needs Docker and aborts in CI without it [OPS]. The list is **not complete** (BSD `sed`/`date`, bash 3.2) |
 | Deploy, drift, connector installation | Change or inspect the concrete host (`launchctl`/`plutil`) → host-bound (§1.3), not in a VM |
 | A main-suite alarm job | Uses `/usr/bin/lockf` [OPS]; replaceable, no real macOS need |
-| `DFXswiss/agent` `platform-runner.yml` | Matrix with `macos-latest` (`.github/workflows/platform-runner.yml:32`), only for one branch (`:6-10`); GitHub-hosted, public repository (`.github/a38.json:92`) |
+| `DFXswiss/agent` `platform-runner.yml` | Matrix with `macos-latest` (`.github/workflows/platform-runner.yml:32`), only for one branch (`:6-10`); GitHub-hosted, public repository (`.github/a38.json`, the exclusion of `platform-runner.yml` job `runner`) |
 | `DFXswiss/realunit-app` golden tests | Current location to be clarified ([OPS], D-17) |
 | RealUnit app tier 3 (iOS simulator, Maestro) | Needs Xcode and simulator runtime [OPS]; **Unsure:** today's workflow, repository not checked out |
 | iOS simulator, `flutter build macos` in general | Need full Xcode |
@@ -1382,6 +1382,19 @@ of `agent-runner` behind the local socket. No GitHub Actions, no GitHub runner, 
    "no migration". The base's declaration and directories are read on every poll (conditional requests), a pull
    request's files once per head; a status is posted only when it changes. A read that fails is
    `agent_ci_github_errors_total{call="migrations_<read>"}` and waits for the next poll.
+   A series that the base's `.agent/migration-ids.json` names takes IDs
+   ([ADR-504](../adr/504-migration-ids-instead-of-numbers.md) §6): its findings are `changed`, `name`, `duplicate`
+   (an ID twice across the ID series, or an ID a pull request with a lower number adds too - the tie-break of §1) and
+   `requires` (a `-- requires:` header line on no older stem of the series); the status names a suggested ID and, as
+   information, a late ID. The `-- requires:` lines are read from the blobs of the new ID files, once per head. On a
+   base with an ID series, a pull request that cannot be read holds the status of every pull request of that base that
+   adds an ID for that poll. A pull request that renames migrations next to a duplicate on the base is a repair
+   (ADR-504 §7): `released.txt` of that series is read once per poll and base, and each rename of the series is judged
+   in this order - while the series would not end unique and gapless, `changed` with "the series is not unique and
+   gapless after it"; a file `released.txt` lists or one before the duplicate, `changed` with "changes <file>, already
+   on <base>" (the keeper's notice adds the undo text); while the
+   file lists no release above its seed, `changed` with "the review decides which files are unreleased"; then a rename
+   passes when its bytes stay (an ID file may change only its `-- requires:` lines), an edited one stays `changed`.
 
 Billing, audit and monitoring as in §17.6 with these changes: the audit target is `pull:<number>:<head 12>` (and
 `:<check name>` for a check), stages `accepted` (a head whose checks run), `refused`, `ended` (one per check, result

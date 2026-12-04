@@ -67,8 +67,10 @@ test('every signed-in route passes the layout, touch-target and accessibility ch
   const routes: [string, string][] = [
     [`/o/${user.org}`, 'home.screen'],
     [`/o/${user.org}/w/${wg}`, 'tasks.screen'],
-    // the default tab "Claude Code" (KONZEPT E-43, E-46: the text protocol), then the chat
-    [`/o/${user.org}/t/${task}`, 'task.terminal.protocol'],
+    // the plain link opens the task itself, its tab "Details" (ADR-105 addendum of 2026-12-02); then "Claude Code"
+    // (KONZEPT E-43, E-46: the text protocol) and the chat
+    [`/o/${user.org}/t/${task}`, 'task.details.summary'],
+    [`/o/${user.org}/t/${task}?tab=terminal`, 'task.terminal.protocol'],
     [`/o/${user.org}/t/${task}?tab=chat`, 'chat.item'],
     [`/o/${user.org}/t/${task}?tab=sessions`, 'task.screen'],
     [`/o/${user.org}/t/${task}?tab=operations`, 'task.screen'],

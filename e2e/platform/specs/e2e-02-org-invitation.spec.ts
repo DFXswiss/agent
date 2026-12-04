@@ -68,7 +68,7 @@ test('@E2E-02 @R-1.1 @R-1.4 @R-1.5 @R-2.2 @R-8.1 @R-8.3 @R-8.4 @R-P.5 an invited
   await expect(invitee.page).toHaveURL(new RegExp(`/o/${org}$`), { timeout: 30_000 });
   const recoveryCode = await createRecoveryCode(invitee.page);
   await anonymousBudget(COST.page);
-  await invitee.page.goto('/');
+  await invitee.page.goto('/app');
   await signIn(invitee.page);
   await expect(invitee.page).toHaveURL(new RegExp(`/o/${org}$`), { timeout: 30_000 });
   expect(ORG_PATH.exec(invitee.page.url())![1]).toBe(org);

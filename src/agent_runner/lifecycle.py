@@ -6,7 +6,8 @@ migrations, open the pools (`store.pool.open_store`, sized by `STORE_CONNECTIONS
 the supervisor with the discovered tasks and shutdown hooks, then cancel the asyncio tasks that outlived the supervisor,
 close the pool and stop the cluster. Once the supervisor returned the process ends within `EXIT_GRACE_S` whatever still
 runs (`ExitWatchdog`, HOT-59). Every line the daemon logs carries its time as first field (`ts=`,
-`logstamp.Stamped`, HOT-42).
+`logstamp.Stamped`, HOT-42); while the event loop runs, the lines are written in a thread of their own
+(`logstamp.Background`), so a slow log never holds the loop.
 
 `uninstall_runner`: unload the service, call the registered cleaners (`<area>/uninstall.py:CLEANERS`, for example
 the VM deletion) while the store still exists, stop the cluster and delete the store and runner data; the
@@ -21,6 +22,7 @@ import contextlib
 import functools
 import os
 import shutil
+import sys
 import threading
 from collections.abc import Callable
 from dataclasses import dataclass, field
@@ -33,7 +35,7 @@ from agent_runner.errors import RunnerError
 from agent_runner.failplace import describe
 from agent_runner.host import Host
 from agent_runner.identity import Identity, ensure_private_dir, remove_identity
-from agent_runner.logstamp import Stamped
+from agent_runner.logstamp import Background, Stamped
 from agent_runner.store.cluster import restart_inherited, start_store, stop_store, store_exists, store_owner
 from agent_runner.store.migrate import migrate
 from agent_runner.store.pool import open_store, server_connections, store_size
@@ -44,6 +46,10 @@ DATA_ENTRIES = ("pg", "golden", "log", "tmp", "vm", service.PLIST_NAME)
 # 05-runner.md section 1.1: exit within 10 s of SIGTERM. The supervisor gets 7 s; the teardowns still running (1 s),
 # the cancelled remaining tasks (0.5 s), closing the pool (at most 1 s) and the fast cluster stop use the rest.
 SUPERVISOR_STOP_S = 7.0
+SWITCH_INTERVAL_S = 0.0002
+"""`sys.setswitchinterval` of the daemon (CPython default 5 ms): a file walk in a worker thread gives the
+interpreter lock up at every system call and waited up to the whole interval for it while the loop was busy
+(HOT-52 stage 4, the same measurement as the guest's `control.SWITCH_SECONDS`)."""
 TEARDOWN_S = 1.0
 """How long the daemon waits for teardown tasks (`registry.TEARDOWN`, a shielded VM deletion) before it cancels them."""
 STRAY_TASKS_S = 0.5
@@ -140,8 +146,10 @@ def run_daemon(
                 announce("config.ignored", {"name": name, "reason": "fixed_limit_removed"})
             announce("run", {"tasks": len(specs), "enrolled": "yes" if identity is not None else "no"})
 
+            # the daemon log's writer (`logstamp.Background`); the watchdog writes what waits before it ends the process
+            out = Background(host.stderr)
             # started before the event loop: arming it later needs no new thread (`ExitWatchdog`)
-            watchdog = ExitWatchdog(EXIT_GRACE_S, stop, host.stderr, hard_exit=host.hard_exit)
+            watchdog = ExitWatchdog(EXIT_GRACE_S, stop, host.stderr, hard_exit=host.hard_exit, drain=out.close)
             served: list[int] = []
             closed = False
 
@@ -156,10 +164,13 @@ def run_daemon(
                         hooks=hooks,
                         open_files=open_files,
                         arm_exit=watchdog.arm,
+                        out=out,
                     )
                 )
                 return served[0]
 
+            interval = sys.getswitchinterval()
+            sys.setswitchinterval(SWITCH_INTERVAL_S)  # HOT-52 stage 4: file walks in threads beside the loop
             try:
                 code = asyncio.run(serve())
                 closed = True
@@ -172,6 +183,8 @@ def run_daemon(
                 started.write(f"runner.loop_close_failed code={served[0]} {describe(error)}\n")
                 return served[0]
             finally:
+                sys.setswitchinterval(interval)
+                out.close()
                 # the event loop ended in time (or the daemon never decided to end): the process ends on its own way.
                 # After any failure once it was armed the watchdog stays: the executor's threads may never have been
                 # shut down, and the interpreter's exit would wait for one that hangs in a `limactl` call
@@ -209,12 +222,19 @@ class ExitWatchdog:
     when the daemon had to end itself (`selfcheck`), skipping the close of the pool."""
 
     def __init__(
-        self, seconds: float, before: Callable[[], None], log: TextIO, hard_exit: Callable[[int], None] = os._exit
+        self,
+        seconds: float,
+        before: Callable[[], None],
+        log: TextIO,
+        hard_exit: Callable[[int], None] = os._exit,
+        drain: Callable[[], None] = lambda: None,
     ) -> None:
         self.seconds = seconds
         self.before = before
         self.log = log
         self.hard_exit = hard_exit
+        self.drain = drain
+        """Writes the daemon log's waiting lines first (`logstamp.Background.close`), so they come before this one."""
         self.code = EXIT_FAILURE
         self.armed = threading.Event()
         self.cancelled = threading.Event()
@@ -234,6 +254,8 @@ class ExitWatchdog:
         self.armed.wait()
         if self.cancelled.wait(self.seconds):
             return
+        with contextlib.suppress(Exception):
+            self.drain()
         with contextlib.suppress(Exception):
             self.log.write(f"runner.exit_forced code={self.code} after_s={self.seconds:g}\n")
             self.log.flush()
@@ -294,9 +316,11 @@ async def _serve(
     specs: list[registry.TaskSpec],
     hooks: list[registry.ShutdownHook],
     open_files: tuple[int, int],
-    arm_exit: Callable[[int], None] = lambda _code: None,
+    arm_exit: Callable[[int], None],
+    out: Background,
 ) -> int:
-    log = cast(TextIO, Stamped(host.stderr))  # every line of the daemon log with its time (HOT-42)
+    # every line of the daemon log with its time (HOT-42), written beside the event loop (`logstamp.Background`)
+    log = cast(TextIO, Stamped(cast(TextIO, out)))
     pool = await open_store(dsn, store_size(config.store_connections, len(specs)), log=log)
     before = asyncio.all_tasks()  # the pool's workers: they end with `pool.close`
     code = EXIT_FAILURE

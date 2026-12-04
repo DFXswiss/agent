@@ -611,12 +611,12 @@ def approve_workflow_runs(api: Any, assessment: Any, *, dry_run: bool = False) -
         still_ready, _ = resolve_write_ready(
             api, final, event_actor=assessment.event_actor
         )
-        from .a38_guard import _docs_report_waiver
+        from .a38_guard import _docs_report_waiver, still_waived
         from .readme_only import pull_is_guard_docs_only
-        docs_waiver = _docs_report_waiver(
-            getattr(assessment, "write_ready_reason", "")
-        ) and pull_is_guard_docs_only(api, final.repo, final.number)
-        if assessment.write_ready and not still_ready and not docs_waiver:
+        reason = getattr(assessment, "write_ready_reason", "")
+        docs_waiver = _docs_report_waiver(reason) and pull_is_guard_docs_only(api, final.repo, final.number)
+        public_waiver = still_waived(reason, final)
+        if assessment.write_ready and not still_ready and not docs_waiver and not public_waiver:
             raise GuardError("write-ready waiver changed before workflow approval")
         if dry_run:
             _assert_pull_unchanged(api, assessment, pull, run)

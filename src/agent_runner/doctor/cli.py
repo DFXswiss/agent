@@ -339,7 +339,7 @@ def _report(ctx: Any, found: list[checks.Check]) -> int:
 
 
 def workvm_slots(config: Config, installed: Callable[[Sequence[tuple[int, str, int]]], bool] | None = None) -> int:
-    """The work VM slots of this device for the volume check: as many as the RAM holds (`accounts.slot_count`, at
+    """The work VM slots of this device for the volume check: as many as the admission admits (`accounts.slot_count`, at
     least 1, no setting, ADR-059 addendum 4) once the slot accounts are installed (`agent-runner workvm install`),
     else 0; in self mode the RAM alone."""
     count = accounts.slot_count(capacity_module.physical_memory_mib(), config.memory_reserve_mib)
@@ -359,7 +359,7 @@ def daemon_env(config: Config, ctx: Any) -> dict[str, str]:
 
 
 def daemon_path(config: Config, ctx: Any) -> str:
-    """The `PATH` the daemon searches: the one of the installed plist, else the caller's."""
+    """The `PATH` the daemon (and so the login) searches: the one of the installed plist, else the caller's."""
     found = daemon_env(config, ctx).get("PATH")
     return found if found is not None else str(ctx.host.env.get("PATH", ""))
 
@@ -388,6 +388,7 @@ def cmd_doctor(args: argparse.Namespace, ctx: Any) -> int:
         checks.check_guest_stand(facts),
         checks.check_golden_disk(facts),
         checks.check_landlock(facts, config.home / "golden"),
+        checks.check_login_cli(config, daemon_path(config, ctx), options.login_timeout),
         checks.check_hardware_only(
             {**ctx.host.env, **daemon_env(config, ctx)},
             daemon_path(config, ctx),
@@ -408,6 +409,7 @@ def cmd_doctor(args: argparse.Namespace, ctx: Any) -> int:
         checks.check_workvm_boundary(config, slots, options.watcher_state, lambda: boundary(config)),
         checks.check_service_throttle(service.read_plist(service.plist_path(config, ctx.host))),
         checks.check_open_files(facts),
+        checks.check_workvm_queue(facts),
         *checks.check_sync(facts),
     ]
     return _report(ctx, found)

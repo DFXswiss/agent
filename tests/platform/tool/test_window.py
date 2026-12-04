@@ -23,8 +23,7 @@ from typing import Any
 
 import pytest
 
-from agent_platform import local as localcmd
-from agent_platform import localhost, tasks, window
+from agent_platform import tasks, window
 from agent_platform.account import Account
 from agent_platform.commands import Context
 from agent_platform.errors import PlatformError
@@ -55,8 +54,11 @@ class Mac:
     tty: bool = True
     present: set[str] = field(default_factory=lambda: {TMUX})
     slept: list[float] = field(default_factory=list)
+    killed: list[tuple[int, int]] = field(default_factory=list)
+    gone: set[int] = field(default_factory=set)
+    """Processes that ended before the signal (`ProcessLookupError`)."""
 
-    def make(self) -> localcmd.Local:
+    def make(self) -> window.Local:
         def ask(question: str) -> str:
             self.said.append(question)
             answer = self.answers.pop(0) if self.answers else EOFError
@@ -71,7 +73,12 @@ class Mac:
             word = next((part for part in argv if part in self.codes), None)
             return subprocess.CompletedProcess(argv, self.codes[word] if word else 0, self.stdout, "")
 
-        return localcmd.Local(
+        def kill(pid: int, number: int) -> None:
+            if pid in self.gone:
+                raise ProcessLookupError(pid)
+            self.killed.append((pid, number))
+
+        return window.Local(
             {"HOME": str(self.root / "home"), "PATH": "/usr/bin"},
             run=run,
             execv=lambda program, argv: self.execs.append([program, *argv]),
@@ -84,11 +91,16 @@ class Mac:
             program=PROGRAM,
             ask=ask,
             say=self.said.append,
+            kill=kill,
         )
 
     @property
+    def private(self) -> Path:
+        return self.root / f"dfx-agent-{os.getuid()}"
+
+    @property
     def socket(self) -> str:
-        return str(localhost.socket_path(os.getuid(), self.root).parent / "window")
+        return str(self.private / "window")
 
     def text(self) -> str:
         return "".join(self.said)
@@ -180,6 +192,144 @@ def test_install_puts_the_program_on_the_desktop(tool: Tool, hub: HubFake, accou
     assert "Which one are new tasks of the DFX Cloud Task program for?" in asked.text()
     assert "local sessions" not in asked.text()
     assert chosen["org_id"] in hub.orgs
+
+
+LSOF = "/usr/sbin/lsof"
+
+
+def test_install_ends_what_the_local_session_left(tool: Tool, hub: HubFake, account: User, tmp_path: Path) -> None:
+    """ADR-484 (the local session is removed): `window install` removes the old icon `DFX Agent.command` - only that
+    file -, ends the old tmux server of local sessions with the Claude Code in it and the process holding the old
+    bridge's lock, says each in words, and touches neither the windows' own server nor another file."""
+    mac = Mac(tmp_path)
+    mac.private.mkdir(mode=0o700)
+    old_server, lock = str(mac.private / "tmux"), str(mac.private / "bridge.lock")
+    mac.present |= {old_server, lock, LSOF}
+    mac.stdout = f"4242\n{os.getpid()}\nnot-a-pid\n"  # the bridge, this process (never signalled), noise
+    desktop = tmp_path / "home" / "Desktop"
+    desktop.mkdir(parents=True)
+    (desktop / "DFX Agent.command").write_text("#!/bin/sh\nexec agent-platform local start --attach\n")
+    (desktop / "DFX Agent copy.command").write_text("kept")
+    account_ = signed_in(tool)
+    done = window.window_install(account_, mac.make(), None, None)
+    assert done["ended"] == ["icon", "local_sessions", "bridge:4242"]
+    assert sorted(path.name for path in desktop.iterdir()) == ["DFX Agent copy.command", "DFX Cloud Task.command"]
+    assert mac.calls == [[TMUX, "-S", old_server, "kill-server"], [LSOF, "-t", "--", lock]]
+    assert mac.killed == [(4242, signal.SIGTERM)]
+    said = mac.text()
+    assert 'Removed the old icon "DFX Agent" from the desktop: DFX Cloud Task.command replaces it.' in said
+    assert 'Ended the local sessions of the old "DFX Agent" on this computer' in said
+    assert "Ended the old bridge of the local sessions (process 4242)." in said
+    # nothing left: no server (tmux says so), the bridge gone already, no lock; a link named like the icon goes, its
+    # target and a directory of that name stay
+    target = tmp_path / "elsewhere.command"
+    target.write_text("kept")
+    (desktop / "DFX Agent.command").symlink_to(target)
+    mac.codes["kill-server"] = 1
+    mac.gone = {4242}
+    mac.said.clear()
+    assert window.window_install(account_, mac.make(), None, None)["ended"] == ["icon"]
+    assert target.read_text() == "kept"
+    (desktop / "DFX Agent.command").mkdir()
+    mac.present -= {lock}
+    assert window.window_install(account_, mac.make(), None, None)["ended"] == []
+    assert (desktop / "DFX Agent.command").is_dir()
+    assert mac.killed == [(4242, signal.SIGTERM)]
+
+
+def test_install_trusts_no_private_directory_another_account_could_have_prepared(
+    tool: Tool, hub: HubFake, account: User, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """In `/tmp` another account may create the private directory first: open to others, as a link or unreadable, its
+    server and its lock (a link to a file many processes hold open) are not trusted - nothing is ended, and the window
+    says why. A missing directory holds nothing of an old installation."""
+    mac = Mac(tmp_path)
+    account_ = signed_in(tool)
+    mac.present |= {str(mac.private / "tmux"), str(mac.private / "bridge.lock"), LSOF}
+    mac.stdout = "4242\n"
+    assert window.window_install(account_, mac.make(), None, None)["ended"] == []  # no directory: nothing to end
+    assert "Left" not in mac.text()
+    mac.private.mkdir(mode=0o755)
+    mac.private.chmod(0o755)
+    assert window.window_install(account_, mac.make(), None, None)["ended"] == []
+    mac.private.rmdir()
+    elsewhere = tmp_path / "elsewhere"
+    elsewhere.mkdir(mode=0o700)
+    mac.private.symlink_to(elsewhere)
+    assert window.window_install(account_, mac.make(), None, None)["ended"] == []
+    mac.private.unlink()
+    mac.private.mkdir(mode=0o700)
+    real_lstat = os.lstat
+
+    def unreadable(path: Any, *args: Any, **kwargs: Any) -> os.stat_result:
+        if isinstance(path, (str, os.PathLike)) and Path(path) == mac.private:
+            raise PermissionError(13, "Permission denied", str(path))
+        return real_lstat(path, *args, **kwargs)
+
+    monkeypatch.setattr(os, "lstat", unreadable)
+    assert window.window_install(account_, mac.make(), None, None)["ended"] == []
+    monkeypatch.undo()
+    assert mac.calls == []
+    assert mac.killed == []
+    assert mac.text().count(f"Left {mac.private} alone: it is not this account's private directory") == 3
+
+
+@dataclass
+class Places:
+    """An account's organizations and their workgroups, as `choose_workgroup` reads them (the names of the company
+    organization cannot be read)."""
+
+    orgs: dict[str, list[str]]
+
+    def me(self) -> dict[str, Any]:
+        return {"orgs": [{"org_id": org} for org in self.orgs]}
+
+    def org_log(self, org: str) -> Any:
+        return argparse.Namespace(state=argparse.Namespace(default_wg=self.orgs[org][0]))
+
+    def names(self, org: str) -> Any:
+        if org == next(iter(self.orgs)):
+            raise PlatformError("hub_refused")
+        return argparse.Namespace(org="Private")
+
+
+def test_the_workgroup_is_named_or_chosen(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The person is in two organizations (the company and the private one): `--org` and `--wg` name the place,
+    otherwise a terminal asks and an agent gets the candidates (moved here from the removed `local install`)."""
+    company, private, company_wg, other_wg, private_wg = (uuid7() for _ in range(5))
+    places = Places({company: [company_wg, other_wg], private: [private_wg]})
+    monkeypatch.setattr(window, "find_org", lambda _account, wg: company if wg in (company_wg, other_wg) else private)
+    account_ = places  # stands in for the account: only what `choose_workgroup` reads
+    mac = Mac(tmp_path)
+    made = mac.make()
+    assert window.choose_workgroup(account_, made, None, other_wg) == (company, other_wg)  # type: ignore[arg-type]
+    assert window.choose_workgroup(account_, made, company, other_wg) == (company, other_wg)  # type: ignore[arg-type]
+    assert window.choose_workgroup(account_, made, private, None) == (private, private_wg)  # type: ignore[arg-type]
+    mac.answers = ["2"]
+    assert window.choose_workgroup(account_, mac.make(), None, None) == (private, private_wg)  # type: ignore[arg-type]
+    assert f"  1. {company} ({company})\n" in mac.said
+    assert f"  2. Private ({private})\n" in mac.said
+    for org, wg, reason in (("nope", None, None), (None, "7", None), (private, company_wg, "wg_not_in_org")):
+        with pytest.raises(PlatformError) as refused:
+            window.choose_workgroup(account_, made, org, wg)  # type: ignore[arg-type]
+        assert refused.value.fields.get("reason") == reason
+    mac.answers = ["9"]
+    with pytest.raises(PlatformError) as wrong:
+        window.choose_workgroup(account_, mac.make(), None, None)  # type: ignore[arg-type]
+    assert (wrong.value.fields.get("reason"), wrong.value.fields.get("orgs")) == ("org_ambiguous", [company, private])
+    mac.tty = False
+    with pytest.raises(PlatformError) as ambiguous:
+        window.choose_workgroup(account_, mac.make(), None, None)  # type: ignore[arg-type]
+    assert ambiguous.value.to_json()["orgs"] == [company, private]
+    assert "`agent-platform window install` asks" in str(ambiguous.value.to_json()["next"])
+    with pytest.raises(PlatformError) as none:
+        window.choose_workgroup(Places({}), made, None, None)  # type: ignore[arg-type]
+    assert none.value.code == "no_org"
+
+
+def test_local_for_reads_the_environment(tmp_path: Path) -> None:
+    found = window.local_for({"HOME": str(tmp_path)})
+    assert (found.home, found.private.name) == (tmp_path, f"dfx-agent-{os.getuid()}")
 
 
 # --- a new task ---
@@ -285,9 +435,9 @@ def test_open_any_readable_task_and_several_side_by_side(
     window.window_open(signed_in(tool), mac.make(), second)
     assert [argv[6] for argv in mac.execs] == [f"={'w-' + task}", f"={'w-' + second}"]
     # without a terminal a Terminal window opens and runs `window open`
-    lone = Mac(tmp_path, tty=False, present={TMUX, localcmd.OSASCRIPT})
+    lone = Mac(tmp_path, tty=False, present={TMUX, window.OSASCRIPT})
     assert window.window_open(signed_in(tool), lone.make(), task)["opened"] == "terminal"
-    assert lone.calls[0][0] == localcmd.OSASCRIPT
+    assert lone.calls[0][0] == window.OSASCRIPT
     assert f'do script "{PROGRAM} window open {task}"' in lone.calls[0][2]
     # no terminal and no Terminal app: the command that opens it, nothing run
     linux = Mac(tmp_path, tty=False)
@@ -351,7 +501,7 @@ def test_log_shows_the_text_log_from_its_beginning_and_live(
     assert result["rounds"] == 2
     assert text.startswith(f"Task {task} on agent.dfx.swiss. The session runs there")
     lines = [
-        "] You wrote:\nFix the login bug\n",
+        "] Ada wrote:\nFix the login bug\n",  # the name also for the reader (the owner's rule for the window: no "You")
         "] Claude:\nDone.[2J It works.\n",  # the escape character is gone: nothing acts on the person's terminal
         "]   Read a.py\n",
         "]   Edit b.py - FAILED: no such file\n",
@@ -367,7 +517,7 @@ def test_log_shows_the_text_log_from_its_beginning_and_live(
         "] ! the session reported an error: gateway_route\n",
         "]   work VM exec running pytest\n",
         "]   work VM created wvm-00000001\n",
-        "] You wrote:\nUse PostgreSQL.\n",
+        "] Ada wrote:\nUse PostgreSQL.\n",
     ]
     positions = [text.find(line) for line in lines]
     assert -1 not in positions, [line for line, at in zip(lines, positions, strict=True) if at < 0]
@@ -390,15 +540,16 @@ def test_log_names_other_people_and_what_it_cannot_open(
     mac = Mac(tmp_path)
     window.window_log(signed_in(other), mac.make(), task, rounds=1)
     assert "wrote:\nWritten by the owner" in mac.text()
+    assert "Ada wrote:\nWritten by the owner" in mac.text()
     assert "You wrote" not in mac.text()
     view = window.View(signed_in(other), org)
-    assert view.who(bob.id) == "You"
+    assert view.who(bob.id) == "Bob"  # the reader by name too (the owner's rule for the window: no "You")
     unknown = uuid7()
-    assert view.who(unknown) == f"member {unknown[:8]}"
-    assert view.who(account.id) not in ("You", f"member {account.id[:8]}")  # the names read once, the owner's name
-    # names that cannot be read: the member's short ID
+    assert view.who(unknown) == f"author {unknown[:8]}"  # nobody of the org: only then an ID
+    assert view.who(account.id) == "Ada"
+    # names that cannot be read: the author's short ID
     broken = window.View(signed_in(other), uuid7())
-    assert broken.who(account.id) == f"member {account.id[:8]}"
+    assert broken.who(account.id) == f"author {account.id[:8]}"
     assert window.render(view, {"kind": "prompt", "ts": "", "locked": True}) == (
         "[] (a prompt this computer cannot open: the workgroup key is missing here)\n"
     )
@@ -406,7 +557,7 @@ def test_log_names_other_people_and_what_it_cannot_open(
              "body": {"text": "See the file.", "attachments": [{"object": "x"}]}}  # fmt: skip
     shown = window.render(view, files)
     when = window.clock("2026-12-02T10:00:00.000Z")  # the computer's local time, as the window's own lines
-    assert shown == f"\n[{when}] You wrote (1 file(s) attached, see the browser):\nSee the file.\n\n"
+    assert shown == f"\n[{when}] Bob wrote (1 file(s) attached, see the browser):\nSee the file.\n\n"
 
 
 def test_times_are_the_local_time_of_this_computer(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -636,7 +787,7 @@ def test_commands_run_the_window_on_this_computer(
     tool: Tool, hub: HubFake, account: User, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     mac = Mac(tmp_path, codes={"has-session": 1})
-    monkeypatch.setattr(localcmd, "local_for", lambda _environ: mac.make())
+    monkeypatch.setattr(window, "local_for", lambda _environ: mac.make())
     wg = hub.orgs[next(iter(hub.orgs))].log.state.default_wg
     code, made = tool.run("window", "new", "--wg", wg, "--text", "-", stdin="From stdin")
     assert code == 0, made
@@ -778,7 +929,7 @@ def test_with_a_real_tmux_the_task_goes_on_when_the_window_is_gone(
     program.chmod(stat.S_IRWXU)
     environ = {**tool.env, "HOME": str(short_root), "TERM": "xterm-256color", "PYTHONPATH": os.pathsep.join(sys.path)}
     execs: list[list[str]] = []
-    made = localcmd.Local(
+    made = window.Local(
         environ,
         execv=lambda _program, argv: execs.append(argv),
         exists=lambda _path: False,
@@ -788,7 +939,7 @@ def test_with_a_real_tmux_the_task_goes_on_when_the_window_is_gone(
         program=str(program),
     )
     assert window.window_open(signed_in(tool), made, task)["opened"] == "attached"
-    socket = str(localhost.socket_path(os.getuid(), short_root).parent / "window")
+    socket = str(short_root / f"dfx-agent-{os.getuid()}" / "window")
     name = f"w-{task}"
 
     def tmux(*args: str) -> subprocess.CompletedProcess[str]:
@@ -826,3 +977,113 @@ def test_with_a_real_tmux_the_task_goes_on_when_the_window_is_gone(
     assert f"/v1/tasks/{task}/prompts" in writes
     assert tool.run("task", "prompt", "--task", task, "--text", "Still there?")[0] == 0
     assert chat(tool, task)[-1] == "Still there?"
+
+
+REAL_LSOF = shutil.which("lsof")
+HOLD_LOCK = (
+    "import fcntl, os, sys, time\n"
+    "descriptor = os.open(sys.argv[1], os.O_RDWR | os.O_CREAT, 0o600)\n"
+    "fcntl.flock(descriptor, fcntl.LOCK_EX)\n"
+    "print('locked', flush=True)\n"
+    "time.sleep(600)\n"
+)
+"""The old bridge of the local sessions as it held its lock (`fcntl.flock` on `bridge.lock`) while it ran."""
+
+
+@pytest.mark.skipif(not BINARIES or REAL_LSOF is None, reason="no tmux or lsof on this machine")
+@pytest.mark.parametrize("binary", BINARIES)
+def test_with_a_real_tmux_install_ends_the_old_local_sessions(
+    short_root: Path, binary: str, tool: Tool, hub: HubFake, account: User
+) -> None:
+    """ADR-484 on a real tmux and lsof: the old private server of local sessions with a Claude Code stand-in in it and
+    the process holding the old bridge's lock end; a window on the windows' own server in the same directory goes
+    on."""
+    private = short_root / f"dfx-agent-{os.getuid()}"
+    private.mkdir(mode=0o700)
+    old, own = str(private / "tmux"), str(private / "window")
+    session = f"s-{uuid7()}"
+    for socket, name in ((old, session), (own, f"w-{uuid7()}")):
+        started = subprocess.run([binary, "-S", socket, "new-session", "-d", "-s", name, "sleep", "600"], check=False)
+        assert started.returncode == 0
+    claude = int(subprocess.run(
+        [binary, "-S", old, "list-panes", "-t", f"={session}:", "-F", "#{pane_pid}"],
+        capture_output=True, text=True, check=True,
+    ).stdout.strip())  # fmt: skip
+    bridge = subprocess.Popen(
+        [sys.executable, "-c", HOLD_LOCK, str(private / "bridge.lock")], stdout=subprocess.PIPE, text=True
+    )
+    try:
+        assert bridge.stdout is not None
+        assert bridge.stdout.readline() == "locked\n"
+        mac = window.Local(
+            {"HOME": str(short_root), "PATH": os.environ.get("PATH", "")},
+            exists=lambda path: path not in window.TMUX_CANDIDATES and os.path.exists(path),
+            which={"tmux": binary, "lsof": REAL_LSOF}.get,
+            isatty=lambda: False,
+            socket_root=short_root,
+            program="/opt/dfx/agent-platform",
+            say=lambda _text: None,
+        )
+        done = window.window_install(signed_in(tool), mac, None, None)
+        assert done["ended"] == ["local_sessions", f"bridge:{bridge.pid}"]
+        assert bridge.wait(10) == -signal.SIGTERM
+    finally:
+        bridge.kill()
+        bridge.wait()
+    assert subprocess.run([binary, "-S", old, "has-session"], capture_output=True, check=False).returncode != 0
+    wait_for(lambda: not _alive([claude]), 15)
+    assert subprocess.run([binary, "-S", own, "has-session"], capture_output=True, check=False).returncode == 0
+
+
+@dataclass
+class Org:
+    """What `View.who` reads of an organization: the verified members' names and the principals of its log."""
+
+    members: dict[str, str]
+    principals: list[tuple[str, str, str | None]]
+    sources: dict[str, dict[str, str | None]] = field(default_factory=dict)
+    calls: list[str] = field(default_factory=list)
+
+    def names(self, org: str) -> Any:
+        self.calls.append(org)
+        sources = {member: self.sources.get(member, {"source": "own", "by": None}) for member in self.members}
+        return argparse.Namespace(members=self.members, sources=sources)
+
+    def org_log(self, org: str) -> Any:
+        found = [argparse.Namespace(id=id_, kind=kind, parent=parent) for id_, kind, parent in self.principals]
+        return argparse.Namespace(state=argparse.Namespace(principals={item.id: item for item in found}))
+
+
+def test_authors_are_named_like_the_web_app_an_agent_by_its_person_the_platform_by_its_name() -> None:
+    """The first prompt of a window's task is written by the agent the person paired on the Mac: the window names the
+    person, as the web app does, never the agent's ID; a device writes for the platform. An ID only without a name."""
+    person, agent, device, unnamed, orphan, nameless_agent = (uuid7() for _ in range(6))
+    given = uuid7()
+    org = Org(
+        {person: "TaprootFreak", given: "Grace"},  # an admin gave `given` its name
+        [
+            (person, "user", None),
+            (agent, "agent", person),
+            (device, "device", None),
+            (unnamed, "user", None),
+            (nameless_agent, "agent", unnamed),
+            (orphan, "agent", None),
+            (given, "user", None),
+        ],
+        {given: {"source": "admin", "by": person}},
+    )
+    view = window.View(org, "org")  # type: ignore[arg-type]
+    assert view.who(agent) == "TaprootFreak"
+    assert view.who(person) == "TaprootFreak"
+    assert view.who(device) == "agent.dfx.swiss"
+    assert view.who(unnamed) == f"member {unnamed[:8]}"
+    assert view.who(nameless_agent) == f"agent of member {unnamed[:8]}"
+    assert view.who(orphan) == f"agent {orphan[:8]}"
+    assert view.who(given) == "Grace (provisional)"  # as the web app marks a name an admin gave (ADR-073)
+    stranger = uuid7()
+    assert view.who(stranger) == f"author {stranger[:8]}"
+    assert org.calls == ["org"]  # the names are read once per window
+    prompt = {"kind": "prompt", "ts": "2026-12-03T07:50:00.000Z", "author": agent, "body": {"text": "Fix the login."}}
+    shown = window.render(view, prompt)
+    assert "TaprootFreak wrote:\nFix the login." in shown
+    assert agent[:8] not in shown

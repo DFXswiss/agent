@@ -19,14 +19,24 @@ and an optional value (versions, counts, seconds; never a secret). The order is 
 - `golden_disk` (HOT-38): ok `measured` (value: MiB of all golden instances); warn `unused` (value: the goldens the
   clean-up removes: neither current nor previous, no VM, not being built).
 - `landlock`: ok for Landlock ABI >= 4 in the golden's build record; warn `record_missing`; fail for ABI < 4.
-- `hardware_only` (rule E-53, ADR-538 section 6): a runner device is only hardware. Ok `clean` when nothing of a
+- `login_cli`: the host program of the subscription login (`LOGIN_ARGV`, default `claude setup-token`, 05 section
+  11.2), looked up with the login's own `relay.resolve` in the daemon's `PATH` (the `PATH` of the installed
+  LaunchDaemon plist; without a plist the caller's); fail `login_cli_missing` when it is missing or cannot be
+  executed. For the default command `claude --version` runs with a time limit in a temporary directory with the
+  login's allow-list environment (`relay.login_env`; no profile of an account is read): fail `login_cli_missing` when
+  it cannot start or exits with a failure; ok with the version when it equals the Claude Code pin of the golden build
+  (`images/versions.json` through `golden.load_source`); warn `version_mismatch` (value: the version found),
+  `version_unknown` (no answer within the limit, or no version in the output) or `pin_missing` (the pin cannot be
+  read; value: the version found). A different `LOGIN_ARGV` (a test double) is only checked for being executable: ok
+  `executable`. It stays until the strip of ADR-538 (step P6), while the login still runs on the device.
+- `hardware_only` (rule E-55, ADR-538 section 6): a runner device is only hardware. Ok `clean` when nothing of a
   credential function is left on the device; warn `credential_functions` otherwise, the value naming each item left
   (never a value of it): `setting:<NAME>` for every setting of `CREDENTIAL_SETTINGS` set in the caller's environment or
   in the installed LaunchDaemon plist, `program:<name>` for every login program of `LOGIN_PROGRAMS` in the daemon's
   `PATH` (the plist's, without a plist the caller's), `extra:login` while the `login` extra is importable,
-  `browser:chromium` while `<home>/ms-playwright` exists, and `store:<table>` for every table of `CREDENTIAL_TABLES`
-  with a row and `store:scope_key` for a held credential or platform key. It warns until the strip of ADR-538 step P6
-  and is the proof of that strip.
+  `browser:chromium` while `<home>/ms-playwright` (`login.profile.BROWSERS_DIR`) exists, and `store:<table>` for every
+  table of `CREDENTIAL_TABLES` with a row and `store:scope_key` for a held credential or platform key. It warns until
+  the strip of ADR-538 step P6 and is the proof of that strip.
 - `hub`: ok when a signed `GET /v1/device/state` verifies with the pinned hub key (value `active` or
   `pending_certification`); not enrolled: warn `not_enrolled` when `GET /v1/config` answers; fail with the closed code
   otherwise (`hub_unreachable`, `response_unsigned`, `key_revoked`, ...).
@@ -64,6 +74,9 @@ and an optional value (versions, counts, seconds; never a secret). The order is 
 - `open_files` (HOT-61): the soft limit of open files the daemon set at its last start and its need
   (`agent_runner.files`, stored under `files.STATE_KEY`); ok `enough`, fail `too_small` (the limit is below the need),
   warn `unknown` (no daemon start of this version yet, or the store cannot be read); value `limit=<n>,need=<n>`.
+- `workvm_queue` (owner, 2026-12-03): ok `empty` / `moving`, fail `stuck` when a work VM request has waited longer
+  than 60 s (value `waiting=<n>,oldest_s=<s>`); warn `unknown` without the store. The release's operational check
+  runs it after the restart; the runner log names what held a request back (`runner.alert workvm_start_wait`).
 - `sync`: ok when nothing waits for an operator; one fail per marker: `device_revoked`, `sync_fatal`
   (`origin_seq_conflict`, ...), `platform_stopped`, `org_stopped`. An `origin_seq_conflict` a power cut left behind
   repairs itself (`sync.push`); a `sync_fatal` is therefore a real conflict.
@@ -76,11 +89,15 @@ keeps its in-memory state, so it takes effect at the next daemon start.
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import json
 import os
 import re
 import secrets
 import shutil
+import signal
+import subprocess
+import tempfile
 import time
 import uuid
 from collections.abc import Callable, Mapping
@@ -94,22 +111,25 @@ import psycopg
 from psycopg import sql
 
 from agent_runner import files
-from agent_runner.config import PREFIX, Config
+from agent_runner.config import DEFAULT_LOGIN_ARGV, PREFIX, Config
 from agent_runner.encoding import b64u_decode
 from agent_runner.enroll.platform import fetch_hub_config
 from agent_runner.errors import RunnerError
 from agent_runner.github import operator as operator_github
 from agent_runner.identity import Identity
 from agent_runner.install.layout import RUNNER_PROCESS_TYPE
-from agent_runner.login.profile import extra_installed
+from agent_runner.login.profile import BROWSERS_DIR, extra_installed
+from agent_runner.login.relay import LoginFailed, login_env, resolve
 from agent_runner.model.operator import IGNORED, USABLE, Pool, configured
 from agent_runner.store import pool as store_pool
 from agent_runner.sync.http import HubClient, HubRefusal, HubTransportError
 from agent_runner.sync.outbox import LOCK_ID as OUTBOX_LOCK_ID
+from agent_runner.vm import golden as golden_module
 from agent_runner.vm import guest_stand
 from agent_runner.vm import lima as lima_module
 from agent_runner.workvm import firewall, volume
 from agent_runner.workvm.accounts import HOME_ROOT, VOLUME_NAME
+from agent_runner.workvm.manager import SLOW_QUEUE_SECONDS
 
 OK = "ok"
 WARN = "warn"
@@ -124,8 +144,14 @@ OPERATOR_KEYS = ("sync_fatal", "platform_stopped")
 ORG_STOPPED = "org_stopped_"
 REVOKED = "device_revoked"
 REMOVED = "device_removed"
-HARDWARE_ONLY = "hardware_only"
+LOGIN_CLI = "login_cli"
 OPERATOR_SUBSCRIPTIONS = "operator_subscriptions"
+LOGIN_VERSION_TIMEOUT_S = 10.0
+_CLI_VERSION_RE = re.compile(r"(?<![\w.])(\d+\.\d+\.\d+(?:-[0-9A-Za-z]+(?:\.[0-9A-Za-z]+)*)?)(?![\w.-])")
+"""The first `X.Y.Z[-pre]` of `claude --version` (`2.1.330 (Claude Code)`)."""
+FAILED_EXIT = "failed"
+"""`login_cli_version`: the command ended with a failure exit."""
+HARDWARE_ONLY = "hardware_only"
 CREDENTIAL_SETTINGS = (
     "OPENROUTER_KEY_FILE",
     "OPENROUTER_MANAGEMENT_KEY_FILE",
@@ -150,8 +176,6 @@ CREDENTIAL_SETTINGS = (
 """The settings of credential functions that ADR-538 section 6 moves to the central executor."""
 LOGIN_PROGRAMS = ("claude",)
 """Login programs a runner device does not need (ADR-538 section 1)."""
-BROWSER_DIR = "ms-playwright"
-"""The Chromium of the mailbox automation below the runner home (`login.profile`)."""
 CREDENTIAL_TABLES = (
     "credential_cache",
     "github_identity_cache",
@@ -159,10 +183,14 @@ CREDENTIAL_TABLES = (
     "subscription_cache",
     "subscription_renewal",
     "operator_binding",
+    "operator_github_user",
+    "mailbox_seen",
     "dfx_key",
     "dfx_key_issued",
 )
-"""Store tables that hold credentials or their state; with `scope_key` rows of the scopes `cred` and `platform`."""
+"""Store tables that hold credentials or the state of a credential function (tokens, records, bindings of the operator
+pool, the operator's GitHub users, the seen mailbox records, DFX keys); with them the `scope_key` rows of the scopes
+`cred` and `platform` (ADR-538 section 6)."""
 _MS_TIME_RE = re.compile(r"(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2}):(\d{2})\.(\d{3})Z")
 
 
@@ -176,12 +204,13 @@ class Check:
 
 @dataclass
 class DoctorOptions:
-    """Injectable parts (tests): hub transport, wall clock, `limactl` runner (default: the one on `PATH`), whether the
-    `login` extra is importable."""
+    """Injectable parts (tests): hub transport, wall clock, `limactl` runner (default: the one on `PATH`), time limit
+    of the login command's version query, whether the `login` extra is importable."""
 
     transport: httpx.AsyncBaseTransport | None = None
     wall: Callable[[], float] = time.time
     limactl: lima_module.LimactlRun | None = None
+    login_timeout: float = LOGIN_VERSION_TIMEOUT_S
     login_extra: Callable[[], bool] = extra_installed
     volume: Callable[[], volume.Volume | None] = field(default_factory=lambda: find_volume)
     fstab: Callable[[], str | None] = field(default_factory=lambda: read_fstab)
@@ -217,8 +246,31 @@ class StoreFacts:
     """`application_name` -> (connections not idle, connections waiting for the outbox lock) of the running daemon."""
     goldens: list[guest_stand.GoldenUse] = field(default_factory=list)
     """Every golden version with its VMs and disk space (`vm.guest_stand.golden_uses`, HOT-38)."""
+    workvm_waiting: tuple[int, int] = (0, 0)
+    """The work VM requests waiting in the queue now (`runner.workvm_wait` without a hold) and the seconds the oldest of
+    them has waited."""
     credentials: list[str] = field(default_factory=list)
-    """The credential tables with a row (`CREDENTIAL_TABLES`, then `scope_key`), rule E-53."""
+    """The credential tables with a row (`CREDENTIAL_TABLES`, then `scope_key`), rule E-55."""
+
+
+WORKVM_QUEUE = "workvm_queue"
+
+
+def check_workvm_queue(facts: StoreFacts) -> Check:
+    """`workvm_queue` (owner, 2026-12-03: no session waits minutes for a work VM; the release's operational check runs
+    it after the restart): ok `empty` when no work VM request waits, ok `moving` while the oldest has waited at most
+    `SLOW_QUEUE_SECONDS` (the bound of the runner's own alarm), fail `stuck` when it waited longer (value
+    `waiting=<n>,oldest_s=<s>`); warn `unknown` when the store cannot be read. The runner log names what held it back
+    (`runner.alert workvm_start_wait`)."""
+    if not facts.reachable:
+        return Check(WORKVM_QUEUE, WARN, "unknown")
+    waiting, oldest = facts.workvm_waiting
+    value = f"waiting={waiting},oldest_s={oldest}"
+    if waiting == 0:
+        return Check(WORKVM_QUEUE, OK, "empty", value)
+    if oldest > SLOW_QUEUE_SECONDS:
+        return Check(WORKVM_QUEUE, FAIL, "stuck", value)
+    return Check(WORKVM_QUEUE, OK, "moving", value)
 
 
 def check_os(platform: str) -> Check:
@@ -274,22 +326,28 @@ def read_store(dsn: str | None, lima_home: Path | None = None) -> StoreFacts:
                 )
             }
             goldens = [] if lima_home is None else guest_stand.golden_uses(conn, lima_home)
+            waiting = conn.execute(
+                "SELECT count(*), COALESCE(EXTRACT(EPOCH FROM now() - min(since)), 0)::bigint"
+                " FROM runner.workvm_wait WHERE until IS NULL AND kind <> 'session'"
+            ).fetchone()
             credentials = held_credentials(conn)
     except psycopg.Error:
         return StoreFacts()
+    assert waiting is not None  # an aggregate always has its row
     return StoreFacts(
         reachable=True,
         golden=None if row is None else str(row[0]),
         state=state,
         connections=connections,
         goldens=goldens,
+        workvm_waiting=(int(waiting[0]), int(waiting[1])),
         credentials=credentials,
     )
 
 
 def held_credentials(conn: psycopg.Connection[Any]) -> list[str]:
     """The credential tables of the store that hold a row (`CREDENTIAL_TABLES`), then `scope_key` when a credential key
-    or a platform key is held (rule E-53)."""
+    or a platform key is held (rule E-55)."""
     held = []
     for table in CREDENTIAL_TABLES:
         query = sql.SQL("SELECT EXISTS (SELECT 1 FROM runner.{})").format(sql.Identifier(table))
@@ -371,6 +429,68 @@ def check_landlock(facts: StoreFacts, records: Path) -> Check:
     return Check("landlock", OK if abi >= MIN_LANDLOCK_ABI else FAIL, "abi", abi)
 
 
+def login_cli_version(program: str, timeout: float) -> str | None:
+    """The version `program --version` reports, run like the login: in a new temporary directory (0700, removed
+    afterwards) with `relay.login_env` as the complete environment and its own process group. `FAILED_EXIT` for a
+    failure exit; None when it does not end within `timeout` seconds (the group is killed; a descendant that left the
+    group and keeps the output open is waited for once more as long, then left) or prints no version; `OSError` when
+    it cannot be started."""
+    with tempfile.TemporaryDirectory(prefix="agent-runner-doctor-") as temporary:
+        workdir = Path(temporary)
+        for sub in ("home", "config", "tmp"):
+            (workdir / sub).mkdir(mode=0o700)
+        with subprocess.Popen(
+            [program, "--version"],
+            cwd=workdir,
+            env=login_env(workdir, program),
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.DEVNULL,
+            start_new_session=True,
+        ) as process:
+            try:
+                output, _ = process.communicate(timeout=timeout)
+            except subprocess.TimeoutExpired:
+                with contextlib.suppress(ProcessLookupError):
+                    os.killpg(process.pid, signal.SIGKILL)
+                with contextlib.suppress(subprocess.TimeoutExpired):
+                    process.communicate(timeout=timeout)
+                return None
+    if process.returncode != 0:
+        return FAILED_EXIT
+    match = _CLI_VERSION_RE.search(output.decode("utf-8", "replace"))
+    return None if match is None else match.group(1)
+
+
+def golden_pin(template: Path | None) -> str | None:
+    """The Claude Code version the golden build pins (the same source as `image build`); None when unreadable."""
+    try:
+        return golden_module.load_source(template).claude_version
+    except RunnerError:
+        return None
+
+
+def check_login_cli(config: Config, search_path: str, timeout: float) -> Check:
+    try:
+        program = resolve(config.login_argv, search_path)[0]
+    except LoginFailed:
+        return Check(LOGIN_CLI, FAIL, "login_cli_missing")
+    if config.login_argv != DEFAULT_LOGIN_ARGV:
+        return Check(LOGIN_CLI, OK, "executable")
+    try:
+        found = login_cli_version(program, timeout)
+    except OSError:
+        found = FAILED_EXIT
+    if found == FAILED_EXIT:
+        return Check(LOGIN_CLI, FAIL, "login_cli_missing")
+    if found is None:
+        return Check(LOGIN_CLI, WARN, "version_unknown")
+    pin = golden_pin(config.golden_template)
+    if pin is None:
+        return Check(LOGIN_CLI, WARN, "pin_missing", found)
+    return Check(LOGIN_CLI, OK, "version", found) if found == pin else Check(LOGIN_CLI, WARN, "version_mismatch", found)
+
+
 def _present(path: Path) -> bool:
     """Whether `path` exists; a path that cannot be examined counts as present (it may still hold the browser)."""
     try:
@@ -385,12 +505,12 @@ def _present(path: Path) -> bool:
 def check_hardware_only(
     env: Mapping[str, str], search_path: str, home: Path, facts: StoreFacts, login_extra: Callable[[], bool]
 ) -> Check:
-    """Rule E-53: what of a credential function is left on this device (module docstring)."""
+    """Rule E-55: what of a credential function is left on this device (module docstring)."""
     left = [f"setting:{name}" for name in CREDENTIAL_SETTINGS if env.get(PREFIX + name, "")]
     left += [f"program:{name}" for name in LOGIN_PROGRAMS if shutil.which(name, path=search_path) is not None]
     if login_extra():
         left.append("extra:login")
-    if _present(home / BROWSER_DIR):
+    if _present(home / BROWSERS_DIR):
         left.append("browser:chromium")
     left += [f"store:{table}" for table in facts.credentials]
     if left:

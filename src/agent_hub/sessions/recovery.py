@@ -11,11 +11,11 @@ not help either does the task count as stuck (it stays `failed` with the reason,
 (`agent_hub.sessions.transitions.apply`, before the failure is stored; the watchdog after it ended the session) and
 decides; `start(...)` creates the attempt after the failure is stored:
 
-- **When.** The failed session is the newest main session of an open task, not a local session on its starter's own
-  Mac (ADR-308: that Mac is no platform resource), and no user stopped it (audit `session.control` `stop`) and it was
-  not `stopping`. `model_access_unavailable` counts only when the owner holds a model credential (then the platform
-  could not use it: a lost or unreadable model sign-in); without one the owner must connect one first and the
-  existing attempt after the owner's credential write applies (`agent_hub.sessions.model_retry`, ADR-079).
+- **When.** The failed session is the newest main session of an open task, and no user stopped it (audit
+  `session.control` `stop`) and it was not `stopping`. `model_access_unavailable` counts only when the owner holds a
+  model credential (then the platform could not use it: a lost or unreadable model sign-in); without one the owner
+  must connect one first and the existing attempt after the owner's credential write applies
+  (`agent_hub.sessions.model_retry`, ADR-079).
 - **What it takes** (like the successor after a device failure, `agent_hub.sessions.failover`): the failed session's
   undelivered prompts in event order and, when its turn was running (`working`, not interrupted by a user), its last
   accepted prompt again first - stored once as `redeliver_event_id` of the failed session, and the attempt is marked
@@ -108,11 +108,11 @@ class Plan:
 
 
 def _eligible(connection: Connection, session_id: UUID) -> bool:
-    """The session is the newest main session of its task and not a local session."""
+    """The session is the newest main session of its task."""
     row = cast(
         tuple[bool],
         connection.execute(
-            "SELECT s.depth = 0 AND NOT s.local_session AND s.id = (SELECT n.id FROM hub.session n"
+            "SELECT s.depth = 0 AND s.id = (SELECT n.id FROM hub.session n"
             " WHERE n.task_id = s.task_id AND n.depth = 0 ORDER BY n.created_at DESC, n.id DESC LIMIT 1)"
             " FROM hub.session s WHERE s.id = %s",
             (session_id,),

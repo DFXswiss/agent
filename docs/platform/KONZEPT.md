@@ -112,8 +112,8 @@ Eine einladungsbasierte, verschlüsselte Plattform für KI-gestützte Aufgaben. 
 - <a id="k-6-b3"></a>`agent.dfx.swiss` muss auch auf dem Smartphone den aktuellen Zustand und zeitlich präzise Ereignisse anzeigen.
 - <a id="k-6-b4"></a>Jede Aktion, Änderung und Ausführung wird nachvollziehbar protokolliert: Akteur, Zeitpunkt, Task, Session, Workgroup, Gerät, Ziel, Ergebnis und Änderungen.
 - <a id="k-6-b5"></a>Vorgeschlagenes technisches Prinzip: **Append-only Event-Log** mit Wiederholung nach Verbindungsunterbrüchen; absolute verzögerungsfreie Netzwerksynchronisierung ist nicht garantierbar.
-- <a id="k-6-b6"></a>Standardansicht: Chat mit Prompts und Ergebnissen.
-- <a id="k-6-b7"></a>Zusätzliche **native Claude-Code-Session-Ansicht**: vollständige Live-Terminalausgabe und Historie, ausdrücklich **read-only**. Prompts werden nur über die Standardansicht eingegeben.
+- <a id="k-6-b6"></a>Standardansicht: Chat mit Prompts und Ergebnissen. (Geändert durch [E-43](#e-43): am 2026-11-27 zur Ansicht „Claude Code“, am 2026-12-02 zum Task selbst, Tab „Details“: „wenn ich sage gib mir den link zum task dann will ich den task, nicht claude code“ – „nein, ich will dass es der default der plattform so macht“.)
+- <a id="k-6-b7"></a>Zusätzliche **native Claude-Code-Session-Ansicht**: vollständige Live-Terminalausgabe und Historie, ausdrücklich **read-only**. Prompts werden nur über die Standardansicht eingegeben. (Seit [E-43](#e-43) über das eine Eingabefeld der Ansicht „Claude Code“ oder des Chats; die Standardansicht ist seit 2026-12-02 der Tab „Details“, der kein Eingabefeld hat.)
 
 <a id="k-7"></a>
 
@@ -1036,8 +1036,9 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   zwingend ein Fable 5.2 agent bauen, er soll sich dabei ansehen was agent kann und selber entscheiden wir man das am
   besten vermakrtet und präsentiert“
 - **Bezug:** stellt der Anmeldung ([§1](#k-1)) eine öffentliche Seite voran. Einzelheiten: Auslegung [A23](#a-23).
-- **Umsetzung:** in Arbeit – Aufgabe auf agent mit Fable 5.2. Die Plattform kennt noch keine Modellwahl je Task; das
-  Modell kam über die Modellvorgabe des Auftraggebers, die Sitzung hat es bestätigt.
+- **Umsetzung:** teils – die Seite ist gebaut ([spec/06-web.md §2.4a](spec/06-web.md#24a-landing-page));
+  der Weg in die App liegt unter `/app`. Wer sie mit welchem Modell baut, regelt seit 2026-12-03 [E-53](#e-53); die
+  Überarbeitung mit Fable 5.2 ist offen. Die Plattform kennt noch keine Modellwahl je Task.
 
 <a id="e-43"></a>
 
@@ -1050,21 +1051,32 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   oder Chat-Blasen; die Navigation ist eine schlanke Leiste. Es gibt genau ein Eingabefeld: es sieht aus wie die
   Eingabebox von Claude Code und steht an ihrer Stelle, darunter die Statuszeile der TUI. Enter sendet, Umschalt+Enter
   macht einen Zeilenumbruch, Esc unterbricht den laufenden Turn. Auch auf dem Handy wie ein Terminal, lesbar, die
-  Eingabe unten. Eingaben bleiben signierte Prompts; das Terminal selbst nimmt keine Tastendrücke an. Der Chat bleibt
-  als zweite Ansicht.
+  Eingabe unten. Eingaben über dieses Eingabefeld bleiben signierte Prompts. Der Chat bleibt als zweite Ansicht. (Der
+  frühere Satz „das Terminal selbst nimmt keine Tastendrücke an“ ist mit [E-52](#e-52) aufgehoben.)
 - **Wortlaut:** „ich will auf agent.dfx.swiss die selbe UI Ansicht haben wenn ich eine Claude Session starte wie wenn
   ich claude local starten würde“ und, auf die Wahl zwischen Terminal-Ansicht mit Eingabefeld (A), Chat im
   Claude-Code-Stil (B) und echt interaktivem Terminal (C): „A, das allererste Eingabefeld bleibt wie es heute ist, dann
   wird eine neue Session in einer VM angelegt und von da an soll alles im Claude Code UI Style angezeigt werden“; am
   Abend als Abnahme: „es soll wirklich gleich aussehen wie das claude terminal, im browser“
 - **Bezug:** ändert [§6 Punkt 6](#k-6-b6) (Standardansicht: Chat) – Standardansicht ist jetzt die Terminalansicht
-  von [§6 Punkt 7](#k-6-b7) mit dem Eingabefeld an der Stelle der Eingabebox; §6 Punkt 7 gilt weiter: die
-  Terminalansicht bleibt read-only, Prompts kommen nur über dieses Eingabefeld. Ein echt interaktives Terminal (C) hat
-  der Auftraggeber nicht gewählt; was deshalb anders bleibt als lokal (Scrollen in der TUI, Tasten wie Umschalt+Tab,
-  Pfeiltasten, Slash-Befehle), nennt [ADR-105](adr/105-claude-code-view-as-task-default.md) („What stays different“).
+  von [§6 Punkt 7](#k-6-b7) mit dem Eingabefeld an der Stelle der Eingabebox. Dass die Terminalansicht read-only bleibt
+  und Prompts nur über dieses Eingabefeld kommen, galt bis [E-52](#e-52) und ist dort aufgehoben. Ein echt
+  interaktives Terminal (C) hat der Auftraggeber hier nicht gewählt und es ist nicht gebaut; was deshalb anders bleibt
+  als lokal (Scrollen in der TUI, Tasten wie Umschalt+Tab, Pfeiltasten, Slash-Befehle), nennt
+  [ADR-105](adr/105-claude-code-view-as-task-default.md) („What stays different“) – seit E-52 nicht mehr verboten,
+  sondern nur nicht gebaut.
 - **Umsetzung:** gebaut – Task-Tab „Claude Code“ ([ADR-105](adr/105-claude-code-view-as-task-default.md),
   [spec/06-web.md](spec/06-web.md) §5.2a, Nachweis [acceptance/E-43](acceptance/E-43/README.md)); seit
   [E-46](#e-46) zeigt der Tab das Textprotokoll im Stil von Claude Code statt der Terminalaufzeichnung.
+- **Änderung 2026-12-02 (Standardansicht):** Der Link eines Tasks ohne Tab öffnet den Task selbst, nicht mehr
+  „Claude Code“: Standard und erster Tab der Task-Seite ist „Details“ (der Task als Ticket, [spec/06-web.md](spec/06-web.md)
+  §5.2b); „Claude Code“ wählt man als Tab (`?tab=terminal`), und wer einen Agenten startet, landet dort. Das gilt für
+  jeden Link auf einen Task (App, Benachrichtigungen, Mails, Werkzeuge, von außen eingefügt); Links mit Tab öffnen
+  weiter diesen Tab. Wortlaut: „wenn ich sage gib mir den link zum task dann will ich den task, nicht claude code“ und
+  auf das Angebot, Links mit `?tab=details` zu verteilen: „nein, ich will dass es der default der plattform so macht“.
+  Damit ändert sich die Standardansicht von [§6 Punkt 6](#k-6-b6) erneut; das Aussehen und die Bedienung des Tabs
+  „Claude Code“ bleiben, wie oben festgelegt ([ADR-105](adr/105-claude-code-view-as-task-default.md), Nachtrag vom
+  2026-12-02).
 
 <a id="e-44"></a>
 
@@ -1122,9 +1134,14 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
 - **Umsetzung:** gebaut – Aufzeichnung in Gast, Runner, Hub und Web entfernt; der Tab „Claude Code“ und die
   Session-Ansicht zeigen das Textprotokoll; vorhandene Aufzeichnungen löscht der Gast beim Start (Journal,
   `terminal.cast`), der Runner vor seinem ersten Push (Outbox) und der Hub mit `agent-hub storage-cleanup --phase
-  terminal` aus #329 (HOT-37 Teil 2); lokale Sessions sind nach [E-47](#e-47) Text (Textprotokoll und Texteingabe,
-  [ADR-308](adr/308-local-agent-desktop-launcher.md)); die Prüfung gegen Rückfall ist
+  terminal` aus #329 (HOT-37 Teil 2); lokale Sessions waren nach [E-47](#e-47) Text (Textprotokoll und Texteingabe,
+  [ADR-308](adr/308-local-agent-desktop-launcher.md); entfernt nach [E-51](#e-51)); die Prüfung gegen Rückfall ist
   `tests/platform/test_text_only.py` ([contracts/changes/E-46.md](../../contracts/changes/E-46.md)).
+- **Klarstellung (2026-12-04):** Verboten sind nur das Aufzeichnen und das Speichern von Bildschirm-, Terminal- oder
+  Videoinhalten. Die Live-Übertragung von Terminaltext (Zeichen und Farben, etwa tmux über SSH), die nirgends
+  gespeichert wird, ist erlaubt. Auf die Erklärung, dass tmux den Bildschirm als Text überträgt und nie speichert,
+  sagte der Auftraggeber: „ja mach, pr ohne review“. REVIEW.md („Text only (E-46)“) hatte die Regel auf
+  „records, transmits or stores“ ausgeweitet und folgt wieder diesem Wortlaut.
 
 <a id="e-47"></a>
 
@@ -1156,14 +1173,18 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   > - Eine Auswahl bestehender Sessions beim Start ist nicht Bestandteil von V1. Jeder Doppelklick startet eine neue
   >   Session.
 - **Bezug:** folgt [E-46](#e-46) (nur Text): auf agent.dfx.swiss weder Terminalansicht noch Tastaturweg, die
-  Steuerung im Browser ist eine Texteingabe; damit bleibt [§6 Punkt 7](#k-6-b7) (kein Tastaturweg ins Terminal) auch
-  für lokale Sessions gewahrt. Ergänzt [§3 Punkt 5](#k-3-b5) (Ausführung in Lima-VMs) und
+  Steuerung im Browser ist eine Texteingabe; damit blieb [§6 Punkt 7](#k-6-b7) (kein Tastaturweg ins Terminal) auch
+  für lokale Sessions gewahrt (dieses Verbot ist mit [E-52](#e-52) aufgehoben). Ergänzt [§3 Punkt 5](#k-3-b5) (Ausführung in Lima-VMs) und
   [§10](#k-10) (Harness und Ausführungsverbot) um die lokale Session auf dem Rechner des Nutzers, für den das
   Ausführungsverbot nach [A3](#a-3) nicht gilt; nutzt das eigene Gerät von [Idee 35](#k-idee-35). Für Sessions in
   Plattform-VMs gelten §6 Punkt 7 und §10 unverändert. Präzisiert [E-32](#e-32) („nichts läuft lokal“): die
   lokale Session ist eine Arbeitsweise, die der Nutzer mit dem Doppelklick wählt.
-- **Umsetzung:** gebaut – [ADR-308](adr/308-local-agent-desktop-launcher.md) (LCL-01); nach E-46 auf Textprotokoll
-  und Texteingabe umgestellt (LCL-02).
+- **Umsetzung:** **ersetzt durch [E-51](#e-51)** (2026-12-02, der Owner auf die Frage nach dem Icon „DFX Agent“: „das
+  kann weg“): Die lokale Session ist entfernt, das Programm „DFX Cloud Task“ tritt an die Stelle ihres Icons
+  ([ADR-484](adr/484-cloud-task-window.md), Abschnitt „The local session is removed“; `window install` beendet, was von
+  ihr auf dem Rechner übrig ist, der Hub beendet ihre noch laufenden Sessions mit dem Grund `local_session_removed`).
+  Vorher gebaut – [ADR-308](adr/308-local-agent-desktop-launcher.md) (LCL-01, jetzt abgelöst); nach E-46 auf
+  Textprotokoll und Texteingabe umgestellt (LCL-02).
 
 <a id="e-49"></a>
 
@@ -1250,21 +1271,21 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
 
   und davor: „ich will meinen mac freihalten und über tmux eine claude session steuern die auf agent […] läuft aber
   eben genau nicht auf meinem gerät“
-- **Bezug:** ergänzt [E-47](#e-47) um die Cloud-Variante: Die lokale Session (eigenes Claude Code auf dem eigenen
-  Rechner) bleibt als eigene Arbeitsweise mit ihrem Icon bestehen; das neue Programm ist ein zweites Icon. Folgt
+
+  und am selben Tag, auf die Frage, ob das Icon „DFX Agent“ der lokalen Session (E-47) vorerst bleibt: „das kann weg“
+- **Bezug:** **ersetzt [E-47](#e-47)**: Die lokale Session (eigenes Claude Code auf dem eigenen Rechner, das Icon
+  „DFX Agent“, die Bridge und ihre Befehle) wird entfernt; das neue Programm tritt an die Stelle ihres Icons. Folgt
   [E-46](#e-46): Das Fenster zeigt das Textprotokoll der Session, das die Plattform ohnehin als Text speichert und
   überträgt; es wird nichts aufgezeichnet, kein Bildschirm- oder Terminalinhalt verlässt den Rechner oder die VM.
-  **Ändert [§6 Punkt 7](#k-6-b7) in der Form von [E-43](#e-43)** (zur Bestätigung mit dem Merge): Nach E-43 ist die
-  Standardansicht das Textprotokoll im Stil von Claude Code mit genau einem Eingabefeld, und Prompts kommen nur über
-  dieses Eingabefeld. Das Fenster ist eine zweite Darstellung genau dieser Standardansicht ausserhalb des Browsers –
-  Textprotokoll oben, eine Eingabezeile unten –, nicht die Terminalansicht der Session; ein Prompt aus der
-  Eingabezeile ist derselbe signierte Prompt wie aus dem Eingabefeld im Browser (dieselbe Route, dieselben Rechte,
-  dieselbe Warteschlange), ein Tastaturweg ins Terminal der Session entsteht nicht. Damit gibt es eine zweite Stelle,
-  an der Prompts eingegeben werden; „nur über dieses Eingabefeld“ wird um die Eingabezeile des Fensters erweitert.
-  **Betrifft [E-47](#e-47)** (ebenfalls zur Bestätigung): Dort steht „Für Sessions in Plattform-VMs gelten §6 Punkt 7
-  und §10 unverändert“; für §6 Punkt 7 gilt das mit E-51 nur noch mit der genannten Erweiterung, §10 bleibt
+  Das Fenster ist eine zweite Darstellung der Ansicht „Claude Code“ von [E-43](#e-43) (seit 2026-12-02 nicht mehr die
+  Standardansicht, das ist der Tab „Details“) ausserhalb des Browsers – Textprotokoll oben, eine Eingabezeile unten –;
+  ein Prompt aus der Eingabezeile ist derselbe signierte Prompt wie aus dem Eingabefeld im Browser (dieselbe Route,
+  dieselben Rechte, dieselbe Warteschlange). Dass Prompts damit an einer zweiten Stelle eingegeben werden, ist kein
+  Widerspruch mehr: Das Verbot von [§6 Punkt 7](#k-6-b7) (read-only, Prompts nur über die Standardansicht) ist mit
+  [E-52](#e-52) entschieden aufgehoben, ebenso der Satz von [E-47](#e-47) „Für Sessions in Plattform-VMs gelten §6
+  Punkt 7 und §10 unverändert“ für §6 Punkt 7; §10 bleibt
   unverändert. Esc zum Unterbrechen (E-43) hat das Fenster nicht; unterbrochen wird wie bisher im Browser oder mit
-  `session interrupt`. **Ein Unterschied im Vermerk** (ebenfalls zur Bestätigung): Das Fenster ist das Agentenwerkzeug
+  `session interrupt`. **Ein Unterschied im Vermerk** (zur Bestätigung mit dem Merge, als einziger Punkt): Das Fenster ist das Agentenwerkzeug
   der Person, und der Hub vermerkt jeden Prompt, der über deren Agenten kommt, als `via_agent` – in der Warteschlange
   und in der Absenderzeile der Session („kam über ihren Agenten“). Autor, Rechte, Warteschlange und Wirkung sind
   dieselben wie im Browser ([E-49](#e-49): dass ein Eingriff über den Agenten kam, darf angezeigt werden); sollen
@@ -1274,11 +1295,74 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   Rechner braucht das gekoppelte Agentenwerkzeug.
 - **Umsetzung:** gebaut – [ADR-484](adr/484-cloud-task-window.md) (CLD-01): `agent-platform window install` legt das
   Programm „DFX Cloud Task“ auf den Schreibtisch, `window new` legt den Task an, `window open` öffnet das Fenster
-  wieder; die Änderung von §6 Punkt 7 bestätigt der Auftraggeber mit dem Merge.
+  wieder; §6 Punkt 7 ist mit [E-52](#e-52) entschieden, mit dem Merge zu bestätigen bleibt nur der Vermerk
+  `via_agent`. Die lokale Session von E-47 ist
+  entfernt (ADR-484, Abschnitt „The local session is removed“): `window install` entfernt das Icon „DFX Agent“ und
+  beendet den alten tmux-Server der lokalen Sessions mit ihrem Claude Code und die alte Bridge; der Hub beendet noch
+  laufende lokale Sessions mit dem Grund `local_session_removed` (Migration `0076_local_sessions_removed`).
+
+<a id="e-52"></a>
+
+### E-52 – Direkt ins Terminal einer Plattform-Session zu tippen ist nicht mehr verboten
+
+- **Datum:** 2026-12-02
+- **Regel:** Das Verbot, direkt ins Terminal einer Plattform-Session zu tippen, ist vollständig aufgehoben. Die
+  Terminalansicht einer Session muss nicht read-only sein, und Prompts müssen nicht ausschliesslich über die
+  Standardansicht kommen; nichts auf der Plattform verbietet oder verhindert mehr Text, der direkt in die tmux-Pane
+  einer Session getippt wird (der Gast nimmt ihn als Turn ohne signierten Autor an). Gebaut wird damit nichts Neues:
+  ein tippbares Terminal im Browser, Tasten wie Esc, Umschalt+Tab oder Pfeiltasten und Slash-Befehle sind jetzt
+  erlaubt, entstehen aber erst, wenn der Auftraggeber sie beauftragt. Unberührt bleiben, weil sie eigene Regeln sind:
+  wer in einen Task schreiben darf (Rechte), der signierte Nachweis, wer was über die Plattform geschrieben hat
+  (Prompts bleiben signierte Ereignisse, ein getippter Turn handelt für niemanden: keine persönlichen Zugangsdaten),
+  die Verschlüsselung gegenüber dem Hub und [E-46](#e-46) (nur Text: nichts von Bildschirm, Terminal oder Video wird
+  aufgezeichnet oder übertragen).
+- **Wortlaut:** auf die Regel, dass die Plattform kein direktes Tippen ins Terminal einer Plattform-Session erlaubt
+  ([§6 Punkt 7](#k-6-b7) und was daraus folgt): „die regel ist dumm und muss vollständig entfernt werden“
+- **Bezug:** **ersetzt [§6 Punkt 7](#k-6-b7)** in seinem Verbot („ausdrücklich read-only“, „Prompts werden nur über die
+  Standardansicht eingegeben“); die zusätzliche Session-Ansicht selbst bleibt, Teil A bleibt wörtlich (Teil D Regel
+  4). Hebt die darauf beruhenden Sätze von [E-43](#e-43) („die Terminalansicht bleibt read-only“, „das Terminal selbst
+  nimmt keine Tastendrücke an“), von [E-47](#e-47) („kein Tastaturweg“) und den zur Bestätigung offenen Punkt von
+  [E-51](#e-51) zu §6 Punkt 7 auf. Unverändert: [E-46](#e-46), [E-49](#e-49), [§10](#k-10).
+- **Umsetzung:** gebaut – [ADR-484](adr/484-cloud-task-window.md), Abschnitt „Typing into a session's terminal is
+  allowed“: Der UserPromptSubmit-Hook des Gasts nimmt getippten Text an (nur während der Gast selbst einen Prompt
+  zustellt, wird ein anderer Text zurückgewiesen, damit nie ein vermischter Text läuft); geänderte ADRs und
+  Spezifikationen tragen „changed 2026-12-02 by E-52“.
 
 <a id="e-53"></a>
 
-### E-53 – Ein Runner ist nur Hardware: alles andere verwaltet agent.dfx.swiss zentral
+### E-53 – Die Landing-Page entsteht zuerst mit Opus 5.5, Fable 5.2 verbessert sie danach
+
+- **Datum:** 2026-12-03
+- **Regel:** Die Landing-Page von [E-42](#e-42) wird mit dem Modell Opus 5.5 fertiggestellt; danach überarbeitet sie
+  ein Agent mit Fable 5.2 in einer eigenen Aufgabe.
+- **Wortlaut:** „mach es mit opus fertig, danach soll wenn der pr merged ist fable es nochmals verbessern“
+- **Bezug:** ändert [E-42](#e-42) („Bauen muss sie ein Agent mit dem Modell Fable 5.2“): Fable 5.2 baut nicht die
+  erste Fassung, sondern verbessert die fertige Seite; dass dieser Agent sich ansieht, was agent kann, und selbst
+  entscheidet, wie man es vermarktet und präsentiert, gilt für die Überarbeitung weiter.
+- **Umsetzung:** teils – die erste Fassung ist gebaut ([spec/06-web.md §2.4a](spec/06-web.md#24a-landing-page)); die
+  Überarbeitung mit Fable 5.2 ist offen.
+
+<a id="e-54"></a>
+
+### E-54 – Tests öffentlicher Repositories laufen auf GitHub Actions, nie auf Arbeits-VMs
+
+- **Datum:** 2026-12-03
+- **Regel:** Tests und CI-Prüfungen eines Pull Requests in einem öffentlichen Repository laufen immer auf den Runnern
+  von GitHub (GitHub Actions), nie auf Arbeits-VMs der Plattform; die Sitzung wartet auf diese Prüfungen und nimmt ihr
+  Ergebnis als Nachweis. Für private Repositories bleibt es bei den Arbeits-VMs. Selbst gehostete Runner bleiben aus.
+  Gilt für alle Organisationen.
+- **Wortlaut:** „Bei öffentlichen Repos laufen Tests und CI-Prüfungen von PRs immer auf den Runnern von GitHub (GitHub
+  Actions), nie auf Arbeits-VMs der Plattform. Alles andere wäre reine Verschwendung unserer Rechenleistung. Für
+  private Repos bleibt es bei den Arbeits-VMs, weil GitHub-Runner dort Minuten kosten.“ (Vorgabe des Auftraggebers,
+  in den Worten der Person, die sie weitergab)
+- **Bezug:** ergänzt [Idee 27](#k-idee-27) (Wegwerf-VM je Testlauf) und [E-36](#e-36): der Testlauf in einer
+  Arbeits-VM gilt nur noch für private Repositories. Steht neben [E-34](#e-34): dort geht es um selbst gehostete Läufe,
+  die aus bleiben.
+- **Umsetzung:** gebaut – [ADR-552](adr/552-tests-of-public-repositories-run-on-github-actions.md).
+
+<a id="e-55"></a>
+
+### E-55 – Ein Runner ist nur Hardware: alles andere verwaltet agent.dfx.swiss zentral
 
 - **Datum:** 2026-12-03
 - **Regel:** Ein Runner-Gerät ist nur Hardware, die Lima-VMs für agent.dfx.swiss bereitstellt. Es meldet sich als
@@ -1292,9 +1376,10 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   lässt die von agent bestellt werden. der runner selbst […] darf keine abos managen, oder sonstige sachen managen.
   das einzige was er tut sind lima vm für agent zur verfügung stellen, er ist nur hardware. sonst nichts!!!! alles
   andere muss zentral von agent gemanaged werden, niemals auf dem runner“ – „diese regel muss vollständig
-  durchgesetzt werden auch auf bestehender hardware“; dazu: Die Regel ist eine Regel der Plattform selbst und steht
-  verbindlich in diesem Repository.
-- **Bezug:** schärft [E-50](#e-50) (alles zentral) und [E-31](#e-31) (Abos zentral): „zentral“ heisst nicht „auf jedem
+  durchgesetzt werden auch auf bestehender hardware“
+- **Bezug:** Die Ergänzung, die der Auftraggeber über seinen Orchestrator weitergab: Die Regel ist eine Regel der
+  Plattform selbst und steht verbindlich in diesem Repository (Teil B, CONTRIBUTING.md, REVIEW.md, Runbooks der
+  Runner). Schärft [E-50](#e-50) (alles zentral) und [E-31](#e-31) (Abos zentral): „zentral“ heisst nicht „auf jedem
   Plattform-Gerät“, sondern bei einem zentralen Dienst der Plattform. **Ändert** die Rolle des Ausführungsgeräts in
   [§5](#k-5) und [§3 Punkt 8](#k-3-b8): Was dort das Ausführungsgerät entschlüsselt und nach aussen aufruft, tut
   künftig ein zentraler Ausführungsdienst der Plattform; das Runner-Gerät stellt nur die VMs. Die Hub-Anwendung bleibt
@@ -1470,5 +1555,5 @@ Stand 2026-12-02. Was hier steht, widerspricht dem gebauten Stand noch und wird 
 | [E-50](#e-50) Geheimnisse des Betreibers auf der Platte eines Geräts | Die Betreiber-Abos sind Token-Dateien (`OPERATOR_SUBSCRIPTION_DIR`, [ADR-052](adr/052-operator-subscriptions.md); der Umzug auf zentrale Anmeldungen, [ADR-090](adr/090-every-subscription-logged-in-centrally.md) §5, ist nicht abgeschlossen), das Betreiber-GitHub-Token ist eine Datei (`OPERATOR_GITHUB_TOKEN_FILE`, [ADR-053](adr/053-operator-github-account.md), [ADR-078](adr/078-github-identities.md) §7), die Schlüssel des Modell-Zugangs sind Dateien (`OPENROUTER_KEY_FILE`, `AGENT_RUNNER_OPENROUTER_MANAGEMENT_KEY_FILE`, [ADR-081](adr/081-model-access-fallback-and-dfx-access-on-own-hardware.md); [spec/05-runner.md](spec/05-runner.md) §2). Jedes Plattform-Gerät braucht sie von Hand kopiert, und ein Prozess auf einem Rechner des Betreibers erneuert und kopiert die Abo-Dateien. Der Plattform-Schlüssel, unter dem sie zentral liegen werden, steht ([ADR-470](adr/470-platform-key.md)) | ADR-470 Schritt c |
 | [E-50](#e-50) Kopplung und Schlüssel eines lokalen Agenten | Die Kopplung und die privaten Schlüssel eines Agenten liegen nur auf seinem Rechner (`~/.agent-platform` oder Schlüsselbund, [spec/11-agent-access.md](spec/11-agent-access.md) §8.1). Ein anderer Rechner oder ein neuer Agent beginnt ohne sie und muss neu gekoppelt werden; bei einem Widerruf löscht das Werkzeug sie | Entscheid des Owners (eigener Schlüssel je Agent oder zentral), dann Paket |
 | [E-50](#e-50) Konten der Organisation hängen am eintragenden Agenten | Ein Firmen-Datensatz (GitHub-Konto mit Signierschlüssel) gilt nur, solange sein Verfasser ein aktiver Admin oder dessen nicht widerrufener Agent ist ([spec/04-crypto.md](spec/04-crypto.md) §4.4, [ADR-078](adr/078-github-identities.md), `src/agent_runner/credentials/identities.py` `_author_key`). Ersetzt eine neue Kopplung den Agenten ([ADR-082](adr/082-agent-own-identity.md) §3, [ADR-320](adr/320-hosted-orchestrator.md) §1), werden alle diese Konten auf jedem Gerät ungültig (so am 2026-12-02) | Paket in Arbeit (beliebig viele Orchestratoren je Person, nichts ersetzt einen anderen Agenten) |
-| [E-53](#e-53) Ein Runner ist nur Hardware | Der Runner-Dienst auf jedem Gerät hält den Plattform-Schlüssel und die `CK` aller Personen, öffnet jede Zugangsdaten-Aufzeichnung, gibt Modell-Zugangsdaten im Klartext an das Gateway der VM, meldet Claude-Abos an (Setup-Token über Claude Code auf dem Gerät, Postfach-Automation mit Chromium), erneuert und misst sie, führt jede GitHub-, Postfach- und `dfx.debug`-Operation mit Zugangsdaten aus und liest Dateien des Betreibers (`OPERATOR_SUBSCRIPTION_DIR`, `OPERATOR_GITHUB_TOKEN_FILE`, `OPENROUTER_KEY_FILE`, `OPENROUTER_MANAGEMENT_KEY_FILE`) | [ADR-538](adr/538-a-runner-is-only-hardware.md), Pakete P1–P6 |
+| [E-55](#e-55) Ein Runner ist nur Hardware | Der Runner-Dienst auf jedem Gerät hält den Plattform-Schlüssel und die `CK` aller Personen, öffnet jede Zugangsdaten-Aufzeichnung, gibt Modell-Zugangsdaten im Klartext an das Gateway der VM, meldet Claude-Abos an (Setup-Token über Claude Code auf dem Gerät, Postfach-Automation mit Chromium), erneuert und misst sie, führt jede GitHub-, Postfach- und `dfx.debug`-Operation mit Zugangsdaten aus und liest Dateien des Betreibers (`OPERATOR_SUBSCRIPTION_DIR`, `OPERATOR_GITHUB_TOKEN_FILE`, `OPENROUTER_KEY_FILE`, `OPENROUTER_MANAGEMENT_KEY_FILE`); er hält die Schlüssel der Organisationen und öffnet damit Prompts und Sitzungsdaten, die er nur weiterleiten soll | [ADR-538](adr/538-a-runner-is-only-hardware.md), Pakete P1–P7 |
 | Ideen 27–47, §16 | Stand je Idee in [spec/01-requirements.md](spec/01-requirements.md) Block R-16 | dort genannt |

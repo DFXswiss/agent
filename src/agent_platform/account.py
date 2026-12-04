@@ -26,10 +26,11 @@ Everything the tool uses is verified like a browser verifies it:
   epoch, but new records are never sealed under such an epoch (the owed rotation replaces it);
 - the platform log: against the platform root key received over the loopback (or `--platform-root-key`);
 - profile events (names): the reader checks E1-E5 of every event against the verified log (`check_event`; admins only
-  for org, workgroup and admin-given names, `ref == author` for own member names); events that fail are skipped. A
-  member's name is its own `member.profile`, else the newest `member.name` of a current admin about it written during
-  its current membership, else the name of the invitation its membership started with (ADR-073); only the own name is
-  the account's (`display_name`).
+  for org, workgroup and admin-given names; for own member names `ref == acting(author)`: the author or, for an agent,
+  its user, ADR-082); events that fail are skipped. A member's name is its own `member.profile` (written by the member
+  or by its agent, the newest wins), else the newest `member.name` of a current admin about it written during its
+  current membership, else the name of the invitation its membership started with (ADR-073); only the own name is the
+  account's (`display_name`).
 """
 
 from __future__ import annotations
@@ -189,7 +190,7 @@ class Account:
             raise PlatformError("state_damaged") from None
 
         def revoked() -> None:
-            home.delete(agent_id, state.get("key_store"))
+            home.revoked_state(state)  # journals the deletion of the revoked state first (ADR-082 9.14)
 
         client = AgentClient(origin, agent_id, agent, hub_key, on_revoked=revoked)
         root = platform_root or cast(str | None, state.get("platform_root_key"))
@@ -253,20 +254,38 @@ class Account:
         if self._former is not None:
             return self._former
         found: dict[str, bytes] = {}
-        try:
-            listed = self.me().get("orgs", [])
-        except PlatformError:
-            return found
-        for item in listed:
-            try:
-                log = self.org_log(str(item["org_id"]))
-            except (PlatformError, KeyError, TypeError):
-                continue
+        for log in self.user_logs():
             for principal in log.state.principals.values():
                 if principal.parent == self.user_id and principal.id != self.actor:
                     found[principal.id] = b64u_decode(principal.sig, 32)
         self._former = found
         return found
+
+    def user_logs(self) -> list[VerifiedLog]:
+        """The verified logs of the orgs `GET /v1/me` lists; an org whose log the hub refuses or that does not verify
+        is left out, and no log at all when the hub refuses `GET /v1/me`."""
+        return self._user_logs()[0]
+
+    def all_user_logs(self) -> list[VerifiedLog] | None:
+        """The verified logs of every org `GET /v1/me` lists, or None when the hub refuses `GET /v1/me` or one of them
+        is missing (refused or not verifying): a verdict that a log left out could change - a revocation in it - waits
+        (like `credkey`'s check of a refused log)."""
+        logs, complete = self._user_logs()
+        return logs if complete else None
+
+    def _user_logs(self) -> tuple[list[VerifiedLog], bool]:
+        try:
+            listed = self.me().get("orgs", [])
+        except PlatformError:
+            return [], False
+        logs: list[VerifiedLog] = []
+        complete = True
+        for item in listed:
+            try:
+                logs.append(self.org_log(str(item["org_id"])))
+            except (PlatformError, KeyError, TypeError):
+                complete = False
+        return logs, complete
 
     def author_key(self, principal: str) -> bytes:
         """The key of the user, the actor or a former agent of the user (records and wraps they made are opened, never
@@ -549,8 +568,11 @@ def _apply_profile(names: Names, log: VerifiedLog, ring: KeyRing, event: object)
     if not isinstance(name, str):
         return
     if kind == "member.profile":
-        names.own[author.id] = name
-        names.own_history.setdefault(author.id, []).append(name)
+        # the member the profile names is its `ref`: `check_event` passes it only for `ref == acting(author)`, the
+        # author or, for an agent, its user (ADR-082) - a profile an agent wrote for its user is that user's own
+        person = str(header["ref"])
+        names.own[person] = name
+        names.own_history.setdefault(person, []).append(name)
     elif kind == MEMBER_NAME:
         names.given.setdefault(str(header["ref"]), []).append((name, author.id, lh))
     elif kind == "org.profile":

@@ -131,3 +131,77 @@ account with the person as co-author):
   devices; the table above is what the code does.
 - Next stage: the alarm below 20 % and its entry in the operations overview, and the accounts of section 6 once the
   owner decided.
+
+## Addendum (2026-12-02, stage 2)
+
+- **Alarm** (point 5): the Grafana rule `agent-runner-github-quota-low` (warning, no `for`) fires while
+  `agent_runner_github_rate_remaining / agent_runner_github_rate_limit` of an account and resource is below 0.2 while
+  its window has not ended (`agent_runner_github_rate_reset_timestamp_seconds` ahead: the gauges change only with the
+  next answer of GitHub, and a passed reset means the quota is full again, as for `quota.Budget.low`) - the same
+  reserve below which the branch keeper waits (section 4).
+- **Operations overview** (point 5): the dashboard "Agent platform: devices" shows two panels per device, "GitHub
+  quota" (the share left per account and resource, minimum in the legend) and "GitHub requests by type of work (15
+  min)" (counted requests per type of work and endpoint), so a low quota names who used it.
+- **Event loop** (point 6): the pre-check and the executor of `github.commit` make, trim and remove their scratch
+  directory, plan the tree, scan and read the stored blobs in the `bulkio` pool, like `github.checkout` and
+  `github.merge_base` since stage 1 (the stall `shutil.py rmtree <- github/snapshot.py`). The pool grows with the load
+  (review of HOT-43): no step waits for a thread.
+- **Still open**: the accounts of section 6 wait for the owner's decision. `git` over HTTPS and GraphQL batching
+  (section 2) stay not taken until the meter of section 1 shows that tarballs or many single reads still use the quota.
+
+## Addendum (2026-12-02, stage 3: what operations saw after release 43)
+
+Release 43 held the work as section 4 says (39 operations held for the quota, the keeper skipped 165 rounds, the holds
+ended after the reset at 00:34:37 UTC). Three things were missing:
+
+- **The agent did not see why.** A held operation's MCP call ended with a bare `pending` after 20 s and `get_operation`
+  said the same, without reason or time; several agents ended their work and reported GitHub as broken. Now a `pending`
+  answer of an operation that waits for GitHub carries `waiting {reason, until, message}` (`github_quota` or
+  `github_unavailable`, the time the platform goes on, the platform's own sentence "Waiting for GitHub quota … continues
+  this operation by itself at HH:MM:SS UTC. GitHub is not broken …"). A guest with the change `HOT-52-waiting` gets this answer at
+  once when the hold starts, not after 20 s; the end then comes with `operation.finished` as for any late result. This
+  covers both waits: a held pre-check and an executor waiting for the reset. The harness rules say what such an answer
+  means.
+- **The overview did not show it.** The runner reports the earliest end of a session's GitHub quota waits to the hub
+  (item `session_wait` with `cause: github_quota`, only to a hub with `model_fallback.api` 3; hub migration
+  `0074_github_wait`); the task's attention record is then `working/github_wait` with `wait_until`, and the web client
+  says "Wartet auf GitHub-Kontingent – weiter um {time}" / "Waiting for GitHub quota – continues at {time}". It counts as
+  "In progress": the platform goes on by itself, nobody is asked.
+- **The burst after the reset.** At the reset every held operation checks again at the same moment (reset + 2 s), and
+  the keeper starts its rounds at that moment too. A pre-check is not retried, so any GitHub failure of that moment
+  (unreachable, a server error) rejected the operation with `upstream_error`. Now a pre-check that failed with
+  `upstream_error` after a request found GitHub unreachable or failing (`quota.Note.transient`) is held with the reason
+  `github_unavailable` (runner migration `0066_operation_github_wait`) and checked again after 30 s; nobody is asked and
+  no fixed number limits how many wait. The keeper does nothing while any operation waits for GitHub
+  (`skipped reason=github_waiting`), so after the reset the steps of persons ask first. A secondary rate limit in the
+  burst was already held for the quota (section 4).
+- **File work off the event loop, everywhere in `github`**: the stall `unlink <- github/snapshot.py trim <-
+  github/commit.py check` of release 43 is gone since stage 2 (trim in the pool). A check of every `async` function of
+  the package moved the remaining file work into workers as well - the export's removal after a snapshot, opening and
+  measuring the import archive (checkout, keeper), reading merged blobs before their upload (keeper, merge base), the
+  needed-blob walk of a merge and reading the operator's token file - and a test now names any file call left in an
+  `async` function of the package.
+
+## Addendum (2026-12-02, stage 3b: what operations saw during the night of release 43/44)
+
+- **The queue of heavy operations** (`github.heavy`, three at a time) held 76 steps between 01:30 and 02:40 (median
+  257 s, longest 731 s); a `github.commit` waited for a slot to export the workspace, so commits stood `pending` for
+  minutes and merge preparations ran past their ten minutes. The review of HOT-43 (#389) removes the slots - also the
+  one `github.bundle` (HOT-58) took meanwhile - and runs the whole-repository work in the `bulkio` pool, which adds a
+  thread whenever none is idle; no fixed number decides when a step runs. That night the runner also ran throttled and
+  its loop stalled on disk access, both fixed since (release 44); since no limit is set any more, there is nothing to
+  measure a limit for: what to watch is `runner.loop stalled` and the duration of `github.checkout` and
+  `github.merge_base`.
+- **A merge commit refused although the decision was given** (`merge_commit.unresolved`, #389): every decision for a
+  path the merge did not change was refused, also `edited` for a file the session changed after `github.merge_base`,
+  while the message asked for exactly that decision. Such a decision is now checked against the tree like any other,
+  and the message says which choice matches and that a path the merge did not change needs none.
+- **"Too many reads of this session run at once"**: a session may run four reads at a time, and a `get_operation` or
+  `get_subagent_result` with `wait_seconds` held a place for up to 30 s, so an agent following its pending operations
+  was refused. Reads that wait no longer count against the four (`subagents.controller.WAITING_TOOLS`).
+- **"A pre-check of the operation failed."** without more: a pre-check that fails with anything but its own refusal now
+  answers what failed - GitHub's answer by kind and HTTP status, or the platform's error class - and the log line
+  carries the same (`precheck_failed ... kind= status=`). GitHub failures of the moment are held since stage 3. The
+  eleven minutes in `received` of that night fit the commit's pre-check waiting for a slot of the queue above (its
+  workspace export ran inside `heavy.slot(..., "commit_export")` with the guest connection already open); which error
+  ended it only the runner's `precheck_failed` line of that time names - the answer did not.

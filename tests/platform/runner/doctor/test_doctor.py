@@ -1,14 +1,18 @@
 """U-RUN-service / CLI: `agent-runner status [--json]` and `agent-runner doctor [--clear NAME]` (05-runner.md section
 1.2) with injected tools: a scripted `limactl`, the injected cluster over a migrated test database, the
-contract-checking fake hub with signed answers and a shell script as a login program (`hardware_only`, E-53)."""
+contract-checking fake hub with signed answers and a shell script as the login command (`login_cli`, KOR-20)."""
 
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import json
+import os
 import plistlib
+import signal
 import subprocess
 import sys
+import time
 from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
@@ -27,7 +31,7 @@ from agent_runner.doctor import cli as doctor_cli
 from agent_runner.encoding import b64u_encode
 from agent_runner.errors import RunnerError
 from agent_runner.identity import Device, ensure_private_dir, write_device, write_keys
-from agent_runner.login.profile import extra_installed
+from agent_runner.login.relay import login_env
 from agent_runner.sync import outbox
 from agent_runner.vm import capacity as capacity_module
 from agent_runner.vm import golden as golden_module
@@ -70,6 +74,7 @@ class Case:
     stops: list[Path]
     bin: Path
     wall: float = WALL
+    login_timeout: float = checks.LOGIN_VERSION_TIMEOUT_S
     err: str = ""
 
     def cli(self, *argv: str, platform: str = "darwin") -> tuple[int, str, str]:
@@ -97,7 +102,7 @@ class Case:
             conn.execute(statement, params or None)
 
     def claude(self, body: str = f"echo '{PIN} (Claude Code)'", *, name: str = "claude", mode: int = 0o755) -> Path:
-        """A login program found in `PATH`: a shell script with `body`."""
+        """The login command found in `PATH`: a shell script with `body`."""
         path = self.bin / name
         path.write_text(f"#!/bin/sh\n{body}\n")
         path.chmod(mode)
@@ -148,6 +153,7 @@ def case(
     hub = FakeHub(device_id=DEVICE_ID, device_public=keys.signing_key().public_key().public_bytes_raw(), host=HOST)
     hub.wall = lambda: WALL
     built = Case(runner_home, store_dsn, env, make_host, hub, Limactl(), [], tools)
+    built.claude()
     monkeypatch.setattr(
         doctor_cli,
         "default_options",
@@ -155,6 +161,7 @@ def case(
             transport=httpx.ASGITransport(app=hub),  # type: ignore[arg-type]
             wall=lambda: built.wall,
             limactl=built.limactl,
+            login_timeout=built.login_timeout,
             login_extra=lambda: False,
         ),
     )
@@ -172,8 +179,9 @@ def test_a_healthy_device_only_warns_about_the_test_mode(case: Case) -> None:
     found = check_map(out)
     assert list(found) == [
         "os", "lima", "vz", "postgresql", "store_connections", "golden", "guest_stand", "golden_disk", "landlock",
-        "hardware_only", "hub", "clock", "textfile", "operator_subscriptions", "operator_github", "test_mode",
-        "workvm_volume", "workvm_boundary", "service_throttle", "open_files", "sync",
+        "login_cli", "hardware_only", "hub", "clock", "textfile", "operator_subscriptions", "operator_github",
+        "test_mode",
+        "workvm_volume", "workvm_boundary", "service_throttle", "open_files", "workvm_queue", "sync",
     ]  # fmt: skip
     assert found["os"] == [("ok", "supported", "darwin")]
     assert found["lima"] == [("ok", "version", "2.3.1")]
@@ -184,7 +192,9 @@ def test_a_healthy_device_only_warns_about_the_test_mode(case: Case) -> None:
     assert found["guest_stand"] == [("ok", "supported", "0")]
     assert found["golden_disk"] == [("ok", "measured", "0")]
     assert found["landlock"] == [("ok", "abi", "4")]
-    assert found["hardware_only"] == [("ok", "clean", None)]
+    assert found["login_cli"] == [("ok", "version", PIN)]
+    # the login program is still on the device until the strip of ADR-538: only a warning
+    assert found["hardware_only"] == [("warn", "credential_functions", "program:claude")]
     assert found["hub"] == [("ok", "pinned_key", "active")]
     assert found["clock"] == [("ok", "skew_seconds", "0")]
     assert found["textfile"] == [("ok", "writable", None)]
@@ -195,9 +205,48 @@ def test_a_healthy_device_only_warns_about_the_test_mode(case: Case) -> None:
     assert found["workvm_boundary"] == [("ok", "off", None)]
     assert found["service_throttle"] == [("ok", "no_service", None)]
     assert found["open_files"] == [("warn", "unknown", None)]  # no daemon start in this test
+    assert found["workvm_queue"] == [("ok", "empty", "waiting=0,oldest_s=0")]
     assert found["sync"] == [("ok", "clear", None)]
     assert out.splitlines()[-1] == "runner.doctor result=warn"
     assert case.stops == [case.home / "pg"]
+
+
+def test_doctor_fails_while_a_work_vm_request_waits_longer_than_a_minute(case: Case) -> None:
+    """Owner, 2026-12-03 (the release's operational check): a work VM request that has waited longer than 60 s fails
+    `workvm_queue`; a younger one is `moving`; the holds of refused sessions do not count."""
+    case.enroll()
+    case.golden()
+
+    def queue(out: str) -> tuple[str, str, int, int]:
+        [(result, detail, value)] = check_map(out)["workvm_queue"]
+        waiting, oldest = (int(part.split("=")[1]) for part in str(value).split(","))
+        return result, detail, waiting, oldest
+
+    with psycopg.connect(case.dsn, autocommit=True) as conn:
+        conn.execute(
+            "INSERT INTO runner.workvm_wait (ticket, kind, since, until) VALUES"
+            " ('00000000000000a1', 'session', now() - interval '1 hour', now() + interval '1 minute'),"
+            " ('00000000000000a2', 'work', now() - interval '10 seconds', NULL)"
+        )
+    code, out, _err = case.cli("doctor")
+    result, detail, waiting, oldest = queue(out)
+    assert (code, result, detail, waiting) == (0, "ok", "moving", 1)
+    assert 10 <= oldest < 60
+    with psycopg.connect(case.dsn, autocommit=True) as conn:
+        conn.execute(
+            "INSERT INTO runner.workvm_wait (ticket, kind, since) VALUES"
+            " ('00000000000000a3', 'work', now() - interval '377 seconds')"
+        )
+    code, out, _err = case.cli("doctor")
+    result, detail, waiting, oldest = queue(out)
+    assert (code, result, detail, waiting) == (1, "fail", "stuck", 2)
+    assert oldest >= 377
+    assert out.splitlines()[-1] == "runner.doctor result=fail"
+
+
+def test_the_work_vm_queue_check_without_the_store() -> None:
+    found = checks.check_workvm_queue(checks.StoreFacts())
+    assert (found.name, found.result, found.detail, found.value) == ("workvm_queue", "warn", "unknown", None)
 
 
 @pytest.mark.parametrize(
@@ -298,6 +347,7 @@ def test_doctor_reports_every_failure(case: Case) -> None:
     case.limactl.info = (0, json.dumps({"vmTypes": ["qemu"]}))
     case.wall = WALL + 10
     case.env["AGENT_RUNNER_TEXTFILE_DIR"] = str(case.home / "missing")
+    (case.bin / "claude").unlink()
     for key, value in (
         ("sync_fatal", "origin_seq_conflict"),
         ("platform_stopped", "log_fork"),
@@ -322,6 +372,7 @@ def test_doctor_reports_every_failure(case: Case) -> None:
     assert found["lima"] == [("fail", "lima_missing")]
     assert found["vz"] == [("fail", "vz_unavailable")]
     assert found["landlock"] == [("fail", "abi")]
+    assert found["login_cli"] == [("fail", "login_cli_missing")]
     assert found["clock"] == [("fail", "skew_seconds")]
     assert found["textfile"] == [("fail", "textfile_unwritable")]
     assert found["sync"] == [
@@ -468,7 +519,7 @@ def test_real_default_options() -> None:
     made = doctor_cli.default_options()
     assert made.transport is None
     assert made.limactl is None
-    assert made.login_extra is extra_installed
+    assert made.login_timeout == checks.LOGIN_VERSION_TIMEOUT_S == 10.0
 
 
 def test_the_default_limactl_runs_from_path(case: Case, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -478,7 +529,161 @@ def test_the_default_limactl_runs_from_path(case: Case, monkeypatch: pytest.Monk
     assert found["lima"] == [("fail", "lima_missing", None)]
 
 
-# --- hardware_only (rule E-53, ADR-538) -----------------------------------------------------------------------------
+# --- login_cli (KOR-20) ---------------------------------------------------------------------------------------------
+
+
+def login_cli(case: Case) -> tuple[int, list[tuple[str, str, str | None]]]:
+    """Exit code and `login_cli` line of a device whose other checks pass (the test mode only warns)."""
+    if not (case.home / "device.json").exists():
+        case.enroll()
+        case.golden()
+    code, out, err = case.cli("doctor")
+    assert err == ""
+    return code, check_map(out)["login_cli"]
+
+
+def test_another_claude_code_version_warns(case: Case) -> None:
+    case.claude("echo '9.9.9 (Claude Code)'")
+    assert login_cli(case) == (0, [("warn", "version_mismatch", "9.9.9")])
+    case.claude(f"echo 'claude-code {PIN}-beta.1 (Claude Code)'")
+    assert login_cli(case) == (0, [("warn", "version_mismatch", f"{PIN}-beta.1")])
+
+
+def test_a_missing_login_command_fails(case: Case) -> None:
+    (case.bin / "claude").unlink()
+    assert login_cli(case) == (1, [("fail", "login_cli_missing", None)])
+    case.env["PATH"] = ""  # the runner's PATH is all the lookup uses
+    assert login_cli(case) == (1, [("fail", "login_cli_missing", None)])
+
+
+def test_a_login_command_that_cannot_run_fails(case: Case) -> None:
+    case.claude(mode=0o644)
+    assert login_cli(case) == (1, [("fail", "login_cli_missing", None)])
+    script = case.claude()
+    script.write_text("no interpreter line\n")  # executable, but exec(2) refuses it
+    assert login_cli(case) == (1, [("fail", "login_cli_missing", None)])
+    case.claude(f"echo '{PIN} (Claude Code)'\nexit 3")  # starts, but fails (for example node not found)
+    assert login_cli(case) == (1, [("fail", "login_cli_missing", None)])
+
+
+def test_the_lookup_uses_the_path_of_the_installed_daemon(case: Case) -> None:
+    plist = case.home / "swiss.dfx.agent-runner.plist"  # under pytest `service` keeps the plist in the runner home
+    case.env["PATH"] = "/usr/bin:/bin"  # the caller's PATH has no claude
+    assert login_cli(case) == (1, [("fail", "login_cli_missing", None)])
+    plist.write_bytes(plistlib.dumps({"EnvironmentVariables": {"PATH": f"{case.bin}:/usr/bin:/bin"}}))
+    assert login_cli(case) == (0, [("ok", "version", PIN)])
+    plist.write_bytes(plistlib.dumps({"EnvironmentVariables": {"PATH": "/usr/bin:/bin"}}))
+    case.env["PATH"] = f"{case.bin}:/usr/bin:/bin"  # the daemon would not find it: the caller's PATH does not count
+    assert login_cli(case) == (1, [("fail", "login_cli_missing", None)])
+    for broken in ({}, {"EnvironmentVariables": "x"}, {"EnvironmentVariables": {"PATH": 1}}):
+        plist.write_bytes(plistlib.dumps(broken))  # no usable PATH in the plist: the caller's
+        assert login_cli(case) == (0, [("ok", "version", PIN)])
+
+
+def running_before_the_deadline(monkeypatch: pytest.MonkeyPatch, ready: Path) -> list[float]:
+    """The deadline of the version check counts only once the command is running: ``communicate`` of the login
+    command waits until it has written ``ready`` (a loaded machine may need seconds to start a shell), so the test
+    checks the expiry, not how fast a process starts. The returned list holds the monotonic instant the wait ended."""
+    released: list[float] = []
+
+    class Started(subprocess.Popen[bytes]):
+        def communicate(self, *args: Any, **kwargs: Any) -> tuple[Any, Any]:
+            if not released and isinstance(self.args, list) and self.args[0] == str(ready.parent / "claude"):
+                limit = time.monotonic() + 60
+                while not ready.exists() or not ready.read_text().strip():
+                    assert time.monotonic() < limit, "the login command never started"
+                    time.sleep(0.01)
+                released.append(time.monotonic())
+            return super().communicate(*args, **kwargs)
+
+    monkeypatch.setattr(subprocess, "Popen", Started)  # `checks` starts the command with `subprocess.Popen`
+    return released
+
+
+def test_a_version_that_does_not_come_in_time_warns_and_the_command_is_killed(
+    case: Case, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    pids = case.bin / "pids"
+    # the child sleeps far longer than the bound below: only the killed group, not its own end, makes it disappear
+    case.claude(f"sleep 600 &\necho $$ $! > {pids}.new\nmv {pids}.new {pids}\nwait")
+    case.login_timeout = 0.3
+    released = running_before_the_deadline(monkeypatch, pids)
+    assert login_cli(case) == (0, [("warn", "version_unknown", None)])
+    assert time.monotonic() - released[0] < 10
+    found = [int(text) for text in pids.read_text().split()]
+    deadline = time.monotonic() + 30
+    for each in found:  # the command and its child: the whole process group is gone
+        while True:
+            try:
+                os.kill(each, 0)
+            except ProcessLookupError:
+                break
+            if time.monotonic() >= deadline:
+                for rest in found:  # do not leave a ten-minute sleep behind
+                    with contextlib.suppress(ProcessLookupError):
+                        os.kill(rest, signal.SIGKILL)
+                pytest.fail(f"process {each} still runs")
+            time.sleep(0.05)
+
+
+def test_a_descendant_that_left_the_group_does_not_hold_the_check(case: Case, monkeypatch: pytest.MonkeyPatch) -> None:
+    pids = case.bin / "pids"
+    # perl's setsid moves the child into a session of its own: killing the group misses it, and it keeps stdout open
+    case.claude(f"perl -MPOSIX -e 'setsid(); print STDERR $$; sleep 30' 2> {pids} &\nsleep 30")
+    case.login_timeout = 0.5
+    released = running_before_the_deadline(monkeypatch, pids)
+    try:
+        assert login_cli(case) == (0, [("warn", "version_unknown", None)])
+        assert time.monotonic() - released[0] < 10
+    finally:
+        os.kill(int(pids.read_text()), signal.SIGKILL)
+
+
+@pytest.mark.parametrize("body", ["echo 'no version here'", "true", f"echo 'v{PIN}x'"])
+def test_an_unreadable_version_warns(case: Case, body: str) -> None:
+    case.claude(body)
+    assert login_cli(case) == (0, [("warn", "version_unknown", None)])
+
+
+def test_the_version_check_runs_with_the_allow_list_environment_of_the_login(case: Case) -> None:
+    seen = case.bin / "seen"
+    script = case.claude(f"env > {seen}\npwd >> {seen}\necho '{PIN} (Claude Code)'")
+    case.env["ANTHROPIC_API_KEY"] = "never-passed-on"
+    case.env["CLAUDE_CONFIG_DIR"] = str(case.home / "profile")
+    assert login_cli(case) == (0, [("ok", "version", PIN)])
+    *variables, cwd = seen.read_text().splitlines()
+    env = dict(line.split("=", 1) for line in variables)
+    workdir = Path(env["HOME"]).parent
+    assert Path(cwd).resolve() == workdir.resolve()  # started in the temporary directory
+    assert {k: v for k, v in env.items() if k not in {"PWD", "SHLVL", "_", "OLDPWD"}} == login_env(workdir, str(script))
+    assert env["CLAUDE_CONFIG_DIR"] == str(workdir / "config")
+    assert env["PATH"].split(":")[0] == str(case.bin)
+    assert not workdir.exists()  # removed after the check
+    assert not (case.home / "profile").exists()
+
+
+def test_a_different_login_command_is_only_checked_for_being_executable(case: Case) -> None:
+    ran = case.bin / "ran"
+    double = case.claude(f"touch {ran}", name="login-double")
+    case.env["AGENT_RUNNER_LOGIN_ARGV"] = json.dumps([str(double), "--seed", "1"])
+    assert login_cli(case) == (0, [("ok", "executable", None)])
+    assert not ran.exists()
+    case.env["AGENT_RUNNER_LOGIN_ARGV"] = json.dumps(["login-double"])  # looked up in PATH
+    assert login_cli(case) == (0, [("ok", "executable", None)])
+    case.env["AGENT_RUNNER_LOGIN_ARGV"] = json.dumps([str(case.bin)])  # a directory is no program
+    assert login_cli(case) == (1, [("fail", "login_cli_missing", None)])
+    assert not ran.exists()
+
+
+def test_without_a_readable_pin_the_version_is_reported_with_a_warning(case: Case, tmp_path: Path) -> None:
+    template = tmp_path / "elsewhere" / "images" / "golden.yaml"
+    template.parent.mkdir(parents=True)
+    template.write_text("images: []\n")
+    case.env["AGENT_RUNNER_GOLDEN_TEMPLATE"] = str(template)
+    assert login_cli(case) == (0, [("warn", "pin_missing", PIN)])
+
+
+# --- hardware_only (rule E-55, ADR-538) -----------------------------------------------------------------------------
 
 
 def hardware_only(case: Case) -> tuple[int, list[tuple[str, str, str | None]]]:
@@ -491,25 +696,28 @@ def hardware_only(case: Case) -> tuple[int, list[tuple[str, str, str | None]]]:
     return code, check_map(out)["hardware_only"]
 
 
+def without_login_program(case: Case) -> None:
+    """A stripped device: no login program in `PATH` (the `login_cli` line then fails; not judged here)."""
+    (case.bin / "claude").unlink()
+
+
 def test_every_credential_setting_is_named_without_its_value(case: Case, tmp_path: Path) -> None:
     """Each setting of ADR-538 section 6 is reported by name while it is set; the check only warns (until step P6)."""
+    without_login_program(case)
     token = tmp_path / "github.token"
     token.write_text("hardware-only-double-token\n")
     token.chmod(0o600)
     case.env["AGENT_RUNNER_OPERATOR_GITHUB_TOKEN_FILE"] = str(token)
     case.env["AGENT_RUNNER_OPERATOR_GITHUB_USERS"] = "01a1ee56-5e00-7359-8ec3-2c90dd7ae358"
     case.env["AGENT_RUNNER_LOGIN_AUTOMATION"] = "off"  # set at all is left over, also `off`
-    code, found = hardware_only(case)
-    assert (code, found) == (
-        0,
-        [
-            (
-                "warn",
-                "credential_functions",
-                "setting:OPERATOR_GITHUB_TOKEN_FILE,setting:OPERATOR_GITHUB_USERS,setting:LOGIN_AUTOMATION",
-            )
-        ],
-    )
+    _code, found = hardware_only(case)
+    assert found == [
+        (
+            "warn",
+            "credential_functions",
+            "setting:OPERATOR_GITHUB_TOKEN_FILE,setting:OPERATOR_GITHUB_USERS,setting:LOGIN_AUTOMATION",
+        )
+    ]
     out = case.cli("doctor")[1]
     assert "double-token" not in out
     assert str(token) not in out
@@ -518,6 +726,7 @@ def test_every_credential_setting_is_named_without_its_value(case: Case, tmp_pat
 
 def test_settings_of_the_installed_daemon_count_as_well(case: Case) -> None:
     """The daemon's settings live in its plist: one set there is left on the device even when the caller has none."""
+    without_login_program(case)
     case.enroll()
     case.golden()
     plist = case.home / "swiss.dfx.agent-runner.plist"  # under pytest `service` keeps the plist in the runner home
@@ -526,30 +735,30 @@ def test_settings_of_the_installed_daemon_count_as_well(case: Case) -> None:
             {"EnvironmentVariables": {"AGENT_RUNNER_GITHUB_CLIENT_ID": "Iv1.double", "AGENT_RUNNER_VM_CPUS": 4}}
         )
     )
-    assert hardware_only(case) == (0, [("warn", "credential_functions", "setting:GITHUB_CLIENT_ID")])
+    assert hardware_only(case)[1] == [("warn", "credential_functions", "setting:GITHUB_CLIENT_ID")]
     for broken in ({}, {"EnvironmentVariables": "x"}):
         plist.write_bytes(plistlib.dumps(broken))
-        assert hardware_only(case) == (0, [("ok", "clean", None)])
+        assert hardware_only(case)[1] == [("ok", "clean", None)]
 
 
 def test_a_login_program_on_the_daemons_path_is_left_over(case: Case) -> None:
-    case.claude()
     assert hardware_only(case) == (0, [("warn", "credential_functions", "program:claude")])
     plist = case.home / "swiss.dfx.agent-runner.plist"
     plist.write_bytes(plistlib.dumps({"EnvironmentVariables": {"PATH": "/usr/bin:/bin"}}))
-    assert hardware_only(case) == (0, [("ok", "clean", None)])  # the daemon's PATH decides, not the caller's
+    assert hardware_only(case)[1] == [("ok", "clean", None)]  # the daemon's PATH decides, not the caller's
     plist.write_bytes(plistlib.dumps({"EnvironmentVariables": {"PATH": f"{case.bin}:/usr/bin"}}))
     case.env["PATH"] = "/usr/bin:/bin"
-    assert hardware_only(case) == (0, [("warn", "credential_functions", "program:claude")])
+    assert hardware_only(case)[1] == [("warn", "credential_functions", "program:claude")]
     case.claude(mode=0o644)  # not executable: no program
-    assert hardware_only(case) == (0, [("ok", "clean", None)])
+    assert hardware_only(case)[1] == [("ok", "clean", None)]
 
 
 def test_the_login_extra_and_its_browser_are_left_over(case: Case, monkeypatch: pytest.MonkeyPatch) -> None:
-    browser = case.home / checks.BROWSER_DIR
+    without_login_program(case)
+    browser = case.home / "ms-playwright"
     ensure_private_dir(case.home)
     browser.mkdir()
-    assert hardware_only(case) == (0, [("warn", "credential_functions", "browser:chromium")])
+    assert hardware_only(case)[1] == [("warn", "credential_functions", "browser:chromium")]
     browser.rmdir()
     monkeypatch.setattr(
         doctor_cli,
@@ -561,7 +770,7 @@ def test_the_login_extra_and_its_browser_are_left_over(case: Case, monkeypatch: 
             login_extra=lambda: True,
         ),
     )
-    assert hardware_only(case) == (0, [("warn", "credential_functions", "extra:login")])
+    assert hardware_only(case)[1] == [("warn", "credential_functions", "extra:login")]
 
 
 def test_a_path_that_cannot_be_examined_counts_as_present(tmp_path: Path) -> None:
@@ -570,24 +779,36 @@ def test_a_path_that_cannot_be_examined_counts_as_present(tmp_path: Path) -> Non
     assert not checks._present(tmp_path / "missing")
 
 
-def test_credentials_in_the_store_are_left_over(case: Case) -> None:
+STORE_ROWS = {
+    "github_minted": "INSERT INTO runner.github_minted (owner_id, token_sha256) VALUES (gen_random_uuid(), %s)",
+    "operator_github_user": "INSERT INTO runner.operator_github_user (user_hmac) VALUES (%s)",
+    "mailbox_seen": "INSERT INTO runner.mailbox_seen (id, owner_id, version) VALUES (gen_random_uuid(), %s, 1)",
+}
+"""A row of three credential tables (`checks.CREDENTIAL_TABLES`) of different columns."""
+
+
+@pytest.mark.parametrize("table", sorted(STORE_ROWS))
+def test_credentials_in_the_store_are_left_over(case: Case, table: str) -> None:
+    insert = STORE_ROWS[table]
+    without_login_program(case)
     case.enroll()
     case.golden()
     case.sql(
         "INSERT INTO runner.scope_key (scope, scope_id, epoch, key_ct, source)"
-        " VALUES ('cred', gen_random_uuid(), 1, '\\x00'::bytea, 'wrap')"
-    )
-    assert hardware_only(case) == (0, [("warn", "credential_functions", "store:scope_key")])
-    case.sql("DELETE FROM runner.scope_key")
-    case.sql(
-        "INSERT INTO runner.scope_key (scope, scope_id, epoch, key_ct, source)"
         " VALUES ('org', gen_random_uuid(), 1, '\\x00'::bytea, 'wrap')"
     )
-    assert hardware_only(case) == (0, [("ok", "clean", None)])  # the keys of an organization carry no credential
-    case.sql("INSERT INTO runner.github_minted (owner_id, token_sha256) VALUES (gen_random_uuid(), %s)", "a" * 64)
-    assert hardware_only(case) == (0, [("warn", "credential_functions", "store:github_minted")])
+    assert hardware_only(case)[1] == [("ok", "clean", None)]  # the keys of an organization carry no credential
+    case.sql(
+        "INSERT INTO runner.scope_key (scope, scope_id, epoch, key_ct, source)"
+        " VALUES ('cred', gen_random_uuid(), 1, '\\x00'::bytea, 'wrap')"
+    )
+    assert hardware_only(case)[1] == [("warn", "credential_functions", "store:scope_key")]
+    case.sql("DELETE FROM runner.scope_key")
+    value = "01a1ee56-5e00-7359-8ec3-2c90dd7ae358" if table == "mailbox_seen" else "a" * 64
+    case.sql(insert, value)
+    assert hardware_only(case)[1] == [("warn", "credential_functions", f"store:{table}")]
     with psycopg.connect(case.dsn) as conn:
-        assert checks.held_credentials(conn) == ["github_minted"]
+        assert checks.held_credentials(conn) == [table]
 
 
 def test_a_clean_device_and_the_order_of_the_items() -> None:
@@ -829,15 +1050,15 @@ def test_status_and_doctor_count_the_vms_per_guest_stand_and_the_disk_of_the_gol
 
 def test_status_shows_the_work_vm_slots(case: Case, monkeypatch: pytest.MonkeyPatch) -> None:
     """ADR-059 addendum 4: held (a VM that is not stopped, a pool entry), free, stopped and waiting, and what the
-    device's admission sees free; the slots follow the RAM above the reserve (no fixed number: a former
-    `AGENT_RUNNER_WORKVM_SLOTS` is ignored); the host's base need is 4 GiB and every VM adds its host share (ADR-075
-    addendum 4)."""
-    monkeypatch.setattr(capacity_module, "physical_memory_mib", lambda: 65536)  # 60 GiB: 7 VMs of 8 GiB + 208 MiB
+    device's admission sees free; the slots follow what the admission admits - the RAM above the reserve with the
+    overcommit (no fixed number: a former `AGENT_RUNNER_WORKVM_SLOTS` is ignored); the host's base need is 4 GiB and
+    every VM adds its host share (ADR-075 addendum 4)."""
+    monkeypatch.setattr(capacity_module, "physical_memory_mib", lambda: 65536)  # 60 GiB, twice: 14 VMs of 8 GiB + 208
     case.env["AGENT_RUNNER_WORKVM_SLOTS"] = "0"
     [unbounded] = lines(case.cli("status")[1], "runner.status.workvm")
-    assert (unbounded["slots"], unbounded["held"], unbounded["disk_quota_gib"]) == ("7", "0", "none")
+    assert (unbounded["slots"], unbounded["held"], unbounded["disk_quota_gib"]) == ("14", "0", "none")
     case.env["AGENT_RUNNER_MEMORY_RESERVE_MIB"] = "32768"  # a set reserve replaces the base need
-    assert lines(case.cli("status")[1], "runner.status.workvm")[0]["slots"] == "3"
+    assert lines(case.cli("status")[1], "runner.status.workvm")[0]["slots"] == "7"
     del case.env["AGENT_RUNNER_WORKVM_SLOTS"]
     case.env["AGENT_RUNNER_WORKVM_DISK_QUOTA_GIB"] = "500"
     now = datetime(2026, 11, 26, 9, tzinfo=UTC)
@@ -863,7 +1084,7 @@ def test_status_shows_the_work_vm_slots(case: Case, monkeypatch: pytest.MonkeyPa
     oldest = int(found.pop("oldest_wait_s"))
     load = int(found.pop("cpu_load_pct"))  # of the machine running the test
     cpu_max = str(round(admission.cpu_load_max(None) * 100))  # about 1-2 cores of the test machine stay free
-    assert found == {"slots": "3", "held": "2", "free": "1", "stopped": "2", "waiting": "2",
+    assert found == {"slots": "7", "held": "2", "free": "5", "stopped": "2", "waiting": "2",
                      "memory_free_mib": str(32768 - 2 * (8192 + 208)), "cpu_load_max_pct": cpu_max,
                      "disk_used_gib": "200", "disk_quota_gib": "500"}  # fmt: skip
     assert 90 <= oldest < 150
@@ -952,7 +1173,8 @@ def test_the_volume_check_follows_the_installed_work_vm_slots(monkeypatch: pytes
 
         return probe
 
-    monkeypatch.setattr(capacity_module, "physical_memory_mib", lambda: 4096 + 3 * 8400)
+    # the admission admits three standard VMs: the RAM above the base need with the overcommit (twice 12700 MiB)
+    monkeypatch.setattr(capacity_module, "physical_memory_mib", lambda: 4096 + 12700)
     assert doctor_cli.workvm_slots(config(), installed(True)) == 3
     assert doctor_cli.workvm_slots(config(), installed(False)) == 0
     assert asked == [["dfx-wvm00", "dfx-wvm01", "dfx-wvm02"]] * 2

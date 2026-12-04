@@ -44,7 +44,7 @@ describe('manifest', () => {
     expect(manifest).toMatchObject({
       id: '/',
       name: 'agent.dfx.swiss',
-      start_url: '/',
+      start_url: '/app',
       scope: '/',
       display: 'standalone',
       background_color: '#ffffff',

@@ -1,7 +1,7 @@
 # ADR-015: GitHub App, device flow, REST only (KONZEPT §9)
 
 Status: Accepted (2026-11-21)
-Superseded in part by [ADR-538](538-a-runner-is-only-hardware.md) (2026-12-03, rule E-53): the device flow and every GitHub REST call run in the central executor.
+Superseded in part by [ADR-538](538-a-runner-is-only-hardware.md) (2026-12-03, rule E-55): the device flow and every GitHub REST call run in the central executor.
 
 - [KONZEPT](../KONZEPT.md): §9
 - Deviates from DESIGN.md: yes (§19.1, github-accounts)

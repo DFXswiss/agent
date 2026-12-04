@@ -45,8 +45,6 @@ SPEC_ERRORS: dict[int, str] = {
     " community_muted"
     # ADR-078 (contracts/changes/KOR-47.md)
     " identity_forbidden"
-    # ADR-308 (contracts/changes/E-47.md)
-    " input_forbidden"
     # ADR-098 (contracts/changes/KOR-75.md): a session's agent cannot switch a mode on without an instruction
     " mode_needs_instruction",
     404: "not_found invite_unknown pairing_unknown identity_unproven",
@@ -60,8 +58,6 @@ SPEC_ERRORS: dict[int, str] = {
     " not_watched"
     # ADR-081 section 8 (contracts/changes/HOT-39.md): the uploaded login is an organization's subscription already
     " subscription_duplicate_account"
-    # ADR-308 (contracts/changes/E-47.md)
-    " session_ended session_local"
     # ADR-098 (contracts/changes/KOR-75.md): a mode whose needs are off
     " mode_needs",
     410: "invite_expired",
@@ -111,6 +107,8 @@ SPEC_SESSION_FAILURES = (
     " stalled"
     # ADR-308 second revision (contracts/changes/E-47-setup.md): no call of a local session's starter's agent
     " local_unreachable"
+    # ADR-484 (contracts/changes/ADR-484.md): a local session still live when the local session was removed
+    " local_session_removed"
 )
 # 03-api.md section 6.1 / 02-data-model.md section 4.
 SPEC_OUTBOX_KINDS = (
@@ -151,7 +149,7 @@ SPEC_AUDIT_FIXED = (
 SPEC_AUDIT_PATTERNS = {
     # 04-crypto.md section 4.7
     "log": "genesis invite invite_revoke accept role wg_create wg_archive grant ungrant device_assign device_unassign"
-    " device_assign_org device_unassign_org remove rotate admit agent_add support_grant support_revoke",
+    " device_assign_org device_unassign_org remove rotate admit agent_add support_grant support_revoke trust",
     # 02-data-model.md section 2.4.1
     "session": "requested vm_assigning vm_ready sandbox_ready agent_starting prompt_delivering working idle suspended"
     " resuming stopping stopped failed",
@@ -254,7 +252,7 @@ SPEC_ATTENTION = {
         " vm_set_aside"  # HOT-34
         " quota_wait",  # 2026-12-01: no agent works while it waits (before: working)
     ),
-    "working": ("since_desc", "queued starting working operation subagents"),
+    "working": ("since_desc", "queued starting working operation subagents github_wait"),  # HOT-52
     "done": ("since_desc", "idle closed unstarted"),  # HOT-53: unstarted
 }
 # 04-crypto.md section 4.3: (kind, scope, author kind, right).
@@ -272,6 +270,9 @@ SPEC_EVENT_MATRIX = [
     ("whiteboard.edit", "wg", "user", "wg_write"),
     ("whiteboard.delete", "wg", "user", "wg_write"),
     ("settings.workgroup", "wg", "user", "wg_write"),
+    # ADR-478 section 2 (contracts/changes/ADR-478.md)
+    ("rules.org", "org", "user", "org_admin"),
+    ("rules.workgroup", "wg", "user", "wg_write"),
     ("support.info", "wg", "user", "wg_release"),  # ADR-096 (contracts/changes/KOR-56.md)
     ("task.meta", "wg", "user", "wg_write"),
     ("task.meta", "wg", "device", "device_assigned_wg"),
@@ -311,6 +312,7 @@ SPEC_EVENT_KINDS = (
     " session.file"
     " session.status session.error operation.params operation.result platform.read workvm.run"
     " workvm.state test.run browser.action browser.state mac.state"
+    " rules.org rules.workgroup"  # ADR-478 section 2
 )
 
 

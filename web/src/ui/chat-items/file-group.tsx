@@ -2,6 +2,7 @@
 // changed" with the time span. "Show files" opens the list of paths, a `WindowedList` (ADR-086 section 1) of
 // `FILES_PAGE` files at a time ("Show more files", at most `FILES_MAX` rendered); each file's patch opens on its own.
 // Nothing of the list is in the DOM while the group is closed.
+import '../../core/i18n/lazy/chat-list';
 import { useId, useState } from 'react';
 import type { FileGroupBody } from '../../core/chat/files';
 import type { TimelineItem } from '../../core/chat/timeline';

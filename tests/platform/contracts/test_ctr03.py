@@ -35,7 +35,7 @@ SPEC_SSE_FRAMES = (
 # 04-crypto.md section 4.7 (membership-log entry types) and section 4.8 (platform-log entry types).
 SPEC_MEMBERSHIP_TYPES = (
     "genesis invite invite_revoke accept role wg_create wg_archive grant ungrant device_assign device_unassign"
-    " device_assign_org device_unassign_org remove rotate admit agent_add support_grant support_revoke"
+    " device_assign_org device_unassign_org remove rotate admit agent_add support_grant support_revoke trust"
 )
 SPEC_PLATFORM_TYPES = (
     "root device_invite device_certify device_decertify role_grant role_revoke user_invite org_platform_access"
@@ -99,7 +99,7 @@ def test_device_rows_are_complete(index: dict[str, Any], contracts: Contracts) -
     # orchestrator session; KOR-69: subscriptions; KOR-53: the analysis reads of a workgroup; KOR-74: mailboxes;
     # ATT-01: the attachments of prompts; ADR-106: the device's end of a VNC tunnel; KOR-75: working modes; HOT-53: what
     # became of the pull requests of a task; E-50: a platform device joins every organization by itself; ADR-470: the
-    # platform key)
+    # platform key; ADR-478: the personal rules of a workgroup)
     owners = (
         "KOR-33",
         "KOR-44",
@@ -113,6 +113,7 @@ def test_device_rows_are_complete(index: dict[str, Any], contracts: Contracts) -
         "HOT-53",
         "E-50",
         "ADR-470",
+        "ADR-478",
     )
     later = {e["path"] for e in index["endpoints"] if e["owner"] in owners}
     assert {e["path"] for e in rows} | later >= {
