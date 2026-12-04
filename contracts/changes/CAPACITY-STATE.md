@@ -28,9 +28,12 @@ that is short of memory, and `vm_slots_free = 1` (derived from the room before t
   the new counters; the hub reads it as before (`host_free_mib` subtracts no queue, a short figure is `memory`), and the
   next heartbeat of an updated runner replaces it. No sample or history stores these counters.
 - Web: the device card names the reason in its badge (red for `cpu`, `memory`, `slots`; amber for `promised` and
-  `queued`), shows the promised and the queued memory under the measured memory bar, and its (i) gives each figure.
-  The monitoring and fleet screens name the same reason. The agent tool's `device list` and `monitoring` carry
-  `capacity_reasons`.
+  `queued`), colours both bars by the reasons, shows the promised and the queued memory under the measured memory bar,
+  and its (i) gives each figure with the hub's verdict. The monitoring and fleet screens and the assign dialog name the
+  same reasons. The agent tool's `device list` and `monitoring` carry `capacity_reasons`. The queue is every work and
+  CI VM waiting in the device's queue, so the texts say "VMs", not "work VMs".
+- Doubles: the web suite's device double (`scripts/hub_test_director.py`) reports the new counters as a current runner
+  does, with a queue and a full promise on request (`web/e2e/devices/capacity.spec.ts`).
 - Fixtures: `ws/device/heartbeat` valid `memory-queue`; `api/org-devices.response` valid `capacity-reasons`, invalid
   `capacity-reason-unknown`.
 

@@ -4,7 +4,9 @@
 
 from __future__ import annotations
 
+import json
 from datetime import timedelta
+from pathlib import Path
 from typing import Any
 
 import pytest
@@ -139,6 +141,23 @@ def test_candidates_are_ordered_by_availability(world: World, fleet: Fleet) -> N
     assert (first["online"], first["capacity_low"], first["capacity_reasons"]) == (True, False, [])
     assert (body["candidates"][3]["capacity_low"], body["candidates"][3]["capacity_reasons"]) == (True, ["slots"])
     assert body["candidates"][4]["online"] is False
+
+
+M6 = json.loads(
+    (Path(__file__).resolve().parents[4] / "contracts/fixtures/ws/device/heartbeat/valid/memory-queue.json").read_text()
+)["capacity"]
+"""The M6's capacity as its runner reports it (CAPACITY-STATE): RAM really free, two VMs waiting in its queue."""
+
+
+def test_candidates_name_what_is_short(world: World, fleet: Fleet) -> None:
+    """CAPACITY-STATE: a platform candidate carries the hub's reasons next to `capacity_low`, as every device list."""
+    draft = world.private_org()
+    desk = Desk.build(world)
+    device, _seq = fleet.platform_device()
+    desk.online(device, M6)
+    body = draft.founder.browser.get(f"/v1/workgroups/{draft.default_wg}/device-candidates").json()
+    found = next(item for item in body["candidates"] if item["device_id"] == device.id)
+    assert (found["capacity_low"], found["capacity_reasons"], found["capacity"]) == (True, ["queued"], M6)
 
 
 def test_assigned_devices_and_orgs_without_platform_access_have_no_candidates(world: World, fleet: Fleet) -> None:

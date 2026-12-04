@@ -134,6 +134,29 @@ describe('monitoring screen', () => {
     expect(screen.queryByText('Device without a name')).toBeNull();
   });
 
+  it('names what the hub found short in the badge (CAPACITY-STATE), the queue with its number', async () => {
+    await setup({
+      body: (w) => {
+        const body = overview(w, Date.now());
+        const [first, second] = body.devices;
+        return {
+          ...body,
+          devices: [
+            { ...first, capacity: { ...first!.capacity, vms_queued: 2 }, capacity_reasons: ['queued'] },
+            { ...second, capacity_low: true, capacity_reasons: ['promised'] },
+          ],
+        };
+      },
+    });
+    await screen.findAllByTestId('monitoring.device');
+    const queued = within(device(DEV)).getByTestId('monitoring.device.capacity-low');
+    expect(queued).toHaveTextContent(/^VMs waiting for memory: 2$/);
+    expect(queued).toHaveAttribute('data-tone', 'amber');
+    const promised = within(device(DEV2)).getByTestId('monitoring.device.capacity-low');
+    expect(promised).toHaveTextContent(/^All VM places promised$/);
+    expect(promised).toHaveAttribute('data-reasons', 'promised');
+  });
+
   it('shows the tree with units, freshness, names and the capacity warning', async () => {
     // the clock stands still: the age shown must not depend on how long the setup takes on a loaded device
     vi.useFakeTimers({ shouldAdvanceTime: false, toFake: ['Date'] });

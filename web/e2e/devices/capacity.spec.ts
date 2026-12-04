@@ -1,9 +1,11 @@
-// The capacity of a device card (06-web.md section 7.3, contracts/changes/DEVICE-CPU.md) against the real hub and the
-// device double, on the desktop and both phones: a device whose CPU is over the admission's bound while most of its
-// memory is free shows a memory and a CPU bar of one style, one under the other, the CPU bar red; the capacity-low badge
-// names the CPU, and its (i) opens the sheet with the rule and the device's numbers. The page keeps the layout,
-// touch-target and accessibility checks of every signed-in route, with the sheet open as well. A device that reports
-// its load without its cores shows no CPU bar, and its (i) gives the load per core in percent.
+// The capacity of a device card (06-web.md section 7.3, contracts/changes/DEVICE-CPU.md, CAPACITY-STATE.md) against the
+// real hub and the device double, on the desktop and both phones: a device whose CPU is over the admission's bound
+// while most of its memory is free shows a memory and a CPU bar of one style, one under the other, the CPU bar red, and
+// under the memory bar the memory promised to its VMs; the capacity-low badge names the CPU, and its (i) opens the
+// sheet with the rule and the device's numbers. The page keeps the layout, touch-target and accessibility checks of
+// every signed-in route, with the sheet open as well. A device that reports its load without its cores shows no CPU
+// bar, and its (i) gives the load per core in percent. A device with VMs waiting in its queue, and one whose every VM
+// place is promised while its RAM is free, get the amber badge that says so - never "Capacity low: memory".
 import type { Page } from '@playwright/test';
 import { expect, test } from '../fixtures/test.ts';
 import { layoutProblems } from '../helpers/layout-checks.ts';
@@ -38,6 +40,8 @@ test('a device card shows a memory and a CPU bar and the warning names the CPU, 
   const cpu = item.getByTestId('devices.item.cpu');
   await expect(memory).toHaveText('16 of 64 GiB memory in use');
   await expect(memory).toHaveAttribute('data-short', 'false');
+  // the promise beside the measured use; nothing waits, so no queue
+  await expect(item.getByTestId('devices.item.memory.promise')).toHaveText('16 of at most 128 GiB promised to VMs');
   await expect(cpu).toHaveText('CPU load 16 of 8 cores · limit 7');
   await expect(cpu).toHaveAttribute('data-short', 'true');
   // one style, one under the other: the same size, the CPU bar below the memory bar
@@ -53,12 +57,15 @@ test('a device card shows a memory and a CPU bar and the warning names the CPU, 
   await item.getByRole('button', { name: 'Why “Capacity low: CPU”' }).click();
   const sheet = page.getByTestId('devices.item.capacity-low.why.sheet');
   await expect(sheet).toBeVisible();
-  await expect(sheet.getByRole('heading')).toHaveText('Why capacity is low');
+  await expect(sheet.getByRole('heading')).toHaveText('What is short');
   await expect(page.getByTestId('devices.capacity-low.why.cpu')).toHaveText(
     'CPU: load 16 of 8 cores, over the limit 7 – low.',
   );
   await expect(page.getByTestId('devices.capacity-low.why.memory')).toHaveText(
-    'Memory: 48 of 64 GiB free for new VMs, at least 10 % (6.4 GiB) – not low.',
+    'Memory: 48 of 64 GiB really free (measured), at least 10 % (6.4 GiB) – not low.',
+  );
+  await expect(page.getByTestId('devices.capacity-low.why.promised')).toHaveText(
+    'Promises: 16 of at most 128 GiB promised to VMs, 48 GiB left for new VMs – not low.',
   );
   expect(await layoutProblems(page)).toEqual([]);
   await page.keyboard.press('Escape');
@@ -79,4 +86,43 @@ test('a device that reports its load without its cores has no CPU bar; its (i) g
   );
   await page.keyboard.press('Escape');
   await expect(page.getByTestId('devices.item.capacity-low.why.sheet')).toHaveCount(0);
+});
+
+test('VMs waiting in the queue of a device with free RAM: an amber badge that names the queue, not the memory', async ({
+  page,
+  baseURL,
+}) => {
+  // 8 of 64 GiB free (not short), two VMs of 8 GiB waiting in its queue: they will take it
+  const item = await assigned(page, baseURL!, { free: 1, poolReady: 0, cpuLoadPct: 10, queued: 2 });
+  await expect(item.getByTestId('devices.item.memory')).toHaveText('56 of 64 GiB memory in use');
+  await expect(item.getByTestId('devices.item.memory')).toHaveAttribute('data-short', 'false');
+  await expect(item.getByTestId('devices.item.memory.promise')).toHaveText(
+    '56 of at most 128 GiB promised to VMs · Queue: 2 VMs with 16 GiB',
+  );
+  const badge = item.getByTestId('devices.item.capacity-low');
+  await expect(badge).toHaveText('VMs waiting for memory');
+  await expect(badge).toHaveAttribute('data-tone', 'amber');
+  expect(await layoutProblems(page)).toEqual([]);
+  await item.getByTestId('devices.item.capacity-low.why').click();
+  await expect(page.getByTestId('devices.capacity-low.why.queued')).toHaveText(
+    'Queue: 2 VMs wait for 16 GiB; after them less than 10 % (6.4 GiB) is left free – they will take the free memory.',
+  );
+  await expect(page.getByTestId('devices.capacity-low.why.memory')).toHaveText(
+    'Memory: 8 of 64 GiB really free (measured), at least 10 % (6.4 GiB) – not low.',
+  );
+  await page.keyboard.press('Escape');
+});
+
+test('every VM place promised while the RAM is free: an amber badge that says so', async ({ page, baseURL }) => {
+  const item = await assigned(page, baseURL!, { free: 6, poolReady: 0, cpuLoadPct: 10, promisedFull: true });
+  await expect(item.getByTestId('devices.item.memory')).toHaveAttribute('data-short', 'false');
+  await expect(item.getByTestId('devices.item.memory.promise')).toHaveText('128 of at most 128 GiB promised to VMs');
+  const badge = item.getByTestId('devices.item.capacity-low');
+  await expect(badge).toHaveText('All VM places promised');
+  await expect(badge).toHaveAttribute('data-tone', 'amber');
+  await item.getByTestId('devices.item.capacity-low.why').click();
+  await expect(page.getByTestId('devices.capacity-low.why.promised')).toHaveText(
+    'Promises: 128 of at most 128 GiB promised to VMs, 0 GiB left for new VMs, less than 10 % (6.4 GiB) – all VM places promised.',
+  );
+  await page.keyboard.press('Escape');
 });

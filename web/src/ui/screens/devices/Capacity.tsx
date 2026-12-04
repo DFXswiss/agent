@@ -77,6 +77,8 @@ export function CapacityBars({ hub }: { readonly hub: HubDevice }) {
   const cpu = cpuUse(hub.capacity);
   const reasons = capacityReasons(hub.capacity_reasons);
   const figures = memoryFigures(hub.capacity);
+  // an empty queue says nothing: the line names it only while VMs wait
+  const queued = figures.queued !== null && figures.queued.vms > 0 ? figures.queued : null;
   const memoryShort = reasons === null ? hub.capacity_low : reasons.includes('memory') || reasons.includes('slots');
   return (
     <div className="flex flex-col gap-2" data-testid="devices.item.capacity">
@@ -89,7 +91,7 @@ export function CapacityBars({ hub }: { readonly hub: HubDevice }) {
           now={use.used}
           max={use.total}
         />
-        {(figures.promised !== null || figures.queued !== null) && (
+        {(figures.promised !== null || queued !== null) && (
           // the promise and the queue beside the measured use: RAM promised or waited for is not RAM in use
           <span className="text-sm text-gray-700 tabular-nums" data-testid="devices.item.memory.promise">
             {figures.promised !== null && (
@@ -97,10 +99,10 @@ export function CapacityBars({ hub }: { readonly hub: HubDevice }) {
                 {t('capacity.promised', { promised: gib(figures.promised.used), max: gib(figures.promised.max) })}
               </span>
             )}
-            {figures.promised !== null && figures.queued !== null && ' · '}
-            {figures.queued !== null && (
+            {figures.promised !== null && queued !== null && ' · '}
+            {queued !== null && (
               <span data-testid="devices.item.memory.queued">
-                {t('capacity.queued', { count: figures.queued.vms, memory: gib(figures.queued.memory) })}
+                {t('capacity.queued', { count: queued.vms, memory: gib(queued.memory) })}
               </span>
             )}
           </span>
@@ -111,7 +113,8 @@ export function CapacityBars({ hub }: { readonly hub: HubDevice }) {
           testId="devices.item.cpu"
           text={t('capacity.cpu', cores(cpu))}
           share={cpu.share}
-          short={cpu.short}
+          // the hub's verdict; a hub that names no reasons applied the same rule as `cpu.short` (DEVICE-CPU)
+          short={reasons === null ? cpu.short : reasons.includes('cpu')}
           now={Math.min(cpu.load, cpu.cores)}
           max={cpu.cores}
         />
@@ -150,14 +153,15 @@ function LowBadge({ hub, onOpenChange }: { readonly hub: HubDevice; readonly onO
   const text = useCapacityText();
   const reasons = capacityReasons(hub.capacity_reasons);
   const named = reasons ?? [];
-  const badge = text(hub.capacity, reasons, 'devices.capacity-low');
+  // the number of waiting VMs stands beside the memory bar of the card, not a second time in its badge (12.3b)
+  const badge = text(hub.capacity, reasons, 'devices.capacity-low', false);
   const load = cpuLoad(hub.capacity);
   const cpu = cpuUse(hub.capacity);
   const figures = memoryFigures(hub.capacity);
   const budget = hub.capacity.vm_memory_budget_mib;
   const threshold = gib(budget / LOW_DIVISOR);
-  // the figures of a runner that reports them, with the hub's verdict; an older hub (no reasons) or an older runner
-  // (`slots`) only says that it does not report them
+  // the figures of a runner that reports them, with the hub's verdict; an older runner (`slots`) and an older hub (no
+  // reasons, so no verdict) each say so instead
   const unknown = reasons === null || named.includes('slots');
   const box = useRef<HTMLSpanElement>(null);
   // the focus is in the badge's (i) or its sheet (React passes the sheet's focus events on through the portal)
@@ -183,6 +187,7 @@ function LowBadge({ hub, onOpenChange }: { readonly hub: HubDevice; readonly onO
           reasons={reasons}
           plain="devices.capacity-low"
           testId="devices.item.capacity-low"
+          counted={false}
         />
       )}
       <Explain
@@ -245,8 +250,11 @@ function LowBadge({ hub, onOpenChange }: { readonly hub: HubDevice; readonly onO
             })}
           </p>
         )}
-        {hub.capacity_low && unknown && (
+        {hub.capacity_low && named.includes('slots') && (
           <p data-testid="devices.capacity-low.why.unknown">{t('capacity.why.unknown')}</p>
+        )}
+        {hub.capacity_low && reasons === null && (
+          <p data-testid="devices.capacity-low.why.hub">{t('capacity.why.hub')}</p>
         )}
       </Explain>
     </span>
