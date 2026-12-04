@@ -213,8 +213,8 @@ Each device is the write owner of its own events. The hub keeps a **complete** c
 | Direction | What moves |
 |---|---|
 | Device → hub | Every **own** event, in `origin_seq` order, no gaps. |
-| Hub → device | Own catch-up (gapless events). Inbox **snapshots**: each `activity.type=message` whose `payload.to_session` this device owns, plus the parent `session` row for that activity’s `session_id`. Pings **snapshots**: person-ping rows this login sent or received (not every team-visible ping). Subscription snapshots, only for origins this login may see under §6. Query answers are one-shot, also §6-filtered, and are not a pull. |
-| Wiped device | Restore: `{own_events, inbox, pings}`. `inbox` = session-mail snapshots to sessions this device owns, each plus the parent `session` snapshot for that activity’s `session_id`. `pings` = person-ping snapshots this login sent or received. Snapshots, not a holey event stream. |
+| Hub → device | Own catch-up (gapless events). Inbox **snapshots**: each `activity.type=message` whose `payload.to_session` this device owns, plus the parent `session` row for that activity’s `session_id`, both only while the sender's login is visible to this login under §6. Pings **snapshots**: person-ping rows this login sent or received (not every team-visible ping). Subscription snapshots, only for origins this login may see under §6. Query answers are one-shot, also §6-filtered, and are not a pull. |
+| Wiped device | Restore: `{own_events, inbox, pings}`. `inbox` = session-mail snapshots to sessions this device owns, each plus the parent `session` snapshot for that activity’s `session_id`, both only while the sender's login is visible to this login under §6. `pings` = person-ping snapshots this login sent or received. Snapshots, not a holey event stream. |
 | Hub behind the device | The device pushes the missing **own** seqs. |
 
 Rules:
@@ -254,7 +254,7 @@ agent ping ack --id <uuid>
 
 A session writes an `activity` row `type=message` with `payload.to_session` set to the **session id** of the recipient (not a login, not a device). Open session ids are unique on the hub; a colliding `session register` is 409. The hub resolves the id against the replica. The sender may write that row only if it is allowed to **see** the owning login of the target session under §6; otherwise the hub returns 403.
 
-The hub delivers a snapshot to the device that owns that session. The local daemon `NOTIFY`s. The TUI knock is exactly:
+The hub delivers a snapshot to the device that owns that session. Pull and restore return it, with the sender's session, only while the sender's login is still visible to the recipient's login under §6, so a later `teams.yaml` change that separates them also hides mail written before. The local daemon `NOTIFY`s. The TUI knock is exactly:
 
 ```text
 da ist Post id <activity-uuid>
