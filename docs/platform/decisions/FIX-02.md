@@ -140,8 +140,9 @@ new commit keeps its author and message and is signed by the committer identity;
 Merge commits on the branch and more than 100 commits are refused. Its new head counts as a commit of the task, so the
 next push or rebase of the branch is allowed - only the head of a rebase that wrote commits: a rebase that writes none
 (every change on the upstream already) leaves the branch where it is and names its old head, so an upstream commit
-never becomes a commit of the task. The committer time is fixed by the pre-check and the signature is deterministic,
-so a repeated attempt after a lost answer writes the same commits and finds the branch at them (success).
+never becomes a commit of the task. The committer time and the upstream tip are fixed by the pre-check and the
+signature is deterministic, so a repeated attempt after a lost answer writes the same commits, also when the upstream
+moved meanwhile, and finds the branch at them (success).
 
 The signing key: `commit.account_signer` takes another record only when it names the committer's account and its
 token is that account's at GitHub (`identity.check_account`); at execution `signing_seed` opens the record again and
