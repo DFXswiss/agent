@@ -1,5 +1,5 @@
 -- 0078_invite_creator_ended: an org invitation ends with the admin right of the user that created it (04-crypto.md
--- section 4.7, 02-data-model.md section 2.2 `invite`).
+-- section 4.7, 02-data-model.md section 2.1 `invite`).
 --
 -- The log projection (`agent_hub.orgs.projection`) marks such an invitation revoked from now on. A row stored before
 -- that rule is marked here exactly as the projection and the rebuild mark it: an unused, unrevoked org invitation whose
