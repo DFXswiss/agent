@@ -50,6 +50,21 @@ def test_the_signature_verifies_and_the_signed_id_is_the_git_object_id() -> None
     assert signing.signed_commit_id(text, armoured) == signing.object_id(payload)
 
 
+def test_a_signed_commit_of_a_sha256_repository_carries_gpgsig_sha256() -> None:
+    """git writes the signature of a SHA-256 commit into `gpgsig-sha256` and hashes the object with SHA-256; the
+    signature covers the same commit text, whose IDs have 64 digits."""
+    tree, parent = "c" * 64, "d" * 64
+    text = signing.commit_text(tree, [parent], AUTHOR, COMMITTER, MESSAGE)
+    armoured = signing.sign(SEED, text)
+    signed = signing.with_signature(text, armoured, "sha256")
+    assert b"\ngpgsig-sha256 -----BEGIN SSH SIGNATURE-----\n" in signed
+    made = Commit(tree, (parent,), double(AUTHOR), double(COMMITTER), MESSAGE, armoured, "sha256")
+    assert signed == made.payload()
+    expected = hashlib.sha256(b"commit %d\0" % len(signed) + signed).hexdigest()
+    assert signing.signed_commit_id(text, armoured, "sha256") == expected
+    assert signing.object_id(text, "sha256") == hashlib.sha256(b"commit %d\0" % len(text) + text).hexdigest()
+
+
 def test_persons_and_addresses() -> None:
     assert signing.noreply(101, "octo-user") == "101+octo-user@users.noreply.github.com"
     assert AUTHOR.line() == "octo-bot <103+octo-bot@users.noreply.github.com> 1800000000 +0000"

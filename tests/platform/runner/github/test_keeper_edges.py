@@ -149,7 +149,8 @@ def test_the_workspace_is_trusted_only_when_nothing_is_prepared_and_it_exports_c
             raise found
         return Guest()
 
-    async def take(*_args: Any) -> Any:
+    async def take(*_args: Any, fmt: str) -> Any:
+        assert fmt == "sha1"  # the format of the head's ID (`keeper.workspace_is_head`)
         return type("Snap", (), {"skipped": [{"path": "big.bin"}], "files": {}})()
 
     monkeypatch.setattr(merge_prep, "latest", latest)
@@ -356,7 +357,8 @@ class Stage:
 def stage(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Stage:
     found = Stage(tmp_path)
 
-    async def yes(*_args: Any) -> bool:
+    async def yes(*_args: Any, fmt: str) -> bool:
+        assert fmt == "sha1"  # the format of the pull request head's ID
         return True
 
     async def declared(*_args: Any) -> tuple[Series, ...]:

@@ -84,13 +84,14 @@
     ]
   },
   "ref": {
-    "description": "github.checkout ref and github.create_branch from: a branch or tag name (branch rules) or a commit SHA (7-40 lower-case hex digits)",
-    "sha_pattern": "^[0-9a-f]{7,40}$",
+    "description": "github.checkout ref and github.create_branch from: a branch or tag name (branch rules) or a commit SHA (7-64 lower-case hex digits: an abbreviation, or the full object ID of a SHA-1 (40) or SHA-256 (64) repository)",
+    "sha_pattern": "^[0-9a-f]{7,64}$",
     "valid": [
       "main",
       "v1.2.3",
       "abc1234",
-      "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
     ],
     "invalid": [
       "",

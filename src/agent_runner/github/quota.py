@@ -49,8 +49,8 @@ SESSIONS_KEPT = 2000
 """Sessions the meter keeps counts of (the oldest are dropped beyond)."""
 OUTCOMES = ("counted", "not_modified", "cached")
 RESOURCES = ("core", "graphql", "search", "code_search")
-SHA_RE = re.compile(r"^[0-9a-f]{40}$")
-_IMMUTABLE_RE = re.compile(r"^/repos/[^/]+/[^/]+/(git/(blobs|trees|commits)|commits)/[0-9a-f]{40}$")
+SHA_RE = re.compile(r"^(?:[0-9a-f]{40}|[0-9a-f]{64})$")
+_IMMUTABLE_RE = re.compile(r"^/repos/[^/]+/[^/]+/(git/(blobs|trees|commits)|commits)/(?:[0-9a-f]{40}|[0-9a-f]{64})$")
 _REPO_RE = re.compile(r"^/repos/[^/]+/[^/]+")
 WORDS = frozenset(
     {

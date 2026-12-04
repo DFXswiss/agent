@@ -1,13 +1,21 @@
-"""Git object SHA-1s without the `git` binary (03-api.md section 9 `github.commit`, 05-runner.md section 12.1, ADR-015).
+"""Git object IDs without the `git` binary (03-api.md section 9 `github.commit`, 05-runner.md section 12.1, ADR-015).
 
 `github.commit` computes the blob and tree SHAs of the snapshot locally and compares GitHub's tree SHA with them
 (`tree_mismatch`). The formats are git's:
 
-- object ID = SHA-1 of `<type> <size>\\0<content>`;
+- object ID = the repository's hash of `<type> <size>\\0<content>`: SHA-1 (40 hex digits) in a SHA-1 repository,
+  SHA-256 (64 hex digits) in a SHA-256 repository (`git init --object-format=sha256`);
 - blob content = the file's bytes;
 - tree content = the entries sorted by name, where a subtree sorts as `<name>/` (so `a-b` comes before the tree `a`),
-  each `<mode> <name>\\0<20-byte binary SHA>`; modes `100644` (file), `100755` (executable), `120000` (symbolic link),
-  `160000` (submodule commit), `40000` (tree, without a leading zero); an empty directory is no tree entry.
+  each `<mode> <name>\\0<binary object ID>` (20 bytes for SHA-1, 32 for SHA-256); modes `100644` (file), `100755`
+  (executable), `120000` (symbolic link), `160000` (submodule commit), `40000` (tree, without a leading zero); an empty
+  directory is no tree entry.
+
+Object format: GitHub's REST API names no object format of a repository, but every full object ID it answers has the
+length of its format, and one repository holds one format. `object_format(oid)` is that format (`SHA1` for 40 lower-case
+hex digits, `SHA256` for 64, `ValueError` otherwise); `OID_RE` accepts exactly those two forms. Every function that
+computes an object ID takes the format (`fmt`, default `SHA1`); a caller takes it from an object ID of the same
+repository (the parent, the commit of a checkout). The empty tree differs per format (`EMPTY_TREES`).
 
 `build_tree(files)` builds the root tree SHA of a flat mapping `path -> (mode, sha)` of leaf entries (the form of a
 recursive tree listing of the Git Data API, `flatten(listing)`), `trees(files)` every tree SHA by directory path.
@@ -18,7 +26,7 @@ from __future__ import annotations
 import hashlib
 import re
 from collections.abc import Iterable, Mapping
-from typing import BinaryIO
+from typing import Any, BinaryIO
 
 FILE_MODE = "100644"
 EXEC_MODE = "100755"
@@ -27,26 +35,53 @@ SUBMODULE_MODE = "160000"
 TREE_MODE = "40000"
 REGULAR_MODES = frozenset({FILE_MODE, EXEC_MODE})
 LEAF_MODES = frozenset({FILE_MODE, EXEC_MODE, LINK_MODE, SUBMODULE_MODE})
-EMPTY_TREE = "4b825dc642cb6eb9a060e54bf8d69288fbee4904"
+SHA1 = "sha1"
+SHA256 = "sha256"
+OID_LENGTHS = {SHA1: 40, SHA256: 64}
+OID_RE = re.compile(r"^(?:[0-9a-f]{40}|[0-9a-f]{64})$")
+"""A full object ID of either format: exactly 40 or exactly 64 lower-case hex digits."""
+EMPTY_TREES = {
+    SHA1: "4b825dc642cb6eb9a060e54bf8d69288fbee4904",
+    SHA256: "6ef19b41225c5369f1c104d45d8d85efa9b057b53b14b4b9b939dd74decc5321",
+}
+EMPTY_TREE = EMPTY_TREES[SHA1]
 CHUNK = 1024 * 1024
-_SHA_RE = re.compile(r"^[0-9a-f]{40}$")
 _LISTING_TYPES = {FILE_MODE: "blob", EXEC_MODE: "blob", LINK_MODE: "blob", SUBMODULE_MODE: "commit"}
 
 Files = Mapping[str, tuple[str, str]]
 """Leaf entries by repository path: `(mode, sha)`."""
 
 
-def object_sha(kind: str, content: bytes) -> str:
-    return hashlib.sha1(f"{kind} {len(content)}\0".encode("ascii") + content, usedforsecurity=False).hexdigest()
+def object_format(oid: object) -> str:
+    """The object format of a full object ID (module docstring); `ValueError` for anything else."""
+    if not isinstance(oid, str) or OID_RE.fullmatch(oid) is None:
+        raise ValueError("object id")
+    return SHA1 if len(oid) == OID_LENGTHS[SHA1] else SHA256
 
 
-def blob_sha(data: bytes) -> str:
-    return object_sha("blob", data)
+def hasher(fmt: str = SHA1) -> Any:
+    """A fresh hash object of the object format `fmt` (`ValueError` for an unknown format)."""
+    if fmt == SHA1:
+        return hashlib.sha1(usedforsecurity=False)
+    if fmt == SHA256:
+        return hashlib.sha256()
+    raise ValueError(f"object format {fmt!r}")
 
 
-def blob_sha_stream(stream: BinaryIO, size: int, *, chunk: int = CHUNK) -> str:
+def object_sha(kind: str, content: bytes, fmt: str = SHA1) -> str:
+    digest = hasher(fmt)
+    digest.update(f"{kind} {len(content)}\0".encode("ascii") + content)
+    return str(digest.hexdigest())
+
+
+def blob_sha(data: bytes, fmt: str = SHA1) -> str:
+    return object_sha("blob", data, fmt)
+
+
+def blob_sha_stream(stream: BinaryIO, size: int, *, chunk: int = CHUNK, fmt: str = SHA1) -> str:
     """The blob SHA of exactly `size` bytes read from `stream` (a shorter stream is a `ValueError`)."""
-    digest = hashlib.sha1(f"blob {size}\0".encode("ascii"), usedforsecurity=False)
+    digest = hasher(fmt)
+    digest.update(f"blob {size}\0".encode("ascii"))
     left = size
     while left:
         data = stream.read(min(chunk, left))
@@ -54,7 +89,7 @@ def blob_sha_stream(stream: BinaryIO, size: int, *, chunk: int = CHUNK) -> str:
             raise ValueError("stream shorter than its size")
         digest.update(data)
         left -= len(data)
-    return digest.hexdigest()
+    return str(digest.hexdigest())
 
 
 def _sort_key(entry: tuple[str, str, str]) -> bytes:
@@ -62,15 +97,22 @@ def _sort_key(entry: tuple[str, str, str]) -> bytes:
     return name.encode("utf-8") + (b"/" if mode == TREE_MODE else b"")
 
 
-def tree_sha(entries: Iterable[tuple[str, str, str]]) -> str:
+def _entry_id(sha: str, fmt: str) -> bytes:
+    """The binary object ID of a tree entry; an ID of another format than the tree's is a `ValueError`."""
+    if object_format(sha) != fmt:
+        raise ValueError("object id of another format")
+    return bytes.fromhex(sha)
+
+
+def tree_sha(entries: Iterable[tuple[str, str, str]], fmt: str = SHA1) -> str:
     """The SHA of one tree from its direct entries `(mode, name, sha)`."""
     content = b"".join(
-        f"{mode} {name}\0".encode() + bytes.fromhex(sha) for mode, name, sha in sorted(entries, key=_sort_key)
+        f"{mode} {name}\0".encode() + _entry_id(sha, fmt) for mode, name, sha in sorted(entries, key=_sort_key)
     )
-    return object_sha("tree", content)
+    return object_sha("tree", content, fmt)
 
 
-def trees(files: Files) -> dict[str, str]:
+def trees(files: Files, fmt: str = SHA1) -> dict[str, str]:
     """The SHA of every non-empty tree of `files` by directory path (`""` is the root)."""
     children: dict[str, dict[str, tuple[str, str]]] = {"": {}}
     for path, (mode, sha) in files.items():
@@ -91,14 +133,15 @@ def trees(files: Files) -> dict[str, str]:
         entries = children[directory]
         prefix = f"{directory}/" if directory else ""
         done[directory] = tree_sha(
-            (mode, name, done[prefix + name] if mode == TREE_MODE else sha) for name, (mode, sha) in entries.items()
+            ((mode, name, done[prefix + name] if mode == TREE_MODE else sha) for name, (mode, sha) in entries.items()),
+            fmt,
         )
     return done
 
 
-def build_tree(files: Files) -> str:
-    """The root tree SHA of `files` (`EMPTY_TREE` when empty)."""
-    return trees(files)[""]
+def build_tree(files: Files, fmt: str = SHA1) -> str:
+    """The root tree SHA of `files` (the format's empty tree, `EMPTY_TREES`, when empty)."""
+    return trees(files, fmt)[""]
 
 
 def _listing_path(value: object) -> str:
@@ -117,7 +160,7 @@ def flatten(listing: Iterable[object]) -> dict[str, tuple[str, str]]:
         if not isinstance(item, dict):
             raise ValueError("tree entry")
         mode, kind, sha = item.get("mode"), item.get("type"), item.get("sha")
-        if not isinstance(sha, str) or not _SHA_RE.fullmatch(sha):
+        if not isinstance(sha, str) or not OID_RE.fullmatch(sha):
             raise ValueError("tree sha")
         if kind == "tree" and mode in (TREE_MODE, "040000"):
             _listing_path(item.get("path"))

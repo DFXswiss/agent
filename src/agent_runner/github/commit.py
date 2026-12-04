@@ -6,7 +6,9 @@ Pre-check (before the dedupe tag, so the snapshot decides the dedupe fields):
 1. `GET /repos/{r}` (access); the parent = the head of `branch` at GitHub now (`GET /repos/{r}/git/ref/heads/{b}`),
    or - when the branch does not exist - the commit of the session's latest checkout of the repository
    (`checkout.base_sha`; none -> `not_found`); `GET /repos/{r}/git/commits/{parent}` -> its tree;
-   `GET /repos/{r}/git/trees/{tree}?recursive=1` -> the parent's files (a truncated listing is `size_exceeded`);
+   `GET /repos/{r}/git/trees/{tree}?recursive=1` -> the parent's files (a truncated listing is `size_exceeded`); the
+   length of the parent's object ID is the repository's object format (`gitobj.object_format`: SHA-1 or SHA-256), the
+   format every blob and tree SHA of the commit is computed in;
 2. **one** export snapshot of `repos/<owner>/<name>` (the commit's `paths` below it) into `tmp/op-<id>`
    (`snapshot.take`);
 3. the new tree (`plan`): without `paths` the snapshot is the complete set of regular files - every regular file of the
@@ -240,9 +242,12 @@ def finish(
     new: Mapping[str, tuple[str, str]],
     sizes: Mapping[str, int],
     counted: frozenset[str] | None = None,
+    *,
+    fmt: str = gitobj.SHA1,
 ) -> Plan:
     """The entries of `new` against `base` and the checks of step 4 (paths, limits). `counted` (a merge commit) names
-    the changed paths with new content, the only ones the limits count; `sizes` holds their sizes."""
+    the changed paths with new content, the only ones the limits count; `sizes` holds their sizes; `fmt` is the
+    repository's object format (`gitobj`), the format of the new tree's SHA."""
     deleted = sorted(path for path in base if path not in new)
     changed = sorted(path for path, entry in new.items() if base.get(path) != entry)
     if any(not path_valid(path) for path in changed):
@@ -261,15 +266,20 @@ def finish(
     entries += [
         {"path": path, "mode": new[path][0], "type": _kind(new[path][0]), "sha": new[path][1]} for path in changed
     ]
-    return Plan(gitobj.build_tree(new), entries, len(deleted) + len(changed))
+    return Plan(gitobj.build_tree(new, fmt), entries, len(deleted) + len(changed))
 
 
 def plan(
-    base: Mapping[str, tuple[str, str]], snap: snapshot.Snapshot, scope: Sequence[str] | None, *, kept: bool = False
+    base: Mapping[str, tuple[str, str]],
+    snap: snapshot.Snapshot,
+    scope: Sequence[str] | None,
+    *,
+    kept: bool = False,
+    fmt: str = gitobj.SHA1,
 ) -> Plan:
     """The new tree and its entries relative to `base` (see the module docstring); `CheckFailed` on a refusal."""
     sizes = {path: found.size for path, found in snap.files.items()}
-    return finish(base, new_tree(base, snap, scope, kept=kept), sizes)
+    return finish(base, new_tree(base, snap, scope, kept=kept), sizes, fmt=fmt)
 
 
 def scan(scratch: Any, entries: Sequence[Mapping[str, Any]]) -> None:
@@ -319,7 +329,7 @@ async def _modes_kept(request: PrecheckRequest, repo: str) -> bool:
         return await checkout.modes_kept(conn, request.session.id, repo)
 
 
-async def _snapshot(request: PrecheckRequest, repo: str, scratch: Any) -> snapshot.Snapshot:
+async def _snapshot(request: PrecheckRequest, repo: str, scratch: Any, fmt: str) -> snapshot.Snapshot:
     paths = request.params.get("paths")
     try:
         guest = await snapshot.guest_for(snapshot.env_of(request.context), request.session)
@@ -327,7 +337,7 @@ async def _snapshot(request: PrecheckRequest, repo: str, scratch: Any) -> snapsh
         raise CheckFailed("not_found", message="The session has no VM on this device.") from None
     try:
         async with guest:
-            return await snapshot.take(guest, request.session.id, checkout.directory(repo), paths, scratch)
+            return await snapshot.take(guest, request.session.id, checkout.directory(repo), paths, scratch, fmt=fmt)
     except GuestError as error:
         code, _ = snapshot.guest_code(error)
         raise CheckFailed(code, message="The workspace export failed.") from None
@@ -599,6 +609,8 @@ async def _check(request: PrecheckRequest, progress: merge_base.Progress) -> Pre
         # repository itself while that fork is still to be created
         source = repo if routed is None or routed["repo"] is None else str(routed["repo"])
         parent = await _parent(github, request, source, branch)
+        # the repository's object format (SHA-1 or SHA-256) is the one of its commits: blobs and trees are hashed so
+        fmt = gitobj.object_format(parent)
         if prep is not None and parent != prep.head_sha:
             raise CheckFailed("merge_outdated", message=MERGE_OUTDATED)
         parent_tree, base = await _parent_files(github, source, parent)
@@ -609,15 +621,17 @@ async def _check(request: PrecheckRequest, progress: merge_base.Progress) -> Pre
         await bulkio.run(snapshot.sweep, context)
         scratch = await bulkio.run(snapshot.fresh, context, op_id)
         try:
-            snap = await _snapshot(request, repo, scratch)
+            snap = await _snapshot(request, repo, scratch, fmt)
             progress.phase("export")
             kept = snap.modes and await _modes_kept(request, repo)
             if prep is None:
-                found = await bulkio.run(lambda: plan(base, snap, request.params.get("paths"), kept=kept))
+                found = await bulkio.run(lambda: plan(base, snap, request.params.get("paths"), kept=kept, fmt=fmt))
                 upload = [entry["sha"] for entry in found.entries if entry["sha"] is not None]
             else:
                 decisions = {item["path"]: item["choice"] for item in request.params.get("decisions", [])}
-                merged = await bulkio.run(lambda: merge_commit.plan(base, theirs, snap, prep, decisions, kept=kept))
+                merged = await bulkio.run(
+                    lambda: merge_commit.plan(base, theirs, snap, prep, decisions, kept=kept, fmt=fmt)
+                )
                 await _marked(github, repo, scratch, merged, prep=prep, sides=(base, theirs))
                 found = merged.plan
                 upload = sorted({merged.new[path][1] for path in merged.upload})

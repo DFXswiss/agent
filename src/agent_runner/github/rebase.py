@@ -185,7 +185,7 @@ async def _merged(
             body={"content": base64.b64encode(text).decode("ascii"), "encoding": "base64"},
         )
         sha = ops.text(ops.obj(answer.data).get("sha"), ops.SHA_RE)
-        if sha != gitobj.blob_sha(text):
+        if sha != gitobj.blob_sha(text, gitobj.object_format(sha)):
             raise OperationFailed("tree_mismatch", message="GitHub stored a blob with another SHA.")
         result[path] = (a[path][0], sha)
     return result, sorted(set(conflicts))
@@ -283,7 +283,7 @@ async def rebase(ctx: OperationContext, github: GitHubClient) -> dict[str, Any]:
         entries = _entries(files, merged)
         if not entries:
             continue  # its change is on the new base already (as git rebase drops it)
-        expected = gitobj.build_tree(merged)
+        expected = gitobj.build_tree(merged, gitobj.object_format(head))
         current, tree = await _replay(ctx, github, item, parent=current, tree=tree, entries=entries)
         if tree != expected:
             raise OperationFailed("tree_mismatch", message="GitHub built another tree than the rebase.")

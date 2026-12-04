@@ -23,7 +23,8 @@ from typing import Any
 PULLS_MAX = 50
 REPO_RE = re.compile(r"[A-Za-z0-9-]{1,39}/[A-Za-z0-9._-]{1,100}")
 """`owner/name` as GitHub spells it (03-api.md section 9)."""
-SHA_RE = re.compile(r"[0-9a-f]{40}")
+SHA_RE = re.compile(r"[0-9a-f]{40}|[0-9a-f]{64}")
+"""A full object ID: 40 hex digits (SHA-1 repository) or 64 (SHA-256; `contracts/ops/objects.json#/$defs/sha`)."""
 REF_RE = re.compile(r"[!-~]{1,255}")
 MERGEABLE_STATE_RE = re.compile(r"[a-z_]{1,32}")
 URL_RE = re.compile(r"https://[!-~]{1,2040}|http://(127\.0\.0\.1|localhost)(:[0-9]{1,5})?(/[!-~]{0,2000})?")

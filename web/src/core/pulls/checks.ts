@@ -16,7 +16,8 @@ export const PULL_REPO_RE = /^[A-Za-z0-9-]{1,39}\/[A-Za-z0-9._-]{1,100}$/;
 /** Codes of a pull request the device could not read (`pull_state` with `found: false`). */
 export const PULL_CODES = ['not_found', 'repo_not_accessible', 'repo_not_allowed', 'upstream_error'] as const;
 export type PullCode = (typeof PULL_CODES)[number];
-const SHA_RE = /^[0-9a-f]{40}$/;
+/** A full object ID: 40 hex digits (SHA-1 repository) or 64 (SHA-256; `contracts/ops/objects.json` `sha`). */
+const SHA_RE = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
 /** Characters a branch name never holds besides control characters (`contracts/ops/objects.json` `branch`). */
 const BRANCH_BAD_RE = /[ ~^:?*[\\]/;
 /** The address of a pull request (`contracts/ops/objects.json` `url`): https only. */

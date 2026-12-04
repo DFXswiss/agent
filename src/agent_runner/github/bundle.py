@@ -18,7 +18,8 @@ and the base (`gitwire.fetch_request`). GitHub serves every commit reachable fro
 its pull requests included - so the head of a pull request from a fork, whatever the fork's name (HOT-56), comes from
 the target repository itself. The answer is written to the scratch directory (the raw answer at most `LIMIT`,
 `size_exceeded`), read as untrusted (`gitwire.Answer`: framing, pack header and checksum; an `ERR` of GitHub is
-`not_found`, anything malformed `upstream_error`) and written as a v2 bundle with the refs `refs/heads/head` (and
+`not_found`, anything malformed `upstream_error`) and written as a bundle (v2 for a SHA-1 repository, v3 with
+`@object-format=sha256` for a SHA-256 repository, `gitwire.bundle_header`) with the refs `refs/heads/head` (and
 `refs/heads/base` when the base is another commit) and `HEAD`. A plain tar with that one file is imported into
 `bundles/<owner>/<name>` with `replace=true` (lower case as `github.checkout`; the guest checks it again). Nothing of
 the repository runs on the runner and the runner parses no object: `git clone` in the work VM indexes the pack and
@@ -36,7 +37,7 @@ from typing import Any
 from urllib.parse import quote
 
 from agent_runner import bulkio
-from agent_runner.github import access, archives, checkout, gitwire, ops, snapshot, tarsafe
+from agent_runner.github import access, archives, checkout, gitobj, gitwire, ops, snapshot, tarsafe
 from agent_runner.github.client import GitHubClient, GitHubError
 from agent_runner.operations.extensions import (
     CheckFailed,
@@ -101,7 +102,7 @@ def build(answer: Path, named: list[tuple[str, str]], target: Path) -> tuple[int
     bundle = target.with_suffix(".bundle")
     with bundle.open("wb") as out:
         out.write(gitwire.bundle_header(named))
-        reader = gitwire.Answer(out.write)
+        reader = gitwire.Answer(out.write, gitobj.object_format(named[0][0]))
         with answer.open("rb") as source:
             while chunk := source.read(checkout.CHUNK):
                 reader.feed(chunk)

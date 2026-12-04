@@ -65,10 +65,13 @@ the token user's fork (or answers the existing one, whatever its name; a taken n
 ``POST …/merge-upstream {branch}`` fast-forwards the fork's branch to the parent's (``merge_type`` ``none`` when it is
 not behind; ``409`` when the two diverged, ``422`` when either side lacks the branch or the repository is no fork). A
 pull request whose ``head`` is ``<owner>:<branch>`` of another account comes from that account's fork.
-``former_names`` (HOT-56) are full names the repository had before a rename or transfer (`World.rename` renames one
-later): a request to a former name that no repository uses now answers ``301 Moved Permanently`` (``307`` for other
-methods than ``GET``) with ``Location`` ``<api>/repositories/<id>``, as GitHub answers the old name of a renamed
-repository, when the token reaches the repository; otherwise ``404``.
+``object_format`` (``sha1``, the default, or ``sha256``) is the repository's object format: a ``sha256`` repository
+hashes every object with SHA-256 and answers 64-digit object ids everywhere, as GitHub does for a repository created
+with that format (a fork shares its parent's objects and so its format). ``former_names`` (HOT-56) are full names
+the repository had before a rename or transfer (`World.rename` renames one later): a request to a former name that
+no repository uses now answers ``301 Moved Permanently`` (``307`` for other methods than ``GET``) with ``Location``
+``<api>/repositories/<id>``, as GitHub answers the old name of a renamed repository, when the token reaches the
+repository; otherwise ``404``.
 ``ssh_signing_keys`` registers SSH signing keys of the user (a key line or ``{"key", "title"}``), as
 ``POST /user/ssh_signing_keys`` would (`agent_doubles.github.sshsig`: Ed25519 only; a key belongs to one account).
 Which token may manage keys follows its ``kind`` and ``scopes`` (`agent_doubles.github.server`).
@@ -118,6 +121,8 @@ from agent_doubles.github.objects import (
     EXEC_MODE,
     FILE_MODE,
     LINK_MODE,
+    OBJECT_FORMATS,
+    SHA1,
     Commit,
     ObjectError,
     ObjectStore,
@@ -136,8 +141,9 @@ TOKEN_KINDS = frozenset({"app", "oauth", "classic", "fine_grained"})
 LABEL_COLOR = "ededed"
 LOGIN_RE = re.compile(r"^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})$")
 REPO_NAME_RE = re.compile(r"^[A-Za-z0-9._-]{1,100}$")
-SHA_RE = re.compile(r"^[0-9a-f]{40}$")
-SHORT_SHA_RE = re.compile(r"^[0-9a-f]{7,40}$")
+SHA_RE = re.compile(r"^(?:[0-9a-f]{40}|[0-9a-f]{64})$")
+"""A full object id of a SHA-1 (40 hex digits) or a SHA-256 repository (64)."""
+SHORT_SHA_RE = re.compile(r"^[0-9a-f]{7,64}$")
 
 
 class SeedError(ValueError):
@@ -1088,9 +1094,13 @@ class World:
                 "fork_of",
                 "allow_forking",
                 "former_names",
+                "object_format",
             },
             "repository",
         )
+        object_format = _text(data, "object_format", "repository", SHA1)
+        if object_format not in OBJECT_FORMATS:
+            raise SeedError(f"repository.object_format must be one of {sorted(OBJECT_FORMATS)}")
         full_name = _text(data, "full_name", "repository")
         owner, sep, name = full_name.partition("/")
         if not sep or not LOGIN_RE.match(owner) or not REPO_NAME_RE.match(name):
@@ -1109,6 +1119,7 @@ class World:
             _optional_text(data, "description", "repository"),
             self.stamp(),
             _bool(data, "has_issues", "repository", True),
+            objects=ObjectStore(object_format),
             allow_forking=_bool(data, "allow_forking", "repository", True),
         )
         if "fork_of" in data:

@@ -117,3 +117,62 @@ def test_flatten_refuses_duplicate_paths() -> None:
     entry = {"path": "a", "mode": "100644", "type": "blob", "sha": HELLO}
     with pytest.raises(ValueError, match="duplicate"):
         gitobj.flatten([entry, entry])
+
+
+# -- SHA-256 repositories (`git init --object-format=sha256`; the values are git's for the same content) -----------
+
+HELLO_256 = "2cf8d83d9ee29543b34a87727421fdecb7e3f3a183d337639025de576db9ebb4"
+FILES_256 = {
+    "empty": (gitobj.FILE_MODE, "473a0f4c3be8a93681a267e3b1e9a7dcda1185436fe141f7749120a303721813"),
+    "hello": (gitobj.FILE_MODE, HELLO_256),
+    "run.sh": (gitobj.EXEC_MODE, "858b48861f11fffc7d2a08838d60dee64e644ad2f1bf48cb616a67e1fd89a762"),
+    "a/b/c.txt": (gitobj.FILE_MODE, "80bc5f66234ecff7e2f7915f852388bf3e2f0f952995b40dcd5a074cfdc030bd"),
+    "a-b/q": (gitobj.FILE_MODE, "0b3131207073aeabcc6ae5b5d57a4875e562bf4ef3b757adb6b75defb2ec9df1"),
+}
+ROOT_TREE_256 = "862710d6c74a368f7db5b91800c468c59354decc7b7ed36d87e05a030bd4dce2"
+
+
+def test_sha256_blobs_and_trees_match_git() -> None:
+    sha256 = gitobj.SHA256
+    assert gitobj.blob_sha(b"", sha256) == FILES_256["empty"][1]
+    assert gitobj.blob_sha(b"hello\n", sha256) == HELLO_256
+    assert gitobj.blob_sha(b"run\n", sha256) == FILES_256["run.sh"][1]
+    assert gitobj.blob_sha(b"deep\n", sha256) == FILES_256["a/b/c.txt"][1]
+    assert gitobj.blob_sha(b"q\n", sha256) == FILES_256["a-b/q"][1]
+    assert gitobj.blob_sha_stream(io.BytesIO(b"hello\n"), 6, chunk=2, fmt=sha256) == HELLO_256
+    assert gitobj.build_tree(FILES_256, sha256) == ROOT_TREE_256
+    # the empty tree of each format, as `git hash-object -t tree /dev/null` names it
+    assert gitobj.build_tree({}, sha256) == gitobj.EMPTY_TREES[sha256]
+    assert gitobj.build_tree({}) == gitobj.EMPTY_TREE == "4b825dc642cb6eb9a060e54bf8d69288fbee4904"
+    assert gitobj.EMPTY_TREES[sha256] == "6ef19b41225c5369f1c104d45d8d85efa9b057b53b14b4b9b939dd74decc5321"
+    # the SHA-1 values stay as they were
+    assert gitobj.blob_sha(b"hello\n") == gitobj.blob_sha(b"hello\n", gitobj.SHA1) == HELLO
+
+
+@pytest.mark.parametrize(("oid", "fmt"), [("a" * 40, gitobj.SHA1), ("0" * 64, gitobj.SHA256), (HELLO_256, "sha256")])
+def test_a_full_object_id_names_its_format(oid: str, fmt: str) -> None:
+    assert gitobj.OID_RE.fullmatch(oid) is not None
+    assert gitobj.object_format(oid) == fmt
+
+
+@pytest.mark.parametrize("oid", ["a" * 39, "a" * 41, "a" * 63, "a" * 65, "A" * 40, "A" * 64, "g" * 40, "", None, 40])
+def test_anything_else_is_no_object_id(oid: object) -> None:
+    assert not isinstance(oid, str) or gitobj.OID_RE.fullmatch(oid) is None
+    with pytest.raises(ValueError, match="object id"):
+        gitobj.object_format(oid)
+
+
+def test_an_unknown_format_and_mixed_formats_are_refused() -> None:
+    with pytest.raises(ValueError, match="object format"):
+        gitobj.hasher("md5")
+    with pytest.raises(ValueError, match="another format"):
+        gitobj.build_tree({"a": (gitobj.FILE_MODE, HELLO)}, gitobj.SHA256)
+    with pytest.raises(ValueError, match="another format"):
+        gitobj.build_tree({"a": (gitobj.FILE_MODE, HELLO_256)})
+
+
+def test_flatten_reads_a_listing_of_a_sha256_repository() -> None:
+    listing = [{"path": "hello", "mode": "100644", "type": "blob", "sha": HELLO_256}]
+    assert gitobj.flatten(listing) == {"hello": (gitobj.FILE_MODE, HELLO_256)}
+    with pytest.raises(ValueError, match="tree sha"):
+        gitobj.flatten([{**listing[0], "sha": HELLO_256[:63]}])

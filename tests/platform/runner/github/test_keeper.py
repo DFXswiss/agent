@@ -1125,7 +1125,7 @@ def test_a_workspace_that_cannot_be_shown_equal_to_the_head_is_never_merged_over
             monkeypatch.setattr(merge_prep, "latest", pending)
         elif case == "export_fails":
 
-            async def broken(*_args: Any) -> Any:
+            async def broken(*_args: Any, **_kwargs: Any) -> Any:
                 raise snapshot.SnapshotInvalid("member")
 
             monkeypatch.setattr(snapshot, "take", broken)

@@ -169,6 +169,7 @@ def test_pull_states() -> None:
     missing = {"repo": "Octo/Repo", "number": 7, "found": False, "code": "repo_not_allowed"}
     assert pullstate.valid_response({"step": "done", "pulls": [missing]})
     assert pullstate.valid_pull({**found, "head_repo": None, "url": "http://127.0.0.1:9/a/b/pull/1"})
+    assert pullstate.valid_pull({**found, "head_sha": "a" * 64})  # the head of a SHA-256 repository
     for wrong in (
         "x",
         {**found, "repo": "no repo"},
@@ -183,7 +184,12 @@ def test_pull_states() -> None:
         {**found, "mergeable": 0},
         {**found, "mergeable_state": "Dirty"},
         {**found, "head_ref": ""},
-        {**found, "head_sha": "a" * 64},
+        {**found, "head_sha": "a" * 39},
+        {**found, "head_sha": "a" * 41},
+        {**found, "head_sha": "a" * 63},
+        {**found, "head_sha": "a" * 65},
+        {**found, "head_sha": "A" * 40},
+        {**found, "head_sha": "A" * 64},
         {**found, "head_repo": "x"},
         {**found, "base_ref": "a b"},
         {**found, "url": "ftp://x"},
