@@ -506,6 +506,10 @@ class Pipeline:
                     cause = await acting.unknown_cause(conn, session.id)
                 self.line(f"no_acting_user operation_id={op.id} session_id={session.id} {cause}")
                 error = CheckFailed("github_not_connected", message=acting.NO_ACTOR).error()
+            elif acting.needs(op.type) is not None and acting.identity_user(op) is None:
+                # the session names no task owner: no identity to act with, never held (ADR-628)
+                self.line(f"no_task_owner operation_id={op.id} session_id={session.id}")
+                error = CheckFailed("identity_forbidden", message=identity.OWNER_UNKNOWN).error()
             elif ended or (
                 op.held_reason == "github_connection"
                 and op.held
@@ -601,7 +605,7 @@ class Pipeline:
         found = self._quota_until.get(op.id)
         if error is not None and found is not None:
             return found[0]
-        if acting.needs(op.type) is None or op.actor_id is None:
+        if acting.needs(op.type) is None or acting.identity_user(op) is None:
             return None
         return HOLD_CODES.get(str((error or {}).get("code")))
 
@@ -741,6 +745,7 @@ class Pipeline:
                 body["repo"] = op.held_repo
             # the person who can connect: the task owner, whose GitHub identities alone the operation may use (ADR-628)
             owner = acting.identity_user(op)
+            # an operation without one is refused at step 1 and never held (`_hold_reason`)
             assert owner is not None
             body["for_user"] = owner
             if op.held_next is not None:

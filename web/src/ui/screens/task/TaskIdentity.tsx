@@ -10,7 +10,7 @@
 import { useState } from 'react';
 import { automaticIdentity, setTaskIdentity, type GithubIdentity } from '../../../core/github/identities';
 import type { TaskRow } from '../../../core/store/slices/tasks';
-import { AUTOMATIC, IdentityChoice } from '../../composer/IdentityChoice';
+import { AUTOMATIC, IdentityChoice, useUsableIdentities } from '../../composer/IdentityChoice';
 import { useStore } from '../../hooks/useStore';
 import { useI18n } from '../../i18n';
 import { useAppEnv } from '../../shell/context';
@@ -46,8 +46,12 @@ export function TaskIdentity({
   const company = acting !== null && isCompany(identities.identities, acting);
   // a replaced or disconnected agent wrote it: the devices refuse it, so the task page says so (ADR-082 section 9.14)
   const refused = acting !== null && isRevokedCompany(identities.identities, acting);
+  // a stored choice the task may no longer use (another person's own account, ADR-628) starts the change as
+  // "Automatic", so saving clears it instead of sending it again
+  const usable = useUsableIdentities(row.org_id, row.wg_id, row.owner_id);
+  const start = chosen !== null && usable.some((item) => item.id === chosen) ? chosen : AUTOMATIC;
   const [editing, setEditing] = useState(false);
-  const [value, setValue] = useState(chosen ?? AUTOMATIC);
+  const [value, setValue] = useState(start);
   const [busy, setBusy] = useState(false);
   const [failed, setFailed] = useState<unknown>(null);
   const save = async () => {
@@ -78,7 +82,7 @@ export function TaskIdentity({
             type="button"
             className={BUTTON}
             onClick={() => {
-              setValue(chosen ?? AUTOMATIC);
+              setValue(start);
               setEditing(true);
             }}
             data-testid="task.identity.change"
@@ -113,6 +117,7 @@ export function TaskIdentity({
             disabled={busy}
             testId="task.identity.select"
             ownerId={row.owner_id}
+            always={chosen !== null}
           />
           <button
             type="button"

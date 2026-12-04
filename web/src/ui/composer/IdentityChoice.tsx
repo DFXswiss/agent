@@ -3,7 +3,8 @@
 // the identities the task may choose – the task owner's own accounts and the company accounts of the organization
 // enabled for the workgroup. `ownerId` is the task's owner (absent: a new task, whose creator is its owner); the viewer's
 // own accounts are offered only when the viewer is that owner, so a writer of another person's task never sees an
-// own account the hub would refuse. Shown only when there is a choice. In a private organization only the owner's own
+// own account the hub would refuse. Shown only when there is a choice, or with `always` (a task whose stored choice
+// must stay clearable when it is no longer offered). In a private organization only the owner's own
 // accounts are offered and a line says that GitHub actions always use the task owner's own account. With a company
 // account chosen a line says what that means: the company account commits and opens the pull request, the person who
 // gave the instruction is named as co-author (when that person has an own GitHub account).
@@ -18,6 +19,19 @@ import '../../core/i18n/lazy/identities';
 
 export const AUTOMATIC = '';
 
+/** The identities a task of `org`/`wg` owned by `ownerId` may choose (absent: a new task of the viewer). */
+export function useUsableIdentities(org: string, wg: string, ownerId?: string) {
+  const { app } = useAppEnv();
+  const viewer = useStore((state) => state.me.userId, app.store);
+  // the owner's own accounts only: the viewer's when the viewer owns the task (or creates it), none otherwise
+  const userId = ownerId === undefined || ownerId === viewer ? viewer : null;
+  const { state: log } = useOrgView(org);
+  const { state } = useIdentities();
+  // an organization whose log is not verified yet offers nothing but the own accounts
+  const isPrivate = log === null || log.private;
+  return usableIdentities(state.identities, state.enablement, userId, { org, wg, private: isPrivate });
+}
+
 export function IdentityChoice({
   org,
   wg,
@@ -27,6 +41,7 @@ export function IdentityChoice({
   disabled = false,
   testId,
   ownerId,
+  always = false,
 }: {
   readonly org: string;
   readonly wg: string;
@@ -36,21 +51,16 @@ export function IdentityChoice({
   readonly disabled?: boolean;
   readonly testId: string;
   readonly ownerId?: string;
+  /** Show the choice also without a usable identity ("Automatic" only), so a stored choice can be cleared. */
+  readonly always?: boolean;
 }) {
-  const { app } = useAppEnv();
   const { t } = useI18n();
   const id = useId();
-  const viewer = useStore((state) => state.me.userId, app.store);
-  // the owner's own accounts only: the viewer's when the viewer owns the task (or creates it), none otherwise
-  const userId = ownerId === undefined || ownerId === viewer ? viewer : null;
   const { state: log } = useOrgView(org);
   const { state } = useIdentities();
   const text = useIdentityText(state.knownLogins, orgName);
-  // an organization whose log is not verified yet offers nothing but the own accounts, and says nothing about being
-  // private until the log is known
-  const isPrivate = log === null || log.private;
-  const usable = usableIdentities(state.identities, state.enablement, userId, { org, wg, private: isPrivate });
-  if (usable.length === 0) return null;
+  const usable = useUsableIdentities(org, wg, ownerId);
+  if (usable.length === 0 && !always) return null;
   const company = usable.some((item) => item.id === value && item.status === 'company');
   return (
     <div className="flex flex-col gap-1">

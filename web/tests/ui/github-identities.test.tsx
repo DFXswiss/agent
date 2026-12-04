@@ -698,6 +698,32 @@ describe('the identity of a task', () => {
     ).toEqual(['Automatic', expect.stringContaining('Company account of')]);
   });
 
+  it.each([
+    ['a team', false, ['Automatic', expect.stringContaining('Company account of')]],
+    ['a private', true, ['Automatic']],
+  ])(
+    'lets a writer clear a stored choice the task may no longer use in %s organization (ADR-628)',
+    async (_kind, isPrivate, options) => {
+      const { t } = await taskPage(
+        { github_identity: OWN, owner_id: '01930001-0000-7000-8000-0000000000ff' },
+        { private: isPrivate },
+      );
+      t.client.on(`PUT /v1/tasks/${TASK}/github-identity`, () => ({}));
+      fireEvent.click(await screen.findByTestId('task.identity.change'));
+      const select = await screen.findByTestId('task.identity.select');
+      expect(
+        within(select)
+          .getAllByRole('option')
+          .map((option) => option.textContent),
+      ).toEqual(options);
+      expect(select).toHaveValue('');
+      fireEvent.click(screen.getByTestId('task.identity.save'));
+      await waitFor(() => expect(t.client.of(`PUT /v1/tasks/${TASK}/github-identity`)).toHaveLength(1));
+      expect(t.client.of(`PUT /v1/tasks/${TASK}/github-identity`)[0]!.body).toEqual({ identity_id: null });
+      expect(await screen.findByTestId('task.identity.automatic')).toBeVisible();
+    },
+  );
+
   it('names the account "Automatic" acts with: the enabled workgroup default, else the own account', async () => {
     const { t, hub } = await taskPage({ github_identity: null });
     expect(await screen.findByTestId('task.identity.own')).toHaveTextContent('own GitHub account');

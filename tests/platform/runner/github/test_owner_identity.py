@@ -6,6 +6,7 @@ account is refused, counted (`agent_runner_github_identity_foreign_total`) and l
 from __future__ import annotations
 
 import asyncio
+import io
 from collections.abc import Awaitable, Callable
 from types import SimpleNamespace
 from typing import Any
@@ -153,10 +154,15 @@ def test_only_a_persons_own_read_is_refused_without_the_alarm() -> None:
     refused = identity.foreign(context, own_read, "task")
     assert (refused.code, refused.message) == ("identity_forbidden", identity.FORBIDDEN)
     assert identity.foreign_total(context, 0) == 0
-    for stand_in in (keeper.Stand(BOB, owner_id=ALICE), outcomes.Reader(BOB, owner_id=ALICE)):
+    context.log = io.StringIO()
+    names = {"owner_id": ALICE, "task_id": "task-1", "session_id": "session-1"}
+    for stand_in in (keeper.Stand(BOB, **names), outcomes.Reader(BOB, **names)):
         assert identity.foreign(context, stand_in, "task").message == identity.FORBIDDEN
-    refused = identity.foreign(context, SimpleNamespace(id="op-1"), "param")  # no log stream: counted only
-    assert identity.foreign_total(context, 0) == 3
+    lines = context.log.getvalue().splitlines()
+    assert len(lines) == 2
+    assert all("task_id=task-1 session_id=session-1 source=task" in line for line in lines)
+    refused = identity.foreign(SimpleNamespace(), SimpleNamespace(id="op-1"), "param")  # no log stream: counted only
+    assert identity.foreign_total(context, 0) == 2
 
 
 def test_a_subagent_may_not_be_given_another_persons_own_account(store_dsn: str) -> None:

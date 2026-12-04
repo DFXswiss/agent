@@ -314,6 +314,9 @@ class Stand:
     id: str = pull_status.NIL
     owner_id: str | None = None
     """The task owner, whose identities alone the round may use (ADR-628)."""
+    task_id: str | None = None
+    session_id: str | None = None
+    """The session the round reads for (named by the alarm line, `identity.foreign`)."""
 
 
 class Skip(Exception):
@@ -959,7 +962,9 @@ async def _client_data(
 ) -> tuple[Any, dict[str, Any], WorkgroupSettings]:
     async with env.transaction() as conn:
         settings = await workgroup_settings.load(conn, env.storage_key, session.wg_id)
-    operation = cast(Any, Stand(actor, owner_id=session.owner_id))
+    operation = cast(
+        Any, Stand(actor, owner_id=session.owner_id, task_id=session.task_id, session_id=session.id)
+    )
     try:
         found = await identity.resolve(PrecheckRequest(env.context, operation, session, settings, {}))
     except (CheckFailed, HubTransportError):

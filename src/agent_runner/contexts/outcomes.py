@@ -101,6 +101,9 @@ class Reader:
     type: str = READ_TYPE
     id: str = NIL
     owner_id: str | None = None
+    task_id: str | None = None
+    session_id: str | None = None
+    """The session of the pull request (named by the alarm line, `identity.foreign`)."""
 
 
 async def work(conn: AsyncConnection[Any]) -> list[Pull]:
@@ -141,7 +144,9 @@ async def _read(env: ContextEnv, pull: Pull) -> tuple[str, datetime | None]:
         raise Unread("session")
     if not settings.allows(pull.repo):
         raise Unread("repo_not_allowed")
-    operation = cast(Any, Reader(pull.actor_id, owner_id=session.owner_id))
+    operation = cast(
+        Any, Reader(pull.actor_id, owner_id=session.owner_id, task_id=session.task_id, session_id=session.id)
+    )
     try:
         found = await identity.resolve(PrecheckRequest(sessions.context, operation, session, settings, {}))
         async with ops.identity_client(sessions.context, operation, found.data()) as client:

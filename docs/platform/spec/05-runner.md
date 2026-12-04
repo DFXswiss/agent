@@ -1936,7 +1936,8 @@ cause,blocker}` (08-monitoring.md section 3), alert after 30 minutes.
   (`runner.turn_retry`). A person's waiting prompt, an ended session or a credit or model pause drops it. The
   continuation acts for the person of the turn it continues like the other continuations below: it takes the
   session's `turn_actor` when it is handed over (`credentials.acting.turn_actor`) and is stored with that person
-  (`runner.platform_prompt`, cause `retry`), so that turn keeps the person's GitHub connection.
+  (`runner.platform_prompt`, cause `retry`), so that turn keeps its person; its GitHub steps still act only with
+  the GitHub identity of the task or of its owner (ADR-628).
 - **Continuation keeps the person** (HOT-28, ADR-070): a continuation the runner writes itself – the sentences above
   and the continuation after a credit (`billing.pause`, ADR-062 section 6) – is no new instruction, but it continues the turn of one. The pause
   records the acting user of the interrupted turn (`model_pause.actor_id`, `credit_pause.actor_id`: the session's
@@ -2410,7 +2411,7 @@ Pipeline for every `request_operation`:
    committer is a company record has that record as both, is signed with its key (`signing:"none"` is
    `identity_forbidden`, a record without key `identity_unavailable`) and names the person who gave the instruction
    (the acting user) first as `Co-authored-by` with the login of that person's own primary identity (attribution only,
-   no token of that person is opened); a person without one (none, a copy of the
+   the record is read only to compare login and account ID, its token is never used or handed out); a person without one (none, a copy of the
    operator's account, or the committing account itself) gets no trailer and the commit goes on (ADR-113 section 3). The
    runner announces the feature `github.enablement`.
 4. Dedupe tag (`04-crypto.md` §4.10) with the current WK epoch.

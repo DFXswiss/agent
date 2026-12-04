@@ -1038,8 +1038,8 @@ GitHub identities (KOR-47, ADR-078 §6): `triggered_by` is the human whose instr
 `github_identity` the identity a `github.*` operation acts with (for `subagent.request`: the child session's
 identity). The hub stores both on the operation and in its audit and returns them with the operation rows. With H2 it
 denies (`rights_denied`) a `triggered_by` that is no active member of the task's organization and a
-`github_identity` that is neither an own record of that human (or of the task owner without `triggered_by`) nor a
-company record of an organization the human is an active member of; and a `github.*` registration without
+`github_identity` that is neither an own record of the task owner nor a company record of an organization the task
+owner is an active member of, whoever `triggered_by` is (ADR-628); and a `github.*` registration without
 `github_identity` (a runner from before KOR-47) when the task or session has a GitHub identity or a default of the
 task's workgroup or organization exists, so an old runner never acts with another account than the chosen one.
 `subagent.request`: the child session gets the registration's `github_identity`, else its parent's.
@@ -1062,9 +1062,9 @@ repository the task owner's GitHub connection reaches, ADR-054, ADR-628), `prote
 interpretation A17), `pr_draft_default` (true), and optionally (KOR-51, ADR-094 §§5–6) `merge_criteria
 {passed_verdicts, verdict_profile, checks_green, github_approvals}` (defaults 0, `review`, false, 0: nothing beyond
 GitHub's own rules) and `separate_duties` (false). Repository-level checks: `repo` in the
-allow-list when the list is not empty (`repo_not_allowed`) and accessible with the GitHub connection of the acting
-user - the person whose instruction started the session's turn, never the task owner as such (HOT-14, ADR-070,
-`05-runner.md` §12 step 3; `github_not_connected`, `repo_not_accessible` - the latter is held with one next step,
+allow-list when the list is not empty (`repo_not_allowed`) and accessible with the GitHub identity of the task or
+of its owner, never with the connection of another person who instructs the turn (ADR-628, amending HOT-14 and
+ADR-070; `05-runner.md` §12 step 3; `github_not_connected`, `repo_not_accessible` - the latter is held with one next step,
 below). `github.list_repositories` marks every entry `allowed` when the
 list is empty. Retry: retryable failures (network, GitHub 5xx, 429, secondary rate limit) are retried
 by the runner inside the same operation: 3 attempts, delays 2 s, 8 s, 30 s (respecting `Retry-After`); then

@@ -664,7 +664,7 @@ there (`revoke_at` names the page).
 **Several GitHub accounts.** Your user may connect several GitHub accounts; each is an identity with its own ID
 (`github accounts`). The primary one is used when nothing else is chosen. A task, a workgroup default or an
 organization default can name another one: the platform takes the task's choice, then the workgroup's default, then
-the organization's default, then the primary account of the human who gave the latest prompt. Defaults can only be
+the organization's default, then the primary account of the task's owner. Defaults can only be
 company accounts. A company account belongs to an organization: only its admins connect one (`github connect --org`);
 the device's answer is sealed on this computer for the organization's execution devices only, so afterwards neither
 your user nor you can read it back, and `github accounts` shows it by organization and date only. `--identity` with

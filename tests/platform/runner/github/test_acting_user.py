@@ -28,6 +28,7 @@ import pytest
 import agent_runner
 from agent_runner.credentials import acting, cache
 from agent_runner.crypto.ids import uuid7
+from agent_runner.github import identity
 from agent_runner.github.client import GitHubOptions
 from agent_runner.github.executors import EXECUTORS
 from agent_runner.github.op_prechecks import PRECHECKS
@@ -335,5 +336,28 @@ def test_a_turn_without_one_acting_user_uses_nobodys_connection(store_dsn: str, 
         assert {connection for _op, connection in await results(kit)} <= {None}  # nobody's connection used
         assert github.journal() == []
         assert any(f"no_acting_user operation_id={op.id}" in line for line in kit.lines)
+
+    two_people(store_dsn, github, body)
+
+
+def test_a_session_without_a_known_owner_is_refused_and_never_held(store_dsn: str, github: GitHub) -> None:
+    """ADR-628: the owner names the only identities a step may use; a session row without one refuses the step at
+    once (`OWNER_UNKNOWN`) and never holds it for anybody."""
+
+    async def body(kit: OKit, served: dict[str, Any]) -> None:
+        await connect(kit, served, ALICE)
+        await connect(kit, served, BOB)
+        sid = await kit.session(actor=BOB)
+        async with kit.env.pool.connection() as conn:
+            await conn.execute("UPDATE runner.session SET credential_owner = NULL WHERE id = %s", (sid,))
+        kit.hub.decisions.append({"state": "rejected", "error_code": "identity_forbidden"})
+        op = await kit.run(sid, "github.comment", {"repo": REPO, "number": 1, "body": "Whose?"})
+        assert (op.state, op.held_until, op.actor_id) == ("rejected", None, BOB)
+        assert op.answer is not None
+        assert op.answer["error"] == {"code": "identity_forbidden", "message": identity.OWNER_UNKNOWN}
+        bodies = [item["body"] for kind, item in await kit.outbox() if kind == "event"]
+        assert [body for body in bodies if body.get("state") == "waiting"] == []
+        assert github.journal() == []
+        assert any(f"no_task_owner operation_id={op.id}" in line for line in kit.lines)
 
     two_people(store_dsn, github, body)

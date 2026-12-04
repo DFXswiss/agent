@@ -52,6 +52,7 @@ class Session:
     id: str = ITEM.session_id
     wg_id: str = "01930005-0000-7000-8000-0000000000aa"
     owner_id: str | None = None
+    task_id: str = "01930005-0000-7000-8000-0000000000bb"
 
 
 @dataclass

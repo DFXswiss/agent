@@ -39,7 +39,8 @@ last instruction, not on whose task it is.
    addition to the caller.
 6. **Wording**: the speaker line says that GitHub steps act only with an identity of the task or of its owner;
    `NOT_CONNECTED`, `KEY_MISSING`, `NOT_READER` and `FORBIDDEN` name the task owner. Co-author lines keep naming the
-   instructing person (attribution only, ADR-113 section 3; no token of that person is opened).
+   instructing person (attribution only, ADR-113 section 3; the record is read only for login and account ID, its token is
+   never used or handed out).
 
 ## Consequences
 

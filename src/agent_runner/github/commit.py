@@ -505,7 +505,8 @@ async def commit_identity(request: PrecheckRequest) -> dict[str, Any]:
     async with store_session(request.context.pool) as conn:
         humans = await acting.instructors(conn, request.session.task_id)
     named = list(params.get("co_authors", []))
-    # the person who gave the instruction (HOT-14), named as co-author only - attribution, never their token
+    # the person who gave the instruction (HOT-14), named as co-author only - attribution: their record is read for
+    # login and account ID, its token is never used or handed out
     instructing = request.operation.actor_id
     if company:  # the person who gave the instruction first, once (ADR-113 section 3)
         named = [instructing, *(human for human in named if human != instructing)]
