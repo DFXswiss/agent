@@ -128,6 +128,8 @@ class FakeDevice:
         """Once the daemon of this release is stopped, no release's `status` reads the store."""
         self.probe_takes = 0.0
         """The clock time every health probe takes."""
+        self.hang: str | None = None
+        """The `status` of this release does not end: a call without a timeout would hang, a probe ends with 124."""
 
     @property
     def pid(self) -> Path:
@@ -161,6 +163,8 @@ class FakeDevice:
     def probe(self, argv: Sequence[str], timeout: float) -> Any:
         self.timeouts.append(timeout)
         self.now += self.probe_takes
+        if self.hang is not None and "status" in argv and f"/releases/{self.hang}/" in " ".join(argv):
+            return ru.Done(124)  # the probe's timeout ended it
         return self.run(argv)
 
     def lock(self) -> None:
@@ -1204,6 +1208,32 @@ def test_cleanup_keeps_current_and_previous_and_needs_no_release_directory(devic
     device.lines.clear()
     assert main(device, "cleanup", "--commit", OLD) == 0
     assert line(device, "release.cleanup").startswith("release.cleanup removed=0")
+
+
+def test_an_unreadable_previous_link_is_never_taken_for_absent(
+    device: FakeDevice, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    (device.base / "releases" / NEW).mkdir()
+    os.symlink(device.base / "releases" / NEW, device.base / "previous")
+    original = os.readlink
+
+    def readlink(path: Any, *args: Any, **kwargs: Any) -> Any:
+        if str(path) == str(device.base / "previous"):
+            raise PermissionError(str(path))
+        return original(path, *args, **kwargs)
+
+    monkeypatch.setattr(ru.os, "readlink", readlink)
+    assert main(device, "cleanup", "--commit", OLD) == 1
+    assert device.lines[-1] == "release.red phase=cleanup reason=previous_unreadable exit=1"
+    assert (device.base / "releases" / NEW).is_dir()  # the way back stays
+
+
+def test_a_status_that_hangs_after_the_stop_starts_the_old_release_again(device: FakeDevice) -> None:
+    assert main(device, "prepare", "--commit", NEW) == 0
+    device.hang = OLD  # the old release's `status` does not end: only a probe with a timeout comes back
+    assert main(device, "switch", "--commit", NEW) == 1
+    assert device.lines[-1] == "release.red phase=switch reason=runner_status_unreadable exit=1"
+    assert (current(device), device.started, device.resumed) == (OLD, OLD, [OLD])
 
 
 def test_cleanup_keeps_the_release_it_is_given(device: FakeDevice) -> None:

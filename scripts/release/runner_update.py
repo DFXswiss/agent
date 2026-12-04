@@ -606,11 +606,15 @@ def switch_link(device: Device, sha: str) -> None:
 
 
 def recorded_previous(device: Device) -> str | None:
-    """The release before `current` (the link `previous`, written by a successful switch)."""
+    """The release before `current` (the link `previous`, written by a successful switch); none when the link is
+    missing. An unreadable link is red (`previous_unreadable`): `cleanup` must never take it for absent and remove the
+    way back."""
     try:
         name = Path(os.readlink(device.conf.base / "previous")).name
-    except OSError:
+    except FileNotFoundError:
         return None
+    except OSError:
+        raise Red("previous_unreadable") from None
     return name if SHA.fullmatch(name) else None
 
 
@@ -725,7 +729,7 @@ def switch(device: Device, sha: str) -> None:
         stop(device)
         # the old daemon's last hub connection, read after its stop (its PostgreSQL still runs): one during the drain
         # or the stop is no sign of the new runner (pattern of `install/update.py` `check`)
-        before = last_connect(device, old)
+        before = last_connect(device, old, PROBE_S)  # bounded: no runner runs until the switch ends
         stop_store(device)
         device.must(device.as_user(["/bin/rm", "-rf", str(clone)]), "store_clone")
         device.must(device.as_user(["/bin/cp", "-cpR", str(device.store), str(clone)]), "store_clone")
