@@ -250,7 +250,15 @@ def test_a_confirmation_batch_holds_only_entries_the_log_route_takes(world: Worl
     row = agent_row(hub, agent.agent_id)
     assert row is not None
     assert row["state"] == "open"
-    # the same confirmation without that entry adds the agent
+    # an entry without a string type is left to the log rules
+    first.drop_pending()
+    second.drop_pending()
+    confirm = confirm_body(hub, agent, user, [first, second])
+    confirm.body["batches"][0]["entries"][0]["body"]["type"] = ["invite"]
+    response = session.post("/v1/me/agents", json=confirm.body, extensions=NO_CONTRACT)
+    assert (response.status_code, response.json()) == (400, {"error": "header_invalid"})
+    assert heads(world) == before
+    # the same confirmation without those entries adds the agent
     first.drop_pending()
     second.drop_pending()
     confirm = confirm_body(hub, agent, user, [first, second])

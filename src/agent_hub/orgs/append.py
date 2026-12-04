@@ -82,10 +82,12 @@ INVITE_TYPES = frozenset({"invite", "invite_revoke"})
 
 def browser_refuses(body: object) -> bool:
     """Entries a browser or an agent confirmation never appends: `invite`/`invite_revoke` (only with their invitation
-    row, HUB-11) and a device `accept` (only through the enrollment of the device, HUB-08)."""
-    if not isinstance(body, dict):
+    row, HUB-11) and a device `accept` (only through the enrollment of the device, HUB-08). A body without a string
+    `type` is left to the log rules (`header_invalid`)."""
+    kind = body.get("type") if isinstance(body, dict) else None
+    if not isinstance(kind, str):
         return False
-    return body.get("type") in INVITE_TYPES or (body.get("type") == "accept" and body.get("kind") != "user")
+    return kind in INVITE_TYPES or (kind == "accept" and cast(dict[str, Any], body).get("kind") != "user")
 
 
 AGENT_APPENDER = "agent"
