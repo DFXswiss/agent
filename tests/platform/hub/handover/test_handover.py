@@ -1,0 +1,518 @@
+"""U-HUB-handover (ADR-631 implementation step 5): test runs and CI checks of a device short of room run on a device
+with room.
+
+The scene: the scene's device `S` (short: CPU over its bound and a work start waiting longer than 60 s in its VM
+queue) and its other device `B` (room), both of the organization and assigned to the workgroup. Registrations, uploads,
+outbox items, the CI handover routes and the device state run through the hub's real code with the devices' signed
+clients; the workspace copies are sealed like checkpoints (`tests/platform/hub/contexts/support.py`).
+"""
+
+from __future__ import annotations
+
+from collections.abc import Iterator
+from dataclasses import replace
+from datetime import timedelta
+from typing import Any
+
+import pytest
+from psycopg.types.json import Jsonb
+
+from agent_hub.config import ConfigError, load_config
+from agent_hub.crypto.encoding import format_time
+from agent_hub.handover import checks, jobs, runs, target
+from tests.platform.hub.conftest import hub_environ
+from tests.platform.hub.contexts.support import NOT_CONTRACT, Checkpoints, Sealed
+from tests.platform.hub.device.support import Fleet, org_device_scene
+from tests.platform.hub.events.support import Json
+from tests.platform.hub.operations.support import Ops
+from tests.platform.hub.orgs.support import Actor, World, new_id
+from tests.platform.hub.outbox.support import Outbox, item
+from tests.platform.hub.tasks.support import Desk
+
+SHORT = {
+    "vm_memory_budget_mib": 65536,
+    "vm_memory_used_mib": 60000,
+    "vm_slots_total": 8,
+    "vm_slots_free": 1,
+    "pool_ready": 0,
+    "memory_free_mib": 1000,
+    "cpu_load_pct": 180,
+    "cpu_load_max_pct": 100,
+}
+ROOM = {
+    "vm_memory_budget_mib": 32768,
+    "vm_memory_used_mib": 8192,
+    "vm_slots_total": 8,
+    "vm_slots_free": 7,
+    "pool_ready": 2,
+    "memory_free_mib": 40000,
+    "cpu_load_pct": 20,
+    "cpu_load_max_pct": 100,
+}
+RESULT: Json = {
+    "state": "passed",
+    "exit_code": 0,
+    "duration_ms": 61000,
+    "ready_ms": 2000,
+    "summary": {"passed": 12, "failed": 0, "skipped": None, "errors": None},
+    "log": None,
+    "reason": None,
+    "workvm_id": "wvm-0a1b2c3d",
+}
+
+
+class Scene:
+    """The scene of the module docstring with the hub's gate on."""
+
+    def __init__(self, desk: Desk, fleet: Fleet) -> None:
+        self.desk = desk
+        self.fleet = fleet
+        self.outbox = Outbox(desk, fleet)
+        self.ops = Ops(self.outbox, fleet)
+        self.objects = Checkpoints(self.outbox)
+        self.short = desk.scene.device
+        self.room = desk.scene.other_device
+
+    def now(self) -> Any:
+        return self.desk.hub.clock()
+
+    def device(self, capacity: dict[str, int] | None = None) -> Actor:
+        """A further org device assigned to the workgroup, online with `capacity`."""
+        world = self.desk.scene.world
+        found = world.device()
+        world.join(self.desk.scene.draft, found, wgs={self.desk.wg: "device"})
+        self.desk.execute("UPDATE hub.device SET owner_org = %s WHERE id = %s", self.desk.org, found.id)
+        self.desk.online(found, capacity or ROOM)
+        return found
+
+    def queue(self, device: Actor, *, waited: int = 120, kind: str = "work", stale: bool = False) -> None:
+        """The device's VM start queue with one start of another task waiting `waited` s."""
+        now = self.now()
+        entry = {
+            "kind": kind,
+            "task_id": new_id(),
+            "memory_mib": 4096,
+            "cpus": 2,
+            "since": format_time(now - timedelta(seconds=waited)),
+            "reason": "memory",
+            "hold": False,
+        }
+        self.desk.execute(
+            "INSERT INTO hub.device_vm_queue (device_id, ts, counts, entries) VALUES (%s, %s, %s, %s)"
+            " ON CONFLICT (device_id) DO UPDATE SET ts = EXCLUDED.ts, counts = EXCLUDED.counts,"
+            " entries = EXCLUDED.entries",
+            device.id,
+            now - timedelta(hours=1) if stale else now,
+            Jsonb({"session": 0, "work": 1, "ci": 0}),
+            Jsonb([entry]),
+        )
+
+    def session(self, device: Actor | None = None) -> tuple[str, str]:
+        return self.outbox.session(device or self.short)
+
+    def copy(self, task: str, session: str, device: Actor | None = None) -> Sealed:
+        """A committed workspace copy of the session by `device` (default `S`)."""
+        sealed = replace(self.objects.seal(task, session, [b"workspace"], device), kind="workspace")
+        self.objects.upload(sealed, session, device)
+        response = self.objects.commit(sealed, device)
+        assert response.status_code == 200, response.text
+        return sealed
+
+    def run(self, session: str, sealed: Sealed, memory_mib: int = 8192, **options: Any) -> tuple[str, Json]:
+        """Register a `test.run` with the copy; its ID and the answer."""
+        body = self.ops.request(session, "test.run", **options)
+        body["workspace_copy"] = {"object_id": sealed.object_id, "memory_mib": memory_mib}
+        response = self.ops.register(body)
+        assert response.status_code == 200, response.text
+        return str(body["operation_id"]), dict(response.json())
+
+    def state(self, device: Actor) -> dict[str, Any]:
+        response = self.fleet.client(device).get("/v1/device/state")
+        assert response.status_code == 200, response.text
+        return dict(response.json())
+
+    def exists(self, object_id: str) -> bool:
+        return bool(self.desk.rows("SELECT 1 FROM hub.context_object WHERE id = %s", object_id))
+
+    def step(self, operation: str, state: str, device: Actor, **extra: Any) -> list[tuple[int, str, str | None]]:
+        seq = self.outbox.position(device) + 1
+        body = {"operation_id": operation, "state": state, "at": self.outbox.now(-0.01), **extra}
+        return self.outbox.statuses(item(seq, "operation_transition", body), device=device)
+
+    def finish(self, operation: str, session: str, device: Actor) -> list[tuple[int, str, str | None]]:
+        """`executing`, the `operation.result` event and `succeeded` of `device`."""
+        task = self.desk.scene.sessions[session][0]
+        seq = self.outbox.position(device) + 1
+        event = self.desk.scene.wg_event(device, "operation.result", ref=operation, task=task, session=session)
+        started = {"operation_id": operation, "state": "executing", "at": self.outbox.now(-0.03)}
+        return self.outbox.statuses(
+            item(seq, "operation_transition", started),
+            self.outbox.event(seq + 1, event),
+            item(
+                seq + 2,
+                "operation_transition",
+                {
+                    "operation_id": operation,
+                    "state": "succeeded",
+                    "at": self.outbox.now(-0.01),
+                    "result_event_id": event["header"]["id"],
+                },
+            ),
+            device=device,
+        )
+
+    def hand(self, body: Json, device: Actor | None = None) -> Any:
+        return self.fleet.client(device or self.short).post("/v1/device/ci-handovers", json=body)
+
+    def check(self, session: str, sealed: Sealed, memory_mib: int = 8192) -> tuple[str, Json]:
+        handover = new_id()
+        body = {"handover_id": handover, "session_id": session, "object_id": sealed.object_id, "memory_mib": memory_mib}
+        response = self.hand(body)
+        assert response.status_code == 200, response.text
+        return handover, dict(response.json())
+
+    def report(self, handover: str, body: Json, device: Actor | None = None) -> Any:
+        return self.fleet.client(device or self.room).post(
+            f"/v1/device/ci-handovers/{handover}/report", json=body, extensions=NOT_CONTRACT
+        )
+
+    def cancel(self, handover: str, reason: str = "superseded", device: Actor | None = None) -> Any:
+        return self.fleet.client(device or self.short).post(
+            f"/v1/device/ci-handovers/{handover}/cancel", json={"reason": reason}
+        )
+
+
+def gate(desk: Desk, on: bool) -> None:
+    state = desk.hub.app.state
+    state.hub = replace(state.hub, config=replace(state.hub.config, capacity_move=on))
+
+
+@pytest.fixture
+def scene(world: World, fleet: Fleet) -> Iterator[Scene]:
+    """`S` short, `B` with room, the gate on."""
+    desk = Desk(org_device_scene(world))
+    desk.online(desk.scene.device, SHORT)
+    desk.online(desk.scene.other_device, ROOM)
+    found = Scene(desk, fleet)
+    found.queue(found.short)
+    original = desk.hub.app.state.hub
+    gate(desk, True)
+    yield found
+    desk.hub.app.state.hub = original
+
+
+# -- the switch and the section capacity_move --------------------------------------------------------------------------
+
+
+def test_switch_reads_zero_or_one() -> None:
+    assert load_config(hub_environ()).capacity_move is False
+    assert load_config(hub_environ(AGENT_HUB_CAPACITY_MOVE="1")).capacity_move is True
+    with pytest.raises(ConfigError, match="AGENT_HUB_CAPACITY_MOVE must be 0 or 1"):
+        load_config(hub_environ(AGENT_HUB_CAPACITY_MOVE="on"))
+
+
+def test_capacity_move_follows_the_gate(scene: Scene) -> None:
+    assert scene.state(scene.short)["capacity_move"] == {"api": 1}
+    gate(scene.desk, False)
+    assert "capacity_move" not in scene.state(scene.short)
+
+
+# -- short and room ---------------------------------------------------------------------------------------------------
+
+
+def _short(scene: Scene, device: Actor) -> bool:
+    with scene.desk.hub.pool.connection() as connection:
+        return target.short(connection, device.id, scene.now())
+
+
+def test_short_needs_the_warning_and_a_slow_work_start(scene: Scene) -> None:
+    assert _short(scene, scene.short)
+    assert not _short(scene, scene.room)  # no warning
+    scene.queue(scene.short, waited=30)
+    assert not _short(scene, scene.short)  # the start waits less than 60 s
+    scene.queue(scene.short, kind="ci")
+    assert not _short(scene, scene.short)  # no work start
+    scene.queue(scene.short, stale=True)
+    assert not _short(scene, scene.short)  # a stale queue says nothing
+    scene.desk.execute("DELETE FROM hub.device_vm_queue WHERE device_id = %s", scene.short.id)
+    assert not _short(scene, scene.short)  # no queue
+    with scene.desk.hub.pool.connection() as connection:
+        assert not target.short(connection, new_id(), scene.now())  # an unknown device
+
+
+# -- the workspace object ---------------------------------------------------------------------------------------------
+
+
+def test_workspace_copy_is_no_checkpoint_and_only_its_target_reads_it(scene: Scene) -> None:
+    task, session = scene.session()
+    sealed = scene.copy(task, session)
+    assert scene.desk.rows("SELECT kind FROM hub.context_object WHERE id = %s", sealed.object_id) == [("workspace",)]
+    contexts = scene.desk.scene.writer.browser.get(f"/v1/tasks/{task}/contexts")
+    assert contexts.status_code == 200
+    assert contexts.json()["contexts"] == []
+    for device in (scene.short, scene.room):  # nobody reads it before it is handed
+        assert scene.fleet.client(device).get(f"/v1/device/contexts/{sealed.object_id}").status_code == 404
+    operation, answer = scene.run(session, sealed)
+    assert answer["handed_to"] == scene.room.id
+    got = scene.fleet.client(scene.room).get(f"/v1/device/contexts/{sealed.object_id}")
+    assert got.status_code == 200
+    assert got.json()["manifest"] == sealed.manifest
+    chunk = scene.fleet.client(scene.room).get(f"/v1/device/contexts/{sealed.object_id}/chunks/0")
+    assert chunk.status_code == 200
+    assert scene.fleet.client(scene.short).get(f"/v1/device/contexts/{sealed.object_id}").status_code == 404
+    assert [status for _seq, status, _error in scene.finish(operation, session, scene.room)] == ["ok", "ok", "ok"]
+    assert not scene.exists(sealed.object_id)  # it goes with the run
+
+
+# -- the registration -------------------------------------------------------------------------------------------------
+
+
+def test_gate_off_runs_on_the_session_device(scene: Scene) -> None:
+    gate(scene.desk, False)
+    task, session = scene.session()
+    sealed = scene.copy(task, session)
+    operation, answer = scene.run(session, sealed)
+    assert answer == {"state": "accepted"}
+    assert not scene.exists(sealed.object_id)
+    assert scene.desk.rows("SELECT handed_to FROM hub.operation WHERE id = %s", operation) == [(None,)]
+    assert "handed_runs" not in scene.state(scene.room)
+    assert [status for _seq, status, _error in scene.finish(operation, session, scene.short)] == ["ok", "ok", "ok"]
+
+
+def test_a_device_with_room_keeps_its_run(scene: Scene) -> None:
+    scene.desk.online(scene.short, ROOM)
+    task, session = scene.session()
+    sealed = scene.copy(task, session)
+    _operation, answer = scene.run(session, sealed)
+    assert "handed_to" not in answer
+    assert not scene.exists(sealed.object_id)
+
+
+def test_no_device_with_room_keeps_the_run(scene: Scene) -> None:
+    scene.desk.online(scene.room, SHORT)
+    task, session = scene.session()
+    sealed = scene.copy(task, session)
+    assert "handed_to" not in scene.run(session, sealed)[1]
+    scene.desk.online(scene.room, {**ROOM, "memory_free_mib": 4000})  # no warning, but too little RAM
+    sealed = scene.copy(task, session)
+    assert "handed_to" not in scene.run(session, sealed)[1]
+
+
+def test_handed_run_is_listed_booked_and_replayed(scene: Scene) -> None:
+    task, session = scene.session()
+    sealed = scene.copy(task, session)
+    body = scene.ops.request(session, "test.run")
+    body["workspace_copy"] = {"object_id": sealed.object_id, "memory_mib": 8192}
+    first = scene.ops.register(body)
+    assert first.status_code == 200
+    assert first.json() == {"state": "accepted", "handed_to": scene.room.id}
+    again = scene.ops.register(body)
+    assert again.json() == {"state": "accepted", "handed_to": scene.room.id, "replayed": True}
+    operation = str(body["operation_id"])
+    assert scene.state(scene.room)["handed_runs"] == [
+        {
+            "operation_id": operation,
+            "session_id": session,
+            "task_id": task,
+            "wg_id": scene.desk.wg,
+            "object_id": sealed.object_id,
+        }
+    ]
+    assert "handed_runs" not in scene.state(scene.short)
+    with scene.desk.hub.pool.connection() as connection:
+        assert target.booked_mib(connection, scene.room.id) == 8192
+    assert scene.step(operation, "executing", scene.room) == [(scene.outbox.position(scene.room), "ok", None)]
+    assert "handed_runs" not in scene.state(scene.room)  # booked only until it starts
+    with scene.desk.hub.pool.connection() as connection:
+        assert target.booked_mib(connection, scene.room.id) == 0
+
+
+def test_the_next_device_takes_the_run_when_the_best_is_booked(scene: Scene) -> None:
+    third = scene.device({**ROOM, "memory_free_mib": 30000})
+    task, session = scene.session()
+    first = scene.run(session, scene.copy(task, session), memory_mib=25000)[1]
+    second = scene.run(session, scene.copy(task, session), memory_mib=25000)[1]
+    third_run = scene.run(session, scene.copy(task, session), memory_mib=25000)[1]
+    assert first["handed_to"] == scene.room.id  # the most free RAM first
+    assert second["handed_to"] == third.id  # B is booked with 25000 of its 40000
+    assert "handed_to" not in third_run  # both are booked
+
+
+def test_copy_form_is_checked(scene: Scene) -> None:
+    task, session = scene.session()
+    sealed = scene.copy(task, session)
+    body = scene.ops.request(session, "github.comment")
+    body["workspace_copy"] = {"object_id": sealed.object_id, "memory_mib": 8192}
+    refused = scene.ops.register(body)
+    assert refused.status_code == 400
+    assert refused.json()["detail"]["pointers"] == ["/workspace_copy"]
+    other_task, other = scene.session()
+    foreign = scene.copy(other_task, other)
+    body = scene.ops.request(session, "test.run")
+    body["workspace_copy"] = {"object_id": foreign.object_id, "memory_mib": 8192}
+    refused = scene.ops.register(body)
+    assert refused.status_code == 400
+    assert refused.json()["detail"]["pointers"] == ["/workspace_copy/object_id"]
+    with pytest.raises(Exception, match="request_invalid"):
+        runs.check_form("test.run", "rejected", True)
+    runs.check_form("github.comment", "passed", False)
+
+
+def test_a_denied_run_drops_its_copy(scene: Scene) -> None:
+    task, session = scene.session()
+    sealed = scene.copy(task, session)
+    scene.desk.execute("UPDATE hub.session SET state = 'stopped' WHERE id = %s", session)
+    _operation, answer = scene.run(session, sealed)
+    assert answer["state"] == "denied"
+    assert "handed_to" not in answer
+    assert not scene.exists(sealed.object_id)
+
+
+# -- the target reports, writes events and stores the log -------------------------------------------------------------
+
+
+def test_only_the_session_device_and_the_target_report(scene: Scene) -> None:
+    task, session = scene.session()
+    operation, _answer = scene.run(session, scene.copy(task, session))
+    third = scene.device()
+    assert scene.step(operation, "executing", third)[0][1:] == ("rejected", "forbidden")
+    assert scene.step(operation, "executing", scene.room)[0][1] == "ok"
+    assert scene.step(operation, "executing", scene.short)[0][1] == "ok"  # the same state again changes nothing
+    assert [status for _seq, status, _error in scene.finish(operation, session, scene.room)][-1] == "ok"
+    assert scene.ops.state(operation) == "succeeded"
+    assert scene.step(operation, "executing", third)[0][1:] == ("rejected", "forbidden")  # also after the end
+
+
+def test_the_target_writes_the_run_events_while_it_runs(scene: Scene) -> None:
+    task, session = scene.session()
+    operation, _answer = scene.run(session, scene.copy(task, session))
+    third = scene.device()
+
+    def event(device: Actor) -> str:
+        seq = scene.outbox.position(device) + 1
+        found = scene.desk.scene.wg_event(device, "test.run", task=task, session=session, ref=operation)
+        return scene.outbox.statuses(scene.outbox.event(seq, found), device=device)[0][1]
+
+    assert event(scene.room) == "ok"
+    assert event(third) == "rejected"
+    scene.finish(operation, session, scene.room)
+    assert event(scene.room) == "rejected"  # the run ended
+
+
+def test_the_target_stores_the_log_for_the_session(scene: Scene) -> None:
+    task, session = scene.session()
+    operation, _answer = scene.run(session, scene.copy(task, session))
+    logged = scene.objects.logged(task, session, device=scene.room)
+    assert scene.exists(logged.object_id)
+    scene.finish(operation, session, scene.room)
+    late = scene.objects.seal_log(task, session, device=scene.room)
+    assert scene.objects.put(late.object_id, 0, session, late.chunks[0], scene.room, kind="log").status_code == 403
+
+
+# -- CI checks --------------------------------------------------------------------------------------------------------
+
+
+def test_ci_check_is_handed_reported_and_cancelled(scene: Scene) -> None:
+    task, session = scene.session()
+    sealed = scene.copy(task, session)
+    handover, answer = scene.check(session, sealed)
+    assert answer == {"target": scene.room.id, "replayed": False}
+    listed = scene.state(scene.room)["ci_handovers"]
+    assert listed == [
+        {
+            "handover_id": handover,
+            "session_id": session,
+            "task_id": task,
+            "wg_id": scene.desk.wg,
+            "org_id": scene.desk.org,
+            "object_id": sealed.object_id,
+            "state": "booked",
+        }
+    ]
+    assert scene.state(scene.short)["ci_handovers_out"] == [
+        {"handover_id": handover, "target_id": scene.room.id, "state": "booked", "result": None}
+    ]
+    with scene.desk.hub.pool.connection() as connection:
+        assert target.booked_mib(connection, scene.room.id) == 8192
+    assert scene.fleet.client(scene.room).get(f"/v1/device/contexts/{sealed.object_id}").status_code == 200
+    assert scene.report(handover, {"state": "running"}).status_code == 200
+    assert scene.report(handover, {"state": "running"}).status_code == 200  # again: no change
+    with scene.desk.hub.pool.connection() as connection:
+        assert target.booked_mib(connection, scene.room.id) == 0
+    assert scene.objects.logged(task, session, device=scene.room)  # the check's log for the owner's task
+    assert scene.cancel(handover).status_code == 200
+    assert scene.cancel(handover, "closed").status_code == 200  # the first reason wins
+    assert scene.state(scene.room)["ci_handovers"][0]["cancel"] == "superseded"
+    ended = {**RESULT, "state": "cancelled", "exit_code": None, "reason": "superseded"}
+    assert scene.report(handover, {"state": "ended", "result": ended}).status_code == 200
+    assert scene.state(scene.short)["ci_handovers_out"][0] == {
+        "handover_id": handover,
+        "target_id": scene.room.id,
+        "state": "ended",
+        "result": ended,
+    }
+    assert "ci_handovers" not in scene.state(scene.room)
+    assert not scene.exists(sealed.object_id)
+    assert scene.cancel(handover).status_code == 200  # an ended check keeps its result
+    assert scene.report(handover, {"state": "running"}).status_code == 409
+    assert scene.report(handover, {"state": "gone"}).status_code == 409
+
+
+def test_ci_handover_refusals(scene: Scene) -> None:
+    task, session = scene.session()
+    handover, _answer = scene.check(session, scene.copy(task, session))
+    assert scene.report(handover, {"state": "running"}, device=scene.short).status_code == 403
+    assert scene.cancel(handover, device=scene.room).status_code == 403
+    third = scene.device()
+    assert scene.report(handover, {"state": "running"}, device=third).status_code == 404
+    assert scene.report(new_id(), {"state": "running"}).status_code == 404
+    assert scene.cancel("not-an-id").status_code == 404
+    missing = scene.report(handover, {"state": "ended"})
+    assert missing.status_code == 400
+    assert missing.json()["detail"]["pointers"] == ["/result"]
+    assert scene.report(handover, {"state": "gone"}).status_code == 200
+    assert scene.state(scene.short)["ci_handovers_out"][0]["state"] == "gone"
+
+
+def test_ci_handover_replay_and_conflict(scene: Scene) -> None:
+    task, session = scene.session()
+    sealed = scene.copy(task, session)
+    body = {"handover_id": new_id(), "session_id": session, "object_id": sealed.object_id, "memory_mib": 8192}
+    assert scene.hand(body).json() == {"target": scene.room.id, "replayed": False}
+    assert scene.hand(body).json() == {"target": scene.room.id, "replayed": True}
+    assert scene.hand({**body, "memory_mib": 4096}).status_code == 409
+
+
+def test_ci_handover_kept_by_the_source(scene: Scene) -> None:
+    gate(scene.desk, False)
+    task, session = scene.session()
+    sealed = scene.copy(task, session)
+    assert scene.check(session, sealed)[1] == {"target": None, "replayed": False}
+    assert not scene.exists(sealed.object_id)
+    assert "ci_handovers_out" not in scene.state(scene.short)
+
+
+def test_ci_handover_checks_the_session_and_the_object(scene: Scene) -> None:
+    task, session = scene.session()
+    sealed = scene.copy(task, session)
+    body = {"handover_id": new_id(), "session_id": session, "object_id": sealed.object_id, "memory_mib": 8192}
+    assert scene.hand(body, device=scene.room).status_code == 403
+    assert scene.hand({**body, "session_id": new_id()}).status_code == 404
+    refused = scene.hand({**body, "object_id": new_id()})
+    assert refused.status_code == 400
+    assert refused.json()["detail"]["pointers"] == ["/object_id"]
+
+
+def test_expire_ends_untaken_checks_and_forgets_old_ones(scene: Scene) -> None:
+    task, session = scene.session()
+    untaken, _answer = scene.check(session, scene.copy(task, session))
+    ended_sealed = scene.copy(task, session)
+    ended, _answer = scene.check(session, ended_sealed)
+    assert scene.report(ended, {"state": "ended", "result": RESULT}).status_code == 200
+    context = scene.desk.hub.app.state.hub
+    assert jobs.expire(context) == 0
+    old = scene.now() - checks.KEEP - timedelta(minutes=1)
+    scene.desk.execute("UPDATE hub.ci_handover SET updated_at = %s", old)
+    assert jobs.expire(context) == 2  # the untaken one ends gone, the ended one goes
+    assert scene.desk.rows("SELECT id::text, state FROM hub.ci_handover") == [(untaken, "gone")]
+    assert jobs.JOBS[0].name == "handover.expire"

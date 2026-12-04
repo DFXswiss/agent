@@ -239,7 +239,8 @@ def _check(
     log, excluded = registry.log(_org_of(header))
     scope, scope_id = cast(str, header["scope"]), cast(str, header["scope_id"])
     device = session_device(connection, header) if header["kind"] in SESSION_KINDS else None
-    if header["kind"] in HANDED_KINDS and runs.handed_session(connection, header["session"], header["author"]):
+    handed = header["kind"] in HANDED_KINDS and bool(header.get("session"))  # a workgroup event names no session
+    if handed and runs.handed_session(connection, header["session"], header["author"]):
         device = cast(str, header["author"])  # ADR-631 section 8: the device a test run of the session was handed to
     roster = support.roster(registry.platform())
     check_event_hub(

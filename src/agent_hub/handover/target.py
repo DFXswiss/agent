@@ -50,19 +50,20 @@ class Plan:
     candidates: tuple[tuple[UUID, Capacity], ...]
 
 
-def short(connection: Connection, device_id: UUID, now: datetime) -> bool:
+def short(connection: Connection, device_id: UUID | str, now: datetime) -> bool:
     """The device is short (module docstring); a device without a fresh queue is not."""
     row = connection.execute("SELECT capacity FROM hub.device WHERE id = %s", (device_id,)).fetchone()
     if row is None or not Capacity.of(row[0]).low:
         return False
-    queue = queues(connection, [device_id], now).get(device_id)
+    key = UUID(str(device_id))
+    queue = queues(connection, [key], now).get(key)
     if queue is None or queue["stale"]:
         return False
     limit = now - timedelta(seconds=SLOW_QUEUE_SECONDS)
     return any(entry["kind"] == WORK and parse_time(entry["since"]) < limit for entry in queue["entries"])
 
 
-def booked_mib(connection: Connection, device_id: UUID) -> int:
+def booked_mib(connection: Connection, device_id: UUID | str) -> int:
     """The RAM of the runs and checks handed to the device that have not started (module docstring)."""
     row = connection.execute(
         "SELECT (SELECT COALESCE(SUM(handed_mib), 0) FROM hub.operation WHERE handed_to = %s AND state = 'accepted')"

@@ -41,7 +41,8 @@ import psycopg
 from psycopg.types.json import Jsonb
 from pydantic import Field, StringConstraints
 
-from agent_hub.audit.chain import AUDIT_LOCK
+from agent_hub.audit.chain import AUDIT_LOCK, AuditRow, DetailValue, append_audit
+from agent_hub.audit.recorder import unchanged
 from agent_hub.auth.fields import Strict, Uuid7
 from agent_hub.device.access import DeviceView
 from agent_hub.errors import HubError
@@ -57,6 +58,9 @@ ALLOWED_FROM = {
     "ended": frozenset({"booked", "running"}),
     "gone": frozenset({"booked", "running"}),
 }
+HANDED = "ci.handover"
+REPORTED = "ci.handover_reported"
+CANCELLED = "ci.handover_cancelled"
 CancelReason = Literal["superseded", "closed", "stopped"]
 Code = Annotated[str, StringConstraints(pattern=r"^[a-z][a-z_]{0,63}$")]
 
@@ -140,7 +144,39 @@ def _replay(row: tuple[Any, ...], device: UUID, request: HandRequest) -> dict[st
         request.memory_mib,
     ):
         raise HubError("id_conflict")
+    unchanged()
     return {"target": str(row[4]), "replayed": True}
+
+
+def _audit(
+    connection: Connection,
+    device: UUID,
+    ids: tuple[Any, ...],
+    handover: UUID | str,
+    *,
+    action: str,
+    detail: dict[str, DetailValue],
+    now: datetime,
+) -> None:
+    """The audit row of a write (`ids`: organization, workgroup, task and session of the owner's session)."""
+    append_audit(
+        connection,
+        AuditRow(
+            at=now,
+            actor_kind="device",
+            actor_id=device,
+            action=action,
+            result="ok",
+            org_id=ids[0],
+            wg_id=ids[1],
+            task_id=ids[2],
+            session_id=ids[3],
+            device_id=device,
+            target_kind="ci_handover",
+            target_id=str(handover),
+            detail=detail,
+        ),
+    )
 
 
 def hand(
@@ -158,6 +194,12 @@ def hand(
         return _replay(tuple(stored), device, request)
     _check_object(connection, device, request)
     chosen = target.pick(connection, found)
+    ids = (task.org_id, task.wg_id, task.id, UUID(request.session_id))
+    detail: dict[str, DetailValue] = {
+        "target_id": None if chosen is None else str(chosen),
+        "memory_mib": request.memory_mib,
+    }
+    _audit(connection, device, ids, request.handover_id, action=HANDED, detail=detail, now=now)
     if chosen is None:
         runs.drop(connection, request.object_id)
         return {"target": None, "replayed": False}
@@ -183,8 +225,8 @@ def hand(
 
 def _row(connection: Connection, handover: UUID, device: UUID, *, lock: bool = False) -> tuple[Any, ...]:
     row = connection.execute(
-        "SELECT source_id, target_id, state, cancel, result, object_id FROM hub.ci_handover WHERE id = %s"
-        + (" FOR UPDATE" if lock else ""),
+        "SELECT source_id, target_id, state, cancel, object_id, org_id, wg_id, task_id, session_id"
+        " FROM hub.ci_handover WHERE id = %s" + (" FOR UPDATE" if lock else ""),
         (handover,),
     ).fetchone()
     if row is None or device not in (row[0], row[1]):
@@ -196,7 +238,7 @@ def listing_out(connection: Connection, device: UUID) -> list[dict[str, Any]]:
     """`ci_handovers_out` of the source's device state: the checks it handed away, until `expire` removes them
     (`common.json#/$defs/ci_handover_out`)."""
     rows = connection.execute(
-        "SELECT id, target_id, state, result FROM hub.ci_handover WHERE source_id = %s ORDER BY created_at, id",
+        "SELECT id, target_id, state, outcome FROM hub.ci_handover WHERE source_id = %s ORDER BY created_at, id",
         (device,),
     ).fetchall()
     return [{"handover_id": str(row[0]), "target_id": str(row[1]), "state": row[2], "result": row[3]} for row in rows]
@@ -209,16 +251,18 @@ def report(connection: Connection, handover: UUID, device: UUID, request: Report
     if row[1] != device:
         raise HubError("forbidden")
     if row[2] == request.state:
+        unchanged()
         return
     if row[2] not in ALLOWED_FROM[request.state]:
         raise HubError("id_conflict")
     result = None if request.result is None else Jsonb(request.result.model_dump(mode="json"))
     connection.execute(
-        "UPDATE hub.ci_handover SET state = %s, result = %s, updated_at = %s WHERE id = %s",
+        "UPDATE hub.ci_handover SET state = %s, outcome = %s, updated_at = %s WHERE id = %s",
         (request.state, result, now, handover),
     )
     if request.state in FINAL:
-        runs.drop(connection, row[5])
+        runs.drop(connection, row[4])
+    _audit(connection, device, row[5:9], handover, action=REPORTED, detail={"state": request.state}, now=now)
 
 
 def cancel(connection: Connection, handover: UUID, device: UUID, reason: str, now: datetime) -> None:
@@ -226,10 +270,11 @@ def cancel(connection: Connection, handover: UUID, device: UUID, reason: str, no
     row = _row(connection, handover, device, lock=True)
     if row[0] != device:
         raise HubError("forbidden")
-    if row[2] in OPEN and row[3] is None:
-        connection.execute(
-            "UPDATE hub.ci_handover SET cancel = %s, updated_at = %s WHERE id = %s", (reason, now, handover)
-        )
+    if row[2] not in OPEN or row[3] is not None:
+        unchanged()
+        return
+    connection.execute("UPDATE hub.ci_handover SET cancel = %s, updated_at = %s WHERE id = %s", (reason, now, handover))
+    _audit(connection, device, row[5:9], handover, action=CANCELLED, detail={"reason": reason}, now=now)
 
 
 def listing(connection: Connection, device: UUID) -> list[dict[str, Any]]:
