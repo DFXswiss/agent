@@ -50,9 +50,7 @@ def _open_root(connection: Any, request_id: UUID | None, now: datetime) -> store
     return row
 
 
-def client_row(
-    connection: Any, user: UUID, request_id: UUID | None, now: datetime, *, own: bool
-) -> store.RequestRow:
+def client_row(connection: Any, user: UUID, request_id: UUID | None, now: datetime, *, own: bool) -> store.RequestRow:
     """The request of the client end (module docstring); `own`: the connecting key acts with the user's own identity."""
     row = _open_root(connection, request_id, now)
     if row.user_id != user:
