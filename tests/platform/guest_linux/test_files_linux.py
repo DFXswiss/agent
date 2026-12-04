@@ -51,14 +51,14 @@ def session() -> Iterator[Session]:
         subprocess.run(["groupdel", name], check=False, capture_output=True)
 
 
-def tar_of(*members: tuple[str, bytes | None]) -> io.BytesIO:
+def tar_of(*members: tuple[str, bytes | None], modes: dict[str, int] | None = None) -> io.BytesIO:
     buffer = io.BytesIO()
     with tarfile.open(fileobj=buffer, mode="w", format=tarfile.PAX_FORMAT) as out:
         for name, data in members:
             info = tarfile.TarInfo(name)
             info.type = tarfile.REGTYPE if data is not None else tarfile.DIRTYPE
             info.size = len(data or b"")
-            info.mode = 0o4755  # set-uid bits in the archive are never applied
+            info.mode = (modes or {}).get(name, 0o4755)  # set-uid bits in the archive are never applied
             info.uid = 0
             out.addfile(info, io.BytesIO(data) if data is not None else None)
     buffer.seek(0)
@@ -66,7 +66,8 @@ def tar_of(*members: tuple[str, bytes | None]) -> io.BytesIO:
 
 
 def test_import_belongs_to_the_session_user_and_group(session: Session) -> None:
-    done = files.import_tar(session, "repos/o/r", tar_of(("src", None), ("src/a.py", b"a"), ("b", b"bb")), replace=True)
+    archive = tar_of(("src", None), ("src/a.py", b"a"), ("b", b"bb"), modes={"src/a.py": 0o4644})
+    done = files.import_tar(session, "repos/o/r", archive, replace=True)
     assert done == {"files": 2, "bytes": 3}
     work = Path(session.workspace)
     for path, mode in (
@@ -74,8 +75,8 @@ def test_import_belongs_to_the_session_user_and_group(session: Session) -> None:
         (work / "repos" / "o", 0o700),
         (work / "repos" / "o" / "r", 0o700),
         (work / "repos" / "o" / "r" / "src", 0o700),
-        (work / "repos" / "o" / "r" / "src" / "a.py", 0o600),
-        (work / "repos" / "o" / "r" / "b", 0o600),
+        (work / "repos" / "o" / "r" / "src" / "a.py", files.FILE_MODE),  # no owner execute bit: 0600
+        (work / "repos" / "o" / "r" / "b", files.EXEC_MODE),  # the owner execute bit stays (HOT-62): 0700
     ):
         info = path.lstat()
         assert (info.st_uid, info.st_gid, stat.S_IMODE(info.st_mode)) == (session.uid, session.uid, mode), path
@@ -115,7 +116,9 @@ def test_export_leaves_out_foreign_and_special_files(session: Session) -> None:
     exported = files.export_tar(session, "r", None)
     data = b"".join(exported.stream)
     assert exported.manifest == {
-        "files": [{"path": "mine", "size": 4, "sha256": exported.manifest["files"][0]["sha256"]}],
+        "files": [
+            {"path": "mine", "size": 4, "sha256": exported.manifest["files"][0]["sha256"], "mode": files.MODE_FILE}
+        ],
         "skipped": [
             {"path": "fifo", "reason": "special"},
             {"path": "null", "reason": "special"},

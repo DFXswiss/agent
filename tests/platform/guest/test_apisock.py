@@ -240,6 +240,25 @@ def test_a_restarted_control_process_fails_no_call_of_the_pool(sock_path: str) -
             other.close()
 
 
+def test_a_pooled_connection_reset_while_idle_is_taken_for_gone(sock_path: str) -> None:
+    """The other end ended with bytes it never read: the peek of the idle connection fails (connection reset) instead
+    of reading the end of file. Nothing was sent on it; the call goes through on a new connection."""
+    ours, theirs = socket.socketpair(socket.AF_UNIX, socket.SOCK_STREAM)
+    ours.sendall(b"unread\n")
+    theirs.close()  # with unread bytes: the kernel reports a reset to ours, not an end of file
+    connection = object.__new__(apisock._Connection)
+    connection.socket, connection.reader = ours, ours.makefile("rb")
+    client = ApiClient(sock_path, timeout=5)
+    try:
+        client._release(connection)
+        assert client.call("echo", {"n": 1})["args"] == {"n": 1}
+        assert len(client._idle) == 1
+        assert client._idle[0] is not connection
+        assert ours.fileno() == -1  # the reset connection was closed
+    finally:
+        client.close()
+
+
 def test_a_request_that_was_sent_is_never_sent_again(sock_path: str, monkeypatch: pytest.MonkeyPatch) -> None:
     """Review of HOT-42: the control process took the request on a pooled connection, ran it and ended before it
     answered. The end of file after the send is `unavailable`; the request is not sent again (an `append` must not run
@@ -299,11 +318,16 @@ def test_a_send_that_fails_on_a_pooled_connection_goes_once_more(
         theirs.close()
 
 
-def test_a_new_connection_that_breaks_is_not_tried_again(sock_path: str, monkeypatch: pytest.MonkeyPatch) -> None:
+@pytest.mark.parametrize("failure", [BrokenPipeError, TimeoutError])
+def test_a_new_connection_that_breaks_is_not_tried_again(
+    sock_path: str, monkeypatch: pytest.MonkeyPatch, failure: type[OSError]
+) -> None:
+    """A send that broke on a new connection, or that did not finish in time (part of the request may have left), is
+    `unavailable` and never sent again."""
     client = ApiClient(sock_path, timeout=5)
 
     def broken(self: socket.socket, data: bytes) -> None:
-        raise BrokenPipeError
+        raise failure
 
     with monkeypatch.context() as patched:
         patched.setattr(socket.socket, "sendall", broken)

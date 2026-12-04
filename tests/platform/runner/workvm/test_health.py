@@ -81,6 +81,22 @@ def test_a_failing_alarm_keeps_the_log_line_and_a_gone_vm_is_forgotten(world: Wo
     assert sum(line.startswith("runner.alert workvm_unresponsive") for line in world.logs) == 1
 
 
+def test_without_an_alarm_sink_the_log_line_is_the_alarm(world: World) -> None:
+    """A manager built without `Deps.alert` (a runner area that sends no audit rows) still raises the alarm once, as
+    its log line."""
+
+    async def body(vms: WorkVms) -> int:
+        vm = await vms.obtain(session(), scope="task", size="standard")
+        world.helper_fail["list"] = ShellResult(124, b"", False)
+        await vms.health_pass()
+        world.now += timedelta(seconds=UNRESPONSIVE_SECONDS)
+        assert await vms.unheard(vm) == UNRESPONSIVE_SECONDS
+        return vms.unresponsive()
+
+    assert world.run(body) == 1
+    assert sum(line.startswith("runner.alert workvm_unresponsive") for line in world.logs) == 1
+
+
 def test_an_answer_without_an_alarm_logs_nothing(world: World) -> None:
     async def body(vms: WorkVms) -> int:
         vm = await vms.obtain(session(), scope="task", size="standard")

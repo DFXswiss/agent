@@ -271,11 +271,17 @@ def test_sampling_goes_on_without_hub_textfile_or_lima(harness: Harness, tmp_pat
     async def body(manager: VmManager) -> tuple[Any, Any, list[dict[str, Any]], str]:
         row = await manager.ensure_vm(ORG, WG_A)
         add_session(harness, WORKING, row.id, "working")
+        # the guest's collector finds no /proc (on every host, Linux included) -> 503
+        service = harness.fake.farm.services[row.lima_name]  # type: ignore[union-attr]
+        assert service.context is not None
+        guest_metrics.install(
+            service.context, guest_metrics.Collector(guest_metrics.Sources(proc_root=str(tmp_path / "no-proc")))
+        )
         ctx = context_for(harness, manager, readonly)
         getattr(ctx, ATTRIBUTE).ws.connected = False
         failing = FakeRun({})
         sampler = Sampler(ctx, tools(failing), wall=lambda: WALL)
-        first = await sampler.tick()  # guest has no collector installed: /proc missing on this host -> 503
+        first = await sampler.tick()
 
         def broken_list() -> list[Any]:
             raise LimaError("lima_timeout", "list")

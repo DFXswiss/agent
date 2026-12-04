@@ -21,7 +21,7 @@ import pytest
 
 from agent_runner.billing import pause as credit
 from agent_runner.guestlink.errors import GuestUnreachable
-from agent_runner.model import fallback, gateways, limits, operator, pauses, reconcile, retry, tasks
+from agent_runner.model import fallback, gateways, limits, pauses, reconcile, retry, tasks
 from agent_runner.model.limits import EXHAUSTED, Limit
 from agent_runner.prompts.deliver import Deliverer, install
 from agent_runner.prompts.resume import RETRY
@@ -290,15 +290,27 @@ def test_a_switch_whose_resume_must_wait_or_fails(store_dsn: str, tmp_path: Path
         assert len(found.guest.texts()) == 2  # the same prompt ID both times
         assert len(set(found.guest.sent())) == 1
         assert await found.pause_row(sid) is None
-        # a resume that fails ends the pause
-        other = await running(found, 2)
-        await operator.unbind(found.context, other)
-        await mark(found, OWN)
-        monkeypatch.setattr(found.deliverer.resumer, "resume", AsyncMock(return_value="sandbox_failed"))
-        await fallback.run_once(found.deliverer)
-        assert await found.pause_row(other) is None
 
-    run(store_dsn, tmp_path, body, desired_state=state(entry(1, own_to_dfx=True), entry(2, own_to_dfx=True)))
+    run(store_dsn, tmp_path, body, desired_state=state(entry(1, own_to_dfx=True)))
+
+
+def test_a_switch_whose_resume_fails_ends_the_pause(store_dsn: str, tmp_path: Path, monkeypatch: Any) -> None:
+    """The interrupted session cannot be resumed (its sandbox failed): the pause ends without the sentence; the session
+    is left to its failure."""
+
+    async def body(found: FKit) -> None:
+        sid = await running(found)
+        await mark(found, OWN)
+        failed = AsyncMock(return_value="sandbox_failed")
+        monkeypatch.setattr(found.deliverer.resumer, "resume", failed)
+        await fallback.run_once(found.deliverer)
+        assert failed.await_count == 1
+        assert await found.pause_row(sid) is None
+        assert sid not in pauses.holding(found.context)
+        assert found.guest.texts() == []
+        assert f"model_pause_ended session_id={sid}" in found.log()
+
+    run(store_dsn, tmp_path, body, desired_state=state(entry(1, own_to_dfx=True)))
 
 
 def test_a_resumed_session_whose_vm_stopped_is_tried_again(store_dsn: str, tmp_path: Path, monkeypatch: Any) -> None:

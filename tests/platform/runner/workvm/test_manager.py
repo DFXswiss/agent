@@ -2181,6 +2181,44 @@ def test_a_leftover_whose_step_failed_is_tried_again_until_it_is_settled(world: 
     assert [row["state"] for row in rows(world)] == ["deleted"]
 
 
+def test_a_leftover_beyond_the_slot_count_whose_step_failed_is_tried_again(world: World) -> None:
+    """HOT-57 and HOT-59 together: the VM of a slot this daemon does not have stays a leftover when its step fails."""
+
+    async def body(vms: WorkVms) -> tuple[bool, list[int]]:
+        await request(vms)
+        await request(vms, {}, session(CHILD, task_id=TASK_B))  # slot 1
+        fewer = WorkVms(replace(vms.deps, settings=replace(vms.deps.settings, slots=1)))
+        plain = fewer._take_up
+
+        async def broken_beyond(vm: Any, statuses: Any) -> None:
+            if vm.slot == 1:
+                raise RuntimeError("once")
+            await plain(vm, statuses)
+
+        fewer._take_up = broken_beyond  # type: ignore[method-assign]
+        await fewer.reconcile()
+        return fewer.reconciled, [vm.slot for vm in fewer.left or []]
+
+    assert world.run(body) == (False, [1])
+
+
+def test_whether_a_vm_would_start_looks_at_the_offer_and_the_free_slots(world: World) -> None:
+    """`can_start` (the CI controller's `capacity`): no while the device offers no work VM (here: the boundary does
+    not hold) or every slot is taken."""
+
+    async def body(vms: WorkVms) -> list[bool]:
+        found = [await vms.can_start("standard")]
+        world.boundary = False
+        found.append(await vms.can_start("standard"))
+        world.boundary = True
+        await request(vms)
+        await request(vms, {}, session(CHILD, task_id=TASK_B))  # both slots taken
+        found.append(await vms.can_start("standard"))
+        return found
+
+    assert world.run(body) == [True, False, False]
+
+
 def test_a_work_vm_whose_slot_home_is_gone_counts_as_deleted(world: World) -> None:
     """The volume hung elsewhere after the restart: the real slot command finds no home and no instance, so the
     reconciliation deletes the VMs left over without an error and the sweep has nothing to do again."""

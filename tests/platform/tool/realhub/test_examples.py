@@ -46,6 +46,12 @@ EXCEPTIONS = {
     "passkey add": "opens the user's browser for the new passkey (test_security)",
     "github connect": "would take the token of the GitHub CLI logged in on the computer of the test (test_devicereq)",
     "subscriptions add-many": "reads the user's file of subscriptions and mailboxes (test_subscriptions_parallel)",
+    "window install": "puts the desktop program on the desktop of this computer (test_window)",
+    "window new": "starts a task and gives this terminal to ssh, attached to the session's tmux pane (test_window)",
+    "window open": "gives this terminal to ssh, attached to the session's tmux pane (test_window)",
+    "window log": "runs until its window closes (test_window)",
+    "optimize adopt": "takes the answer of a process analysis, which only a session on a device writes; the task of "
+    "this account is an ordinary one, refused as `not_analysis` (test_optimize: adopt on both boards)",
 }
 # Commands that change the account for the ones after them: run in this order at the end.
 LAST = ("task close", "wg archive", "member remove", "org leave", "agents revoke", "recover")

@@ -16,6 +16,7 @@ import pytest
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric import rsa
 
+from agent_runner.ci.attribution import Attribution
 from agent_runner.ci.controller import (
     ARCHIVE_KEEP_S,
     Controller,
@@ -274,6 +275,40 @@ def test_without_capacity_a_check_waits(tmp_path: Path) -> None:
     assert "agent_ci_checks_running 2" in text
 
 
+def test_checks_of_one_size_ask_for_capacity_once_per_tick_and_end_unstarted(tmp_path: Path) -> None:
+    """The answer `capacity` of a size holds for the rest of the tick: a second waiting check of that size does not ask
+    again. A check that never started has nothing to cancel at the runner when its pull request closes."""
+    control, link, github, _clock, _logs = _controller(tmp_path)
+    github.files[SHA] = json.dumps(
+        {"checks": [{"name": "unit", "command": "pytest"}, {"name": "docs", "command": "make docs"}]}
+    ).encode()
+    link.fits["standard"] = False
+    _tick(control)
+    assert link.ops("capacity") == [{"size": "standard"}]
+    assert (link.ops("check"), control.metrics.deferred) == ([], 2)
+    github.open = []
+    _tick(control)
+    assert link.ops("cancel") == []
+    ended = [audit["detail"] for audit in link.audits if audit["detail"]["stage"] == "ended"]
+    assert [(detail["result"], detail["reason"]) for detail in ended] == [("cancelled", "closed")] * 2
+    assert control.heads == {}
+
+
+def test_a_status_github_did_not_take_is_posted_on_the_next_tick(tmp_path: Path) -> None:
+    control, link, github, _clock, _logs = _controller(tmp_path)
+    link.fits.update({"standard": False, "large": False})
+    github.fail["status"] = ["server_error"]
+    asyncio.run(control.poll())
+    # the first status failed, the next check's status is still posted
+    assert (_statuses(github, "agent/unit"), _statuses(github, "agent/lint")) == ([], [("pending", "queued")])
+    _tick(control, poll=False)
+    assert (_statuses(github, "agent/unit"), _statuses(github, "agent/lint")) == (
+        [("pending", "queued")],
+        [("pending", "queued")],
+    )
+    assert control.metrics.github == {"status": 1}
+
+
 def test_a_newer_head_supersedes_the_checks_of_the_old_one(tmp_path: Path) -> None:
     control, link, github, _clock, _logs = _controller(tmp_path)
     _tick(control)
@@ -392,7 +427,8 @@ def test_metrics_carry_codes_only(tmp_path: Path) -> None:
     metrics.observe(metrics.duration, -1.0)
     repository = config().repositories[0]
     check = Check("unit", "pytest", "standard", 600)
-    head = Head(repository, 7, SHA, None, [Run(check, 10.0), Run(check, 20.0, state="running")])
+    attribution = Attribution(PR_OWNER, 7)
+    head = Head(repository, 7, SHA, attribution, [Run(check, 10.0), Run(check, 20.0, state="running")])
     text = metrics.render([head], 70.0)
     assert "agent_ci_heads_accepted_total 2" in text
     assert 'agent_ci_heads_refused_total{reason="pull_request_not_from_agent"} 1' in text
@@ -408,8 +444,8 @@ def test_metrics_carry_codes_only(tmp_path: Path) -> None:
     assert "agent_ci_poll_age_seconds 20" in metrics.render([], 70.0)
     assert target_of(7, SHA) == "pull:7:aaaaaaaaaaaa"
     assert target_of(7, SHA, "unit") == "pull:7:aaaaaaaaaaaa:unit"
-    assert not Head(repository, 7, SHA, None).runs
-    assert Head(repository, 7, SHA, None).done
+    assert not Head(repository, 7, SHA, attribution).runs
+    assert Head(repository, 7, SHA, attribution).done
 
 
 def test_metrics_are_written_atomically(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

@@ -227,6 +227,19 @@ def test_an_answer_claude_code_gave_up_on_is_a_failure(
     assert ("guest.error", {"code": "hook_handler_failed"}) in control.appended
 
 
+def test_a_late_answer_of_a_hook_without_a_decision_is_a_failure_as_well(
+    guest_config: GuestConfig, schemas: SchemaSet, clock: list[float]
+) -> None:
+    """A hook that decides nothing is answered on the request's own thread (no `_Answer`): when Claude Code waited no
+    longer, the handler counts the failure itself; only a decision hook would end the session."""
+    clock[:] = [100.0, 100.0 + settings.HOOK_TIMEOUT_SECONDS - hooks.LATE_MARGIN_SECONDS]
+    control = Control()
+    response = handle(guest_config, schemas, control, "Notification", hook_body("Notification"))
+    assert response.status == 200
+    assert control.reported() == []
+    assert ("guest.error", {"code": "hook_handler_failed"}) in control.appended
+
+
 def test_an_answer_in_time_is_no_failure(guest_config: GuestConfig, schemas: SchemaSet, clock: list[float]) -> None:
     clock[:] = [100.0, 100.0 + settings.HOOK_TIMEOUT_SECONDS - hooks.LATE_MARGIN_SECONDS - 0.5]
     control = Control()

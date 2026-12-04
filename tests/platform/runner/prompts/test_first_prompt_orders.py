@@ -273,7 +273,9 @@ def test_two_prompts_right_after_each_other_keep_their_order_and_are_delivered_o
         assert sc.delivered(request) == [first]
         await sc.journal("prompt_accepted", prompt_id=first)
         await sc.rounds()
-        assert sc.delivered(request) == [first]
+        # the working main session's guest gets the second prompt at once and holds it until the turn ends
+        # (05-runner.md section 6.2, instruction to a working session); the idle below hands it over no second time
+        assert sc.delivered(request) == [first, second]
         await sc.journal("idle")
         await sc.rounds()
         assert sc.delivered(request) == [first, second]

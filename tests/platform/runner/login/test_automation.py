@@ -20,6 +20,7 @@ import pytest
 from agent_doubles.login_cli import codes
 from agent_doubles.login_cli.authpage import Scenario
 from agent_runner.credentials import cache
+from agent_runner.workvm.service import ABSENT_ATTRIBUTE
 
 from ..credentials.kit import ALICE
 from .conftest import FAST, USER, Login, Run, cli_argv, code_for, mailbox_body, run_request
@@ -201,7 +202,16 @@ def test_an_extended_client_learns_why_the_automation_gave_up_and_no_sandbox_mea
         assert run.bodies(follow) == [{"step": "done"}]
         assert run.bodies(late) == []
 
-    _auto(store_dsn, tmp_path, login, EXTENDED, check, config={"login_sandbox": "vm", "workvm_slots": 0})
+    # a device whose work VMs are not installed (`workvms_for` finds no slot account and remembers it)
+    _auto(
+        store_dsn,
+        tmp_path,
+        login,
+        EXTENDED,
+        check,
+        config={"login_sandbox": "vm"},
+        before=lambda env: setattr(env.context, ABSENT_ATTRIBUTE, True),
+    )
 
 
 def test_the_code_of_the_mail_signs_in_when_the_mail_has_no_link(

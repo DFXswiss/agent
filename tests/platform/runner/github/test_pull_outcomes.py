@@ -22,6 +22,7 @@ from agent_runner.contexts.cache import Cache
 from agent_runner.contexts.env import ContextEnv
 from agent_runner.crypto import context as crypto
 from agent_runner.crypto.ids import uuid7
+from agent_runner.github import ops
 from agent_runner.github.client import GitHubError
 from agent_runner.orgs.keys import load_scope_key
 from agent_runner.sync.http import HubRefusal, HubTransportError
@@ -292,6 +293,66 @@ def test_a_refused_token_is_logged(store_dsn: str, start_github: Any, tmp_path: 
         assert any("pr_outcome_unread" in line and "reason=identity" in line for line in r.ok.lines)
 
     run10(store_dsn, github, tmp_path, body, token="not a token")
+
+
+class Unopened:
+    """A stand-in of `ops.identity_client` whose opening fails with `NotConnected`: the record the resolution named
+    can no longer be opened (the primary record changed since, or the token it holds is no longer usable)."""
+
+    def __call__(self, *_args: Any) -> Unopened:
+        return self
+
+    async def __aenter__(self) -> None:
+        raise ops.NotConnected
+
+    async def __aexit__(self, *_exc: object) -> None:
+        return None
+
+
+def test_an_identity_that_cannot_be_opened_is_logged(
+    store_dsn: str, start_github: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    github = start_github(world=world())
+    merge(github)
+
+    async def body(r: R10) -> None:
+        sid = await r.session()
+        await session_state(r, sid, "idle")
+        op_id = await opened(r, sid)
+        monkeypatch.setattr(ops, "identity_client", Unopened())
+        hub = Hub()
+        assert await outcomes.round(contexts(r, hub, tmp_path)) == 0
+        assert any(line.endswith(f"operation_id={op_id} reason=identity") for line in r.ok.lines)
+        assert (await rows(r), hub.sent) == ([(None, None, None, None, None, True)], [])
+
+    run10(store_dsn, github, tmp_path, body)
+
+
+def test_a_pull_request_not_reported_this_round_keeps_its_row(
+    store_dsn: str, start_github: Any, tmp_path: Path
+) -> None:
+    """The hub does not know the link of the merged pull request; the other pull request of the task is still open
+    (GitHub does not know it yet): it was not reported, so the answer writes nothing for it."""
+    github = start_github(world=world())
+    merge(github)
+    hub = Hub(queued=[{"items": [{"epoch": 1, "tag": TAG, "found": False}]}])
+
+    async def body(r: R10) -> None:
+        sid = await r.session()
+        await session_state(r, sid, "idle")
+        first = await opened(r, sid)
+        second = await opened(r, sid, 99, link=(1, "rrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrk"))
+        assert await outcomes.round(contexts(r, hub, tmp_path)) == 1
+        assert [len(sent["items"]) for sent in hub.sent] == [1]
+        async with r.ok.env.pool.connection() as conn:
+            cur = await conn.execute(
+                "SELECT operation_id, outcome, task_state FROM runner.pr_outcome WHERE operation_id IN (%s, %s)",
+                (first, second),
+            )
+            found = {str(row[0]): (row[1], row[2]) for row in await cur.fetchall()}
+        assert found == {first: ("merged", "unknown"), second: (None, None)}
+
+    run10(store_dsn, github, tmp_path, body)
 
 
 @pytest.mark.parametrize(

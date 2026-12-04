@@ -33,7 +33,7 @@ import time
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from pathlib import Path
-from typing import IO, Any, BinaryIO
+from typing import IO, Any
 
 from agent_runner import bulkio
 from agent_runner.github import gitobj, tarsafe
@@ -117,21 +117,6 @@ def sweep(context: Any, *, now: Callable[[], float] = time.time) -> int:
             shutil.rmtree(path, ignore_errors=True)
             removed += 1
     return removed
-
-
-class Bounded:
-    """A `write` callable that refuses more than `limit` bytes in total (`TooLarge`)."""
-
-    def __init__(self, out: BinaryIO, limit: int) -> None:
-        self.out = out
-        self.limit = limit
-        self.total = 0
-
-    def write(self, data: bytes) -> None:
-        self.total += len(data)
-        if self.total > self.limit:
-            raise TooLarge
-        self.out.write(data)
 
 
 class BoundedSink:
