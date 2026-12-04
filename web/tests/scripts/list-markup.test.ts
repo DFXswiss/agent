@@ -128,6 +128,11 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
     count: 1,
     reason: 'native <option>s of the GitHub accounts the user may use (own and company ones, each an explicit sign-in)',
   },
+  'src/ui/composer/ModelChoice.tsx': {
+    count: 2,
+    reason:
+      'native <option>s of the models of the catalog and of the withheld ones (the hub lists at most 256 each, ADR-641)',
+  },
   'src/ui/screens/github-accounts/CompanyAccountsScreen.tsx': {
     count: 2,
     reason:

@@ -1,0 +1,147 @@
+// The model of a task on the tab "Details" (ADR-641 sections 1, 3 and 7; 06-web.md section 5.2b): the model chosen for
+// the task ("Default (settings)" when none is chosen) with its reason when no access offers it now, and the model the
+// task's main session runs on (`session_row.model_id`; "No main session yet" before one exists). Labels come from the
+// hub's list of the organization (`GET /v1/orgs/{org}/models`); a model the list does not name shows Claude Code's name
+// of its ID. Writers of the workgroup "Change" it with the picker of the form "New task" (`ModelChoice`), saved with
+// `PUT /v1/tasks/{task}/model` ("Default (settings)" clears it); the form says that a change applies from the agent's
+// next turn. A list that cannot be read is said with "Reload"; a refused change in the words of the error catalog.
+import { useId, useState } from 'react';
+import { modelName } from '../../../core/chat/claude';
+import { modelLabel, modelState, setTaskModel } from '../../../core/tasks/models';
+import type { TaskRow } from '../../../core/store/slices/tasks';
+import { requestErrorCode } from '../../../core/requests/client';
+import { DEFAULT_MODEL, ModelChoice, useModelText, useOrgModels } from '../../composer/ModelChoice';
+import { useStore } from '../../hooks/useStore';
+import { useI18n } from '../../i18n';
+import { useReason } from '../../settings/sections/github/reason';
+import { useAppEnv } from '../../shell/context';
+import '../../../core/i18n/lazy/model';
+
+const BUTTON = 'min-h-11 rounded border border-gray-300 px-3 text-sm';
+
+export function TaskModel({ row, writer }: { readonly row: TaskRow; readonly writer: boolean }) {
+  const { app } = useAppEnv();
+  const { t } = useI18n();
+  const reason = useReason();
+  const heading = useId();
+  const models = useOrgModels(row.org_id);
+  const list = models.status === 'ready' ? models.list : null;
+  const text = useModelText();
+  const chosen = typeof row.model_id === 'string' ? row.model_id : null;
+  const running = useStore(
+    (state) =>
+      row.main_session_id === null ? null : (state.tasks.sessions[row.main_session_id]?.row.model_id ?? null),
+    app.store,
+  );
+  const name = (id: string) => modelLabel(list, id) ?? modelName(id);
+  const known = list?.models.find((item) => item.modelId === chosen);
+  const why = known === undefined ? null : text.reason(modelState(known));
+  const [editing, setEditing] = useState(false);
+  const [value, setValue] = useState(DEFAULT_MODEL);
+  const [busy, setBusy] = useState(false);
+  const [failed, setFailed] = useState<string | null>(null);
+  const save = async () => {
+    setBusy(true);
+    setFailed(null);
+    try {
+      await setTaskModel(app.tasks, row.task_id, value === DEFAULT_MODEL ? null : value);
+      setEditing(false);
+    } catch (error) {
+      setFailed(requestErrorCode(error));
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <section
+      className="flex min-w-0 flex-col gap-3 rounded border border-gray-200 p-3"
+      aria-labelledby={heading}
+      data-testid="task.model"
+    >
+      <h2 id={heading} className="font-semibold">
+        {t('model.task.heading')}
+      </h2>
+      <dl className="grid grid-cols-1 gap-2 text-sm sm:grid-cols-2">
+        <div className="flex min-w-0 flex-col">
+          <dt className="text-xs text-gray-600">{t('model.task.chosen')}</dt>
+          <dd className="break-words" data-testid="task.model.chosen" data-model={chosen ?? ''}>
+            {chosen === null ? t('model.task.default') : name(chosen)}
+            {why !== null && (
+              <span className="text-gray-600" data-testid="task.model.chosen.reason">
+                {` – ${why}`}
+              </span>
+            )}
+          </dd>
+        </div>
+        <div className="flex min-w-0 flex-col">
+          <dt className="text-xs text-gray-600">{t('model.task.running')}</dt>
+          <dd className="break-words" data-testid="task.model.running" data-model={running ?? ''}>
+            {running === null ? t('model.task.running.none') : name(running)}
+          </dd>
+        </div>
+      </dl>
+      {writer && !editing && (
+        <button
+          type="button"
+          className={`${BUTTON} self-start`}
+          onClick={() => {
+            setValue(chosen ?? DEFAULT_MODEL);
+            setFailed(null);
+            setEditing(true);
+          }}
+          data-testid="task.model.change"
+        >
+          {t('model.task.change')}
+        </button>
+      )}
+      {editing && models.status === 'loading' && (
+        <p className="text-sm text-gray-600" data-testid="task.model.loading">
+          {t('model.task.loading')}
+        </p>
+      )}
+      {editing && models.status === 'error' && (
+        <div className="flex flex-col items-start gap-1">
+          <p className="text-sm" role="alert" data-testid="task.model.load-failed" data-code={models.code}>
+            {t('model.task.load-failed', { reason: reason(models.code) })}
+          </p>
+          <button type="button" className={BUTTON} onClick={models.reload} data-testid="task.model.reload">
+            {t('model.task.reload')}
+          </button>
+        </div>
+      )}
+      {editing && list !== null && (
+        <div className="flex flex-col gap-2">
+          <ModelChoice list={list} value={value} onChange={setValue} disabled={busy} testId="task.model.select" />
+          <p className="text-xs text-gray-600" data-testid="task.model.next-turn">
+            {t('model.task.next-turn')}
+          </p>
+          <div className="flex flex-wrap gap-2">
+            <button
+              type="button"
+              className="min-h-11 rounded bg-blue-700 px-3 text-white"
+              disabled={busy}
+              onClick={() => void save()}
+              data-testid="task.model.save"
+            >
+              {t('model.task.save')}
+            </button>
+            <button
+              type="button"
+              className={BUTTON}
+              disabled={busy}
+              onClick={() => setEditing(false)}
+              data-testid="task.model.cancel"
+            >
+              {t('model.task.cancel')}
+            </button>
+          </div>
+        </div>
+      )}
+      {failed !== null && (
+        <p className="text-sm text-red-800" role="alert" data-testid="task.model.failed" data-code={failed}>
+          {t('model.task.failed', { reason: reason(failed) })}
+        </p>
+      )}
+    </section>
+  );
+}

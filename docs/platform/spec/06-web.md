@@ -664,6 +664,18 @@ with its suggestions open (at the top of the situation view, §4.0; with tasks t
 - **Device choice** (ADR-075 §6): a compact selector "Device: Automatic" listing the devices assigned to the chosen
   workgroup and, per device, "Any VM" and its live VMs with their sessions ("vm-1a2b3c4d · 3 of 16 sessions");
   preselected with the workgroup's default. The choice goes into `POST /v1/tasks` as `placement`.
+- **Model** ([ADR-641](../adr/641-choose-the-model-of-every-task.md) §7, `ui/composer/ModelChoice.tsx`): a select from
+  the one list of the hub, `GET /v1/orgs/{org}/models` (`core/tasks/models.ts`; the client holds no list of models of
+  its own). The first entry is "Default (settings)" / "Standard (Einstellungen)": no `model_id`, the person's default of
+  §8.2. Then every model in the hub's order with its label, its retirement day ("retires 2027-02-15") and, when no
+  access offers it now, its reason: "quota used up until 14:05" (every access that serves it has used up a window that
+  counts for it) stays selectable and a line below the select says that the task waits until then; "no access" (an
+  access would offer it, the person has none) and "not offered" (no access offers it) are listed but cannot be chosen,
+  because no access of the person could run it (the start would fail `model_access_unavailable`). Below them, as a
+  group "Not offered by the provider" that cannot be chosen, the models the provider withholds with their reason ("only
+  for organizations the provider verified", "retired"). A chosen model goes into `POST /v1/tasks` as `model_id`; a
+  failed send repeats the same request only while the model is unchanged. While the list is not read (or a hub of an
+  older release has none) the field is not shown and the task takes the default.
 
 Every send creates a task (KONZEPT §2), even for a short knowledge question.
 
@@ -950,6 +962,15 @@ the UI health report names it `task.details`. "Claude Code" (§5.2a) and Chat fo
 - **Fields**: the ticket fields panel of E-41 (status, urgency, person, topic, GitHub organisation, repository,
   description) with "Edit" and the status choice for writers – the same form and requests (`TaskFields`); readers see
   it read-only. On this tab the panel is not repeated below the page header.
+- **Model** (`task.model`, [ADR-641](../adr/641-choose-the-model-of-every-task.md) §§1, 3, 7): the model chosen for the
+  task (`task_row.model_id`; "Default (settings)" when none is chosen), with its reason when no access offers it now
+  (the words of §4.1), and the model the task's main session runs on (`session_row.model_id` of `main_session_id`; "No
+  main session yet" before one names a model). Labels come from `GET /v1/orgs/{org}/models`; a model the list does not
+  name shows Claude Code's name of its ID ("Opus 4.8"). Writers of the workgroup "Change" it on an open task with the
+  select of §4.1, saved with `PUT /v1/tasks/{task}/model` ("Default (settings)" sends `null`); the form says that a
+  change applies from the agent's next turn and that a running turn ends on its model. A list that cannot be read is
+  an alert with "Reload"; a refused change is an alert in the words of the error catalog. Readers see the two values
+  only. Nowhere else on the page shows the task's model.
 - **Pull requests**: the linked pull requests with their state (the list of §5.6).
 - While the workgroup's key is missing (ADR-058 §2) the "being unlocked" line stands above the tab instead of replacing
   it: the metadata stays visible; the title shows as loading and the panel's sealed fields (description, GitHub
@@ -1513,6 +1534,8 @@ English.
 
 - Preference (`auto`, `subscription`, `api_key`, `platform`) and model choice (`PUT /v1/me/settings`). Allowed model
   IDs per access kind come only from `GET /v1/config` (`models`); there is no build-time list. `platform` explains it is available only on DFX devices.
+  This model is the person's default: a task that chooses a model of its own (§4.1 and §5.2b, ADR-641) runs on that
+  one instead; "Default (settings)" there means this setting.
 - **Fallback** (KOR-50, [ADR-081](../adr/081-model-access-fallback-and-dfx-access-on-own-hardware.md) §1), saved with the same button: "Use DFX access when my own subscription is used
   up" (`fallback.own_to_dfx`, default off; charged) and "Use DFX access over OpenRouter when the organization's
   subscriptions are used up" (`fallback.operator_to_platform`, default on). Not shown for a hub whose settings carry

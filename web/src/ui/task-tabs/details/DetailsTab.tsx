@@ -6,7 +6,8 @@
 // tab "Costs"); below them the ticket fields with "Edit" and the status choice for writers (`TaskFields`: the same
 // form and requests as before, no write path of its own) and the linked pull requests with their state (`LinkList`,
 // as in the tab "Pull requests"), and what the task has consumed at one glance as a link to the tab "Consumption"
-// (`ConsumptionGlance`, ADR-477). Readers see everything read-only. It is the first tab and the default: the plain link
+// (`ConsumptionGlance`, ADR-477), and the task's model with the model its main session runs on, changed by writers
+// of an open task with the picker of the form "New task" (`TaskModel`, ADR-641). Readers see everything read-only. It is the first tab and the default: the plain link
 // of a task opens it (the owner's decision of 2026-12-02, ADR-105 addendum); the task list links here (`?tab=details`)
 // as well, "Claude Code" and "Chat" follow it. The fields stack in one column on a phone
 // and wrap long values, so the tab never scrolls sideways.
@@ -35,6 +36,7 @@ import { useDirectory, useOrgView, useOwner, useTitle } from '../../screens/task
 import { useReason } from '../../settings/sections/github/reason';
 import { useAppEnv } from '../../shell/context';
 import { selectUnlock } from '../../../core/org/unlock';
+import { TaskModel } from './TaskModel';
 
 /** Refusals that mean the user may not read the charges: the total is left out, not reported as a failure. */
 const HIDDEN = new Set(['forbidden', 'not_found']);
@@ -276,6 +278,7 @@ export function DetailsTab({ orgId, taskId }: TaskTabProps) {
     <div className="flex min-w-0 flex-col gap-4" data-testid="task.details" data-writer={writer}>
       <Summary row={row} directory={directory} />
       <TaskFields row={row} writer={writer} directory={directory} />
+      <TaskModel row={row} writer={writer && row.state !== 'closed'} />
       {/* the links are sealed: the section appears (and reads them) once the workgroup's key is there; until then the
           page's one "being unlocked" line above the tab says so - no second status line */}
       {unlock === null && (
