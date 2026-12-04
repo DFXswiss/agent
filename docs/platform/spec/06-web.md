@@ -252,7 +252,10 @@ No step of the registration asks for the recovery code, and nothing re-types it.
 - **Code display** (wherever a code is shown): one screen with the code in groups `XXXXX-XXXXX-XXXXX-XXXXX-XXXXXX` in a
   monospace block, "Copy", "Download as text file" (file generated client-side via `Blob`, name
   `agent-recovery-code.txt`), one line saying what it is for here, and **one** button. No re-typing, no "Skip".
-- **Passkey without PRF:** not accepted for a new account (§3.3 "PRF required").
+- **Passkey without PRF:** not accepted for a new account (§3.3 "PRF required"); with ADR-563 (AUTH-06) accepted
+  with a passphrase (§3.7).
+- **No mandatory code for any account (ADR-563 §9):** where a password or a passphrase is set, one plain sentence
+  says that the account cannot be recovered if it is lost (§3.7); nothing else, no code step.
 - **Settings** ("Passkeys and recovery", §3.6): "Recovery code" with one line of purpose and, while no code exists (the
   slot is the unset one), one quiet line "You have no recovery code yet." The button reads "Create recovery code", or
   "Create a new recovery code" once one exists. The browser draws the code, seals the identity in memory with it and
@@ -262,6 +265,12 @@ No step of the registration asks for the recovery code, and nothing re-types it.
 - **After a recovery** (§3.5) the new code replaces the used one and is shown with "Continue".
 
 ### 3.3 PRF required; `prf_missing` guidance
+
+> **Superseded by ADR-563 §6 (rule E-55; built by AUTH-06).** A passkey without PRF output is no longer refused: at
+> registration, when added and in a recovery it is kept, the non-blocking notice of §3.7 appears and the user sets a
+> passphrase for it; at a later sign-in without PRF the device key unlocks, else the passphrase, else the recovery
+> code. The "PRF required" message and its clean-up below are the built state until AUTH-06; the `prf_missing`
+> guidance keeps the device key ("Remember this browser") and the recovery code and gains the passphrase.
 
 **PRF required (KOR-22, ADR-055).** A passkey whose sign-in gives no PRF output is not accepted – at registration
 (gesture 2 of §3.1), when adding a passkey (§3.6) and for the new passkey of a recovery (§3.5). One message for all
@@ -313,12 +322,50 @@ entry is deleted and a reload is `locked` as before.
 Enter code → `POST /v1/recovery/begin` → decrypt recovery bundle → sign proof → `POST /v1/recovery/finish` → create a
 new passkey (gesture 1) → login (gesture 2) → upload passkey slot (a new passkey without PRF is refused, §3.3) → **new
 recovery code** (§3.2: stored at once, shown with one "Continue", no re-typing) → home. Rate-limit responses (`429`) show the retry time.
+With ADR-563 (AUTH-04 … AUTH-06) the new method after the code is the user's choice among all three (§3.7), and a new
+passkey without PRF is kept with a passphrase instead of refused.
 
 ### 3.6 Passkeys in `/settings`
 
 List (`GET /v1/me`: created, last used, `prf_seen`), "Add passkey" (`04-crypto.md` §5.6; option "on another device"
 uses the platform's hybrid/QR UI of `create()`; a passkey without PRF output is removed again, §3.3), "Remove" (`DELETE /v1/passkeys/{id}`; disabled for the last one,
-`last_passkey`).
+`last_passkey`). With ADR-563 this section becomes "Sign-in methods" (§3.7).
+
+### 3.7 Sign-in methods **(new, ADR-563, rule E-55; built by AUTH-04 … AUTH-06)**
+
+One screen model for the invitation (§3.1 `intro`/`create_passkey`), `/login` (§3.4), the recovery (§3.5) and the
+settings (§3.6). Steps and endpoints: `04-crypto.md` §5.14, `03-api.md` §4.1a.
+
+- **Choice.** Registration and sign-in always show all three methods, in this order: **Passkey** first, visually
+  preferred, with the mark "Recommended – the most secure way" (`methods.passkey`); **Email and password**
+  (`methods.password`); **Key file** (`methods.key`). The mark is information only: nothing else differs. "Stay signed
+  in" (§3.4) applies to every method.
+- **Passkey.** As §3.1 and §3.4. Without PRF output (gesture 2, a sign-in, an added passkey, a recovery) the flow
+  goes on: one non-blocking text block – "This passkey cannot open your data by itself, so it needs a passphrase. A
+  passkey that can do this (for example the one built into your device) is more secure." – next to the passphrase
+  field (`passkey.no-prf`), the strength check of ADR-563 §8 and, as plain text, "If you lose this passphrase, your
+  account cannot be recovered." (`passphrase.notice`); no confirmation, no extra screen, no "try again". At a later
+  sign-in without PRF: the
+  device key opens without a question, otherwise "Enter the passphrase of this passkey" (`passphrase.unlock`), with
+  the recovery code as a side path.
+- **Email and password.** Fields email and password; at registration the password field has the strength check of
+  ADR-563 §8 (a meter, the reason in words, "Generate a passphrase" filling in five words) and below it, as plain text,
+  "If you lose this password, your account cannot be recovered." (`password.notice`). After "Create account" the
+  page asks for the code of the verification mail (also reached through the mail's link
+  `/verify-email#<method_id>.<code>`, which carries both values); then it signs in. Sign-in is email and password only – never a link or a code. A wrong password and an unknown email
+  give the same message.
+- **Key file.** Registration generates the key in the browser and downloads the key file (`agent-access-key-<first
+  8 characters of the fingerprint>.json`) with the plain sentence "If you lose this file, your account cannot be
+  recovered." and the fingerprint. Sign-in: "Choose key file" (a file
+  input; the file never leaves the browser), then the account opens.
+- **Settings "Sign-in methods"** (replaces "Passkeys and recovery"; `settings/sections/methods`): every method with
+  kind, created, last used and its detail (passkey: PRF or passphrase; password: email and whether it is verified; key:
+  fingerprint); "Add passkey", "Add password", "Add key file", "Change passphrase", "Change email", "Remove" (disabled
+  for the last sign-in method, `last_method`); each change asks for the fresh proof of `04-crypto.md` §5.14.5 when the
+  sign-in is older than 300 s. The recovery code stays below as an optional item (§3.2).
+- **Recovery** (§3.5): after the code, the user chooses the new method among all three.
+- Texts live in the catalogues `methods`, `passkeys`, `password`, `passphrase` (`de`, `en`); the provider statements
+  of §3.3 become information on the notice, not a refusal.
 
 ## 4. First task and countdown
 

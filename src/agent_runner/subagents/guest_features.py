@@ -30,6 +30,10 @@ exactly the names of its tree (`runner.golden.guest_changes`, empty for a golden
   GitHub write types (HOT-33): `older_answer(answer)` leaves `fork` out of an operation answer and names the code
   `repo_read_only` as `repo_not_accessible` (`older_code`; its message, the exact sentence, stays), so the operation
   answer (`operations.pipeline`), `get_operation`, `list_operations` and `list_workgroup_operations` stay valid for it.
+- A guest before `SHA256` knows only 40-digit object IDs in the `sha` fields of operation parameters and results
+  (`contracts/ops/objects.json#/$defs/sha`; a SHA-256 repository names every object with 64): `without_sha256(answer)`
+  turns an answer that names such an ID in one of those fields (`SHA_FIELDS`) into a failed answer with
+  `OLDER_SHA256` (`upstream_error`) that it accepts, instead of an answer it refuses (the tool call would time out).
 - A guest before `RESOURCES` knows no `resources` in the results of `workvm_exec`, `workvm.request` and `test.run`
   (ADR-390): the work VM manager leaves it out of a tool result, `without_resources(answer)` out of an operation
   answer. A guest before `VERIFICATION` knows neither `commits` (the list) of `github.push` nor `written` of
@@ -121,7 +125,7 @@ def without_verification(answer: Mapping[str, Any]) -> dict[str, Any]:
 async def answer_for(db_or_conn: Any, vm_id: str | None, answer: Mapping[str, Any]) -> dict[str, Any]:
     """An operation answer in the form the guest of `vm_id` accepts (`older_answer` before `FORKS`,
     `without_resources` before `RESOURCES`, `without_verification` before `VERIFICATION`, `without_waiting` before
-    `WAITING`)."""
+    `WAITING`, `without_sha256` before `SHA256`)."""
     out = dict(answer)
     if not await current_guest(db_or_conn, vm_id, FORKS):
         out = older_answer(out)
@@ -131,6 +135,8 @@ async def answer_for(db_or_conn: Any, vm_id: str | None, answer: Mapping[str, An
         out = without_waiting(out)
     if not await current_guest(db_or_conn, vm_id, VERIFICATION):
         out = without_verification(out)
+    if not await current_guest(db_or_conn, vm_id, SHA256):
+        out = without_sha256(out)
     return out
 
 
@@ -157,6 +163,57 @@ VERIFICATION = Change("FIX-03")
 
 WAITING = Change("HOT-52-waiting")
 """The guest change that knows `waiting` in a `pending` operation answer (HOT-52)."""
+END_TURN = Change("CHECKPOINT-CAUSE")
+"""The guest change that knows the control action `end_turn` and names the cause of a failed export
+(`contexts.checkpoint`)."""
+
+SHA256 = Change("SHA256-REPOS")
+"""The guest change that knows the full object IDs of SHA-256 repositories (64 hex digits) in the `sha` fields of
+operation parameters and results, and in the expected blobs of an import of changes."""
+
+SHA_FIELDS = frozenset(
+    {
+        "base_sha",
+        "commit_id",
+        "commit_sha",
+        "expected_sha",
+        "head",
+        "head_sha",
+        "merge_base_sha",
+        "merge_parent",
+        "new_sha",
+        "old_sha",
+        "parent_sha",
+        "sha",
+        "tree_sha",
+    }
+)
+"""The properties of the operation contracts whose value is `contracts/ops/objects.json#/$defs/sha`."""
+OLDER_SHA256 = (
+    "The answer of this operation names object IDs of a SHA-256 repository, which the guest of this session's VM"
+    " does not know (an older golden); the operation ran on the platform as it is recorded there. A new session gets"
+    " a guest that knows them."
+)
+_LONG_ID = re.compile(r"[0-9a-f]{64}")
+
+
+def _names_long_id(value: Any, field: str | None = None) -> bool:
+    """Whether `value` holds a 64-digit object ID in one of `SHA_FIELDS`, at any depth."""
+    if isinstance(value, Mapping):
+        return any(_names_long_id(item, str(key)) for key, item in value.items())
+    if isinstance(value, list):
+        return any(_names_long_id(item, field) for item in value)
+    return field in SHA_FIELDS and isinstance(value, str) and _LONG_ID.fullmatch(value) is not None
+
+
+def without_sha256(answer: Mapping[str, Any]) -> dict[str, Any]:
+    """An operation answer in the form a guest before `SHA256` accepts (module docstring): one whose result names a
+    64-digit object ID becomes a failed answer with `OLDER_SHA256`; every other answer stays as it is."""
+    if not _names_long_id(answer.get("result")):
+        return dict(answer)
+    error = {"code": "upstream_error", "message": OLDER_SHA256}
+    return {"operation_id": answer.get("operation_id"), "status": "failed", "error": error}
+
 
 _VERSION_RE = re.compile(r"^(\d+)\.(\d+)\.(\d+)")
 _QUERY = (

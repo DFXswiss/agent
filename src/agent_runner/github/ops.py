@@ -34,7 +34,7 @@ from typing import Any
 
 from agent_runner.credentials import acting, identities
 from agent_runner.credentials.cache import CredentialUnavailable, RecordRefused
-from agent_runner.github import reach
+from agent_runner.github import gitobj, reach
 from agent_runner.github.client import TOKEN_RE, GitHubClient, GitHubError, settings_for
 from agent_runner.operations.extensions import OperationContext, OperationFailed
 from agent_runner.operations.records import Operation
@@ -42,7 +42,8 @@ from agent_runner.orgs.db import session
 from agent_runner.sync.http import HubRefusal, HubTransportError
 
 URL_RE = re.compile(r"^https://[!-~]{1,2048}$")
-SHA_RE = re.compile(r"^[0-9a-f]{40}$")
+SHA_RE = gitobj.OID_RE
+"""A full object ID of a SHA-1 or a SHA-256 repository (`gitobj.OID_RE`, `contracts/ops/objects.json#/$defs/sha`)."""
 LOGIN_RE = re.compile(r"^[A-Za-z0-9-]{1,39}(\[bot\])?$")
 REPO_RE = re.compile(r"^[A-Za-z0-9-]{1,39}/[A-Za-z0-9._-]{1,100}$")
 TIME_RE = re.compile(

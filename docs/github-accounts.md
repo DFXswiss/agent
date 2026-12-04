@@ -72,7 +72,7 @@ supported transfer, all configured `http.*extraHeader` keys, including
 repository-specific URL matches, are reset for that invocation so ambient
 Authorization headers cannot override the selected account.
 Accepted `clone` value forms include `--separate-git-dir <path>`.
-`--force-with-lease=refs/heads/<branch>:<40 hex>` is accepted only when the
+`--force-with-lease=refs/heads/<branch>:<40 or 64 hex>` is accepted only when the
 account runner is created with `allow_force_with_lease=True`; every other caller
 rejects that argument. The exact `--no-follow-tags` flag is accepted for push
 and narrows the refs sent by that transfer.
