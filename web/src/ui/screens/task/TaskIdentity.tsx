@@ -1,9 +1,9 @@
 // The GitHub identity of a task (ADR-078 section 3, ADR-113): which account acts for it – its chosen identity, or for
 // "Automatic" the account that applies (the workgroup's or organization's company account when it is enabled for the
-// workgroup, else "the own account of the person who gives the instruction"); "another account" when the browser
+// workgroup, else "the own account of the task owner", ADR-628); "another account" when the browser
 // cannot name it. A company account comes with the line that it commits and opens the pull requests and names the
 // person who gave the instruction as co-author (when that person has an own GitHub account); a private organization with the line that every GitHub action uses
-// that person's own account; a company account whose newest version a replaced or disconnected agent wrote with the
+// the task owner's own account; a company account whose newest version a replaced or disconnected agent wrote with the
 // line "Not verifiable (author_not_writer)" and its reconnect (ADR-082 section 9.14). Writers of the workgroup may "Change" it – the identities the task may use or
 // "Automatic" – saved with `PUT /v1/tasks/{task}/github-identity` (`409 peer_outdated` names the devices to update,
 // `403 identity_forbidden` is refused by the hub).

@@ -14,13 +14,13 @@ the acting user of HOT-14) and uses that identity's token:
   primary record, `ops.actor_client`): `GET /user` with its token, so a revoked token is not answered with its login: no
   record -> `github_not_connected` (held) while the connection may still reach this device, else `identity_unavailable`
   at once (`identity.waiting_helps`, `identity.NOT_READER`); `401` -> `github_not_connected` (the runner holds the
-  operation and the acting user is asked to connect again), an account other than the record's `user_id` ->
+  operation and the task owner is asked to connect again), an account other than the record's `user_id` ->
   `identity_unavailable`, any other failure -> `upstream_error`. Its data names that record (`github_identity`) and the
-  acting user.
+  task owner (`acting_user`).
 - `repo_access(request)` (every type with `repo`): additionally `GET /repos/{repo}` with the resolved identity's
   token: an access refusal (`404`, SAML single sign-on, an organisation's restriction of OAuth Apps or classic tokens)
   -> `repo_not_accessible` with the one next step (`reach.refusal`, KOR-65: the pipeline holds the operation and asks
-  the acting user to take that step), `401` -> `github_not_connected`; any other failure -> `upstream_error` (a
+  the owner of the task's GitHub identity to take that step), `401` -> `github_not_connected`; any other failure -> `upstream_error` (a
   pre-check is not retried: the session may request the operation again). Types that write to the repository go
   where the identity may write (`fork.route`, HOT-33): the repository itself (with the connection's reach,
   `reach.check_write`), or the identity's fork when it may only read the repository (the data's `fork`), or

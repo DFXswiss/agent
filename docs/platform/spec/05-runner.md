@@ -2390,8 +2390,10 @@ Pipeline for every `request_operation`:
    with (`03-api.md` §9): operation parameter → session → task → workgroup default → organization default → the acting
    human's own primary record → the operator's account (`OPERATOR_GITHUB_ORG`), among the identities that human may use
    (own records; company records of the task's organization; the operator's account for members of its organization,
-   checked against the verified membership log). The acting human is the acting user stamped on the operation
-   (ADR-070; none: rejected with `github_not_connected`). Choices and defaults come from the desired
+   checked against the verified membership log). The acting human is the task owner (ADR-628,
+   `credentials.acting.identity_user`); the operation still needs the acting user stamped on it (ADR-070; none:
+   rejected with `github_not_connected`), whose own account is never used for another person's task (a choice of it is
+   `identity_forbidden` and alerted, `runner.alert github_identity_foreign`). Choices and defaults come from the desired
    state and are kept in the store (`github_selection`, `github_default`), so a restart without the hub never falls back
    to another account; identity records are fetched by ID (`GET /v1/device/github-identities/{id}`), verified like
    every credential record (a company record only with an active admin of its organization as author) and opened with
@@ -2400,18 +2402,19 @@ Pipeline for every `request_operation`:
    executors open exactly the resolved record. The runner announces the feature `github.identities` on its live
    channel.
    **Private organization and company accounts (ADR-113).** In a private organization (the `private` flag of its
-   verified genesis; an organization whose log is not loaded counts as private) only the acting human's own record is
-   usable: no company record, no default, no operator's account; without the person's connection the operation is held
+   verified genesis; an organization whose log is not loaded counts as private) only the task owner's own record is
+   usable: no company record, no default, no operator's account; without the owner's connection the operation is held
    for it. In a team organization a company record of the task's organization is usable only in the workgroups it is
    enabled for (`github_enablement` of the desired state, kept in the store; while a hub never sent it, every company
    record stays usable); the operator's account stays the last fallback there. A `github.commit` whose author or
    committer is a company record has that record as both, is signed with its key (`signing:"none"` is
-   `identity_forbidden`, a record without key `identity_unavailable`) and names the acting human first as
-   `Co-authored-by` with the login of that human's own primary identity; a human without one (none, a copy of the
+   `identity_forbidden`, a record without key `identity_unavailable`) and names the person who gave the instruction
+   (the acting user) first as `Co-authored-by` with the login of that person's own primary identity (attribution only,
+   no token of that person is opened); a person without one (none, a copy of the
    operator's account, or the committing account itself) gets no trailer and the commit goes on (ADR-113 section 3). The
    runner announces the feature `github.enablement`.
 4. Dedupe tag (`04-crypto.md` §4.10) with the current WK epoch.
-5. Encrypted `operation.params` event; `POST /v1/device/operations` (with `triggered_by` = the acting human and, for
+5. Encrypted `operation.params` event; `POST /v1/device/operations` (with `triggered_by` = the acting user and, for
    `github.*` types, `github_identity` = the resolved identity; KOR-47) (retry with backoff while the hub is
    unreachable; 10 min in `received` → `expired`, `hub_unreachable`).
 6. Decision: `accepted` → execute (§12.1) with transitions `executing` → `succeeded|failed`; `duplicate` → load

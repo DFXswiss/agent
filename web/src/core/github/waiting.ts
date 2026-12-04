@@ -79,7 +79,7 @@ export interface Waiting {
   readonly operationId: string;
   readonly operationType: string;
   readonly repo: string | null;
-  /** The person asked to connect (the acting user); null: the task owner (an older runner). */
+  /** The person asked to connect (the task owner, ADR-628); null: the task owner (an older runner). */
   readonly forUser: string | null;
   /** The next step of `github_access`. */
   readonly next: NextStep | null;

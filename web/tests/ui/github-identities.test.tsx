@@ -528,7 +528,7 @@ describe('which account writes (ADR-113)', () => {
     const select = await screen.findByTestId('composer.identity');
     expect(within(select).getAllByRole('option')).toHaveLength(2); // Automatic and the own account
     expect(screen.getByTestId('composer.identity.private')).toHaveTextContent(
-      'always use the own GitHub account of the person who gives the instruction',
+      'always use the own GitHub account of the task owner',
     );
   });
 

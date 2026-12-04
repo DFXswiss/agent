@@ -13,11 +13,11 @@ registration names it); none when nothing resolves or the hub cannot be asked.
 Executor (`execute`; its only GitHub requests are the account checks of keyed records, `GET /user` once per record
 version, FIX-03):
 
-- `acting_user`, `current` (the identity of the pre-check, null when none);
-- `identities`: every identity the device knows that the acting user may use (`identity.usable`) and that opens with
-  a valid login (`credentials.acting`): the user's own primary record, the records named by the session's and task's
+- `acting_user` (the task owner, ADR-628), `current` (the identity of the pre-check, null when none);
+- `identities`: every identity the device knows that the task owner may use (`identity.usable`) and that opens with
+  a valid login (`credentials.acting`): the owner's own primary record, the records named by the session's and task's
   choice and by the workgroup's and organization's default, and every cached identity record. The records of the
-  acting user, the task organization and the operator organization (`identity.signer_owners`) are listed at the hub
+  task owner, the task organization and the operator organization (`identity.signer_owners`) are listed at the hub
   on **every** call (`identity.keyed` with `listed`, FIX-03): before, an owner was listed only while nothing of it was
   cached, so a record added later (a company account connected with a signing key) stayed missing until the owner's
   `credentials` hint reached the device. `source` says why it is usable (`own`, `task_org`, `operator`), `signing`
