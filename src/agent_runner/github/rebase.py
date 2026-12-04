@@ -13,11 +13,13 @@ Pre-check (after the identity resolution of ADR-078):
    else `merge_unsupported`) and `upstream`, when given, its parent (else `merge_unsupported`; default the parent);
 3. the branch head `GET /repos/{repo}/git/ref/heads/{branch}` (missing -> `not_found`) equals `expected_sha` when given
    (else `non_fast_forward`: the lease) and is a commit this task created (`github.commit` or an earlier
-   `github.rebase`, `records.task_commits`; else `not_found`): only the task's own branch is rewritten.
+   `github.rebase`, `records.task_commits`; else `not_found`): only the task's own branch is rewritten;
+4. the tip of `onto` in the upstream (`not_found` when missing), fixed for every attempt like the committer time, so a
+   repeated attempt replays onto the same tip even when the upstream moved meanwhile.
 
 Executor:
 
-1. the tip of `onto` in the upstream (`not_found` when missing) and `GET /repos/{repo}/compare/{tip}...{head}`:
+1. `GET /repos/{repo}/compare/{tip}...{head}` with the tip the pre-check fixed:
    `behind_by` 0 -> nothing to do (`up_to_date`); the commits after the merge base must form one line (one parent
    each, the first on the merge base) and be at most `MAX_COMMITS` (else `merge_unsupported`);
 2. each commit in order: its tree merged onto the new line (`merge3.merge_entries`: ancestor = its parent's tree,
@@ -29,7 +31,7 @@ Executor:
    dropped (as `git rebase` drops it). Otherwise the new tree (`POST /git/trees` with the
    line's tree as `base_tree`; GitHub's SHA must equal the local one, `tree_mismatch`) and the commit (`POST
    /git/commits`: the original message and author with its time, the committer identity at the time the pre-check
-   fixed (`when`), signed like `github.commit` - so every attempt writes the same commits);
+   fixed (`when`), signed like `github.commit` - so every attempt writes the same commits onto the same tip);
 3. no commit written (every change on the upstream already, or no commit of its own): the branch is **not** moved,
    the result names the old head (`up_to_date`), never the upstream tip; otherwise the lease: the branch is read again;
    at the new head already means an earlier attempt moved it and its answer was lost (success); it must else still be
@@ -97,6 +99,7 @@ async def check(request: PrecheckRequest) -> PrecheckResult:
         if upstream.lower() != parent.lower():
             raise CheckFailed("merge_unsupported", message=OTHER_UPSTREAM)
         head = await push.head(github, repo, branch)
+        tip = await push.head(github, parent, str(params["onto"]))
         url = ops.text(info.get("html_url"), ops.URL_RE)
         when = int(github.wall())
     if head is None:
@@ -107,17 +110,13 @@ async def check(request: PrecheckRequest) -> PrecheckResult:
         own = await records.task_commits(conn, request.session.task_id)
     if head not in own:
         raise CheckFailed("not_found", message=NOT_OWN)
+    if tip is None:
+        raise CheckFailed("not_found", message=NO_ONTO)
     return PrecheckResult(
-        # `when`: the committer time of every attempt, so a repeated attempt writes the same commits (executor step 3)
-        data={"head_sha": head, "upstream": parent, "html_url": url, "commit": attribution, "when": when},
+        # `when` and `tip`: the committer time and the upstream tip of every attempt, so a repeated attempt writes the
+        # same commits (pre-check step 4, executor step 3)
+        data={"head_sha": head, "upstream": parent, "html_url": url, "commit": attribution, "when": when, "tip": tip},
     )
-
-
-async def _tip(github: GitHubClient, upstream: str, onto: str) -> str:
-    found = await push.head(github, upstream, onto)
-    if found is None:
-        raise OperationFailed("not_found", message=NO_ONTO)
-    return found
 
 
 async def _commit_tree(github: GitHubClient, repo: str, sha: str) -> str:
@@ -261,7 +260,7 @@ async def rebase(ctx: OperationContext, github: GitHubClient) -> dict[str, Any]:
     repo, branch, onto = str(params["repo"]), str(params["branch"]), str(params["onto"])
     upstream, head = str(data["upstream"]), ops.text(data["head_sha"], ops.SHA_RE)
     url = f"{ops.text(data['html_url'], ops.URL_RE)}/tree/{_ref(branch)}"
-    tip = await _tip(github, upstream, onto)
+    tip = ops.text(data["tip"], ops.SHA_RE)
     answer = await github.request("GET", f"/repos/{repo}/compare/{tip}...{head}")
     compared = ops.obj(answer.data)
     base = ops.text(ops.obj(compared.get("merge_base_commit")).get("sha"), ops.SHA_RE)
