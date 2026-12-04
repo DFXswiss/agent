@@ -188,6 +188,10 @@ NEXT_FOR_REASON: dict[tuple[str, str], str] = {
         "The platform offers no such model: `agent-platform models --org <org_id>` lists the models you can choose, "
         "which accesses offer each now and why not, and the models the provider does not offer at all."
     ),
+    ("hub_refused", "task_owner_only"): (
+        "Only the task's owner chooses its model (the task runs on the owner's model access): ask the owner, or create "
+        "a task of your own with `agent-platform task create --model <model_id>`."
+    ),
     ("invalid_argument", "owner_root"): (
         "Run `device add` as the account that is to own the device, not as root; if that account may use sudo "
         "without a password, it needs no dialog."

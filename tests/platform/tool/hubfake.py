@@ -138,6 +138,9 @@ class HubFake:
         self.vm_per_task: set[str] = set()
         """The test workgroups (ADR-112)."""
         self.no_device: set[str] = set()
+        self.model_outdated: list[str] = []
+        """The devices of the orgs that have not announced the feature `task.model` (ADR-641, the hub's
+        `agent_hub.models.allowed.require_feature`): choosing a model is `409 peer_outdated` naming them."""
         self.tasks: dict[str, Json] = {}
         self.attention: dict[str, Json] = {}
         """Attention records by task (KOR-39): the hub derives them; tests set them."""
@@ -914,6 +917,18 @@ class HubFake:
             (h["scope"], h["scope_id"], h["task"]) == ("wg", wg, task) for h in headers
         )
 
+    def model_refused(self, model: object) -> tuple[int, Json] | None:
+        """The hub's checks of a chosen model (ADR-641): `400 params_invalid` at `/model_id` for a model the catalog
+        does not allow (`agent_hub.models.allowed.check`), then `409 peer_outdated` with the devices while one has not
+        announced `task.model` (`require_feature`); None (clearing, or a model that passes) goes on."""
+        if model is None:
+            return None
+        if model not in CATALOG_MODELS:
+            return 400, {"error": "params_invalid", "detail": {"pointers": ["/model_id"]}}
+        if self.model_outdated:
+            return 409, {"error": "peer_outdated", "detail": {"devices": list(self.model_outdated)}}
+        return None
+
     def r_task_create(self, request: Request, body: Json) -> tuple[int, Any]:
         wg, task = body["wg_id"], body["task_id"]
         org = self.org_of_wg(wg)
@@ -929,10 +944,12 @@ class HubFake:
             return 400, {"error": "invalid"}
         if wg in self.no_device:
             return 409, {"error": "no_device"}
-        # ADR-641 section 1: a model of the catalog the platform can run, else `params_invalid` at `/model_id`
+        # ADR-641 section 1: a model of the catalog the platform can run, else `params_invalid` at `/model_id`, behind
+        # the feature gate `task.model` (`agent_hub.tasks.service.create`: the catalog first, then the gate)
         model = body.get("model_id")
-        if model is not None and model not in CATALOG_MODELS:
-            return 400, {"error": "params_invalid", "detail": {"pointers": ["/model_id"]}}
+        refused = self.model_refused(model)
+        if refused is not None:
+            return refused
         for event in body["events"]:
             self.store_event(wg, event)
         row = {"task_id": task, "org_id": org, "wg_id": wg, "owner_id": request.user, "state": "scheduling"}

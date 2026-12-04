@@ -319,14 +319,18 @@ agent-platform models [--org <org_id>]          # every model you can choose: la
 # quota_used_up with until); withheld: models the provider does not offer at all (verified_organizations_only,
 # retired); default: the model of the settings
 agent-platform task create --wg <wg_id> --text - --model <model_id>  < prompt.txt   # also task start, window new
-agent-platform task model --task <task_id> --model <model_id>   # change it; --model default clears it
+agent-platform task model --task <task_id> --model <model_id>   # change it (the task's owner only); default clears it
 ```
 
 The main session and every subagent that names no model of its own run on the task's model; a change applies from
 the main session's next turn (a working turn finishes on its model). The task is never run on another model: when no
 access of your user offers it, the start fails `model_access_unavailable`. `task show` names the task's `model_id`
 (null: the default) and the model its main session runs on (`main_session.model_id`); `task list` the task's.
-A model the platform does not offer is refused with `model_unknown`.
+A model the platform does not offer is refused with `model_unknown`. Only the task's owner changes its model (the
+task runs on the owner's model access): anyone else, also another writer of the workgroup, gets `hub_error: forbidden`
+with `task_owner_only`. While an execution device of the organization runs a runner too old for chosen models,
+choosing one (not clearing it) is refused with `hub_error: peer_outdated`, which names the `devices` that need a newer
+runner first; tell your user, or create the task without `--model`.
 
 **Capturing a task like a ticket** (no agent starts yet): when your user says "note that topic xy must be looked
 at", capture it and start it later:

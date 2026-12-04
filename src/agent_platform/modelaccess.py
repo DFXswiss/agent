@@ -29,12 +29,16 @@ The task's model (ADR-641; twin of the web's model picker):
   and the models the provider does not offer at all with their reason (`withheld`). The hub's list is the one source:
   the tool holds no list of models. Rows that do not have the contract's form are left out; an answer without the
   default or the two lists is `response_invalid`.
-- `task model --task --model <model_id|default>`: `PUT /v1/tasks/{task}/model` (writers of the task's workgroup);
-  `default` clears it (null: the person's default). The main session runs on it from its next turn.
+- `task model --task --model <model_id|default>`: `PUT /v1/tasks/{task}/model`, by the task's owner only (the task
+  runs on its owner's accesses; the hub's `403 forbidden` for everyone else, also every other writer of its workgroup,
+  is shown with the reason `task_owner_only`); `default` clears it (null: the person's default). The main session runs
+  on it from its next turn.
 - `--model` of `task create`, `task start` and `window new` chooses it with the task (`model_choice`). Here only the
   form of a model ID is checked (`contracts/common.json` `model_id`, `invalid_argument` `model_invalid`); a model the
   hub does not offer is its refusal `params_invalid` at `/model_id`, shown as `invalid_argument` `model_unknown`,
-  whose next step names `agent-platform models` (`model_refusal`).
+  whose next step names `agent-platform models` (`model_refusal`). Choosing a model (not clearing it) passes the
+  hub's feature gate `task.model`: while an execution device of the organization has not announced it, the hub
+  answers `409 peer_outdated`, shown as everywhere in the tool with the `devices` that must update first.
 """
 
 from __future__ import annotations
@@ -257,11 +261,15 @@ def model_refusal(error: PlatformError) -> PlatformError:
 
 
 def set_task_model(account: Account, task: str, model: str | None) -> dict[str, Any]:
-    """`PUT /v1/tasks/{task}/model`: the task's model, or None for the person's default."""
+    """`PUT /v1/tasks/{task}/model`: the task's model, or None for the person's default. Only the task's owner may
+    (the hub's `403 forbidden` keeps its code and gets the reason `task_owner_only`, whose next step says so); a
+    `409 peer_outdated` passes through with its `devices` as everywhere in the tool."""
     path = f"/v1/tasks/{segment(uuid_argument(task))}/model"
     try:
         account.call("PUT", path, {"model_id": model_choice(model)})
     except PlatformError as error:
+        if error.fields.get("hub_error") == "forbidden":
+            raise PlatformError("hub_refused", **{**error.fields, "reason": "task_owner_only"}) from None
         raise model_refusal(error) from None
     return {"task_id": task, "model_id": model}
 

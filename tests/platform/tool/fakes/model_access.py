@@ -4,9 +4,12 @@
   `ModelAccess.quotas`, by default nothing readable, no operator subscriptions and no DFX access;
 - `POST /v1/tasks/{task}/model-consent` (writers of the task's workgroup, unknown or not writable `404`): records the
   consent in `ModelAccess.consents` and answers `{task_id, model_consent: true}`;
-- `PUT /v1/tasks/{task}/model {model_id}` (writers of the task's workgroup, unknown or not writable `404`): a model of
-  the catalog (`hubfake.CATALOG_MODELS`) or null, else `400 params_invalid` at `/model_id`; sets the row's `model_id`,
-  records `(task, model_id)` in `ModelAccess.task_models` and answers `{}`;
+- `PUT /v1/tasks/{task}/model {model_id}` in the order of `agent_hub.models.choice.set_task_model`: an unknown task
+  `404 not_found`; the task's owner only (`403 forbidden` for everyone else, also every other writer of its
+  workgroup: the task runs on its owner's accesses); a model of the catalog (`hubfake.CATALOG_MODELS`) or null, else
+  `400 params_invalid` at `/model_id`; a chosen model (not null) behind the feature gate `task.model`
+  (`409 peer_outdated` with `detail.devices` while `HubFake.model_outdated` names devices, `HubFake.model_refused`);
+  then sets the row's `model_id`, records `(task, model_id)` in `ModelAccess.task_models` and answers `{}`;
 - `GET /v1/orgs/{org}/models` (`org:member`, else `404 not_found`): the answer stored for the org in
   `ModelAccess.models`, by default the caller's default and two empty lists.
 """
@@ -16,7 +19,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import Any, cast
 
-from ..hubfake import CATALOG_MODELS, HubFake, Json, Request
+from ..hubfake import HubFake, Json, Request
 
 EMPTY: Json = {
     "own": {"windows": [], "unreadable": None, "limited": None},
@@ -70,12 +73,16 @@ def install(hub: HubFake) -> None:
         return 200, {"task_id": task, "model_consent": True}
 
     def task_model(request: Request, body: Any, task: str) -> tuple[int, Any]:
-        stored = writable(request, task)
+        stored = hub.tasks.get(task)
         if stored is None:
             return 404, {"error": "not_found"}
+        # `task_for_write` answers 403 on a known task without write access; the owner is a writer of the task
+        if writable(request, task) is None or stored["task"]["owner_id"] != request.user:
+            return 403, {"error": "forbidden"}
         model = body.get("model_id")
-        if model is not None and model not in CATALOG_MODELS:
-            return 400, {"error": "params_invalid", "detail": {"pointers": ["/model_id"]}}
+        refused = hub.model_refused(model)
+        if refused is not None:
+            return refused
         stored["task"]["model_id"] = model
         found.task_models.append((task, model))
         return 200, {}
