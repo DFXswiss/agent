@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import asyncio
 from collections.abc import Awaitable, Callable
+from datetime import UTC, datetime
 from types import SimpleNamespace
 from typing import Any
 
@@ -36,7 +37,9 @@ Executor = Callable[[OperationContext], Awaitable[dict[str, Any]]]
 def context_for(env: Env, params: dict[str, Any], **kw: Any) -> OperationContext:
     return OperationContext(
         context=env.context,
-        operation=SimpleNamespace(id=uuid7(), type="github.test", actor_id=kw.get("owner", ALICE)),  # type: ignore[arg-type]
+        operation=SimpleNamespace(  # type: ignore[arg-type]
+            id=uuid7(), type="github.test", actor_id=kw.get("owner", ALICE), created_at=kw.get("created_at")
+        ),
         session=SimpleNamespace(owner_id=kw.get("owner", ALICE)),  # type: ignore[arg-type]
         params=params,
         data=kw.get("data", {}),
@@ -427,17 +430,25 @@ def test_create_pull_request_with_a_race_that_left_nothing_open(store_dsn: str) 
     asyncio.run(main())
 
 
-def test_create_pull_request_on_a_retry_keeps_the_pull_request_its_own_account_opened(store_dsn: str) -> None:
+def test_create_pull_request_on_a_retry_keeps_the_pull_request_its_earlier_attempt_opened(store_dsn: str) -> None:
     pull = {"number": 9, "html_url": "https://github.com/o/r/pull/9", "id": 90, "draft": True}
-    authors: list[Any] = [{"id": 42}, {"id": 43}, None]
+    listed: list[dict[str, Any]] = [
+        # the identity's own account opened it in the second the operation reached the runner: its earlier attempt
+        {**pull, "created_at": "2026-12-04T10:00:00Z", "user": {"id": 42}},
+        # opened before the operation reached the runner, by the same account: not this operation's
+        {**pull, "created_at": "2026-12-04T09:59:59Z", "user": {"id": 42}},
+        # opened by another account, or GitHub names no author or no time: not this operation's
+        {**pull, "created_at": "2026-12-04T10:00:01Z", "user": {"id": 43}},
+        {**pull, "created_at": "2026-12-04T10:00:01Z"},
+        {**pull, "user": {"id": 42}},
+    ]
     paths: list[str] = []
 
     def handle(request: httpx.Request) -> httpx.Response:
         paths.append(f"{request.method} {request.url.path}")
         if request.url.path == "/user":
             return httpx.Response(200, json={"login": "octo", "id": 42})
-        author = authors.pop(0)
-        return httpx.Response(200, json=[pull if author is None else {**pull, "user": author}])
+        return httpx.Response(200, json=[listed.pop(0)])
 
     async def main() -> None:
         async with kit_env(store_dsn, github_url="https://api.mock") as env:
@@ -445,13 +456,14 @@ def test_create_pull_request_on_a_retry_keeps_the_pull_request_its_own_account_o
             env.hub.records[(ALICE, "github")] = make_record(github_body())
             await env.add_ck()
             params = {"repo": "o/r", "head": "h", "base": "main", "title": "T", "draft": True}
+            retry = {"attempt": 2, "created_at": datetime(2026, 12, 4, 10, 0, 0, 500000, tzinfo=UTC)}
             mine = {"number": 9, "url": "https://github.com/o/r/pull/9", "id": 90, "draft": True}
-            # the identity's own account opened it: the earlier attempt's POST, whose answer was lost
-            assert await execute(env, "github.create_pull_request", params, attempt=2) == mine
-            # another account opened it, or GitHub names no author: found open, not this request's
-            assert await execute(env, "github.create_pull_request", params, attempt=2) == {**mine, "existing": True}
-            assert await execute(env, "github.create_pull_request", params, attempt=2) == {**mine, "existing": True}
-            assert paths == ["GET /repos/o/r/pulls", "GET /user"] * 3
+            assert await execute(env, "github.create_pull_request", params, **retry) == mine
+            for _ in range(4):
+                found = await execute(env, "github.create_pull_request", params, **retry)
+                assert found == {**mine, "existing": True}
+            listing, account = "GET /repos/o/r/pulls", "GET /user"
+            assert paths == [listing, account, listing, listing, account, listing, account, listing]
 
     asyncio.run(main())
 

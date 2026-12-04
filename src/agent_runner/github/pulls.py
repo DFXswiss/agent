@@ -21,8 +21,9 @@ the same head and base ends the operation with it and `existing:true` (the pipel
 `POST /repos/{r}/pulls {title, head, base, body?, draft}` (`draft` defaulted from the workgroup settings by the formal
 checks). A `422` because such a pull request was opened meanwhile is answered the same way; an unknown head or base is
 `not_found`; other refusals are `upstream_error`. On a retry of this operation a pull request found open is its own
-(without `existing`) when the identity's own GitHub account opened it (`GET /user`): the earlier attempt's `POST`
-opened it and only its answer was lost. CI counts only a result without `existing` (`ci/area.py`). An identity that may
+(without `existing`) when GitHub opened it not before the operation reached the runner and names the identity's own
+account as its author (`GET /user`): the earlier attempt's `POST` opened it and only its answer was lost. CI counts
+only a result without `existing` (`ci/area.py`). An identity that may
 only read the repository opens the pull request from its fork when the fork holds `head` (the pre-check's `fork`,
 HOT-33): `head` is then `<fork owner>:<head>` and the result names the fork (`fork`).
 """
@@ -30,6 +31,7 @@ HOT-33): `head` is then `<fork owner>:<head>` and the result names the fork (`fo
 from __future__ import annotations
 
 import re
+from datetime import datetime
 from typing import Any
 
 from agent_runner.crypto.encoding import body_json
@@ -211,18 +213,28 @@ def _created(data: object, existing: bool) -> dict[str, Any]:
     return found
 
 
-async def _by_identity(client: GitHubClient, pull: object) -> bool:
-    """`pull` was opened by the GitHub account of the identity's token (`GET /user`)."""
-    user = ops.obj(pull).get("user")
+async def _opened_here(client: GitHubClient, pull: object, since: datetime) -> bool:
+    """`pull` may be what an earlier attempt of this operation opened: GitHub opened it not before the operation
+    reached the runner (`since`, to the second, as GitHub's times have no fraction) and names the GitHub account of the
+    identity's token (`GET /user`) as its author."""
+    data = ops.obj(pull)
+    opened = data.get("created_at")
+    if not isinstance(opened, str) or not ops.TIME_RE.fullmatch(opened):
+        return False
+    if datetime.fromisoformat(opened) < since.replace(microsecond=0):
+        return False
+    user = data.get("user")
     author = user.get("id") if isinstance(user, dict) else None
     answer = await client.request("GET", "/user")
     return identity.same_account(ops.obj(answer.data).get("id"), author)
 
 
-async def _open_pull(client: GitHubClient, repo: str, head: str, base: str, retry: bool) -> dict[str, Any] | None:
+async def _open_pull(
+    client: GitHubClient, repo: str, head: str, base: str, retry: datetime | None
+) -> dict[str, Any] | None:
     """The open pull request of `head` (a branch of `repo`, or `<owner>:<branch>` of a fork) into `base`, with
-    `existing` - except on a `retry` when the identity's own account opened it (`_by_identity`): the earlier attempt's
-    `POST` opened it and only its answer was lost."""
+    `existing` - except on a retry of an operation that reached the runner at `retry` when `_opened_here` holds: the
+    earlier attempt's `POST` opened it and only its answer was lost."""
     label = head if ":" in head else f"{repo.split('/', 1)[0]}:{head}"
     params = {"head": label, "base": base, "state": "open"}
     answer = await client.request("GET", f"/repos/{repo}/pulls", params=params)
@@ -231,7 +243,7 @@ async def _open_pull(client: GitHubClient, repo: str, head: str, base: str, retr
     if not answer.data:
         return None
     found = answer.data[0]
-    return _created(found, not (retry and await _by_identity(client, found)))
+    return _created(found, retry is None or not await _opened_here(client, found, retry))
 
 
 async def create_pull_request(ctx: OperationContext, client: GitHubClient) -> dict[str, Any]:
@@ -241,7 +253,7 @@ async def create_pull_request(ctx: OperationContext, client: GitHubClient) -> di
     forked: dict[str, str] = {}
     if isinstance(routed, dict):  # the head is a branch of the identity's fork (HOT-33)
         head, forked = str(routed["head"]), {"fork": ops.text(routed["repo"], ops.REPO_RE)}
-    retry = ctx.attempt > 1
+    retry = ctx.operation.created_at if ctx.attempt > 1 else None
     existing = await _open_pull(client, repo, head, base, retry)
     if existing is not None:
         return {**existing, **forked}
