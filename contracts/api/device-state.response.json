@@ -204,6 +204,10 @@
                 "type": "boolean",
                 "description": "the session's task is closed: its work VMs go at once (ADR-080 section 5); absent means false"
               },
+              "interrupt_at": {
+                "$ref": "../common.json#/$defs/time",
+                "description": "the hub time of the newest interrupt the hub accepted during the current turn of this working session, while that turn lasts; the runner carries it out once, also when the hint session.control was lost (agent_hub.sessions.controls); absent without one"
+              },
               "vm_dedicated": {
                 "type": "boolean",
                 "description": "the session's workgroup is a test workgroup: its task runs in a fresh VM of its own on the current golden, shared with no other task and deleted after the task (ADR-112); absent means false"

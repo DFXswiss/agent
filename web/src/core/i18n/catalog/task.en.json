@@ -67,7 +67,6 @@
   "chat.hook.blocked": "Blocked: {tool}",
   "chat.hook.blocked.reason": "Blocked: {tool} ({reason})",
   "chat.hook.tool.unknown": "action",
-  "chat.hook.decision": "Hook {event}: {decision}",
   "chat.hook.summary": "Hooks: {count} routine calls allowed",
   "chat.hook.summary.tools": "Hooks: {count} routine calls allowed ({tools})",
   "chat.status.failed": "Session failed: {reason}",

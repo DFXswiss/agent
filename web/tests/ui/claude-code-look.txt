@@ -1,0 +1,238 @@
+# The look of the tab "Claude Code" (ADR-105 addendum of 2026-12-02): how Claude Code 2.1.330 draws each kind of item,
+# written from the screens of the real program (run against the repository's model double; the pull request of the
+# addendum compares them item by item) in the notation of `claude-text.ts` – one terminal line per line, a run with a
+# colour, a background or bold in braces, the colours named after Claude Code's dark theme (`theme.ts`). Items only the
+# platform has take the form the addendum records. `{time}` stands for an event time in the reader's time zone, `{done}`
+# for the time of day of a turn's end, `{elapsed}` for the spinner's running time and `{seconds}` for the start's;
+# `SESSION_FAILED` stands for the catalog's title of the failure reason, which the test puts in. A blank line between items is
+# asserted by the test (`gap-5`, one line of 20 px). Three colour names are the tab's own, lighter than Claude Code's
+# for WCAG AA (`theme.ts`, ADR-105 addendum "Still different"): `bar` (the grey on the prompt bar) and `addedSign`,
+# `removedSign` (the number and sign of a diff row).
+
+## header
+{claude| ▐}{claude,bg=black|▛███▛█}   {b|Claude Code} {inactive|v2.1.330}
+{claude|▝▜}{claude,bg=black|█████}{claude|█▀}  {inactive|Opus 5.5 · Claude subscription}
+{claude| ▝▝   ▝▝ }  {inactive|/srv/sessions/0190f000-0000-7000-8000-0000000000a1/work}
+
+## prompt
+{bar,bg=userMessageBackground|❯ }{text,bg=userMessageBackground|Fix add in app.py}
+
+## answer
+{text|●} I'll read the app first.
+
+## tools
+  {inactive|Read }{inactive,b|1}{inactive| file, searched for }{inactive,b|2}{inactive| patterns, called platform }{inactive,b|2}{inactive| times, ran }{inactive,b|2}{inactive| shell commands · }{error|3 failed}
+{inactive|  ⎿  1 action not run · permission denied}
+     {inactive|│ Reason: PreToolUse:Grep hook error: blocked by the platform rule}
+
+## tools opened
+  {inactive|Read }{inactive,b|1}{inactive| file, searched for }{inactive,b|2}{inactive| patterns, called platform }{inactive,b|2}{inactive| times, ran }{inactive,b|2}{inactive| shell commands · }{error|3 failed}
+{success|●} {b|Read}(app.py)
+{inactive|  ⎿  }Read {b|2} lines
+{error|●} {b|Bash}(cat /nonexistent-file)
+{inactive|  ⎿  }{error|Error: Exit code 1}
+     {error|cat: /nonexistent-file: No such file or directory}
+{success|●} {b|platform - add (MCP)}(a: 2, b: 3)
+{inactive|  ⎿  }sum=5
+{error|●} {b|platform - fail (MCP)}(reason: "not allowed")
+{inactive|  ⎿  }{error|Error: refused: not allowed}
+{error|●} {b|Search}(pattern: "secret", path: "/srv/sessions/0190f000-0000-7000-8000-0000000000a1/work")
+{inactive|  ⎿  }{error|Error: PreToolUse:Grep hook error: blocked by the platform rule}
+{success|●} {b|Search}(pattern: "**/*.py")
+{inactive|  ⎿  }Found {b|1} file
+     app.py
+{success|●} {b|Bash}(seq 1 30)
+{inactive|  ⎿  }1
+     2
+     3
+     {inactive|… +27 lines (ctrl+o to expand)}
+
+## tools detailed
+{success|●} {b|Read}(app.py)
+{inactive|  ⎿  }Read {b|2} lines
+{error|●} {b|Bash}(cat /nonexistent-file)
+{inactive|  ⎿  }{error|Error: Exit code 1}
+     {error|cat: /nonexistent-file: No such file or directory}
+{success|●} {b|platform - add (MCP)}(a: 2, b: 3)
+{inactive|  ⎿  }sum=5
+{error|●} {b|platform - fail (MCP)}(reason: "not allowed")
+{inactive|  ⎿  }{error|Error: refused: not allowed}
+{inactive|  ⎿  PreToolUse:Grep hook: deny (blocked by the platform rule) · {time}}
+{error|●} {b|Search}(pattern: "secret", path: "/srv/sessions/0190f000-0000-7000-8000-0000000000a1/work")
+{inactive|  ⎿  }{error|Error: PreToolUse:Grep hook error: blocked by the platform rule}
+{success|●} {b|Search}(pattern: "**/*.py")
+{inactive|  ⎿  }Found {b|1} file
+     app.py
+{success|●} {b|Bash}(seq 1 30)
+{inactive|  ⎿  }1
+     2
+     3
+     4
+     5
+     6
+     7
+     8
+     9
+     10
+     11
+     12
+     13
+     14
+     15
+     16
+     17
+     18
+     19
+     20
+     21
+     22
+     23
+     24
+     25
+     26
+     27
+     28
+     29
+     30
+{inactive|  ⎿  Hooks: 4 routine calls allowed (Read 2, Bash 1) · {time}}
+
+## update
+{success|●} {b|Update}(app.py)
+{inactive|  ⎿  }Added {b|1} line, removed {b|1} line
+     {inactive| 1  }def add(a, b):
+     {removedSign,bg=diffRemoved| 2 -}{bg=diffRemoved|    return a - b}
+     {addedSign,bg=diffAdded| 2 +}{bg=diffAdded|    return a + b}
+
+## write
+{success|●} {b|Write}(notes.md)
+{inactive|  ⎿  }Wrote {b|3} lines to notes.md
+     {inactive| 1 }# Notes
+     {inactive| 2 }
+     {inactive| 3 }add() now adds.
+
+## turn
+{inactive|✻ Worked for 19s · done {done}}
+
+## interrupted
+  {inactive|Ran }{inactive,b|1}{inactive| shell command · }{error|1 failed}
+{inactive|  ⎿  Interrupted · What should Claude do instead?}
+
+## agent
+{success|●} {b|Agent}(Count lines)
+{inactive|  ⎿  }Counted 2 lines in app.py.
+
+## subagent
+  {text|●} Counted 2 lines.
+
+## failed
+{error|●} {error|Session failed: SESSION_FAILED}
+
+## failed start
+{error|●} {error|Session failed: SESSION_FAILED}
+{inactive|  ⎿  }{error|The VM refused the session request (HTTP 409 quota_exceeded).}
+
+## guest error
+{warning|●} {warning|Session error: An access with a wrong session key was refused.}
+
+## detailed prompt
+[right] {inactive|{time} You}
+{bar,bg=userMessageBackground|❯ }{text,bg=userMessageBackground|Fix add in app.py}
+
+## detailed answer
+[right] {inactive|{time} Opus 5.5}
+{text|●} I'll read the app first.
+
+## queued
+{bar,bg=userMessageBackground|❯ Third instruction}
+{inactive|  ⎿  Queued · You · Waiting · }{permission|Withdraw}
+
+## queued undelivered
+{bar,bg=userMessageBackground|❯ Third instruction}
+{inactive|  ⎿  Queued · You · Waiting · }{permission|Withdraw}
+     {warning|Not delivered to the AI for over 5 minutes: the session's device is offline.}
+
+## spinner
+{claude|✻ Working… }{inactive|({elapsed})}
+
+## input
+{rule|────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────}
+{text|❯}
+{rule|────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────}
+
+## status
+  {error|⏵⏵ don't ask on}{inactive| · ctrl+o to expand}
+
+## status working
+  {error|⏵⏵ don't ask on}{inactive| · esc to interrupt · ctrl+o to expand}
+
+## status reader
+  {inactive|ctrl+o to expand}
+
+## status detailed
+  {inactive|Showing detailed transcript · ctrl+o to toggle}
+
+# The platform's own items, in the forms the ADR-105 addendum records: an action with a result as a tool call, its end
+# as Claude Code reports a finished background task, a state as a `✻` status line, something a person must do as a
+# notice in the warning colour.
+
+## operation
+{success|●} {b|Rename task}(Better title)
+{inactive|  ⎿  Done · Renamed by session}
+     New title: Better title
+
+## operation end
+{success|●} Rename task finished: Done
+
+## work vm state
+{inactive|✻ Work VM created · Standard: 4 CPU, 8 GiB RAM, 50 GiB disk}
+
+## work vm job
+{success|●} {b|Command}(make test)
+{inactive|  ⎿  Exited · Exit code 0 · 2.0 s}
+     ok
+
+## test run
+{error|●} {b|Unit tests}(npm test)
+{inactive|  ⎿  }{error|Tests: 3 failed, 12 passed}
+     {inactive|Failed · Exit code 1 · 60.0 s · VM ready after 4.0 s}
+     FAIL a.test.ts
+
+## browser
+{success|●} {b|Browser open}
+{inactive|  ⎿  Page: https://example.com/}
+     {inactive|Actions: 3 · VM ready after 4.0 s}
+     {permission|Watch live}
+
+## mac
+{success|●} {b|Dedicated Mac assigned}(Build the iOS app)
+{inactive|  ⎿  mini-01: Mac mini (M6), Apple M6}
+
+## file group
+{success|●} {b|Update}(2 files)
+{inactive|  ⎿  }Changed {b|2} files
+
+## text message
+{bar,bg=userMessageBackground|❯ }{text,bg=userMessageBackground|Run the tests again.}
+
+## session ended
+{inactive|✻ Session ended}
+
+## waiting
+{warning|●} {b|Connect GitHub so that the task can go on}
+{inactive|  ⎿  }An operation of this task waits for your GitHub connection. Once it is connected, the task continues on its own.
+     {inactive|Operation: List issues · Repository: example-org/example-repo}
+     {inactive|Waits at most 14 min more.}
+
+## model access
+{warning|●} {warning|This task needs access to an AI model. Connect your Claude subscription – the task continues by itself once it is connected.}
+{inactive|  ⎿  }{permission|Connect Claude subscription}
+
+## start
+{claude|✻} {claude|Starting Claude Code in a VM – Assigning a VM ({seconds} s)}
+{text|  ⎿  ✓ Task accepted}
+{claude|     → Assigning a VM}
+{rule|     · VM ready}
+{rule|     · Sandbox ready}
+{rule|     · Starting the agent}
+{rule|     · Delivering the prompt}
+{rule|     · Agent working}

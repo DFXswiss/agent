@@ -23,7 +23,7 @@ const TONES = {
   },
   dark: {
     bar: 'flex gap-1 overflow-x-auto',
-    tab: 'flex min-h-11 items-center whitespace-nowrap px-2',
+    tab: 'flex min-h-11 min-w-11 items-center justify-center whitespace-nowrap px-2',
     active: 'text-white',
     other: 'text-gray-400 hover:text-gray-200',
   },
