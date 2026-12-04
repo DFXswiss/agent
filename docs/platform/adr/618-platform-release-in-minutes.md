@@ -47,8 +47,8 @@ release commit):
 
 1. **prepare** while the old runner serves: fetch, worktree, `pip install -e`, Chromium of the login extra.
 2. **switch**: `agent-runner operations drain` - the pipeline starts no executor any more and the command waits until
-   none is `executing` (at most 300 s; a `busy` drain still switches, and what still executes ends with `timeout` as
-   before) -, stop the daemon and its PostgreSQL, clone its store (APFS), switch `current`, start it, wait for a new
+   none is `executing` (`DRAIN_WAIT_S`, 300 s by default, within the marker's 20 minutes; a `busy` drain still
+   switches, and what still executes ends with `timeout` as before; a refused drain is red and switches nothing) -, stop the daemon and its PostgreSQL, clone its store (APFS), switch `current`, start it, wait for a new
    hub connection, end the drain. Red before the clone is done: the old release runs on (started again), its drain
    ended. Red after it (link, start, connection): the way back - stopped cluster, the clone as the store, the old
    `current`, a start, the drain ended. Exit 3 only when the daemon does not stop, the old daemon cannot be started

@@ -82,6 +82,9 @@ class FakeDevice:
         self.resumed: list[str] = []
         self.resume_rc = 0
         self.drain_takes = 0.0
+        self.reconnect_on_drain = False
+        self.drain_refused = False
+        self.doctor_refused = False
         self.bootouts: list[float] = []
         """The clock time of every `launchctl bootout`."""
         self.image_rc = {"image": 0, "workvm": 0}
@@ -101,6 +104,17 @@ class FakeDevice:
     def pid(self) -> Path:
         """`postmaster.pid` of the runner's cluster: it outlives the daemon until `pg_ctl stop`."""
         return self.home / "pg" / "data" / "postmaster.pid"
+
+    @property
+    def last_connect(self) -> Path:
+        """The daemon's last hub connection, kept in its store as the runner keeps `hub_ws_last_connect` (a store clone
+        and its restore take it along)."""
+        return self.home / "pg" / "data" / "LAST_CONNECT"
+
+    def connect(self) -> None:
+        """The running daemon connects to the hub: a new time in its store."""
+        self.connects += 1
+        self.last_connect.write_text(f"t{self.connects}", encoding="utf-8")
 
     # -- System ---------------------------------------------------------------------------------------------------
 
@@ -151,7 +165,7 @@ class FakeDevice:
         self.started = target
         self.pid.write_text("1\n", encoding="utf-8")
         if self.healthy[target]:
-            self.connects += 1
+            self.connect()
         return ru.Done(0)
 
     def as_user(self, argv: list[str]) -> Any:  # noqa: PLR0911, PLR0912 - one branch per command
@@ -216,9 +230,12 @@ class FakeDevice:
         if args[0] == "status":
             if self.status_text is not None:
                 return ru.Done(0, self.status_text)
-            hub = {"fact": "runner.status.hub", "last_connect": "never" if self.connects == 0 else f"t{self.connects}"}
+            stored = self.last_connect.read_text(encoding="utf-8") if os.path.exists(self.last_connect) else "never"
+            hub = {"fact": "runner.status.hub", "last_connect": stored}
             return ru.Done(0, document(self.status_ok, hub))
         if args[0] == "doctor":
+            if self.doctor_refused:
+                return ru.Done(1, json.dumps({"ok": False, "facts": [], "error": {"code": "store_unavailable"}}) + "\n")
             return ru.Done(0, document(True, *self.doctor))
         if args[:2] == ["operations", "--help"]:
             return ru.Done(self.drain_help)
@@ -227,6 +244,10 @@ class FakeDevice:
             return ru.Done(self.resume_rc)
         if args[:2] == ["operations", "drain"]:
             self.now += self.drain_takes
+            if self.reconnect_on_drain:  # the old daemon reconnects meanwhile (the hub was just switched)
+                self.connect()
+            if self.drain_refused:
+                return ru.Done(1, json.dumps({"ok": False, "facts": [], "error": {"code": "store_unavailable"}}) + "\n")
             if self.drain_text is not None:
                 return ru.Done(1, self.drain_text)
             fact: dict[str, Any] = {"fact": "runner.operations.drain", "state": self.drain_state}
@@ -261,7 +282,7 @@ def device(tmp_path: Path) -> FakeDevice:
     )
     fake = FakeDevice(base, home)
     fake.started = OLD
-    fake.connects = 1
+    fake.connect()  # the running daemon's connection: `t1`
     fake.pid.write_text("1\n", encoding="utf-8")  # the running daemon's cluster
     return fake
 
@@ -438,6 +459,7 @@ def test_the_limits_follow_the_drain_of_the_runner_and_the_defaults_keep_the_mar
     from agent_runner.operations import drain  # noqa: PLC0415
 
     assert (ru.MAX_DRAIN_S, ru.MAX_DRAIN_WAIT_S) == (drain.MAX_DRAIN_S, operations_cli.MAX_WAIT_S)
+    assert int(ru.DEFAULTS["DRAIN_WAIT_S"]) == operations_cli.WAIT_S
     windows = ru.STOP_S + ru.PG_STOP_S + ru.MARGIN_S
     defaults = int(ru.DEFAULTS["DRAIN_WAIT_S"]) + int(ru.DEFAULTS["HEALTH_TIMEOUT_S"]) + windows
     assert defaults < ru.MAX_DRAIN_S
@@ -501,8 +523,41 @@ def test_health_waits_through_a_daemon_that_is_not_running_yet_and_an_unreadable
     device.status_text = "no json\n"
     assert ru.healthy(target, NEW, "t1") is False
     device.status_text = None
-    device.connects = 2
+    device.connect()  # `t2`
     assert ru.healthy(target, NEW, "t1") is True
+
+
+def test_a_reconnect_of_the_old_daemon_during_the_drain_is_no_sign_of_the_new_runner(device: FakeDevice) -> None:
+    """Runners switch right after the hub: the old daemon reconnects while the drain waits. The baseline is taken
+    after the drain, so an unhealthy new release still takes the way back."""
+    device.healthy[NEW] = False
+    device.reconnect_on_drain = True
+    assert main(device, "prepare", "--commit", NEW) == 0
+    assert main(device, "switch", "--commit", NEW) == 2
+    assert (current(device), device.started, device.resumed) == (OLD, OLD, [OLD])
+    assert device.lines[-1] == "release.red phase=switch reason=unhealthy exit=2"
+
+
+@pytest.mark.parametrize(
+    ("trouble", "reason"),
+    [("refused", "runner_operations_failed"), ("no_state", "runner_operations_failed")],
+)
+def test_a_drain_that_did_not_drain_switches_nothing(device: FakeDevice, trouble: str, reason: str) -> None:
+    assert main(device, "prepare", "--commit", NEW) == 0
+    if trouble == "refused":
+        device.drain_refused = True  # `{"ok": false, "error": ...}`: the command was refused
+    else:
+        device.drain_text = '{"ok": true, "facts": []}\n'  # an answer without a drain state
+    assert main(device, "switch", "--commit", NEW) == 1
+    assert not any(call[:2] == ["launchctl", "bootout"] for call in device.calls)
+    assert (device.started, device.resumed) == (OLD, [OLD])  # its marker, if any, is ended
+    assert device.lines[-1] == f"release.red phase=switch reason={reason} exit=1"
+
+
+def test_a_refused_doctor_is_a_red_preflight(device: FakeDevice) -> None:
+    device.doctor_refused = True
+    assert main(device, "preflight", "--commit", NEW) == 1
+    assert device.lines[-1] == "release.red phase=preflight reason=runner_doctor_failed exit=1"
 
 
 # -- images -----------------------------------------------------------------------------------------------------
@@ -584,7 +639,7 @@ def test_preflight_is_red_before_anything_changed(device: FakeDevice, change: st
     if change == "disk":
         device.free = 1.0
     elif change == "never":
-        device.connects = 0
+        device.last_connect.unlink()
     elif change == "status_not_ok":
         device.status_ok = False
     elif change.startswith("status_"):

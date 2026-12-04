@@ -84,8 +84,8 @@ DEFAULTS = {
     "REPO_URL": REPO_URL,
     "EXTRAS": "platform,login",
     "IMAGES": "golden workvm",
-    "HEALTH_TIMEOUT_S": "600",
-    "DRAIN_WAIT_S": "300",
+    "HEALTH_TIMEOUT_S": "600",  # the window of `install/update.py` `HEALTH_TIMEOUT_S`
+    "DRAIN_WAIT_S": "300",  # the drain's default wait, `operations/cli.py` `WAIT_S` (needed for the marker budget)
 }
 
 
@@ -233,7 +233,9 @@ class Device:
         return self.system.run(self.with_env([str(release / ".venv/bin/python"), "-m", "agent_runner", *args]))
 
     def document(self, release: Path, args: Sequence[str]) -> dict[str, object]:
-        """The JSON document of a runner command; `None` facts when it printed none."""
+        """The JSON document of a runner command. Red when it printed none (`unreadable`) or the command was refused
+        (`failed`: the document carries an `error`, `agent_runner/cli.py` `Output.finish`); a document with `ok`
+        false but without an `error` is a result (a failed doctor check, a busy drain)."""
         done = self.runner(release, [*args, "--json"])
         lines = done.stdout.strip().splitlines()
         try:
@@ -242,6 +244,8 @@ class Device:
             found = None
         if not isinstance(found, dict) or not isinstance(found.get("facts"), list):
             raise Red(f"runner_{args[0]}_unreadable")
+        if found.get("error") is not None:
+            raise Red(f"runner_{args[0]}_failed")
         return found
 
 
@@ -346,6 +350,8 @@ def drain(device: Device, release: Path) -> str:
     document = device.document(release, ["operations", "drain", "--wait", str(device.conf.drain_wait_s)])
     found = next(iter(facts(document, "operations.drain")), {})
     state = str(found.get("state", "unknown"))
+    if state not in ("drained", "busy"):
+        raise Red("runner_operations_failed")  # no drain that answered: the marker is unknown, `keep_old` ends it
     if state == "busy":
         device.system.out(f"release.drain busy executing={found.get('executing')} types={found.get('types')}")
     return state
@@ -445,7 +451,7 @@ def switch(device: Device, sha: str) -> None:
         device.say("switch", started, commit=sha[:12], state="current")
         return
     old = device.release(previous)
-    before = last_connect(device, old)
+    before = "never"
     clone = device.store.with_name(STORE_CLONE)
     # `unknown` until the drain answered: a drain whose answer is unreadable may have set its marker, so it is ended
     drained = "unknown" if drain_supported(device, old) else "unsupported"
@@ -454,6 +460,9 @@ def switch(device: Device, sha: str) -> None:
     try:
         if drained == "unknown":
             drained = drain(device, old)
+        # the hub connection of the old daemon right before its stop: one during the drain (after the hub's own
+        # switch) is no sign of the new runner (pattern of `install/update.py` `check`)
+        before = last_connect(device, old)
         stop(device)
         stop_store(device)
         device.must(device.as_user(["/bin/rm", "-rf", str(clone)]), "store_clone")
