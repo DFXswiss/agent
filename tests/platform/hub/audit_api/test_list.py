@@ -10,7 +10,7 @@ from uuid import UUID
 import pytest
 
 from agent_hub.audit.chain import AuditRow, append_audit
-from agent_hub.audit.query import decode_before, encode_before
+from agent_hub.audit.query import decode_before, encode_before, list_account_audit, list_audit, parse_window
 from agent_hub.crypto.encoding import format_time
 from agent_hub.errors import HubError
 from tests.platform.contracts.audit_details import valid_detail
@@ -168,6 +168,67 @@ def test_the_time_window(watch: Watch) -> None:
     hidden = add(watch, "operation.failed", watch.own, wg=watch.hidden, at=base)
     assert hidden in seqs(rows(watch, watch.admin, action="operation", **window))
     assert hidden not in seqs(rows(watch, watch.member, action="operation", **window))
+
+
+class Recording:
+    """A connection that records the statements it runs."""
+
+    def __init__(self, connection: Any) -> None:
+        self.connection, self.statements = connection, list[str]()
+
+    def execute(self, statement: str, params: Any = None) -> Any:
+        self.statements.append(statement)
+        return self.connection.execute(statement, params)
+
+
+def test_from_after_to_is_answered_without_a_query(watch: Watch) -> None:
+    """An empty window reads no audit row; the rights and the cursor are still checked first."""
+    add(watch, "operation.accepted", watch.admin, at=watch.now() - timedelta(minutes=5))
+    later, earlier = format_time(watch.now()), format_time(watch.now() - timedelta(hours=1))
+    empty = parse_window(later, earlier)
+    assert empty.empty
+    assert not parse_window(earlier, later).empty
+    assert not parse_window(None, earlier).empty
+    assert not parse_window(later, None).empty
+    with watch.hub.pool.connection() as connection:
+        recording: Any = Recording(connection)
+        page = list_audit(
+            recording, UUID(watch.mine.id), UUID(watch.admin.id), filters={}, before=None, limit=50, window=empty
+        )
+        assert page == {"rows": [], "next_before": None, "actors": {}}
+        assert not any("FROM hub.audit" in statement for statement in recording.statements)
+        account: Any = Recording(connection)
+        assert list_account_audit(account, UUID(watch.admin.id), before=None, limit=50, window=empty) == {
+            "rows": [],
+            "next_before": None,
+        }
+        assert account.statements == []
+        with pytest.raises(HubError):  # a malformed cursor is refused also for an empty window
+            list_account_audit(account, UUID(watch.admin.id), before="abc", limit=50, window=empty)
+    # through the routes as well
+    assert rows(watch, watch.admin, **{"from": later, "to": earlier}) == []
+    response = watch.admin.browser.get("/v1/me/audit", params={"from": later, "to": earlier})
+    assert response.json() == {"rows": [], "next_before": None}
+
+
+def test_the_time_window_has_its_indexes(watch: Watch) -> None:
+    """A window in the past is found by `at` (migration 0078_audit_time_window), not by walking every newer row."""
+    now = watch.now()
+    for hour in range(24 * 60, 0, -1):  # sixty days of the org's audit, one row an hour
+        add(watch, "operation.accepted", watch.admin, at=now - timedelta(hours=hour))
+    watch.desk.execute("ANALYZE hub.audit")
+    with watch.hub.pool.connection() as connection, connection.transaction():
+        start = now - timedelta(days=30)
+        window = parse_window(format_time(start), format_time(start + timedelta(minutes=1)))
+        clauses, params = ["org_id = %s"], list[Any]([UUID(watch.mine.id)])
+        window.apply(clauses, params)
+        plan = "\n".join(
+            str(line[0])
+            for line in connection.execute(
+                f"EXPLAIN SELECT seq FROM hub.audit WHERE {' AND '.join(clauses)} ORDER BY seq DESC LIMIT 51", params
+            ).fetchall()
+        )
+    assert "audit_org_at" in plan, plan
 
 
 def test_the_time_window_of_the_account_audit(watch: Watch) -> None:

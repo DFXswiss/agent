@@ -12,7 +12,6 @@ from __future__ import annotations
 import asyncio
 import functools
 import threading
-from datetime import datetime
 from typing import Any, cast
 from uuid import UUID
 
@@ -36,7 +35,7 @@ def _list(
     org: UUID,
     *,
     filters: dict[str, Any],
-    window: dict[str, datetime],
+    window: query.Window,
     before: str | None,
     limit: int,
 ) -> dict[str, Any]:
@@ -86,9 +85,7 @@ async def get_audit_verify(context: Context, principal: CurrentPrincipal, org: s
     return await asyncio.to_thread(_verify, context, user, path_id(org))
 
 
-def _account(
-    context: HubContext, user: UUID, before: str | None, limit: int, window: dict[str, datetime]
-) -> dict[str, Any]:
+def _account(context: HubContext, user: UUID, before: str | None, limit: int, window: query.Window) -> dict[str, Any]:
     with context.pool.connection() as connection:
         return query.list_account_audit(connection, user, before=before, limit=limit, window=window)
 

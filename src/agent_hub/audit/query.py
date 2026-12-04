@@ -7,10 +7,12 @@ own actions (`actor_id` = the member); a non-member gets `404 not_found`. Filter
 `action` (the action itself or a dotted group, e.g. `operation` matches `operation.accepted`), `actor` (a principal
 or the session of a main agent or subagent), `task`, `session`, `wg`, `on_behalf_of` (the person an agent acted for,
 ADR-095 section 4), and the time window `from`/`to` (header times, 03-api.md section 1; each optional, both bounds
-inclusive to the millisecond the row's `at` is shown with; `from` after `to` matches nothing; rule E-57: the hub
-applies it, the clients only send it). Rows are returned as the hash covers them (`agent_hub.audit.chain.row_json`),
-so a client can recompute a row's hash with its `prev_hash` taken from the verification. Outside the rows, `actors`
-names the agent of every `main_agent`/`subagent` actor of the page with its handles (`agent_hub.audit.agents.actors`).
+inclusive to the millisecond the row's `at` is shown with: the half-open period `from <= at < to + 1 ms` of
+`agent_hub.audit.period`, the rule of the process analysis' audit reads, served by the indexes on `at`; `from` after
+`to` is an empty page answered without a query; rule E-57: the hub applies it, the clients only send it). Rows are
+returned as the hash covers them (`agent_hub.audit.chain.row_json`), so a client can recompute a row's hash with its
+`prev_hash` taken from the verification. Outside the rows, `actors` names the agent of every `main_agent`/`subagent`
+actor of the page with its handles (`agent_hub.audit.agents.actors`).
 
 **Account.** `GET /v1/me/audit` (KOR-24) returns the caller's account audit in the same form and paging: the rows the
 user wrote outside any org (`actor_id` = the user and no `org_id`: sign-in, passkeys, recovery, agents) and every row
@@ -31,16 +33,17 @@ from __future__ import annotations
 import json
 import re
 from collections.abc import Mapping
+from dataclasses import dataclass
 from datetime import datetime, timedelta
 from typing import Any
 from uuid import UUID
 
 import psycopg
 
-from agent_hub.audit import agents
+from agent_hub.audit import agents, period
 from agent_hub.audit.chain import AuditRow, row_json, verify_chain
 from agent_hub.audit.checkpoint import AuditCheckpoint, checkpoint_valid, newest_checkpoint
-from agent_hub.crypto.encoding import b64u_decode, b64u_encode, canonical, format_time, parse_time
+from agent_hub.crypto.encoding import b64u_decode, b64u_encode, canonical, format_time
 from agent_hub.crypto.errors import CryptoError
 from agent_hub.errors import HubError
 from agent_hub.orgs.rights import org_role
@@ -109,27 +112,27 @@ def parse_filters(params: Mapping[str, str | None]) -> dict[str, Any]:
     return found
 
 
-def parse_window(start: str | None, end: str | None) -> dict[str, datetime]:
-    """The time window `from`/`to` as given, checked (`400 request_invalid` with the pointer of a bad one)."""
-    found: dict[str, datetime] = {}
-    for name, text in (("from", start), ("to", end)):
-        if text is None:
-            continue
-        try:
-            found[name] = parse_time(text)
-        except CryptoError:
-            raise HubError("request_invalid", detail={"pointers": [f"/{name}"]}) from None
-    return found
+@dataclass(frozen=True)
+class Window:
+    """The time window of an audit list as the half-open period `since <= at < before` (`agent_hub.audit.period`)."""
+
+    since: datetime | None = None
+    before: datetime | None = None
+
+    @property
+    def empty(self) -> bool:
+        """Whether no row can lie in it (`from` after `to`): the list answers an empty page without a query."""
+        return self.since is not None and self.before is not None and self.since >= self.before
+
+    def apply(self, clauses: list[str], params: list[Any]) -> None:
+        period.bounds(self.since, self.before, clauses, params)
 
 
-def _window(window: Mapping[str, datetime], clauses: list[str], params: list[Any]) -> None:
-    """The SQL of the time window (module docstring) appended to `clauses` and `params`."""
-    if "from" in window:
-        clauses.append("at >= %s")
-        params.append(window["from"])
-    if "to" in window:
-        clauses.append("at < %s")
-        params.append(window["to"] + _SHOWN)
+def parse_window(start: str | None, end: str | None) -> Window:
+    """The time window of `from`/`to` (module docstring; `400 request_invalid` with the pointer of a bad one)."""
+    times = {"from": start, "to": end}
+    to = period.query_time(times, "to")
+    return Window(period.query_time(times, "from"), None if to is None else to + _SHOWN)
 
 
 def row(record: tuple[Any, ...]) -> dict[str, Any]:
@@ -162,12 +165,15 @@ def list_audit(
     filters: Mapping[str, Any],
     before: str | None,
     limit: int,
-    window: Mapping[str, datetime],
+    window: Window,
 ) -> dict[str, Any]:
     """A page of the org's audit rows the user may read (module docstring); `window` from `parse_window`."""
     role = org_role(connection, org, user)
     if role not in ("admin", "member"):
         raise HubError("not_found")
+    cursor = None if before is None else decode_before(before)
+    if window.empty:
+        return {"rows": [], "next_before": None, "actors": {}}
     clauses, params = ["org_id = %s"], list[Any]([org])
     if role == "member":
         clauses.append(
@@ -175,9 +181,9 @@ def list_audit(
             " WHERE w.org_id = %s AND a.user_id = %s AND a.revoked_seq IS NULL))"
         )
         params.extend([user, org, user])
-    if before is not None:
+    if cursor is not None:
         clauses.append("seq < %s")
-        params.append(decode_before(before))
+        params.append(cursor)
     for name, value in filters.items():
         if name == "action":
             clauses.append("(action = %s OR left(action, %s) = %s)")
@@ -185,7 +191,7 @@ def list_audit(
         else:
             clauses.append(f"{_FILTER_COLUMNS[name]} = %s")
             params.append(value)
-    _window(window, clauses, params)
+    window.apply(clauses, params)
     found = connection.execute(
         f"SELECT {COLUMNS} FROM hub.audit WHERE {' AND '.join(clauses)} ORDER BY seq DESC LIMIT %s",
         (*params, limit + 1),
@@ -204,17 +210,20 @@ def list_account_audit(
     *,
     before: str | None,
     limit: int,
-    window: Mapping[str, datetime],
+    window: Window,
 ) -> dict[str, Any]:
     """A page of the user's account audit (`GET /v1/me/audit`, KOR-24): the rows the user wrote outside any org
     (`actor_id` = the user, no org) and every row written by a request of one of the user's agents, newest first,
     inside the time window (`parse_window`)."""
+    cursor = None if before is None else decode_before(before)
+    if window.empty:
+        return {"rows": [], "next_before": None}
     clauses = ["((actor_id = %s AND org_id IS NULL) OR agent_id IN (SELECT id FROM hub.agent WHERE user_id = %s))"]
     params: list[Any] = [user, user]
-    if before is not None:
+    if cursor is not None:
         clauses.append("seq < %s")
-        params.append(decode_before(before))
-    _window(window, clauses, params)
+        params.append(cursor)
+    window.apply(clauses, params)
     found = connection.execute(
         f"SELECT {COLUMNS} FROM hub.audit WHERE {' AND '.join(clauses)} ORDER BY seq DESC LIMIT %s",
         (*params, limit + 1),

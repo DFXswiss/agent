@@ -68,7 +68,11 @@ Decisions taken where `08-monitoring.md` sections 4, 6 and 7, `03-api.md` sectio
     has no API parameter, the web client applies it" is replaced. Business figures and filters are computed once, by
     the hub: `GET /v1/orgs/{org}/audit` and `GET /v1/me/audit` take `from`/`to` (header times, each optional, both
     inclusive to the millisecond a row's `at` is shown with, applied in SQL; a malformed one is `400 request_invalid`
-    with its pointer; `agent_hub.audit.query.parse_window`). The web client sends them and no longer filters loaded
+    with its pointer; `agent_hub.audit.query.parse_window`). It is the half-open period `from <= at < to + 1 ms` of
+    `agent_hub.audit.period`, the rule the process analysis' audit read uses as well (`agent_hub.analysis.reads`);
+    `from` after `to` is an empty page answered without a query, and the indexes `audit_org_at`, `audit_actor_at` and
+    `audit_agent_at` (hub migration `0078_audit_time_window`) find the rows of a window in the past without walking
+    every newer row. The web client sends them and no longer filters loaded
     rows; the agent tool offers `audit --from/--to`. The page's `actors` carry `handle`/`main_handle` computed by the
     hub as well (`agent_hub.audit.agents.handles`).
 16. **Verification** recomputes the whole (global) chain and checks the newest checkpoint of the hub key: signature
