@@ -9,7 +9,9 @@ Status: binding (KOR-26, ADR-069). Extends `02-data-model.md` (§2 here), `03-ap
 - Read and write for every user with an account; live delivery; sender name and exact time; history with loading of
   older messages; unread count in the navigation; Enter sends, Shift+Enter breaks the line; links clickable, no HTML,
   nothing loaded from elsewhere (the CSP of `03-api.md` §1 is unchanged); usable on a phone.
-- Order: limits per user; authors delete their own messages; moderators remove any message and mute users.
+- Order: limits per user; authors delete their own messages; moderators remove any message and mute users. An
+  own-identity agent (ADR-082) shares its user's limits, and a mute of its user binds it as well (it neither posts nor
+  serves key requests).
 - Not in this version: files and images, direct messages, several rooms, reactions, mentions with notifications,
   KI-session access (ADR-069 §9), key rotation (ADR-069 §10).
 

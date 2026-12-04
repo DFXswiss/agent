@@ -66,7 +66,8 @@ Key model: `key-model.md` §11 "KOR-57" (rules KM-28, KM-29, KM-30, KM-37).
   verified log (credential records: from the agent row's certificate, checked under the user's registered key).
 - **Community** (E-20): an agent with its own identity is a community author of its own ("Agent of <user>"): it asks
   for the community key with its own key like any member and signs its messages with its own key; the hub serves its
-  public keys from the agent row (with the certificate) where it serves a user's identity today.
+  public keys from the agent row (with the certificate) where it serves a user's identity today. A mute of its user
+  binds it, and it shares its user's community rate limits: an agent is never more than its user.
 - **What needs the user's identity itself** stays with the user's clients: a new recovery code (it seals the
   identity) – the agent tool opens the settings page in the user's browser, as it does for adding a passkey
   (ADR-056 §4); the parity table says so.

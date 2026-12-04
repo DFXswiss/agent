@@ -106,6 +106,15 @@ def require_member(connection: Connection, user: UUID, *, lock: bool = False) ->
     return found
 
 
+def is_muted(connection: Connection, user: UUID) -> bool:
+    """The principal or the user it acts for is muted: an agent is never more than its user (ADR-082)."""
+    row = connection.execute(
+        "SELECT 1 FROM hub.community_member WHERE user_id = ANY(%s::uuid[]) AND muted_at IS NOT NULL",
+        ([user, acting_user(connection, user)],),
+    ).fetchone()
+    return row is not None
+
+
 def is_moderator(connection: Connection, user: UUID) -> bool:
     """The user is a community moderator (granted by the operator)."""
     row = connection.execute("SELECT 1 FROM hub.community_moderator WHERE user_id = %s", (user,)).fetchone()
