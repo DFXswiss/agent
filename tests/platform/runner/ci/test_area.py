@@ -167,12 +167,12 @@ def test_a_request_that_found_the_pull_request_open_neither_counts_nor_takes_it_
         # pull request 11 was opened by a session; a later request of another task found it open
         await _pull_operation(area, REPO, 11, n=3)
         await _pull_operation(area, REPO, 11, n=2, owner=OTHER_OWNER, existing=True, minute=1)
-        # pull request 12: two results without `existing`; the earlier operation keeps it
-        await _pull_operation(area, REPO, 12, n=5)
-        await _pull_operation(area, REPO, 12, n=4, owner=OTHER_OWNER, minute=1)
+        # pull request 12 of a repository name used again: two results without `existing`; the newer one counts
+        await _pull_operation(area, REPO, 12, n=4)
+        await _pull_operation(area, REPO, 12, n=5, owner=OTHER_OWNER, minute=1)
         assert (await area.handle("pull", {"repo": REPO, "number": 7}))["owner"] is None
         assert (await area.handle("pull", {"repo": REPO, "number": 11}))["owner"] == OWNER
-        assert (await area.handle("pull", {"repo": REPO, "number": 12}))["owner"] == OWNER
+        assert (await area.handle("pull", {"repo": REPO, "number": 12}))["owner"] == OTHER_OWNER.body()
 
     _run(world, body)
 

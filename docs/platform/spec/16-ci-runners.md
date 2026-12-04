@@ -1236,7 +1236,9 @@ read by the sidecar from the key file of the controller's account and never leav
 
 A pull request counts only when a session created it (`github.create_pull_request` succeeded, origin `device`); a
 pull request a person opened on GitHub or merely linked to a task is not taken, and neither is one a request only found
-already open (its result `existing`); of several, the earliest operation keeps it. The lookup is the runner's own record
+already open (its result `existing`), and such a request never takes it over; of several that opened one, the newest
+counts (a repository name reused after a deletion or a rename numbers its pull requests anew). The lookup is the
+runner's own record
 of the operation; stage 1 therefore serves pull requests created on the same device (one pool device). Looking up a
 pull request created on another device through the hub's opaque link (04-crypto.md section 4.11a) is the entry
 condition of stage 2. A job that is not taken is not acquired and stays at GitHub.
