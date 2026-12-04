@@ -50,9 +50,8 @@ def test_the_attempt_after_an_attempt_that_delivered_nothing_starts_with_the_ins
         pk.kit.session_env.desired = routed(second, (1, event_id))
         assert await first.first_prompt(env.context, await pk.session(second)) is None
         [line] = noted(pk, "route_elsewhere")
-        assert (
-            f"session_id={second} event_id={event_id} holder={lost} holder_state=failed row_state=accepted" in line
-        )
+        assert f"session_id={second} event_id={event_id} holder={lost}" in line
+        assert "holder_state=failed row_state=accepted" in line
         # with the hub's marks the attempt continues the session that accepted it: the instruction goes with its start
         third = await pk.add_session(4, state="sandbox_ready")
         pk.kit.session_env.desired = failover(routed(third, (1, event_id)), third, lost)
@@ -80,10 +79,8 @@ def test_a_routing_held_by_a_live_session_is_said_once_and_moves_once_it_ended(r
         for _ in range(2):
             await pk.deliverer.apply_desired(routed(attempt, (1, event_id)))
         [line] = noted(pk, "route_elsewhere")
-        assert (
-            f"session_id={attempt} event_id={event_id} holder={holder} holder_state=vm_assigning row_state=pending"
-            in line
-        )
+        assert f"session_id={attempt} event_id={event_id} holder={holder}" in line
+        assert "holder_state=vm_assigning row_state=pending" in line
         await pk.deliverer.run_once()
         assert pk.guest.sent() == []
         # the holder ended (the hub no longer lists it, the runner stopped it): the next routing moves the row
@@ -152,12 +149,12 @@ def test_a_resume_does_not_hand_over_a_row_routed_to_another_session_meanwhile(r
         await pk.route(old, 1, event_id)
         attempt = await pk.add_session(2, state="sandbox_ready")
 
-        async def resume(_session: Any) -> str:
+        async def resume(_session: Any, _amend: Any = None) -> str:
             await pk.set_state(old, "stopped")
             await pk.route(attempt, 1, event_id)
             return RESUMED
 
-        pk.deliverer.resumer.resume = resume  # type: ignore[method-assign]
+        pk.deliverer.resumer.resume = resume  # type: ignore[method-assign,assignment]
         await pk.deliverer.advance(old)
         row = await pk.row(event_id)
         assert (row.session_id, row.state) == (attempt, "pending")

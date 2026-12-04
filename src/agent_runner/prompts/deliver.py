@@ -271,6 +271,14 @@ class Deliverer:
             target_id=event_id,
         )
 
+    async def _refuse(
+        self, conn: AsyncConnection[Any], session: LocalSession, event_id: str, code: str, expected: Sequence[str]
+    ) -> None:
+        """Refuse the session's row (from a state of `expected`) and audit it - only while the row is still this
+        session's: one the hub routed to another session meanwhile is that session's to deliver (`queue.set_state`)."""
+        if await queue.set_state(conn, event_id, "refused", expected=expected, session_id=session.id):
+            await self.reject(conn, code, event_id, session.id)
+
     # -- observations (journal) ----------------------------------------------------------------------------------
 
     def observe(self, session_id: str, state: str) -> None:
@@ -521,8 +529,7 @@ class Deliverer:
             assert prompt is not None
             return await open_prompt(conn, self.env.storage_key, prompt)
         except PromptRefused as refused:
-            await queue.set_state(conn, head.event_id, "refused", expected=queue.OPEN, session_id=session.id)
-            await self.reject(conn, refused.code, head.event_id, session.id)
+            await self._refuse(conn, session, head.event_id, refused.code, queue.OPEN)
             self.line(f"refused session_id={session.id} event_id={head.event_id} code={refused.code}")
             raise
 
@@ -647,8 +654,7 @@ class Deliverer:
                         raise PromptRefused(UNVERIFIED)
                     opened = await open_prompt(conn, env.storage_key, prompt)
                 except PromptRefused as refused:
-                    await queue.set_state(conn, head.event_id, "refused", expected=queue.OPEN, session_id=session.id)
-                    await self.reject(conn, refused.code, head.event_id, session.id)
+                    await self._refuse(conn, session, head.event_id, refused.code, queue.OPEN)
                     return
             # the journal may have ended the row (accepted, failed) since it was read: never reopen a final row; and a
             # row the hub routed to another session meanwhile (a long resume of this one) is no longer this one's
@@ -698,8 +704,7 @@ class Deliverer:
         except PromptRefused as refused:
             # an attachment the hub does not hold complete or that does not verify or open (ADR-109 section 5)
             async with env.transaction() as conn:
-                await queue.set_state(conn, head.event_id, "refused", expected=("registered",), session_id=session.id)
-                await self.reject(conn, refused.code, head.event_id, session.id)
+                await self._refuse(conn, session, head.event_id, refused.code, ("registered",))
             self.line(f"refused session_id={session.id} event_id={head.event_id} code={refused.code}")
             return False
         except GuestRefused as exc:
@@ -747,8 +752,8 @@ class Deliverer:
             elif error == "not_found":
                 await queue.set_state(conn, event_id, "pending", expected=("registered",), session_id=sid)
                 self._backoff(sid)
-            elif await queue.set_state(conn, event_id, "refused", expected=("registered",), session_id=sid):
-                await self.reject(conn, GUEST_REFUSED, event_id, sid)
+            else:
+                await self._refuse(conn, session, event_id, GUEST_REFUSED, ("registered",))
         self.line(f"guest_refused session_id={session.id} event_id={head.event_id} error={error}")
 
     # -- idle -> suspend -----------------------------------------------------------------------------------------
