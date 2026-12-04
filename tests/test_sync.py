@@ -1,9 +1,15 @@
 from __future__ import annotations
 
+from dataclasses import replace
+from pathlib import Path
+
 from fastapi.testclient import TestClient
 
-from agent_core.db import loads
-from tests.conftest import pair_device, sign_in
+from agent_core.app import create_app
+from agent_core.config import Config
+from agent_core.db import Store, dumps, loads
+from agent_core.github import FakeGitHub
+from tests.conftest import idle_record, pair_device, sign_in, write_teams
 
 
 def event(device: str, seq: int, table: str = "task", row_id: str = "row-1", title: str = "Work") -> dict:
@@ -374,6 +380,107 @@ def test_session_mail_inbox_and_visibility(hub: TestClient) -> None:
     assert "sess-a" in inbox_ids
     alice_pull = hub.get("/sync/pull", headers={"Authorization": f"Bearer {alice}"}).json()
     assert alice_pull["inbox"] == []
+
+
+def _mail(session_id: str, to_session: str) -> dict:
+    return {
+        "id": f"mail-{to_session}",
+        "session_id": session_id,
+        "type": "message",
+        "payload": {"to_session": to_session, "body": "hello"},
+    }
+
+
+def _inbox_ids(client: TestClient, token: str, path: str) -> set[str]:
+    body = client.get(path, headers={"Authorization": f"Bearer {token}"}).json()
+    return {row["row_id"] for row in body["inbox"]}
+
+
+def test_session_mail_inbox_follows_current_teams(cfg: Config, github: FakeGitHub, tmp_path: Path) -> None:
+    alice_dev = "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaa15"
+    bob_dev = "bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbb15"
+    cara_dev = "cccccccc-cccc-cccc-cccc-cccccccccc15"
+    shared = write_teams(tmp_path / "teams-shared.yaml", {"dfx": {"members": ["alice", "bob", "cara"]}})
+    split = write_teams(
+        tmp_path / "teams-split.yaml",
+        {"dfx": {"members": ["alice", "cara"]}, "ops": {"members": ["bob"]}},
+    )
+
+    def start(teams: Path) -> tuple[Store, TestClient]:
+        store = Store(cfg.database)
+        app = create_app(replace(cfg, teams_path=teams), github=github, store=store, record=idle_record)
+        return store, TestClient(app)
+
+    store, client = start(shared)
+    try:
+        with client:
+            alice = pair_device(client, "code-alice", alice_dev)
+            bob = pair_device(client, "code-bob", bob_dev)
+            cara = pair_device(client, "code-cara", cara_dev)
+            sessions = ((alice, alice_dev, "sess-a"), (bob, bob_dev, "sess-b"), (cara, cara_dev, "sess-c"))
+            for token, device, session_id in sessions:
+                pushed = client.post(
+                    "/sync/push",
+                    headers={"Authorization": f"Bearer {token}"},
+                    json={"events": [_session_event(device, 1, session_id)]},
+                )
+                assert pushed.status_code == 200, pushed.text
+            for seq, target in ((2, "sess-b"), (3, "sess-c")):
+                pushed = client.post(
+                    "/sync/push",
+                    headers={"Authorization": f"Bearer {alice}"},
+                    json={"events": [_activity_event(alice_dev, seq, f"mail-{target}", _mail("sess-a", target))]},
+                )
+                assert pushed.status_code == 200, pushed.text
+            assert _inbox_ids(client, bob, "/sync/pull") == {"mail-sess-b", "sess-a"}
+    finally:
+        store.close()
+
+    store, client = start(split)
+    try:
+        with client:
+            assert _inbox_ids(client, bob, "/sync/pull") == set()
+            assert _inbox_ids(client, bob, "/sync/restore") == set()
+            assert _inbox_ids(client, cara, "/sync/pull") == {"mail-sess-c", "sess-a"}
+            assert _inbox_ids(client, cara, "/sync/restore") == {"mail-sess-c", "sess-a"}
+    finally:
+        store.close()
+
+
+def test_session_mail_inbox_skips_rows_without_a_matching_parent(hub: TestClient) -> None:
+    alice_dev = "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaa16"
+    bob_dev = "bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbb16"
+    alice = pair_device(hub, "code-alice", alice_dev)
+    bob = pair_device(hub, "code-bob", bob_dev)
+    for token, device, session_id in ((alice, alice_dev, "sess-a16"), (bob, bob_dev, "sess-b16")):
+        pushed = hub.post(
+            "/sync/push",
+            headers={"Authorization": f"Bearer {token}"},
+            json={"events": [_session_event(device, 1, session_id)]},
+        )
+        assert pushed.status_code == 200, pushed.text
+    removed = _session_event(alice_dev, 3, "sess-a16")
+    removed["op"] = "delete"
+    pushed = hub.post(
+        "/sync/push",
+        headers={"Authorization": f"Bearer {alice}"},
+        json={"events": [_activity_event(alice_dev, 2, "mail-sess-b16", _mail("sess-a16", "sess-b16")), removed]},
+    )
+    assert pushed.status_code == 200, pushed.text
+    # Rows the push rules no longer accept, as an older hub may have stored them.
+    store = hub.app.state.hub.store
+    to_bob = {"type": "message", "payload": {"to_session": "sess-b16"}}
+    for row_id, payload in (
+        ("plain-text", "note"),
+        ("mail-without-parent", {"id": "mail-without-parent", **to_bob}),
+        ("mail-other-origin", {"id": "mail-other-origin", "session_id": "sess-b16", **to_bob}),
+    ):
+        store.execute(
+            "INSERT INTO row_replica (table_name, row_id, origin_device_id, github_login, payload, updated_at) "
+            "VALUES ('activity', ?, ?, 'alice', ?, '2026-08-13T12:00:00Z')",
+            (row_id, alice_dev, dumps(payload)),
+        )
+    assert _inbox_ids(hub, bob, "/sync/pull") == {"mail-sess-b16", "mail-without-parent", "mail-other-origin"}
 
 
 def test_session_mail_update_cannot_bypass_visibility(hub: TestClient) -> None:
