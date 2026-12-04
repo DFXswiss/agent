@@ -136,7 +136,8 @@ test('the dashboard lists, counts, filters and sorts the tasks of every organiza
 
   // a changed status moves the counters (the row frame reaches the dashboard)
   await page.getByTestId('tickets.filter.status').selectOption('');
-  await rows.filter({ hasText: 'Weekly report' }).getByTestId('tasks.row.open').click();
+  await rows.filter({ hasText: 'Weekly report' }).getByTestId('tasks.row.title').click();
+  await page.getByTestId('tasks.preview.open').click();
   // the task's fields are in the header of every tab but "Claude Code", the first one (KONZEPT E-43)
   await page.getByTestId('task.tabs.chat').click();
   await page.getByTestId('task.fields.status').selectOption('inProgress');

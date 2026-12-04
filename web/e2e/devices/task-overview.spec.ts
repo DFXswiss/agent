@@ -152,10 +152,21 @@ test('a member sees the tasks of the workgroups they can read, never those of an
   // default workgroup is named like its organization (#334)
   const adaDefault = 'Privat Ada Lovelace · Privat Ada Lovelace';
   await expect(rows.getByTestId('tasks.row.wg')).toHaveText([adaDefault, 'Privat Ada Lovelace · Research', adaDefault]);
-  await expect(rows.getByTestId('tasks.row.owner')).toHaveText(['Bob Member', 'Ada Lovelace', 'Ada Lovelace']);
+  await expect(rows.getByTestId('tasks.row.owner')).toHaveCount(0);
+  for (const [title, owner] of [
+    ['Weekly report for the team', 'Bob Member'],
+    ['Market report for Switzerland', 'Ada Lovelace'],
+    ['Plan the product launch', 'Ada Lovelace'],
+  ] as const) {
+    const row = rows.filter({ hasText: title });
+    await row.getByTestId('tasks.row.preview').click();
+    await expect(page.getByTestId('tasks.preview').getByTestId('tasks.row.owner')).toHaveText(owner);
+    const close = page.getByTestId('tasks.preview.close');
+    if (await close.isVisible()) await close.click();
+  }
   // Ada's readable workgroups (the route's organization first), then Bob's own; never "Secret"
   await expect(page.getByTestId('tasks.filter.wg').locator('option')).toHaveText([
-    'All workgroups',
+    'All',
     adaDefault,
     'Privat Ada Lovelace · Research',
     'Privat Bob Member · Privat Bob Member',
@@ -179,7 +190,8 @@ test('a member sees the tasks of the workgroups they can read, never those of an
   await expect(page.getByTestId('tasks.empty')).toContainText('No task matches the filters.');
   await page.getByTestId('tasks.filter.reset').click();
   await expect(rows).toHaveCount(3);
-  await rows.filter({ hasText: 'Market report' }).getByTestId('tasks.row.open').click();
+  await rows.filter({ hasText: 'Market report' }).getByTestId('tasks.row.preview').click();
+  await page.getByTestId('tasks.preview.open').click();
   await expect(page.getByTestId('task.title')).toHaveText('Market report for Switzerland');
   expect(requested.filter((path) => path.includes(secret))).toEqual([]);
 });

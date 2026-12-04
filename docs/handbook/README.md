@@ -22,7 +22,7 @@ Auf der Startseite starten Sie eine Aufgabe. Zehn Kacheln zählen die offenen Ta
 
 ## Tasks
 
-«Liste» zeigt die Aufgaben mit Suche und Filtern. Wählen Sie einen Titel, um die Vorschau zu öffnen, oder öffnen Sie den vollständigen Task über den Link. Jede Zeile zeigt den Ticketstatus und die Dringlichkeit. Stimmt der automatisch vergebene Agentenname mit dem Titel überein, entfällt der Name, und die Task-Nummer bleibt sichtbar.
+«Liste» zeigt die Aufgaben mit «Suche», «Workgroup», «Status» und «Nur meine Tasks». Jede Zeile zeigt Titel, Workgroup, einen Statusring mit einem von vier Wörtern («Rückfrage», «In Arbeit», «Ohne Agent», «Geschlossen») und die letzte Aktivität als kurzen Satz wie «Wartet seit 6 Min» oder «Heute 09:18». Wählen Sie einen Titel, öffnet sich rechts die Vorschau mit Workgroup, Zuständigkeit, Aktivität und Erstellungszeit, dazu, soweit gesetzt, Agent, Ticketstatus, Dringlichkeit und die konkrete Rückfrage; «Vollständigen Task öffnen» führt zum Task. Auf dem Telefon öffnet sich die Vorschau als Blatt.
 
 | Vorher | Nachher |
 | --- | --- |
@@ -31,7 +31,7 @@ Auf der Startseite starten Sie eine Aufgabe. Zehn Kacheln zählen die offenen Ta
 
 ### Board
 
-«Board» ist neu und zeigt dieselben Aufgaben in den vier Spalten «Wartet», «In Arbeit», «Kein Agent» und «Geschlossen». Vorher gab es nur die Liste; sie steht deshalb in der linken Spalte. Auf Desktop stehen die vier Spalten nebeneinander, auf dem Telefon wechseln Sie die Spalte über «Board-Spalte».
+«Board» ist neu und zeigt dieselben Aufgaben in den vier Spalten «Rückfrage», «In Arbeit», «Ohne Agent» und «Geschlossen». Vorher gab es nur die Liste; sie steht deshalb in der linken Spalte. Auf Desktop stehen die vier Spalten nebeneinander, auf dem Telefon wechseln Sie die Spalte über «Workflow-Abschnitt». Der Titel einer Karte öffnet dieselbe Vorschau als Blatt. Der Statusfilter entfällt im Board, weil die Spalten selbst nach Status trennen.
 
 | Vorher | Nachher |
 | --- | --- |

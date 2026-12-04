@@ -492,7 +492,8 @@ at every supported width; the four overview tiles use two columns below 768 px.
   split (`tileSplit`: "55 here, 2 in other organizations – 57 together, as in the tile" / "55 hier, 2 in anderen
   Organizations – zusammen 57 wie in der Kachel"); where they are equal there is no such line (2026-12-01: tile 57,
   list 55, two tasks in the private organization).
-- **Entry** (the row building block `TaskItem` of the task lists, §5.1/§5.1a, extended by an attention line):
+- **Entry** (the row building block `TaskItem` of §5.1 and of these situation entries, extended by an attention line;
+  the §5.1a overview row is `ListSummary`, with the title, the workgroup, the stage ring and the activity phrase):
   title (opened in the browser), workgroup, responsible person (the signed owner), the card's one state (below), last
   activity and running time; "Running" also shows the number of active subagents. Expanding an entry loads its session
   tree (`GET /v1/tasks/{task}`): main agent, subagents indented below the agent they report to, each with its state (at
@@ -529,11 +530,12 @@ at every supported width; the four overview tiles use two columns below 768 px.
   "Result ready" the cards "Result ready – waiting for you"; "Running" holds "Agent is working" and "Starting" (and a
   card whose session already ended its turn before the record followed), "Waiting for an answer" and "Needs a
   decision" the cards "Question for you" (with the reason beside it), "With a person" the cards "Waiting for …".
-- **The same word everywhere**: the rows of the task lists (§5.1, §5.1a) show this word as their state badge ("Result
+- **The same word everywhere**: the rows of §5.1 show this word as their state badge ("Result
   ready – waiting for you", never "Ready"): from the task's attention record and main session where the browser holds
   them, else from what the list's overview filter says of the row (`overviewHint`: a row listed under "Needs a
   decision" reads "Question for you" or, captured for a person, "Waiting for the assigned person"; under "Running" a row
-  still waiting for a computer or starting reads "Starting"; under "No agent" never "Starting"), else from the row; the
+  still waiting for a computer or starting reads "Starting"; under "No agent" never "Starting"), else from the row. The
+  rows and board cards of §5.1a show one of the four stage words (Question, In progress, No agent, Closed). The
   head of a task and its tab "Details" (§5.2b) show the same line as the card. The ticket status of ADR-107 is a
   person's bookkeeping and always carries its name: "Ticket: Begun" in a row, "Ticket status" in the fields of a task.
 - **Act without opening the task** (the next step, never only an explanation, E-05): `question` shows the agent's
@@ -703,21 +705,31 @@ line appears only once the org's job queue has run and is idle (`core/org/unlock
 Navigation entry "Tasks" directly below Home (sidebar, navigation row, phone bottom bar). All tasks of the workgroups
 the user can read (from the verified log; others are never requested), newest activity first: the lists of §5.1 per
 workgroup merged with per-workgroup cursors (a row is shown only when no unloaded row can precede it). The default
-"List" presentation has the columns of §5.1 plus the workgroup and a selected-task preview; its explicit task link
-still opens `?tab=details`. "Board" is an explicit alternative kept in `?view=board`: its four disjoint columns use
-the authoritative task lists `overview=waiting|working|no_agent` and `state=closed`, composed with the same compatible
-hub and encrypted browser filters as List. Every column has its own truthful loaded count, cursor and bounded card
-window; a cold direct load therefore does not depend on Home having populated per-task attention records, and live
-task or attention changes refresh the authoritative lists. A card uses its authoritative column for state. The detail
-sheet derives the precise state from the actual attention, task and main session, with the column as its fallback; a
-raw queued or starting state never fabricates a question. On phones all four columns remain selectable and the chosen
-one is visible. On entry, or after a filter change that leaves the previous column empty, the first populated column
-is selected; a person may still select and inspect an empty column until the filters change. A card opens the
-accessible detail sheet. State,
-workgroup, "only mine" and title search are immediate; counters and the remaining
-filters stay under one secondary control and truthfully name active selections. Empty state explains
-how to create a task. Details:
-`decisions/KOR-32.md`.
+"List" presentation is one line per task: the title (a semibold button), the workgroup, a 16 px status ring labelled
+with one of four words (Question, In progress, No agent, Closed) and a short activity phrase with no millisecond
+clock. A selected task's preview takes the right column (a sheet on a phone): the title is the heading, the same ring
+sits under it, then the facts (workgroup, owner, activity, and the ticket fields the row does not repeat) and, when
+the task is waiting on a question, the question text under "Specific question" (nothing when there is none). The
+preview's link opens `?tab=details`. "Board" is an explicit alternative kept in `?view=board`: its four columns are
+named with those same four words and use the authoritative task lists `overview=waiting|working|no_agent` and
+`state=closed`, composed with the same compatible hub and encrypted browser filters as List. Every column has its own
+truthful loaded count, cursor and bounded card window; a cold direct load therefore does not depend on Home having
+populated per-task attention records, and live task or attention changes refresh the authoritative lists. A card shows
+the title, then the workgroup (and the activity phrase when the card shows a question), then either the question or
+the owner with the activity phrase; it shows no millisecond time. An empty column says "No tasks in this section."
+The card uses its authoritative column for state. The detail sheet uses the same agent state as the row: the overview
+hint replaces a contradictory attention record and the session. Question text comes only from a verified question on
+the real attention row; a raw queued or starting state never fabricates a
+question. On phones one column is visible, chosen with "Workflow section" ("word (n)"). On entry, or after a filter
+change that leaves the previous column empty, the first populated column is selected; a person may still select and
+inspect an empty column until the filters change. A card opens the accessible detail sheet. The filter strip is search
+(label "Search", placeholder "Search titles"), workgroup (first option "All"), a list-only status of the four words
+("All statuses" uses the counter total, each open word sums the situations of that word, "Closed" has no counter, and
+a loading or failed counter shows the words without numbers) and "only mine". Choosing a word narrows the list with
+the same stage key as that board column; a key the other filters cannot meet shows an empty list and makes no
+request. The status word filter is not shown on the board. The hub state filter, the counters and the remaining
+filters stay under one secondary control and truthfully name active selections. Empty state explains how to create a
+task. Details: `decisions/KOR-32.md`.
 
 **Situation filter.** The first filter, "Situation", offers four lists of the attention records ("Waiting for me",
 "Stuck", "Running", "Finished today"); it is kept in the address (`?situation=mine|blocked|working|done`; an unknown
@@ -738,7 +750,8 @@ further" button that starts the next request of at most 10 pages. While a search
 "Capture task" opens a form: title (required), description, person (members of the organization, agent accounts
 included), topic (choose, or create a sealed `topic.profile`), GitHub organisation and repository (suggestions, free
 input allowed), urgency (preset normal); it sends `POST /v1/tasks` with the sealed `task.meta` alone, so no agent
-starts. Rows show status, urgency, person and topic. The status is the person's bookkeeping, not the agent's state,
+starts. The workgroup list (§5.1) shows status, urgency, person and topic on each row. The overview list keeps those
+fields in the selected-task preview. The status is the person's bookkeeping, not the agent's state,
 and never reads like a working agent: `todo` "To do" / "Zu erledigen", `inProgress` "Begun" / "Angefangen" (not "In
 progress" / "In Arbeit": a begun task may have no agent working on it), `completed` "Completed" / "Erledigt"; the cards
 of the start page do not show it (§4.0). Both lists filter by person, topic, urgency and status at the hub
@@ -844,7 +857,8 @@ session ended the tabs are as for every task (a prompt starts a platform session
 ### 5.2b Details (`/o/:org/t/:task?tab=details`, tab Details)
 
 The task itself as a ticket: everything the platform knows about the task as an object, not its terminal, chat or
-sessions (`ui/task-tabs/details/`). The task list links here (a row of §5.1 and §5.1a opens `?tab=details`); "Claude
+sessions (`ui/task-tabs/details/`). The task list links here (a row of §5.1 opens `?tab=details`; in §5.1a the
+preview's "Open full task" link does); "Claude
 Code" stays the default tab of the page and Chat the second (E-43, ADR-105), Details follows them; every other link to
 the task keeps working.
 

@@ -136,14 +136,11 @@ test('approved task rows fit the narrow desktop split list without overlap', asy
 
   const row = page.getByTestId('tasks.row').filter({ hasText: title }).first();
   const layout = row.locator('.dw-task-row');
-  const details = row.getByTestId('tasks.row.open');
   await expect(row.getByTestId('tasks.row.title')).toHaveText(title);
-  await expect(details).toHaveAttribute('href', `/o/${user.org}/t/${task}?tab=details`);
 
   for (const width of [1024, 1280]) {
     await page.setViewportSize({ width, height: 800 });
     await expect(layout).toBeVisible();
-    await expect(details).toBeVisible();
     const measured = await layout.evaluate((element) => {
       const bounds = element.getBoundingClientRect();
       const children = [...element.children].map((child, index) => {
@@ -177,6 +174,10 @@ test('approved task rows fit the narrow desktop split list without overlap', asy
       await page.evaluate(() => document.documentElement.scrollWidth),
       `${width}px document scroll width`,
     ).toBeLessThanOrEqual(width);
+    await row.getByTestId('tasks.row.title').click();
+    const open = page.getByTestId('tasks.preview.open');
+    await expect(open).toBeVisible();
+    await expect(open).toHaveAttribute('href', `/o/${user.org}/t/${task}?tab=details`);
   }
 });
 

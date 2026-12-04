@@ -57,11 +57,7 @@ test('task selects keep the established chevron inset without narrow-screen over
   await page.getByTestId('login.submit').click();
   await page.getByTestId('tasks.filters.more').click();
   await page.getByTestId('tickets.capture.open').click();
-  await expect(page.getByTestId('tasks.filter.wg').locator('option')).toHaveText([
-    'All workgroups',
-    longOrg,
-    longWorkgroup,
-  ]);
+  await expect(page.getByTestId('tasks.filter.wg').locator('option')).toHaveText(['All', longOrg, longWorkgroup]);
   const selects = page.getByTestId('tasks.overview').locator('select:visible');
   expect(await selects.count()).toBeGreaterThan(3);
   for (let index = 0; index < (await selects.count()); index += 1) {
@@ -120,16 +116,24 @@ test('the live task overview matches the list and board presentations', async ({
   ]);
   const row = page.getByTestId('tasks.row').filter({ hasText: title });
   await expect(row.getByText(title, { exact: true })).toHaveCount(1);
-  await expect(row.getByTestId('tasks.row.agent.name')).toHaveCount(0);
-  await expect(row.getByTestId('tasks.row.agent.handle')).toHaveText(/^#\d+$/);
-  await expect(row.getByTestId('tasks.row.status')).toBeVisible();
-  await expect(row.getByTestId('tasks.row.urgency')).toHaveText('Urgency: Normal');
+  await expect(row.getByTestId('tasks.row.agent')).toHaveCount(0);
+  await expect(row.getByTestId('tasks.row.status')).toHaveCount(0);
+  await expect(row.getByTestId('tasks.row.urgency')).toHaveCount(0);
+  await expect(row.getByTestId('tasks.row.open')).toHaveCount(0);
   await expect(row.getByTestId('tasks.row.wg')).toBeVisible();
   await expect(row.getByTestId('tasks.row.state')).toBeVisible();
   await expect(row.getByTestId('tasks.row.activity')).toBeVisible();
-  await expect(row.getByTestId('tasks.row.open')).toHaveAccessibleName('Open full task');
-  await expect(page.getByTestId('tasks.preview.question-heading')).toHaveCount(0);
-  await expect(page.getByTestId('tasks.preview.question')).toHaveCount(0);
+  await expect(row.getByTestId('tasks.row.activity')).not.toHaveText(/\d{2}:\d{2}:\d{2}/);
+  await row.getByTestId('tasks.row.preview').click();
+  const preview = page.getByTestId('tasks.preview');
+  await expect(preview.getByRole('heading', { level: 2 })).toHaveText(title);
+  await expect(preview.getByTestId('tasks.row.agent.name')).toHaveCount(0);
+  await expect(preview.getByTestId('tasks.row.agent.handle')).toHaveText(/^#\d+$/);
+  await expect(preview.getByTestId('tasks.row.status')).toBeVisible();
+  await expect(preview.getByTestId('tasks.row.urgency')).toHaveText('Urgency: Normal');
+  await expect(preview.getByTestId('tasks.preview.open')).toHaveAccessibleName('Open full task');
+  await expect(preview.getByTestId('tasks.preview.question-heading')).toHaveCount(0);
+  await expect(preview.getByTestId('tasks.preview.question')).toHaveCount(0);
   expect(await layoutProblems(page)).toEqual([]);
 
   const maxScroll = await page.evaluate(() => document.documentElement.scrollHeight - window.innerHeight);
@@ -150,6 +154,13 @@ test('the live task overview matches the list and board presentations', async ({
   expect(sticky!.previewTop - sticky!.bandBottom).toBeCloseTo(sticky!.spacing, 1);
 
   await page.getByTestId('tasks.view.board').click();
+  await expect(page.getByTestId('tasks.filter')).toHaveCount(0);
+  await expect(page.locator('.dw-board-stage > header h2')).toHaveText([
+    'Question',
+    'In progress',
+    'No agent',
+    'Closed',
+  ]);
   const card = page.getByTestId('tasks.board.card').filter({ hasText: title });
   await expect(card.getByText(title, { exact: true })).toHaveCount(1);
   await expect(card.getByTestId('tasks.row.agent')).toHaveCount(0);
@@ -160,6 +171,7 @@ test('the live task overview matches the list and board presentations', async ({
   await expect(card.getByTestId('tasks.row.wg')).toBeVisible();
   await expect(card.getByTestId('tasks.row.owner')).toBeVisible();
   await expect(card.getByTestId('tasks.row.activity')).toBeVisible();
+  await expect(card.getByTestId('tasks.row.activity')).not.toHaveText(/\d{2}:\d{2}[.,]\d{3}/);
   await expect(card.getByTestId('tasks.board.question')).toHaveCount(0);
   await expect(page.locator('[data-testid^="tasks.board.loaded."]')).toHaveCount(0);
   await card.getByTestId('tasks.board.card.title').click();
@@ -204,13 +216,37 @@ test('a board card shows an already verified unresolved question without loading
   await expect(listPreview.getByTestId('tasks.preview.question')).toHaveText(question);
   await page.getByTestId('tasks.view.board').click();
 
+  await expect(page.getByTestId('tasks.filter')).toHaveCount(0);
   const card = page.getByTestId('tasks.board.card').filter({ hasText: title });
   await expect(card.getByTestId('tasks.board.question')).toHaveText(question);
+  await expect(card.getByTestId('tasks.row.owner')).toHaveCount(0);
+  await expect(card.getByTestId('tasks.row.activity')).toBeVisible();
+  await expect(card.getByTestId('tasks.row.activity')).not.toHaveText(/\d{2}:\d{2}[.,]\d{3}/);
   await card.getByTestId('tasks.board.card.title').click();
   const sheet = page.getByTestId('tasks.preview.modal');
   await expect(sheet.getByTestId('tasks.preview.state')).toHaveAttribute('data-agent', 'question');
   await expect(sheet.getByTestId('tasks.preview.created')).toBeVisible();
-  await expect(sheet.getByTestId('tasks.preview.question-heading')).toHaveCount(0);
-  await expect(sheet.getByTestId('tasks.preview.question')).toHaveCount(0);
-  await expect(sheet.getByText(title, { exact: true })).toHaveCount(0);
+  await expect(sheet.getByRole('heading', { level: 2 })).toHaveText(title);
+  await expect(sheet.getByTestId('tasks.preview.question-heading')).toHaveText('Specific question');
+  await expect(sheet.getByTestId('tasks.preview.question')).toHaveText(question);
+});
+
+test('a closed list row shows the closed stage and the done phrase', async ({ page, baseURL }) => {
+  await freshUser(page, baseURL!);
+  const title = 'Close the finished task';
+  await sendPrompt(page, title);
+  // Ticket status "completed" closes the task, the same control as devices/tickets.spec.ts.
+  await page.getByTestId('task.fields.status').selectOption('completed');
+  await expect(page.getByTestId('task.state')).toHaveAttribute('data-state', 'closed');
+
+  await page
+    .getByTestId('shell.bottom.tasks')
+    .or(page.getByTestId('shell.nav.tasks'))
+    .filter({ visible: true })
+    .click();
+  await expect(page.getByTestId('tasks.overview')).toBeVisible();
+  await page.getByTestId('tasks.filter').selectOption('closed');
+  const row = page.getByTestId('tasks.row').filter({ hasText: title });
+  await expect(row.getByTestId('tasks.row.state')).toHaveAttribute('data-stage', 'closed');
+  await expect(row.getByTestId('tasks.row.activity')).toHaveText(/^(Done at|Done on)/);
 });

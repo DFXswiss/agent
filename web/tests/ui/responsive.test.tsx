@@ -129,6 +129,94 @@ describe('on-screen keyboard', () => {
     form.remove();
   });
 
+  it('scrolls the focused composer back when the page above it changes', () => {
+    const previous = globalThis.ResizeObserver;
+    const viewport = new FakeViewport();
+    const scope = { innerHeight: 800, visualViewport: viewport };
+    const scrolled = vi.fn();
+    let notify: () => void = () => undefined;
+    let observed: Element | null = null;
+    let observations = 0;
+    const disconnects = vi.fn();
+    class Observer {
+      constructor(next: () => void) {
+        notify = next;
+      }
+      observe(target: Element) {
+        observed = target;
+        observations += 1;
+      }
+      unobserve() {}
+      disconnect() {
+        disconnects();
+      }
+    }
+    const form = document.createElement('form');
+    const input = document.createElement('textarea');
+    const outside = document.createElement('button');
+    form.append(input);
+    form.scrollIntoView = scrolled;
+    document.body.append(form, outside);
+    try {
+      // setup.ts installs a ResizeObserver, so the undefined guard is not what the other tests run.
+      globalThis.ResizeObserver = undefined as unknown as typeof ResizeObserver;
+      const unobserved = renderHook(() => {
+        const box = useRef<HTMLFormElement>(null);
+        useAboveKeyboard(box, scope);
+        return box;
+      });
+      (unobserved.result.current as { current: HTMLFormElement | null }).current = form;
+      input.focus();
+      act(() => {
+        viewport.height = 400;
+        viewport.dispatchEvent(new Event('resize'));
+      });
+      expect(scrolled).toHaveBeenCalledWith({ block: 'nearest' });
+      expect(observations).toBe(0);
+      unobserved.unmount();
+      scrolled.mockClear();
+      viewport.height = 800;
+
+      globalThis.ResizeObserver = Observer as unknown as typeof ResizeObserver;
+      const { result } = renderHook(() => {
+        const box = useRef<HTMLFormElement>(null);
+        useAboveKeyboard(box, scope);
+        return box;
+      });
+      (result.current as { current: HTMLFormElement | null }).current = form;
+      input.focus();
+      act(() => {
+        viewport.height = 400;
+        viewport.dispatchEvent(new Event('resize'));
+      });
+      expect(observed).toBe(document.body);
+      expect(observations).toBe(1);
+      expect(scrolled).toHaveBeenCalledTimes(1);
+      expect(scrolled).toHaveBeenCalledWith({ block: 'nearest' });
+      act(() => notify());
+      expect(scrolled).toHaveBeenCalledTimes(2);
+      expect(scrolled).toHaveBeenCalledWith({ block: 'nearest' });
+      outside.focus();
+      act(() => notify());
+      expect(scrolled).toHaveBeenCalledTimes(2);
+      (result.current as { current: HTMLFormElement | null }).current = null;
+      input.focus();
+      act(() => notify());
+      expect(scrolled).toHaveBeenCalledTimes(2);
+      expect(disconnects).not.toHaveBeenCalled();
+      act(() => {
+        viewport.height = 800;
+        viewport.dispatchEvent(new Event('resize'));
+      });
+      expect(disconnects).toHaveBeenCalledOnce();
+      expect(observations).toBe(1);
+    } finally {
+      form.remove();
+      outside.remove();
+      globalThis.ResizeObserver = previous;
+    }
+  });
+
   it('does nothing without a composer box', () => {
     const viewport = new FakeViewport();
     viewport.height = 300;

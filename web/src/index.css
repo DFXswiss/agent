@@ -138,11 +138,11 @@
   .dw-start select,
   .dw-tasks select {
     appearance: none;
-    padding-right: 40px !important;
+    padding-right: 48px !important;
     cursor: pointer;
     background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23566174' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M6 9l6 6 6-6'/%3E%3C/svg%3E");
     background-repeat: no-repeat;
-    background-position: right 16px center;
+    background-position: right 20px center;
     background-size: 16px;
   }
 
@@ -775,16 +775,176 @@
     background: var(--red-500);
   }
 
+  /* Task overview status ring (the template's final arc, no spin) and its mono activity phrase. */
+  .dw-ring {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--sp-2);
+    white-space: nowrap;
+  }
+
+  .dw-ring svg {
+    width: 16px;
+    height: 16px;
+    flex: none;
+    overflow: visible;
+  }
+
+  .dw-ring-track {
+    fill: none;
+    stroke: var(--neutral-200);
+    stroke-width: 2;
+  }
+
+  .dw-ring-arc {
+    fill: none;
+    stroke-width: 2;
+    stroke-linecap: round;
+    transform: rotate(-90deg);
+    transform-origin: 8px 8px;
+  }
+
+  .dw-ring-label {
+    font-weight: var(--fw-medium);
+    color: var(--text);
+  }
+
+  .dw-activity {
+    color: var(--text-secondary);
+    font: 400 var(--fs-xs) / 1 var(--font-mono);
+  }
+
   .dw-task-list-layout {
     display: block;
   }
 
-  .dw-task-filters {
-    align-items: flex-end;
+  .dw-tasks-head {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: var(--sp-4);
   }
 
-  .dw-task-search {
-    flex: 1 1 22rem;
+  .dw-tasks-head h1 {
+    margin: 0;
+    font-size: var(--fs-xl);
+    font-weight: var(--fw-bold);
+    letter-spacing: var(--ls-tight);
+  }
+
+  .dw-tasks-tools {
+    margin-left: auto;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--sp-2);
+  }
+
+  .dw-tasks-tools [data-testid='tickets.capture.open'] {
+    border-color: var(--border) !important;
+    border-radius: 8px !important;
+    background: var(--surface) !important;
+    color: var(--text) !important;
+    font-weight: var(--fw-medium);
+  }
+
+  .dw-tasks-tools [data-testid='tickets.capture.open']:hover {
+    border-color: var(--neutral-500) !important;
+  }
+
+  .dw-view-switch {
+    display: flex;
+    padding: 2px;
+    border-radius: 8px;
+    background: var(--neutral-100);
+  }
+
+  .dw-view-switch button {
+    display: inline-flex;
+    min-width: 88px;
+    min-height: 44px;
+    align-items: center;
+    justify-content: center;
+    padding: var(--sp-2) var(--sp-4);
+    border: 0;
+    border-radius: 8px;
+    background: transparent;
+    color: var(--text-secondary);
+    font-weight: var(--fw-medium);
+    cursor: pointer;
+  }
+
+  .dw-view-switch button[aria-pressed='true'] {
+    background: var(--surface);
+    color: var(--text);
+    box-shadow: 0 1px 2px color-mix(in srgb, var(--text) 8%, transparent);
+  }
+
+  .dw-tasks-filters {
+    display: flex;
+    align-items: flex-end;
+    flex-wrap: wrap;
+    gap: var(--sp-4);
+    padding: var(--sp-4);
+  }
+
+  .dw-filter-field {
+    display: grid;
+    gap: var(--sp-2);
+    min-width: 176px;
+  }
+
+  .dw-filter-field > span,
+  .dw-board-phone > span {
+    color: var(--text-secondary);
+    font-size: var(--fs-xs);
+    font-weight: var(--fw-medium);
+  }
+
+  .dw-filter-search {
+    flex: 1 1 176px;
+  }
+
+  .dw-filter-field input,
+  .dw-filter-field select,
+  .dw-board-phone select {
+    width: 100%;
+    min-width: 0;
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    background-color: var(--surface);
+    color: var(--text);
+    padding: var(--sp-2) var(--sp-4);
+  }
+
+  /* Visible task selects stay at least 44px: the device spec measures them at the desktop viewport. */
+  .dw-filter-field select,
+  .dw-board-phone select {
+    min-height: 44px;
+  }
+
+  .dw-filter-field input {
+    min-height: 36px;
+  }
+
+  .dw-mine-filter {
+    display: inline-flex;
+    min-height: 44px;
+    align-items: center;
+    gap: var(--sp-2);
+    color: var(--text-secondary);
+    font-size: var(--fs-xs);
+    white-space: nowrap;
+  }
+
+  .dw-tasks-more > summary {
+    display: flex;
+    align-items: center;
+    min-height: 44px;
+    padding: var(--sp-4);
+    font-weight: var(--fw-medium);
+    cursor: pointer;
   }
 
   .dw-task-list-frame {
@@ -806,10 +966,41 @@
   .dw-task-row {
     position: relative;
     display: flex;
-    min-height: 64px;
+    min-width: 0;
     flex-direction: column;
     gap: var(--sp-2);
     padding: var(--sp-3);
+  }
+
+  .dw-task-link {
+    display: flex;
+    align-items: center;
+    width: 100%;
+    min-width: 0;
+    min-height: 44px;
+    margin: 0;
+    padding: 0;
+    border: 0;
+    background: transparent;
+    color: var(--text);
+    text-align: left;
+    font-weight: var(--fw-semibold);
+    line-height: var(--lh-snug);
+    cursor: pointer;
+  }
+
+  .dw-task-link:hover {
+    color: var(--primary);
+  }
+
+  /* #0b1426 on #e6f0ff stays above 4.5:1. --primary (#1e6ef7) on that fill does not. */
+  .dw-task-list > li.is-selected .dw-task-link,
+  .dw-task-list > li.is-selected .dw-task-link:hover {
+    color: var(--text);
+  }
+
+  .dw-task-link [data-testid='tasks.row.title'] {
+    font-weight: var(--fw-semibold);
   }
 
   .dw-task-title-cell {
@@ -845,28 +1036,89 @@
     flex-wrap: wrap;
   }
 
-  .dw-task-open {
-    position: absolute;
-    top: 0;
-    right: 0;
-    display: inline-flex;
-    width: 44px;
-    height: 44px;
-    align-items: center;
-    justify-content: center;
-    border-radius: 8px;
-    color: var(--primary);
-  }
-
   .dw-task-preview {
     display: none;
+  }
+
+  .dw-task-preview-body {
+    display: grid;
+    gap: var(--sp-6);
+  }
+
+  .dw-task-preview-title {
+    display: grid;
+    gap: var(--sp-2);
+  }
+
+  .dw-task-preview-title h2 {
+    font-size: var(--fs-lg);
+    font-weight: var(--fw-bold);
+    line-height: var(--lh-snug);
+    letter-spacing: var(--ls-tight);
+  }
+
+  .dw-task-preview-title h2 [data-testid='tasks.preview.title'] {
+    font-weight: inherit;
+  }
+
+  .dw-task-facts {
+    display: grid;
+    gap: var(--sp-4);
+    margin: 0;
+  }
+
+  .dw-task-facts > div {
+    display: grid;
+    grid-template-columns: 104px minmax(0, 1fr);
+    gap: var(--sp-4);
+    padding-top: var(--sp-4);
+    border-top: 1px solid var(--neutral-150);
+  }
+
+  .dw-task-facts dt {
+    /* #566174 on #ffffff is 6.3:1. --text-tertiary (#8d98aa) is below 4.5:1. */
+    color: var(--text-secondary);
+    font-size: var(--fs-xs);
+  }
+
+  .dw-task-facts dd {
+    margin: 0;
+    min-width: 0;
+    color: var(--text);
+  }
+
+  .dw-task-question {
+    display: grid;
+    gap: var(--sp-2);
+    padding-top: var(--sp-4);
+    border-top: 1px solid var(--neutral-150);
+    line-height: var(--lh-relaxed);
+  }
+
+  .dw-task-question h3 {
+    font-size: var(--fs-sm);
+    font-weight: var(--fw-semibold);
+  }
+
+  .dw-task-question p {
+    margin: 0;
+    color: var(--text-secondary);
+  }
+
+  .dw-task-open-full {
+    justify-self: start;
+    min-height: 44px;
   }
 
   .dw-task-board {
     display: grid;
     grid-template-columns: repeat(4, minmax(0, 1fr));
-    gap: var(--sp-3);
+    gap: var(--sp-4);
     align-items: start;
+  }
+
+  .dw-task-board > * {
+    min-width: 0;
   }
 
   .dw-board-stage {
@@ -874,26 +1126,27 @@
     overflow: hidden;
     border: 1px solid var(--border);
     border-radius: 12px;
-    background: var(--surface-raised);
+    background: var(--surface);
   }
 
   .dw-board-stage > header {
     display: flex;
-    min-height: 44px;
     align-items: center;
     justify-content: space-between;
     gap: var(--sp-2);
-    padding: var(--sp-2) var(--sp-3);
-    border-bottom: 1px solid var(--border);
+    padding: var(--sp-4);
+    border-bottom: 1px solid var(--neutral-150);
   }
 
   .dw-board-stage > header h2 {
-    font-weight: var(--fw-semibold);
+    margin: 0;
+    font-size: var(--fs-sm);
+    font-weight: var(--fw-bold);
   }
 
   .dw-board-stage > header span {
     color: var(--text-secondary);
-    font: 400 var(--fs-xs) / 1 var(--font-mono);
+    font: 400 12px / 1 var(--font-mono);
   }
 
   .dw-board-cards {
@@ -903,63 +1156,125 @@
   }
 
   .dw-task-card {
-    display: flex;
+    display: grid;
     min-width: 0;
-    flex-direction: column;
-    align-items: flex-start;
     gap: var(--sp-2);
-    padding: var(--sp-3);
-    border: 1px solid var(--border);
+    padding: var(--sp-4);
+    border: 1px solid var(--neutral-150);
     border-radius: 8px;
     background: var(--surface);
   }
 
-  .dw-task-card .dw-task-title-cell {
-    width: 100%;
-    padding-right: 0;
+  .dw-task-card:hover {
+    border-color: color-mix(in srgb, var(--primary) 45%, var(--border));
   }
 
-  .dw-task-card .dw-task-cell-label {
-    display: none;
+  .dw-task-card-title {
+    display: flex;
+    align-items: center;
+    width: 100%;
+    min-height: 44px;
+    margin: 0;
+    padding: 0;
+    border: 0;
+    background: transparent;
+    color: var(--text);
+    text-align: left;
+    font-weight: var(--fw-semibold);
+    line-height: var(--lh-snug);
+    cursor: pointer;
+  }
+
+  .dw-task-card-title [data-testid='tasks.row.title'] {
+    font-weight: var(--fw-semibold);
+    line-height: var(--lh-snug);
   }
 
   .dw-task-card-meta {
     display: flex;
     flex-wrap: wrap;
-    gap: var(--sp-1) var(--sp-3);
+    gap: var(--sp-2) var(--sp-4);
     color: var(--text-secondary);
     font-size: var(--fs-xs);
+    font-weight: var(--fw-regular);
   }
 
-  @media (min-width: 768px) and (max-width: 1023px) {
+  .dw-task-card-meta .dw-activity {
+    color: inherit;
+    font: inherit;
+  }
+
+  .dw-task-card-question {
+    margin: 0;
+    color: var(--text-secondary);
+    font-size: var(--fs-xs);
+    line-height: var(--lh-normal);
+  }
+
+  .dw-board-empty {
+    margin: 0;
+    padding: var(--sp-4);
+    color: var(--text-secondary);
+    font-size: var(--fs-xs);
+    line-height: var(--lh-normal);
+  }
+
+  .dw-board-phone {
+    display: grid;
+    gap: var(--sp-2);
+    margin-bottom: var(--sp-4);
+  }
+
+  @media (max-width: 1180px) {
     .dw-task-board {
       grid-template-columns: repeat(2, minmax(0, 1fr));
     }
   }
 
-  @media (min-width: 768px) {
-    .dw-task-list-head,
-    .dw-task-row {
-      display: grid;
-      grid-template-columns: minmax(0, 2fr) minmax(7rem, 1fr) minmax(7rem, 1fr) minmax(8rem, 1fr);
-      align-items: start;
-      column-gap: var(--sp-3);
+  @media (max-width: 860px) {
+    .dw-task-board {
+      grid-template-columns: minmax(0, 1fr);
     }
 
-    .dw-task-list-head {
-      padding: var(--sp-2) var(--sp-3);
-      border-bottom: 1px solid var(--neutral-150);
-      background: var(--surface-raised);
-      color: var(--text-secondary);
-      font-size: var(--fs-xs);
-      font-weight: var(--fw-medium);
+    .dw-tasks-filters {
+      flex-direction: column;
+      flex-wrap: nowrap;
+      align-items: stretch;
     }
 
-    .dw-task-row > * {
+    /* A half-width select clips its text beside the chevron, so each filter field takes the full row. */
+    .dw-tasks-filters > .dw-filter-field {
+      flex: 0 0 auto;
+      width: 100%;
       min-width: 0;
       max-width: 100%;
     }
 
+    .dw-mine-filter,
+    .dw-filter-field input,
+    .dw-view-switch button,
+    .dw-task-card-title,
+    .dw-board-phone select {
+      min-height: 44px;
+    }
+  }
+
+  @media (max-width: 520px) {
+    .dw-tasks-tools {
+      margin-left: 0;
+      width: 100%;
+    }
+
+    .dw-view-switch {
+      flex: 1;
+    }
+
+    .dw-view-switch button {
+      flex: 1;
+    }
+  }
+
+  @media (min-width: 768px) {
     .dw-task-cell {
       display: flex;
       flex-direction: column;
@@ -972,18 +1287,168 @@
     }
   }
 
-  @media (min-width: 1180px) {
+  @media (max-width: 860px) {
+    .dw-task-list-frame {
+      overflow: visible;
+      border: 0;
+      background: transparent;
+    }
+
+    .dw-task-list-frame > *,
+    .dw-task-list,
+    .dw-task-list > li {
+      min-width: 0;
+      max-width: 100%;
+    }
+
+    .dw-task-list {
+      display: grid;
+      grid-template-columns: minmax(0, 1fr);
+      gap: var(--sp-2);
+    }
+
+    /* Title on its own line; workgroup, ring and activity wrap onto the lines under it. */
+    .dw-task-row {
+      flex-flow: row wrap;
+      align-items: flex-start;
+      gap: 0;
+      min-width: 0;
+      max-width: 100%;
+      padding: var(--sp-4);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      background: var(--surface);
+      overflow-wrap: anywhere;
+    }
+
+    .dw-task-list > li.is-selected .dw-task-row {
+      border-color: var(--border);
+      background: var(--surface);
+    }
+
+    .dw-task-row > .dw-task-title-cell,
+    .dw-task-row > .dw-task-cell {
+      flex: 1 0 100%;
+      min-width: 0;
+      max-width: 100%;
+    }
+
+    .dw-task-row .dw-task-title-cell {
+      width: 100%;
+      padding: 0 0 var(--sp-4);
+      border-bottom: 1px solid var(--neutral-150);
+    }
+
+    .dw-task-row .dw-task-cell {
+      flex-flow: row wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: var(--sp-2) var(--sp-4);
+      padding: var(--sp-2) 0;
+      border: 0;
+    }
+
+    .dw-task-row .dw-task-cell > *,
+    .dw-task-row .dw-task-link,
+    .dw-task-row .dw-task-link [data-testid='tasks.row.title'] {
+      min-width: 0;
+      max-width: 100%;
+    }
+
+    .dw-task-row .dw-task-cell-label {
+      display: block;
+      /* #566174 on #ffffff is 6.3:1. --text-tertiary (#8d98aa) is below 4.5:1. */
+      color: var(--text-secondary);
+      font-size: var(--fs-xs);
+    }
+
+    .dw-task-row .dw-ring {
+      flex-wrap: wrap;
+      white-space: normal;
+    }
+
+    .dw-task-row .dw-task-activity-cell .dw-activity {
+      text-align: right;
+    }
+
+    .dw-task-link,
+    .dw-task-open-full {
+      min-height: 44px;
+    }
+  }
+
+  @media (min-width: 861px) {
     .dw-task-list-layout {
       display: grid;
-      grid-template-columns: minmax(0, 1fr) minmax(280px, 340px);
-      gap: var(--sp-4);
+      grid-template-columns: minmax(0, 1fr) 320px;
+      gap: var(--sp-6);
       align-items: start;
+    }
+
+    .dw-task-list-head,
+    .dw-task-row {
+      display: grid;
+      grid-template-columns: 42% minmax(0, 1fr) minmax(0, 1fr) minmax(0, 1fr);
+      align-items: stretch;
+      column-gap: 0;
+    }
+
+    .dw-task-list-head {
+      padding: 0;
+      border-bottom: 1px solid var(--neutral-150);
+      background: var(--surface-raised);
+      /* #566174 on #ffffff is 6.3:1. --text-tertiary (#8d98aa) is below 4.5:1. */
+      color: var(--text-secondary);
+      font-size: var(--fs-xs);
+      font-weight: var(--fw-medium);
+    }
+
+    .dw-task-list-head > span {
+      padding: var(--sp-2) var(--sp-4);
+    }
+
+    .dw-task-row {
+      gap: 0;
+      padding: 0;
+      background: transparent;
+    }
+
+    .dw-task-row > * {
+      min-width: 0;
+      max-width: 100%;
+    }
+
+    .dw-task-row .dw-task-title-cell,
+    .dw-task-row .dw-task-cell {
+      justify-content: center;
+      padding: var(--sp-2) var(--sp-4);
+      border-bottom: 1px solid var(--neutral-150);
+    }
+
+    .dw-task-row .dw-task-title-cell {
+      align-items: flex-start;
+    }
+
+    .dw-task-list > li:last-child .dw-task-title-cell,
+    .dw-task-list > li:last-child .dw-task-cell {
+      border-bottom: 0;
+    }
+
+    .dw-task-list > li.is-selected {
+      background: var(--primary-soft);
     }
 
     .dw-task-preview {
       position: sticky;
       top: calc(var(--desktop-band-height) + var(--sp-4));
       display: block;
+      padding: var(--sp-6);
+    }
+  }
+
+  @media (min-width: 1181px) {
+    .dw-task-list-layout {
+      grid-template-columns: minmax(0, 1fr) 360px;
     }
   }
 
