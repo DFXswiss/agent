@@ -112,6 +112,8 @@ async def run_ci(context: Any) -> None:
     def failed(op: str, error: BaseException) -> None:
         _line(context, f"runner.ci request_failed op={op} error={type(error).__name__}")
 
+    from agent_runner.handover.reconcile import AREA_ATTRIBUTE  # noqa: PLC0415 - as `service_for`
+
     area = Area(
         workvms,
         enqueue_audit,
@@ -121,6 +123,8 @@ async def run_ci(context: Any) -> None:
         browsers=browsers_of(context, workvms),
         env=env,
     )
+    # the reconcile step `handover` gives the area its handover and runs the checks handed to this device (ADR-631)
+    setattr(context, AREA_ATTRIBUTE, area)
     server = await serve(found.socket, area.handle, gid=found.gid, failed=failed)
     _line(context, "runner.ci listening")
     try:

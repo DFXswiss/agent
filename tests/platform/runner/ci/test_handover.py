@@ -1,0 +1,180 @@
+"""The CI area with the handover of ADR-631 section 8 (`agent_runner.ci.area`, `ci.handover`): a check whose VM the
+admission would not start now is handed through the hub (here a recording stand-in of `agent_runner.handover.ci`,
+whose own tests are `tests/platform/runner/contexts/test_handover.py`); the device with room runs a handed check like a
+local one and reports it. Real PostgreSQL, fake Lima and job helper (`tests/platform/runner/workvm/kit.py`).
+"""
+
+from __future__ import annotations
+
+import asyncio
+from collections.abc import Mapping
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+from agent_runner.ci.area import Area
+from agent_runner.ci.link import LinkRefused
+from agent_runner.handover.objects import Owner as HandedOwner
+from agent_runner.store.migrate import migrate
+
+from ..workvm.kit import World
+from .kit import ORG, PR_SESSION, PR_TASK, WG
+from .test_area import ARCHIVE, OWNER, PASSING, TAIL, check, head_archive, request
+
+HANDOVER = "01930060-0000-7000-8000-000000000060"
+
+
+class Handover:
+    """Records what the area hands over and answers from a listing the test sets."""
+
+    def __init__(self, target: str | None = HANDOVER) -> None:
+        self.target = target
+        self.handed: list[tuple[HandedOwner, Mapping[str, Any], bytes, int]] = []
+        self.answers: dict[str, Mapping[str, Any] | None] = {}
+        self.cancelled: list[tuple[str, str]] = []
+
+    async def hand(self, owner: HandedOwner, spec: Mapping[str, Any], archive: Path, memory_mib: int) -> str | None:
+        self.handed.append((owner, spec, archive.read_bytes(), memory_mib))
+        return self.target
+
+    def answer(self, handover: str) -> Mapping[str, Any] | None:
+        return self.answers.get(handover)
+
+    async def cancel(self, handover: str, reason: str) -> None:
+        self.cancelled.append((handover, reason))
+
+
+@pytest.fixture
+def world(runner_dsn: str, tmp_path: Path) -> World:
+    assert migrate(runner_dsn).status == "applied"
+    return World(dsn=runner_dsn, tmp=tmp_path)
+
+
+@pytest.fixture
+def spool(tmp_path: Path) -> Path:
+    path = tmp_path / "spool"
+    path.mkdir()
+    (path / ARCHIVE).write_bytes(head_archive())
+    return path
+
+
+def _run(world: World, body: Any, **settings: Any) -> Any:
+    async def enqueue(_item: Mapping[str, Any]) -> None:
+        return None
+
+    async def main(workvms: Any) -> Any:
+        area = Area(workvms, enqueue, world.logs.append, **{"poll_s": 0.0, **settings})
+        try:
+            return await body(area)
+        finally:
+            await area.close()
+
+    return world.run(main)
+
+
+async def _full(area: Area) -> None:
+    async def no(_size: str, *, kind: str = "work") -> bool:
+        return False
+
+    area.workvms.can_start = no  # type: ignore[method-assign,assignment]  # the admission would not start a VM now
+
+
+def test_a_check_that_would_not_start_is_handed_and_answered_from_the_hub(world: World, spool: Path) -> None:
+    handover = Handover()
+
+    async def body(area: Area) -> None:
+        await _full(area)
+        check_id = (await area.handle("check", request()))["check_id"]
+        assert area.checks[check_id].task is None  # nothing runs here
+        [(owner, spec, archive, memory)] = handover.handed
+        assert (owner.org_id, owner.wg_id, owner.task_id, owner.session_id) == (ORG, WG, PR_TASK, PR_SESSION)
+        assert spec == check()
+        assert archive == head_archive()
+        assert memory == 8192
+        with pytest.raises(LinkRefused, match="not_found"):  # gone, or the hub forgot it
+            await area.handle("result", {"check_id": check_id})
+        handover.answers[HANDOVER] = {"state": "running"}
+        assert (await area.handle("result", {"check_id": check_id}))["state"] == "running"
+        assert await area.handle("cancel", {"check_id": check_id, "reason": "superseded"}) == {}
+        assert handover.cancelled == [(HANDOVER, "superseded")]
+        assert any(line.startswith("runner.ci check_handed") for line in world.logs)
+
+    _run(world, body, spool=spool, handover=handover)
+
+
+def test_a_check_without_a_device_with_room_runs_here(world: World, spool: Path) -> None:
+    world.scripts[PASSING] = (TAIL, "exited", 0)
+    handover = Handover(target=None)
+
+    async def body(area: Area) -> str:
+        await _full(area)
+
+        async def yes(_size: str, *, kind: str = "work") -> bool:
+            return True
+
+        check_id = (await area.handle("check", request()))["check_id"]
+        assert len(handover.handed) == 1
+        task = area.checks[check_id].task
+        assert task is not None
+        await task
+        area.workvms.can_start = yes  # type: ignore[method-assign,assignment]
+        second = (await area.handle("check", request("lint")))["check_id"]
+        assert len(handover.handed) == 1  # a VM would start now: no handover
+        task = area.checks[second].task
+        assert task is not None
+        await task
+        return str((await area.handle("result", {"check_id": check_id}))["state"])
+
+    assert _run(world, body, spool=spool, handover=handover) == "passed"
+
+
+def test_a_handed_check_runs_on_the_device_with_room_and_is_reported(world: World, tmp_path: Path) -> None:
+    world.scripts[PASSING] = (TAIL, "exited", 0)
+    archive = tmp_path / "head.tar.gz"
+    archive.write_bytes(head_archive())
+    reports: list[tuple[str, Mapping[str, Any]]] = []
+
+    async def report(state: str, answer: Mapping[str, Any]) -> None:
+        reports.append((state, dict(answer)))
+
+    async def body(area: Area) -> None:
+        owner = HandedOwner(**OWNER)
+        assert not await area.take(HANDOVER, owner, {"name": "bad name!"}, archive, report)
+        assert await area.take(HANDOVER, owner, check(), archive, report)
+        assert area.handed(HANDOVER)
+        assert not area.handed("other")
+        [found] = area.checks.values()
+        assert found.task is not None
+        await found.task
+        area.cancel_handed(HANDOVER, "superseded")  # it ended: nothing changes
+        assert found.cancel is None
+        area.cancel_handed("other", "closed")
+
+    _run(world, body)
+    assert [state for state, _answer in reports] == ["running", "ended"]
+    assert reports[-1][1]["state"] == "passed"
+
+
+def test_a_handed_check_cancelled_before_its_vm_ends_cancelled(world: World, tmp_path: Path) -> None:
+    archive = tmp_path / "head.tar.gz"
+    archive.write_bytes(head_archive())
+    reports: list[tuple[str, Mapping[str, Any]]] = []
+
+    async def report(state: str, answer: Mapping[str, Any]) -> None:
+        reports.append((state, dict(answer)))
+
+    async def body(area: Area) -> None:
+        assert await area.take(HANDOVER, HandedOwner(**OWNER), check(), archive, report)
+        [found] = area.checks.values()
+        area.cancel_handed(HANDOVER, "closed")
+        area.cancel_handed(HANDOVER, "stopped")  # the first reason wins
+        assert found.task is not None
+        await asyncio.gather(found.task, return_exceptions=True)
+        for _ in range(3):
+            await asyncio.sleep(0)
+
+    _run(world, body)
+    assert reports[-1][0] == "ended"
+    assert reports[-1][1]["state"] == "cancelled"
+    assert reports[-1][1]["reason"] == "closed"

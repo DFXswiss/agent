@@ -1,0 +1,261 @@
+"""U-RUN-handover (ADR-631 section 8): the sealed object a test run or CI check is handed over with, and the CI
+handover between the short device and the device with room (`agent_runner.handover`). The hub is the in-memory hub of
+the context suites (`kit.HubContexts`); its answers to the CI handover routes stand in through `FlakyHub.answers`.
+"""
+
+from __future__ import annotations
+
+import io
+import tarfile
+from collections.abc import Mapping
+from pathlib import Path
+from types import SimpleNamespace
+from typing import Any
+
+import pytest
+
+from agent_runner.handover import ci, objects
+from agent_runner.handover.ci import CiHandover
+from agent_runner.handover.objects import HandoverFailed, Owner
+from agent_runner.handover.reconcile import handover_for, step
+
+from ..prompts.kit import run
+from ..reconcile.rig import Rig
+from ..sessions.kit import ORG, TASK, WG
+from .kit import CKit, ckit, transport_error
+
+TARGET = "01930015-0000-7000-8000-000000000015"
+SPEC = {"name": "unit", "command": "pytest -q", "cwd": ".", "size": "standard", "timeout_seconds": 600}
+MOVE = {"capacity_move": {"api": 1}}
+
+
+def state(handover: CiHandover, handed: str) -> str:
+    found = handover.answer(handed)
+    assert found is not None
+    return str(found["state"])
+
+
+def reconcile_run(context: Any, desired: Any) -> Any:
+    """What the reconcile step reads of a run (`agent_runner.reconcile.engine.Run`)."""
+    return SimpleNamespace(context=context, desired=desired)
+
+
+async def setup(env: Any) -> tuple[CKit, Owner]:
+    ck = await ckit(env)
+    sid = await ck.pk.add_session(state="working")
+    return ck, Owner(ORG, WG, TASK, sid)
+
+
+def head(path: Path, data: bytes = b"head archive") -> Path:
+    path.write_bytes(data)
+    return path
+
+
+def test_pack_and_unpack_keep_the_spec_and_the_file(tmp_path: Path) -> None:
+    payload = tmp_path / "payload.tar"
+    objects.pack(payload, SPEC, "head.tar.gz", head(tmp_path / "in.tar.gz"))
+    assert objects.unpack(payload, "head.tar.gz", tmp_path / "out") == SPEC
+    assert (tmp_path / "out").read_bytes() == b"head archive"
+    with pytest.raises(HandoverFailed, match="payload_invalid"):
+        objects.unpack(payload, "workspace.tar", tmp_path / "out")  # the file is missing
+    (tmp_path / "broken.tar").write_bytes(b"not a tar")
+    with pytest.raises(HandoverFailed, match="payload_invalid"):
+        objects.unpack(tmp_path / "broken.tar", "head.tar.gz", tmp_path / "out")
+    for spec in (b"[1]", b"x" * (objects.SPEC_MAX + 1)):
+        odd = tmp_path / "odd.tar"
+        with tarfile.open(odd, "w") as out:
+            for name, data in ((objects.SPEC, spec), ("head.tar.gz", b"h")):
+                info = tarfile.TarInfo(name)
+                info.size = len(data)
+                out.addfile(info, io.BytesIO(data))
+        with pytest.raises(HandoverFailed, match="payload_invalid"):
+            objects.unpack(odd, "head.tar.gz", tmp_path / "out")
+
+
+def test_an_object_is_sealed_uploaded_and_read_back_only_with_the_workgroup_key(rig: Rig, tmp_path: Path) -> None:
+    async def body(env: Any) -> None:
+        ck, owner = await setup(env)
+        payload = tmp_path / "payload.tar"
+        objects.pack(payload, SPEC, "head.tar.gz", head(tmp_path / "in.tar.gz", b"x" * 300_000))
+        object_id = await objects.upload(ck.contexts, owner, payload)
+        assert object_id is not None
+        assert ck.contexts.cache.read_chunk(object_id, 0) is None  # the cache copy went
+        manifest = ck.store.committed[object_id]["manifest"]
+        assert (manifest["task"], manifest["session"], manifest["author"]) == (
+            TASK,
+            owner.session_id,
+            ck.contexts.device_id,
+        )
+        assert all(b"xxxx" not in chunk.encode() for (_found, _index), chunk in ck.store.chunks.items())
+        back = tmp_path / "back.tar"
+        await objects.fetch(ck.contexts, owner, object_id, back)
+        assert objects.unpack(back, "head.tar.gz", tmp_path / "out") == SPEC
+        assert (tmp_path / "out").read_bytes() == b"x" * 300_000
+        foreign = Owner(ORG, WG, "01930099-0000-7000-8000-000000000099", owner.session_id)
+        with pytest.raises(HandoverFailed, match="context_invalid"):  # the IDs of another task
+            await objects.fetch(ck.contexts, foreign, object_id, back)
+
+    run(rig, body)
+
+
+def test_upload_without_a_key_or_with_a_refusing_hub(rig: Rig, tmp_path: Path) -> None:
+    async def body(env: Any) -> None:
+        ck, owner = await setup(env)
+        payload = tmp_path / "payload.tar"
+        objects.pack(payload, SPEC, "head.tar.gz", head(tmp_path / "in.tar.gz"))
+        stranger = Owner(ORG, "01930098-0000-7000-8000-000000000098", TASK, owner.session_id)
+        assert await objects.upload(ck.contexts, stranger, payload) is None  # no key of that workgroup
+        ck.store.refuse["commit"] = (403, "forbidden")
+        with pytest.raises(HandoverFailed, match="upload_failed"):
+            await objects.upload(ck.contexts, owner, payload)
+
+    run(rig, body)
+
+
+class Area:
+    """The CI area as the handover drives it (its own tests: `tests/platform/runner/ci/test_handover.py`)."""
+
+    def __init__(self, refuse: bool = False) -> None:
+        self.taken: dict[str, tuple[Owner, Mapping[str, Any], bytes]] = {}
+        self.cancelled: list[tuple[str, str]] = []
+        self.refuse = refuse
+        self.reports: dict[str, Any] = {}
+        self.handover: Any = None
+
+    def handed(self, handover: str) -> bool:
+        return handover in self.taken
+
+    def cancel_handed(self, handover: str, reason: str) -> None:
+        self.cancelled.append((handover, reason))
+
+    async def take(self, handover: str, owner: Owner, spec: Mapping[str, Any], archive: Path, report: Any) -> bool:
+        if self.refuse:
+            return False
+        self.taken[handover] = (owner, spec, archive.read_bytes())
+        self.reports[handover] = report
+        return True
+
+
+def test_ci_handover_from_the_short_device_to_the_one_with_room(rig: Rig, tmp_path: Path) -> None:
+    async def body(env: Any) -> None:
+        ck, owner = await setup(env)
+        desired: dict[str, Any] = {}
+        handover = CiHandover(ck.contexts, lambda: desired)
+        archive = head(tmp_path / "in.tar.gz")
+        assert await handover.hand(owner, SPEC, archive, 8192) is None  # the hub sends no capacity_move
+        desired.update(MOVE)
+        ck.hub.answers["/v1/device/ci-handovers"] = [{"target": None, "replayed": False}]
+        assert await handover.hand(owner, SPEC, archive, 8192) is None  # no device with room: it stays here
+        ck.hub.answers["/v1/device/ci-handovers"] = [{"target": TARGET, "replayed": False}]
+        handed = await handover.hand(owner, SPEC, archive, 8192)
+        assert handed is not None
+        assert state(handover, handed) == "queued"
+        object_id = list(ck.store.committed)[-1]
+        # the device with room takes it from its listing, runs it and reports
+        area = Area()
+        item = {
+            "handover_id": handed,
+            "session_id": owner.session_id,
+            "task_id": TASK,
+            "wg_id": WG,
+            "org_id": ORG,
+            "object_id": object_id,
+            "state": "booked",
+        }
+        reports = f"/v1/device/ci-handovers/{handed}/report"
+        ck.hub.answers[reports] = [{}, {}]
+        await handover.reconcile({"ci_handovers": [item]}, area)
+        assert area.taken[handed][1] == SPEC
+        assert area.taken[handed][2] == b"head archive"
+        await area.reports[handed]("running", {})
+        result = {**ci.WAITING, "state": "passed", "exit_code": 0}
+        await area.reports[handed]("ended", result)
+        assert ("POST", reports) in ck.hub.targets
+        await handover.reconcile({"ci_handovers": [{**item, "state": "running", "cancel": "superseded"}]}, area)
+        assert area.cancelled == [(handed, "superseded")]
+        # the short device answers from its listing
+        out = {"handover_id": handed, "target_id": TARGET, "state": "running", "result": None}
+        await handover.reconcile({"ci_handovers_out": [out, "odd", {"handover_id": 5}]}, area)
+        assert state(handover, handed) == "running"
+        await handover.reconcile({"ci_handovers_out": [{**out, "state": "ended", "result": result}]}, area)
+        assert handover.answer(handed) == result
+        await handover.reconcile({"ci_handovers_out": [{**out, "state": "gone"}]}, area)
+        assert handover.answer(handed) is None
+        assert handover.answer("unknown") is None
+        cancel = f"/v1/device/ci-handovers/{handed}/cancel"
+        ck.hub.answers[cancel] = [{}]
+        await handover.cancel(handed, "closed")
+        assert ("POST", cancel) in ck.hub.targets
+
+    run(rig, body)
+
+
+def test_ci_handover_failures_keep_the_check_or_end_it(rig: Rig, tmp_path: Path) -> None:
+    async def body(env: Any) -> None:
+        ck, owner = await setup(env)
+        handover = CiHandover(ck.contexts, lambda: MOVE)
+        archive = head(tmp_path / "in.tar.gz")
+        ck.store.refuse["put"] = (503, "unavailable")
+        assert await handover.hand(owner, SPEC, archive, 8192) is None  # the upload failed
+        del ck.store.refuse["put"]
+        stranger = Owner(ORG, "01930098-0000-7000-8000-000000000098", TASK, owner.session_id)
+        assert await handover.hand(stranger, SPEC, archive, 8192) is None  # no key
+        original = ck.hub.request
+
+        async def refusing(method: str, target: str, body: object | None = None) -> dict[str, object]:
+            if target == "/v1/device/ci-handovers":
+                raise transport_error()
+            return await original(method, target, body)
+
+        ck.hub.request = refusing  # type: ignore[method-assign]
+        assert await handover.hand(owner, SPEC, archive, 8192) is None  # the hub was not reached
+        ck.hub.request = original  # type: ignore[method-assign]
+        ck.hub.errors.append(transport_error())
+        await handover.cancel("01930061-0000-7000-8000-000000000061", "closed")  # logged, not raised
+        area = Area()
+        lost = {"handover_id": "01930062-0000-7000-8000-000000000062", "state": "running"}
+        ck.hub.errors.append(transport_error())
+        await handover.reconcile({"ci_handovers": [lost, {"state": "booked"}]}, area)  # gone: the report failed
+        broken = {
+            "handover_id": "01930063-0000-7000-8000-000000000063",
+            "session_id": owner.session_id,
+            "task_id": TASK,
+            "wg_id": WG,
+            "org_id": ORG,
+            "object_id": "01930064-0000-7000-8000-000000000064",
+            "state": "booked",
+        }
+        ck.hub.answers["/v1/device/ci-handovers/01930063-0000-7000-8000-000000000063/report"] = [{}]
+        await handover.reconcile({"ci_handovers": [broken]}, area)  # the object does not exist
+        assert not area.taken
+        payload = tmp_path / "payload.tar"
+        objects.pack(payload, SPEC, "head.tar.gz", archive)
+        object_id = await objects.upload(ck.contexts, owner, payload)
+        refusing_area = Area(refuse=True)
+        ck.hub.answers["/v1/device/ci-handovers/01930063-0000-7000-8000-000000000063/report"] = [{}]
+        await handover.reconcile({"ci_handovers": [{**broken, "object_id": object_id}]}, refusing_area)
+        assert any("report_failed" in line for line in ck.lines)
+
+    run(rig, body)
+
+
+def test_the_daemon_keeps_one_handover(rig: Rig) -> None:
+    async def body(env: Any) -> None:
+        ck, owner = await setup(env)
+        built = CiHandover(ck.contexts, lambda: MOVE)
+        env.context.handover_ci = built
+        assert handover_for(env.context) is built
+        # the reconcile step: a device without a CI area reports every handed check gone at once
+        gone = f"/v1/device/ci-handovers/{owner.session_id}/report"
+        ck.hub.answers[gone] = [{}]
+        await step(reconcile_run(env.context, {"ci_handovers": [{"handover_id": owner.session_id}]}))
+        assert ("POST", gone) in ck.hub.targets
+        area = Area()
+        env.context.ci_area = area
+        out = {"handover_id": owner.session_id, "target_id": TARGET, "state": "running", "result": None}
+        await step(reconcile_run(env.context, {"ci_handovers_out": [out]}))
+        assert built.answer(owner.session_id) is not None
+        assert area.handover is built  # the area hands its checks over from now on
+        await step(reconcile_run(env.context, None))  # no state yet: nothing
+
+    run(rig, body)
