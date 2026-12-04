@@ -148,10 +148,13 @@ is the same hub as the release's, because nothing it is built from differs.
   restore by hand until the next switch of the device clones the store again. A release with a runner store
   migration whose new daemon started but did not become healthy needs a person (exit 3): fix forward, or restore the
   clone by hand and lose what the new daemon recorded.
-- No step by hand on a device ([E-50](../KONZEPT.md#e-50)): the first release switches a device over to the release
-  layout itself (phase `adopt`, without a restart), and no setting is written on a device - the base directory and the
+- No step by hand on a device for a release ([E-50](../KONZEPT.md#e-50); the one-time access stays open, below):
+  the first release switches a device over to the release layout itself (phase `adopt`, without a restart), and no
+  setting is written on a device - the base directory and the
   Python follow from the installed LaunchDaemon and its venv, the rest has defaults, which only the release command
   overrides, the same for every device (`--set`); no device keeps a setting of its own. The host parts of a release
   (`workvm install`, Claude Code on the host) run in the release as well. The release command's access (an SSH key
   and `sudo` without a password for an administrator) is part of installing a device (runner-installation.md §3); an
-  installed device is then one line in the device list of the operator's release command.
+  installed device is then one line in the device list of the operator's release command. That access, the key and
+  the release settings on the operator's workstation remain an open deviation from E-50 (KONZEPT, Offene
+  Abweichungen), closed by the signed pull deployment of D-1 (c): the device fetches its release itself.

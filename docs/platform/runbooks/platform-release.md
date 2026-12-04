@@ -119,7 +119,9 @@ from a checkout (`adopt_source`) or from one with local changes (`adopt_dirty`) 
 
 The release command reaches a device over SSH as an administrator with `sudo` without a password; that access is set
 up once when the device is installed ([runner-installation.md §3](runner-installation.md#3-install) step 5). An
-installed device is then one line in the command's device list, and no release needs a step on it.
+installed device is then one line in the command's device list, and no release needs a step on it. That access and
+the command's key and settings outside agent.dfx.swiss are an open deviation from
+[E-50](../KONZEPT.md#e-50) (KONZEPT, Offene Abweichungen), closed by the signed pull deployment of D-1 (c).
 
 ### 2.2 Drain by hand
 
