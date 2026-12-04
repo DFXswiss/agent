@@ -16,6 +16,8 @@ export interface AttestationResult {
     readonly clientDataJSON: Bytes;
     readonly attestationObject: Bytes;
     getTransports?(): string[];
+    /** The authenticator data (read for the AAGUID only, `passkey/aaguid.ts`). */
+    getAuthenticatorData?(): Bytes;
   };
 }
 

@@ -3,7 +3,7 @@
 // PRF output = SHA-256(secret || prf input) – stable per credential like a real authenticator. Knobs: no PRF, a
 // cancelled ceremony (`NotAllowedError`/`AbortError`) or no credential at all, and `prfAtCreate = false` for an
 // authenticator that answers PRF at `get()` without reporting it at `create()`.
-import { concat, utf8 } from '../../../src/core/encoding/bytes';
+import { concat, fromHex, utf8 } from '../../../src/core/encoding/bytes';
 import { random, sha256 } from '../../../src/core/crypto/subtle';
 import type { Credentials } from '../../../src/core/account/ceremony';
 import { newRecoveryCode } from '../../../src/core/account/recover';
@@ -18,6 +18,8 @@ export class FakeAuthenticator implements Credentials {
   readonly credentials: FakeCredential[] = [];
   prf = true;
   prfAtCreate = true;
+  /** The AAGUID (UUID text) `create()` reports through `getAuthenticatorData()`; null: no such method (unknown place). */
+  aaguid: string | null = null;
   /** Next ceremony: throw a DOMException-like error with this name, or resolve null. */
   refuse: string | 'null' | null = null;
   use: FakeCredential | null = null;
@@ -47,12 +49,16 @@ export class FakeAuthenticator implements Credentials {
     const credential = { id: random(16), secret: random(32) };
     this.credentials.push(credential);
     const prf = this.prf && this.prfAtCreate ? { prf: { enabled: true } } : {};
+    const aaguid = this.aaguid;
+    const authenticatorData =
+      aaguid === null ? {} : { getAuthenticatorData: () => attestedAuthenticatorData(aaguid).buffer };
     return {
       rawId: credential.id.buffer,
       response: {
         clientDataJSON: utf8('{"type":"webauthn.create"}'),
         attestationObject: random(64),
         getTransports: () => ['internal', 'carrier-pigeon'],
+        ...authenticatorData,
       },
       getClientExtensionResults: () => prf,
     };
@@ -74,6 +80,14 @@ export class FakeAuthenticator implements Credentials {
       getClientExtensionResults: () => results,
     };
   }
+}
+
+/** Authenticator data with flag AT and the AAGUID `aaguid` (UUID text), followed by a short credential part. */
+export function attestedAuthenticatorData(aaguid: string, flags = 0x45): Uint8Array<ArrayBuffer> {
+  const data = new Uint8Array(37 + 16 + 2);
+  data[32] = flags;
+  data.set(fromHex(aaguid.replace(/-/g, '')), 37);
+  return data;
 }
 
 /**

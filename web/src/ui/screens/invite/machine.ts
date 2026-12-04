@@ -2,6 +2,7 @@
 // `org`, which WEB-08 fills in (`screens/invite/org/`). Pure: the screen runs the effects and moves between steps.
 import type { PreparedOrg } from '../../../core/account/genesis';
 import type { Lookup, Registration } from '../../../core/account/register';
+import type { PasskeyPlace } from '../../../core/passkey/place';
 import { HubError } from '../../../core/net/signedFetch';
 import { errorCode } from '../../shell/errors';
 
@@ -27,7 +28,13 @@ export type Step =
       readonly notice: string | null;
     }
   /** The new passkey gave no PRF output: the registration was withdrawn (`released`: the invitation is free now). */
-  | { readonly step: 'prf_required'; readonly lookup: Lookup; readonly released: boolean }
+  | {
+      readonly step: 'prf_required';
+      readonly lookup: Lookup;
+      readonly released: boolean;
+      /** Where the refused passkey was saved, null when not known (named in the message). */
+      readonly place: PasskeyPlace | null;
+    }
   | {
       readonly step: 'accept';
       readonly lookup: Lookup;

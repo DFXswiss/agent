@@ -197,14 +197,26 @@ describe('InviteScreen', () => {
     const hub = new SimHub();
     const auth = new FakeAuthenticator();
     auth.prf = false;
+    // Chrome on Windows that saved the passkey in Windows Hello
+    auth.aaguid = '08987058-cadc-4b81-b6e1-30de50dcbe96';
     const harness = await toUnlock(await openInvite(hub, auth, ['de']));
     const userId = [...hub.users.keys()][0]!;
     fireEvent.click(screen.getByTestId('invite.unlock'));
     const message = await screen.findByTestId('prf-required');
     expect(message).toHaveAttribute('data-context', 'register');
-    expect(message).toHaveTextContent('Sie brauchen einen Passkey, der Ihre Daten öffnen kann.');
-    expect(message).toHaveTextContent('Mit den in Bitwarden gespeicherten Passkeys');
+    // the place, not only the browser: Windows Hello, and what to choose instead
+    const place = screen.getByTestId('prf-required.place');
+    expect(place).toHaveAttribute('data-place', 'windows-hello');
+    expect(place).toHaveTextContent('Ihr Passkey wurde in Windows Hello gespeichert');
+    expect(place).toHaveTextContent('„Google Passwortmanager“ statt Windows Hello');
+    // what is missing in plain words, what works and what does not, and the button with the new wording
+    expect(screen.getByTestId('prf-required.why')).toHaveTextContent('die Passkey-Erweiterung „PRF“ fehlt');
+    expect(screen.getByTestId('prf-places.works')).toHaveTextContent('Safari ab iOS 18 bzw. macOS 15');
+    expect(screen.getByTestId('prf-places.works')).toHaveTextContent('iCloud-Schlüsselbund');
+    expect(screen.getByTestId('prf-places.works')).toHaveTextContent('Google Passwortmanager');
+    expect(screen.getByTestId('prf-places.not')).toHaveTextContent('Bitwarden');
     expect(message).toHaveTextContent('Löschen Sie den eben angelegten Passkey');
+    expect(screen.getByTestId('prf-required.retry')).toHaveTextContent('Noch einmal mit einem anderen Passkey');
     expect(screen.queryByTestId('prf-required.later')).toBeNull();
     // no account, no bound invitation, signed out
     expect(hub.users.has(userId)).toBe(false);
@@ -220,6 +232,38 @@ describe('InviteScreen', () => {
     await waitFor(() => expect(harness.router.state.location.pathname).toMatch(/^\/o\//));
   });
 
+  it('warns before the passkey when the browser reports no PRF support, and still lets the user try', async () => {
+    vi.stubGlobal('PublicKeyCredential', { getClientCapabilities: async () => ({ 'extension:prf': false }) });
+    try {
+      const auth = new FakeAuthenticator();
+      auth.prf = false;
+      const harness = await openInvite(new SimHub(), auth, ['de']);
+      const warning = await screen.findByTestId('prf-warning');
+      expect(warning).toHaveTextContent('Mit diesem Browser klappt die Registrierung voraussichtlich nicht');
+      expect(warning).toHaveTextContent('Einladungslink aus Ihrer Nachricht');
+      expect(warning).toHaveTextContent('Google Passwortmanager');
+      expect(screen.queryByTestId('prf-hint')).toBeNull();
+      expect(screen.getByTestId('invite.create-passkey')).toBeEnabled();
+      await toUnlock(harness);
+      fireEvent.click(screen.getByTestId('invite.unlock'));
+      expect(await screen.findByTestId('prf-required')).toBeInTheDocument();
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it('shows no warning when the browser reports PRF support', async () => {
+    vi.stubGlobal('PublicKeyCredential', { getClientCapabilities: async () => ({ 'extension:prf': true }) });
+    try {
+      await openInvite();
+      await act(async () => undefined);
+      expect(screen.queryByTestId('prf-warning')).toBeNull();
+      expect(screen.getByTestId('prf-hint')).toHaveTextContent('not in the Chrome profile');
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
   it('says when the hub could not free the invitation at once (an older hub)', async () => {
     const hub = new SimHub();
     hub.override.set('DELETE /v1/me/registration', new HubFailure(404, 'not_found'));
@@ -228,6 +272,9 @@ describe('InviteScreen', () => {
     await toUnlock(await openInvite(hub, auth));
     fireEvent.click(screen.getByTestId('invite.unlock'));
     expect(await screen.findByTestId('prf-required.later')).toHaveTextContent('24 hours');
+    // a browser that does not say where the passkey was saved
+    expect(screen.getByTestId('prf-required.place')).toHaveAttribute('data-place', 'unknown');
+    expect(screen.getByTestId('prf-required.place')).toHaveTextContent('could not tell where the passkey was saved');
   });
 
   it('returns to the intro after a cancelled creation and reports refusals', async () => {

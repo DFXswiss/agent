@@ -43,6 +43,7 @@ ADR-055 records the design; this file records the smaller decisions.
    `passkeys.prf-required.*` in `de` and `en`. Provider statements are limited to what has a source (report): built-in
    passkeys of Apple (iCloud Keychain, iOS 18 / macOS 15 and later) and Google (Password Manager), and Bitwarden
    "currently" without PRF for stored passkeys. 1Password and Windows Hello are not named (sources weaker or newer).
+   Amended below (2026-12-02).
 7. **The unset recovery slot** (`nonce_unset = HKDF(ed25519 seed, P‖"recovery-unset\0"‖user_id)[:12]`, zero
    plaintext of the bundle's length) is now the slot of every new account. The label exists only in the browser
    (`labels.ts`); hub and runner neither produce nor read it, so the shared vectors do not cover it.
@@ -65,6 +66,48 @@ ADR-055 records the design; this file records the smaller decisions.
     a PRF-less authenticator.
 12. **The acceptance record is history.** `acceptance/FINAL.md` describes the accepted state and is not rewritten;
     `spec/09-milestones.md` and `spec/10-work-packages.md` keep their historical wording.
+
+### Amendment of decision 6 (2026-12-02)
+
+A new user failed three times in a row at registration with a passkey without PRF: the message said that a passkey
+"that can open your data" was needed, but not what was missing nor where to create one, and the retry used the same
+password manager again.
+
+1. **The message** says in plain words what is missing (the key only the passkey can produce; the passkey extension
+   "PRF"), that the browser or the place where the passkey was saved is the cause, and the button reads "Try again
+   with a different passkey" (`passkeys.prf-required.body`, `.retry`).
+2. **One place for the list, now `PrfPlaces`** (`ui/prf-missing/PrfPlaces.tsx`) with the lazily added area
+   `prf-places` (texts load with the screens that show them, not with the first load). It replaces
+   `passkeys.prf-required.works` and `.bitwarden`. What works is named only with a vendor source: Safari from iOS 18 /
+   macOS 15 with iCloud Keychain (WebKit, Apple release notes), Chrome with Google Password Manager (Chromium), a
+   FIDO2 security key over USB in Chrome or Edge, not in Safari (Chromium; Yubico's PRF guide and its platform table).
+   Statements without a vendor statement are worded cautiously: iOS 18.4 as a recommendation (reports of cross-device
+   PRF bugs in early iOS 18), iCloud Keychain in Chrome on a Mac (macOS 15, by reports), Windows Hello as "reportedly
+   only on Windows 11 with the update of February 2026" (no Microsoft documentation), password manager extensions such
+   as Bitwarden or Dashlane as "not reliable"; the local Chrome profile gives no PRF (Chromium).
+3. **Warning before the passkey** (`PrfWarning`, both invitation pages): `PublicKeyCredential.getClientCapabilities()`
+   with `extension:prf === false` shows a note (`role="note"`) with the same list; the user may still try. `true` or
+   no answer shows a one-line hint instead (`prf-places.hint`): save the passkey in Google Password Manager or iCloud
+   Keychain, not in the Chrome profile, not in an extension, and in Windows Hello only on Windows 11 with the update of
+   February 2026 – the place decides and no browser reports it in advance. Only the first sign-in proves PRF
+   (decision 1 stays; `prf.enabled` at `create()` is unreliable, Chrome before 147 forwards PRF from Windows Hello at
+   sign-in only). Not named, because not documented: the phone over the QR code (Chromium supports PRF over hybrid in
+   general, but for an iPhone a public report shows other PRF values over hybrid than on the device, which would make
+   the data unopenable later, and nothing documents Android with Google Password Manager over hybrid explicitly),
+   security keys over NFC, Proton Pass, Enpass and 1Password per operating system (sources contradict).
+4. **The place, not only the browser.** The user of the failed registration used Chrome, so the browser alone does
+   not explain it: Chrome saves a passkey in Google Password Manager (PRF, Chromium), iCloud Keychain (PRF reportedly
+   from Chrome 132 with macOS 15), the local Chrome profile on a Mac (no PRF, Chromium), Windows Hello (PRF reportedly
+   only with a current Windows 11 and browser) or hands it to an extension (Bitwarden, Dashlane: no PRF in tests).
+   The place line states only the place and the next step; the conditions stay in the list, worded as reports. The registration reads the AAGUID of the new
+   credential (`getAuthenticatorData()`, `passkey/aaguid.ts`; the table of `passkey/place.ts` with the AAGUIDs of the
+   community list loads only with the invitation screens, not with the first load) and the message names
+   the place with what to do there (`prf-places.place.*`); an AAGUID outside the table, zeros (Safari and Firefox
+   often send them) or a browser without the method give "we could not tell where the passkey was saved". The AAGUID is unverified and only selects a text.
+   The client's PRF handling was checked for both calls: `create()` and `get()` both send `prf.eval.first` and read
+   `getClientExtensionResults().prf.results.first` as bytes; the Chromium browser tests run this path.
+5. **New test IDs:** `prf-required.why`, `prf-required.place` (`data-place`), `prf-places`, `prf-places.works`,
+   `prf-places.not`, `prf-warning`, `prf-hint`.
 
 ### Test IDs (`data-testid`) of the web client
 

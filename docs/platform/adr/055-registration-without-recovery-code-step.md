@@ -28,6 +28,9 @@ Status: Accepted (2026-11-23)
    from iOS 18 / macOS 15, Google Password Manager) and what does not (Bitwarden currently does not support PRF for the
    passkeys it stores), asks to delete the unusable passkey in the password manager and offers "Try again with another
    passkey". The provider list lives in one place, the `passkeys` text catalog (`de`, `en`).
+   *Amended 2026-12-02 (decisions/KOR-22.md, amendment of decision 6):* the message says in plain words what is
+   missing, the list lives in `PrfPlaces` with the lazily added area `prf-places`, and a browser that reports no PRF
+   support is warned before the passkey is created (06-web.md §3.3).
 2. **No half account.** The order stays (register, then sign in, then upload the passkey slot), because only the
    sign-in proves PRF; a missing output is cleaned up at once: `DELETE /v1/me/registration` (new, additive) deletes
    the unfinished registration – the same rows the 24 h orphan job deletes – and frees the invitation, only while

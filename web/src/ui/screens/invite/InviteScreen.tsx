@@ -2,8 +2,9 @@
 // parsing → lookup → intro (display name) → create_passkey (gesture 1, `register/begin` + `create()` +
 // `register/finish`) → unlock_passkey (gesture 2: login ceremony, passkey slot upload with PRF) → accept (private
 // genesis, `POST /v1/orgs`) → done (`/o/:org`). A passkey without PRF output ends in `prf_required`: the registration
-// is withdrawn (account deleted, invitation free again) and "Try again with another passkey" returns to the intro
-// (KOR-22, ADR-055). A cancelled gesture returns to the step before with "try again"; a failed accept retries with the identical request (same IDs, idempotent). Org invitations branch into
+// is withdrawn (account deleted, invitation free again) and "Try again with a different passkey" returns to the intro
+// (KOR-22, ADR-055); a browser that reports no PRF support gets the warning of `PrfWarning` in the intro, before the
+// passkey exists. A cancelled gesture returns to the step before with "try again"; a failed accept retries with the identical request (same IDs, idempotent). Org invitations branch into
 // `org/` (WEB-08).
 //
 // An invitation of the user's AI agent (11-agent-access.md section 5.2) carries a pairing after the code
@@ -27,11 +28,13 @@ import { parseInviteFragment } from '../../../core/agents/link';
 import { lookupPairing } from '../../../core/agents/lookup';
 import { formatEventTime } from '../../../core/i18n';
 import { HubError } from '../../../core/net/signedFetch';
+import { passkeyPlace } from '../../../core/passkey/place';
 import { useStore } from '../../hooks/useStore';
 import { parseTime } from '../../../core/encoding/time';
 import { useI18n } from '../../i18n';
 import { withdrawRegistration } from '../../prf-missing/device';
 import { PrfRequired } from '../../prf-missing/PrfRequired';
+import { PrfWarning } from '../../prf-missing/PrfWarning';
 import { useAppEnv } from '../../shell/context';
 import { errorCode } from '../../shell/errors';
 import { useAgentCode } from '../connect/AgentCode';
@@ -125,7 +128,12 @@ export function InviteScreen() {
       await app.unlock(current.registration.identity);
       const uploaded = await app.uploadPasskeySlot(result, current.registration.identity);
       if (!uploaded) {
-        setStep({ step: 'prf_required', lookup: current.lookup, released: await withdrawRegistration(app) });
+        setStep({
+          step: 'prf_required',
+          lookup: current.lookup,
+          released: await withdrawRegistration(app),
+          place: passkeyPlace(current.registration.aaguid),
+        });
         return;
       }
       app.notePrf(result, uploaded);
@@ -290,6 +298,7 @@ export function InviteScreen() {
             </>
           )}
           <p>{t('invite.create.explain')}</p>
+          <PrfWarning />
           <button
             type="submit"
             className={PRIMARY}
@@ -329,6 +338,7 @@ export function InviteScreen() {
         <PrfRequired
           context="register"
           released={step.released}
+          place={step.place}
           onRetry={() => setStep({ step: 'intro', lookup: step.lookup, notice: null })}
         />
       )}

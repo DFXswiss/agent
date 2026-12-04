@@ -312,11 +312,16 @@ describe('OrgInvite: new user', () => {
   it('without PRF ends with the message, withdraws the registration and lets the same link work again', async () => {
     const auth = new FakeAuthenticator();
     auth.prf = false;
+    // a password manager extension took the passkey
+    auth.aaguid = 'd548826e-79b4-db40-a3d8-11116f7e8349';
     const harness = await openOrgInvite({ auth });
     fireEvent.change(await screen.findByTestId('invite.display-name'), { target: { value: 'Erin' } });
     fireEvent.click(screen.getByTestId('invite.create-passkey'));
     fireEvent.click(await screen.findByTestId('invite.unlock'));
-    expect(await screen.findByTestId('prf-required')).toHaveTextContent('You need a passkey that can open your data.');
+    expect(await screen.findByTestId('prf-required')).toHaveTextContent('the passkey extension “PRF” is missing');
+    expect(screen.getByTestId('prf-required.place')).toHaveAttribute('data-place', 'bitwarden');
+    expect(screen.getByTestId('prf-required.place')).toHaveTextContent('Your passkey was saved in Bitwarden');
+    expect(screen.getByTestId('prf-required.retry')).toHaveTextContent('Try again with a different passkey');
     expect(harness.hub.users.size).toBe(0);
     expect([...harness.hub.invites.values()].every((invite) => invite.registered === null)).toBe(true);
     expect(accepted(harness.setup, harness.setup.w.me.id)).toBe(true);
@@ -325,6 +330,18 @@ describe('OrgInvite: new user', () => {
     fireEvent.click(await screen.findByTestId('invite.create-passkey'));
     fireEvent.click(await screen.findByTestId('invite.unlock'));
     await expectJoined(harness, () => harness.app.userId!);
+  });
+
+  it('warns in the new-account part before the passkey when the browser reports no PRF support', async () => {
+    vi.stubGlobal('PublicKeyCredential', { getClientCapabilities: async () => ({ 'extension:prf': false }) });
+    try {
+      await openOrgInvite();
+      await screen.findByTestId('invite.display-name');
+      expect(await screen.findByTestId('prf-warning')).toHaveTextContent('does not support it');
+      expect(screen.getByTestId('invite.create-passkey')).toBeEnabled();
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 
   it('retries a failed accept and reports invite_registered', async () => {
