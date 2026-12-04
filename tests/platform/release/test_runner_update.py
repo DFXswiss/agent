@@ -564,11 +564,34 @@ def test_the_host_follows_the_runner_and_the_pin(device: FakeDevice) -> None:
     assert main(device, "all", "--commit", OTHER) == 0
     assert len(device.installs) == 1
     assert "release.host workvm=current claude=current" in stripped(device)
-    # a device the release does not change: its host is not even looked at
+    # `all` on a device the release does not change: its host is not even looked at
     device.lines.clear()
     device.changes = {}
-    assert main(device, "images", "--commit", OTHER) == 0
+    assert main(device, "all", "--commit", OTHER) == 0
     assert "release.host state=not_needed" in stripped(device)
+    # `images` on its own (the release command calls it only on devices that change): each part checks itself
+    device.lines.clear()
+    assert main(device, "images", "--commit", OTHER) == 0
+    assert "release.host workvm=current claude=current" in stripped(device)
+    assert len(device.installs) == 1
+
+
+def test_the_host_follows_a_runner_switched_in_separate_phases(device: FakeDevice) -> None:
+    """The release command runs prepare, switch and images as separate calls: after the switch the plan keeps the
+    runner it switched to, and a release that changes no image still installs for the new `current`; a call again
+    after an exit 4 does what is left."""
+    with_workvms(device)
+    (device.base / ru.WORKVM_INSTALLED).write_text(OLD, encoding="utf-8")  # installed with the running release
+    device.changes = {"runner": True, "golden": False, "workvm": False}  # e.g. a dependency of the runner only
+    assert main(device, "prepare", "--commit", NEW) == 0
+    assert main(device, "switch", "--commit", NEW) == 0
+    device.workvm_rc = 1
+    assert main(device, "images", "--commit", NEW) == 4
+    assert device.lines[-1] == "release.red phase=images reason=workvm_install exit=4"
+    device.workvm_rc = 0
+    assert main(device, "images", "--commit", NEW) == 0
+    assert len(device.installs) == 2
+    assert (device.base / ru.WORKVM_INSTALLED).read_text(encoding="utf-8") == NEW
 
 
 def test_a_device_without_work_vms_installs_none(device: FakeDevice) -> None:
@@ -1371,7 +1394,9 @@ def legacy(device: FakeDevice, tmp_path: Path) -> list[str]:
     the plist."""
     install = tmp_path / "install"
     (install / ".venv/bin").mkdir(parents=True)
-    (install / ".venv/pyvenv.cfg").write_text("home = /opt\nexecutable = /opt/python3.12\n", encoding="utf-8")
+    (install / ".venv/pyvenv.cfg").write_text(
+        "home = /opt\nexecutable = /opt/Cellar/3.12.1/python3.12\nversion = 3.12.1\n", encoding="utf-8"
+    )
     plist = device.base / "plist"
     data = plistlib.loads(plist.read_bytes())
     data["ProgramArguments"][0] = str(install / ".venv/bin/python")
@@ -1444,10 +1469,17 @@ def test_the_python_of_new_releases_is_the_one_of_the_running_venv(tmp_path: Pat
     config = tmp_path / ".venv/pyvenv.cfg"
     with pytest.raises(ru.Red, match="python_unknown"):
         ru.venv_python(interpreter)  # no pyvenv.cfg
-    config.write_text("home = /opt/py/bin\nexecutable = /opt/py/bin/python3.12\nversion = 3.12.8\n", encoding="utf-8")
-    assert ru.venv_python(interpreter) == "/opt/py/bin/python3.12"
-    config.write_text("home = /opt/py/bin\n", encoding="utf-8")  # an older venv without `executable`
+    # Homebrew: `home` is the stable `opt` link, `executable` the versioned folder an upgrade removes - `home` wins
+    config.write_text(
+        "home = /opt/homebrew/opt/python@3.12/bin\n"
+        "executable = /opt/homebrew/Cellar/python@3.12/3.12.8/bin/python3.12\nversion = 3.12.8\n",
+        encoding="utf-8",
+    )
+    assert ru.venv_python(interpreter) == "/opt/homebrew/opt/python@3.12/bin/python3.12"
+    config.write_text("home = /opt/py/bin\n", encoding="utf-8")  # no `version`: the unversioned name
     assert ru.venv_python(interpreter) == "/opt/py/bin/python3"
+    config.write_text("executable = /opt/py/bin/python3.12\n", encoding="utf-8")  # no `home`
+    assert ru.venv_python(interpreter) == "/opt/py/bin/python3.12"
     for text in ("version = 3.12\n", "home = relative\n"):
         config.write_text(text, encoding="utf-8")
         with pytest.raises(ru.Red, match="python_unknown"):

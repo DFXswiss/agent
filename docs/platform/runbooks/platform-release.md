@@ -14,6 +14,7 @@ a change. Each phase below runs only for what the plan names.
 | Phase | Hub | Runner devices |
 |---|---|---|
 | check | the infrastructure checkout is clean and merged; the scripts of the commit load | - |
+| adopt | - | every device: one not yet in the release layout switches over itself, without a restart (§2.1); a switched-over device answers `state=adopted` |
 | plan | the hub's running commit against the release: hub, web, model catalog, migrations; the stack files against the running stack | each device decides for itself: the runner against `current`, each image against the commit it was built from |
 | stack | only when the hub or its stack changes: the stack files of that checkout go to the hub host | - |
 | preflight | database and hub healthy | devices that change: `current`, free space ≥ 5 GiB, a hub connection, `doctor` without `fail` |
@@ -21,6 +22,7 @@ a change. Each phase below runs only for what the plan names.
 | hub | migration plan; a restore point only with a pending migration; switch; checks; red: way back | - |
 | runners | - | only devices whose runner changes - the first of them alone, then the others in parallel: drain, stop the daemon and its PostgreSQL, store clone, switch, start, new hub connection, end of the drain; red: way back. A device whose runner does not change is not drained and not restarted |
 | images | - | golden and work image, each only when its bundle changes since it was built; the runner serves meanwhile. Then the host parts, each only when it differs: `workvm install` ([work-vms.md §3](work-vms.md#3-installation-root-runner-device), on a device with work VMs) when `current` is not the release it last ran with, and Claude Code on the host ([runner-installation.md §1](runner-installation.md#1-prerequisites)) when its version is not the golden's pin |
+| cleanup | - | devices that change, after their images: release directories other than `current`, `previous` and the release go |
 
 Every phase logs its duration; the last line names all of them, and one line per component names the decision.
 Red stops the release: before the hub switch nothing changed, after it the hub or the device that turned red took its
@@ -66,8 +68,9 @@ restart) when the runner does not change - green only while the running daemon r
 `<base>/components.json` (`{"golden": <sha>, "workvm": <sha>}`; a failed build records nothing, so the next release
 builds it again). A release builds from the release's own `images/golden.yaml` and `images/workvm.yaml`, whatever the
 daemon's settings name; an image built or activated by hand ([golden-image-release.md](golden-image-release.md)) makes
-the record wrong - remove its entry, and the next release builds it. After the images, on a device the plan changes,
-`images` takes the host parts along (`release.host workvm=<installed|current|not_installed> claude=<installed_<V>|current>`):
+the record wrong - remove its entry, and the next release builds it. After the images, `images` takes the host parts
+along (the release command calls it only on devices the plan changes, `all` the same; each part checks itself, so a
+call again after an exit 4 does what is left) (`release.host workvm=<installed|current|not_installed> claude=<installed_<V>|current>`):
 `workvm install --runner-account <account> --quota-gib <AGENT_RUNNER_WORKVM_DISK_QUOTA_GIB>` as root with the
 daemon's settings and the command of `current`, when the daemon's settings carry that quota and `current` is not the
 release recorded in `<base>/.workvm-installed` (it keeps what exists and adds what the release needs; its pf reload

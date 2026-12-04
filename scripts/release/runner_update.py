@@ -49,7 +49,8 @@ Phases (`all` runs them in this order; each prints `release.<phase> … seconds=
   command, each only when the plan builds it, then recorded in `BUILT`; only once `current` is the release (its switch
   ended; a switch left unfinished is refused) or when the release keeps the runner (`not_switched`). The daemon serves
   with the ready golden meanwhile; a failed build keeps it and records nothing, so the next release builds it again
-  (exit 4). Then the host parts (`host`, only on a device the plan changes): `workvm install` as root with the
+  (exit 4). Then the host parts (`host`; in `all` only on a device the plan changes, and the release command calls
+  `images` only on those): `workvm install` as root with the
   daemon's settings when the device has work VMs and `current` is not the release it last ran with, and Claude Code
   on the host (`npm install -g` as the administrator `sudo` names) when its version is not the release's pin; a
   failure is exit 4.
@@ -407,18 +408,21 @@ def read_plist(plist: Path) -> dict[str, Any]:
 
 
 def venv_python(interpreter: Path) -> str:
-    """The Python a venv was made with (`pyvenv.cfg` of the venv `interpreter` lives in: `executable`, else `home`):
-    new releases get their venv from the same Python as the running daemon."""
+    """The Python a venv was made with (`pyvenv.cfg` of the venv `interpreter` lives in): new releases get their venv
+    from the same Python as the running daemon. `home` first - the directory the venv was made from, stable across
+    upgrades (Homebrew's `opt/python@3.12/bin`) - with `python<major>.<minor>` of `version` (else `python3`); then
+    `executable`, which is resolved to the versioned folder an upgrade removes (Homebrew's `Cellar/.../3.12.3`)."""
     try:
         text = (interpreter.parent.parent / "pyvenv.cfg").read_text(encoding="utf-8")
     except (OSError, UnicodeDecodeError):
         raise Red("python_unknown") from None
     pairs = (line.partition("=") for line in text.splitlines())
     values = {key.strip(): value.strip() for key, sep, value in pairs if sep}
+    if values.get("home", "").startswith("/"):
+        minor = re.match(r"([0-9]+\.[0-9]+)(\.|$)", values.get("version", ""))
+        return str(Path(values["home"]) / (f"python{minor.group(1)}" if minor else "python3"))
     if values.get("executable", "").startswith("/"):
         return values["executable"]
-    if values.get("home", "").startswith("/"):
-        return str(Path(values["home"]) / "python3")
     raise Red("python_unknown")
 
 
@@ -974,18 +978,21 @@ def images(device: Device, sha: str) -> None:
     device.say("images", started, commit=sha[:12], state="built")
 
 
-def host(device: Device, sha: str) -> None:
+def host(device: Device, sha: str, *, planned: bool = False) -> None:
     """The host parts that follow the runner and the golden (no step by hand, KONZEPT E-50), each only when it differs:
     the work VM installation (`workvm install`, work-vms.md §3: after a runner update) when the release `current`
     names is not the one it last ran with (`WORKVM_INSTALLED`) on a device with work VMs (`WORKVM_QUOTA`), and Claude
     Code on the host (runner-installation.md §1) when its version is not the golden's pin of the release. A failure
     is exit 4: the runner runs."""
     started = device.system.clock()
-    wanted = plan(device, sha)
-    if not wanted.needed:  # a device the release does not change: its host is not touched either
+    if planned and not plan(device, sha).needed:
+        # `all` decided before its switch: a device the release does not change keeps its host as it is (the release
+        # command calls `images` only on devices that change)
         device.say("host", started, state="not_needed")
         return
-    if wanted.runner and active(device) != sha:
+    # otherwise not gated on the plan: run on its own after the switch, the plan keeps the runner it just switched
+    # to; each part checks itself whether it differs, so a call again after an exit 4 does what is left
+    if plan(device, sha).runner and active(device) != sha:
         raise Red("not_switched")  # the host follows the runner the release switches to
     quota = device.env.get(WORKVM_QUOTA, "")
     running = active(device)
@@ -1121,7 +1128,7 @@ def main(argv: Sequence[str], system: System | None = None) -> int:
             raise Red("switch_unfinished", EXIT_BROKEN)
         if args.phase in ("images", "all"):
             images(device, sha)
-            host(device, sha)
+            host(device, sha, planned=args.phase == "all")
         if args.phase in ("cleanup", "all"):
             keep = (sha, active(device), recorded_previous(device), previous, args.previous)
             cleanup(device, [name for name in keep if name])

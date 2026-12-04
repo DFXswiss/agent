@@ -68,7 +68,8 @@ release commit):
 3. **images**: golden and work image of the new release, each only when its bundle changed since it was built (§4);
    the runner serves with the ready golden meanwhile (golden-image-release.md), a failed build keeps it and the next
    release builds again. Then the host parts that used to be steps by hand, each only when it differs: `workvm
-   install` (work-vms.md §3) after a runner switch on a device with work VMs, and Claude Code on the host at the
+   install` (work-vms.md §3) on a device with work VMs when `current` is not the release it last ran with (after a
+   runner switch, and once on a device's first release through the command), and Claude Code on the host at the
    golden's pin (runner-installation.md §1), installed as the administrator the release command signs in as.
 
 The one exception: a device whose running release is from before the drain (its first release after this change)
@@ -98,7 +99,8 @@ within the same window of 600 s (`HEALTH_TIMEOUT_S`).
 ### 3. One command, every device from a list
 
 The release command of the operator (in the operator's infrastructure repository, beside the hub stack it deploys)
-takes the commit and runs: check, plan (§4), stack, preflight (hub and devices in parallel), prepare (hub image and
+takes the commit and runs: check, adopt (every device not yet in the release layout switches over itself, §2), plan
+(§4), stack, preflight (hub and devices in parallel), prepare (hub image and
 every device in parallel), hub (§1), runners (the first device of the list alone, then the others in parallel),
 images, then cleanup (on a device one after the other, the devices in parallel; one run at a time per device) - each
 only for what the plan changes. It ships the hub stack from the reviewed commit of that repository, never from a local
