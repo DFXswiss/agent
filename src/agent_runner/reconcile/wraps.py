@@ -17,9 +17,9 @@ For every wrap addressed to this device whose slot `(scope, scope_id, epoch)` th
    after every other wrap of the answer, before it is refused): it opens records sealed under that epoch,
    never the epoch a new record is sealed under (ADR-082 section 9.5), and it holds its slot only until a key of
    that epoch comes from any other source (the owner's own wrap of it), which replaces it (`orgs.keys`), so a wrap
-   of such a slot is checked again until then (a former agent's wrap of it once per daemon, `"kept"`). A wrap of the former agent above that epoch, and a wrap of anybody
-   else, stays refused (`wrap_unauthorized`); the owner's rotation after the revocation re-seals every record under
-   a new epoch the owner's readers wrap to the device;
+   of such a slot is checked again until then (a former agent's wrap of it once per daemon, `"kept"`). A wrap of
+   the former agent above that epoch, and a wrap of anybody else, stays refused (`wrap_unauthorized`); the owner's
+   rotation after the revocation re-seals every record under a new epoch the owner's readers wrap to the device;
 4. unwrap with the device's X25519 key (`decrypt_failed`, `hpke_short`);
 5. store sealed with the storage key (`orgs.keys`, source `wrap`).
 
@@ -233,6 +233,30 @@ def _raise_bound(newest: dict[str, int], slot: tuple[str, str, int], source: str
         newest[owner] = max(epoch, newest.get(owner, epoch))
 
 
+async def _store(
+    run: Run,
+    conn: AsyncConnection[Any],
+    checked: tuple[tuple[str, str, int], bytes, str],
+    *,
+    fingerprint: tuple[object, ...],
+    held: set[tuple[str, str, int]],
+    provisional: set[tuple[str, str, int]],
+    newest: dict[str, int],
+) -> bool:
+    """Store a checked key; False for a former agent's key of a slot held already (remembered, not checked again in
+    this daemon). A key of another source replaces a former agent's key of its slot (`provisional`)."""
+    slot, key, source = checked
+    if source == FORMER_AGENT and slot in held:
+        run.book.remember_refusal(("kept", *fingerprint))
+        return False
+    async with conn.transaction():
+        await store_scope_key(conn, run.sync.storage_key, slot, key, source=source)
+    held.add(slot)
+    (provisional.add if source == FORMER_AGENT else provisional.discard)(slot)
+    _raise_bound(newest, slot, source)
+    return True
+
+
 @asynccontextmanager
 async def _on(run: Run, held: AsyncConnection[Any] | None) -> AsyncIterator[AsyncConnection[Any]]:
     if held is not None:
@@ -296,15 +320,10 @@ async def sync_wraps(run: Run, *, counting: bool = False, lent: AsyncConnection[
                     continue
                 await _refuse(run, conn, wrap, refused, fingerprint=fingerprint, position=_position(book, wrap, newest))
                 continue
-            if source == FORMER_AGENT and slot in held:
-                book.remember_refusal(("kept", *fingerprint))  # a former agent's key of a slot held already
-                continue
-            async with conn.transaction():
-                await store_scope_key(conn, run.sync.storage_key, slot, key, source=source)
-            held.add(slot)
-            (provisional.add if source == FORMER_AGENT else provisional.discard)(slot)
-            _raise_bound(newest, slot, source)
-            stored += 1
+            if await _store(
+                run, conn, (slot, key, source), fingerprint=fingerprint, held=held, provisional=provisional, newest=newest
+            ):
+                stored += 1
     if stored:
         run.sync.pusher.notify()
     return stored
