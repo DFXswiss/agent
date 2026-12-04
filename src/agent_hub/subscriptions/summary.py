@@ -56,6 +56,7 @@ from __future__ import annotations
 
 import hashlib
 import re
+from bisect import bisect_left
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime, timedelta
@@ -192,6 +193,9 @@ class Row:
     """The key of the record's name (`name_key`), None for a token file or a record without one."""
     entry: dict[str, Any] | None
     """A token file's entry as `GET /v1/orgs/{org}/quotas` names it now (what the client shows of it)."""
+    by_file: bool = False
+    """Its reading is a token file's: a token file, or a record named like one without a reading of its own (its one
+    window is the file's fullest, also when the file names none)."""
 
 
 def _rank(window: str) -> int:
@@ -236,14 +240,12 @@ def file_row(entry: dict[str, Any]) -> Row:
     """The row of a token file (KOR-50) by its entry of `GET /v1/orgs/{org}/quotas`: its fullest window, its state
     (`usable` and `exhausted` count, the others are `other`) with the release `until` of an exhausted one, and for Fable
     (ADR-091 section 3a) the fullest of its 5 hours, week and week of Fable - exhausted when the file is or one of them
-    is used up, released when the later of both ends."""
+    is used up, released when the later of both ends. An entry without a Fable part (a sample stored by an older hub)
+    has no state for Fable and no window of it, as the page counted it (`fileFable`)."""
     state, until, used = entry["state"], ms(entry["until"]), entry["used_percent"]
     counted = state in ("usable", "exhausted")
     fetched = ms(entry["fetched_at"])
     windows = () if used is None else (Window(FULLEST, float(used), ms(entry["resets_at"])),)
-    fable = entry["fable"]
-    exhausted = state == "exhausted" or fable["release"] is not None
-    releases = [at for at in (until if state == "exhausted" else None, ms(fable["release"])) if at is not None]
     return Row(
         key=f"operator:{entry['label']}",
         source="operator",
@@ -255,17 +257,31 @@ def file_row(entry: dict[str, Any]) -> Row:
             None if used is None else FULLEST,
             until if state == "exhausted" else None,
         ),
-        fable_usage=Usage(
+        **_file_fable(entry, counted=counted, until=until),
+        name=None,
+        entry=entry,
+        by_file=True,
+    )
+
+
+def _file_fable(entry: dict[str, Any], *, counted: bool, until: int | None) -> dict[str, Any]:
+    """`fable_usage` and `fable_windows` of a token file (`file_row`)."""
+    fable = entry.get("fable")
+    if not isinstance(fable, dict):
+        return {"fable_usage": None, "fable_windows": ()}
+    state = entry["state"]
+    exhausted = state == "exhausted" or fable["release"] is not None
+    releases = [at for at in (until if state == "exhausted" else None, ms(fable["release"])) if at is not None]
+    return {
+        "fable_usage": Usage(
             "other" if not counted else "exhausted" if exhausted else "usable",
             None if fable["used_percent"] is None else FULLEST,
             None if not counted or not exhausted or not releases else max(releases),
         ),
-        fable_windows=()
+        "fable_windows": ()
         if fable["used_percent"] is None
         else (Window(FULLEST, float(fable["used_percent"]), ms(fable["resets_at"])),),
-        name=None,
-        entry=entry,
-    )
+    }
 
 
 def is_view(row: Row) -> bool:
@@ -611,14 +627,17 @@ def entry_at(sample: FileSample, at: int) -> dict[str, Any]:
     return found
 
 
-def sample_at[T: (RecordSample, FileSample)](samples: Sequence[T], end: int) -> T | None:
-    """The newest sample before `end`, whatever its age; `samples` oldest first."""
-    found = None
-    for sample in samples:
-        if sample.at >= end:
-            break
-        found = sample
-    return found
+class Series[T: (RecordSample, FileSample)]:
+    """The samples of one subscription, oldest first, with their times: the newest before a time by bisection."""
+
+    def __init__(self, samples: Sequence[T]) -> None:
+        self.samples: list[T] = list(samples)
+        self.ats: list[int] = [sample.at for sample in self.samples]
+
+    def before(self, end: int) -> T | None:
+        """The newest sample before `end`, whatever its age."""
+        index = bisect_left(self.ats, end)
+        return self.samples[index - 1] if index > 0 else None
 
 
 def fresh(sample: Sample | None, start: int, end: int) -> bool:
@@ -640,53 +659,68 @@ class Course:
     files: dict[str, list[FileSample]]
 
 
-def _file_at(samples: Sequence[FileSample], end: int) -> FileSample | None:
-    """The newest read sample before `end`; one of a device that never read the file only without one."""
-    read = [sample for sample in samples if sample.entry["fetched_at"] is not None]
-    return sample_at(read, end) or sample_at(samples, end)
+class FileSeries:
+    """The samples of a token file: the newest read one before a time, one of a device that never read the file only
+    without one (the page keeps the newest read of a label)."""
+
+    def __init__(self, samples: Sequence[FileSample]) -> None:
+        self.read = Series([sample for sample in samples if sample.entry["fetched_at"] is not None])
+        self.all = Series(samples)
+
+    def before(self, end: int) -> FileSample | None:
+        return self.read.before(end) or self.all.before(end)
 
 
-def sample_of(course: Course, row: Row, end: int) -> Sample | None:
-    """The newest measurement of a row before `end`: a token file's, a record's own, else that of the token file named
+class Source:
+    """Where the measurements of one row come from: a token file's, a record's own, else those of the token file named
     like it."""
-    if row.source == "operator":
-        return _file_at(course.files.get(row.key.removeprefix("operator:"), []), end)
-    own = sample_at(course.records.get(row.key, []), end)
-    if own is not None or row.name is None:
-        return own
-    for label, samples in course.files.items():
-        if name_key(label) == row.name:
-            return _file_at(samples, end)
-    return None
+
+    def __init__(self, own: Series[RecordSample] | None, file: FileSeries | None) -> None:
+        self.own = own
+        self.file = file
+
+    def before(self, end: int) -> Sample | None:
+        found = None if self.own is None else self.own.before(end)
+        if found is None and self.file is not None:
+            return self.file.before(end)
+        return found
+
+
+def sources(course: Course, rows: Sequence[Row]) -> list[Source]:
+    """The source of every row, each built once (the keys of the labels too)."""
+    files = {label: FileSeries(samples) for label, samples in course.files.items()}
+    by_key: dict[str, FileSeries] = {}
+    for label, series in files.items():
+        by_key.setdefault(name_key(label), series)
+    found = []
+    for row in rows:
+        if row.source == "operator":
+            found.append(Source(None, files.get(row.key.removeprefix("operator:"))))
+        else:
+            named = None if row.name is None else by_key.get(row.name)
+            found.append(Source(Series(course.records.get(row.key, [])), named))
+    return found
 
 
 def measured(row: Row, sample: Sample | None, at: int) -> Row:
-    """A row as `sample` measured it, at `at` (None: not measured then)."""
+    """A row as `sample` measured it, at `at` (None: not measured then); a record the client could not load keeps its
+    reading but no state."""
     if sample is None:
-        return replace(row, reading=None, usage=None, fable_usage=None, fable_windows=None)
-    if isinstance(sample, FileSample):
+        made = replace(row, reading=None, usage=None, fable_usage=None, fable_windows=None)
+    elif isinstance(sample, FileSample):
         file = file_row(entry_at(sample, at))
-        return replace(
+        made = replace(
             row, reading=file.reading, usage=file.usage, fable_usage=file.fable_usage, fable_windows=file.fable_windows
         )
-    return replace(
-        row,
-        reading=sample.reading,
-        usage=state_at(sample.usage, at),
-        fable_usage=state_at(sample.fable_usage, at),
-        fable_windows=None,
-    )
-
-
-def rows_at(course: Course, rows: Sequence[Row], at: int) -> list[Row]:
-    """Every row as it was at `at`; a record the client could not load keeps its reading but no state."""
-    found = []
-    for row in rows:
-        made = measured(row, sample_of(course, row, at), at)
-        found.append(
-            replace(made, usage=None, fable_usage=None, fable_windows=None) if row.verdict == UNLOADED else made
+    else:
+        made = replace(
+            row,
+            reading=sample.reading,
+            usage=state_at(sample.usage, at),
+            fable_usage=state_at(sample.fable_usage, at),
+            fable_windows=None,
         )
-    return found
+    return replace(made, usage=None, fable_usage=None, fable_windows=None) if row.verdict == UNLOADED else made
 
 
 def _measurement(sample: Sample | None) -> Sample | None:
@@ -696,34 +730,43 @@ def _measurement(sample: Sample | None) -> Sample | None:
     return sample
 
 
-def measured_lines(course: Course, rows: Sequence[Row], start: int, end: int) -> set[tuple[str, str]]:
-    return {(row.category, PROVIDER) for row in rows if fresh(_measurement(sample_of(course, row, end)), start, end)}
-
-
-def course_chart(
-    course: Course, rows: Sequence[Row], lines: Sequence[tuple[str, str]], *, fable: bool, span: history.Query, now: int
-) -> dict[str, Any]:
-    """Per line and step the total at the step's end (module docstring); `rows` without the ones that do not verify."""
+def course_charts(
+    course: Course, rows: Sequence[Row], lines: Sequence[tuple[str, str]], span: history.Query, now: int
+) -> dict[bool, dict[str, Any]]:
+    """Per line and step the total at the step's end (module docstring), with the switch "Fable" off (`False`) and on
+    (`True`); `rows` without the ones that do not verify. Every row's measurement of a step is looked up once (by
+    bisection) and serves both."""
+    found = sources(course, rows)
     until, step = ms_of(span.until), span.step * 1000
     x: list[str | None] = []
-    values: list[list[float | None]] = [[] for _ in lines]
+    values: dict[bool, list[list[float | None]]] = {fable: [[] for _ in lines] for fable in (False, True)}
     start = ms_of(span.since)
     while start < until:
         at = min(start + step, now)
-        found = line_totals(for_fable(rows_at(course, rows, at), fable), at)
-        measuring = measured_lines(course, rows, start, at)
+        samples = [source.before(at) for source in found]
+        then = [measured(row, sample, at) for row, sample in zip(rows, samples, strict=True)]
+        measuring = {
+            (row.category, PROVIDER)
+            for row, sample in zip(rows, samples, strict=True)
+            if fresh(_measurement(sample), start, at)
+        }
         x.append(when(start))
-        for index, line in enumerate(lines):
-            values[index].append(found.get(line) if line in measuring else None)
+        for fable, made in values.items():
+            totals_then = line_totals(for_fable(then, fable), at)
+            for index, line in enumerate(lines):
+                made[index].append(totals_then.get(line) if line in measuring else None)
         start += step
     return {
-        "since": format_time(span.since),
-        "until": format_time(span.until),
-        "step": span.step,
-        "x": x,
-        "lines": [
-            {"category": line[0], "provider": line[1], "values": values[index]} for index, line in enumerate(lines)
-        ],
+        fable: {
+            "since": format_time(span.since),
+            "until": format_time(span.until),
+            "step": span.step,
+            "x": x,
+            "lines": [
+                {"category": line[0], "provider": line[1], "values": made[index]} for index, line in enumerate(lines)
+            ],
+        }
+        for fable, made in values.items()
     }
 
 
@@ -848,6 +891,7 @@ def subscription_rows(records: list[Row], files: Sequence[dict[str, Any]]) -> li
                 usage=file.usage,
                 fable_usage=file.fable_usage,
                 fable_windows=file.fable_windows,
+                by_file=True,
             )
     return [*records, *listed]
 
@@ -867,6 +911,7 @@ def subscription(row: Row, now: int) -> dict[str, Any]:
         "provider": PROVIDER,
         "verdict": row.verdict,
         "measured_at": None if row.reading is None else when(row.reading.at),
+        "by_file": row.by_file,
         "unreadable": row.reading is not None and row.reading.unreadable,
         "state": None if row.usage is None else row.usage.state,
         "release": None if row.usage is None else when(row.usage.release),
@@ -921,40 +966,54 @@ def orders(rows: Sequence[Row], now: int) -> dict[str, list[dict[str, Any]]]:
     }
 
 
-def variant(
-    rows: Sequence[Row], fable: bool, now: int, course: Course | None, span: history.Query | None
-) -> dict[str, Any]:
-    """Every figure of the page with the switch "Fable" off or on."""
+def lines_of(rows: Sequence[Row], now: int) -> list[tuple[str, str]]:
+    """The lines of the chart and the preview: every category and provider of the rows that verify."""
+    return list(line_totals([row for row in rows if not unverifiable(row)], now))
+
+
+def variant(rows: Sequence[Row], fable: bool, now: int, course: dict[str, Any] | None) -> dict[str, Any]:
+    """Every figure of the page with the switch "Fable" off or on (`course`: its course, None without a span)."""
     shown = for_fable(rows, fable)
-    countable = [row for row in rows if not unverifiable(row)]
-    lines = list(line_totals(countable, now))
     return {
         "subscriptions": [subscription(row, now) for row in shown],
         "orders": orders(shown, now),
         "sections": sections(shown, now),
         "providers": [{"provider": provider, **made} for provider, _rows, made in groups(shown, now, False)],
-        "preview": preview(shown, lines, now),
-        "history": None
-        if course is None or span is None
-        else course_chart(course, countable, lines, fable=fable, span=span, now=now),
+        "preview": preview(shown, lines_of(rows, now), now),
+        "history": course,
     }
 
 
-def answer(
-    connection: Connection, user: UUID, query: Query, platform: PlatformState | None, now: datetime
-) -> dict[str, Any]:
-    """`GET /v1/me/subscriptions/summary` (module docstring)."""
+@dataclass(frozen=True)
+class Inputs:
+    """What the figures are computed from, read in one transaction (`read`)."""
+
+    rows: list[Row]
+    course: Course | None
+
+
+def read(connection: Connection, user: UUID, query: Query, platform: PlatformState | None, now: datetime) -> Inputs:
+    """The rows and, with a span, the samples of the course (module docstring): the reads of the answer, nothing
+    computed yet (`compute` runs outside the transaction)."""
     orgs = _granted(connection, user, platform)
     rows = subscription_rows(_records(connection, user, query, now), _files(connection, orgs, now))
-    at = ms_of(now)
-    course = None
-    if query.span is not None:
-        span = query.span
-        records = _record_samples(history.own_samples(connection, user, span))
-        per_org = (history.operator_samples(connection, org, span) for org in orgs)
-        course = Course(records, _file_samples(per_org, ms_of(span.since), span.step * 1000))
+    if query.span is None:
+        return Inputs(rows, None)
+    span = query.span
+    records = _record_samples(history.own_samples(connection, user, span))
+    per_org = (history.operator_samples(connection, org, span) for org in orgs)
+    return Inputs(rows, Course(records, _file_samples(per_org, ms_of(span.since), span.step * 1000)))
+
+
+def compute(inputs: Inputs, query: Query, now: datetime) -> dict[str, Any]:
+    """`GET /v1/me/subscriptions/summary` from what `read` read (module docstring)."""
+    rows, at = inputs.rows, ms_of(now)
+    charts: dict[bool, dict[str, Any] | None] = {False: None, True: None}
+    if inputs.course is not None and query.span is not None:
+        countable = [row for row in rows if not unverifiable(row)]
+        charts = {**course_charts(inputs.course, countable, lines_of(rows, at), query.span, at)}
     return {
         "at": when(at),
-        "general": variant(rows, False, at, course, query.span),
-        "fable": variant(rows, True, at, course, query.span),
+        "general": variant(rows, False, at, charts[False]),
+        "fable": variant(rows, True, at, charts[True]),
     }

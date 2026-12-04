@@ -181,6 +181,16 @@ def test_sorted_by_a_figure_by_the_rank_of_the_hub_and_on_a_tie_by_name(
     assert found["sort"] == sort
 
 
+def test_alphabetical_compares_code_points_as_the_page() -> None:
+    """U+FF76 comes before U+1F600 by code point (UTF-16 code units would put the emoji first): the page sorts the
+    same pair the same way."""
+    smile, kana = "0193002d-0000-7000-8000-0000000000b1", "0193002d-0000-7000-8000-0000000000b2"
+    items = [{"key": key, "source": "record", "verdict": "verified"} for key in (smile, kana)]
+    entries = {smile: {"id": smile, "name": "\U0001f600 smile"}, kana: {"id": kana, "name": "ｶ kana"}}
+    variant: Json = {"subscriptions": items, "orders": {"least_free": [], "usable_again": []}}
+    assert subsummary._order([smile, kana], variant, "name", entries) == [kana, smile]
+
+
 def test_an_unknown_order_is_refused(tool: Tool, hub: HubFake, account: User) -> None:
     seed(hub, account)
     code, found = tool.run("subscriptions", "summary", "--sort", "newest")

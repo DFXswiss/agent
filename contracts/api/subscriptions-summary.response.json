@@ -147,6 +147,10 @@
         "measured_at": {
           "$ref": "#/$defs/time_or_null"
         },
+        "by_file": {
+          "description": "its reading is a token file's: a token file, or a record named like one without a reading of its own (its one window is the file's fullest, also when the file names none)",
+          "type": "boolean"
+        },
         "unreadable": {
           "type": "boolean"
         },
@@ -220,6 +224,7 @@
         "provider",
         "verdict",
         "measured_at",
+        "by_file",
         "unreadable",
         "state",
         "release",

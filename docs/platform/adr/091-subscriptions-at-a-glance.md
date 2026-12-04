@@ -138,7 +138,7 @@ operator's token files are not records and appear only in `GET /v1/orgs/{org}/qu
      (the owner's report: the total jumped from "net 9.8% free" off to "net 47.3% free" on for the same 15
      subscriptions – a bug): Fable use counts in the 5 hours, the week of all models and the week of Fable, and the
      week of Fable is a cap inside the week (below), so a subscription's Fable figure is **5 hours × the fuller of the
-     week and the week of Fable** (`factors`, `windowProduct` of `web/src/core/subscriptions/subscriptions.ts`), never
+     week and the week of Fable** (`factors`, `window_product` of `agent_hub.subscriptions.summary`, §3e), never
      freer than its general 5 hours × week; a token file's `fable` is the fullest of all three (`agent_hub.models.quotas`).
      The switch reads "Fable only (5h, week and week of Fable)", and every (i) names the windows its view combines.
      The text that follows up to "Does the week of all models block Fable?" records the decision of 2026-11-30 that
@@ -212,7 +212,7 @@ operator's token files are not records and appear only in `GET /v1/orgs/{org}/qu
    /v1/me/subscriptions/history`, which is gone): the rows as listed now (provider, name, use –
    "view only" and the provider follow the page) with their newest measurement up to the step's end, whatever its age,
    as the page counts every subscription's newest reading; a record's used-up state whose release has passed by then
-   is usable again, as the hub's list computes the state at the time it is read; the switch "Fable" (`forFable`) and
+   is usable again, as the hub's list computes the state at the time it is read; the switch "Fable" (`for_fable` of `agent_hub.subscriptions.summary`) and
    the totals per category and provider (`sections`) at the step's end – now for the step that holds now, so its point
    is the figure the page shows. So the chart follows "Fable" without a second series. A step in which no
    subscription of a line (category and provider) was measured – none in the step and none in the 30 minutes (two

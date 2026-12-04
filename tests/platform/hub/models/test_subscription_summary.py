@@ -203,6 +203,12 @@ def test_the_summary_of_the_fixed_readings_is_the_shared_fixture(keys: Keys) -> 
     # the record named like the token file has the file's reading
     assert by_key[NAMED]["figure"]["free_percent"] == 40.0
     assert [factor["window"] for factor in by_key[NAMED]["factors"]] == ["fullest"]
+    # its reading is the file's, as that of a token file; a record's own is not
+    assert (by_key[NAMED]["by_file"], by_key["operator:seat-b"]["by_file"], by_key[PRIMARY]["by_file"]) == (
+        True,
+        True,
+        False,
+    )
     assert (by_key[VIEW]["category"], by_key[SKIPPED]["verdict"], by_key[UNLOADED]["verdict"]) == (
         "view",
         "unverifiable",

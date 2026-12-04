@@ -448,6 +448,12 @@ def _file(
     return FileSample(at, entry("seat-a", used_percent=used, fetched_at=summary.when(read)), later)
 
 
+def rows_at(course: Course, rows: list[Row], at: int) -> list[Row]:
+    """Every row as it was at `at` (as `course_charts` resolves them per step)."""
+    found = summary.sources(course, rows)
+    return [summary.measured(item, source.before(at), at) for item, source in zip(rows, found, strict=True)]
+
+
 def test_a_row_as_it_was_at_a_time() -> None:
     course = Course(
         records={ID: [_sample(NOW - 3 * H, 10, Usage("exhausted", None, NOW - 2 * H)), _sample(NOW - H, 30)]},
@@ -457,9 +463,7 @@ def test_a_row_as_it_was_at_a_time() -> None:
     named = row(OTHER, name=summary.name_key("Seat-A"))
     unnamed = row(OTHER)
     file = summary.file_row(entry("seat-a"))
-    found = summary.rows_at(
-        course, [record, named, unnamed, file, replace(record, verdict=UNLOADED)], NOW - 90 * 60_000
-    )
+    found = rows_at(course, [record, named, unnamed, file, replace(record, verdict=UNLOADED)], NOW - 90 * 60_000)
     # the newest sample before the time; a used-up state whose release passed is usable again
     assert found[0].reading.windows[0].used == 10  # type: ignore[union-attr]
     assert found[0].usage == Usage("usable", None, None)
@@ -471,9 +475,12 @@ def test_a_row_as_it_was_at_a_time() -> None:
     assert (found[4].reading is not None, found[4].usage) == (True, None)
     # a file never read counts only without a read one
     only_unread = Course({}, {"seat-a": [_file(NOW - H, None)]})
-    assert summary.rows_at(only_unread, [file], NOW)[0].reading is None
-    assert summary.sample_of(only_unread, named, NOW) is not None
-    assert summary.sample_of(Course({}, {"seat-b": []}), named, NOW) is None
+    assert rows_at(only_unread, [file], NOW)[0].reading is None
+    [source] = summary.sources(only_unread, [named])
+    assert source.before(NOW) is not None
+    # no file of its name, a file the course has no sample of: nothing
+    assert [found.before(NOW) for found in summary.sources(Course({}, {"seat-b": []}), [named, file])] == [None, None]
+    assert summary.Series([]).before(NOW) is None
 
 
 def test_a_token_file_sample_counts_with_its_entry_after_a_reset() -> None:
@@ -489,17 +496,34 @@ def test_the_course_has_a_gap_where_nothing_was_measured() -> None:
     course = Course(records={ID: [_sample(since + 1_000, 50)]}, files={})
     span = history.Query(parse_time(summary.when(since) or ""), parse_time(summary.when(NOW + step) or ""), 900)
     lines = [(WORKSPACE, "claude")]
-    found = summary.course_chart(course, [row(ID)], lines, fable=False, span=span, now=NOW)
+    charts = summary.course_charts(course, [row(ID), row(OTHER)], lines, span, NOW)
+    found = charts[False]
     assert found["x"] == [summary.when(since + index * step) for index in range(4)]
     # measured in the first step, at most 30 minutes old at the end of the second, stale after (the step of now ends
-    # now)
+    # now); the record without a sample counts nowhere
     assert found["lines"][0]["values"] == [50.0, 50.0, None, None]
+    assert charts[True]["lines"][0]["values"] == [50.0, 50.0, None, None]
     assert (found["since"], found["step"]) == (summary.when(since), 900)
-    assert summary.measured_lines(course, [row(OTHER)], since, NOW) == set()
-    # a token file's sample of a device that never read it measures nothing
+    # a token file's sample of a device that never read it measures nothing: a gap in every step
     unread = Course({}, {"seat-a": [_file(NOW - 60_000, None)]})
-    assert summary.measured_lines(unread, [summary.file_row(entry("seat-a"))], since, NOW) == set()
+    gap = summary.course_charts(unread, [summary.file_row(entry("seat-a"))], lines, span, NOW)[False]
+    assert gap["lines"][0]["values"] == [None, None, None, None]
     assert summary.fresh(None, since, NOW) is False
+
+
+def test_a_token_file_stored_without_a_fable_part_counts_without_one() -> None:
+    """A sample an older hub stored has no Fable part (`fable_floor` leaves it as it is): no state and no window for
+    Fable, as the page counted it, never an error."""
+    old = {key: value for key, value in entry("seat-a").items() if key != "fable"}
+    found = summary.file_row(old)
+    assert (found.fable_usage, found.fable_windows, found.usage.state) == (None, (), "usable")  # type: ignore[union-attr]
+    step = 15 * 60_000
+    span = history.Query(parse_time(summary.when(NOW - step) or ""), parse_time(summary.when(NOW) or ""), 900)
+    course = Course({}, {"seat-a": [FileSample(NOW - 60_000, history.fable_floor(old), ())]})
+    charts = summary.course_charts(course, [found], [(WORKSPACE, "claude")], span, NOW)
+    assert charts[False]["lines"][0]["values"] == [60.0]
+    # with the switch "Fable" it has no figure: no state for Fable
+    assert charts[True]["lines"][0]["values"] == [None]
 
 
 def test_the_samples_of_the_hub_as_the_course_reads_them() -> None:

@@ -4,7 +4,7 @@
 |---|---|
 | `GET /v1/me/subscriptions` | `user`: every own subscription with its newest reading and state (`store.rows_for`) |
 | `GET /v1/me/subscriptions/usage` | `user`: who used how much of the own subscriptions (`usage.answer`, ADR-103) |
-| `GET /v1/me/subscriptions/summary` | `user`: the figures of "My subscriptions" (`summary.answer`, ADR-091 §3b-3d) |
+| `GET /v1/me/subscriptions/summary` | `user`: the figures of "My subscriptions" (`summary`, ADR-091 §3e) |
 | `GET /v1/subscriptions/{id}` | `user`: an own subscription record |
 | `PUT /v1/subscriptions/{id}` | `user`: an own further subscription (never the primary record) |
 | `DELETE /v1/subscriptions/{id}` | `user`: an own subscription record (also the primary one) |
@@ -159,11 +159,13 @@ async def get_subscriptions_summary(
     params = {"skip": skip, "unloaded": unloaded, "names": names, "since": since, "until": until, "step": step}
     query = summary.checked(params, now)
 
-    def work(connection: Any) -> dict[str, Any]:
+    def work(connection: Any) -> summary.Inputs:
         platform = platform_state(connection, context.config.platform_root_key)
-        return summary.answer(connection, user, query, platform, now)
+        return summary.read(connection, user, query, platform, now)
 
-    return await _in_transaction(context, work)
+    # the reads in the transaction; the computation (the course of up to 400 steps) after it, off the event loop
+    inputs = await _in_transaction(context, work)
+    return await asyncio.to_thread(summary.compute, inputs, query, now)
 
 
 @router.get("/v1/subscriptions/{id}", auth="browser", right="user", read_resource="subscription")
