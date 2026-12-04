@@ -804,6 +804,16 @@ describe('agent tree', () => {
     fireEvent.click(within(entry('x')).getByTestId('attention.item.toggle'));
     expect(await within(entry('x')).findByTestId('attention.tree.error')).toBeInTheDocument();
   });
+
+  it('names a task nobody started "No agent started" with the time it was captured', async () => {
+    const t = await world((w) => ({
+      'situation:todo': [item(w, 'u', { category: 'done', reason: 'unstarted', ref_kind: null, ref_id: null })],
+    }));
+    mount(t, `/o/${t.org}?show=todo`);
+    await waitFor(() => expect(screen.getAllByTestId('attention.item')).toHaveLength(1));
+    expect(within(entry('u')).getByTestId('attention.item.state')).toHaveTextContent(/^No agent started$/);
+    expect(within(entry('u')).getByTestId('attention.item.since')).toHaveTextContent(/^Captured /);
+  });
 });
 
 describe('window', () => {

@@ -76,10 +76,12 @@ def _org(account: Account, org: str) -> str:
 
 
 def _fits(attention: dict[str, Any], category: str, overview: str | None) -> bool:
-    """Whether a record belongs to the list: its category, or the overview of the open tasks the hub names on it."""
+    """Whether a record belongs to the list: its category, or the overview of the open tasks the hub names on it. A
+    record of an older hub without the field is kept as the hub listed it for that overview (the hub filtered; the tool
+    applies no rule of its own)."""
     if overview is None:
         return attention.get("category") == category
-    return attention.get("overview") == overview
+    return "overview" not in attention or attention["overview"] == overview
 
 
 def _item(

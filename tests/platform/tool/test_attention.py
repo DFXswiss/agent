@@ -339,6 +339,23 @@ def test_an_overview_list_leaves_out_records_of_another_overview(world: World, h
     assert ([row["task_id"] for row in listed["tasks"]], listed["unverified"]) == ([task], 2)
 
 
+def test_an_overview_list_of_an_older_hub_keeps_what_the_hub_listed(world: World, hub: HubFake, tool: Tool) -> None:
+    """A hub that answers `?overview=` but sends no `overview` on its records (contracts/changes/ATTENTION-STATE.md,
+    rollout): the tool keeps every item the hub listed for the asked overview and prints the missing fields as null."""
+    task = world.task("Task")
+    row = hub.tasks[task]["task"]
+    older = record(task, "needs_decision", "credit_empty", "2026-11-24T10:00:00.000Z")
+    route = ("GET", f"/v1/orgs/{world.org}/attention")
+    hub.hooks[route] = lambda body, request: (
+        (200, {"items": [{"task": row, "attention": older}], "next_before": None})
+        if request.query.get("overview") == "waiting"
+        else (400, {"error": "request_invalid"})
+    )
+    listed = tool.run("task", "list", "--org", world.org, "--state", "waiting")[1]
+    assert ([row["task_id"] for row in listed["tasks"]], listed["unverified"]) == ([task], 0)
+    assert (listed["tasks"][0]["agent_state"], listed["tasks"][0]["overview"]) == (None, None)
+
+
 SHARED = Path(__file__).resolve().parents[3] / "contracts/fixtures/api/orgs-attention.response/valid/agent-states.json"
 SERVED = ("agent_state", "since_kind", "overview", "situation", "next_action", "waits_for")
 

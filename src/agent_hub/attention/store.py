@@ -1,7 +1,9 @@
 """Storing the attention record of a task (ADR-076 sections 1 and 4; 02-data-model.md section 2.4 `task_attention`).
 
-`refresh(connection, task_id, now, effects)` is the only writer of `hub.task_attention`. Every writer that changes an
-input of the derivation calls it at the end of its transaction (`agent_hub.sessions.taskstate.refresh_task` and
+`refresh(connection, task_id, now, effects)` is the writer of the record in `hub.task_attention`; the only other writer
+is `announce`, which raises only `updated_at` and sends the record again after a change of the task's chosen device
+(`PUT /v1/tasks/{task}/placement`: the served `next_action` depends on it). Every writer that changes an input of the
+derivation calls `refresh` at the end of its transaction (`agent_hub.sessions.taskstate.refresh_task` and
 `close_task`, the writers of operation states). It
 
 1. takes the global audit lock (`agent_hub.audit.chain.AUDIT_LOCK`, re-entrant: nearly every writer holds it already
