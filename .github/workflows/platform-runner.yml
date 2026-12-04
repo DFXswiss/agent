@@ -9,9 +9,10 @@
 # ready without it, so every pull request into develop runs this workflow, drafts included (a ready event that the guard itself
 # causes with the job token starts no workflow run, so the matrix cannot wait for it). To spare the 20 concurrent jobs
 # the organization shares, `scope` reads the pull request's file list: a pull request that changes only Markdown files
-# runs one job with the top-level tests of tests/platform (the documentation, hygiene and rule checks) and every test
-# file of tests/platform that names a changed file, instead of the twelve shards and the guest tests; any other file
-# runs everything. A push to develop always runs everything.
+# runs one job with the top-level tests of tests/platform (the documentation, hygiene and rule checks) and the test
+# files (test_*.py) of tests/platform that name a changed file, instead of the twelve shards and the guest tests; when
+# more than 15 test files name the changed files, or any other file changed, everything runs. A push to develop always
+# runs everything.
 #
 # A fork's pull request runs here on GitHub-hosted runners, with the read-only token of `permissions` below and no
 # secret: nothing in this workflow reads one. A run GitHub holds for approval is approved by the guard only after its
@@ -35,13 +36,17 @@ concurrency:
 jobs:
   scope:
     runs-on: ubuntu-latest
-    timeout-minutes: 2
+    timeout-minutes: 3
     permissions:
       contents: read
       pull-requests: read
     outputs:
       code: ${{ steps.scope.outputs.code }}
+      readers: ${{ steps.scope.outputs.readers }}
     steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - id: scope
         env:
           GH_TOKEN: ${{ github.token }}
@@ -51,6 +56,7 @@ jobs:
           # every file, also the old name of a renamed one; a failed read, an empty list or a list GitHub cut short (it
           # lists at most 3000 files) runs everything
           code=true
+          readers=""
           if [ -n "$PR" ] && files=$(gh api "repos/$REPO/pulls/$PR/files" --paginate \
               --jq '.[] | .filename, (.previous_filename // empty)') && [ -n "$files" ] \
               && listed=$(gh api "repos/$REPO/pulls/$PR/files" --paginate --jq '.[].filename' | wc -l) \
@@ -62,9 +68,23 @@ jobs:
                 *) code=true ;;
               esac
             done <<< "$files"
+            if [ "$code" = false ]; then
+              # the test files of tests/platform that name a changed Markdown file; more than 15 of them (a document
+              # many tests cite) run the shards instead, which one job could not finish
+              readers=$(
+                while IFS= read -r file; do
+                  grep -rlF --include='test_*.py' -e "$(basename "$file")" tests/platform || true
+                done <<< "$files" | sort -u | tr '\n' ' '
+              )
+              if [ "$(wc -w <<< "$readers")" -gt 15 ]; then
+                code=true
+                readers=""
+              fi
+            fi
           fi
           echo "code=$code" >> "$GITHUB_OUTPUT"
-          echo "the whole suite runs: $code"
+          echo "readers=$readers" >> "$GITHUB_OUTPUT"
+          echo "the whole suite runs: $code; tests that name a changed file: ${readers:-none}"
 
   runner:
     # GitHub's runners are slower than the 4-CPU measurement of six shards (4.2 to 7 minutes of tests per shard, 36 in
@@ -148,15 +168,13 @@ jobs:
 
   docs:
     # A pull request that changes only Markdown files: the top-level tests of tests/platform (links, ADR index, concept,
-    # key model, text rules, the repository's rules) and every test file of tests/platform that names a changed file
-    # (for example images/harness/RULES.md, docs/platform/measurements/M0.md or CONTRIBUTING.md), without coverage.
+    # key model, text rules, the repository's rules) and the test files `scope` found that name a changed file (for
+    # example the tests of images/harness/RULES.md or docs/platform/measurements/M0.md; at most 15, else the shards
+    # run), without coverage.
     needs: scope
     if: needs.scope.outputs.code == 'false'
     runs-on: ubuntu-latest
     timeout-minutes: 9
-    permissions:
-      contents: read
-      pull-requests: read
     services:
       postgres:
         image: postgres:16
@@ -192,22 +210,14 @@ jobs:
       - name: PostgreSQL binaries for the ephemeral test clusters
         run: find /usr/lib/postgresql -mindepth 2 -maxdepth 2 -name bin | sort -V | tail -1 >> "$GITHUB_PATH"
       - run: pip install -e ".[platform,platform-test,login]"
-      - name: The documentation tests and the tests that read a changed file
+      - name: The documentation tests and the tests that name a changed file
         env:
-          GH_TOKEN: ${{ github.token }}
-          REPO: ${{ github.repository }}
-          PR: ${{ github.event.pull_request.number }}
+          READERS: ${{ needs.scope.outputs.readers }}
         run: |
-          files=$(gh api "repos/$REPO/pulls/$PR/files" --paginate --jq '.[] | .filename, (.previous_filename // empty)')
-          readers=$(
-            while IFS= read -r file; do
-              grep -rlF --include='*.py' "$(basename "$file")" tests/platform || true
-            done <<< "$files" | sort -u
-          )
-          echo "tests that name a changed file:"; echo "$readers"
+          echo "tests that name a changed file: ${READERS:-none}"
           # shellcheck disable=SC2086 # one test file per word
           python -m pytest -c tests/platform/pytest.ini --confcutdir=tests/platform --import-mode=importlib -n 4 \
-            -m "not linux and not live" tests/platform/test_*.py $readers
+            -m "not linux and not live" tests/platform/test_*.py $READERS
 
   combine:
     # The required check: the whole suite with its 100 % coverage gate, or for documentation alone the docs job.
