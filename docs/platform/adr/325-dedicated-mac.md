@@ -55,7 +55,8 @@ Built and reused (nothing of it is built twice):
 - Without a free box the request **waits** FIFO (the operation stays `executing`, the MCP call answers `pending`, the
   session gets the `operation.finished` ping) and the task shows a `mac.state` `waiting` entry with the place in the
   queue and the reason (`all_assigned`, `erasing`, `no_stock`). There is no fixed cap per task, owner or organization
-  (A5); only the stock limits. After `MAC_QUEUE_SECONDS` (default 3600 s: one erase cycle fits) the operation fails
+  (A5); only the stock limits. After `MAC_QUEUE_SECONDS` (default 3600 s: one erase cycle fits, including the
+  operator's confirmation of the new host key, §7, when the operator answers within it) the operation fails
   `timeout` (retryable) with the message "No dedicated Mac became free in time …". A device without a stock answers
   `workvm_unavailable` at once (the code of a machine this device cannot offer, with its own message), a used-up
   organization credit `credit_exhausted`.
