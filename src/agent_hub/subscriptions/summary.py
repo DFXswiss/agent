@@ -860,6 +860,32 @@ def subscription(row: Row, now: int) -> dict[str, Any]:
     return found
 
 
+def orders(rows: Sequence[Row], now: int) -> dict[str, list[str]]:
+    """The keys of the subscriptions in the orders of "Sorted by" that follow a figure (2026-12-04; "alphabetical" is
+    the client's: the names are sealed), each stable on a tie (the order of the rows):
+
+    - `least_free`: by the one figure ascending, one without a figure last;
+    - `usable_again`: the ones usable now first, then the not usable ones by the time they are usable again (soonest
+      first, an unknown time after them), one without a figure last."""
+    figures = [(row.key, account_free(row, now)) for row in rows]
+
+    def free(item: tuple[str, Figure | None]) -> tuple[int, float]:
+        return (1, 0.0) if item[1] is None else (0, item[1].free)
+
+    def again(item: tuple[str, Figure | None]) -> tuple[int, int]:
+        figure = item[1]
+        if figure is None:
+            return (3, 0)
+        if figure.usable:
+            return (0, 0)
+        return (2, 0) if figure.at is None else (1, figure.at)
+
+    return {
+        "least_free": [key for key, _figure in sorted(figures, key=free)],
+        "usable_again": [key for key, _figure in sorted(figures, key=again)],
+    }
+
+
 def variant(
     rows: Sequence[Row], fable: bool, now: int, course: Course | None, span: history.Query | None
 ) -> dict[str, Any]:
@@ -869,6 +895,7 @@ def variant(
     lines = list(line_totals(countable, now))
     return {
         "subscriptions": [subscription(row, now) for row in shown],
+        "orders": orders(shown, now),
         "sections": sections(shown, now),
         "providers": [{"provider": provider, **made} for provider, _rows, made in groups(shown, now, False)],
         "preview": preview(shown, lines, now),

@@ -1825,6 +1825,8 @@
    "/$defs/variant/properties/history/anyOf/0/properties/lines/maxItems": "answer",
    "/$defs/variant/properties/history/anyOf/0/properties/step/maximum": "integer",
    "/$defs/variant/properties/history/anyOf/0/properties/x/maxItems": "page",
+   "/$defs/variant/properties/orders/properties/least_free/maxItems": "open",
+   "/$defs/variant/properties/orders/properties/usable_again/maxItems": "open",
    "/$defs/variant/properties/preview/properties/lines/items/properties/milestones/anyOf/0/maxItems": "integer",
    "/$defs/variant/properties/preview/properties/lines/items/properties/values/maxItems": "answer",
    "/$defs/variant/properties/preview/properties/lines/maxItems": "answer",
