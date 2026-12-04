@@ -288,11 +288,12 @@ class Config:
     included), which is why it never leaves the issuing device; the issuer touches only keys named `dfx-...`."""
     dfx_key_max_headroom_micro_usd: int = DEFAULT_DFX_KEY_MAX_HEADROOM_MICRO_USD
     """The issuer's own cap of a key's headroom above its spend (`DFX_KEY_MAX_HEADROOM_USD`, default 5 USD), so a
-    compromised hub cannot raise a limit beyond it (ADR-081 section 7)."""
+    compromised hub cannot raise a limit beyond it in one poll (ADR-081 section 7)."""
     dfx_key_max_per_org: int = 50
     """Live keys the issuer keeps per organization at most (`DFX_KEY_MAX_PER_ORG`); further requests are refused."""
     dfx_key_max_keys: int = 1000
-    """Live keys the issuer keeps in total at most (`DFX_KEY_MAX_KEYS`); further requests are refused."""
+    """Keys the issuer holds in total at most, those being revoked included (`DFX_KEY_MAX_KEYS`); further requests are
+    refused."""
     dfx_key_max_usd_per_day: int = 500
     """USD of room the issuer grants all its keys together per UTC day at most (`DFX_KEY_MAX_USD_PER_DAY`): new limits
     and raises beyond it wait for the next day (ADR-081 section 7)."""

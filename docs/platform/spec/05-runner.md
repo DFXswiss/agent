@@ -1991,11 +1991,11 @@ cause,blocker}` (08-monitoring.md section 3), alert after 30 minutes.
   without headroom is not listed) and `dfx_keys.keys` in its device state.
 - **Issuing**: per request the issuer deletes a key left over for the same request (by name), creates one key named
   `dfx-` + the whole request ID (the first characters of a UUIDv7 are its time part and would not tell requests
-  apart) with `limit` = `min(headroom_usd, cap)`, seals it with HPKE to the device's `device_kem`, signs the envelope
+  apart) with `limit` = `min(headroom_usd, cap)`, at most the room left of the day (below), seals it with HPKE to the device's `device_kem`, signs the envelope
   with its device signing key, forgets the key and sends `dfx_key_issued`. The issuer keeps at most one live key per
   organization and device: a request for a pair that already has a live key is not answered. It keeps at most
-  `AGENT_RUNNER_DFX_KEY_MAX_PER_ORG` (50) live keys per organization and `AGENT_RUNNER_DFX_KEY_MAX_KEYS` (1000) in
-  total; further requests are refused. It touches only keys
+  `AGENT_RUNNER_DFX_KEY_MAX_PER_ORG` (50) live keys per organization and `AGENT_RUNNER_DFX_KEY_MAX_KEYS` (1000) keys in
+  total, those being revoked included until they are deleted; further requests are refused. It touches only keys
   whose name starts with `dfx-` (any other key of the provider account is never read, changed or deleted).
 - **Orphan sweep**: keys named `dfx-…` that the hub lists neither as a request nor as a key (left by a crash, a
   failover or a key the hub forgot) are deleted by the issuer, so no key outlives its listing.
@@ -2005,9 +2005,10 @@ cause,blocker}` (08-monitoring.md section 3), alert after 30 minutes.
   origin `platform` and are not charged by the hub (the provider's figures are, below).
 - **Measuring**: every 60 s the issuer reads each listed key's spend and sends the provider's cumulative figure
   `dfx_key_usage {key_ref, org_id, device_id, spent_micro_usd, at}` and sets `limit = spent + min(headroom_usd,
-  AGENT_RUNNER_DFX_KEY_MAX_HEADROOM_USD (5))`. A new key's limit and every raise count against
-  `AGENT_RUNNER_DFX_KEY_MAX_USD_PER_DAY` (500) per UTC day of the issuer (`sync_state` `dfx_key_granted`): beyond it a
-  request is refused and a raise takes only what is left, until the next day. `disabled` switches the key off at the provider, `revoke` reads the
+  AGENT_RUNNER_DFX_KEY_MAX_HEADROOM_USD (5))`. A new key's limit and every raise above the highest limit counted for
+  the key count against `AGENT_RUNNER_DFX_KEY_MAX_USD_PER_DAY` (500) per UTC day of the issuer (`sync_state`
+  `dfx_key_granted`; a raise counts before the change): beyond it a request is refused and a raise takes only what is
+  left, until the next day. Each platform device with the management key is an issuer with its own bounds. `disabled` switches the key off at the provider, `revoke` reads the
   final spend, reports it and deletes the key. The credit pause of ADR-062 §6 acts on an org device's `platform`
   sessions; sessions on own access there are never touched.
 - **Accepted limit**: the hub learns a key's spend only from the issuer's poll, so a key may spend up to its limit

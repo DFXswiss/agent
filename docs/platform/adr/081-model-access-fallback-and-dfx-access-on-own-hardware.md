@@ -271,10 +271,11 @@ operator needs one of an organization account.)
   (default 5) each, so the sum of all keys' room never exceeds the credit; the issuer caps it once more at
   `AGENT_RUNNER_DFX_KEY_MAX_HEADROOM_USD` (default 5), so a compromised hub cannot raise a limit beyond that in one
   poll. Because the next poll grants that room again on top of the spend, and the organization and device IDs of a
-  request are the hub's, the issuer also keeps two bounds of its own: at most `AGENT_RUNNER_DFX_KEY_MAX_KEYS` (default
-  1000) live keys in total (further requests are refused) and at most `AGENT_RUNNER_DFX_KEY_MAX_USD_PER_DAY` (default
-  500) of room granted to all keys together per UTC day (a new key's limit and every raise count, kept in the runner's
-  store across restarts; beyond it limits stay where they are until the next day). An exhausted organization gets `disabled: true` (switched off at the provider); a device that leaves the organization
+  request are the hub's, each issuer also keeps two bounds of its own: at most `AGENT_RUNNER_DFX_KEY_MAX_KEYS` (default
+  1000) keys in total, those being revoked included until they are deleted (further requests are refused), and at
+  most `AGENT_RUNNER_DFX_KEY_MAX_USD_PER_DAY` (default 500) of room granted to all its keys together per UTC day (a new
+  key's limit and every raise above the highest limit counted for the key count, kept in the runner's store across
+  restarts; beyond it limits stay where they are until the next day). An exhausted organization gets `disabled: true` (switched off at the provider); a device that leaves the organization
   or is removed gets `revoke: true` (the key is deleted, the hub drops the envelope).
 - **Controlled stop on own hardware**: the credit pause of ADR-062 §6 now also acts on an org device for every
   session whose access is `platform` (a DFX key); sessions on own access there are never touched.
@@ -329,8 +330,9 @@ still. The hub never sees a token, so whoever holds one names its account:
 - Guest unchanged: the runner learns the release time from the usage endpoint, not from the `429` headers (the guest
   journal carries the status only).
 - Residual risk: a compromised hub could obtain limited keys by naming a key of its own as `device_kem` – money up
-  to the issuer's room of the day (`AGENT_RUNNER_DFX_KEY_MAX_USD_PER_DAY`) for as long as it stays compromised, in at
-  most `AGENT_RUNNER_DFX_KEY_MAX_KEYS` keys, booked and visible, never content (the issuer does not hold the org log
+  to the room of the day (`AGENT_RUNNER_DFX_KEY_MAX_USD_PER_DAY`) of each platform device that holds the management
+  key, for as long as it stays compromised, in at most `AGENT_RUNNER_DFX_KEY_MAX_KEYS` keys per such device, booked
+  and visible, never content (the issuer does not hold the org log
   to check the KEM key against the device's enrolment).
 - Each device learns an exhaustion itself (one provider check at its first `429`); the limits are not shared through
   the hub.

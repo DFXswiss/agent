@@ -108,7 +108,7 @@ has no account).
 - Bounding: the hub divides the organization's balance (÷ the `platform` factor) evenly over its keys, at most
   `AGENT_HUB_DFX_KEY_HEADROOM_USD` (default 5) each, as `headroom_usd`; the issuer sets the key's provider limit to
   `spent + min(headroom_usd, AGENT_RUNNER_DFX_KEY_MAX_HEADROOM_USD (default 5))` on every poll, within its own room of
-  `AGENT_RUNNER_DFX_KEY_MAX_USD_PER_DAY` (default 500) per UTC day for all keys together. An exhausted
+  `AGENT_RUNNER_DFX_KEY_MAX_USD_PER_DAY` (default 500) per UTC day for all keys of that issuer together. An exhausted
   organization gets `disabled: true`; a device that leaves the organization or is removed gets `revoke: true`.
 
 ## 5. Device state (`GET /v1/device/state`)

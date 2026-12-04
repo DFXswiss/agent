@@ -131,9 +131,20 @@ def test_live_keys_of_the_issuer_are_bounded_in_total(store_dsn: str, tmp_path: 
                 first, _ = await issued_refs(issuing)
                 assert len(started.keys.documents()) == 2
                 assert issuing.env.log().count(f"request_refused request_id={REQUEST_THREE} reason=issuer_limit") == 1
-                # a key the hub revokes is no longer live: the waiting request is answered
+                # a key the hub lists with `revoke` counts until it is deleted at the provider
+                faults = faulty(issuing, {("DELETE", "/v1/keys/"): 500})
+                delattr(issuing.context, "dfx_key_issuer")
+                found = issuer(issuing)
                 await found.observe(issuer_state(requests, [key_entry(first, revoke=True)]))
                 await found.tick(NOW + 10)
+                await found.tick(NOW + 80)
+                assert len(await issued_refs(issuing)) == 2
+                assert started.keys.get(first) is not None
+                # deleted: the waiting request is answered
+                faults.faults = {}
+                await found.tick(NOW + 140)
+                assert started.keys.get(first) is None
+                await found.tick(NOW + 145)
                 assert len(await issued_refs(issuing)) == 3
                 assert len(started.keys.documents()) == 2
 
@@ -202,6 +213,35 @@ def test_the_room_of_a_day_bounds_every_limit(store_dsn: str, tmp_path: Path) ->
                 await again.tick(tomorrow + 61)
                 assert limit_of(issuing, ref) == 13.0
                 assert await granted_rows(issuing) == [(f"{time_text(tomorrow)[:10]} 6000000",)]
+
+    asyncio.run(main())
+
+
+def test_a_raise_counts_before_the_change_and_once(store_dsn: str, tmp_path: Path) -> None:
+    """A raise whose answer is lost counts all the same; repeating it counts nothing more."""
+
+    async def main() -> None:
+        with double() as started:
+            async with issuer_env(store_dsn, started, tmp_path) as issuing:
+                faults = faulty(issuing, {})
+                found = issuer(issuing)
+                await found.observe(issuer_state([request_entry(headroom_usd=1000.0)]))
+                await found.tick(NOW)
+                [ref] = await issued_refs(issuing)
+                key = started.keys.get(ref)
+                assert key is not None
+                started.keys.charge(key, 5.0)
+                faults.faults = {("PATCH", "/v1/keys/"): None}
+                await found.observe(issuer_state([], [key_entry(ref, headroom=1000.0)]))
+                await found.tick(NOW + 61)
+                assert limit_of(issuing, ref) == 5.0
+                day = time_text(NOW)[:10]
+                assert await granted_rows(issuing) == [(f"{day} 10000000",)]
+                assert issuing.env.log().count(f"update_failed key_ref={ref} reason=") == 1
+                faults.faults = {}
+                await found.tick(NOW + 122)
+                assert limit_of(issuing, ref) == 10.0
+                assert await granted_rows(issuing) == [(f"{day} 10000000",)]
 
     asyncio.run(main())
 

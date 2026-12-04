@@ -14,10 +14,10 @@ knows none of the items and lists no requests).
   skipped while the hub lists it. A request is refused (logged once, nothing created) while `min(headroom_usd, cap)`
   is 0 (`no_headroom`; never a key without room), while its device already has a live key the hub does not list with
   `revoke` (`device_has_key`), when its organization has `AGENT_RUNNER_DFX_KEY_MAX_PER_ORG` (default 50) live keys
-  that are not being revoked (`org_limit`), when this issuer has `AGENT_RUNNER_DFX_KEY_MAX_KEYS` (default 1000) such
-  keys in total (`issuer_limit`; the organization and device IDs are the hub's, so only this count does not depend on
-  them) and while the room of the day is used up (`day_limit`, see **Room of the day**): a compromised hub cannot
-  make the issuer create keys without bound.
+  that are not being revoked (`org_limit`), when this issuer holds `AGENT_RUNNER_DFX_KEY_MAX_KEYS` (default 1000) keys
+  in total, those being revoked included until they are deleted (`issuer_limit`; the organization and device IDs are
+  the hub's, so only this count does not depend on them) and while the room of the day is used up (`day_limit`, see
+  **Room of the day**): a compromised hub cannot make the issuer create keys without bound.
   Otherwise the issuer deletes every key named for the request (a crash between creating a key and committing its
   item left it behind), creates one key named `dfx-<request_id>` with the limit `min(headroom_usd, cap)` (at most the
   room left of the day), seals it to `device_kem`
@@ -49,10 +49,13 @@ knows none of the items and lists no requests).
 - **Room of the day**: the limit of a new key and every raise of a limit count against
   `AGENT_RUNNER_DFX_KEY_MAX_USD_PER_DAY` (default 500 USD) per UTC day of this issuer, kept in `sync_state`
   `dfx_key_granted` (`<day> <micro-USD>`), so a restart does not reset it. The cap above bounds the room of one poll,
-  which the next poll grants again on top of the spend; this sum bounds what all keys together may spend per day,
-  whatever the hub lists. A room counts once the provider accepted it (a new key with its row, a raise after the
-  change). When the room of the day is used up, a new request is refused (`day_limit`) and the limits stay where they
-  are until the next day (logged once per day, `day_limit day=<day>`); a raise takes only what is left.
+  which the next poll grants again on top of the spend; this sum bounds what all keys of this issuer together may
+  spend per day, whatever the hub lists (each platform device with the management key is an issuer with its own sum).
+  A new key counts its limit with its row; a raise counts before the change, only above the highest limit this
+  daemon counted for the key (a key never spends more than its highest limit, so a lower limit and a repeated raise
+  count nothing). When the room of the day is used up, a new request is refused (`day_limit`) and the limits stay where
+  they are until the next day (logged once per day, `day_limit day=<day>`); a raise takes only what is left. A record
+  this code did not write grants nothing until it is removed.
 
 Log lines `runner.dfxkeys ...` carry IDs, key references (the provider's key hash, not a secret), closed reasons and
 amounts, never a key, the management key or an envelope.
@@ -169,6 +172,8 @@ class KeyState:
     revoked: bool = False
     missing: bool = False
     foreign: bool = False
+    counted: int = 0
+    """The highest limit this daemon counted for the key against the room of the day (micro-USD)."""
 
 
 @dataclass
@@ -276,10 +281,12 @@ class Issuer:
         answered = {row[0] for row in rows}
         revoking = {directive.key_ref for directive in directives if directive.revoke}
         live = [(org, device) for _, org, device, key_ref in rows if key_ref not in revoking]
+        # every key not yet deleted at the provider, also one the hub lists with `revoke`
+        held = len(rows)
         for request in listed:
             if request.request_id in answered:
                 continue
-            reason = self.refusal(request, live)
+            reason = self.refusal(request, live, held)
             room = 0
             if reason is None:
                 room = min(request.headroom_micro, self.cap_micro, await self.day_left(now))
@@ -292,17 +299,18 @@ class Issuer:
                 continue
             if await self.issue(request, now, room):
                 live.append((request.org_id, request.device_id))
+                held += 1
 
-    def refusal(self, request: Request, live: list[tuple[str, str]]) -> str | None:
+    def refusal(self, request: Request, live: list[tuple[str, str]], held: int) -> str | None:
         """Why a request gets no key now (module docstring; the room of the day is checked by the caller), None when
-        it may."""
+        it may. `held` counts every key of this issuer not yet deleted, also those being revoked."""
         if min(request.headroom_micro, self.cap_micro) == 0:
             return "no_headroom"
         if (request.org_id, request.device_id) in live:
             return "device_has_key"
         if sum(1 for org, _ in live if org == request.org_id) >= self.max_per_org:
             return "org_limit"
-        if len(live) >= self.max_keys:
+        if held >= self.max_keys:
             return "issuer_limit"
         return None
 
@@ -433,33 +441,34 @@ class Issuer:
                 await self.forget(key_ref)
                 self.line(f"revoked key_ref={key_ref} spent_micro_usd={meta.usage_micro}")
                 return
-            await self.adjust(directive, meta, now)
+            await self.adjust(directive, meta, state, now)
         except ManagementError as exc:
             self.line(f"update_failed key_ref={key_ref} reason={exc.reason}")
 
-    async def adjust(self, directive: Directive, meta: KeyMeta, now: float) -> None:
+    async def adjust(self, directive: Directive, meta: KeyMeta, state: KeyState, now: float) -> None:
         changes: dict[str, Any] = {}
         if meta.disabled != directive.disabled:
             changes["disabled"] = directive.disabled
         limit = meta.usage_micro + min(directive.headroom_micro, self.cap_micro)
-        raised = 0
         if not directive.disabled and meta.limit_micro != limit:
-            # a key without a limit has no room above its spend yet
-            current = meta.usage_micro if meta.limit_micro is None else meta.limit_micro
-            if limit > current:
-                raised = min(limit - current, await self.day_left(now))
-                if raised < limit - current:
+            # the highest limit of this key that counts already: its limit at the provider (a key without one has no
+            # room above its spend yet) or a raise this daemon counted (the provider may not have applied it)
+            counted = max(meta.usage_micro if meta.limit_micro is None else meta.limit_micro, state.counted)
+            if limit > counted:
+                extra = min(limit - counted, await self.day_left(now))
+                if extra < limit - counted:
                     day = time_text(now)[:10]
                     self.once(("day_limit", day), f"day_limit day={day}")
-                limit = current + raised
+                limit = counted + extra
+                if extra:
+                    async with session(self.context.pool) as conn, conn.transaction():
+                        await self.count(conn, now, extra)
+                    state.counted = limit
             if meta.limit_micro != limit:
                 changes["limit"] = to_usd(limit)
         if not changes:
             return
         await self.management.patch(directive.key_ref, changes)
-        if raised:
-            async with session(self.context.pool) as conn, conn.transaction():
-                await self.count(conn, now, raised)
         shown = " ".join(f"{name}={str(value).lower()}" for name, value in sorted(changes.items()))
         self.line(f"updated key_ref={directive.key_ref} {shown}")
 
