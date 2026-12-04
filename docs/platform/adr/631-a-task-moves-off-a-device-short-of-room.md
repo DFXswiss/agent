@@ -4,7 +4,7 @@ Status: Proposed (2026-12-04)
 
 - [KONZEPT](../KONZEPT.md): [Idee 38](../KONZEPT.md#k-idee-38), [§7 Punkt 6](../KONZEPT.md#k-7-b6), [E-02](../KONZEPT.md#e-02), [E-35](../KONZEPT.md#e-35), [E-50](../KONZEPT.md#e-50)
 - Deviates from DESIGN.md: no
-- Summary: A task stays bound to one device with its sessions and work VMs, so a device that became short of room after the placement keeps all the load of its tasks while another device is idle. The hub moves a task to a device with room only when nothing of the task runs there - its main session is idle or suspended, or its only running turn is blocked on a work VM start - through a release request the device decides itself under the locks of prompt delivery and of the task's work VMs; the device ends the session and seals its final checkpoint first, then the next session starts on the device with room. Running turns, jobs, tool calls and operations are never ended for a move; what cannot move keeps waiting, and these exceptions are named.
+- Summary: A task stays bound to one device with its sessions and work VMs, so a device that became short of room after the placement keeps all the load of its tasks while another device is idle. The hub moves a task to a device with room only when nothing of the task runs there - its main session is idle or suspended, or its only running turn is blocked in a tool call that waits for the device's queue to start a stopped work VM again - through a release request the device decides itself under the locks of prompt delivery and of the task's work VMs; the device ends the session and seals its final checkpoint first, then the next session starts on the device with room. Running turns, jobs, tool calls and operations are never ended for a move; what cannot move keeps waiting, and these exceptions are named - among them the case of the incident, a new work VM started implicitly while its turn goes on, which is put to the owner.
 
 The owner (2026-12-04, passed on by a person): no task may wait for a VM while another device has room. (Numbered after
 its pull request, `adr/README.md`.)
@@ -36,7 +36,7 @@ What the code does today:
      after `START_JOIN_SECONDS` (15 s) and goes on in the background; after `SLOW_QUEUE_SECONDS` (60 s) the runner
      raises `runner.alert workvm_start_wait` (`workvm/service.py`, `SlowStartAlarm`).
    - The hub already learns each device's VM start queue (VM-QUEUE: `agent_runner/admission.py:353` `report`, stored
-     in `hub.device_vm_queue`, read by `agent_hub/monitoring/vm_queue.py:27` `queues`): per waiting start its kind,
+     in `hub.device_vm_queue`, read by `agent_hub/monitoring/vm_queue.py:26` `queues`): per waiting start its kind,
      `task_id`, `memory_mib`, `since` and the admission's `reason`. And it learns each work VM with its session and
      size from the metric samples (`mem_limit_bytes`, `agent_runner/metrics/outbox.py:174`; migration
      `0012_workvm_metrics`).
@@ -58,7 +58,7 @@ its bound while another device is idle, and sessions wait 15 minutes for a work 
   Nothing running is lost.
 - **C. Move the task in the middle of a turn** (as ADR-087 does for a failed device): ends running subagents, jobs
   and operations (`end_operations` cancels `test.run`s) and can repeat outward actions of the interrupted turn. Not
-  taken; section 5 is the one case close to it, and only for a turn that is blocked anyway.
+  taken; section 5 is the one case close to it, and only for a turn that is blocked in a call anyway.
 
 ## Decision (proposed)
 
@@ -84,11 +84,12 @@ Both are derived from the current inputs of the hub only (no history; every hub 
 A task moves only when all of this holds; otherwise it stays and its requests keep waiting as today:
 
 - its device is short and another device has room for it (section 1);
-- its main session is `idle` or `suspended` (section 4), or its only running turn is blocked on a work VM start
-  (section 5); no subagent of the task has a turn running;
-- no operation of the task is `accepted` or `executing` (a `test.run`, a `subagent.request`, a `human.question`, ...)
-  except the blocked `workvm.request` of section 5; no work VM job or tool call of the task runs - only the device
-  knows this and checks it when it decides (section 3);
+- its main session is `idle` or `suspended` (section 4), or its only running turn is blocked in a tool call that
+  waits for a stopped work VM to start again (section 5); no subagent of the task has a turn running - the hub
+  sees a subagent's turn late, so the device checks this too when it decides (section 3);
+- no operation of the task is `accepted` or `executing` (a `test.run`, a `subagent.request`, a `human.question`,
+  ...); no work VM job or tool call of the task runs - only the device knows this and checks it when it decides
+  (section 3);
 - it is not pinned (ADR-075 section 6), holds no dedicated Mac (ADR-325), and its main session is not the main
   orchestrator's (the exclusions of `suspend_idle`, `agent_runner/prompts/deliver.py:761`);
 - it has not moved in the last `MOVE_COOLDOWN` (30 minutes) and not more than `MOVES_PER_HOUR` (2) times in the last
@@ -105,17 +106,20 @@ A move therefore uses a request of its own:
    `release: {reason: "device_short", only_if: "idle" | "blocked", within_s: RELEASE_TIMEOUT}`. While the mark is
    set, the hub holds back new prompts for the session (stored as today) and refuses new operations of the task's
    sessions with a retryable answer that the task is moving.
-2. The device decides under the `Deliverer.lock` of the session (`agent_runner/prompts/deliver.py:243`, which
-   serialises the delivery of prompts) and the per-VM locks of the task's work VMs (`WorkVms._lock`), never under the
-   device's admission lock `slot_lock` (`agent_runner/workvm/manager.py:543`). It answers `releasing` only when all
-   of this holds at that moment, and `busy` otherwise:
-   - the exclusions of `suspend_idle` (`deliver.py:761-789`): no terminal attached to the session
-     (`agent_runner/terminal/attached.py:38` `touched()` - a person may type a turn there, E-52/E-56), no open delivery
-     row (`agent_runner/prompts/queue.py:226` `sessions_with_open_rows`, a prompt typed but not yet accepted), not the
-     main orchestrator's session;
-   - for `idle`: no turn running and no prompt accepted since the device read the request; for `blocked`: the turn's
-     one tool call in progress is the call (or the `workvm.request` operation) that waits for that work VM start
-     (section 5);
+2. The device decides under the `Deliverer.lock` (`agent_runner/prompts/deliver.py:243`, which serialises the
+   delivery of prompts and of a subagent's instructions) of every session of the task on the device, and the per-VM
+   locks of the task's work VMs (`WorkVms._lock`), never under the device's admission lock `slot_lock`
+   (`agent_runner/workvm/manager.py:543`). It answers `releasing` only when all of this holds at that moment, and
+   `busy` otherwise:
+   - the exclusions of `suspend_idle` (`deliver.py:761-789`): no terminal attached to the session - read without
+     consuming the shared record of attaches (`agent_runner/terminal/attached.py:38` `touched()` empties it for
+     `suspend_idle`; the decision keeps a record of its own) - since a person may type a turn there (E-52/E-56); no
+     open delivery row (`agent_runner/prompts/queue.py:226` `sessions_with_open_rows`, a prompt typed but not yet
+     accepted); not the main orchestrator's session;
+   - no session of the task on the device - the main session or a subagent - is `working` or `resuming` or has
+     accepted a prompt or an instruction since the device read the request, except for `blocked` the main session's
+     one turn whose one tool call in progress waits in the device's queue for a stopped work VM of the task to start
+     again (section 5);
    - no job and no other tool call runs in any work VM of the task (a job started with `wait_seconds` 0 runs on after
      its turn);
    - `within_s` has not passed since the device read the request.
@@ -155,14 +159,18 @@ waiting for the round. On `released`:
 
 A suspended session costs the least to move: no VM of it runs.
 
-### 5. A turn of the main session that is blocked on a work VM start
+### 5. A turn of the main session that is blocked in a tool call on a stopped work VM
+
+The one call that blocks a turn for minutes is a `workvm_exec` or `workvm_browse` on a **stopped** work VM: the call
+starts it again (`_call_vm` -> `_resume` -> `_queued`, `agent_runner/workvm/manager.py`) and waits inside the call in
+the device's queue, up to `WORKVM_QUEUE_SECONDS`. An implicit start of a **new** VM answers its call `starting` after
+`START_JOIN_SECONDS` (15 s) and a `workvm.request` answers `pending` after 20 s: their turns go on with other tools,
+are active and are not moved (section 6).
 
 The hub reads the VM start queue (section 1): a work start of the task that waits longer than `SLOW_QUEUE_SECONDS`.
-It sends the release request with `only_if: "blocked"`, and the device answers `releasing` only while the turn's one
-tool call in progress waits for exactly that start (the implicit start joined by the call, or the executing
-`workvm.request` operation of the session) and section 2 holds otherwise. A turn whose call already answered
-`starting` (after `START_JOIN_SECONDS`) or `pending` and that goes on with other tools is active: it is not moved, and
-its start keeps waiting (section 6).
+It sends the release request with `only_if: "blocked"`, and the device answers `releasing` only while the main
+session's one tool call in progress is the call that waits in the queue for that stopped VM, and section 2 holds
+otherwise.
 
 On `released` (the waiting start leaves the queue and its call answers that the task continues on another device) the
 hub creates the next main session at once on the device with room (booked, section 1). It takes the prompt of the
@@ -178,7 +186,9 @@ The turn is repeated from its checkpoint; outward actions it took before the wai
 These still wait while another device has room, and the owner is asked about each (open questions):
 
 - a task with any other running turn, job, tool call or operation (section 2): moving would end them;
-- a turn whose work VM start waits while the turn goes on with other tools (section 5): it is active;
+- a turn whose work VM start waits while the turn goes on with other tools (section 5): it is active. This is the case
+  of the incident of 2026-12-04 - implicit starts of new work VMs that timed out after 15 minutes - and it stays an
+  exception of this decision (open question 2);
 - a **subagent** whose work VM waits: its instruction is not a prompt event and has no `redeliver_event_id`, so a move
   would lose it; and a `subagent.request` the parent's device refuses with `capacity_exhausted` (the hub retries
   refused main sessions only, `sessions/retry.py`; such a subagent fails as today);
@@ -200,19 +210,23 @@ These still wait while another device has room, and the owner is asked about eac
   from the checkpoint as a fresh checkout with the session's own changes (as after a device failure).
 - The subagents of a moved task end with the released main session, with their own work VMs: their conversations
   end, and a later `subagent.instruct` to one of them fails; the main agent asks for new ones.
-- A main session whose turn is blocked on a work VM start continues within a few minutes on another device (the
-  session start and the checkpoint restore included) instead of failing after 15 minutes, at the cost of being
-  repeated from its checkpoint.
+- A main session whose turn is blocked in a call on a stopped work VM continues within a few minutes on another
+  device (the session start and the checkpoint restore included) instead of failing after 15 minutes, at the cost of
+  being repeated from its checkpoint.
+- The case of the incident itself - an implicit start of a new work VM while the turn goes on - is not moved by this
+  decision; its turn gets the start's `timeout` as today. The owner decides whether such a turn may be cut (open
+  question 2).
 
 ## Implementation (follow-up pull requests, after #626)
 
 1. Contracts and runner: the release request `release {reason, only_if, within_s}` in the device's desired state, the
    item `session.release {session_id, outcome}`, the transition reason `device_short`, the leaving mark of a task's
    work VM scopes; tests: `idle` answers `busy` with a terminal attached, with an open delivery row, for the
-   orchestrator, when a prompt was accepted after the request, while a job started with `wait_seconds` 0 or a tool
-   call runs; `blocked` answers `busy` when the call answered `starting` or the start got its slot; no `releasing`
-   after `within_s`; the decision never takes `slot_lock`; the `stopped` transition and the final checkpoint are in the
-   outbox before `released`.
+   orchestrator, when a prompt was accepted after the request, while a subagent of the task is `working` or accepted
+   an instruction, while a job started with `wait_seconds` 0 or a tool call runs; the decision does not consume the
+   record of attaches `suspend_idle` reads; `blocked` answers `releasing` only for a call that waits to start a
+   stopped VM and `busy` once the start got its slot; no `releasing` after `within_s`; the decision never takes
+   `slot_lock`; the `stopped` transition and the final checkpoint are in the outbox before `released`.
 2. Hub: the mark `release_requested` with its target, `RELEASE_TIMEOUT`, held-back prompts and refused operations,
    carry-over's stop query leaving out `device_short`, `short` / `room` in #626's terms from VM-QUEUE and the work VM
    samples with every open mark booked, the job `capacity.rebalance`, the prompt path of section 4, the move of
@@ -231,5 +245,7 @@ These still wait while another device has room, and the owner is asked about eac
 
 1. Is the restart of a blocked turn from its checkpoint (section 5) acceptable, given that outward actions before the
    wait may be repeated and the slots of its operations are freed? Or should such a turn rather wait for its device?
-2. The exceptions of section 6: may they keep waiting, or should, for example, a test run start on another device?
+2. The exceptions of section 6: may they keep waiting? In particular the case of the incident - a turn that goes on
+   while its new work VM waits: may the hub cut such a turn (end it and repeat it from its checkpoint on a device with
+   room), or does it wait? And should, for example, a test run start on another device?
 3. Should the person see a move on the task page beforehand ("Move to a device with room")?
