@@ -5,12 +5,7 @@ Status: Accepted (2026-12-04); amends [ADR-352](352-base-into-task-branches-in-s
 
 - [KONZEPT](../KONZEPT.md): [E-19](../KONZEPT.md#e-19), [E-50](../KONZEPT.md#e-50)
 - Deviates from DESIGN.md: no
-- Summary: The hub assigns every linked pull request of every open task - whatever opened or linked it - to the device
-  of the task's newest main session, in whatever state that session is. That device reads the pull request's merge
-  state every keeper tick, reports it to the hub (`pr_link_watch`, shown by `pr list`/`pr show`), and tells the
-  session of a new conflict: through the keeper while it is idle or suspended, held by the guest until the next step
-  while it works, and - for a session that failed or stopped - through the hub, which keeps the sealed notice and
-  starts a new main session of the open task to take it. A closed task is never reopened.
+- Summary: The hub assigns every linked pull request of every open task - whatever opened or linked it - to the device of the task's newest main session, in whatever state that session is. That device reads the pull request's merge state every keeper tick, reports it to the hub (`pr_link_watch`, shown by `pr list`/`pr show`), and tells the session of a new conflict: through the keeper while it is idle or suspended, held by the guest until the next step while it works, and - for a session that failed or stopped - through the hub, which keeps the sealed notice and starts a new main session of the open task to take it. A closed task is never reopened.
 
 The owner, 2026-12-04: "stelle bitte sicher dass alle claude sessions die an einem pr arbeiten der conflicts hat
 darüber informiert werden. diese informierung soll vollautomatisch mittels geeigneter mechanismen zentral auf
