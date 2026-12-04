@@ -9,11 +9,15 @@ import secrets
 import uuid
 from dataclasses import replace
 
+import psycopg
+import pytest
+
 from agent_core.signing import b64url_encode
 from agent_hub.auth.ceremonies import credential_reference
 from agent_hub.crypto.bundle import RECOVERY_SLOT, passkey_slot, seal_bundle
 from agent_hub.crypto.kdf import kek_from_recovery_code
 from agent_hub.crypto.recovery import generate_recovery_code, recovery_id
+from agent_hub.push import store
 from agent_hub.stream.publish import MemoryPublisher
 from tests.platform.hub.agents.support import TestAgent, agent_row, rows, stored_agent
 from tests.platform.hub.auth.authenticator import Account, FakeBrowser, new_invite, seed_invite
@@ -96,6 +100,32 @@ def test_the_agent_removes_a_passkey_and_the_user_is_notified(browser: FakeBrows
         )
     assert browser_removal.delete(f"/v1/passkeys/{b64url_encode(third)}").status_code == 200
     assert notices(hub, account.user_id) == [ref]
+
+
+def test_a_count_that_fails_after_the_commit_never_fails_the_request(
+    browser: FakeBrowser, published: MemoryPublisher, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    """The unread count of the frames is read after the commit: when that read fails, the committed request still
+    answers 200, the row is stored and listed, and only the frame is left out (logged)."""
+    hub = browser.hub
+    account, agent = account_agent(browser)
+
+    def broken(_connection: object, _user: object) -> int:
+        raise psycopg.OperationalError("the database went away")
+
+    monkeypatch.setattr(store, "unread", broken)  # the count `publish_rows` reads after the commit
+    second = secrets.token_bytes(16)
+    with hub.pool.connection() as connection:
+        connection.execute(
+            "INSERT INTO hub.passkey (credential_id, user_id, public_key, created_at, last_used_at)"
+            " SELECT %s, user_id, public_key, created_at, last_used_at FROM hub.passkey WHERE credential_id = %s",
+            (second, account.credential_id),
+        )
+    response = agent.client(hub).delete(f"/v1/passkeys/{b64url_encode(second)}")
+    assert (response.status_code, response.json()) == (200, {})
+    assert notices(hub, account.user_id) == [f"passkey_removed:{agent.agent_id}:{credential_reference(second)}"]
+    assert live(published) == []
+    assert "the unread count could not be read" in caplog.text
 
 
 def test_the_agent_replaces_the_recovery_code_with_its_signed_request(

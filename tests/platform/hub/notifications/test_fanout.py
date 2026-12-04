@@ -77,7 +77,9 @@ def test_the_count_of_a_frame_is_read_after_the_commit(
     with hub.pool.connection() as connection:
         connection.execute(insert, (new_id(), reader.id, board.scene.org, hub.clock()))
     with hub.pool.connection() as writing, writing.transaction():
-        written = rules.row(writing.execute(insert, (new_id(), reader.id, board.scene.org, hub.clock())).fetchone())
+        found = writing.execute(insert, (new_id(), reader.id, board.scene.org, hub.clock())).fetchone()
+        assert found is not None
+        written = rules.row(found)
         assert store.unread(writing, UUID(reader.id)) == 2  # what the writing transaction sees
         # meanwhile the reader marks every row read (the row being written is not committed yet)
         assert reader.browser.post("/v1/notifications/read", json={"all": True}).json() == {"unread": 0}

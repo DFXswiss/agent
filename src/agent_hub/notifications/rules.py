@@ -544,12 +544,18 @@ def publish_rows(rows: Iterable[Notification], pool: Any) -> None:
     frame (`Notification.frame`, the number the bell shows as it is) and the push payload carry that same number. An
     account notification (no org, KOR-24) reaches only the streams opened with `account=1` (`agent_hub.stream.sse`). The
     rows of the pushed kinds also go to the recipient's installed apps as push notifications (`agent_hub.push.sender`).
-    It reads the database: call it off the event loop (`publish_rows_async`)."""
+    It reads the database: call it off the event loop (`publish_rows_async`). The rows are committed already, so a count
+    that cannot be read is logged and the frames and pushes are left out (a frame needs the count; the rows stay in the
+    list and the bell's next `GET /v1/me`): it never turns the committed request into an error."""
     listed = list(rows)
     if not listed:
         return
-    with pool.connection() as connection:
-        counts = {recipient: store.unread(connection, recipient) for recipient in {n.recipient_id for n in listed}}
+    try:
+        with pool.connection() as connection:
+            counts = {recipient: store.unread(connection, recipient) for recipient in {n.recipient_id for n in listed}}
+    except Exception:  # after the commit: a failing announcement never turns the request into an error
+        LOG.error("notification frames not sent: the unread count could not be read", exc_info=True)
+        return
     counted = [replace(notification, unread=counts[notification.recipient_id]) for notification in listed]
     for notification in counted:
         publish(Audience("user", notification.recipient_id), "notification", notification.frame())

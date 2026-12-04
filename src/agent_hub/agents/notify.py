@@ -25,10 +25,12 @@ import psycopg
 
 from agent_hub.audit.chain import ACTING_AGENT
 from agent_hub.notifications.rules import COLUMNS, Notification, new_id, row
-from agent_hub.notifications.view import ACCOUNT_ACTIONS as ACTIONS
-from agent_hub.notifications.view import ACCOUNT_TARGET_RE as _TARGET_RE
+from agent_hub.notifications.view import ACCOUNT_ACTIONS, ACCOUNT_TARGET_RE
 
 KIND = "agent.account_change"
+ACTIONS = ACCOUNT_ACTIONS
+"""The account-changing actions (one list with the hub's split of the reference, `agent_hub.notifications.view`)."""
+_TARGET_RE = ACCOUNT_TARGET_RE
 
 
 def _insert(
