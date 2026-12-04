@@ -1455,7 +1455,13 @@ the pool whose binding ended, and for any other access. Deltas of different subs
   and then resumes it. The resume takes the new model (`--resume` with the new `--model`, the same conversation). A
   `working` session finishes its turn on its model; a suspend that is refused or fails is not repeated at once for the
   same model while the session stays idle (the prompt goes to it on its model; the idle rule applies). A cleared task
-  model (the person's default, not required) changes nothing for a running session.
+  model (back to the person's default, not required) applies from the next turn the same way: when the entry names
+  another model or requirement than the session's last resolution on this daemon was made with and the session's
+  access kind would resolve it to another model than it runs (the catalog's choice for that kind, the operator pool
+  as `subscription`, Claude Code's default without `--model` included); the resume stores exactly that model, so it
+  never repeats. A session whose last resolution this daemon does not know (resolved before a restart) keeps its model
+  until its next resume. The runner announces `task.model` (`Agent-Features`): it reads `model_required` and runs a
+  task's model as a required model (ADR-641).
 - Prompts of the platform (PROMPT-UNDELIVERED): the branch keeper (`github.keeper`) never resumes a session or hands
   over its notice while a prompt of a person waits for it - routed, or stored for the task and still on its way
   (60 s); the delivery resumes the session for the instruction and hands it over first. The wake of a working mode's
@@ -1916,8 +1922,12 @@ cause,blocker}` (08-monitoring.md section 3), alert after 30 minutes.
   whole). A session with a required model also counts the week of that model's family (ADR-641 §6): an own
   subscription or operator file whose latest reading shows a `weekly:<name>` window naming the family word
   (`fable`, `opus`, `sonnet`, `haiku`) that the model ID names too at `used_percent >= 100` with `resets_at` in the
-  future is skipped for that model - nothing is marked - and the latest such `resets_at` is its release time in the
-  wait (a used-up file: the later of both). Sessions without a required model count the whole windows only. A read the endpoint
+  future - or without a known `resets_at`: then released at the reading's time plus 900 s, the probe time of an
+  unknown release - is skipped for that model - nothing is marked - and the latest such release is its release time
+  in the wait (a used-up file: the later of both). A running session on such an access (a required model: the task's
+  or a subagent's own) is handled as on a used-up access (Order, Wait and §10.7 steps of `model_fallback`: another
+  operator file with that week left by its renewal, else moved, paused or waiting until that release), because
+  Claude Code would change the model itself. Sessions without a required model count the whole windows only. A read the endpoint
   does not answer (another status, its own `429` too, a malformed document, a transport error) is repeated by the step
   `model_fallback` until it is answered or 900 s passed since the first unanswered read; every read keeps the wait the
   endpoint demands (after its own `429` `max(Retry-After, 300 s)` as in §10.6, else 60 s). Not readable, or

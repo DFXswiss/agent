@@ -2,7 +2,8 @@
 The hub names it in the session's entry (`model_required`); the main session starts on it or not at all, a subagent
 that names no model of its own runs on it (from the parent's entry until the hub lists the subagent), one that names
 its own keeps it, and a subscription whose latest reading shows the week of that model's family used up is skipped
-for it until that week's reset - which is the release time of the main session's wait."""
+for it until that week's reset - which is the release time of the main session's wait. A running session on such a
+subscription moves to another file with the week left, or waits like on a used-up access."""
 
 from __future__ import annotations
 
@@ -11,7 +12,9 @@ from collections.abc import Awaitable, Callable
 from pathlib import Path
 from typing import Any
 
-from agent_runner.model import access, limits, operator, policy
+import pytest
+
+from agent_runner.model import access, fallback, gateways, limits, operator, pauses, policy
 from agent_runner.model.limits import EXHAUSTED, Limit
 from agent_runner.prompts.resume import desired_of
 from agent_runner.quota.reader import Reading
@@ -58,8 +61,9 @@ def credential_of(found: FKit, sid: str) -> str:
     return str([credential["auth_value"] for given, credential in found.credentials() if given == sid][-1])
 
 
-async def week_used_up(found: FKit, key: str, until: float, name: str = "weekly:Sonnet") -> None:
-    """The latest reading of `key`: the week of `name` used up until `until`, the whole windows free."""
+async def week_used_up(found: FKit, key: str, until: float | None, name: str = "weekly:Sonnet") -> None:
+    """The latest reading of `key`: the week of `name` used up until `until` (None: no known reset), the whole windows
+    free."""
     windows = (window("five_hour", 10, AT + HOUR), window("seven_day", 5, AT + 7 * 24 * HOUR), window(name, 100, until))
     await limits.apply(found.context, key, Reading(True, windows, T0))
 
@@ -183,6 +187,77 @@ def test_a_used_up_model_week_skips_the_subscription_and_waits_for_its_reset(sto
         assert again.label == "subscription"
 
     run(store_dsn, tmp_path, body, desired_state=state(task_entry(consent=True)))
+
+
+async def running_on(found: FKit, n: int = 1, **over: Any) -> str:
+    """A main session of a task whose model is Sonnet, started and in a turn."""
+    assert (await Starter(found.kit.session_env).start(parsed(task_entry(n, **over)))).started, found.log()
+    await found.state(session_id(n), "working")
+    found.guest.calls.clear()
+    return session_id(n)
+
+
+def controls(found: FKit, sid: str) -> list[str]:
+    return [value[1] for name, value in found.guest.calls if name == "control" and value[0] == sid]
+
+
+@pytest.mark.parametrize("reset", [AT + HOUR, None], ids=["known-reset", "unknown-reset"])
+def test_a_running_session_waits_when_its_model_week_is_used_up(
+    store_dsn: str, tmp_path: Path, reset: float | None
+) -> None:
+    """ADR-641 section 6 for a running session: Claude Code would change the model itself, so the used-up week of the
+    required model's family is a used-up access (ADR-081 section 3); a week without a known reset blocks until the
+    probe time of an unknown release."""
+
+    async def body(found: FKit) -> None:
+        sid = await running_on(found)
+        # a session of another task on Sonnet as the person's preference: no required model
+        other = desired(2, task_id=session_id(7), model_id_pref=SONNET)
+        assert (await Starter(found.kit.session_env).start(other)).started, found.log()
+        await found.state(session_id(2), "working")
+        found.guest.calls.clear()
+        await week_used_up(found, OWN, reset)
+        await fallback.run_once(found.deliverer)
+        assert controls(found, sid) == ["interrupt", "suspend"]
+        assert controls(found, session_id(2)) == []  # the whole windows only: it goes on
+        release = T0 + limits.PROBE_S if reset is None else reset
+        pause = await found.pause_row(sid)
+        assert pause is not None
+        assert pause.until is not None
+        assert (pause.kind, pause.until.timestamp()) == (pauses.WAIT, release)
+        found.wall.now = release  # the week is reset (or the probe time came)
+        await fallback.run_once(found.deliverer)
+        assert found.guest.texts() == [fallback.AVAILABLE]
+        assert await found.pause_row(sid) is None
+
+    run(store_dsn, tmp_path, body, desired_state=state(task_entry()))
+
+
+def test_a_running_session_on_an_operator_file_moves_to_one_with_its_week_left(store_dsn: str, tmp_path: Path) -> None:
+    async def body(found: FKit) -> None:
+        senv = found.kit.session_env
+        sid = await running_on(found)
+        assert found.pool.bindings == {sid: "a"}
+        await week_used_up(found, limits.operator_key("a"), AT + HOUR)
+        # another file has the week of Sonnet left: the renewal moves the session there, nothing pauses
+        await fallback.run_once(found.deliverer)
+        assert controls(found, sid) == []
+        assert await found.pause_row(sid) is None
+        await gateways.refresh(senv, await found.stored(sid))
+        assert [c["auth_value"] for _s, c in found.credentials()] == [f"Bearer {token(2)}"]
+        assert found.pool.bindings == {sid: "b"}
+        # its week is used up as well: no file has it left, the session waits for the earliest reset
+        await week_used_up(found, limits.operator_key("b"), AT + 2 * HOUR)
+        await gateways.refresh(senv, await found.stored(sid))
+        assert found.pool.bindings == {sid: "b"}  # the gateway keeps what it holds
+        await fallback.run_once(found.deliverer)
+        assert controls(found, sid) == ["interrupt", "suspend"]
+        pause = await found.pause_row(sid)
+        assert pause is not None
+        assert pause.until is not None
+        assert pause.until.timestamp() == AT + HOUR
+
+    run(store_dsn, tmp_path, body, own=False, desired_state=state(task_entry()))
 
 
 def test_a_waiting_subagent_on_a_used_up_model_week_fails_as_any(store_dsn: str, tmp_path: Path) -> None:

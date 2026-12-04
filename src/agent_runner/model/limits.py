@@ -28,12 +28,15 @@ are required for this model"; per access key, model and the identity of the cont
 (`five_hour`, `seven_day`; a per-model `weekly:<model>` window does not, Claude Code changes the model itself); the
 access is used up when one of them reports `used_percent >= 100` with `resets_at` in the future, until the latest
 such `resets_at`. This holds for every session. A session with a required model (`Desired.model_required`, ADR-641
-section 6) counts besides the week of that model's family: `model_week_until(windows, model, now)` is the latest
-future `resets_at` of a `weekly:<name>` window at `used_percent >= 100` whose name contains the family word (`FAMILIES`:
-fable, opus, sonnet, haiku) that the model ID contains too, and `Limits.week_until(key, model)` applies it to the latest
-reading of an access; such an access is skipped for that model until then (`model.access`, `model.operator`), without
-a mark of the whole access. `fullest(windows)` is the highest `used_percent` of those windows (the operator pool
-chooses the file with the most room first).
+section 6) counts besides the week of that model's family: `model_week_until(windows, model, now, fetched_at)` is the
+latest future release of a `weekly:<name>` window at `used_percent >= 100` whose name contains the family word
+(`FAMILIES`: fable, opus, sonnet, haiku) that the model ID contains too - its `resets_at`, or for such a window without
+a known reset `fetched_at + PROBE_S` (it blocks like the hub's `quotas.subscription_state` with a family; the probe
+time of an unknown release, so the access is tried again once a newer reading may tell) -, and
+`Limits.week_until(key, model)` applies it to the latest reading of an access. Such an access is skipped for that model
+until then (`model.access`, `model.operator`), and a running session on it is handled as on a used-up access
+(`Limits.used_up`, `model.fallback`), without a mark of the whole access. `fullest(windows)` is the highest
+`used_percent` of those windows (the operator pool chooses the file with the most room first).
 """
 
 from __future__ import annotations
@@ -140,7 +143,17 @@ class Limits:
         reading = self.readings.get(key)
         if model is None or reading is None or not reading.readable:
             return None
-        return model_week_until(reading.windows, model, self.wall() if now is None else now)
+        return model_week_until(reading.windows, model, self.wall() if now is None else now, reading.fetched_at)
+
+    def used_up(self, key: str, model: str | None) -> Limit | None:
+        """The access `key` used up for a running session on `model` (None: no required model): its `exhausted` row
+        (`active`), or the week of the model's family (`week_until`) when that ends later - then a limit that is not
+        stored (ADR-641 section 6)."""
+        limit = self.active(key)
+        weekly = self.week_until(key, model)
+        if weekly is None or (limit is not None and limit.until is not None and limit.until >= weekly):
+            return limit
+        return Limit(key=key, kind=EXHAUSTED, until=weekly, readable=True, limited_at=self.wall())
 
     def blocks(self) -> dict[str, str]:
         """Operator file name -> identity text of the persisted `401`/`403` blocks."""
@@ -261,13 +274,14 @@ def family(model: str) -> str | None:
     return next((word for word in FAMILIES if word in lowered), None)
 
 
-def model_week_until(windows: Iterable[Mapping[str, Any]], model: str, now: float) -> float | None:
-    """The release of the week of `model`'s family when a reading shows it used up (module docstring), else None."""
+def model_week_until(windows: Iterable[Mapping[str, Any]], model: str, now: float, fetched_at: float) -> float | None:
+    """The release of the week of `model`'s family when a reading taken at `fetched_at` shows it used up (module
+    docstring: a window without a known reset is released at `fetched_at + PROBE_S`), else None."""
     word = family(model)
     if word is None:
         return None
     found = [
-        when
+        fetched_at + PROBE_S if when is None else when
         for window in windows
         for name in [window.get("window")]
         if isinstance(name, str)
@@ -275,9 +289,9 @@ def model_week_until(windows: Iterable[Mapping[str, Any]], model: str, now: floa
         and word in name[len(MODEL_WEEK) :].lower()
         and window.get("used_percent", 0) >= 100
         for when in [resets(window)]
-        if when is not None and when > now
     ]
-    return max(found) if found else None
+    later = [when for when in found if when > now]
+    return max(later) if later else None
 
 
 def fullest(windows: Iterable[Mapping[str, Any]]) -> float | None:

@@ -123,6 +123,10 @@ class Provisions:
     locks: dict[str, asyncio.Lock] = field(default_factory=dict)
     """One lock per session: renewal and withdrawal of a session never interleave (`model.gateways`)."""
     withdrawn: set[str] = field(default_factory=set)
+    models: dict[str, tuple[str | None, bool]] = field(default_factory=dict)
+    """Session ID -> `(model_id_pref, model_required)` its last resolution was made with (`resolve`): the next turn of
+    a running main session changes its model only when its entry names another one since (`prompts.deliver`, ADR-641
+    section 3). Unknown after a restart of the daemon - such a session then keeps its model until its next resume."""
 
     def lock(self, session_id: str) -> asyncio.Lock:
         return self.locks.setdefault(session_id, asyncio.Lock())
@@ -580,6 +584,7 @@ async def resolve(env: Any, desired: Desired) -> Resolved:
         resolved = replace(await build(), wait=wait)
     if env.context is not None:
         provisions(env.context).stamps[desired.session_id] = resolved.stamp
+        provisions(env.context).models[desired.session_id] = (desired.model_id_pref, desired.model_required)
         # a new provisioning: a withdrawal of the former access no longer applies (`model.gateways`)
         provisions(env.context).withdrawn.discard(desired.session_id)
         if resolved.stamp.operator is None:

@@ -6,9 +6,12 @@ refused suspend are left alone without a loop."""
 
 from __future__ import annotations
 
+from dataclasses import replace
 from typing import Any
 
 from agent_runner.guestlink.errors import GuestRefused
+from agent_runner.model import access
+from agent_runner.prompts.deliver import DEFAULT_TARGET
 from agent_runner.terminal import attached
 
 from ..reconcile.rig import Rig
@@ -20,7 +23,7 @@ PRO = "deepseek/deepseek-v4-pro"
 """The task's new model: allowed for the `platform` access the sessions of the prompt kit run on (with `MODEL`)."""
 
 
-def task_state(*numbers: int, model: str = PRO, required: bool = True) -> dict[str, Any]:
+def task_state(*numbers: int, model: str | None = PRO, required: bool = True) -> dict[str, Any]:
     """The device state: the sessions `numbers` of a task whose model is `model` (ADR-641 section 2)."""
     return {
         "sessions": [
@@ -95,7 +98,10 @@ def test_a_prompt_to_an_idle_session_on_another_model_suspends_and_resumes_it_fi
     run(rig, body)
 
 
-def test_a_cleared_task_model_changes_nothing_for_a_running_session(rig: Rig) -> None:
+def test_a_session_whose_resolution_this_daemon_does_not_know_keeps_its_model(rig: Rig) -> None:
+    """A session resolved by an older runner or before a restart of the daemon: its entry names a preference only (no
+    task model), so nothing tells that it changed - it keeps its model until its next resume."""
+
     async def body(env: Any) -> None:
         pk = await setup(env, idle_seconds=60)
         sid = await pk.add_session(state="idle")
@@ -108,6 +114,74 @@ def test_a_cleared_task_model_changes_nothing_for_a_running_session(rig: Rig) ->
         assert suspends(pk, sid) == 0
         assert created(pk) == []
         assert pk.guest.sent() == [event_id]
+
+    run(rig, body)
+
+
+async def turn(env: Any, pk: PKit, sid: str, seq: int) -> None:
+    """A prompt to the session, delivered (a resume first when it is suspended), accepted, and the turn's end."""
+    event_id = add_prompt(env, seq, f"p{seq}")
+    await pull(env)
+    await pk.route(sid, seq, event_id)
+    await pk.deliverer.advance(sid)
+    await pk.journal(sid, state="prompt_accepted", prompt_id=event_id, at=AT)
+    await pk.journal(sid, state="idle", at=AT)
+
+
+def test_a_cleared_task_model_applies_from_the_next_turn_without_a_loop(rig: Rig) -> None:
+    async def body(env: Any) -> None:
+        pk = await setup(env, idle_seconds=60)
+        senv = pk.kit.session_env
+        sid = await pk.add_session(state="idle")
+        senv.desired = task_state(1)  # the task's model
+        await pk.deliverer.suspend_idle()
+        await turn(env, pk, sid, 1)
+        assert (await pk.session(sid)).model_id == PRO
+        assert access.provisions(env.context).models[sid] == (PRO, True)  # what the resume resolved with
+        # the task's model is cleared: the person's default (none) - the platform access resolves it to its default
+        senv.desired = task_state(1, model=None, required=False)
+        await pk.deliverer.suspend_idle()
+        assert suspends(pk, sid) == 2
+        assert any(f"model_switch session_id={sid} model={MODEL} at=idle" in line for line in pk.lines)
+        await turn(env, pk, sid, 2)
+        assert [request["model"]["model_id"] for request in created(pk)] == [PRO, MODEL]
+        assert (await pk.session(sid)).model_id == MODEL
+        assert access.provisions(env.context).models[sid] == (None, False)
+        # the resume stored what the comparison expects: no further switch
+        await pk.deliverer.suspend_idle()
+        assert suspends(pk, sid) == 2
+        assert (await pk.session(sid)).state == "idle"
+
+    run(rig, body)
+
+
+def test_what_a_cleared_or_unchanged_entry_switches_to(rig: Rig) -> None:
+    async def body(env: Any) -> None:
+        pk = await setup(env, idle_seconds=60)
+        senv = pk.kit.session_env
+        deliverer = pk.deliverer
+        models = access.provisions(env.context).models
+        sid = await pk.add_session(state="idle")
+        session = await pk.session(sid)
+        # the entry names what the session was resolved with: nothing to change
+        models[sid] = (PRO, False)
+        senv.desired = task_state(1, required=False)
+        assert deliverer._new_model(session) is None
+        # another preference that the access kind resolves to the model it runs: nothing either
+        models[sid] = (PRO, True)
+        senv.desired = task_state(1, model="claude-opus-5-5", required=False)
+        assert deliverer._new_model(session) is None
+        # Claude Code's default (no `--model`) on a subscription: the sentinel, tried once
+        on_opus = replace(session, model_access="subscription", model_id="claude-opus-5-5")
+        models[sid] = ("claude-opus-5-5", True)
+        senv.desired = task_state(1, model=None, required=False)
+        assert deliverer._new_model(on_opus) == DEFAULT_TARGET
+        deliverer.switched[sid] = DEFAULT_TARGET
+        assert deliverer._new_model(on_opus) is None
+        # a required entry without a model, a session without a resolved access: nothing
+        senv.desired = task_state(1, model=None)
+        assert deliverer._new_model(session) is None
+        assert deliverer._new_model(replace(session, model_access=None)) is None
 
     run(rig, body)
 

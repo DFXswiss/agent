@@ -71,7 +71,9 @@
   the same at once for the idle sessions of a VM that moves to the newest golden (HOT-38, `prompts/vm_retire.py`).
   Neither touches a session a person's terminal is attached to (`terminal.attached`, KONZEPT E-56).
 - **The task's model from the next turn** (ADR-641 section 3, `_new_model`): a main session whose entry in the device
-  state requires a model (`model_required`) other than the one it runs on (`LocalSession.model_id`) is suspended by
+  state requires a model (`model_required`) other than the one it runs on (`LocalSession.model_id`) - or, once the
+  task's model was cleared, names another model than its last resolution was made with and would resolve to another
+  model than it runs (`selection.choose_model` for its access kind; Claude Code's default included) - is suspended by
   `suspend_idle` at once, without waiting for `SESSION_IDLE_SECONDS`, when it is suspendable without an open prompt -
   with the same exceptions (the main orchestrator's session, a person's terminal); a prompt that reaches such an
   `idle` session first suspends and then resumes it (`_send_ready`, `_resume_then_send`), so the resume runs the new
@@ -105,6 +107,7 @@ from agent_runner.billing import pause
 from agent_runner.errors import RunnerError
 from agent_runner.guestlink.errors import GuestError, GuestRefused
 from agent_runner.inbox.pull import load_cursors
+from agent_runner.model import access, selection
 from agent_runner.orchestrator import store as orchestrator_store
 from agent_runner.orgs import audit
 from agent_runner.orgs.keys import load_scope_key
@@ -145,6 +148,8 @@ RESUMABLE = frozenset({"suspended", "resuming"})
 SUSPENDABLE = frozenset({"idle", "prompt_delivering"})
 """States of a main session without an open prompt that `suspend_idle` suspends after the idle time (module
 docstring)."""
+DEFAULT_TARGET = "(default)"
+"""The model of a switch to Claude Code's default (no `--model`) in `switched` and the log: never a model ID."""
 WAITING_TERMINAL = guest_features.Change("ADR-544")
 """The guest change that suspends a session waiting in its terminal (`prompt_delivering`); an older guest refuses it."""
 ENDED = frozenset({"stopping", "stopped", "failed"})
@@ -243,7 +248,8 @@ class Deliverer:
         self.interrupted: dict[str, float] = {}
         """Per session the device time of the last interrupt this daemon carried out (`control`, `interrupts`)."""
         self.switched: dict[str, str] = {}
-        """Per idle main session the task's model a suspend for the next turn was tried for (`_new_model`, ADR-641
+        """Per idle main session the model (`DEFAULT_TARGET` for Claude Code's default) a suspend for the next turn was
+        tried for (`_new_model`, ADR-641
         section 3): one that was refused or failed is not tried again at once for the same model while the session
         stays idle; the idle rule still applies."""
 
@@ -623,11 +629,12 @@ class Deliverer:
         return False
 
     async def _send_ready(self, session: LocalSession, head: queue.Delivery, opened: Opened | None = None) -> None:
-        """Hand the prompt to a session ready for it. An `idle` main session whose task's model changed (`_new_model`,
-        ADR-641 section 3) is first suspended and then resumed on that model (`_resume_then_send`: `claude --resume`
-        with the new `--model`) - not one a person's terminal is attached to, nor the main orchestrator's session. A
-        suspend that is refused or fails hands the prompt over on the session's model; it is not tried again at once
-        (`switched`). The caller holds the session's lock (`advance`)."""
+        """Hand the prompt to a session ready for it. An `idle` main session whose task's model changed or was cleared
+        (`_new_model`, ADR-641 section 3) is first suspended and then resumed on its new model (`_resume_then_send`:
+        `claude --resume` with the new `--model`, or none for Claude Code's default) - not one a person's terminal is
+        attached to, nor the main orchestrator's session. A suspend that is refused or fails hands the prompt over on
+        the session's model; it is not tried again at once (`switched`). The caller holds the session's lock
+        (`advance`)."""
         target = await self._switch_target(session)
         if target is not None:
             self.switched[session.id] = target
@@ -653,16 +660,34 @@ class Deliverer:
         return target
 
     def _new_model(self, session: LocalSession) -> str | None:
-        """The task's model a main session runs on from its next turn (ADR-641 section 3): the `model_id_pref` of its
-        entry when the entry marks it required (`model_required`; `resume.desired_of`, which a resume takes as well) and
-        it is not the model the session runs on; None otherwise, and when a switch to that model was tried already
-        while the session stayed idle (`switched`). A cleared task model (the person's default, not required) changes
-        nothing for a running session."""
+        """The model a main session runs on from its next turn (ADR-641 section 3), when it is not the one it runs on
+        (`LocalSession.model_id`); None otherwise, and when a switch to it was tried already while the session stayed
+        idle (`switched`; Claude Code's default, None, as `DEFAULT_TARGET`). Its entry (`resume.desired_of`, which the
+        resume takes as well) gives it:
+
+        - a required model (`model_required`, the task's): that model;
+        - else (the task's model was cleared: the person's default) what the resume would resolve for the session's
+          access kind (`selection.choose_model`; the operator's pool is kind `subscription`) - only when the entry
+          names another model or requirement than the session's last resolution was made with (`access.Provisions.
+          models`), so a session whose entry did not change (also one resolved by an older runner, or before a
+          restart of the daemon: unknown) never moves, and the resume stores exactly that model."""
         wanted = desired_of(self.env, session)
-        target = wanted.model_id_pref
-        if session.depth != 0 or not wanted.model_required or target is None or target == session.model_id:
+        kind = session.model_access
+        if session.depth != 0 or kind is None:
             return None
-        return None if self.switched.get(session.id) == target else target
+        if wanted.model_required:
+            if wanted.model_id_pref is None:
+                return None  # no model named: nothing to change to (its resume refuses it, `model.access.serves`)
+            target: str | None = wanted.model_id_pref
+        else:
+            resolved = access.provisions(self.env.context).models.get(session.id)
+            if resolved is None or resolved == (wanted.model_id_pref, False):
+                return None
+            target = selection.choose_model(self.env.catalog, kind, wanted.model_id_pref)
+        if target == session.model_id:
+            return None
+        label = DEFAULT_TARGET if target is None else target
+        return None if self.switched.get(session.id) == label else label
 
     async def _holds_while_working(self, session: LocalSession) -> bool:
         """The guest of the session's VM holds a prompt for a working session, tells the agent and keeps it through a

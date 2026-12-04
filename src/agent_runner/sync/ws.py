@@ -76,6 +76,7 @@ FEATURES = (
     "subscriptions.parallel",
     "vnc",
     "terminal",
+    "task.model",
 )
 """What this runner understands: `log.admit` - membership logs with `admit` entries and platform logs with
 `user_certify`/`user_decertify` (the copied verifier of `agent_runner.crypto.log`); `github.ways` - it announces the
@@ -92,7 +93,9 @@ logins of different subscriptions side by side (slot), the record's own mailbox,
 send them only to such a device; `github.enablement` - company GitHub accounts act only in the workgroups they are
 enabled for and never in a private organization (ADR-113), so the hub stores an enablement only while every device of
 the organization announced it; `terminal` - `terminal.attach`, the person's terminal on a session's tmux pane over
-SSH (ADR-544), so the agent tool's window asks only such a device and says otherwise that the device is too old."""
+SSH (ADR-544), so the agent tool's window asks only such a device and says otherwise that the device is too old;
+`task.model` - it reads `model_required` of a desired session and runs the task's model as a required model, from the
+next turn of a running session, counting the week of its model's family (ADR-641 sections 2, 3 and 6)."""
 DEVICE_FLOW = "github.device_flow"
 OAUTH_APP = "github.oauth_app"
 OPERATOR_GITHUB = "github.operator"
