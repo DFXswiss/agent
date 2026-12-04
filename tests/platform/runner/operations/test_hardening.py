@@ -1,6 +1,6 @@
 """U-RUN-operations: the pipeline never trusts the hub or the guest beyond the specification (00-overview.md section 3
 B2/B4; 05-runner.md section 12; 03-api.md sections 6.1, 9, 11, 12) - a hub that accepts a locally rejected operation,
-duplicates naming originals of other workgroups or types, guest input the store cannot keep, accepted operations the
+duplicates naming originals of other workgroups, types or requests, guest input the store cannot keep, accepted operations the
 hub has expired, store failures after an executor succeeded, executor codes outside the closed list, and the
 `operation.finished` notifier."""
 
@@ -118,18 +118,20 @@ def test_a_duplicate_for_a_locally_rejected_operation_returns_no_original_result
     run(rig, body)
 
 
-# -- H2: duplicates only within the workgroup and type -----------------------------------------------------------
+# -- H2: duplicates only within the workgroup and with the request's own dedupe tag ------------------------------
 
 
-def test_a_duplicate_of_another_workgroup_or_type_returns_nothing(rig: Rig) -> None:
+def test_a_duplicate_of_another_workgroup_type_or_request_returns_nothing(rig: Rig) -> None:
     async def body(env: Any) -> None:
         kit_, _ = await counting(env)
         sid = await kit_.session()
-        other_type = await kit_.run(sid, "task.set_title", {"title": "secret plans"})
+        other_type = await kit_.run(sid, "task.set_title", {"title": "secret plans"}, key="k-1")
+        other_request = await kit_.run(sid, "github.comment", {**PARAMS, "body": "Another comment."})
         other_wg = await kit_.run(sid, "github.comment", PARAMS)
         async with env.pool.connection() as conn:
             await conn.execute("UPDATE runner.operation SET wg_id = %s WHERE id = %s", (WG_OTHER, other_wg.id))
-        for original in (other_type.id, other_wg.id):
+        assert (other_type.state, other_request.state, other_wg.state) == ("succeeded",) * 3
+        for original in (other_type.id, other_request.id, other_wg.id):
             decision = {"state": "duplicate", "duplicate_of": original, "original": {"state": "succeeded"}}
             kit_.hub.decisions.append(decision)
             op_id = await kit_.request(sid, "github.comment", PARAMS)
@@ -145,6 +147,8 @@ def test_a_result_event_of_another_workgroup_is_not_returned(rig: Rig) -> None:
     async def body(env: Any) -> None:
         kit_, _ = await counting(env)
         sid = await kit_.session()
+        first = await kit_.run(sid, "github.comment", PARAMS)  # gives the request's tag
+        assert first.dedupe_tag is not None
         original = uuid7()
         org = env.world.orgs[ORG]
         sealed = seal(
@@ -152,7 +156,7 @@ def test_a_result_event_of_another_workgroup_is_not_returned(rig: Rig) -> None:
             "rdev",
             "operation.result",
             label="r",
-            body={"operation_id": original, "status": "succeeded", "result": {"leak": True}},
+            body={"operation_id": original, "status": "succeeded", "dedupe_tag": first.dedupe_tag, "result": {"x": 1}},
             ref=original,
         )
         env.world.add_event(WG, 2, sealed)

@@ -2375,8 +2375,11 @@ Pipeline for every `request_operation`:
    unreachable; 10 min in `received` → `expired`, `hub_unreachable`).
 6. Decision: `accepted` → execute (§12.1) with transitions `executing` → `succeeded|failed`; `duplicate` → load
    the original's `operation.result` (if the original is not final yet: wait within the MCP wait time, else return
-   `pending` with `duplicate_of`), return with `status:"duplicate"`; `denied`/`rejected` → return.
-7. Result: outbox `event` (`operation.result`) then `operation_transition`, then `POST /v1/pending/{id}/answer`.
+   `pending` with `duplicate_of`), return with `status:"duplicate"`; `denied`/`rejected` → return. The original
+   counts only when it is of the same workgroup and carries this operation's dedupe tag (its local row's tag, or the
+   `dedupe_tag` of its `operation.result`); any other original the hub names stays `pending` with `duplicate_of`.
+7. Result: outbox `event` (`operation.result`, with `dedupe_tag` when the registration had a dedupe slot) then
+   `operation_transition`, then `POST /v1/pending/{id}/answer`.
    If the MCP call already returned `pending`, a ping `operation.finished` is sent.
 
 ### 12.1 Executors (host side, REST only, no `git` binary, scratch under `tmp/op-<id>`)

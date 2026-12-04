@@ -21,6 +21,9 @@ from ..sessions.kit import ORG, TASK, WG, session_id
 from .kit import REQUESTED_AT, OKit, pull, run, setup
 
 REPO = "example-org/example-repo"
+TAG = "q2-ZbJp1y8xN0vT4kLm7Wc3sRf5Hd9Ge6Ua2Yo0PiaQ"
+"""A dedupe tag (b64u of 32 bytes) of a request."""
+OTHER_TAG = "A" * 43
 
 
 async def count(env: Any) -> int:
@@ -240,11 +243,11 @@ def test_verified_result_events_are_kept_once_per_operation(rig: Rig) -> None:
     async def body(env: Any) -> None:
         kit_ = await setup(env)
         op = uuid7()
-        result_event(kit_, 1, "r1", {"operation_id": op, "status": "succeeded", "result": {"a": 1}}, op)
-        result_event(kit_, 2, "r2", {"operation_id": op, "status": "succeeded", "result": {"a": 2}}, op)
+        result_event(kit_, 1, "r1", {"operation_id": op, "status": "succeeded", "dedupe_tag": TAG, "result": {"a": 1}}, op)
+        result_event(kit_, 2, "r2", {"operation_id": op, "status": "succeeded", "dedupe_tag": TAG, "result": {"a": 2}}, op)
         await pull(env)
         async with env.pool.connection() as conn:
-            found = await results.original_outcome(conn, env.sync.storage_key, op, wg_id=WG, op_type="github.comment")
+            found = await results.original_outcome(conn, env.sync.storage_key, op, wg_id=WG, tag=TAG)
         assert found == results.Outcome("succeeded", result={"a": 1})
         assert len(await env.rows("SELECT * FROM runner.operation_result")) == 1
 
@@ -260,6 +263,8 @@ def test_verified_result_events_are_kept_once_per_operation(rig: Rig) -> None:
         ({"status": "failed", "error": {"code": "Bad"}}, True),
         ({"status": "failed", "error": {"code": "timeout"}, "result": {}}, True),
         ({"status": "pending"}, True),
+        ({"status": "succeeded", "result": {}, "dedupe_tag": "not a tag"}, True),
+        ({"status": "failed", "error": {"code": "timeout"}, "dedupe_tag": 7}, True),
     ],
 )
 def test_invalid_result_events_are_refused_and_audited(rig: Rig, result_body: dict[str, Any], ref_same: bool) -> None:
@@ -284,6 +289,14 @@ def test_result_bodies_and_outcomes() -> None:
         results.Outcome("denied", error={"code": "rights_denied"})
     )
     assert results.outcome_of({"operation_id": op, "status": "failed", "error": "timeout"}) is None
+    # the dedupe tag is optional and, when present, exactly the b64u text of 32 bytes
+    tagged = {"operation_id": op, "status": "succeeded", "dedupe_tag": TAG, "result": {"x": 1}}
+    assert results.valid({"ref": op}, tagged)
+    assert results.outcome_of(tagged) == results.Outcome("succeeded", result={"x": 1})
+    failed = {"operation_id": op, "status": "failed", "dedupe_tag": TAG, "error": {"code": "timeout"}}
+    assert results.outcome_of(failed) == results.Outcome("failed", error={"code": "timeout"})
+    for bad in (None, 7, TAG[:-1], TAG + "A", TAG[:-1] + "B", TAG[:-1] + "="):
+        assert results.outcome_of({**tagged, "dedupe_tag": bad}) is None
 
 
 def test_original_outcomes_from_local_rows_and_stored_events(rig: Rig) -> None:
@@ -292,11 +305,10 @@ def test_original_outcomes_from_local_rows_and_stored_events(rig: Rig) -> None:
         sid = await kit_.session()
         op_id = await kit_.request(sid, "task.set_title", {"title": "x"})
         key = env.sync.storage_key
-        scope: dict[str, Any] = {"wg_id": WG, "op_type": "task.set_title"}
+        scope: dict[str, Any] = {"wg_id": WG, "tag": TAG}
         async with env.pool.connection() as conn:
+            await records.update(conn, op_id, dedupe_tag=TAG)
             assert await results.original_outcome(conn, key, op_id, **scope) is None  # received, nothing stored
-            # another type or another workgroup named by the hub: never used
-            assert await results.original_outcome(conn, key, op_id, wg_id=WG, op_type="github.comment") is None
             await records.update(conn, op_id, state="failed", error_code="timeout", retryable=True)
             assert await results.original_outcome(conn, key, op_id, **scope) == results.Outcome(
                 "failed", error={"code": "timeout", "retryable": True}
@@ -305,9 +317,15 @@ def test_original_outcomes_from_local_rows_and_stored_events(rig: Rig) -> None:
             assert await results.original_outcome(conn, key, op_id, **scope) == results.Outcome(
                 "succeeded", result={"x": 1}
             )
+            # another request's tag, another workgroup, or a request without a tag: the hub's original is never used
+            assert await results.original_outcome(conn, key, op_id, wg_id=WG, tag=OTHER_TAG) is None
+            assert await results.original_outcome(conn, key, op_id, wg_id=uuid7(), tag=TAG) is None
+            assert await results.original_outcome(conn, key, op_id, wg_id=WG, tag=None) is None
             await records.update(conn, op_id, state="executing")
         # an executing local row falls back to a stored result event (another device finished it)
-        result_event(kit_, 1, "r9", {"operation_id": op_id, "status": "succeeded", "result": {"y": 2}}, op_id)
+        result_event(
+            kit_, 1, "r9", {"operation_id": op_id, "status": "succeeded", "dedupe_tag": TAG, "result": {"y": 2}}, op_id
+        )
         await pull(env)
         async with env.pool.connection() as conn:
             assert await results.original_outcome(conn, key, op_id, **scope) == results.Outcome(
@@ -315,6 +333,25 @@ def test_original_outcomes_from_local_rows_and_stored_events(rig: Rig) -> None:
             )
             await conn.execute("UPDATE runner.operation_result SET author_sig = %s", ("A" * 43,))
             assert await results.original_outcome(conn, key, op_id, **scope) is None
+
+    run(rig, body)
+
+
+def test_a_stored_result_counts_only_with_the_requests_tag(rig: Rig) -> None:
+    async def body(env: Any) -> None:
+        kit_ = await setup(env)
+        key = env.sync.storage_key
+        tagged, other, untagged = uuid7(), uuid7(), uuid7()
+        result_event(kit_, 1, "t1", {"operation_id": tagged, "status": "succeeded", "dedupe_tag": TAG, "result": {}}, tagged)
+        result_event(
+            kit_, 2, "t2", {"operation_id": other, "status": "succeeded", "dedupe_tag": OTHER_TAG, "result": {}}, other
+        )
+        result_event(kit_, 3, "t3", {"operation_id": untagged, "status": "succeeded", "result": {}}, untagged)
+        await pull(env)
+        assert len(await env.rows("SELECT * FROM runner.operation_result")) == 3  # all kept: valid results
+        async with env.pool.connection() as conn:
+            found = [await results.original_outcome(conn, key, op, wg_id=WG, tag=TAG) for op in (tagged, other, untagged)]
+        assert found == [results.Outcome("succeeded", result={}), None, None]
 
     run(rig, body)
 

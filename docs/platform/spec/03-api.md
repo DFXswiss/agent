@@ -1123,7 +1123,9 @@ the new `source`/`scopes` fields and show such a connection as unverifiable unti
 
 Result delivery: the runner writes `operation.result` (encrypted) via the outbox, then the
 `operation_transition`, then answers the pending MCP call. For `duplicate` the runner returns the original
-operation's result (decrypted from its `operation.result` event) with `status:"duplicate"`. If the original is not yet final, the MCP call waits for it within its wait time; otherwise it returns `status:"pending"` with `duplicate_of`, and `get_operation` on the original yields the result later.
+operation's result (decrypted from its `operation.result` event) with `status:"duplicate"`. An original counts only
+when it belongs to the same workgroup and carries the duplicate's own dedupe tag (its local row's tag, or `dedupe_tag`
+of its `operation.result` event); any other original the hub names is never answered. If the original is not yet final, the MCP call waits for it within its wait time; otherwise it returns `status:"pending"` with `duplicate_of`, and `get_operation` on the original yields the result later.
 
 ## 10. Event bodies (inside the ciphertext)
 
@@ -1147,7 +1149,7 @@ operation's result (decrypted from its `operation.result` event) with `status:"d
 | `session.output` | journal body of `session.output` |
 | `session.tool` / `session.hook` / `session.file` / `session.terminal` / `session.status` | journal bodies (§7.2); `session.status` = `{state,reason,details?}` for errors and states, or `{state:"waiting",waiting_for,operation_id,operation_type,repo?,for_user?,until}` while the runner holds an operation of the session for the person who gave the instruction (§9, KOR-25, HOT-14): `waiting_for` `github_connection` (that person has no usable GitHub connection) or `github_access` (that person's connection does not reach the repository, KOR-65: with `next {action, owner, url?}`, the one step, `url` built by the runner from its configured GitHub web URL); `for_user` = that person, the acting user (05-runner.md §12 step 3; a body without it, from an older runner, means the task owner); `repo` is left out for types without one; `until` = receipt + 15 min; only platform-checked values, never text of the session |
 | `operation.params` | `{operation_id,type,params,idempotency_key?}` |
-| `operation.result` | `{operation_id,status,connection_of?,result?,error?}`; `connection_of` = the user whose own personal connection (GitHub) the executed operation used - the acting user, never anybody else (HOT-14, ADR-070) |
+| `operation.result` | `{operation_id,status,connection_of?,dedupe_tag?,result?,error?}`; `connection_of` = the user whose own personal connection (GitHub) the executed operation used - the acting user, never anybody else (HOT-14, ADR-070); `dedupe_tag` = the tag of the operation's dedupe slot (`04-crypto.md` §4.10) when its registration had one (§9 "Result delivery") |
 | `platform.read` | `{tool,arguments,result_count}` |
 
 ## 11. Error codes (HTTP status)

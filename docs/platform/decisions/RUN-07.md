@@ -83,10 +83,13 @@ Small decisions of the package that runs every `request_operation` through "regi
     `{}`.
 
 ## Duplicates and answers
-26. A duplicate's original counts only within the requesting operation's workgroup (local row: also the same type;
-    stored result event: the same workgroup), so a hub naming a foreign original never moves plaintext of another
-    workgroup into a VM (00 §3 B4). The hub's `original.result_event_id` is not compared (the workgroup check is the
-    boundary; within a workgroup the session may read the operations anyway, ADR-024). A duplicate's answer comes from the original's local row (it ran here) or its verified `operation.result` event
+26. A duplicate's original counts only within the requesting operation's workgroup and only with the requesting
+    operation's own dedupe tag (local row: its `dedupe_tag`; stored result event: the workgroup and the body's
+    `dedupe_tag`, which every result of an operation with a dedupe slot carries), so a hub naming a foreign original
+    never moves plaintext of another workgroup into a VM (00 §3 B4) and never answers a request with the result of
+    another request of the workgroup: the tag is keyed with the workgroup key and covers the type and the type's
+    dedupe fields (04-crypto.md §4.10), so only the request the hub matched counts. An operation without a tag has no
+    original. The hub's `original.result_event_id` is not compared. A duplicate's answer comes from the original's local row (it ran here) or its verified `operation.result` event
     (another device; one inbox pull per second while waiting). It waits within the MCP wait (20 s from the request);
     nothing final gives `pending` with `duplicate_of`. An original that failed gives `failed` with its error. A
     duplicate writes no event and no transition (the hub stored the decision).
