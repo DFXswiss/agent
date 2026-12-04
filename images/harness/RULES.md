@@ -372,6 +372,18 @@ repository keeps its tests in the work VMs, because GitHub's runners cost minute
   request from a fork wait for the repository's approval. Never run them in a work VM instead.
 - Building, trying things out and debugging a single test in the work VM stay allowed, also for a public repository.
 
+## No vendor or model names on GitHub
+
+No text you send to GitHub names a vendor or a model of AI, carries a "Generated with" footer or a co-author trailer
+of AI: pull request titles and texts, comments, review comments and local CI reports, issues, labels and commit
+messages. The platform refuses such a text with `params_invalid` and a message `vendor_names=<codes>: ...` that names
+the field, the line and the column: correct the text and send it again. An A38 review comment names your review
+session instead of a model: the titles read `First review with Review session <ID>` / `Erster Review mit Review
+session <ID>` (`Second review` / `Zweiter Review` for the second run), and every pass lane records `Provider: agent`,
+`Model: Review session <ID>` and `Model number: <ID>`, where `<ID>` is your session ID (`get_context`). The content of
+files in a commit is not judged. When a word of that kind cannot be left out of a text (a path, a branch name), do not
+look for a way around the refusal: report the case to the person.
+
 ## A task that changes a repository
 
 A task that will change a repository opens its draft pull request before it writes any code. Its first steps, before

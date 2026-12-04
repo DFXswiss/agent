@@ -570,7 +570,7 @@ def test_rendered_second_review_comment_is_recognized(tmp_path, monkeypatch) -> 
     assert item["kind"] == "review-2"
     assert item["defects"] == 0 and item["blocks_merge"] is False
     assert item["head"] == HEAD
-    assert item["visible"].startswith("EN:\nSecond review with Reviewer Model 2")
+    assert item["visible"].startswith("EN:\nSecond review with Review session ")  # ADR-657: never a model
     assert "<details>" not in item["visible"]
     store.close()
 

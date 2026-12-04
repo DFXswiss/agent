@@ -27,6 +27,7 @@ from agent_cli.coordinator_a38 import (
     phase_first_comment,
     phase_second_comment,
     reconcile_a38_publication_intents,
+    review_session,
     require_ready_evidence,
 )
 from agent_cli.coordinator_common import CoordinatorError
@@ -511,7 +512,10 @@ def test_second_comment_is_rendered_by_the_guard_renderer(tmp_path: Path, monkey
     assert len(rows) == 1 and rows[0]["payload"]["target"] == "pr"
     assert rows[0]["payload"][COMMENT_KIND_KEY] == A38_MODEL_SECOND_REVIEW_COMMENT
     body = rows[0]["payload"]["body"]
-    assert body.startswith("EN:\nSecond review with driver-b-model\nNo defects.")
+    # ADR-657: the title names the review session, never the model
+    session = review_session(task, second=True)
+    assert body.startswith(f"EN:\nSecond review with Review session {session}\nNo defects.")
+    assert "driver-b-model" not in body
     assert "conformity-b" in body and "logic-b" in body
     assert '"blocks_merge":false' in body and '"defects":0' in body and "Second review by @" not in body
     declaration = _validate(body, fake.head)
@@ -1482,7 +1486,8 @@ def test_render_without_a_reviewer_omits_the_reviewer_line() -> None:
     assert "Second review by @" not in body
     assert validate_declaration(declaration, head=HEAD, markdown_only=False, rules_bound=True) == []
     assert validate_visible(body, 1) == []
-    assert validate_review_record(body, declaration, rules_bound=True) == []
+    # the published record names the review session instead of the model (ADR-657)
+    assert validate_review_record(body, parse_review_block(body), rules_bound=True) == []
     with_reviewer = _render_review_comment(task, declaration, rules_bound=True, reviewer="reviewer")
     assert "Second review by @reviewer." in with_reviewer
 

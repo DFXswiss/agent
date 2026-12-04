@@ -20,6 +20,11 @@ A refusal is `params_invalid` with the pointer `/params/body` and `text_rules.me
 rejection (05-runner.md section 12 step 2), so the hub records it in the task's operations and its audit, no dedupe
 slot is taken and the corrected text can be sent at once. Nothing is rewritten. A failure to read the rule at GitHub
 is `upstream_error` (a pre-check is not retried; the session may request the operation again).
+
+Before all of this, and for every type of `TEXT_FIELDS` (also issues and commit messages), `vendor_free` refuses a
+text that names a vendor or model of AI, carries a generated-with footer or a co-author trailer of AI (ADR-657), with
+the pointer of the parameter and the place in the text; the GitHub client refuses such a text once more for every
+write request (`client.TextRefused`).
 """
 
 from __future__ import annotations
@@ -27,7 +32,7 @@ from __future__ import annotations
 import base64
 import binascii
 
-from agent_runner.github import identity, ops, precheck, text_rules
+from agent_runner.github import identity, ops, precheck, text_rules, vendor_names
 from agent_runner.github.client import GitHubClient, GitHubError
 from agent_runner.operations.extensions import CheckFailed, PrecheckRequest, PrecheckResult
 
@@ -40,8 +45,38 @@ POINTER = "/params/body"
 UNREADABLE = "The comment rules of the repository could not be read at GitHub."
 
 
+TEXT_FIELDS: dict[str, tuple[str, ...]] = {
+    COMMENT: ("body",),
+    CREATE_PULL: ("title", "body"),
+    "github.update_pull_request": ("title", "body", "labels"),
+    "github.create_issue": ("title", "body", "labels"),
+    "github.update_issue": ("title", "body", "labels"),
+    "github.commit": ("message",),
+}
+"""Every operation type a session sends a text to GitHub with, and the parameters that hold it (ADR-657; a test
+compares them with the contracts)."""
+
+
 def refused(broken: list[text_rules.Broken]) -> CheckFailed:
     return CheckFailed("params_invalid", pointers=[POINTER], message=text_rules.message(broken))
+
+
+def vendor_free(request: PrecheckRequest) -> None:
+    """Refuse a text that names a vendor or model of AI, carries a generated-with footer or a co-author trailer of AI
+    (`vendor_names`, ADR-657): `params_invalid` with the pointer of the parameter and the place in it. Pure: it runs
+    before any request to GitHub."""
+    fields = TEXT_FIELDS.get(request.operation.type, ())
+    found = vendor_names.first_refusal({name: request.params[name] for name in fields if name in request.params})
+    if found is not None:
+        name, message = found
+        raise CheckFailed("params_invalid", pointers=[f"/params/{name}"], message=message)
+
+
+async def issue_checked(request: PrecheckRequest) -> PrecheckResult:
+    """`github.create_issue` and `github.update_issue`: no vendor or model name of AI (`vendor_free`), then
+    `precheck.repo_access`."""
+    vendor_free(request)
+    return await precheck.repo_access(request)
 
 
 async def base_ref(client: GitHubClient, request: PrecheckRequest) -> str | None:
@@ -128,7 +163,8 @@ async def judge(request: PrecheckRequest) -> None:
 
 
 async def checked(request: PrecheckRequest) -> PrecheckResult:
-    """`precheck.repo_access`, then the gate (module docstring)."""
+    """No vendor or model name of AI (`vendor_free`), `precheck.repo_access`, then the gate (module docstring)."""
+    vendor_free(request)
     result = await precheck.repo_access(request)
     await judge(request)
     return result
