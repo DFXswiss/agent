@@ -32,7 +32,9 @@ back failed, 4 an image build failed (the new runner runs with the previous gold
 `release.<phase> … seconds=<n>`, the last `release.green …` or `release.red phase=… reason=… exit=…`; the same lines go
 to `/var/log/agent-runner-release.log`, and a step goes on to its end when the caller's SSH connection drops.
 
-Settings: `/usr/local/etc/agent-runner-release.conf` (root, 0644), `KEY=VALUE` lines: `RELEASE_BASE` (a directory of
+Settings: `/usr/local/etc/agent-runner-release.conf` (root, 0644), `KEY=VALUE` lines a POSIX shell reads the same way
+(no space around `=`, a value with spaces in double quotes such as `IMAGES="golden workvm"`, no `$`, backquote,
+backslash, single quote or trailing comment; anything else is `conf_invalid`): `RELEASE_BASE` (a directory of
 the runner account) and `PYTHON` (Python 3.12) are required; `EXTRAS` (default `platform,login`), `IMAGES` (default
 `golden workvm`; leave out `workvm` on a device without work VMs), `HEALTH_TIMEOUT_S` (600, the window of the own-device
 updater), `DRAIN_WAIT_S` (300, at most 900) and `REPO_URL` are optional; `DRAIN_WAIT_S` + 30 s for the daemon's stop

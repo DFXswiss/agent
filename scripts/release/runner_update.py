@@ -147,8 +147,15 @@ class Conf:
     drain_wait_s: int
 
 
+CONF_LINE = re.compile(r"""([A-Z_][A-Z0-9_]*)=(?:"([^"$`\\]*)"|([^\s"'$`\\;&|<>()]*))""")
+"""A settings line: the subset of `KEY=VALUE` a POSIX shell reads the same way (no space around `=`, a value with
+spaces in double quotes, no expansion or quoting characters), so the file means the same here and to a shell that
+sources it."""
+
+
 def load_conf(path: Path) -> Conf:
-    """`KEY=VALUE` lines (`#` comments); `RELEASE_BASE` and `PYTHON` are required, the rest has `DEFAULTS`."""
+    """`KEY=VALUE` lines (`CONF_LINE`, `#` comments); `RELEASE_BASE` and `PYTHON` are required, the rest has
+    `DEFAULTS`."""
     try:
         text = path.read_text(encoding="utf-8")
     except OSError:
@@ -158,10 +165,11 @@ def load_conf(path: Path) -> Conf:
         line = raw.strip()
         if not line or line.startswith("#"):
             continue
-        key, sep, value = line.partition("=")
-        if not sep or not re.fullmatch(r"[A-Z_]+", key.strip()):
+        found = CONF_LINE.fullmatch(line)
+        if not found:
             raise Red("conf_invalid")
-        values[key.strip()] = value.strip().strip('"')
+        key, quoted, plain = found.groups()
+        values[key] = quoted if quoted is not None else plain
     for key in ("RELEASE_BASE", "PYTHON"):
         if not values.get(key):
             raise Red("conf_invalid")

@@ -468,6 +468,23 @@ def test_the_limits_follow_the_drain_of_the_runner_and_the_defaults_keep_the_mar
     assert ru.load_conf(conf).drain_wait_s == 479
 
 
+def test_the_configuration_reads_as_a_shell_reads_it(device: FakeDevice) -> None:
+    conf = device.base.parent / "shell.conf"
+    conf.write_text(
+        '  RELEASE_BASE="/srv/run ner"\nPYTHON=/opt/py3.12\nIMAGES="golden"\nEXTRAS=platform,login\n',
+        encoding="utf-8",
+    )
+    found = ru.load_conf(conf)
+    assert (found.base, found.python, found.images, found.extras) == (
+        Path("/srv/run ner"),
+        "/opt/py3.12",
+        ["golden"],
+        "platform,login",
+    )
+    conf.write_text('RELEASE_BASE=/x\nPYTHON=p\nIMAGES="golden workvm"\n', encoding="utf-8")
+    assert ru.load_conf(conf).images == ["golden", "workvm"]
+
+
 def test_the_health_check_ends_in_time_for_the_way_back_before_the_drain_expires(device: FakeDevice) -> None:
     """A drain that took long leaves less than `HEALTH_TIMEOUT_S` of the marker: the check ends early enough that the
     way back stops the new daemon - and so ends its executors - before the marker could let them run."""
@@ -663,11 +680,21 @@ def test_preflight_is_red_before_anything_changed(device: FakeDevice, change: st
         ("RELEASE_BASE=/x\nnot a line\n", "conf_invalid"),
         ("release_base=/x\nPYTHON=p\n", "conf_invalid"),
         ("RELEASE_BASE=/x\n", "conf_invalid"),
-        ("RELEASE_BASE=/x\nPYTHON=p\nIMAGES=golden other\n", "conf_invalid"),
+        ('RELEASE_BASE=/x\nPYTHON=p\nIMAGES="golden other"\n', "conf_invalid"),
         ("RELEASE_BASE=/x\nPYTHON=p\nDRAIN_WAIT_S=soon\n", "conf_invalid"),
         ("RELEASE_BASE=/x\nPYTHON=p\nDRAIN_WAIT_S=901\nHEALTH_TIMEOUT_S=10\n", "conf_invalid"),
         ("RELEASE_BASE=/x\nPYTHON=p\nDRAIN_WAIT_S=900\n", "conf_invalid"),
         ("RELEASE_BASE=/x\nPYTHON=p\nDRAIN_WAIT_S=480\n", "conf_invalid"),  # 480 + 30 + 30 + 600 + 60 = 1200
+        # lines a shell would read differently (`CONF_LINE`)
+        ("RELEASE_BASE=/x\nPYTHON=p\nEXTRAS = platform\n", "conf_invalid"),
+        ("RELEASE_BASE=/x\nPYTHON=p\nIMAGES=golden workvm\n", "conf_invalid"),
+        ("RELEASE_BASE=/x\nPYTHON=p\nIMAGES='golden workvm'\n", "conf_invalid"),
+        ("RELEASE_BASE=$HOME/x\nPYTHON=p\n", "conf_invalid"),
+        ('RELEASE_BASE="/x\nPYTHON=p\n', "conf_invalid"),
+        ('RELEASE_BASE="/x"y\nPYTHON=p\n', "conf_invalid"),
+        ("RELEASE_BASE=/x # base\nPYTHON=p\n", "conf_invalid"),
+        ("RELEASE_BASE=/x;y\nPYTHON=p\n", "conf_invalid"),
+        ("RELEASE_BASE=/x\nPYTHON=\n", "conf_invalid"),
     ],
 )
 def test_a_wrong_configuration_is_red(device: FakeDevice, text: str | None, reason: str) -> None:
