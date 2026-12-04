@@ -7,12 +7,11 @@ that match no route, which get the same `404` as a browser's), with the same rig
 body or query; the user's own rights apply in every handler, so an agent is never more and never less than its user.
 Equality is the default: a browser route added later is open to agents without any change here.
 
-The only exceptions are the WebAuthn ceremonies themselves, which cannot be performed without an authenticator, and
-the client end of a VNC tunnel, which only the person opens (E-39); each entry of `EXCEPTIONS` names its reason. The
-confirmation of a main orchestrator (`POST /v1/me/agents`) is admitted too, and its handler decides: for an account
-with a passkey its essence is the person's passkey approval (concept idea 34), so an agent gets `403 forbidden` there;
-the agent of an account without a passkey (an account of an agent alone, rule E-27, KOR-62) replaces its main
-orchestrator itself. Where the web client needs a passkey gesture
+The only exceptions are the WebAuthn ceremonies themselves, which cannot be performed without an authenticator; each
+entry of `EXCEPTIONS` names its reason. The confirmation of a main orchestrator (`POST /v1/me/agents`) is admitted
+too, and its handler decides: for an account with a passkey its essence is the person's passkey approval (concept
+idea 34), so an agent gets `403 forbidden` there; the agent of an account without a passkey (an account of an agent
+alone, rule E-27, KOR-62) replaces its main orchestrator itself. Where the web client needs a passkey gesture
 (adding a passkey), the agent tool opens the page in the user's browser. A `confirmed` agent (paired, not yet
 claimed) may only claim and fetch the handover of a remote pairing (`CONFIRMED_ROUTES`, ADR-067); agents also have
 their own routes (authentication class `agent`). `tests/platform/hub/agents/test_scope.py` checks every
@@ -41,8 +40,6 @@ EXCEPTIONS: Mapping[tuple[str, str], str] = {
     ("POST", "/v1/passkeys/register/finish"): "finishes the create() ceremony of a new passkey (authenticator)",
     ("POST", "/v1/me/recovery/begin"): "starts a WebAuthn get() ceremony for a passkey assertion (authenticator); "
     "an agent replaces the recovery code with its signed request instead",
-    ("GET", "/v1/vnc/{request}"): "the client end of a VNC tunnel: only the person takes over a screen, never an "
-    "agent (E-39)",
 }
 
 
@@ -63,7 +60,8 @@ instruction, an answer, an approval, the resume or the new start of its session)
 close a task, stop or interrupt a session, and the working modes of a task (a field of the task it captures, E-49: what
 its person does in the web). The mode routes then judge as for every session agent (ADR-098 section 3): off is open,
 on only for a mode the agent's own task passes on (`way: inherited`), anything else is `403 mode_needs_instruction`.
-Its reads (`GET`) stay open: reading a task's state and messages needs the logs, keys and rows of its user. The
+Its reads (`GET`) stay open: reading a task's state and messages needs the logs, keys and rows of its user; the client
+end of a VNC tunnel is closed by its handler to every agent with its own identity (`agent_hub.vnc.routes`). The
 agent's own routes (class `agent`) stay open as for every agent."""
 
 

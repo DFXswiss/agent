@@ -107,7 +107,7 @@ def check_auth(
     """The authentication class of the route (the right itself is checked by the area's handler).
 
     An active agent (ADR-056) passes every route a browser session of its user passes, except the WebAuthn
-    ceremonies and the client end of a VNC tunnel (`agent_hub.agents.scope`)."""
+    ceremonies (`agent_hub.agents.scope`)."""
     if principal.kind == "agent":
         attributes = principal.attributes
         orchestrator = attributes.get("orchestrator") is True

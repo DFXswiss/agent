@@ -30,7 +30,8 @@ Status: Accepted (2026-11-26)
 - Only the owner's **own identity** may take a screen over (the web's passkey browser, or the agent tool signing as the
   user), **never an agent**: the device answers an agent's `vnc.open` with `failed forbidden` (log line
   `runner.vnc refused reason=agent`), and the hub closes the client end of a tunnel whose request was not signed by
-  the user. Limit (as in ADR-100): the device cannot tell a person from a program that holds the user's own key; the
+  the user or whose connecting key does not act with the user's own identity (an agent with its own identity, also
+  the hosted orchestrator's). Limit (as in ADR-100): the device cannot tell a person from a program that holds the user's own key; the
   tool says in its help and errors that a person works on the screen.
 
 ### 2. The screen
@@ -53,7 +54,7 @@ Status: Accepted (2026-11-26)
   of the owner under that target: `failed no_screen`.
 - **Tunnel through the hub over the existing signed connection**: both ends open a WebSocket at the hub, signed like
   the device WebSocket – the client `GET /v1/vnc/{request}` (right `owner`; the request must be an active `vnc.open`
-  root of the user signed by the user), the device `GET /v1/device/vnc/{request}` (right `device_addressed`). The hub
+  root of the user signed by the user, and the connecting key acts with the user's own identity), the device `GET /v1/device/vnc/{request}` (right `device_addressed`). The hub
   pairs them (at most 120 s), sends each `{"type":"paired"}` and then copies binary records unchanged until one end
   leaves or the request expires. The pairing lives in the memory of the hub process (the hub runs as one process).
 - **End to end encrypted**: each direction has its own key `HKDF-SHA256(key, salt = request ID, "agent-vnc-v1\0" ‖
