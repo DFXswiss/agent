@@ -106,7 +106,8 @@ def clipboard_png(run: Callable[..., subprocess.CompletedProcess[str]] = subproc
 
 
 def refusal(error: PlatformError) -> str:
-    """Why the files did not reach the session, in one plain line."""
+    """Why the files did not reach the session, in one plain line: the limits of the attachments and the reader's
+    window in words of their own, any other failure as the window says it (`window.problem`)."""
     reason = error.fields.get("reason") or error.fields.get("failure")
     name = os.path.basename(str(error.fields.get("file", "")))
     if reason == "too_many_files":
@@ -118,8 +119,11 @@ def refusal(error: PlatformError) -> str:
         return f"{name} cannot be read on this computer: nothing was put into the session."
     if reason == "forbidden":
         return "This window may only watch the task: nothing was put into the session."
-    named = f" ({reason})" if isinstance(reason, str) else ""
-    return f"The files did not reach the session: {error.code}{named}. Nothing was typed."
+    if reason == "timeout":
+        return "The session's device did not answer in time: nothing was put into the session."
+    from agent_platform.window import problem  # noqa: PLC0415 - the window imports this module (through `terminal`)
+
+    return f"{problem(error)} Nothing was put into the session."
 
 
 @dataclass

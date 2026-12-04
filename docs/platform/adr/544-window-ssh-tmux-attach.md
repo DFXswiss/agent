@@ -83,8 +83,8 @@ Decision for [E-56](../KONZEPT.md#e-56). (Numbered after its pull request, `adr/
    `window install` (no tmux is installed any more: the computer only needs `ssh`). The two panes of ADR-484, the tmux
    server of the windows, `window input` and `window list` are gone. Feature `terminal` of the runner: the window asks
    only a device that announced it and says otherwise that the device runs an older runner.
-10. **Files into the window** (changed 2026-12-04, pull request #634; KONZEPT E-56, Nachtrag 2026-12-04): see the
-    section of that name below.
+10. **Files into the window** (changed 2026-12-04, pull request #634; [E-56](../KONZEPT.md#e-56), Nachtrag
+    2026-12-04): see the section of that name below.
 
 ## Files into the window
 The owner dragged a screenshot into the window and Claude Code in the VM answered that it cannot open the Mac path

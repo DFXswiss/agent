@@ -189,7 +189,8 @@ def test_a_refusal_is_one_plain_line_and_nothing_is_typed(tmp_path: Path) -> Non
     assert out == b""
     assert said[-1] == "This window may only watch the task: nothing was put into the session."
     out, said = filtered(Placer(PlatformError("hub_unreachable")), escaped(one).encode())
-    assert (out, said[-1]) == (b"", "The files did not reach the session: hub_unreachable. Nothing was typed.")
+    unreachable = "agent.dfx.swiss is not reachable (network or hub). Nothing was put into the session."
+    assert (out, said[-1]) == (b"", unreachable)  # as the window says it (`window.problem`)
     out, _said = filtered(Placer(PlatformError("hub_unreachable")), b"\x16", clipboard=PNG)
     assert out == b""
 
@@ -201,8 +202,9 @@ def test_a_refusal_is_one_plain_line_and_nothing_is_typed(tmp_path: Path) -> Non
         (PlatformError("invalid_argument", reason="size_exceeded", file="/x/big.mov"), "big.mov is empty or larger"),
         (PlatformError("invalid_argument", reason="file_unreadable", file="/x/a.png"), "a.png cannot be read"),
         (PlatformError("device_request_failed", failure="forbidden"), "may only watch the task"),
-        (PlatformError("device_request_failed", failure="timeout"), "device_request_failed (timeout)"),
-        (PlatformError("hub_refused", reason="epoch_stale"), "hub_refused (epoch_stale)"),
+        (PlatformError("device_request_failed", failure="timeout"), "The session's device did not answer in time"),
+        (PlatformError("device_request_failed", failure="upstream_unreachable"), "refused it: device_request_failed"),
+        (PlatformError("hub_refused", reason="epoch_stale"), "refused it: hub_refused (epoch_stale)."),
     ],
 )
 def test_the_words_of_a_refusal(error: PlatformError, line: str) -> None:
