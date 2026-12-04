@@ -96,9 +96,8 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
   },
   'src/ui/settings/sections/credentials/Mailbox.tsx': { count: 1, reason: 'the fixed fields of the mailbox form' },
   'src/ui/pulls/Involved.tsx': {
-    count: 4,
-    reason:
-      'the tasks of one pull request (at most 100), their sessions (at most 200) and the roles of each (ADR-650), shown only on request',
+    count: 1,
+    reason: 'the tasks of one pull request, one row each (at most 100, the bound of the hub, ADR-650), only on request',
   },
   'src/ui/pulls/PullRow.tsx': {
     count: 3,

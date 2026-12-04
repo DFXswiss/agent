@@ -773,6 +773,16 @@ describe('Who worked on it (ADR-650)', () => {
         created_at: rows[0]!.at,
         ended_at: null,
       },
+      // a subagent that took no part: counted, not named
+      {
+        session_id: '0190f000-0000-7000-8000-0000000000b9',
+        parent_session_id: SUB,
+        depth: 1,
+        state: 'stopped',
+        model_id: null,
+        created_at: rows[0]!.at,
+        ended_at: null,
+      },
     ];
     t.client.on(route, () => ({
       link,
@@ -792,13 +802,13 @@ describe('Who worked on it (ADR-650)', () => {
     expect(within(tasks[0]!).getByTestId('pulls.involved.own')).toHaveTextContent('The linked task');
     expect(within(tasks[0]!).queryByTestId('pulls.involved.task-link')).toBeNull();
     expect(within(tasks[1]!).getByTestId('pulls.involved.task-link')).toHaveTextContent('Untitled task');
-    expect(within(tasks[0]!).getByTestId('pulls.involved.roles')).toHaveTextContent('Opened it, Reviewed it');
-    const kinds = within(tasks[0]!).getAllByTestId('pulls.involved.session');
-    expect(kinds.map((node) => node.dataset.kind)).toEqual(['main', 'subagent']);
-    expect(kinds[1]).toHaveTextContent('Subagent · claude-fable-5-2');
-    expect(kinds[1]).toHaveTextContent('Review 1');
-    // the other task's session is not named by the hub: its push stands under the task, after the review
-    expect(within(tasks[1]!).getByTestId('pulls.involved.unplaced')).toHaveTextContent('Pushed after a review');
+    // one line per task: each session with its kind, model and roles, every entry once
+    const line = within(tasks[0]!).getByTestId('pulls.involved.line').textContent!;
+    expect(line).toMatch(
+      /^Main session: Opened it \(.+\); Subagent · claude-fable-5-2: Review 1 \(.+\); 1 more sessions of the task took no part$/,
+    );
+    // the other task's session is not named by the hub: its push stands in the task's line, after the review
+    expect(within(tasks[1]!).getByTestId('pulls.involved.line')).toHaveTextContent(/^Pushed after a review \(.+\)$/);
     expect(within(panel).getByTestId('pulls.involved.truncated')).toBeInTheDocument();
     expect(within(panel).getByTestId('pulls.involved.unverified')).toHaveTextContent('1 entries could not be verified');
   });
@@ -820,6 +830,12 @@ describe('Who worked on it (ADR-650)', () => {
     expect(await within(first).findByTestId('pulls.involved.loading')).toBeInTheDocument();
     act(() => release(null));
     expect(await within(first).findByTestId('pulls.involved.error')).toHaveAttribute('data-code', 'unavailable');
+    // a failed read can be repeated
+    const empty = { link: null, involved: [], truncated: false, tasks: [], tasks_truncated: false };
+    t.client.on(`GET /v1/workgroups/${t.wg}/pr-involvement/1/${link.tag}`, () => empty);
+    fireEvent.click(within(first).getByTestId('pulls.involved.open'));
+    const panel = await within(first).findByTestId('pulls.involved');
+    expect(within(panel).getByTestId('pulls.involved.line')).toHaveTextContent(/^Opened it \(.+\)$/);
   });
 
   it('looks any pull request up by its address, also one without a link', async () => {
@@ -852,7 +868,7 @@ describe('Who worked on it (ADR-650)', () => {
     fireEvent.click(within(lookup).getByTestId('pulls.involved.lookup.submit'));
     const task = await within(lookup).findByTestId('pulls.involved.task');
     expect(within(task).getByTestId('pulls.involved.task-link')).toHaveTextContent('Release notes');
-    expect(within(task).getByTestId('pulls.involved.roles')).toHaveTextContent('Commented');
+    expect(within(task).getByTestId('pulls.involved.line')).toHaveTextContent(/^Commented \(.+\)$/);
     // a hub without the route records nothing: it says so instead of "nobody"
     t.client.on(route, () => {
       throw new HubError('not_found', 404);

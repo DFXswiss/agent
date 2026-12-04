@@ -7,8 +7,8 @@
 //   epoch and tag only). Every row is opened with the workgroup key of the epoch, bound to the row's workgroup, epoch,
 //   tag, task and origin (`device:<session>` or, for `asked`, `user:<person>`) with its tag recomputed (`openPrLink`):
 //   a row that does not open or does not fit the row shape is left out and counted (`unverified`). A link in an answer
-//   is an entry too (`openLink`): a person's link `linked`, a device's link `created` unless a row of its session says
-//   so. The hub answers a tag nothing names with the empty form; an older hub without the route (`404`) gives nothing
+//   is an entry too (`openLink`; one whose body does not open is left out and counted like a row): a person's link
+//   `linked`, a device's link `created` unless a row of its session says so. The hub answers a tag nothing names with the empty form; an older hub without the route (`404`) gives nothing
 //   but the link the row already holds (`older` when every read was such a `404`). Any other failure is thrown.
 //   `truncated`: the hub cut a list. The answer covers the workgroup `wg` only; the tool's `pr show` reads every
 //   workgroup the person may read.
@@ -232,8 +232,11 @@ export async function readInvolvement(
     if (answer === null) continue;
     answered += 1;
     if (isLinkRow(answer.link)) {
+      // a link whose body does not open is left out and counted, as the tool does; one an older runner registered
+      // without a body (`legacy`) stands as it is
       const link = await openLink(context.store, org, wg, place.epoch, place.tag, answer.link);
-      links.set(`${place.epoch}/${place.tag}`, link);
+      if (link.code === null || link.code === 'legacy') links.set(`${place.epoch}/${place.tag}`, link);
+      else unverified += 1;
     }
     for (const row of (answer.involved as unknown[]).filter(isRecord)) {
       const entry = await openEntry(place, row);

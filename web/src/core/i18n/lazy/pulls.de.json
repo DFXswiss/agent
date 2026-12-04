@@ -67,6 +67,7 @@
   "involved.unverified": "{count} Einträge konnten nicht geprüft werden und werden nicht gezeigt.",
   "involved.session.main": "Hauptsession",
   "involved.session.subagent": "Subagent",
+  "involved.sessions.more": "{count} weitere Sessions der Aufgabe waren nicht beteiligt",
   "involved.role.created": "Hat ihn eröffnet",
   "involved.role.pushed": "Hat Commits gepusht",
   "involved.role.rebased": "Hat ihn rebased",

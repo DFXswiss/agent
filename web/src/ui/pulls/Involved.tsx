@@ -1,9 +1,10 @@
-// "Who worked on it" (ADR-650, `core/pulls/involvement`): every task involved in a pull request – its title (a link to
-// the task; the row's own linked task, whose title the row shows already, as "the linked task"), its roles and when –
-// and under it each session the hub names for the task: the main session and the subagents under them, with their
-// model and their own roles (a review with the number of its reviewing session, a push after a review). Rows that did
-// not verify are counted, never shown; a list the hub cut says so; a pull request no platform task touched says that,
-// with how a person links it. The part is read only when the person asks for it.
+// "Who worked on it" (ADR-650, `core/pulls/involvement`): every task involved in a pull request, one row each (at
+// most the hub's 100) – its title (a link to the task; the row's own linked task, whose title the row shows already,
+// as "the linked task") and one line with each session that took part (and every main session) with its kind, model
+// and roles with their times (a review with the number of its reviewing session, a push after a review), then a
+// person's entries and how many further sessions of the task took no part. Rows that did not verify are counted,
+// never shown; a list the hub cut says so; a pull request no task of the workgroup touched says that, with how a
+// person links it. The part is read only when the person asks for it; a failed read can be repeated.
 //
 // - `Involved`: the part of a pull-request row (`PullRow`), opened with "Who worked on it".
 // - `InvolvedLookup`: "Who worked on a pull request?" of the workgroup's view – the same part for any pasted address
@@ -13,7 +14,14 @@ import { useState } from 'react';
 import { Link } from 'react-router-dom';
 import { formatEventTime, localTimeZone } from '../../core/i18n/format';
 import { parsePullAddress } from '../../core/pulls/address';
-import { type Entry, type Involvement, readInvolvement, type Target } from '../../core/pulls/involvement';
+import type { I18n } from '../../core/i18n';
+import {
+  type Entry,
+  type Involvement,
+  type InvolvedTask,
+  readInvolvement,
+  type Target,
+} from '../../core/pulls/involvement';
 import type { PullLink } from '../../core/pulls/state';
 import { sendErrorCode } from '../../core/tasks/send';
 import { useNow } from '../countdown/useNow';
@@ -45,21 +53,36 @@ function TaskTitle({ org, task, own }: { readonly org: string; readonly task: st
   );
 }
 
-function RoleText({ entry }: { readonly entry: Entry }) {
-  const { t, locale } = useI18n();
-  const now = useNow(false);
-  const time = formatEventTime(Date.parse(entry.at), { locale, timeZone: localTimeZone(), now });
+/** The text of one entry: its role (a review with its number, a push after a review) and its time. */
+function entryText(t: I18n['t'], time: (at: string) => string, entry: Entry): string {
   const label =
     entry.review !== undefined
       ? t('pulls.involved.role.review', { number: String(entry.review) })
       : entry.afterReview === true
         ? t('pulls.involved.role.after-review')
         : t(`pulls.involved.role.${entry.role}`);
-  return (
-    <li data-testid="pulls.involved.role" data-role={entry.role}>
-      {label} · {time}
-    </li>
-  );
+  return `${label} (${time(entry.at)})`;
+}
+
+/**
+ * The line of a task: each session with a part in the pull request (and every main session) with its kind, model and
+ * entries, then the entries of no listed session, and how many further sessions of the task took no part. One text,
+ * so every entry stands once (06-web.md section 12.3b) and the task stays one row of a bounded list.
+ */
+function taskLine(t: I18n['t'], time: (at: string) => string, task: InvolvedTask): string {
+  const shown = task.sessions.filter((session) => session.kind === 'main' || session.roles.length > 0);
+  const parts = shown.map((session) => {
+    const kind = t(`pulls.involved.session.${session.kind}`);
+    const model = session.modelId === null ? '' : ` · ${session.modelId}`;
+    const roles = session.roles.map((entry) => entryText(t, time, entry)).join(', ');
+    return roles === '' ? `${kind}${model}` : `${kind}${model}: ${roles}`;
+  });
+  if (task.unplaced.length > 0) {
+    parts.push(task.unplaced.map((entry) => entryText(t, time, entry)).join(', '));
+  }
+  const rest = task.sessions.length - shown.length;
+  if (rest > 0) parts.push(t('pulls.involved.sessions.more', { count: String(rest) }));
+  return parts.join('; ');
 }
 
 /** The found tasks and sessions (module comment); `own` is the task the surrounding row names already. */
@@ -72,7 +95,9 @@ function Found({
   readonly found: Involvement;
   readonly own: string | null;
 }) {
-  const { t } = useI18n();
+  const { t, locale } = useI18n();
+  const now = useNow(false);
+  const time = (at: string) => formatEventTime(Date.parse(at), { locale, timeZone: localTimeZone(), now });
   const { tasks, unverified, truncated } = found;
   return (
     <section
@@ -95,37 +120,9 @@ function Found({
             data-task={task.taskId}
           >
             <TaskTitle org={org} task={task.taskId} own={task.taskId === own} />
-            <span className="text-gray-700" data-testid="pulls.involved.roles">
-              {task.roles.map((role) => t(`pulls.involved.role.${role}`)).join(', ')}
-            </span>
-            {task.unplaced.length > 0 && (
-              <ul className="ml-4 list-disc" data-testid="pulls.involved.unplaced">
-                {task.unplaced.map((entry, index) => (
-                  <RoleText key={`${entry.role}/${entry.at}/${index}`} entry={entry} />
-                ))}
-              </ul>
-            )}
-            <ul className="ml-4 flex flex-col gap-1">
-              {task.sessions.map((session) => (
-                <li
-                  key={session.sessionId}
-                  className="flex flex-col"
-                  data-testid="pulls.involved.session"
-                  data-kind={session.kind}
-                  data-session={session.sessionId}
-                >
-                  <span>
-                    {t(`pulls.involved.session.${session.kind}`)}
-                    {session.modelId !== null && <span className="text-gray-700"> · {session.modelId}</span>}
-                  </span>
-                  <ul className="ml-4 list-disc">
-                    {session.roles.map((entry, index) => (
-                      <RoleText key={`${entry.role}/${entry.at}/${index}`} entry={entry} />
-                    ))}
-                  </ul>
-                </li>
-              ))}
-            </ul>
+            <p className="break-words text-gray-700" data-testid="pulls.involved.line">
+              {taskLine(t, time, task)}
+            </p>
           </li>
         ))}
       </ul>
@@ -181,16 +178,19 @@ function Reading({ status, org, own }: { readonly status: Status; readonly org: 
 export function Involved({ org, link }: { readonly org: string; readonly link: PullLink }) {
   const { t } = useI18n();
   const { status, read } = useInvolvement(org, link.wg);
-  if (status.kind === 'closed') {
+  if (status.kind === 'closed' || status.kind === 'error') {
     return (
-      <button
-        type="button"
-        className="min-h-11 self-start rounded border border-gray-300 px-4"
-        onClick={() => void read({ link })}
-        data-testid="pulls.involved.open"
-      >
-        {t('pulls.involved.open')}
-      </button>
+      <div className="flex flex-col gap-2">
+        {status.kind === 'error' && <Reading status={status} org={org} own={link.taskId} />}
+        <button
+          type="button"
+          className="min-h-11 self-start rounded border border-gray-300 px-4"
+          onClick={() => void read({ link })}
+          data-testid="pulls.involved.open"
+        >
+          {t('pulls.involved.open')}
+        </button>
+      </div>
     );
   }
   return <Reading status={status} org={org} own={link.taskId} />;

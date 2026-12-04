@@ -24,13 +24,14 @@ A read counts once per session and pull request (the first one).
 A push or rebase names a branch, not a pull request: the pull request is the one an operation of this device names
 with that head (`store.pull_of_branch`: opened, read or merged into; the task's own first). While none does, the
 operation waits (a push usually comes before the pull request is opened) - at most `RESOLVE_WINDOW` after it was
-made, then it is `skipped`; this wait does not count against `MAX_ATTEMPTS`. An operation that names no pull request
-(a malformed parameter, a merge preparation or rebase that found the branch up to date, a second read) is `skipped` at
-once.
+made, then it is `skipped`; the waits are counted apart from the failed attempts (`waits`, `attempts`), each paces its
+own backoff. An operation that names no pull request (a malformed parameter, a merge preparation or rebase that found
+the branch up to date, a second read) is `skipped` at once.
 
 Answers: accepted -> `done`; a transport failure, `not_found` (the hub has not seen the operation's end yet, or an
-older hub without the endpoint), `unavailable` or `rate_limited` -> retried with backoff, at most `MAX_ATTEMPTS`
-times, then `refused`; a workgroup without a key -> retried; any other refusal -> `refused` (log line).
+older hub without the endpoint), `unavailable` or `rate_limited` -> retried with backoff (5 s doubling, at most an
+hour), as long as it takes - never given up for a state of the hub, like `prlinks`; a workgroup without a key ->
+retried the same way; any other refusal (the item's own) -> `refused` (log line).
 """
 
 from __future__ import annotations
@@ -48,7 +49,6 @@ from agent_runner.sync.http import HubRefusal, HubTransportError
 
 TARGET = "/v1/device/pr-involvement"
 RESOLVE_WINDOW = timedelta(days=2)
-MAX_ATTEMPTS = 30
 NUMBERED = {
     "github.merge_base": "resolved_conflicts",
     "review.verdict": "reviewed",
@@ -111,7 +111,7 @@ async def register(env: ContextEnv, touch: Touch) -> str:
     if number is None:
         if env.now() - touch.created_at > RESOLVE_WINDOW:
             return await _state(env, touch, "skipped", "pr_involvement_skipped reason=no_pull_request")
-        return await _retry(env, touch, "no_pull_request", capped=False)
+        return await _retry(env, touch, "no_pull_request", waiting=True)
     return await _post(env, touch, (repo, number), role)
 
 
@@ -163,15 +163,12 @@ async def _state(env: ContextEnv, touch: Touch, state: str, line: str) -> str:
     return state
 
 
-async def _retry(env: ContextEnv, touch: Touch, why: str, *, capped: bool = True) -> str:
-    """Due again after the backoff; a failure of the hub at most `MAX_ATTEMPTS` times, the wait for a pull request
-    (`capped` False) until `RESOLVE_WINDOW` ends (`register`)."""
-    if capped and touch.attempts + 1 >= MAX_ATTEMPTS:
-        return await _state(env, touch, "refused", f"pr_involvement_refused gave_up {why}")
-    # the wait and the failures keep counts of their own: a long wait never uses up the retries of a failing hub
-    next_at = env.now() + timedelta(seconds=retry_delay(touch.attempts if capped else touch.waits))
+async def _retry(env: ContextEnv, touch: Touch, why: str, *, waiting: bool = False) -> str:
+    """Due again after the backoff: a failure of the hub as long as it lasts, the wait for a pull request (`waiting`)
+    until `RESOLVE_WINDOW` ends (`register`). Each keeps its own count, which paces its own backoff."""
+    next_at = env.now() + timedelta(seconds=retry_delay(touch.waits if waiting else touch.attempts))
     async with env.sessions.transaction() as conn:
-        await store.involvement_state(conn, touch.operation_id, "pending", next_at=next_at, waited=not capped)
+        await store.involvement_state(conn, touch.operation_id, "pending", next_at=next_at, waited=waiting)
     env.line(f"pr_involvement_retry operation_id={touch.operation_id} {why}")
     return "retry"
 

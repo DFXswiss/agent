@@ -67,6 +67,7 @@
   "involved.unverified": "{count} entries could not be verified and are not shown.",
   "involved.session.main": "Main session",
   "involved.session.subagent": "Subagent",
+  "involved.sessions.more": "{count} more sessions of the task took no part",
   "involved.role.created": "Opened it",
   "involved.role.pushed": "Pushed commits",
   "involved.role.rebased": "Rebased it",

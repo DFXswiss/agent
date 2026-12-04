@@ -495,7 +495,7 @@ def fix_conflicts(
         shown = str(pull["repo"])
     text = instruction(shown, number)
     sent = tasks.task_prompt(account, chosen, text)
-    asked = involvement.record_ask(account, (find_org(account, task_wg), task_wg), (shown, number), chosen)
+    asked = involvement.record_ask(account, task_wg, (shown, number), chosen)
     return {
         **sent,
         "asked": asked,

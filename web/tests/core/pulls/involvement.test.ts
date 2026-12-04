@@ -228,6 +228,11 @@ describe('readInvolvement', () => {
     expect(task!.roles).toEqual(['linked', 'asked']);
     expect(task!.asked).toEqual([t.me.id]);
     expect(task!.unplaced.map((entry) => entry.userId)).toEqual([t.me.id, t.me.id]);
+    // a link whose body was sealed for another task: counted, never shown
+    const moved = await sealedRow(t, { task: OTHER, ref: REF, linkedBy: t.me.id });
+    const { epoch: _e, tag: _t, ...foreign } = moved;
+    t.client.on(route(t, link.tag), () => ({ ...EMPTY, link: { ...foreign, task_id: TASK } }));
+    expect(await readInvolvement(t.context, t.org, t.wg, { ref: REF })).toMatchObject({ tasks: [], unverified: 1 });
     // nothing names it: no task
     t.client.on(route(t, link.tag), () => EMPTY);
     expect(await readInvolvement(t.context, t.org, t.wg, { ref: REF })).toEqual({

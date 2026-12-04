@@ -35,7 +35,7 @@ from agent_platform.account import Account, KeyRing
 from agent_platform.errors import PlatformError
 from agent_platform.eventio import open_all, pull, rows_of
 from agent_platform.hub import segment
-from agent_platform.orgs import seal_epoch
+from agent_platform.orgs import find_org, seal_epoch
 from agent_runner.crypto import context as crypto
 from agent_runner.crypto.errors import CryptoError
 from agent_runner.crypto.ids import is_uuid7, uuid7
@@ -313,12 +313,12 @@ def _tasks(
     return involved
 
 
-def record_ask(account: Account, place: tuple[str, str], pull_request: tuple[str, int], task: str) -> dict[str, Any]:
-    """The `asked` row of a person who asked `task` to work on the pull request (`pr fix-conflicts`): `{recorded}`,
-    with the failure's `code` when the hub refused it - the instruction was sent already, so a refusal never fails the
-    command."""
-    org, wg = place
+def record_ask(account: Account, wg: str, pull_request: tuple[str, int], task: str) -> dict[str, Any]:
+    """The `asked` row of a person who asked `task` of workgroup `wg` to work on the pull request (`pr
+    fix-conflicts`): `{recorded}`, with the failure's `code` when it could not be recorded - the instruction was sent
+    already, so no failure here (finding the organization, the key or the hub's answer) fails the command."""
     try:
+        org = find_org(account, wg)
         epoch = seal_epoch(account.org_log(org).state, WG, wg)
         key = account.keys(org).get((WG, wg, epoch))
         if key is None:

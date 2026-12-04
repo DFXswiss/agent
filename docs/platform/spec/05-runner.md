@@ -1637,9 +1637,10 @@ the pool whose binding ended, and for any other access. Deltas of different subs
   changed, merged or read it) is registered once with its role (`POST /v1/device/pr-involvement`), oldest first and at
   most 50 per round of a loop of its own (every 15 s, beside the exports, so the back-fill never delays a checkpoint) -
   after the update also every older one of the store (the back-fill). A push or rebase finds its pull request through
-  an operation of the device that names that head (the task's own first) and waits up to two days for one (this wait
-  is no failure and does not end the retries of a failing hub); `runner.context_pr_involvement` keeps the state of each
-  operation.
+  an operation of the device that names that head (the task's own first) and waits up to two days for one. A failing
+  hub (an outage, a missing key, a hub without the route) is retried as long as it fails, like the links, at most every
+  hour; the waits and the failed attempts are counted apart, each pacing its own backoff
+  (`runner.context_pr_involvement` keeps the state of each operation).
 - What became of them (`contexts.outcomes`, HOT-53, runner migration `0054_pull_outcomes`): every 300 s the device
   reads the state of the pull requests whose task is not completed - a merged or closed one never again, an open one at
   most every 15 minutes and 20 per round, never while a session of its task works - with the identity the task's

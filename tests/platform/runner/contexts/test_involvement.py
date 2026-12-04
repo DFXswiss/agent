@@ -161,15 +161,13 @@ def test_a_push_waits_for_its_pull_request(rig: Rig) -> None:
         assert any(f"pr_involvement_retry operation_id={push} no_pull_request" in line for line in ck.lines)
         # the wait is no failure: it counts waits, never attempts, however long it lasts
         async with ck.contexts.sessions.transaction() as conn:
-            await conn.execute(
-                "UPDATE runner.context_pr_involvement SET next_at = NULL, waits = %s", (involvement.MAX_ATTEMPTS,)
-            )
+            await conn.execute("UPDATE runner.context_pr_involvement SET next_at = NULL, waits = %s", (30,))
         assert await involvement.round(ck.contexts) == 1
         async with ck.contexts.sessions.transaction() as conn:
             cur = await conn.execute(
                 "SELECT state, attempts, waits FROM runner.context_pr_involvement WHERE operation_id = %s", (push,)
             )
-            assert await cur.fetchone() == ("pending", 0, involvement.MAX_ATTEMPTS + 1)
+            assert await cur.fetchone() == ("pending", 0, 31)
         # the pull request of the branch, opened by another task of this device; due again after the backoff
         await op(
             ck,
@@ -242,19 +240,18 @@ def test_registration_failures_are_retried_or_refused(rig: Rig) -> None:
         assert await again() == 1
         assert any(f"pr_involvement_refused code=forbidden operation_id={first}" in line for line in ck.lines)
         del ck.store.refuse["involve"]
-        # a hub that answers 404 for good: given up after MAX_ATTEMPTS
+        # a hub that fails for a long time (an outage, an older hub without the route): never given up
         second = await op(ck, "github.comment", pull(body="y"))
         async with ck.contexts.sessions.transaction() as conn:
             await conn.execute(
-                "INSERT INTO runner.context_pr_involvement (operation_id, state, attempts) VALUES (%s, 'pending', %s)",
-                (second, involvement.MAX_ATTEMPTS - 1),
+                "INSERT INTO runner.context_pr_involvement (operation_id, state, attempts) VALUES (%s, 'pending', 500)",
+                (second,),
             )
         ck.hub.errors = [HubRefusal(503, "unavailable")]
         assert await again() == 1
-        assert (await states(ck))[second] == "refused"
-        assert any(
-            f"pr_involvement_refused gave_up code=unavailable operation_id={second}" in line for line in ck.lines
-        )
+        assert (await states(ck))[second] == "pending"
+        assert await again() == 1
+        assert (await states(ck))[second] == "done"
         # a workgroup without key waits for it
         async with ck.contexts.sessions.transaction() as conn:
             await conn.execute("DELETE FROM runner.scope_key WHERE scope = 'wg'")
