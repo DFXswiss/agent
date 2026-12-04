@@ -321,7 +321,13 @@ async def sync_wraps(run: Run, *, counting: bool = False, lent: AsyncConnection[
                 await _refuse(run, conn, wrap, refused, fingerprint=fingerprint, position=_position(book, wrap, newest))
                 continue
             if await _store(
-                run, conn, (slot, key, source), fingerprint=fingerprint, held=held, provisional=provisional, newest=newest
+                run,
+                conn,
+                (slot, key, source),
+                fingerprint=fingerprint,
+                held=held,
+                provisional=provisional,
+                newest=newest,
             ):
                 stored += 1
     if stored:
