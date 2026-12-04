@@ -1,11 +1,10 @@
 """The course of the subscriptions' readings: what the chart "net free" of "My subscriptions" is computed from
 (ADR-091 section 3c; 03-api.md section 4.8; 02-data-model.md section 2.8).
 
-The figure of a provider ("net x% free") is the browser's (ADR-091 section 3b): the mean of the one figure of its
-subscriptions, over the rows only the browser knows (sealed names and uses, a token file named like a record is that
-record). The hub therefore keeps no figure of its own but, per subscription and measurement, what the browser computes
-it from - the reading and the hub's states as `GET /v1/me/subscriptions` gives them at the reading's time - and the
-browser computes the figure for every point of the chart with the code of the page.
+The figure of a provider ("net x% free") is computed by the hub (`agent_hub.subscriptions.summary`, ADR-091 section 3b
+as of 2026-12-04) for every point of the chart, from what this module keeps per subscription and measurement: the
+reading and the hub's states as `GET /v1/me/subscriptions` gives them at the reading's time. No figure is stored, so a
+change of the rule applies to every stored sample at the next read.
 
 - `record_reading(connection, owner, subscription)`: after a `quota` item (`agent_hub.usage.outbox`) the sample of the
   subscription it measured - the further one (`subscription`), or the owner's primary record (`None`): its reading
@@ -22,21 +21,19 @@ browser computes the figure for every point of the chart with the code of the pa
 - `prune(connection, now)`: samples older than `RETENTION` (90 days, the retention of the monitoring's rollups) go
   (job `subscriptions.prune_history`), but the newest of each record and of each file a device lists now: the page
   counts every subscription with its newest reading, whatever its age.
-- `answer(connection, user, query, platform)`: `GET /v1/me/subscriptions/history?since&until&step`. The span is that
+- `checked(since, until, step, now)`: the span of the course of `GET /v1/me/subscriptions/summary`. The span is that
   of `agent_hub.analysis.reads.period` (`since` required, `until` default now, at most 92 days); `step` in seconds,
-  at least `SAMPLE_SECONDS`, at most `MAX_POINTS` steps; else `400 request_invalid` with the pointer. The span is cut
-  into steps from `since`; per subscription first its newest sample before the span (when there is one: the page counts
-  every subscription with its newest reading, also an older one), then the newest sample of each step with a
-  measurement (`at` in the span), oldest first. `subscriptions`: the caller's own records (rights and scope of `GET
-  /v1/me/subscriptions`), by ID. `operator`: per organization the caller is an active member of
-  (`agent_hub.orgs.logs.member_orgs`) and the verified platform log grants the operator's subscriptions, the token files
-  of its active platform devices (the scope of `GET /v1/orgs/{org}/quotas`) per label, the newest read of its devices
-  per step (a file never read only without a read one, as the page keeps the newest read), only for the files of the
-  devices' current snapshots (the files the page lists: a removed file counts in no point, on the page as in the
-  CLI); organizations by ID, labels by name. A token file's sample is its entry of `GET /v1/orgs/{org}/quotas`
-  (`operator_entry`) at its time and, as that entry is computed at the time of the request (its fullest window and the
-  release for Fable change when a window resets), `later`: the entry from each later reset of its windows on. The
-  browser decides gaps (a step in which no subscription of a line - category and provider - was measured recently).
+  at least `SAMPLE_SECONDS`, at most `MAX_POINTS` steps; else `400 request_invalid` with the pointer.
+- `own_samples(connection, user, query)` and `operator_samples(connection, org, query)`: the samples of the span cut
+  into steps from `since`; per subscription first its newest sample before the span (when there is one: the page
+  counts every subscription with its newest reading, also an older one), then the newest sample of each step with a
+  measurement (`at` in the span), oldest first. `own_samples`: the caller's own records, by ID. `operator_samples`:
+  the token files of an organization's active platform devices (the scope of `GET /v1/orgs/{org}/quotas`) per label,
+  the newest read of its devices per step (a file never read only without a read one, as the page keeps the newest
+  read), only for the files of the devices' current snapshots (the files the page lists: a removed file counts in no
+  point); labels by name. A token file's sample is its entry of `GET /v1/orgs/{org}/quotas` (`operator_entry`) at its
+  time and, as that entry is computed at the time of the request (its fullest window and the release for Fable change
+  when a window resets), `later`: the entry from each later reset of its windows on.
 """
 
 from __future__ import annotations
@@ -54,10 +51,8 @@ from agent_hub.analysis.reads import period
 from agent_hub.credentials.records import SUBSCRIPTION
 from agent_hub.crypto.encoding import format_time, parse_time
 from agent_hub.errors import HubError
-from agent_hub.log.platform import PlatformState
 from agent_hub.models.quotas import OPERATOR_DEVICES, operator_entry, own_usage, subscription_usage
 from agent_hub.monitoring.rollup import BUCKET_SECONDS, ROLLUP_RETENTION, bucket_start
-from agent_hub.orgs.logs import member_orgs
 from agent_hub.subscriptions.store import reading_of
 
 Connection = psycopg.Connection[Any]
@@ -241,7 +236,9 @@ def _params(query: Query, **more: Any) -> dict[str, Any]:
     return {"since": query.since, "until": query.until, "step": query.step, "sample": SAMPLE_SECONDS, **more}
 
 
-def _own(connection: Connection, user: UUID, query: Query) -> list[dict[str, Any]]:
+def own_samples(connection: Connection, user: UUID, query: Query) -> list[dict[str, Any]]:
+    """The samples of the caller's own records in the span (module docstring): `[{id, samples: [{at, reading, state,
+    fable_state}]}]`."""
     found: dict[str, list[dict[str, Any]]] = {}
     params = _params(query, user=user)
     for statement in (OWN_BEFORE, OWN_SAMPLES):
@@ -276,7 +273,9 @@ def _not_earlier(reset: str | None, other: str | None) -> bool:
     return reset is None or (other is not None and parse_time(reset) >= parse_time(other))
 
 
-def _operator(connection: Connection, org: UUID, query: Query) -> list[dict[str, Any]]:
+def operator_samples(connection: Connection, org: UUID, query: Query) -> list[dict[str, Any]]:
+    """The samples of an organization's token files in the span (module docstring): `[{label, samples: [{at, entry,
+    later?}]}]`."""
     found: dict[str, list[dict[str, Any]]] = {}
     params = _params(query, org=org)
     for statement in (OPERATOR_BEFORE, OPERATOR_SAMPLES):
@@ -284,16 +283,3 @@ def _operator(connection: Connection, org: UUID, query: Query) -> list[dict[str,
             # `file_sample`: today's entry from the snapshot entry, or an older stored entry lifted by `fable_floor`
             found.setdefault(str(label), []).append(file_sample(at, entry, query.until))
     return [{"label": label, "samples": found[label]} for label in sorted(found)]
-
-
-def answer(connection: Connection, user: UUID, query: Query, platform: PlatformState | None) -> dict[str, Any]:
-    """`GET /v1/me/subscriptions/history` (module docstring)."""
-    orgs = [org.id for org in member_orgs(connection, user)]
-    granted = [org for org in orgs if platform is not None and platform.operator_subscribed(str(org))]
-    return {
-        "since": format_time(query.since),
-        "until": format_time(query.until),
-        "step": query.step,
-        "subscriptions": _own(connection, user, query),
-        "operator": [{"org_id": str(org), "subscriptions": _operator(connection, org, query)} for org in granted],
-    }

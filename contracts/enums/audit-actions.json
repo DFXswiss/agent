@@ -1070,6 +1070,10 @@
       "group": "read"
     },
     {
+      "action": "read.me.subscriptions.summary",
+      "group": "read"
+    },
+    {
       "action": "read.subscription",
       "group": "read"
     },

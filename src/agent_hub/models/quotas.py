@@ -193,7 +193,9 @@ OPERATOR_DEVICES = (
 """The active platform devices that are active members of an organization: whose token files it is granted."""
 
 
-def _subscriptions(connection: Connection, org: UUID, now: datetime) -> list[dict[str, Any]]:
+def operator_subscriptions(connection: Connection, org: UUID, now: datetime) -> list[dict[str, Any]]:
+    """`operator.subscriptions` of a granted organization at `now`; also the token files of the figures of "My
+    subscriptions" (`agent_hub.subscriptions.summary`)."""
     rows = connection.execute(
         f"SELECT q.snapshot FROM hub.operator_quota q WHERE q.device_id IN ({OPERATOR_DEVICES}) ORDER BY q.device_id",
         (org,),
@@ -223,6 +225,6 @@ def org_quotas(
     granted = platform is not None and platform.operator_subscribed(str(org))
     return {
         "own": _own(connection, user),
-        "operator": {"granted": granted, "subscriptions": _subscriptions(connection, org, now) if granted else []},
+        "operator": {"granted": granted, "subscriptions": operator_subscriptions(connection, org, now) if granted else []},
         "platform": {"available": _platform(connection, org, now, window)},
     }

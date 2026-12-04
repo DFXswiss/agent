@@ -36,6 +36,7 @@ AUDIT_ACTIONS = frozenset(
         "read.me.subscriptions",
         "read.me.subscriptions.usage",
         "read.me.subscriptions.history",
+        "read.me.subscriptions.summary",
         "read.subscription",
         "read.device.subscription",
         "read.device.subscriptions",
