@@ -243,8 +243,12 @@ def test_verified_result_events_are_kept_once_per_operation(rig: Rig) -> None:
     async def body(env: Any) -> None:
         kit_ = await setup(env)
         op = uuid7()
-        result_event(kit_, 1, "r1", {"operation_id": op, "status": "succeeded", "dedupe_tag": TAG, "result": {"a": 1}}, op)
-        result_event(kit_, 2, "r2", {"operation_id": op, "status": "succeeded", "dedupe_tag": TAG, "result": {"a": 2}}, op)
+        result_event(
+            kit_, 1, "r1", {"operation_id": op, "status": "succeeded", "dedupe_tag": TAG, "result": {"a": 1}}, op
+        )
+        result_event(
+            kit_, 2, "r2", {"operation_id": op, "status": "succeeded", "dedupe_tag": TAG, "result": {"a": 2}}, op
+        )
         await pull(env)
         async with env.pool.connection() as conn:
             found = await results.original_outcome(conn, env.sync.storage_key, op, wg_id=WG, tag=TAG)
@@ -342,7 +346,9 @@ def test_a_stored_result_counts_only_with_the_requests_tag(rig: Rig) -> None:
         kit_ = await setup(env)
         key = env.sync.storage_key
         tagged, other, untagged = uuid7(), uuid7(), uuid7()
-        result_event(kit_, 1, "t1", {"operation_id": tagged, "status": "succeeded", "dedupe_tag": TAG, "result": {}}, tagged)
+        result_event(
+            kit_, 1, "t1", {"operation_id": tagged, "status": "succeeded", "dedupe_tag": TAG, "result": {}}, tagged
+        )
         result_event(
             kit_, 2, "t2", {"operation_id": other, "status": "succeeded", "dedupe_tag": OTHER_TAG, "result": {}}, other
         )
@@ -350,7 +356,9 @@ def test_a_stored_result_counts_only_with_the_requests_tag(rig: Rig) -> None:
         await pull(env)
         assert len(await env.rows("SELECT * FROM runner.operation_result")) == 3  # all kept: valid results
         async with env.pool.connection() as conn:
-            found = [await results.original_outcome(conn, key, op, wg_id=WG, tag=TAG) for op in (tagged, other, untagged)]
+            found = [
+                await results.original_outcome(conn, key, op, wg_id=WG, tag=TAG) for op in (tagged, other, untagged)
+            ]
         assert found == [results.Outcome("succeeded", result={}), None, None]
 
     run(rig, body)

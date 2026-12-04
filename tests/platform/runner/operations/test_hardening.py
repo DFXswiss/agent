@@ -1,8 +1,8 @@
 """U-RUN-operations: the pipeline never trusts the hub or the guest beyond the specification (00-overview.md section 3
 B2/B4; 05-runner.md section 12; 03-api.md sections 6.1, 9, 11, 12) - a hub that accepts a locally rejected operation,
-duplicates naming originals of other workgroups, types or requests, guest input the store cannot keep, accepted operations the
-hub has expired, store failures after an executor succeeded, executor codes outside the closed list, and the
-`operation.finished` notifier."""
+duplicates naming originals of other workgroups, types or requests, guest input the store cannot keep, accepted
+operations the hub has expired, store failures after an executor succeeded, executor codes outside the closed list, and
+the `operation.finished` notifier."""
 
 from __future__ import annotations
 
