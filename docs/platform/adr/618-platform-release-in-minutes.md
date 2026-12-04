@@ -71,8 +71,9 @@ release commit):
 The one exception: a device whose running release is from before the drain (its first release after this change)
 switches without one - what still executes ends with `timeout` as before, and an operation the new runner executes
 before a way back stays final in the store the old one starts on (only a restore of the clone by hand could run it
-once more). The same holds for a release back to a commit from before the drain: its daemon does not know the marker
-and executes the held operations at once, before the release saw it healthy, and there is no drain to end.
+once more). A release back to a commit from before this change is not possible with the release command: such a
+commit has no `scripts/release/components.py`, so its plan ends red (`plan_failed`) before anything changes; going
+back that far is the way back by hand (runbook §2.3).
 
 The drain is a marker in the runner store (`operations/drain.py`) that lasts across the restart: the new daemon
 executes nothing until the release saw it healthy and ended the drain, so an operation accepted before the stop is

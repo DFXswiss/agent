@@ -21,7 +21,8 @@ Phases (`all` runs them in this order; each prints `release.<phase> … seconds=
 - `plan`: which parts of this device the release changes - the runner (everything the daemon loads, against `current`)
   and each configured image (its bundle, against the commit it was last built from, `BUILT`) - decided by
   `scripts/release/components.py` of the release commit; one `release.component` line each with the first changed path,
-  then `release.plan runner=<switch|keep> golden=<build|keep> workvm=<build|keep>`. The later phases act on it.
+  then `release.plan runner=<switch|keep> golden=<build|keep> workvm=<build|keep>`. The later phases act on it. A
+  runner the plan keeps whose daemon does not run is exit 3 (`current_not_running`): nothing would switch it.
 - `preflight`: configuration, plist, `current`, free space, `agent-runner status` (a hub connection) and `doctor`
   (no `fail`).
 - `prepare` (only when the plan changes something): fetch the commit, worktree, venv, `pip install -e .[<EXTRAS>]`,
@@ -592,6 +593,10 @@ def plan(device: Device, sha: str, *, say: bool = False) -> Plan:
         if say:
             for reason in reasons:
                 device.system.out(reason)
+    if say and not cached.runner and not running(device):
+        # a runner the release keeps is never switched, so this read is its only check: a daemon an earlier exit 3 left
+        # stopped is never passed by as unchanged (`unchanged`)
+        raise Red("current_not_running", EXIT_BROKEN)
     if say:
         fields = {"runner": "switch" if cached.runner else "keep"}
         fields.update({name: "build" if value else "keep" for name, value in cached.images.items()})

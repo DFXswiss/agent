@@ -501,6 +501,9 @@ def test_a_release_touches_only_what_it_changes(
             device.loaded, device.started = loaded, started
             assert main(device, "switch", "--commit", NEW) == 3
             assert device.lines[-1] == "release.red phase=switch reason=current_not_running exit=3"
+            # the plan, which every release runs on every device, says so before anything else
+            assert main(device, "plan", "--commit", NEW) == 3
+            assert device.lines[-1] == "release.red phase=plan reason=current_not_running exit=3"
 
 
 def stripped(device: FakeDevice) -> list[str]:
