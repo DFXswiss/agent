@@ -12,6 +12,8 @@ from types import ModuleType
 import pytest
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
+MIGRATIONS = "tests/platform/migrations"
+IMAGES = "tests/platform/images"
 
 
 def _script() -> ModuleType:
@@ -34,23 +36,33 @@ def tree(root: Path) -> Path:
     return root
 
 
-def test_paths_map_to_the_tests_of_their_area(tmp_path: Path) -> None:
+def test_paths_map_to_the_tests_of_their_package(tmp_path: Path) -> None:
     root = tree(tmp_path)
     top = "tests/platform/test_hygiene.py"
+    SCRIPT.importers.cache_clear()
+    SCRIPT._readers.cache_clear()
 
     def selects(*paths: str) -> list[str]:
         found: list[str] = SCRIPT.affected(list(paths), root)
         return found
 
     assert selects() == [top]
-    assert selects("src/agent_runner/github/keeper.py") == ["tests/platform/runner/github", top]
-    # an area without tests of its own and a module at the top of a package: the package's tests
-    assert selects("src/agent_runner/vm/pool.py", "src/agent_runner/cli.py") == ["tests/platform/runner", top]
-    assert selects("src/agent_hub/tasks/x.py") == ["tests/platform/hub", top]
+    # any file of a package: the package's tests (its registries reach every area), and the tests that read every
+    # source file of the package (no `SELECT *` in the hub and runner; the agent tool's third-party imports)
+    runner = [IMAGES, MIGRATIONS, "tests/platform/runner", top]
+    assert selects("src/agent_runner/github/keeper.py") == runner
+    assert selects("src/agent_runner/cli.py", "src/agent_runner/data.json") == runner
+    assert selects("src/agent_hub/db/migrations/0001_x.sql") == ["tests/platform/hub", MIGRATIONS, top]
+    assert selects("src/agent_doubles/x.py") == ["tests/platform/doubles", top]
+    assert selects("src/agent_cli/cli.py") == [IMAGES, top]  # a legacy module: no tests of its own
     assert selects("tests/platform/runner/github/kit.py") == ["tests/platform/runner/github", top]
+    # a helper directory without tests: the nearest directory above it with tests
+    assert selects("tests/platform/runner/github/fakes/x.py") == ["tests/platform/runner/github", top]
     assert selects("tests/platform/gone/test_x.py") == ["tests/platform"]
-    # a top-level test selects itself, a deleted one nothing - never the whole suite
+    # a top-level test selects itself, a deleted one nothing; the shared setup at the top selects everything
     assert selects("tests/platform/test_hygiene.py", "tests/platform/test_gone.py") == [top]
+    for shared in ("tests/platform/conftest.py", "tests/platform/pytest.ini", "tests/platform/threadcheck.py"):
+        assert selects(shared) == ["tests/platform"]
     assert selects("contracts/guest/x.json") == [
         "tests/platform/contracts",
         "tests/platform/guest/test_contract_version.py",
@@ -61,7 +73,7 @@ def test_paths_map_to_the_tests_of_their_area(tmp_path: Path) -> None:
     assert selects("docs/platform/adr/README.md", "web/src/x.ts", "e2e/platform/x.py") == [top]
     assert selects("pyproject.toml") == ["tests/platform"]
     # a target inside another is left out
-    assert selects("src/agent_runner/vm/x.py", "src/agent_runner/github/y.py") == ["tests/platform/runner", top]
+    assert selects("src/agent_runner/vm/x.py", "src/agent_runner/github/y.py") == runner
 
 
 def test_the_command_reads_the_merge_from_git(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
@@ -79,7 +91,11 @@ def test_the_command_reads_the_merge_from_git(tmp_path: Path, capsys: pytest.Cap
     git("add", ".")
     git("-c", "user.email=t@t", "-c", "user.name=t", "commit", "-q", "-m", "b")
     assert SCRIPT.main([], root) == 0
-    assert capsys.readouterr().out.split() == ["tests/platform/hub", "tests/platform/test_hygiene.py"]
+    assert capsys.readouterr().out.split() == [
+        "tests/platform/hub",
+        "tests/platform/migrations",
+        "tests/platform/test_hygiene.py",
+    ]
     assert SCRIPT.main(["no-such-revision"], root) == 0  # an unknown revision: everything
     assert capsys.readouterr().out.split() == ["tests/platform"]
     assert SCRIPT.changed("HEAD", tmp_path / "missing") is None  # no checkout there
@@ -87,3 +103,238 @@ def test_the_command_reads_the_merge_from_git(tmp_path: Path, capsys: pytest.Cap
 
 def test_the_repository_itself_selects_this_test() -> None:
     assert "tests/platform/test_affected_tests.py" in SCRIPT.affected([], REPO_ROOT)
+
+
+def test_a_module_and_what_it_imports_are_read_from_its_source() -> None:
+    assert SCRIPT.module_of("src/agent_guest/attach.py") == "agent_guest.attach"
+    assert SCRIPT.module_of("src/agent_guest/__init__.py") == "agent_guest"
+    assert SCRIPT.module_of("tests/platform/hub/kit.py") == "tests.platform.hub.kit"
+    assert SCRIPT.module_of("docs/x.md") is None
+    assert SCRIPT.module_of("scripts/x.py") == "x"
+    assert SCRIPT.module_of("scripts/probes/probelib/stats.py") == "probelib.stats"
+    assert SCRIPT.module_of("deploy/monitoring/agent_monitoring/sample.py") == "agent_monitoring.sample"
+    assert SCRIPT.module_of("deploy/other/x.py") is None
+    assert SCRIPT.module_of("src/__init__.py") is None
+    source = "import a.b.c\nfrom d import e\nfrom . import f\nfrom ..g import h\nfrom .. import *\n"
+    assert SCRIPT.imports_of(source, "p.q.r", False) == {
+        "a", "a.b", "a.b.c", "d", "d.e", "p", "p.q", "p.q.f", "p.g", "p.g.h",
+    }  # fmt: skip
+    assert SCRIPT.imports_of("from . import x\n", "p.q", True) == {"p", "p.q", "p.q.x"}
+    assert SCRIPT.imports_of("from . import x\n", "top", False) == set()  # nothing above the top
+    assert SCRIPT.imports_of("def (:\n", "p", False) == set()  # a file that does not parse
+
+
+def _graph(root: Path) -> None:
+    files = {
+        "src/__init__.py": "",  # no module of its own
+        "src/agent_guest/attach.py": "import agent_runner.terminal.requests\n",  # a cycle is followed once
+        "src/agent_runner/terminal/requests.py": "from agent_guest.attach import KEY\n",
+        "src/agent_runner/terminal/__init__.py": "",
+        "src/agent_hub/x.py": "import json\n",
+        "src/agent_cli/cli.py": "",
+        "tests/platform/runner/terminal/test_requests.py": "from agent_runner.terminal import requests\n",
+        "tests/platform/hub/stream/kit.py": "import agent_runner.terminal.requests\n",
+        "tests/platform/hub/stream/test_e2e.py": "from . import kit\nimport agent_runner.terminal.requests\n",
+        "tests/platform/guest/test_attach.py": "from agent_guest import attach\n",
+        "tests/test_legacy.py": "from agent_runner.terminal import requests\nimport agent_cli.cli\n",
+        "tests/platform/guest_linux/test_x.py": "",
+        "tests/node_modules/x/y.py": "import agent_guest.attach\n",  # never read: no test
+        "tests/platform/hub/billing/test_prices.py": 'PRICES = ROOT / "docs/platform/billing/prices.json"\n',
+        "tests/platform/hub/core/test_static.py": 'SCREENS = ROOT / "web" / "src" / "ui" / "screens"\n',
+        "tests/platform/hub/core/test_parts.py": 'PART = "web" / "src" / "ui" / "parts"\n',
+        "src/agent_cli/names.json": '{"name": "docs/platform/billing/prices.json"}\n',  # no platform package
+        "tests/platform/hub/cited/test_cited.py": '"""Cites docs/platform/billing/prices.json only."""\n',
+        "tests/platform/guest/test_schema.py": 'CONTRACTS = ROOT / "contracts"\n',
+        "tests/platform/guest_linux/test_reads.py": 'DATA = ROOT / "docs/platform/linux/data.json"\n',
+        "src/agent_guest/sandbox/selftest.py": "",
+        "src/agent_hub/registry.py": "",  # loads the areas by their names: whatever uses it uses every area
+        "src/agent_runner/github/signing.py": "",
+        "src/agent_doubles/model/scenario.py": "",  # loads scenarios/*.json by a resource name, never by a path
+        "src/agent_doubles/model/scenarios/hello.json": "{}",
+        "tests/platform/atk/test_catalog.py": "from agent_doubles.model import scenario\n",
+        "scripts/probes/probelib/__init__.py": "",
+        "scripts/probes/probelib/github_identity.py": "from agent_runner.github import signing\n",
+        "tests/platform/probes/test_github_identity.py": "from probelib import github_identity\n",
+        "src/agent_hub/area/routes.py": "",
+        "tests/platform/tool/realhub/support.py": "from agent_hub import registry\n",
+        "tests/platform/tool/realhub/test_pulls.py": "from . import support\n",
+        "tests/platform/guest/metrics/test_m.py": "",
+        "tests/platform/guest/metrics/fixtures/dev": "",
+        "tests/platform/runner/metrics/conftest.py": 'FIXTURES = HERE.parents[2] / "guest" / "metrics" / "fixtures"\n',
+        "tests/platform/runner/metrics/test_sampler.py": "",
+        "tests/platform/runner/vm/conftest.py": "",
+        "tests/platform/runner/vm/test_vm.py": "",
+        "tests/platform/runner/vm/fixtures/list.jsonl": "",
+        "tests/platform/runner/usage/harness.py": "from tests.platform.runner.vm import conftest\n",
+        "tests/platform/runner/usage/test_usage.py": "from . import harness\n",
+        "src/agent_doubles/probe.py": 'NAME = "agent_guest.sandbox.selftest"\n',
+        "tests/platform/atk/test_probe.py": "from agent_doubles import probe\n",
+        "src/agent_runner/crypto/ORIGIN.json": '{"files": [{"source": "src/agent_hub/crypto/aead.py"}]}\n',
+    }
+    for name, text in files.items():
+        (root / name).parent.mkdir(parents=True, exist_ok=True)
+        (root / name).write_text(text)
+
+
+def test_a_changed_module_selects_every_test_that_uses_it(tmp_path: Path) -> None:
+    root = tree(tmp_path)
+    _graph(root)
+    SCRIPT.importers.cache_clear()
+    SCRIPT._readers.cache_clear()
+    assert SCRIPT.dependents(["src/agent_guest/attach.py"], root) == {
+        "src/agent_guest/attach.py",
+        "src/agent_runner/terminal/requests.py",
+        "tests/platform/runner/terminal/test_requests.py",
+        "tests/platform/hub/stream/kit.py",
+        "tests/platform/hub/stream/test_e2e.py",
+        "tests/platform/guest/test_attach.py",
+        "tests/test_legacy.py",
+    }
+    assert SCRIPT.affected(["src/agent_guest/attach.py"], root) == [
+        "tests/platform/guest",
+        "tests/platform/hub/stream",
+        IMAGES,
+        "tests/platform/runner",
+        "tests/platform/test_hygiene.py",
+    ]
+    # a legacy module: the platform tests that use or read it, no more
+    assert SCRIPT.affected(["src/agent_cli/cli.py"], root) == [IMAGES, "tests/platform/test_hygiene.py"]
+    # a module loaded by its name: the tests of the source module that names it
+    assert "tests/platform/atk" in SCRIPT.affected(["src/agent_guest/sandbox/selftest.py"], root)
+
+
+def test_the_plan_of_a_pull_request(tmp_path: Path) -> None:
+    root = tree(tmp_path)
+    _graph(root)
+    SCRIPT.importers.cache_clear()
+    SCRIPT._readers.cache_clear()
+    found = SCRIPT.plan(["src/agent_guest/attach.py"], root)
+    assert found == {
+        "targets": [
+            "tests/platform/guest",
+            "tests/platform/hub/stream",
+            IMAGES,
+            "tests/platform/runner",
+            "tests/platform/test_hygiene.py",
+        ],
+        "shards": 1,
+        "cover": ["src/agent_guest/attach.py"],
+        "guest_linux": True,
+        "web": False,
+    }
+    docs = SCRIPT.plan(["docs/platform/x.md"], root)
+    assert (docs["targets"], docs["guest_linux"], docs["web"]) == (["tests/platform/test_hygiene.py"], False, False)
+    assert SCRIPT.plan(["web/src/x.ts"], root)["web"] is True
+    # the Linux guest tests: for the contracts they check against, and when a selected test of theirs reads a change
+    assert SCRIPT.plan(["contracts/guest/journal/x.json"], root)["guest_linux"] is True
+    assert SCRIPT.plan(["docs/platform/linux/data.json"], root)["guest_linux"] is True
+    everything = SCRIPT.plan(["pyproject.toml"], root)
+    assert (everything["targets"], everything["shards"], everything["guest_linux"]) == (
+        ["tests/platform"], SCRIPT.SHARDS, True,
+    )  # fmt: skip
+    unknown = SCRIPT.plan(None, root)
+    assert (unknown["targets"], unknown["shards"], unknown["web"]) == (["tests/platform"], SCRIPT.SHARDS, True)
+
+
+def test_many_test_files_get_more_shards(tmp_path: Path) -> None:
+    root = tree(tmp_path)
+    for index in range(SCRIPT.FILES_PER_SHARD + 1):
+        (root / "tests/platform/hub" / f"test_{index}.py").write_text("")
+    SCRIPT.importers.cache_clear()
+    assert SCRIPT.plan(["src/agent_hub/x.py"], root)["shards"] == 2
+
+
+def test_the_ci_command_prints_the_plan(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    root = tree(tmp_path)
+    SCRIPT.importers.cache_clear()
+    assert SCRIPT.main(["--ci", "no-such-revision"], root) == 0
+    assert '"targets":["tests/platform"]' in capsys.readouterr().out
+
+
+def test_a_test_that_reads_a_changed_file_by_its_path_is_selected(tmp_path: Path) -> None:
+    root = tree(tmp_path)
+    _graph(root)
+    SCRIPT.importers.cache_clear()
+    SCRIPT._readers.cache_clear()
+    top = "tests/platform/test_hygiene.py"
+    # a path in a string; a docstring that only cites it reads nothing
+    assert SCRIPT.affected(["docs/platform/billing/prices.json"], root) == ["tests/platform/hub/billing", top]
+    # a path joined from parts names every file below it, also when it starts with a string
+    assert SCRIPT.affected(["web/src/ui/screens/Task.tsx"], root) == ["tests/platform/hub/core", top]
+    assert SCRIPT.affected(["web/src/ui/parts/Part.tsx"], root) == ["tests/platform/hub/core", top]
+    # a directory read as a whole by its bare name
+    assert "tests/platform/guest" in SCRIPT.affected(["contracts/requests/x.json"], root)
+    # a data file of a package that names the changed file: that package's tests
+    assert "tests/platform/runner" in SCRIPT.affected(["src/agent_hub/crypto/aead.py"], root)
+    # too general a prefix names nothing (`docs/platform` alone is no read of a document)
+    assert SCRIPT.affected(["docs/platform/KONZEPT.md"], root) == [top]
+    assert SCRIPT._strings("def (:\n") == "def (:\n"  # a module that does not parse is read as text
+
+
+def test_a_partial_run_gates_the_modules_it_changed_and_those_of_its_changed_tests(tmp_path: Path) -> None:
+    root = tree(tmp_path)
+    _graph(root)
+    SCRIPT.importers.cache_clear()
+    SCRIPT._readers.cache_clear()
+    assert SCRIPT.plan(["tests/platform/guest/test_attach.py", "tests/platform/gone/x.py"], root)["cover"] == []
+    assert SCRIPT._cover(["tests/platform/guest/test_attach.py", "src/agent_hub/x.py", "docs/x.md"], root) == [
+        "src/agent_guest/attach.py",
+        "src/agent_hub/x.py",
+    ]
+    (root / "src/agent_guest/__init__.py").write_text("")
+    (root / "tests/platform/guest/test_pkg.py").write_text("import agent_guest\n")
+    assert SCRIPT._cover(["tests/platform/guest/test_pkg.py"], root) == ["src/agent_guest/__init__.py"]
+
+
+def test_a_renamed_module_counts_with_its_old_path(tmp_path: Path) -> None:
+    root = tmp_path
+
+    def git(*args: str) -> None:
+        subprocess.run(["git", *args], cwd=root, check=True, capture_output=True)
+
+    (root / "src/agent_hub").mkdir(parents=True)
+    (root / "src/agent_hub/old.py").write_text("VALUE = 1\n" * 20)
+    git("init", "-q")
+    git("add", ".")
+    git("-c", "user.email=t@t", "-c", "user.name=t", "commit", "-q", "-m", "a")
+    git("mv", "src/agent_hub/old.py", "src/agent_hub/new.py")
+    git("-c", "user.email=t@t", "-c", "user.name=t", "commit", "-q", "-m", "b")
+    assert SCRIPT.changed("HEAD~1", root) == ["src/agent_hub/new.py", "src/agent_hub/old.py"]
+
+
+def test_a_change_reaches_the_tests_of_registries_data_and_gated_modules(tmp_path: Path) -> None:
+    root = tree(tmp_path)
+    _graph(root)
+    SCRIPT.importers.cache_clear()
+    SCRIPT._readers.cache_clear()
+    # an area the registry loads by its name: the tests that build the whole hub
+    assert "tests/platform/tool/realhub" in SCRIPT.affected(["src/agent_hub/area/routes.py"], root)
+    # test data read from another directory by a path relative to the reader
+    assert "tests/platform/runner/metrics" in SCRIPT.affected(["tests/platform/guest/metrics/fixtures/dev"], root)
+    # test data read through a harness that another directory imports
+    assert "tests/platform/runner/usage" in SCRIPT.affected(["tests/platform/runner/vm/fixtures/list.jsonl"], root)
+    # a changed test gates the modules it imports, so their tests run too
+    assert "tests/platform/runner" in SCRIPT.affected(["tests/platform/hub/stream/kit.py"], root)
+
+
+def test_code_outside_src_on_its_own_root_links_a_change_to_its_tests(tmp_path: Path) -> None:
+    root = tree(tmp_path)
+    _graph(root)
+    SCRIPT.importers.cache_clear()
+    SCRIPT._readers.cache_clear()
+    # src -> scripts/probes/probelib -> the probe tests
+    assert "tests/platform/probes" in SCRIPT.affected(["src/agent_runner/github/signing.py"], root)
+    # a changed probe test gates the probe library it imports
+    assert SCRIPT._cover(["tests/platform/probes/test_github_identity.py"], root) == [
+        "scripts/probes/probelib/__init__.py",
+        "scripts/probes/probelib/github_identity.py",
+    ]
+
+
+def test_a_data_file_of_a_package_reaches_the_tests_of_the_modules_that_load_it(tmp_path: Path) -> None:
+    root = tree(tmp_path)
+    _graph(root)
+    SCRIPT.importers.cache_clear()
+    SCRIPT._readers.cache_clear()
+    assert "tests/platform/atk" in SCRIPT.affected(["src/agent_doubles/model/scenarios/hello.json"], root)
+    assert SCRIPT.affected(["src/agent_gone/x.json"], root) == ["tests/platform"]  # an unknown package: everything

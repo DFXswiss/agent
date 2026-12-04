@@ -7,15 +7,29 @@ the full suite (about 20 minutes), and the base moved again meanwhile.
 
 `affected(paths)` maps changed paths to pytest targets:
 
-- a test file or a file of a test directory (kit, `conftest.py`) -> that directory; a file at the top of
-  `tests/platform` -> that file (a deleted one -> nothing);
-- `src/<package>/<area>/...` -> the tests of that area (`tests/platform/<part>/<area>`) when they exist, else the tests
-  of the package (`PACKAGES`); a module at the top of a package -> the tests of the package;
+- a test file or a file of a test directory (kit, `conftest.py`) -> that directory, or the nearest directory above it
+  with tests for a helper directory without tests (`fakes/`, `data/`); a top-level test (`tests/platform/test_*.py`)
+  -> itself (a deleted one -> nothing); any other file at the top of `tests/platform` (`conftest.py`, `pytest.ini`,
+  `threadcheck.py`, data) -> the whole of `tests/platform`, since every test uses it;
+- any file of `src/<package>/` -> the tests of the package (`PACKAGES`): its registries load its areas at run time, so
+  an area reaches the others without an import; a migration -> also the migration-order tests (`MIGRATION_TESTS`);
+  a legacy module (`agent_cli`, `agent_core`) -> nothing of its own;
 - `contracts/` -> the contract tests (`CONTRACT_TESTS`); `scripts/<name>.py` -> the tests that name the script;
 - documentation, ADRs, the web client and the E2E suite need no platform test of their own here (the top-level
   tests below cover the documents; `make platform-web` covers the web client, and `make platform-test-affected` runs
   the release checks of its build, `make platform-web-check`, whenever `web/` changed);
-- anything else (build files, configuration, an unknown package) -> the whole of `tests/platform`.
+- anything else (build files, configuration, workflows, an unknown package) -> the whole of `tests/platform`.
+
+Beyond that, every changed path also selects:
+
+- every test that uses a changed Python module, directly or through other modules (`dependents`, read from the
+  `import` statements of `src/` and `tests/`; a source module selects its package's tests): a change to
+  `agent_guest.attach` also selects the runner tests and the hub tests that import it;
+- every test that names the changed file or a directory above it in a string of its code (`references`: a test reads a
+  price list, the web screens or the contracts by their path, without an import; docstrings are citations, not
+  reads), and the package of a source data file that names it (`ORIGIN.json` names the hub files the runner copies).
+
+A file git reports as renamed counts with its old path too (`changed`): the tests that import the old module break.
 
 The top-level tests (`tests/platform/test_*.py`: hygiene, documents, coverage configuration, import boundaries) always
 belong to the selection: they are fast and check the repository as a whole. Without a `git` checkout or with an
@@ -23,10 +37,19 @@ unknown revision the selection is the whole of `tests/platform`.
 
 `python scripts/affected_tests.py [SINCE]` prints the targets, one per line, for the files that differ between `SINCE`
 (default `HEAD^1`, the branch before the merge commit at `HEAD`) and `HEAD`.
+
+`python scripts/affected_tests.py --ci BASE` prints, as one JSON object, what a pull request's CI runs (`plan`): the
+platform targets and how many shards they need, the changed platform modules whose coverage is gated, whether the
+Linux guest tests run and whether the web client is tested. A push to `develop` does not use it: there every suite runs
+in full. The legacy suite (`test.yml`) is a legacy file (ADR-001) and runs in full on every pull request.
 """
 
 from __future__ import annotations
 
+import ast
+import functools
+import json
+import math
 import subprocess
 import sys
 from collections.abc import Iterable, Sequence
@@ -47,13 +70,59 @@ CONTRACT_TESTS = (
 )
 QUIET = ("docs/", "web/", "e2e/", "README.md", "KONZEPT.md", "CHANGELOG.md")
 """Prefixes whose changes need no target of their own (module docstring)."""
+MODULE_ROOTS = ("scripts/probes/", "deploy/monitoring/", "scripts/", "src/")
+"""The directories whose Python files are importable by their path below them (`sys.path` roots, mypy's
+`mypy_path`), the longest first: `scripts/probes/probelib/stats.py` is `probelib.stats`."""
+REGISTRIES = {
+    "agent_hub": ("src/agent_hub/registry.py", "src/agent_hub/app.py"),
+    "agent_runner": ("src/agent_runner/registry.py",),
+    "agent_guest": ("src/agent_guest/registry.py",),
+    "agent_platform": ("src/agent_platform/registry.py",),
+}
+"""The modules that load a package's areas by their names (`registry.discover`) or build the whole of it (`create_app`):
+whatever uses them uses every area, without an import of the area (the agent tool's real-hub tests)."""
+PACKAGE_READERS = {
+    "tests/platform/migrations": ("agent_hub", "agent_runner"),
+    "tests/platform/images": ("agent_platform", "agent_runner", "agent_guest", "agent_cli"),
+}
+"""Tests that read every source file of some packages (`test_positions.py`: no `SELECT *` in the hub's or runner's
+code, ADR-504 section 4; `test_provisioning.py`: the third-party imports of the agent tool's import closure)."""
+WHOLE_READ = ("contracts", "images")
+"""Top-level directories that tests read as a whole by their bare name (module docstring, `references`)."""
+DATA_SUFFIXES = (".json", ".md", ".txt", ".toml", ".yaml", ".yml", ".sql", ".sh", ".in")
+"""Source files besides modules that can name other files (`ORIGIN.json` names the hub files the runner copies)."""
+DATA_LIMIT = 1_000_000
+SHARDS = 12
+"""The shards of the whole platform suite (`.github/workflows/platform-runner.yml`)."""
+FILES_PER_SHARD = math.ceil(1100 / SHARDS)
+"""About as many test files as one shard of the whole suite has (about 1,100 files in 12 shards)."""
+LEGACY_PACKAGES = ("agent_cli", "agent_core")
+"""Packages of the legacy suite (`test.yml`): a platform test runs for them only when it uses them (`dependents`)."""
+PLATFORM_SOURCES = (
+    "src/agent_hub/",
+    "src/agent_runner/",
+    "src/agent_guest/",
+    "src/agent_doubles/",
+    "src/agent_platform/",
+)
+"""The platform packages below `src/`."""
+COVERED = (*PLATFORM_SOURCES, "scripts/probes/probelib/", "deploy/monitoring/agent_monitoring/")
+"""The sources of `.coveragerc-platform`: a partial run gates the coverage of the ones it changed (`plan`)."""
+WEB = ("web/", "contracts/", "tests/vectors/", "src/agent_platform/guide.md", ".github/workflows/platform-web.yml")
+"""What the web client's tests read (`web/tests`): the client, the contracts, the test vectors and the guide."""
+GUEST_LINUX = (
+    "src/agent_guest/",
+    "contracts/",
+    "images/",
+    "tests/platform/guest_linux/",
+    ".github/workflows/platform-guest-linux.yml",
+)
+"""What the Linux guest tests (`platform-guest-linux.yml`) exercise."""
 
 
-def _area_tests(root: Path, package: str, rest: list[str]) -> str:
-    base = PACKAGES[package]
-    if len(rest) > 1 and (root / base / rest[0]).is_dir():
-        return f"{base}/{rest[0]}"
-    return base
+def _has_tests(root: Path, directory: str) -> bool:
+    found = root / directory
+    return found.is_dir() and any(found.rglob("test_*.py"))
 
 
 def _script_tests(root: Path, name: str) -> list[str]:
@@ -64,33 +133,273 @@ def _script_tests(root: Path, name: str) -> list[str]:
 
 
 def _test_targets(root: Path, path: str) -> list[str]:
-    directory = path.rpartition("/")[0]
-    if directory == TESTS:  # a top-level test: itself, never the whole suite
-        return [path] if (root / path).is_file() else []
-    return [directory if (root / directory).is_dir() else TESTS]
+    directory, _, name = path.rpartition("/")
+    if directory == TESTS:
+        if name.startswith("test_") and name.endswith(".py"):  # a top-level test: itself, never the whole suite
+            return [path] if (root / path).is_file() else []
+        return [TESTS]  # the shared setup of every platform test (conftest.py, pytest.ini, threadcheck.py, data)
+    # a helper directory without tests of its own (fakes/, data/): the nearest directory above it with tests
+    while directory != TESTS and not _has_tests(root, directory):
+        directory = directory.rpartition("/")[0]
+    return [directory]
 
 
 def target(root: Path, path: str) -> list[str]:
-    """The targets of one changed path (module docstring); `[]` for a path that needs none."""
+    """The targets of one changed path (module docstring); `[]` for a path that needs none of its own."""
     parts = path.split("/")
     if path.startswith(TESTS + "/"):
         return _test_targets(root, path)
-    if parts[0] == "src" and len(parts) > 2 and parts[1] in PACKAGES:
-        return [_area_tests(root, parts[1], parts[2:])]
-    if parts[0] == "contracts":
-        return list(CONTRACT_TESTS)
+    if parts[0] == "src" and len(parts) > 2 and parts[1] in (*PACKAGES, *LEGACY_PACKAGES):
+        # the package's tests (its registries load its areas at run time, so one area reaches the others; a legacy
+        # module has none of its own) and the tests that read a whole package's sources (`PACKAGE_READERS`)
+        own = [PACKAGES[parts[1]]] if parts[1] in PACKAGES else []
+        return [*own, *(reader for reader, packages in PACKAGE_READERS.items() if parts[1] in packages)]
     if parts[0] == "scripts" and len(parts) == 2 and path.endswith(".py"):
         return _script_tests(root, parts[1])
-    if path.startswith(QUIET):
-        return []
-    return [TESTS]
+    # the contract tests for a contract; nothing of its own for a document; everything for anything else
+    return list(CONTRACT_TESTS) if parts[0] == "contracts" else [] if path.startswith(QUIET) else [TESTS]
+
+
+def _strings(source: str) -> str:
+    """The string literals a module's code uses, one per line, without its docstrings (a citation is no read); a path
+    joined from parts (`ROOT / "web" / "src"`) as one (`web/src`)."""
+    try:
+        tree = ast.parse(source)
+    except SyntaxError:
+        return source
+    documented = {
+        id(node.body[0].value)
+        for node in ast.walk(tree)
+        if isinstance(node, (ast.Module, ast.ClassDef, ast.FunctionDef, ast.AsyncFunctionDef))
+        and node.body
+        and isinstance(node.body[0], ast.Expr)
+        and isinstance(node.body[0].value, ast.Constant)
+    }
+    found: list[str] = []
+    for node in ast.walk(tree):
+        if isinstance(node, ast.BinOp) and isinstance(node.op, ast.Div):
+            parts: list[str] = []
+            current: ast.expr = node
+            while isinstance(current, ast.BinOp) and isinstance(current.op, ast.Div):
+                if isinstance(current.right, ast.Constant) and isinstance(current.right.value, str):
+                    parts.insert(0, current.right.value)
+                current = current.left
+            if isinstance(current, ast.Constant) and isinstance(current.value, str):
+                parts.insert(0, current.value)
+            found.append("/".join(parts))
+        elif isinstance(node, ast.Constant) and isinstance(node.value, str) and id(node) not in documented:
+            found.append(node.value)
+    return "\n".join(f'"{text}"' for text in found)
+
+
+@functools.cache
+def _readers(root: Path) -> tuple[tuple[str, str], ...]:
+    """`(path, text)` of every platform test module (its string literals, `_strings`) and every data file below `src/`
+    that can name another file."""
+    found: list[tuple[str, str]] = []
+    for file in sorted((root / TESTS).rglob("*.py")):
+        found.append((str(file.relative_to(root)), _strings(file.read_text("utf-8", "replace"))))
+    for file in sorted((root / "src").rglob("*")):
+        if not file.is_file() or file.stat().st_size > DATA_LIMIT:
+            continue
+        if file.suffix == ".py":
+            found.append((str(file.relative_to(root)), _strings(file.read_text("utf-8", "replace"))))
+        elif file.suffix in DATA_SUFFIXES:
+            found.append((str(file.relative_to(root)), file.read_text("utf-8", "replace")))
+    return tuple(found)
+
+
+def _depth(path: str) -> int:
+    """How many leading parts of `path` are too general to name it (`tests/platform`, `docs/platform`, `src/<pkg>`)."""
+    return 2 if path.startswith(("tests/platform/", "docs/platform/", "src/", "web/src/")) else 1
+
+
+def references(paths: Iterable[str], root: Path = REPO_ROOT) -> set[str]:
+    """The test modules and source data files that name a changed path or a directory above it (module docstring):
+    a test reads a file by its path (a price list, the web screens, the contracts) without importing it."""
+    needles: set[str] = set()
+    for path in paths:
+        parts = path.split("/")
+        for count in range(1, len(parts) + 1):
+            prefix = "/".join(parts[:count])
+            if count > _depth(path):
+                needles.add(prefix)
+            elif count == 1 and prefix in WHOLE_READ:  # a directory tests read as a whole (`ROOT / "contracts"`)
+                needles.add(f'"{prefix}"')
+        if path.startswith(TESTS + "/") and len(parts) > 3:
+            # a helper builds the path from its own place (`parents[2] / "guest" / "metrics" / "fixtures"`)
+            needles |= {"/".join(parts[2:count]) for count in range(4, len(parts) + 1)}
+        module = module_of(path) if path.startswith("src/") else None
+        if module is not None and module.count(".") >= 1:  # loaded by its name (`import_module("pkg.area.mod")`)
+            names = module.split(".")
+            needles |= {f'"{".".join(names[:count])}' for count in range(2, len(names) + 1)}
+    return {path for path, text in _readers(root) if any(needle in text for needle in needles)}
+
+
+def _reader_targets(root: Path, path: str) -> list[str]:
+    if path.startswith(TESTS + "/"):
+        return _test_targets(root, path)
+    parts = path.split("/")
+    if parts[0] == "src" and len(parts) > 2 and parts[1] in PACKAGES:
+        return [PACKAGES[parts[1]]]  # a data file of a package (ORIGIN.json): the package's tests
+    return []
+
+
+def module_of(path: str) -> str | None:
+    """The dotted module of a Python file below a module root (`MODULE_ROOTS`, the longest first) or `tests/`; None for
+    anything else."""
+    if not path.endswith(".py"):
+        return None
+    root = next((root for root in MODULE_ROOTS if path.startswith(root)), None)
+    if root is not None:
+        parts = path[len(root) : -3].split("/")
+    elif path.startswith("tests/"):
+        parts = path[:-3].split("/")
+    else:
+        return None
+    if parts and parts[-1] == "__init__":
+        parts = parts[:-1]
+    return ".".join(parts) or None
+
+
+def _with_parents(name: str) -> set[str]:
+    parts = name.split(".")
+    return {".".join(parts[: index + 1]) for index in range(len(parts))}
+
+
+def imports_of(source: str, module: str, package: bool) -> set[str]:
+    """The modules a file imports (with their parent packages, which an import runs too); relative imports resolved
+    against `module`; a file that does not parse imports nothing."""
+    try:
+        tree = ast.parse(source)
+    except SyntaxError:
+        return set()
+    anchor = module if package else module.rpartition(".")[0]
+    found: set[str] = set()
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            for alias in node.names:
+                found |= _with_parents(alias.name)
+        elif isinstance(node, ast.ImportFrom):
+            if node.level:
+                base = anchor.split(".")[: len(anchor.split(".")) - (node.level - 1)] if anchor else []
+                name = ".".join([*base, *([node.module] if node.module else [])])
+            else:
+                name = node.module or ""
+            if not name:
+                continue
+            found |= _with_parents(name)
+            found |= {f"{name}.{alias.name}" for alias in node.names if alias.name != "*"}
+    return found
+
+
+@functools.cache
+def importers(root: Path) -> dict[str, set[str]]:
+    """`module -> the files that import it` over every Python file below a module root and `tests/`."""
+    found: dict[str, set[str]] = {}
+    for top in (*(base.rstrip("/") for base in MODULE_ROOTS), "tests"):
+        for file in sorted((root / top).rglob("*.py")):
+            if "node_modules" in file.parts:
+                continue
+            path = str(file.relative_to(root))
+            module = module_of(path)
+            if module is None:
+                continue
+            for name in imports_of(file.read_text("utf-8", "replace"), module, file.name == "__init__.py"):
+                found.setdefault(name, set()).add(path)
+    return found
+
+
+def dependents(paths: Iterable[str], root: Path = REPO_ROOT) -> set[str]:
+    """Every file below `src/` and `tests/` that imports one of the changed modules of `paths`, directly or through
+    other modules (module docstring)."""
+    graph = importers(root)
+    queue = [module for module in (module_of(path) for path in paths) if module is not None]
+    seen = set(queue)
+    found: set[str] = set()
+    while queue:
+        for path in graph.get(queue.pop(), set()):
+            if path in found:
+                continue
+            found.add(path)
+            module = module_of(path)
+            if module is not None and module not in seen:
+                seen.add(module)
+                queue.append(module)
+    return found
+
+
+def _dependent_targets(root: Path, path: str) -> list[str]:
+    if path.startswith(TESTS + "/"):
+        return _test_targets(root, path)
+    parts = path.split("/")
+    if parts[0] == "src" and len(parts) > 2 and parts[1] in PACKAGES:
+        return [PACKAGES[parts[1]]]
+    return []
+
+
+def _tested(paths: list[str], root: Path) -> list[str]:
+    """The platform modules a changed test imports directly (`_cover` gates them, so their tests must run too)."""
+    found: list[str] = []
+    for path in paths:
+        if not (path.startswith(TESTS + "/") and path.endswith(".py") and (root / path).is_file()):
+            continue
+        module = module_of(path) or ""
+        for name in imports_of((root / path).read_text("utf-8", "replace"), module, path.endswith("__init__.py")):
+            relative = name.replace(".", "/")
+            for base in MODULE_ROOTS:
+                for candidate in (f"{base}{relative}.py", f"{base}{relative}/__init__.py"):
+                    if candidate.startswith(COVERED) and (root / candidate).is_file():
+                        found.append(candidate)
+    return sorted(set(found))
+
+
+def _registries(paths: list[str], root: Path) -> list[str]:
+    """The registries and apps of the packages `paths` change: they load every area by its name (`REGISTRIES`)."""
+    packages = {path.split("/")[1] for path in paths if path.startswith("src/") and path.count("/") >= 2}
+    modules = [module for package in sorted(packages) for module in REGISTRIES.get(package, ())]
+    return [module for module in modules if (root / module).is_file()]
+
+
+def _neighbours(paths: list[str], root: Path) -> list[str]:
+    """For a changed file that is not a module: the modules that can load it, whose importers read it through them. A
+    data file of a package is loaded by a resource name (`resources.files("agent_doubles.model")`), so every module of
+    the package; test data (fixtures) through a harness, so the modules of the nearest directory above it with any."""
+    found: list[str] = []
+    for path in paths:
+        parts = path.split("/")
+        if path.endswith(".py"):
+            continue
+        if parts[0] == "src" and len(parts) > 2 and (root / "src" / parts[1]).is_dir():
+            found += sorted(str(file.relative_to(root)) for file in (root / "src" / parts[1]).rglob("*.py"))
+            continue
+        if not path.startswith(TESTS + "/"):
+            continue
+        directory = path.rpartition("/")[0]
+        while directory.startswith(TESTS + "/"):
+            modules = sorted(str(file.relative_to(root)) for file in (root / directory).glob("*.py"))
+            if modules:
+                found += modules
+                break
+            directory = directory.rpartition("/")[0]
+    return found
 
 
 def affected(paths: Iterable[str], root: Path = REPO_ROOT) -> list[str]:
     """The pytest targets of `paths`, without a target inside another, the top-level tests included."""
+    paths = list(paths)
     wanted: set[str] = {str(path.relative_to(root)) for path in sorted((root / TESTS).glob("test_*.py"))}
-    for path in paths:
+    tested = _tested(paths, root)
+    for path in [*paths, *tested]:
         wanted.update(target(root, path))
+    readers = references(paths, root)
+    for path in readers:
+        wanted.update(_reader_targets(root, path))
+    # everything that uses a changed module, a module a changed test gates, a registry that loads the changed area by
+    # its name, a module that names a changed file, or a module next to changed test data - and so the tests of those
+    reached = [*paths, *tested, *_registries(paths, root), *readers, *_neighbours(paths, root)]
+    for path in dependents([path for path in reached if path.endswith(".py")], root):
+        wanted.update(_dependent_targets(root, path))
     if TESTS in wanted:
         return [TESTS]
     kept = sorted(wanted)
@@ -101,7 +410,12 @@ def changed(since: str, root: Path = REPO_ROOT) -> list[str] | None:
     """The paths that differ between `since` and `HEAD`; None without `git` or with an unknown revision."""
     try:
         done = subprocess.run(
-            ["git", "diff", "--name-only", since, "HEAD"], cwd=root, capture_output=True, text=True, check=False
+            # without rename detection: a moved module counts with its old path too, whose importers it breaks
+            ["git", "diff", "--name-only", "--no-renames", since, "HEAD"],
+            cwd=root,
+            capture_output=True,
+            text=True,
+            check=False,
         )
     except OSError:
         return None
@@ -110,8 +424,51 @@ def changed(since: str, root: Path = REPO_ROOT) -> list[str] | None:
     return [line for line in done.stdout.splitlines() if line]
 
 
+def _count(root: Path, targets: list[str]) -> int:
+    files = 0
+    for item in targets:
+        found = root / item
+        files += 1 if found.is_file() else sum(1 for _ in found.rglob("test_*.py"))
+    return files
+
+
+def _cover(paths: list[str], root: Path) -> list[str]:
+    """The modules whose coverage a partial run gates: the changed platform modules, and the platform modules an
+    existing changed test imports directly. No package reaches 100 % with its own tests alone (measured 2026-12-04:
+    the guest 98 %, the agent tool 99 %), so a narrower gate cannot be whole: coverage a test change lowers elsewhere
+    (a deleted test, a module reached only indirectly) shows on the push to develop, where the whole gate runs (the
+    owner's decision of 2026-12-04, "Nur Auswahl, Prüfung auf develop")."""
+    found = {path for path in paths if path.startswith(COVERED) and path.endswith(".py")}
+    return sorted(found | set(_tested(paths, root)))
+
+
+def plan(paths: list[str] | None, root: Path = REPO_ROOT) -> dict[str, object]:
+    """What a pull request's CI runs (module docstring); everything when the changed paths are unknown."""
+    if paths is None:
+        return {"targets": [TESTS], "shards": SHARDS, "cover": [], "guest_linux": True, "web": True}
+    targets = affected(paths, root)
+    shards = SHARDS if targets == [TESTS] else min(SHARDS, max(1, math.ceil(_count(root, targets) / FILES_PER_SHARD)))
+    cover = [] if targets == [TESTS] else _cover(paths, root)
+    used = dependents(paths, root)
+    linux = "tests/platform/guest_linux"
+    guest_linux = any(path.startswith(GUEST_LINUX) for path in [*paths, *used]) or any(
+        item == linux or item.startswith(linux + "/") or linux.startswith(item + "/") for item in targets
+    )
+    web = any(path.startswith(WEB) for path in paths)
+    return {
+        "targets": targets,
+        "shards": shards,
+        "cover": cover,
+        "guest_linux": guest_linux,
+        "web": web,
+    }
+
+
 def main(argv: Sequence[str] | None = None, root: Path = REPO_ROOT) -> int:
     args = list(sys.argv[1:] if argv is None else argv)
+    if args[:1] == ["--ci"] and len(args) == 2:
+        print(json.dumps(plan(changed(args[1], root), root), separators=(",", ":")))
+        return 0
     since = args[0] if args else "HEAD^1"
     paths = changed(since, root)
     print("\n".join([TESTS] if paths is None else affected(paths, root)))
