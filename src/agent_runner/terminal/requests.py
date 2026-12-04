@@ -1,0 +1,328 @@
+"""Device-request handler `terminal.attach` (`<area>/requests.py:HANDLERS`; KONZEPT E-56, ADR-544,
+`contracts/requests/terminal.attach.*`).
+
+The window of the agent tool asks for the person's terminal on the tmux pane of a session that runs on this device:
+`{session, window, public_key}` - the session, the window on the person's computer (the request's slot: one connection
+per window, a reconnect of the same window replaces its former one, `requests.service.SLOTS`) and the Ed25519 key the
+tool made for this one connection.
+
+1. The requester must be able to read the session's workgroup in the verified org log and the session must be a main
+   session (`readable`), checked before anything else, else `failed` `no_terminal` (as for a session that is not
+   there: nothing is woken, nothing is said). The session must run here with its pane (`PANE_STATES`) in a VM of this
+   device, else `failed` `no_terminal`. A main session suspended for idleness is woken first, without a prompt
+   (`prompts.deliver.Deliverer.wake_session`), and its pane is awaited for at most `wake_wait`. While a terminal is
+   attached, the session is never suspended for idleness, and its idle time restarts when it leaves
+   (`terminal.attached`).
+2. The VM's host key for these connections (`agent-guest-attach.sh hostkey`, `agent_guest.attach`) and a fresh tunnel
+   key go to the requester: `{step: "terminal", key, host_key}` (sealed to the requester like every response, never
+   logged). A host key that cannot be read is `failed` `upstream_error`.
+3. The device joins the tunnel at the hub (`GET /v1/device/terminal/{request}`, signed like the device WebSocket) and
+   waits up to `pair_wait` for the window. The hub pairs it only after its own check of the person's right on the
+   session's task and names both in its first message, `{"type":"paired","session","access"}`: `write` for a person
+   who may write the task, else `read`. A message of another session, or no or a broken message, ends the connection
+   (`refused`); nothing is started in the VM before it.
+4. Then one `sshd -i` in the VM for this connection (`agent-guest-attach.sh sshd SESSION ACCESS KEY` over the VM's
+   `limactl shell`, the one sudo rule of the Lima user for it) is joined with the tunnel (`agent_runner.vnc.tunnel`,
+   the records of ADR-106: the hub relays what it cannot open). SSH runs end to end between the person's `ssh` and
+   that `sshd`; the runner sees encrypted SSH only. The forced command attaches the person to the pane (`tmux attach`,
+   read-only for `read`).
+5. The connection ends when the person detaches or closes the window, the session's pane ends, the hub or the
+   tunnel goes (`closed`), no window joined in time (`unpaired`), the request's time runs out (`timeout`, twelve
+   hours, `requests.service.EXPIRY_BY_KIND`), a record did not open (`broken`) or the hub could not be reached
+   (`unreachable`). The `sshd` ends with its standard input; the final response `{step: "done", reason}` names why.
+
+Nothing of the connection is stored or logged but its start and end (`runner.terminal` lines, without content).
+"""
+
+from __future__ import annotations
+
+import asyncio
+import contextlib
+import json
+import os
+import shutil
+from collections.abc import Awaitable, Callable, Mapping, Sequence
+from dataclasses import dataclass
+from typing import Any
+
+from websockets.exceptions import WebSocketException
+
+from agent_guest.attach import ACCESS, KEY_RE
+from agent_runner.crypto.encoding import b64u_encode
+from agent_runner.orgs.book import book_for
+from agent_runner.orgs.db import session as org_session
+from agent_runner.prompts import deliver
+from agent_runner.requests.service import Flow
+from agent_runner.sessions import records
+from agent_runner.subagents import guest_features
+from agent_runner.sync.ws import websocket_connect
+from agent_runner.terminal import attached
+from agent_runner.vm import records as vm_records
+from agent_runner.vnc.requests import MARGIN_SECONDS, PAIR_SECONDS, UUID_RE, WsSocket, first_done
+from agent_runner.vnc.screen import ANSWER_LIMIT
+from agent_runner.vnc.tunnel import DEVICE, Connect, SocketClosed, Tunnel, TunnelBroken, new_key, splice
+
+KIND = "terminal.attach"
+TARGET = "/v1/device/terminal/{request}"
+HELPER = "/usr/local/sbin/agent-guest-attach.sh"
+PANE_STATES = frozenset({"agent_starting", "prompt_delivering", "working", "idle"})
+"""Session states in which the agent's tmux pane exists (`agent_guest.tmux`)."""
+RESUMABLE = frozenset({"suspended", "resuming"})
+"""A main session paused for idleness (or on its way back): woken for the person (`wake`)."""
+WAKE_SECONDS = 180.0
+POLL_SECONDS = 1.0
+GUEST = guest_features.Change("ADR-544")
+"""The guest change that brings the helper and its sudo rule: an older golden has no terminal to offer."""
+HOST_KEY_SECONDS = 20.0
+END_WAIT = 5.0
+CLOSED = {"local_closed": "closed", "peer_closed": "closed", "socket_closed": "closed"}
+"""Why `splice` ended, as the final response names it."""
+
+Locate = Callable[[Any, str], Awaitable[tuple[str, str | None] | None]]
+Wake = Callable[[Any, str], Awaitable[object]]
+Readable = Callable[[Any, str, str], Awaitable[bool]]
+Shell = Callable[[Any, str, Sequence[str], float], Awaitable[tuple[int, bytes]]]
+Spawn = Callable[[Any, str, Sequence[str]], Awaitable[Any]]
+
+
+def _line(flow: Flow, text: str) -> None:
+    flow.context.log.write(f"runner.terminal {text} request_id={flow.id}\n")
+    flow.context.log.flush()
+
+
+async def locate(context: Any, session_id: str) -> tuple[str, str | None] | None:
+    """The state of the session on this device and the Lima instance of its VM (None without one); None for a session
+    this device does not run."""
+    async with context.pool.connection() as conn:
+        local = await records.get(conn, session_id)
+    if local is None:
+        return None
+    row = None if local.vm_id is None else await vm_records.get(context.pool, local.vm_id)
+    if row is None or not await guest_features.current_guest(context.pool, local.vm_id, GUEST):
+        return local.state, None  # no VM, or a golden from before the helper: no terminal there
+    return local.state, row.lima_name
+
+
+async def readable(context: Any, session_id: str, user: str) -> bool:
+    """Whether `user` may read the task of the session on this device, by the verified log of its organization
+    (`OrgState.can_read` on its workgroup): checked before the device wakes the session or says anything about it, so
+    a person without the right causes no resume and learns nothing (the hub checks again at the pairing)."""
+    async with context.pool.connection() as conn:
+        local = await records.get(conn, session_id)
+    if local is None or local.depth != 0:  # only the main session's pane (KONZEPT E-56)
+        return False
+    book = book_for(context)
+    async with org_session(context.pool) as conn:
+        await book.ensure_loaded(conn)
+    log = book.log(local.org_id)
+    return log is not None and log.state.can_read(user, "wg", local.wg_id)
+
+
+async def wake(context: Any, session_id: str) -> object:
+    """Resume a suspended main session without a prompt (`prompts.deliver.Deliverer.wake_session`); its outcome."""
+    found = deliver.existing(context)
+    return None if found is None else await found.wake_session(session_id)
+
+
+async def ready(flow: Flow, session: str, opts: TerminalOptions) -> str | None:
+    """The Lima instance of the session's VM once its pane is there (module docstring, 1): a suspended main session is
+    woken first and its pane awaited for at most `wake_wait`; None when the session has no pane here."""
+    found = await opts.locate(flow.context, session)
+    if found is not None and found[0] in RESUMABLE:
+        _line(flow, "waking")
+        # shielded: a flow cancelled by a newer request of the same window never cuts a resume off halfway
+        await asyncio.shield(asyncio.ensure_future(opts.wake(flow.context, session)))
+        waited = 0.0
+        while found is not None and found[0] not in PANE_STATES and found[0] not in records.FINAL:
+            if waited >= opts.wake_wait:
+                break
+            await flow.sleep(POLL_SECONDS)
+            waited += POLL_SECONDS
+            found = await opts.locate(flow.context, session)
+    if found is None or found[0] not in PANE_STATES:
+        return None
+    return found[1]
+
+
+def limactl_argv(context: Any, name: str, argv: Sequence[str]) -> list[str]:
+    """`argv` of the helper as root in the VM `name` (`limactl shell`, the daemon's environment like every Lima call
+    of the workgroup VMs)."""
+    environ = dict(context.host.env)
+    binary = shutil.which("limactl", path=environ.get("PATH", os.defpath)) or "limactl"
+    return [binary, "shell", "--workdir", "/", name, "sudo", "-n", HELPER, *argv]
+
+
+async def vm_shell(context: Any, name: str, argv: Sequence[str], seconds: float) -> tuple[int, bytes]:
+    """The helper's exit status and its output (at most `ANSWER_LIMIT` bytes are read); 124 after `seconds`."""
+    process = await asyncio.create_subprocess_exec(
+        *limactl_argv(context, name, argv),
+        stdin=asyncio.subprocess.DEVNULL,
+        stdout=asyncio.subprocess.PIPE,
+        stderr=asyncio.subprocess.DEVNULL,
+        env=dict(context.host.env),
+    )
+    assert process.stdout is not None
+    try:
+        output = await asyncio.wait_for(process.stdout.read(ANSWER_LIMIT), seconds)
+        return await asyncio.wait_for(process.wait(), seconds), output
+    except TimeoutError:
+        with contextlib.suppress(ProcessLookupError):
+            process.kill()
+        await process.wait()
+        return 124, b""
+
+
+async def vm_spawn(context: Any, name: str, argv: Sequence[str]) -> Any:
+    """The helper as a long-lived process in the VM with standard input and output as pipes."""
+    return await asyncio.create_subprocess_exec(
+        *limactl_argv(context, name, argv),
+        stdin=asyncio.subprocess.PIPE,
+        stdout=asyncio.subprocess.PIPE,
+        stderr=asyncio.subprocess.DEVNULL,
+        env=dict(context.host.env),
+    )
+
+
+@dataclass(frozen=True)
+class TerminalOptions:
+    """Time limits and seams (tests replace them through `context.terminal_options`)."""
+
+    pair_wait: float = PAIR_SECONDS
+    wake_wait: float = WAKE_SECONDS
+    connect: Connect = websocket_connect
+    locate: Locate = locate
+    wake: Wake = wake
+    readable: Readable = readable
+    shell: Shell = vm_shell
+    spawn: Spawn = vm_spawn
+
+
+def options(context: Any) -> TerminalOptions:
+    found = getattr(context, "terminal_options", None)
+    return found if isinstance(found, TerminalOptions) else TerminalOptions()
+
+
+def parse(body: Mapping[str, object]) -> tuple[str, str, str] | None:
+    """`(session, window, public_key)` of a well-formed root body, else None."""
+    session, window, key = body.get("session"), body.get("window"), body.get("public_key")
+    if set(body) != {"session", "window", "public_key"}:
+        return None
+    if not isinstance(session, str) or not isinstance(window, str) or not isinstance(key, str):
+        return None
+    if not UUID_RE.fullmatch(session) or not UUID_RE.fullmatch(window) or KEY_RE.fullmatch(key) is None:
+        return None
+    return session, window, key
+
+
+def paired_access(message: object, session: str) -> str | None:
+    """The access the hub names in its pairing message for `session`; None for anything else."""
+    try:
+        found = json.loads(message) if isinstance(message, str) else None
+    except ValueError:
+        return None
+    if not isinstance(found, dict) or found.get("type") != "paired" or found.get("session") != session:
+        return None
+    access = found.get("access")
+    return access if access in ACCESS else None
+
+
+async def _fail(flow: Flow, code: str) -> None:
+    _line(flow, f"failed code={code}")
+    await flow.respond({"step": "failed", "code": code}, final=True)
+
+
+async def _paired(socket: WsSocket) -> object:
+    try:
+        return await socket.recv()
+    except SocketClosed:
+        return None
+
+
+async def serve(flow: Flow, session: str, vm: str, *, public_key: str, key: bytes, opts: TerminalOptions) -> str:
+    """Join the tunnel, wait for the hub's pairing and then join one `sshd` of the VM with it (module docstring)."""
+    path = TARGET.format(request=flow.id)
+    client = flow.service.sync.client
+    headers = client.signer.sign("GET", path, b"").headers
+    try:
+        async with opts.connect(client.origin.ws_base_url + path, headers) as raw:
+            socket = WsSocket(raw)
+            waiting = asyncio.ensure_future(_paired(socket))
+            try:
+                done = await first_done(waiting, timeout=min(opts.pair_wait, flow.remaining() - MARGIN_SECONDS))
+            finally:
+                waiting.cancel()
+            if waiting not in done:
+                return "unpaired"
+            if waiting.result() is None:
+                return "closed"
+            access = paired_access(waiting.result(), session)
+            if access is None:
+                return "refused"
+            tunnel = Tunnel(key, flow.id, DEVICE)
+            return await _join(flow, opts, vm, args=[session, access, public_key], tunnel=tunnel, socket=socket)
+    except TunnelBroken:
+        return "broken"
+    except (OSError, TimeoutError, WebSocketException):
+        return "unreachable"
+
+
+async def _join(flow: Flow, opts: TerminalOptions, vm: str, *, args: list[str], tunnel: Tunnel, socket: Any) -> str:
+    process = await opts.spawn(flow.context, vm, ["sshd", *args])
+    _line(flow, f"attached access={args[1]}")
+    spliced = asyncio.ensure_future(splice(process.stdout, process.stdin, socket, tunnel))
+    try:
+        with attached.held(args[0]):  # no idle suspension while the person is on the pane
+            done = await first_done(spliced, timeout=flow.remaining() - MARGIN_SECONDS)
+        return CLOSED[spliced.result()] if spliced in done else "timeout"
+    finally:
+        spliced.cancel()
+        await asyncio.gather(spliced, return_exceptions=True)
+        await _end(process)
+
+
+async def _end(process: Any) -> None:
+    """Close the `sshd`'s standard input (it ends with it) and wait for it; kill it when it does not end."""
+    with contextlib.suppress(OSError):
+        process.stdin.close()
+    try:
+        await asyncio.wait_for(asyncio.shield(process.wait()), END_WAIT)
+    except TimeoutError:
+        with contextlib.suppress(ProcessLookupError):
+            process.kill()
+        await process.wait()
+
+
+async def terminal_attach(flow: Flow) -> None:
+    found = parse(flow.body)
+    if found is None:
+        await _fail(flow, "upstream_error")
+        return
+    session, _window, public_key = found
+    opts = options(flow.context)
+    if not await opts.readable(flow.context, session, flow.user):
+        await _fail(flow, "no_terminal")
+        return
+    # from here on a person is connecting: the idle suspension leaves the session alone (wake, host key, pairing)
+    with attached.held(session):
+        await _attach(flow, session, public_key, opts)
+
+
+async def _attach(flow: Flow, session: str, public_key: str, opts: TerminalOptions) -> None:
+    vm = await ready(flow, session, opts)
+    if vm is None:
+        await _fail(flow, "no_terminal")
+        return
+    code, output = await opts.shell(flow.context, vm, ["hostkey"], HOST_KEY_SECONDS)
+    host_key = output.decode("ascii", "replace").strip()
+    if code != 0 or KEY_RE.fullmatch(host_key) is None:
+        _line(flow, f"start_failed status={code}")
+        await _fail(flow, "upstream_error")
+        return
+    key = new_key()
+    await flow.respond({"step": "terminal", "key": b64u_encode(key), "host_key": host_key})
+    reason = await serve(flow, session, vm, public_key=public_key, key=key, opts=opts)
+    _line(flow, f"closed reason={reason}")
+    await flow.respond({"step": "done", "reason": reason}, final=True)
+
+
+HANDLERS: Mapping[str, Callable[..., Any]] = {KIND: terminal_attach}

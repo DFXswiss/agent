@@ -396,10 +396,11 @@ async def read(client: GitHubClient, repo: str, number: int) -> Pull | None:
 async def compute(context: Any, client: GitHubClient, repo: str, pull: Pull, head: Files, *, scratch: Path) -> Computed:
     """The merge of the base into the head (module docstring, step 3); contents already in `scratch/blobs` (the
     export of the workspace) are not read again, many missing ones come from the base's kept archive (HOT-52)."""
-    o = await merge_base.tree_files(client, repo, pull.merge_base_sha)
-    b = await merge_base.tree_files(client, repo, pull.base_sha)
+    fmt = gitobj.object_format(pull.head_sha)
+    o = await merge_base.tree_files(client, repo, pull.merge_base_sha, fmt)
+    b = await merge_base.tree_files(client, repo, pull.base_sha, fmt)
     plan = await bulkio.run(merge3.merge_entries, o, head, b)
-    store = await bulkio.run(merge_base.Store, scratch / "blobs")
+    store = await bulkio.run(merge_base.Store, scratch / "blobs", set(), gitobj.object_format(pull.head_sha))
     wanted: set[str] = set()
     for path in plan.content:
         wanted |= {head[path][1], b[path][1]} | ({o[path][1]} if path in o else set())
@@ -415,9 +416,11 @@ async def compute(context: Any, client: GitHubClient, repo: str, pull: Pull, hea
 # -- the session's workspace -----------------------------------------------------------------------------------------
 
 
-async def workspace_is_head(env: SessionEnv, session: LocalSession, repo: str, head: Files, scratch: Path) -> bool:
+async def workspace_is_head(
+    env: SessionEnv, session: LocalSession, repo: str, head: Files, scratch: Path, *, fmt: str = gitobj.SHA1
+) -> bool:
     """The workspace equals the branch head and nothing is prepared (module docstring, step 5); the export's contents
-    stay in `scratch/blobs`."""
+    stay in `scratch/blobs`, by their blob SHA of the repository's object format `fmt` (`gitobj`)."""
     if session.state != "idle":
         return False
     async with env.transaction() as conn:
@@ -427,7 +430,7 @@ async def workspace_is_head(env: SessionEnv, session: LocalSession, repo: str, h
     try:
         guest = await snapshot.guest_for(env, session)
         async with guest:
-            snap = await snapshot.take(guest, session.id, checkout.directory(repo), None, scratch)
+            snap = await snapshot.take(guest, session.id, checkout.directory(repo), None, scratch, fmt=fmt)
     except (snapshot.NoGuest, GuestError, RunnerError, snapshot.TooLarge, snapshot.SnapshotInvalid):
         return False
     if snap.skipped:
@@ -505,7 +508,7 @@ async def merge_commit(
             raise Skip("blob_mismatch")
     answer = await client.request("GET", f"/repos/{repo}/git/commits/{pull.head_sha}")
     tree = ops.text(ops.obj(ops.obj(answer.data).get("tree")).get("sha"), ops.SHA_RE)
-    expected = gitobj.build_tree(found.result)
+    expected = gitobj.build_tree(found.result, gitobj.object_format(pull.head_sha))
     answer = await client.request("POST", f"/repos/{repo}/git/trees", body={"base_tree": tree, "tree": entries})
     if ops.obj(answer.data).get("sha") != expected:
         raise Skip("tree_mismatch")
@@ -657,7 +660,7 @@ async def act(
     if unmerged is not None:
         return unmerged
     # the workspace is exported only for a merge the keeper may make (ADR-497: never for a quiet round)
-    clean = await workspace_is_head(env, session, item.repo, head, scratch)
+    clean = await workspace_is_head(env, session, item.repo, head, scratch, fmt=gitobj.object_format(pull.head_sha))
     if not clean or signer is None:
         return BEHIND, None, [], told
     wanted = set(merge_base.workspace_view(found.result).values())
@@ -758,9 +761,10 @@ async def recall(client: GitHubClient, item: Candidate, pull: Pull, row: Row) ->
     notice waits for a later round."""
     if row.merge_sha is not None:
         return await merge_note(client, item.repo, row.merge_sha)
-    o = await merge_base.tree_files(client, item.repo, pull.merge_base_sha)
-    head = await merge_base.tree_files(client, item.repo, pull.head_sha)
-    base = await merge_base.tree_files(client, item.repo, pull.base_sha)
+    fmt = gitobj.object_format(pull.head_sha)
+    o = await merge_base.tree_files(client, item.repo, pull.merge_base_sha, fmt)
+    head = await merge_base.tree_files(client, item.repo, pull.head_sha, fmt)
+    base = await merge_base.tree_files(client, item.repo, pull.base_sha, fmt)
     series = await keeper_migrations.declared(client, item.repo, base)
     try:
         rivals = await keeper_migrations.rivals(

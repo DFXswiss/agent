@@ -13,7 +13,8 @@ Pre-check (after the identity resolution of ADR-078):
    else `merge_unsupported`) and `upstream`, when given, its parent (else `merge_unsupported`; default the parent);
 3. the branch head `GET /repos/{repo}/git/ref/heads/{branch}` (missing -> `not_found`) equals `expected_sha` when given
    (else `non_fast_forward`: the lease) and is a commit this task created (`github.commit` or an earlier
-   `github.rebase`, `records.task_commits`; else `not_found`): only the task's own branch is rewritten;
+   `github.rebase`, `results.own_commits` - also one made on another device of the workgroup, as the hub registered
+   it, so a session that moved devices keeps its own head; else `not_found`): only the task's own branch is rewritten;
 4. the tip of `onto` in the upstream (`not_found` when missing), fixed for every attempt like the committer time, so a
    repeated attempt replays onto the same tip even when the upstream moved meanwhile.
 
@@ -52,12 +53,12 @@ from __future__ import annotations
 import base64
 from collections.abc import Mapping
 from datetime import datetime
-from typing import Any
+from typing import Any, cast
 from urllib.parse import quote
 
 from agent_runner.github import access, commit, gitobj, merge3, merge_base, ops, push, signing
 from agent_runner.github.client import GitHubClient, GitHubError
-from agent_runner.operations import records
+from agent_runner.operations import results
 from agent_runner.operations.extensions import (
     CheckFailed,
     OperationContext,
@@ -65,7 +66,7 @@ from agent_runner.operations.extensions import (
     PrecheckRequest,
     PrecheckResult,
 )
-from agent_runner.orgs.db import session as store_session
+from agent_runner.sync.runtime import SyncRuntime, runtime
 
 MAX_COMMITS = 100
 MAX_BLOB_READS = 1000
@@ -106,8 +107,16 @@ async def check(request: PrecheckRequest) -> PrecheckResult:
         raise CheckFailed("not_found", message=NO_BRANCH)
     if params.get("expected_sha", head) != head:
         raise CheckFailed("non_fast_forward", message=LEASE)
-    async with store_session(request.context.pool) as conn:
-        own = await records.task_commits(conn, request.session.task_id)
+    storage_key = cast(SyncRuntime, runtime(request.context)).storage_key
+    session = request.session
+    own = await results.own_commits(
+        request.context,
+        request.context.pool,
+        session.task_id,
+        wg_id=session.wg_id,
+        storage_key=storage_key,
+        needed=head,
+    )
     if head not in own:
         raise CheckFailed("not_found", message=NOT_OWN)
     if tip is None:
@@ -161,9 +170,16 @@ class _Reads:
 
 
 async def _merged(
-    reads: _Reads, labels: merge3.Labels, o: merge_base.Files, a: merge_base.Files, b: merge_base.Files
+    reads: _Reads,
+    labels: merge3.Labels,
+    o: merge_base.Files,
+    a: merge_base.Files,
+    b: merge_base.Files,
+    *,
+    fmt: str = gitobj.SHA1,
 ) -> tuple[merge_base.Files, list[str]]:
-    """The leaf entries of the replayed commit and the paths that conflict."""
+    """The leaf entries of the replayed commit and the paths that conflict; a merged blob's SHA must be the one of the
+    repository's object format `fmt`, whatever length GitHub answers."""
     plan = merge3.merge_entries(o, a, b)
     conflicts = sorted(plan.conflicts)
     result = dict(plan.result)
@@ -184,7 +200,7 @@ async def _merged(
             body={"content": base64.b64encode(text).decode("ascii"), "encoding": "base64"},
         )
         sha = ops.text(ops.obj(answer.data).get("sha"), ops.SHA_RE)
-        if sha != gitobj.blob_sha(text):
+        if sha != gitobj.blob_sha(text, fmt):
             raise OperationFailed("tree_mismatch", message="GitHub stored a blob with another SHA.")
         result[path] = (a[path][0], sha)
     return result, sorted(set(conflicts))
@@ -271,18 +287,19 @@ async def rebase(ctx: OperationContext, github: GitHubClient) -> dict[str, Any]:
     reads = _Reads(github, repo)
     labels = merge3.Labels(head=onto, base=branch)
     current, tree = tip, await _commit_tree(github, repo, tip)
-    files = await merge_base.tree_files(github, repo, tip)
+    fmt = gitobj.object_format(head)  # the repository's format: every commit read below must have it
+    files = await merge_base.tree_files(github, repo, tip, fmt)
     written: list[str] = []
     for item in line:
-        ancestor = await merge_base.tree_files(github, repo, item["parent"])
-        theirs = await merge_base.tree_files(github, repo, item["sha"])
-        merged, conflicts = await _merged(reads, labels, ancestor, files, theirs)
+        ancestor = await merge_base.tree_files(github, repo, item["parent"], fmt)
+        theirs = await merge_base.tree_files(github, repo, item["sha"], fmt)
+        merged, conflicts = await _merged(reads, labels, ancestor, files, theirs, fmt=fmt)
         if conflicts:
             raise OperationFailed("conflicts_unresolved", message=_conflict_message(item["sha"], onto, conflicts))
         entries = _entries(files, merged)
         if not entries:
             continue  # its change is on the new base already (as git rebase drops it)
-        expected = gitobj.build_tree(merged)
+        expected = gitobj.build_tree(merged, fmt)
         current, tree = await _replay(ctx, github, item, parent=current, tree=tree, entries=entries)
         if tree != expected:
             raise OperationFailed("tree_mismatch", message="GitHub built another tree than the rebase.")

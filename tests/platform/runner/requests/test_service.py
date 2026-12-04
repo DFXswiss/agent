@@ -619,6 +619,7 @@ def test_the_daemon_task_and_the_service_of_a_device_that_is_not_enrolled(store_
             "mac.restore",
             "process.profile",
             "vnc.open",
+            "terminal.attach",
         }
         env.context.stopping.set()
         await task.run(env.context)
@@ -764,3 +765,16 @@ def test_a_finished_flow_is_not_replaced_by_a_newer_root(store_dsn: str) -> None
         assert await state(env, newer) == ("answered", 1)
 
     run(store_dsn, body)
+
+
+def test_a_terminal_request_lives_twelve_hours_and_its_slot_is_the_window() -> None:
+    """ADR-544: the person's terminal of a window stays open for hours (the hub keeps the request as long); several
+    windows of a person run side by side, a reconnect of one window replaces its own former flow."""
+    assert service_module.expiry("terminal.attach") == 12 * 3600
+    assert service_module.expiry("vnc.open") == service_module.EXPIRY_S
+    window = uuid7()
+    body = {"session": uuid7(), "window": window, "public_key": "ssh-ed25519 x"}
+    request = service_module.Incoming(
+        id=uuid7(), user="u", kind="terminal.attach", follows="", ts=0.0, body=body, user_kem=b"", owner="u"
+    )
+    assert request.slot == window

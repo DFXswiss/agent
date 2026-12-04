@@ -308,6 +308,8 @@ export const AUDIT_ACTIONS: readonly string[] = [
   'task.mode_on',
   'task.model_consent',
   'task.placement',
+  'terminal.close',
+  'terminal.connect',
   'vm.switch_requested',
   'vnc.close',
   'vnc.connect',

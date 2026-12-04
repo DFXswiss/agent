@@ -149,6 +149,60 @@ def test_the_tunnel_ends_at_the_requests_expiry() -> None:
     asyncio.run(main())
 
 
+class Eager(FakeEnd):
+    """A program that writes the moment it is told of the pairing (an SSH client's version line, ADR-544)."""
+
+    async def send_text(self, data: str) -> None:
+        await super().send_text(data)
+        self.push(b"SSH-2.0-OpenSSH_9.6\r\n")
+        await asyncio.sleep(0)
+
+
+def test_a_record_sent_right_after_the_pairing_message_is_handed_on() -> None:
+    """The waiting end is told of the pairing before the hub marks the pair ready; what it sends at once is no early
+    record and reaches the other end, after that end's own pairing message."""
+
+    async def main() -> None:
+        tunnels, audits = Tunnels(), Audits()
+        client, device = Eager(), FakeEnd()
+        texts = {CLIENT: '{"type":"paired","access":"write"}', DEVICE: '{"type":"paired","access":"write"}'}
+        waiting = asyncio.ensure_future(
+            tunnels.run(CLIENT, client, REQUEST, seconds=60, audit=audits, texts=texts, connect={"access": "write"},
+                        prefix="terminal")
+        )  # fmt: skip
+        await _until(lambda: client.accepted)
+        joining = asyncio.ensure_future(
+            tunnels.run(DEVICE, device, REQUEST, seconds=60, audit=audits, prefix="terminal")
+        )
+        await _until(lambda: len(device.sent) == 2)
+        assert device.sent == [texts[DEVICE], b"SSH-2.0-OpenSSH_9.6\r\n"]
+        assert client.sent == [texts[CLIENT]]
+        client.incoming.put_nowait({"type": "websocket.disconnect"})
+        await asyncio.gather(waiting, joining)
+        assert [action for action, _ in audits.rows] == ["terminal.connect", "terminal.close"]
+        assert audits.rows[0][1] == {"access": "write"}
+
+    asyncio.run(main())
+
+
+def test_an_end_that_leaves_while_the_other_joins_or_whose_pairing_never_ends_is_let_go() -> None:
+    async def main() -> None:
+        tunnels = Tunnels()
+        end = FakeEnd()
+        pair = relay.Pair(REQUEST)
+        pair.ends[CLIENT], pair.ends[DEVICE] = end, FakeEnd()
+        end.incoming.put_nowait({"type": "websocket.disconnect"})
+        assert await tunnels._paired(end, pair, 1) == (False, None)  # left, not a record
+        end.push(b"data")
+        assert await tunnels._paired(end, pair, 0.05) == (False, None)  # the pairing never completed
+        alone = relay.Pair(REQUEST)
+        alone.ends[CLIENT] = end
+        end.push(b"early")
+        assert await tunnels._paired(end, alone, 1) == (False, None)  # sent before anybody joined
+
+    asyncio.run(main())
+
+
 def test_a_record_after_the_other_end_left_is_dropped() -> None:
     async def main() -> None:
         tunnels, _audits = Tunnels(), Audits()
