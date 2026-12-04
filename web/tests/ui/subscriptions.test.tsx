@@ -388,6 +388,40 @@ describe('a subscription that does not verify (ADR-082 section 9.14, the inciden
 });
 
 describe('the page', () => {
+  it('says "not measured yet", "no data", and shows what is left of one only to look at (ADR-642: from the card)', async () => {
+    const t = await world();
+    t.client.on(LIST, () => ({ subscriptions: [item(1)] }));
+    await serveRecord(t, 1, { ...SUBSCRIPTION, use: POOL });
+    const page = () => mount(t, [{ path: '/subscriptions', element: <SubscriptionsScreen /> }], '/subscriptions');
+    page();
+    expect(await screen.findByTestId('subscriptions.section.none')).toHaveTextContent('not measured yet');
+    cleanup();
+    t.client.on(LIST, () => ({ subscriptions: [item(1, { reading: measured([], { unreadable: true }) })] }));
+    page();
+    expect(await screen.findByTestId('subscriptions.section.none')).toHaveTextContent('no data');
+    toggle(screen.getByTestId('subscriptions.section'), true);
+    expect(await screen.findByTestId('subscriptions.account.none')).toHaveTextContent('no data');
+    cleanup();
+    // one only to look at, measured: what is left and when it resets in place of "usable", never red
+    const later = NOW + 4 * 86400_000;
+    t.client.on(LIST, () => ({
+      subscriptions: [
+        item(3, {
+          reading: measured([win('five_hour', 0, NOW + 3600_000), win('seven_day', 0, later)]),
+          state: state(true, 'seven_day'),
+        }),
+      ],
+    }));
+    await serveRecord(t, 3, { ...SUBSCRIPTION, name: 'Look', use: { pool: false, orgs: [] } });
+    page();
+    toggle(await screen.findByTestId('subscriptions.section'), true);
+    const look = within(account(id(3)));
+    expect(account(id(3)).dataset.usable).toBe('view-only');
+    expect(look.queryByTestId('subscriptions.account.state')).toBeNull();
+    expect(look.getByTestId('subscriptions.account.when')).toHaveTextContent(`resets ${clockAt(later)} (in 4 d 0 h)`);
+    expect(look.getByTestId('subscriptions.account.free')).toHaveTextContent('net 100% free');
+  });
+
   it('is reached through its route', async () => {
     const t = await world();
     t.client.on(LIST, () => ({ subscriptions: [] }));
@@ -855,9 +889,11 @@ describe('the page', () => {
     // the own subscription is changed in the credentials section, a further one on "Manage subscriptions" (ADR-642)
     expect(own.getByTestId('subscriptions.account.manage')).toHaveAttribute(
       'href',
-      '/subscriptions/access#credentials',
+      '/subscriptions/access#settings-credentials',
     );
-    expect(own.getByTestId('subscriptions.account.manage')).toHaveTextContent('Your own subscription: in the settings');
+    expect(own.getByTestId('subscriptions.account.manage')).toHaveTextContent(
+      'Your own subscription: under “Model access”',
+    );
     expect(facts(id(1))).toEqual([
       ['status', 'logged in'],
       ['note', 'night shifts'],
@@ -871,7 +907,7 @@ describe('the page', () => {
       '/subscriptions/manage',
     );
     expect(within(account(id(1))).getByTestId('subscriptions.account.manage')).toHaveTextContent(
-      'Name, note, use, log out and remove: in the settings',
+      'Name, note, use, log out and remove: under “Manage subscriptions”',
     );
     // Beta's line says its status (what is to be done): not again in its facts
     expect(within(account(id(4))).getByTestId('subscriptions.need')).toHaveTextContent(
@@ -1022,7 +1058,7 @@ describe('a subscription that needs its owner (2026-12-01: never "not readable")
     // the own subscription is logged in in the settings
     fireEvent.click(within(account(id(3))).getByTestId('subscriptions.need.action'));
     expect(await screen.findByTestId('settings')).toBeVisible();
-    expect(router.state.location.hash).toBe('#credentials');
+    expect(router.state.location.hash).toBe('#settings-credentials');
   });
 
   it('a click after a check for humans ran out starts a new login with a new check', async () => {
@@ -1064,7 +1100,7 @@ describe('a subscription that needs its owner (2026-12-01: never "not readable")
     );
     expect(await screen.findByTestId('settings')).toBeVisible();
     expect(router.state.location.pathname).toBe('/subscriptions/access');
-    expect(router.state.location.hash).toBe('#credentials');
+    expect(router.state.location.hash).toBe('#settings-credentials');
   });
 
   it('a link to a subscription that is not there opens nothing', async () => {

@@ -64,7 +64,7 @@ test('a former address of a settings section leads to its new page', async ({ pa
   await onboard(page, { origin: baseURL! });
   // a link of a mail or an old bookmark, opened in the signed-in app
   await navigateInApp(page, '/settings#billing');
-  await expect(page).toHaveURL(/\/o\/[^/]+\/billing#billing$/);
+  await expect(page).toHaveURL(/\/o\/[^/]+\/billing#settings-billing$/);
   await expect(page.getByTestId('settings.billing')).toBeVisible();
   await expect(page.getByTestId('shell.subnav.billing')).toHaveAttribute('aria-current', 'page');
 });

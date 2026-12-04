@@ -62,29 +62,37 @@ describe('settings', () => {
     const harness = await settingsPage();
     // this account has no organization yet: the credit of an organization has no page, the address stays
     expect(harness.app.store.getState().session.activeOrg).toBeNull();
+    // the anchor of a section is the ID of its heading (`settings-<id>`); the bare ID was used by links too
     const cases: readonly (readonly [string, string, string])[] = [
-      ['language', '/settings/preferences', '#language'],
-      ['personal-rules', '/settings/preferences', '#personal-rules'],
-      ['push', '/settings/preferences', '#push'],
-      ['github', '/settings/connections', '#github'],
-      ['mailboxes', '/settings/connections', '#mailboxes'],
-      ['model', '/subscriptions/access', '#model'],
-      ['credentials', '/subscriptions/access', '#credentials'],
-      ['model-quotas', '/subscriptions/access', '#model-quotas'],
-      ['subscription-logins', '/subscriptions/manage', '#subscription-logins'],
-      ['billing', '/settings', '#billing'],
+      ['language', '/settings/preferences', '#settings-language'],
+      ['settings-personal-rules', '/settings/preferences', '#settings-personal-rules'],
+      ['push', '/settings/preferences', '#settings-push'],
+      ['settings-github', '/settings/connections', '#settings-github'],
+      ['mailboxes', '/settings/connections', '#settings-mailboxes'],
+      ['model', '/subscriptions/access', '#settings-model'],
+      ['credentials', '/subscriptions/access', '#settings-credentials'],
+      ['settings-model-quotas', '/subscriptions/access', '#settings-model-quotas'],
+      ['subscription-logins', '/subscriptions/manage', '#settings-subscription-logins'],
+      ['settings-billing', '/settings', '#settings-billing'],
       // the removed sections lead to the one place of what they showed
       ['quotas', '/subscriptions', ''],
-      ['subscriptions', '/subscriptions', ''],
+      ['settings-subscriptions', '/subscriptions', ''],
       // a section of this page and an unknown anchor stay
       ['passkeys', '/settings', '#passkeys'],
       ['settings-passkeys', '/settings', '#settings-passkeys'],
+      ['settings-nothing', '/settings', '#settings-nothing'],
     ];
     for (const [id, path, hash] of cases) {
       await act(async () => harness.router.navigate(`/settings#${id}`));
       await waitFor(() => expect(harness.router.state.location.pathname).toBe(path));
       expect(harness.router.state.location.hash).toBe(hash);
     }
+    // the anchor names the section's heading on its new page
+    await act(async () => harness.router.navigate('/settings#language'));
+    expect(await screen.findByRole('heading', { level: 2, name: 'Language' })).toHaveAttribute(
+      'id',
+      'settings-language',
+    );
   });
 
   it('leads the former address of the credit to the page of the active organization', () => {
@@ -93,9 +101,10 @@ describe('settings', () => {
       { id: 'language', page: 'preferences' as const },
       { id: 'passkeys', page: 'account' as const },
     ];
-    expect(formerTarget('billing', sections, 'o 1')).toBe('/o/o%201/billing#billing');
+    expect(formerTarget('billing', sections, 'o 1')).toBe('/o/o%201/billing#settings-billing');
+    expect(formerTarget('settings-billing', sections, 'o1')).toBe('/o/o1/billing#settings-billing');
     expect(formerTarget('billing', sections, null)).toBeNull();
-    expect(formerTarget('language', sections, null)).toBe('/settings/preferences#language');
+    expect(formerTarget('language', sections, null)).toBe('/settings/preferences#settings-language');
     expect(formerTarget('passkeys', sections, 'o1')).toBeNull();
     expect(formerTarget('unknown', sections, 'o1')).toBeNull();
     expect(formerTarget('quotas', sections, 'o1')).toBe('/subscriptions');

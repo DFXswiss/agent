@@ -1640,7 +1640,7 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   Kategorien mit Unterkategorien geordnet (und, wo nötig, Unter-Unterkategorien). Die Aufräumarbeit ändert nur, was wo
   und wie erreichbar ist (Navigation, Kategorien, Unterkategorien, Routen, Links), keine Funktion, kein Verhalten,
   keine Daten, kein Design, keine Farben; alte Adressen führen an den neuen Ort. Die Regel gilt im Agent-Repository
-  allgemein: [REVIEW.md](../../REVIEW.md) macht ihren Bruch zum Review-Befund.
+  allgemein: `REVIEW.md` macht ihren Bruch zum Review-Befund.
 - **Wortlaut:** „Die Web-Oberfläche von agent.dfx.sys gefällt mir überhaupt nicht. Es ist sehr viel zusammengewürfelt,
   ganz viele Sachen stehen zusammen auf einer Webseite, die überhaupt nichts miteinander zu tun haben. Ich möchte, dass
   du einen Task anlegst, der das komplett aufräumt. Also nur Dinge auf derselben Webseite darstellen, die wirklich auch

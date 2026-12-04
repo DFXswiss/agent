@@ -4,7 +4,7 @@ Status: Accepted (2026-12-04)
 
 - [KONZEPT](../KONZEPT.md): [E-57](../KONZEPT.md#e-57)
 - Deviates from DESIGN.md: no
-- Summary: The web client gets a navigation tree: the main navigation shows the top level once (Home, Tasks, Orchestrator, AI subscriptions, Community, Organization, Monitoring and audit, Support), and the pages of a category are its sub-navigation on each of its pages. Every view of a thing exists in one place; six second renderings are removed and replaced by a link where a person would look for them. The settings are split into the pages they belong to. Old addresses lead to the new place. Only placement changes: no function, data, API, design or colour. `web/tests/ui/one-place.test.tsx` keeps the rule.
+- Summary: The web client gets a navigation tree: the main navigation shows the top level once (Home, Tasks, Orchestrator, AI subscriptions, Community, Organization, Monitoring and audit, Support), and the pages of a category are its sub-navigation on each of its pages. Every view of a thing exists in one place; eight second renderings are removed and replaced by a link where a person would look for them. The settings are split into the pages they belong to. Old addresses lead to the new place. Only placement changes: no function, data, API, design or colour. `web/tests/ui/one-place.test.tsx` keeps the rule.
 
 The owner, 2026-12-04 (quoted in full in [E-57](../KONZEPT.md#e-57)): "grundsätzlich soll eine Sache immer nur einmal
 dargestellt werden … alles wird immer nur an einem Ort einmal dargestellt und nicht keine doppelten Sachen … keine
@@ -31,7 +31,7 @@ Every view of a thing – an overview, a list, a figure, a form – exists in ex
 the app shows at most a link to that place ("Go to your AI subscriptions"); a link may carry the one figure of the
 place it leads to as its label (the credit in the header, the total of a task's charges on its tab "Details"). A page
 holds only what belongs together; everything else is a category with subcategories, and a subcategory may have
-subcategories of its own. [REVIEW.md](../../../REVIEW.md) ("Every view in one place") makes a break of the rule a review
+subcategories of its own. `REVIEW.md` ("Every view in one place") makes a break of the rule a review
 defect.
 
 Not a second rendering: the heading of a page that names its object (the title and state of a task above its tabs);
@@ -86,7 +86,7 @@ Public                                  /, /login, /recover, /invite, /connect, 
 On a phone the bar keeps Home, Orchestrator, Tasks (the category "Tasks"), Notifications and More; More lists the
 other items of the top level, the settings and the security page.
 
-### 3. Second renderings removed (6)
+### 3. Second renderings removed (8)
 
 | # | View | Was shown in | Now shown in | In its former place |
 |---|---|---|---|---|
@@ -96,16 +96,17 @@ other items of the top level, the settings and the security page.
 | 4 | The usage through DFX access per person | "Who used how much" (`/subscriptions/usage`) | "Credit and usage" (`/o/:org/billing`) | its heading, sentence and the link |
 | 5 | The charges of a task (total and per session) | task tab "Consumption" | task tab "Costs" | removed from the summary and the rows |
 | 6 | The forms "Add a subscription" and "Add several" | `/subscriptions` and the settings section "Claude subscriptions" | "Manage subscriptions" (`/subscriptions/manage`) | the link "Add subscription" |
+| 7 | The linked pull requests of a task | task tabs "Details" and "Pull requests" | task tab "Pull requests" (with "Paste a pull-request address") | the link "Pull requests" |
+| 8 | The runs and test runs of a session (each with state, exit code, duration, output and log) | the session's chat and the panel "Work VM" of the session page | the session's chat (`workvm.run`, `test.run` items) | removed; the panel keeps the state, size and runtime of the VM |
 
-Also removed, as a list of a task shown twice on one page: the pull requests on the task tab "Details" (now the link
-to the tab "Pull requests", where they are listed with "Paste a pull-request address"). The settings section "My
-subscriptions", a link only, is gone with the settings it stood in; `/settings#subscriptions` leads to
-`/subscriptions`.
+The settings section "My subscriptions", a link only, is gone with the settings it stood in; `/settings#subscriptions`
+leads to `/subscriptions`.
 
 The code that only these renderings used is removed with them: the card `SubscriptionsCard` and the card's branches of
 `ProviderList`, the section `quotas` with the store slice `quotas` and `loadQuotas` (`GET /v1/me/quotas`, which no view
 reads any more; the hub keeps the route for the agent tool), the read of the organization's billing on "Who used how
-much".
+much", the panel's run lists with the selectors `selectWorkvmRuns` and `selectTestRuns`, the windowed list
+`session.workvm.runs` and its volume check, and the texts only they used.
 
 ### 4. Views moved
 
@@ -125,16 +126,18 @@ much".
 Each settings section names its page (`SettingsSection.page`, `ui/settings/pages.ts`); `SettingsScreen` shows the
 sections of one page as before, each under its heading. The links of the app lead to the new places: the credit of the
 header and "Who used how much" to `/o/:org/billing`, "Connect" of Home to `/settings/connections`, the model access of
-Home and of the chat to `/subscriptions/access`, the own subscription's login to `/subscriptions/access#credentials`,
+Home and of the chat to `/subscriptions/access`, the own subscription's login to `/subscriptions/access#settings-credentials`,
 the third level of a further subscription to `/subscriptions/manage`.
 
 ### 5. Old addresses
 
-Every route that existed keeps working. The former anchors of the settings lead to the page of their section:
-`/settings#<section>` redirects to that page with the anchor (`/settings#billing` to `/o/<active org>/billing`,
-`/settings#credentials` to `/subscriptions/access#credentials`, …), the removed sections to the one place of what they
-showed (`#quotas`, `#subscriptions` to `/subscriptions`), and a section of `/settings` itself or an unknown anchor
-stays (`/settings#settings-passkeys` of the agent tool). On `/o/:org/billing` the choice of the organization in place
+Every route that existed keeps working. The former anchors of the settings lead to the page of their section: the
+anchor of a section is the ID of its heading, `settings-<id>`, and links also used the bare `<id>`; both forms of
+`/settings#…` redirect to the section's page with the anchor of its heading (`/settings#billing` and
+`/settings#settings-billing` to `/o/<active org>/billing#settings-billing`, `/settings#credentials` to
+`/subscriptions/access#settings-credentials`, …), the removed sections to the one place of what they showed
+(`#quotas`, `#subscriptions` to `/subscriptions`), and a section of `/settings` itself or an unknown anchor stays
+(`/settings#settings-passkeys` of the agent tool). On `/o/:org/billing` the choice of the organization in place
 also opens that page of the chosen one.
 
 ### 6. Kept, with the reason
@@ -152,6 +155,15 @@ also opens that page of the chosen one.
   ([E-43](../KONZEPT.md#e-43), ADR-105); removing either would remove a function.
 - The tab "Details" shows the total of the charges and what the task consumed at one glance, each as the link to its
   tab.
+- "Manage subscriptions" and the overview: the manage page is the form of each subscription record – it shows each
+  value next to the control that changes it (name and note with "Edit", the use with its choice, the login state with
+  "Log in now" or "Log out", the own mailbox); the overview shows the readings (what is left, usable or not, when) and,
+  on its third level, the facts of the record without any control, with the link to the form. "Log in now" of the
+  overview opens the same login dialog for a subscription that needs it (a request from "Needs a decision" or a
+  notification leads there).
+- The audit of the organization and the audit tab of a task, the pull requests of a workgroup and the tab "Pull
+  requests" of a task, the boards of the organization and its workgroups and the board of a task: the same view at
+  another scope, each at the place of its scope.
 
 ### 7. The check
 
@@ -163,7 +175,8 @@ link is added to the check in the same change.
 
 ## Consequences
 
-- The main navigation has eight items instead of thirteen; the settings are three pages of their own.
+- The main navigation has eight items instead of fourteen (Support, shown to support persons only, included); the
+  settings are three pages of their own.
 - A change that adds a second rendering of a view fails the check and is a review defect.
 - [06-web.md](../spec/06-web.md) §2.4, §12.1 and §12.3b state the tree and the rule; the exception of §12.3b ("another
   page may show the same information in its own context") is withdrawn.

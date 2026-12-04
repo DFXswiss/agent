@@ -427,12 +427,12 @@
   "model_access_unavailable": {
     "title": "No model access",
     "body": "No usable model access is configured for this task.",
-    "action": "Add model access in the settings."
+    "action": "Add model access under “AI subscriptions › Model access”."
   },
   "model_not_allowed": {
     "title": "Model not allowed",
     "body": "The chosen model is not allowed for this access kind.",
-    "action": "Choose another model in the settings."
+    "action": "Choose another model under “AI subscriptions › Model access”."
   },
   "model_quota_exhausted": {
     "title": "Model quota used up",

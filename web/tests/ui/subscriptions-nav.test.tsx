@@ -196,6 +196,55 @@ describe('the category "AI subscriptions"', () => {
     ).toEqual(['/x', '/y']);
   });
 
+  it('leaves out a category whose pages all need an organization while none is active', () => {
+    const store = createStore();
+    setSession(store, ME, { keyId: 'k', expiresAt: Date.now() + 3_600_000 });
+    setPhase(store, 'unlocked');
+    const list: NavEntry[] = [
+      { id: 'a', order: 1, to: '/x', labelKey: 'a' },
+      { id: 'b', order: 2, to: '/o/:org/b', labelKey: 'b', category: 'org' },
+      { id: 'c', order: 3, to: '/o/:org/c', labelKey: 'c', category: 'org' },
+      { id: 'd', order: 4, to: '/o/:org/d', labelKey: 'd' },
+      { id: 'e', order: 5, to: '/settings', labelKey: 'e', category: 'account' },
+    ];
+    const router = createMemoryRouter([{ path: '/x', element: <Nav entries={list} /> }], { initialEntries: ['/x'] });
+    render(
+      <AppEnvProvider value={{ app: { store } as never, credentials: {} as never, origin: 'https://hub.example' }}>
+        <I18nProvider value={createI18n('en')}>
+          <RouterProvider router={router} />
+        </I18nProvider>
+      </AppEnvProvider>,
+    );
+    // the entry `a` only: the category's pages and `d` need an org, the category "Account" is not in the menu
+    expect(
+      within(screen.getByTestId('shell.nav'))
+        .getAllByRole('link')
+        .map((link) => link.dataset.testid),
+    ).toEqual(['shell.nav.a']);
+    expect(screen.getByTestId('shell.nav.a')).toHaveAttribute('aria-current', 'page');
+  });
+
+  it("shows the sum of its pages' badges on a category", () => {
+    const store = createStore();
+    setSession(store, ME, { keyId: 'k', expiresAt: Date.now() + 3_600_000 });
+    setPhase(store, 'unlocked');
+    setActiveOrg(store, 'o1');
+    const list: NavEntry[] = [
+      { id: 'b', order: 2, to: '/o/:org/b', labelKey: 'b', category: 'watch', badge: () => 2 },
+      { id: 'c', order: 3, to: '/o/:org/c', labelKey: 'c', category: 'watch', badge: () => 3 },
+    ];
+    const router = createMemoryRouter([{ path: '/x', element: <Nav entries={list} /> }], { initialEntries: ['/x'] });
+    render(
+      <AppEnvProvider value={{ app: { store } as never, credentials: {} as never, origin: 'https://hub.example' }}>
+        <I18nProvider value={createI18n('en')}>
+          <RouterProvider router={router} />
+        </I18nProvider>
+      </AppEnvProvider>,
+    );
+    expect(screen.getByTestId('shell.nav.watch')).toHaveAttribute('href', '/o/o1/b');
+    expect(screen.getByTestId('shell.nav.watch.badge')).toHaveTextContent('5');
+  });
+
   it('is under "More" on a phone, current on its pages, and opens the overview', async () => {
     const { router } = shell('/o/o1');
     const bar = screen.getByTestId('shell.bottom');

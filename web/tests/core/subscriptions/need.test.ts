@@ -129,7 +129,9 @@ describe('the need of a subscription', () => {
     ];
     expect(ownerRequests(rows).map((found) => found.key)).toEqual(['f', 'a', 'b', 'e']);
     expect(loginPath({ key: 'a b', source: 'record', primary: false })).toBe('/subscriptions?login=a%20b');
-    expect(loginPath({ key: 'own', source: 'record', primary: true })).toBe('/subscriptions/access#credentials');
+    expect(loginPath({ key: 'own', source: 'record', primary: true })).toBe(
+      '/subscriptions/access#settings-credentials',
+    );
     expect(loginPath({ key: 'operator:x', source: 'operator', primary: false })).toBe('/subscriptions');
   });
 });

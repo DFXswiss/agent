@@ -901,7 +901,7 @@ export const LOGIN_PARAM = 'login';
  *  (ADR-642), a token file's page. */
 export function loginPath(row: Pick<SubscriptionRow, 'key' | 'source' | 'primary'>): string {
   if (row.source === 'operator') return '/subscriptions';
-  if (row.primary) return '/subscriptions/access#credentials';
+  if (row.primary) return '/subscriptions/access#settings-credentials';
   return `/subscriptions?${LOGIN_PARAM}=${encodeURIComponent(row.key)}`;
 }
 

@@ -70,6 +70,6 @@
   "consent": "Mit DFX-Zugang weiterarbeiten",
   "consent.always": "Immer so",
   "consent.hint": "Der DFX-Zugang wird nach Verbrauch vom Guthaben der Organization abgerechnet. Ohne Antwort geht die Aufgabe von selbst mit deinem Abo weiter, sobald es wieder frei ist.",
-  "consent.always.hint": "„Immer so“ gilt für alle deine Aufgaben; du kannst es in den Einstellungen unter „Modellzugang“ wieder ausschalten.",
+  "consent.always.hint": "„Immer so“ gilt für alle deine Aufgaben; du kannst es unter „KI-Abos › Modellzugang“ wieder ausschalten.",
   "consent.always.saved": "Gespeichert: Ist dein eigenes Abo erschöpft, arbeiten deine Aufgaben mit dem DFX-Zugang weiter."
 }

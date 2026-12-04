@@ -500,7 +500,7 @@ overview with the list of its chosen tile, the composer, the subscriptions.
   for a login); the provider line counts them ("action needed: 2") instead of "n not readable", and such a line is
   never marked old. The button opens the login on the page: automatic for a subscription with its own mailbox, so the
   provider's check for humans is shown right there (`HumanCheck`), else link and code; the own subscription's login is
-  in its credentials on the page "Model access" (§8.2, `/subscriptions/access#credentials`). `?login=<id>` opens a login at once (one click from "Needs a decision" or from the
+  in its credentials on the page "Model access" (§8.2, `/subscriptions/access#settings-credentials`). `?login=<id>` opens a login at once (one click from "Needs a decision" or from the
   notification `subscription.attention`, §6.2); every login starts a new check when the provider's one ran out. The
   subscriptions that ask for a login or a check stand at the top of the list of the tile "Needs a decision" on the
   home page (§4.0; the longest waiting first, counted in the number of that tile but not in the sum of the open tasks,

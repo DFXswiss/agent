@@ -46,20 +46,24 @@ export function pagePath(page: SettingsPage, org: string | null): string | null 
   return org === null ? null : path.replace(':org', encodeURIComponent(org));
 }
 
+/** The anchor of a section on its page: the ID of its heading (`settings-<id>`, `SettingsScreen`). */
+export const sectionAnchor = (id: string): string => `settings-${id}`;
+
 /**
- * Where the former address `/settings#<id>` leads: the page of the section `id` (with the anchor), the one place of a
- * removed section, or null when the section is on `/settings` itself, unknown, or its page needs an org and there is
- * none.
+ * Where the former address `/settings#<anchor>` leads – the anchor the section's heading carries (`settings-<id>`) or
+ * the bare section ID (`<id>`): the page of the section with its anchor, the one place of a removed section, or null
+ * when the section is on `/settings` itself, unknown, or its page needs an org and there is none.
  */
 export function formerTarget(
-  id: string,
+  anchor: string,
   sections: readonly { readonly id: string; readonly page: SettingsPage }[],
   org: string | null,
 ): string | null {
+  const id = anchor.startsWith('settings-') ? anchor.slice('settings-'.length) : anchor;
   const removed = REMOVED[id];
   if (removed !== undefined) return removed;
   const page = sections.find((section) => section.id === id)?.page;
   if (page === undefined || page === 'account') return null;
   const path = pagePath(page, org);
-  return path === null ? null : `${path}#${id}`;
+  return path === null ? null : `${path}#${sectionAnchor(id)}`;
 }

@@ -440,7 +440,7 @@ test('the readings show once, in their category on three levels, sorted, with an
   await expect(page.getByTestId('subscriptions.account.fact.use')).toHaveText('own sessions');
   await expect(page.getByTestId('subscriptions.account.manage')).toHaveAttribute(
     'href',
-    '/subscriptions/access#credentials',
+    '/subscriptions/access#settings-credentials',
   );
   await page.getByTestId('subscriptions.sort').check();
   await page.screenshot({ path: info.outputPath('page.png'), fullPage: true });

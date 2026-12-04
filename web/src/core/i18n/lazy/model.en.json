@@ -70,6 +70,6 @@
   "consent": "Continue with DFX access",
   "consent.always": "Always",
   "consent.hint": "DFX access is charged by use to the organization's credit. Without an answer the task continues by itself on your subscription once it is free again.",
-  "consent.always.hint": "“Always” holds for all your tasks; you can switch it off in the settings under “Model access”.",
+  "consent.always.hint": "“Always” holds for all your tasks; you can switch it off under “AI subscriptions › Model access”.",
   "consent.always.saved": "Saved: when your own subscription is used up, your tasks continue with DFX access."
 }

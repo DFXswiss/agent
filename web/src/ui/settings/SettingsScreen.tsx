@@ -12,7 +12,7 @@ import { useStore } from '../hooks/useStore';
 import { useI18n } from '../i18n';
 import { signOutHere } from '../push/start';
 import { useAppEnv } from '../shell/context';
-import { formerTarget, PAGE_TITLES, type SettingsPage } from './pages';
+import { formerTarget, PAGE_TITLES, sectionAnchor, type SettingsPage } from './pages';
 
 export function SettingsScreen({
   page = 'account',
@@ -43,10 +43,10 @@ export function SettingsScreen({
         <section
           key={id}
           className="flex flex-col gap-3"
-          aria-labelledby={`settings-${id}`}
+          aria-labelledby={sectionAnchor(id)}
           data-testid={`settings.${id}`}
         >
-          <h2 id={`settings-${id}`} className="text-xl font-semibold">
+          <h2 id={sectionAnchor(id)} className="text-xl font-semibold">
             {t(titleKey)}
           </h2>
           <Component />
