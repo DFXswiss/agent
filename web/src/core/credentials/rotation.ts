@@ -27,7 +27,7 @@ import { HubError } from '../net/signedFetch';
 import { isRecord } from '../registry';
 import { deviceKeys, type RequestsContext } from '../requests/client';
 import { noteCredentialRotation } from '../store/slices/credentials';
-import type { OrgsState } from '../store/slices/orgs';
+import { logsIncomplete, type OrgsState } from '../store/slices/orgs';
 import type { Store } from '../store/store';
 import { current, type JobContext, type JobRun } from '../jobs/index';
 import { exclusive, verifiedLogs } from '../jobs/credential-rewrap';
@@ -283,6 +283,9 @@ export async function rotateCredentialKey(
   const allStates = logs.map((log) => log.state);
   const authors: AuthorKeys = (author) =>
     authorKey(store, userId, identity, author) ?? ownAgentKey(allStates, userId, author);
+  // `beyond` is a verdict only over the logs of every org of the user: a missing or blocked one may name an active
+  // agent whose epoch raises the bound (ADR-082 section 9.15)
+  const judged = !logsIncomplete(orgs, [...member]);
   const opened: Opened[] = [];
   const dropped: CredentialKind[] = [];
   const blocked: CredentialKind[] = [];
@@ -294,6 +297,8 @@ export async function rotateCredentialKey(
     const lost = knownDevice(allStates, author) || lostHolders.has(author as string);
     // a record under an epoch only a former agent wrapped above the own epochs opens for no reader: it is deleted
     const beyondOwn = beyond.includes(header.epoch as number);
+    // no verdict yet: nothing is deleted, the next run decides
+    if (beyondOwn && !judged) return null;
     if (beyondOwn || (author !== userId && deviceKeys(store, author as string) === null && lost)) {
       dropped.push(item.kind);
       continue;

@@ -658,8 +658,19 @@ describe('credential-key epochs created by an agent of the user (ADR-082 section
     expect([own.opening.map((k) => k.epoch), own.beyond]).toEqual([[1], [5]]);
     // its removal is older than the user's epoch: nothing is owed
     expect(await rotateCredentialKey(t.context)).toBeNull();
-    // a holder the hub names makes the rotation owed: the record under epoch 5 is deleted, the user's re-signed
+    // a holder the hub names makes the rotation owed; while the log of another org of the user is blocked, epoch 5 is
+    // no verdict yet: nothing is deleted or rotated
     const holder = await actor('holder named by the hub');
+    blockOrg(t.store, 'a blocked org', { code: 'log_chain', stored: null, served: null, lh: null });
+    t.client.on('GET /v1/me', () => ({
+      user_id: t.me.id,
+      orgs: [{ org_id: t.org }, { org_id: 'a blocked org' }],
+      cred_holders: { epoch: 1, devices: [holder.id] },
+    }));
+    expect(await rotateCredentialKey(t.context)).toBeNull();
+    expect([...t.hub.records.keys()].sort()).toEqual(['anthropic_api_key', 'mailbox']);
+    expect(t.hub.rotations).toEqual([]);
+    // with every log verified the record under epoch 5 is deleted, the user's re-signed
     t.client.on('GET /v1/me', () => ({
       user_id: t.me.id,
       orgs: [{ org_id: t.org }],
