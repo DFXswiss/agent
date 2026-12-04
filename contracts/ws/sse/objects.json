@@ -108,7 +108,87 @@
       "$ref": "../../common.json#/$defs/empty"
     },
     "data_notification": {
-      "$ref": "../../api/objects.json#/$defs/notification_row"
+      "type": "object",
+      "description": "the notification_row and the recipient's unread count, which the bell shows as it is (03-api.md section 5)",
+      "properties": {
+        "notification_id": {
+          "$ref": "../../common.json#/$defs/uuid"
+        },
+        "kind": {
+          "$ref": "../../api/objects.json#/$defs/notification_kind"
+        },
+        "org_id": {
+          "anyOf": [
+            {
+              "$ref": "../../common.json#/$defs/uuid"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "wg_id": {
+          "anyOf": [
+            {
+              "$ref": "../../common.json#/$defs/uuid"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "task_id": {
+          "anyOf": [
+            {
+              "$ref": "../../common.json#/$defs/uuid"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "ref": {
+          "$ref": "../../api/objects.json#/$defs/notification_ref"
+        },
+        "detail": {
+          "$ref": "../../api/objects.json#/$defs/notification_detail"
+        },
+        "target": {
+          "$ref": "../../api/objects.json#/$defs/notification_target"
+        },
+        "created_at": {
+          "$ref": "../../common.json#/$defs/time"
+        },
+        "read_at": {
+          "anyOf": [
+            {
+              "$ref": "../../common.json#/$defs/time"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "unread": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "the recipient's unread notifications (unread_notifications of GET /v1/me) when the row was written"
+        }
+      },
+      "required": [
+        "notification_id",
+        "kind",
+        "org_id",
+        "wg_id",
+        "task_id",
+        "ref",
+        "detail",
+        "target",
+        "created_at",
+        "read_at",
+        "unread"
+      ],
+      "additionalProperties": false
     },
     "data_device_response": {
       "type": "object",

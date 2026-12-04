@@ -17,7 +17,6 @@ The rows are published after the commit by `agent_hub.notifications.rules.publis
 
 from __future__ import annotations
 
-import re
 from datetime import datetime
 from typing import Any
 from uuid import UUID
@@ -25,25 +24,11 @@ from uuid import UUID
 import psycopg
 
 from agent_hub.audit.chain import ACTING_AGENT
-from agent_hub.notifications.rules import COLUMNS, Notification, new_id, row
+from agent_hub.notifications.rules import COLUMNS, Notification, new_id, written
+from agent_hub.notifications.view import ACCOUNT_ACTIONS as ACTIONS
+from agent_hub.notifications.view import ACCOUNT_TARGET_RE as _TARGET_RE
 
 KIND = "agent.account_change"
-ACTIONS = frozenset(
-    {
-        "passkey_removed",
-        "recovery_replaced",
-        "recovery_finished",
-        "agent_revoked",
-        "role_changed",
-        "credential_changed",
-        "bundle_replaced",
-        "invite_created",
-        "device_request",
-        "agent_paired_remote",
-    }
-)
-# The target part of `ref` (`contracts/api/objects.json` `account_ref`): UUIDs, credential kinds, b64u IDs.
-_TARGET_RE = re.compile(r"[A-Za-z0-9_:-]{0,128}")
 
 
 def _insert(
@@ -55,8 +40,8 @@ def _insert(
         "INSERT INTO hub.notification (id, recipient_id, kind, org_id, wg_id, task_id, ref, created_at)"
         f" VALUES (%s, %s, %s, NULL, NULL, NULL, %s, %s) RETURNING {COLUMNS}",
         (new_id(now), user, KIND, f"{action}:{'' if agent is None else agent}:{target}", now),
-    ).fetchall()
-    return [row(item) for item in found]
+    )
+    return written(connection, found)
 
 
 def account_change(

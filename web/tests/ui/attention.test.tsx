@@ -1150,16 +1150,19 @@ describe('badge and notifications', () => {
       org_id: t.org,
       wg_id: t.wg,
       task_id: 'q',
-      ref: 'needs_decision:question:2',
+      ref: null,
+      detail: { category: 'needs_decision', reason: 'question', occasion: 2 },
+      target: { kind: 'org', org: t.org },
       created_at: at(0),
       read_at: null,
     };
+    const blocked = { category: 'blocked', reason: 'no_capacity', occasion: 'wg' };
     render(
       wrap(
         t,
         <MemoryRouter>
           <NotificationText row={row} />
-          <NotificationText row={{ ...row, ref: 'blocked:no_capacity:wg' }} />
+          <NotificationText row={{ ...row, detail: blocked }} />
         </MemoryRouter>,
       ),
     );
@@ -1178,7 +1181,9 @@ describe('badge and notifications', () => {
       org_id: t.org,
       wg_id: t.wg,
       task_id: 'q',
-      ref: `subscription:platform:${until}`,
+      ref: null,
+      detail: { from: 'subscription', to: 'platform', until },
+      target: { kind: 'task', org: t.org, task: 'q' },
       created_at: at(0),
       read_at: null,
     };
@@ -1187,9 +1192,9 @@ describe('badge and notifications', () => {
         t,
         <MemoryRouter>
           <NotificationText row={row} />
-          <NotificationText row={{ ...row, ref: 'platform:api_key:' }} />
-          <NotificationText row={{ ...row, ref: 'operator:platform:' }} />
-          <NotificationText row={{ ...row, ref: 'broken' }} />
+          <NotificationText row={{ ...row, detail: { from: 'platform', to: 'api_key', until: null } }} />
+          <NotificationText row={{ ...row, detail: { from: 'operator', to: 'platform', until: null } }} />
+          <NotificationText row={{ ...row, detail: null }} />
         </MemoryRouter>,
       ),
     );

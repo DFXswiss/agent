@@ -1,0 +1,25 @@
+# E-57 (notifications) – contract changes
+
+ADR-027 section 3. Decision of 2026-12-04 (rule E-57 of KONZEPT): a business figure, state or rule is computed once, by
+the hub, and served on a route; clients show the hub's value. Here: the split of a notification's reference, where
+opening it leads, and the unread count.
+
+## API
+- `objects.json#/$defs/notification_row`: new required `detail` (`notification_detail`, the hub's split of `ref` per
+  kind, null for a `ref` of another form) and `target` (`notification_target`: `{kind, org?, wg?, task?, level?,
+  subscription?}`). `ref` stays for clients of before E-57; its schema moved to `$defs/notification_ref` (with the
+  kind enum to `$defs/notification_kind`) and now also admits the forms the hub already wrote for `operator.request`
+  (`<reason>:<org>`), `support.release` (`grant:<access>`, `revoke`) and `support.people` (`joined|left:<user>`). A row
+  without `detail` and `target` is refused (fixture `notifications-list.response/invalid/old-row-without-detail`).
+- `GET /v1/notifications`: new query `unread=1` (only the unread rows); any other value is `400 request_invalid` with
+  the pointer `/unread`.
+- `POST /v1/notifications/read`: the answer is `{unread}`, the caller's unread count after the marking, instead of `{}`
+  (fixture `notifications-read.response/invalid/old-empty-answer`).
+
+## Stream (`ws/sse/objects.json`)
+- `data_notification`: the row as above plus the required `unread`, the recipient's unread count when the row was
+  written or read for its frame (fixture `ws/sse/notification/invalid/old-frame-without-unread`).
+
+## Shared fixture
+- `notifications-list.response/valid/every-kind.json`: a row of every kind; the hub test produces it, the web client
+  renders it and the agent tool prints it.

@@ -15,7 +15,7 @@ import {
   providerGroups,
   type SubscriptionRow,
 } from '../../../src/core/subscriptions/subscriptions';
-import { notificationMessage, notificationTarget, subscriptionNeedOf } from '../../../src/core/notifications/text';
+import { notificationMessage, notificationTarget } from '../../../src/core/notifications/text';
 import {
   isNotificationRow,
   receive,
@@ -135,13 +135,16 @@ describe('the need of a subscription', () => {
 });
 
 describe('the notification of a subscription that needs its owner', () => {
-  const row = (ref: string | null, overrides: Record<string, unknown> = {}) => ({
+  // the hub's detail and target of the row (rule E-57): blocker and subscription, its login on "My subscriptions"
+  const row = (blocker: string | null, overrides: Record<string, unknown> = {}) => ({
     notification_id: 'n1',
     kind: SUBSCRIPTION_KIND,
     org_id: null,
     wg_id: null,
     task_id: null,
-    ref,
+    ref: null,
+    detail: blocker === null ? null : { blocker, subscription: id(1), cause: 'token_expired' },
+    target: blocker === null ? { kind: 'subscriptions' } : { kind: 'subscriptions', subscription: id(1) },
     created_at: AT,
     read_at: null,
     ...overrides,
@@ -149,36 +152,33 @@ describe('the notification of a subscription that needs its owner', () => {
   const names = { org: null, wg: null, task: null, subject: null, agent: null };
 
   it('says what is to be done and opens its login', () => {
-    const check = row(`human_check:${id(1)}:token_expired`);
+    const check = row('human_check');
     expect(isNotificationRow(check)).toBe(true);
     expect(isNotificationRow({ ...check, kind: 'task.idle' })).toBe(false); // only account kinds have no org
-    expect(subscriptionNeedOf(check)).toEqual({ blocker: 'human_check', subscription: id(1) });
     expect(notificationMessage(check, names, names)).toEqual({
       key: 'notifications.text.subscription.check',
       params: {},
     });
-    expect(notificationMessage(row(`manual:${id(1)}:token_expiring`), names, names).key).toBe(
-      'notifications.text.subscription.login',
-    );
+    expect(notificationMessage(row('manual'), names, names).key).toBe('notifications.text.subscription.login');
     expect(notificationTarget(check)).toBe(`/subscriptions?login=${id(1)}`);
-    expect(subscriptionNeedOf(row(null))).toEqual({ blocker: '', subscription: '' });
     expect(notificationTarget(row(null))).toBe('/subscriptions');
   });
 
   it('a new one makes the subscriptions load again', () => {
     const store = createStore();
     expect(selectSubscriptionSignal(store.getState())).toBeNull();
-    receive(store, row('manual:a:token_expired', { notification_id: 'n1', created_at: '2026-12-01T08:00:00.000Z' }));
+    receive(store, row('manual', { notification_id: 'n1', created_at: '2026-12-01T08:00:00.000Z' }));
     receive(store, {
-      ...row('x'),
+      ...row('manual'),
       kind: 'task.idle',
       org_id: 'o',
+      target: { kind: 'org', org: 'o' },
       notification_id: 'other',
       created_at: '2026-12-02T00:00:00.000Z',
     });
     expect(selectSubscriptionSignal(store.getState())).toBe('n1');
-    receive(store, row('manual:a:token_expired', { notification_id: 'n2', created_at: '2026-12-01T09:00:00.000Z' }));
-    receive(store, row('manual:a:token_expired', { notification_id: 'n0', created_at: '2026-11-30T09:00:00.000Z' }));
+    receive(store, row('manual', { notification_id: 'n2', created_at: '2026-12-01T09:00:00.000Z' }));
+    receive(store, row('manual', { notification_id: 'n0', created_at: '2026-11-30T09:00:00.000Z' }));
     expect(selectSubscriptionSignal(store.getState())).toBe('n2');
   });
 });

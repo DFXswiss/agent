@@ -45,6 +45,23 @@ def _session(
     return task, session
 
 
+def test_each_frame_carries_the_recipients_unread_count(
+    board: Board, bound: None, published: publish.MemoryPublisher
+) -> None:
+    """The count of a frame is the hub's count when its row was read for the frame: it grows with every unread row
+    and starts again after the recipient read them (rule E-57: the bell does not count itself)."""
+    scene = board.scene
+    for expected in (1, 2):
+        board.posted(scene.writer, board.entry(scene.writer), notify=[True])
+        signals.wait()
+        assert [item.data["unread"] for item in _frames(published, "notification")[-2:]] == [expected, expected]
+    assert scene.reader.browser.post("/v1/notifications/read", json={"all": True}).json() == {"unread": 0}
+    board.posted(scene.writer, board.entry(scene.writer), notify=[True])
+    signals.wait()
+    frames = {str(item.audience.id): item.data["unread"] for item in _frames(published, "notification")[-2:]}
+    assert frames == {scene.reader.id: 1, scene.admin.id: 3}
+
+
 def test_a_workgroup_entry_notifies_its_readers_and_pings_its_sessions(
     board: Board, bound: None, published: publish.MemoryPublisher, hub: HubHarness
 ) -> None:
@@ -70,6 +87,8 @@ def test_a_workgroup_entry_notifies_its_readers_and_pings_its_sessions(
     frames = _frames(published, "notification")
     assert sorted(str(item.audience.id) for item in frames) == sorted([scene.admin.id, scene.reader.id])
     assert all(item.audience.kind == "user" and item.data["ref"] == ref for item in frames)
+    # each frame carries its recipient's unread count (the bell shows it as it is): one unread row each
+    assert [item.data["unread"] for item in frames] == [1, 1]
     hints = _frames(published, "ping")
     assert sorted(str(item.audience.id) for item in hints) == sorted([scene.device.id, scene.other_device.id])
     assert all(
