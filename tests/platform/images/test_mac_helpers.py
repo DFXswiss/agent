@@ -46,16 +46,17 @@ def entry(name: str, uid: int, gid: int = 20) -> pwd.struct_passwd:
 
 class Runs:
     """`subprocess.run` of a helper: records argv and input; `code` is the exit and `stdout` the output of every
-    call."""
+    call, except that the program `failing` (an `argv[0]`) exits 1."""
 
-    def __init__(self, code: int = 0, stdout: str = "") -> None:
+    def __init__(self, code: int = 0, stdout: str = "", failing: str | None = None) -> None:
         self.code = code
         self.stdout = stdout
+        self.failing = failing
         self.calls: list[tuple[list[str], str | None, dict[str, Any]]] = []
 
     def __call__(self, argv: list[str], *, input: str | None = None, **kwargs: Any) -> Any:
         self.calls.append((list(argv), input, kwargs))
-        return types.SimpleNamespace(returncode=self.code, stdout=self.stdout)
+        return types.SimpleNamespace(returncode=1 if argv[0] == self.failing else self.code, stdout=self.stdout)
 
 
 def listening(*addresses: str, state: str = "LISTEN", proto: str = "tcp4") -> str:
@@ -204,12 +205,12 @@ def test_the_screen_starts_for_the_allocations_account_with_the_one_time_passwor
     mac: Any, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     Path(mac.ACCOUNT_FILE).write_text(NAME + "\n", encoding="utf-8")
-    runs = Runs()
+    runs = Runs(stdout=listening("127.0.0.1.5900", "::1.5900"))
     monkeypatch.setattr(mac.subprocess, "run", runs)
     monkeypatch.setattr(sys, "stdin", io.StringIO("Ab3dEf7h\n"))
     mac.main(["screen-start"])
     assert json.loads(capsys.readouterr().out) == {"ok": True}
-    [(local, _, _), (argv, given, _kwargs)] = runs.calls
+    [(local, _, _), (argv, given, _kwargs), (check, _, _)] = runs.calls
     # Loopback only, set before Screen Sharing starts: the runner reaches 127.0.0.1:5900 through its SSH connection.
     assert local == [
         "/usr/bin/defaults",
@@ -223,20 +224,52 @@ def test_the_screen_starts_for_the_allocations_account_with_the_one_time_passwor
     assert argv[argv.index("-users") + 1] == NAME
     assert argv[argv.index("-vncpw") + 1] == "Ab3dEf7h"
     assert given is None
+    assert check == [mac.NETSTAT, "-an", "-p", "tcp"]  # the listeners are checked after the start
     mac.main(["screen-stop"])
     assert json.loads(capsys.readouterr().out) == {"ok": True}
-    assert runs.calls[2][0] == [mac.KICKSTART, "-deactivate", "-configure", "-access", "-off"]
+    assert runs.calls[3][0] == [mac.KICKSTART, "-deactivate", "-configure", "-access", "-off"]
 
 
-def test_the_screen_does_not_start_when_the_loopback_setting_fails(
-    mac: Any, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+OFF = ["-deactivate", "-configure", "-access", "-off"]
+
+
+@pytest.mark.parametrize(
+    ("given", "error", "programs"),
+    [
+        # The setting fails: Screen Sharing is never started.
+        ({"code": 1}, "/usr/bin/defaults exit 1", ["/usr/bin/defaults"]),
+        # A listener on every address after the start: switched off again.
+        (
+            {"stdout": listening("*.5900")},
+            "screen sharing not on loopback only",
+            ["/usr/bin/defaults", "kickstart", "/usr/sbin/netstat", "kickstart off"],
+        ),
+        # The check cannot run: switched off again.
+        (
+            {"failing": "/usr/sbin/netstat"},
+            "/usr/sbin/netstat exit 1",
+            ["/usr/bin/defaults", "kickstart", "/usr/sbin/netstat", "kickstart off"],
+        ),
+    ],
+)
+def test_the_screen_never_stays_on_off_the_loopback(
+    mac: Any,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    given: dict[str, Any],
+    error: str,
+    programs: list[str],
 ) -> None:
     Path(mac.ACCOUNT_FILE).write_text(NAME + "\n", encoding="utf-8")
-    runs = Runs(code=1)
+    runs = Runs(**given)
     monkeypatch.setattr(mac.subprocess, "run", runs)
     monkeypatch.setattr(sys, "stdin", io.StringIO("Ab3dEf7h\n"))
-    assert exits(capsys, mac.main, ["screen-start"]) == "agent-mac: /usr/bin/defaults exit 1\n"
-    assert [argv[0] for argv, _given, _kwargs in runs.calls] == ["/usr/bin/defaults"]  # kickstart never ran
+    assert exits(capsys, mac.main, ["screen-start"]) == f"agent-mac: {error}\n"
+    called = [
+        argv[0] if argv[0] != mac.KICKSTART else "kickstart off" if argv[1:] == OFF else "kickstart"
+        for argv, _given, _kwargs in runs.calls
+    ]
+    assert called == programs
 
 
 def test_the_screen_refuses_a_password_that_is_not_eight_letters_or_digits(

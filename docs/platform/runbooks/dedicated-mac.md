@@ -27,7 +27,8 @@ package as the only key of the controller account `agentctl`.
 ```
 agent-runner mac add --name mini-01 --host 192.0.2.2 --serial <serial> --model "Mac mini (M6)" --chip "Apple M6" \
   --cpus 10 --memory-gib 32 --disk-gib 1024 --erase mdm --ecid 0x1A2B3C4D5E6F
-agent-runner mac ready mini-01      # checks host key, generation, accounts, /workspace, helper; free when it holds
+agent-runner mac ready mini-01      # checks host key, generation, accounts, /workspace, helper, Screen Sharing on
+                                    # the loopback only; free when it holds
 agent-runner mac list
 agent-runner mac devices            # the MDM's devices and the box of the stock with each serial
 ```
