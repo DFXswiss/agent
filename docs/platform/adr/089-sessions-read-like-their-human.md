@@ -80,7 +80,8 @@ KM-34) and uses "triggered by" of [ADR-083](083-who-speaks-in-a-shared-session.m
 
 ### 3. The read tools (03-api.md §8.1)
 - `list_workgroups`: names of every workgroup of the organization as before (names are organization metadata every
-  member sees); `my_access` becomes the **session's** access: `read`/`write` of the owner for the own workgroup,
+  member sees; the organization level of section 1, so `forbidden` for a support person of a released workgroup and,
+  while a release is active, for an unknown instructing human); `my_access` becomes the **session's** access: `read`/`write` of the owner for the own workgroup,
   `read` for another readable workgroup, null otherwise (no new field, so older guests keep validating the result).
 - `list_tasks {workgroup_id?}`, `get_whiteboard {level, task_id?, workgroup_id?}`, `list_members {scope,
   workgroup_id?}`: an optional `workgroup_id` (default: the session's workgroup) selects another readable workgroup.
@@ -91,7 +92,7 @@ KM-34) and uses "triggered by" of [ADR-083](083-who-speaks-in-a-shared-session.m
   events of the operation's own device) stays for the session's own task.
 - An unreadable workgroup is `not_found` ("There is no such workgroup you can read.") - with the same answer whether
   it does not exist or the people may not read it. Its name stays visible in `list_workgroups` where every member of
-  the organization sees it anyway.
+  the organization sees it anyway (to a session whose instructing human reads the organization level, section 1).
 
 ### 4. Audit (§8 point 6, key model §8 point 5)
 Every read keeps its `read.session.<tool>` audit row and `platform.read` event (03-api.md §8). The audit detail gains
