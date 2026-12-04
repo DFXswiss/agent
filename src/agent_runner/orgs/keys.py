@@ -11,7 +11,8 @@ devices, RUN-06) or `platform` (ADR-470: the platform key itself, scope `platfor
 `CK` that came sealed for the platform key; platform devices only). Such a `CK` keeps the platform device that sealed
 it and the `seq` of that device's certification (`wrapped_by`, `wrapper_seq`), so the device can drop it once that
 certification is no longer valid (`drop_platform_creds`). A stored key never changes: storing the same slot again is a
-no-op (`ON CONFLICT DO NOTHING`), so a repeated reconcile is idempotent.
+no-op, so a repeated reconcile is idempotent. The one exception is a key of source `former_agent`: it holds its slot
+only until a key of that slot comes from any other source, which replaces it (the owner's own wrap of that epoch).
 """
 
 from __future__ import annotations
@@ -38,9 +39,9 @@ async def store_scope_key(
     source: str,
     wrapper: tuple[str, int] | None = None,
 ) -> bool:
-    """Seal and store one scope key; True when it was new, False when the slot already held a key. `wrapper` is the
-    platform device that sealed a user's `CK` for the platform key and the `seq` of its certification (source
-    `platform`, scope `cred` only)."""
+    """Seal and store one scope key; True when it was new or replaced a key of source `FORMER_AGENT` (as a key of any
+    other source does), False when the slot already held a key. `wrapper` is the platform device that sealed a user's
+    `CK` for the platform key and the `seq` of its certification (source `platform`, scope `cred` only)."""
     scope, scope_id, epoch = slot
     if source not in SOURCES:
         raise ValueError(f"unknown scope-key source: {source!r}")
@@ -48,8 +49,10 @@ async def store_scope_key(
     by, by_seq = (None, None) if wrapper is None else wrapper
     cur = await conn.execute(
         "INSERT INTO runner.scope_key (scope, scope_id, epoch, key_ct, source, wrapped_by, wrapper_seq)"
-        " VALUES (%s, %s, %s, %s, %s, %s, %s) ON CONFLICT (scope, scope_id, epoch) DO NOTHING",
-        (scope, scope_id, epoch, blob, source, by, by_seq),
+        " VALUES (%s, %s, %s, %s, %s, %s, %s) ON CONFLICT (scope, scope_id, epoch) DO UPDATE SET"
+        " key_ct = EXCLUDED.key_ct, source = EXCLUDED.source, wrapped_by = EXCLUDED.wrapped_by,"
+        " wrapper_seq = EXCLUDED.wrapper_seq WHERE runner.scope_key.source = %s AND EXCLUDED.source <> %s",
+        (scope, scope_id, epoch, blob, source, by, by_seq, FORMER_AGENT, FORMER_AGENT),
     )
     return cur.rowcount == 1
 
@@ -97,7 +100,10 @@ async def newest_held(conn: AsyncConnection[Any], scope: str) -> dict[str, int]:
     return {str(scope_id): int(epoch) for scope_id, epoch in await cur.fetchall()}
 
 
-async def held_slots(conn: AsyncConnection[Any]) -> set[Slot]:
-    """Every slot the device holds a key for (the keys stay sealed)."""
-    cur = await conn.execute("SELECT scope, scope_id::text, epoch FROM runner.scope_key")
+async def held_slots(conn: AsyncConnection[Any], *, source: str | None = None) -> set[Slot]:
+    """Every slot the device holds a key for (the keys stay sealed); with `source` only the slots of that source."""
+    cur = await conn.execute(
+        "SELECT scope, scope_id::text, epoch FROM runner.scope_key WHERE %s::text IS NULL OR source = %s",
+        (source, source),
+    )
     return {(str(scope), str(scope_id), int(epoch)) for scope, scope_id, epoch in await cur.fetchall()}

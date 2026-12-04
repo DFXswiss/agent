@@ -15,10 +15,11 @@ For every wrap addressed to this device whose slot `(scope, scope_id, epoch)` th
    `former_agent` only for an epoch not above the newest one the device holds from any other source
    (`orgs.keys.newest_held`, including keys stored in the same run: a wrap above it, `AboveBound`, is judged once more
    after every other wrap of the answer, before it is refused): it opens records sealed under that epoch,
-   never the epoch a new record is sealed under (ADR-082 section 9.5), and it never takes the slot of an epoch the
-   owner's readers have not handed to the device yet. A wrap of the former agent above that epoch, and a wrap of
-   anybody else, stays refused (`wrap_unauthorized`); the owner's rotation after the revocation re-seals every record
-   under a new epoch the owner's readers wrap to the device;
+   never the epoch a new record is sealed under (ADR-082 section 9.5), and it holds its slot only until a key of
+   that epoch comes from any other source (the owner's own wrap of it), which replaces it (`orgs.keys`), so a wrap
+   of such a slot is checked again until then (a former agent's wrap of it once per daemon, `"kept"`). A wrap of the former agent above that epoch, and a wrap of anybody
+   else, stays refused (`wrap_unauthorized`); the owner's rotation after the revocation re-seals every record under
+   a new epoch the owner's readers wrap to the device;
 4. unwrap with the device's X25519 key (`decrypt_failed`, `hpke_short`);
 5. store sealed with the storage key (`orgs.keys`, source `wrap`).
 
@@ -255,6 +256,7 @@ async def sync_wraps(run: Run, *, counting: bool = False, lent: AsyncConnection[
     refreshed: bool | None = None  # outcome of this run's log refresh (None: not needed yet)
     async with _on(run, lent) as conn:
         held = await held_slots(conn)
+        provisional = await held_slots(conn, source=FORMER_AGENT)  # replaced by a key of that slot of another source
         newest = await newest_held(conn, CRED)
         queue, deferred = list(wraps), set[tuple[object, ...]]()
         for raw in queue:
@@ -262,7 +264,9 @@ async def sync_wraps(run: Run, *, counting: bool = False, lent: AsyncConnection[
             fingerprint: tuple[object, ...] = ("wrap", _target(wrap), wrap.get("wrapped_by"), wrap.get("sig"))
             slot = (wrap.get("scope"), wrap.get("scope_id"), wrap.get("epoch"))
             position = _position(book, wrap, newest)
-            if slot in held or fingerprint in book.refused or (*fingerprint, position) in book.refused:
+            settled = slot in held and slot not in provisional
+            known = {("kept", *fingerprint), fingerprint, (*fingerprint, position)} & book.refused
+            if settled or known:
                 continue
             try:
                 try:
@@ -292,9 +296,13 @@ async def sync_wraps(run: Run, *, counting: bool = False, lent: AsyncConnection[
                     continue
                 await _refuse(run, conn, wrap, refused, fingerprint=fingerprint, position=_position(book, wrap, newest))
                 continue
+            if source == FORMER_AGENT and slot in held:
+                book.remember_refusal(("kept", *fingerprint))  # a former agent's key of a slot held already
+                continue
             async with conn.transaction():
                 await store_scope_key(conn, run.sync.storage_key, slot, key, source=source)
             held.add(slot)
+            (provisional.add if source == FORMER_AGENT else provisional.discard)(slot)
             _raise_bound(newest, slot, source)
             stored += 1
     if stored:

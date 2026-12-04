@@ -8,7 +8,7 @@ import pytest
 
 from agent_runner.crypto.errors import CryptoError
 from agent_runner.orgs.db import session
-from agent_runner.orgs.keys import held_slots, load_scope_key, store_scope_key
+from agent_runner.orgs.keys import FORMER_AGENT, held_slots, load_scope_key, store_scope_key
 
 from ..reconcile.rig import Rig, pid
 
@@ -31,5 +31,24 @@ def test_store_load_and_list(rig: Rig) -> None:
             await conn.execute("UPDATE runner.scope_key SET epoch = 2")
             with pytest.raises(CryptoError, match="decrypt_failed"):
                 await load_scope_key(conn, sk, "wg", wg, 2)
+
+    asyncio.run(body())
+
+
+def test_a_former_agents_key_holds_its_slot_until_a_key_of_another_source_comes(rig: Rig) -> None:
+    async def body() -> None:
+        async with rig.env() as env, session(env.pool) as conn:
+            owner, sk = pid("alice"), env.sync.storage_key
+            slot = ("cred", owner, 2)
+            assert await store_scope_key(conn, sk, slot, bytes(32), source=FORMER_AGENT) is True
+            assert await store_scope_key(conn, sk, slot, bytes([1] * 32), source=FORMER_AGENT) is False
+            assert await held_slots(conn, source=FORMER_AGENT) == {slot}
+            assert await store_scope_key(conn, sk, slot, bytes([2] * 32), source="wrap") is True
+            assert await load_scope_key(conn, sk, "cred", owner, 2) == bytes([2] * 32)
+            assert await store_scope_key(conn, sk, slot, bytes([3] * 32), source=FORMER_AGENT) is False
+            assert await store_scope_key(conn, sk, slot, bytes([4] * 32), source="package") is False
+            assert await load_scope_key(conn, sk, "cred", owner, 2) == bytes([2] * 32)
+            assert await held_slots(conn, source=FORMER_AGENT) == set()
+            assert await held_slots(conn) == {slot}
 
     asyncio.run(body())

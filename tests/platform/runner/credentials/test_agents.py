@@ -121,7 +121,8 @@ def test_a_ck_wrap_of_a_former_agent_opens_but_is_never_sealed_under(store_dsn: 
 def test_a_ck_wrap_of_a_former_agent_above_the_readers_epochs_is_refused_and_keeps_no_slot(store_dsn: str) -> None:
     """A former agent's wrap of an epoch the owner's readers have not given the device (here none yet): refused, so the
     record of that epoch does not open with its key, and the owner's own wrap of that epoch is stored when it comes; a
-    refused wrap of an older epoch is judged again once the owner's newer epoch is held, in a later run."""
+    refused wrap of an older epoch is judged again once the owner's newer epoch is held, in a later run, and its key
+    gives the slot up to the owner's own wrap of that epoch."""
     world = agent_world(lambda log: log.add("remove", "alice", subject=pid("bot")))
     world.wraps += [wrap_for("bot", "cred", ALICE, 5), wrap_for("bot", "cred", ALICE, 7)]
 
@@ -144,6 +145,12 @@ def test_a_ck_wrap_of_a_former_agent_above_the_readers_epochs_is_refused_and_kee
                 assert opened == {"text": "rules"}
             await env.verify_logs()  # the owner's epoch 7 is held now: epoch 5 is judged again and kept
             assert await held(env) == [(5, "former_agent"), (7, "wrap")]
+            assert [a["detail"]["code"] for a in await env.audits()] == ["wrap_unauthorized"] * 2
+            world.wraps.append(wrap_for("alice", "cred", ALICE, 5))
+            await env.verify_logs()  # the owner's own wrap of epoch 5 takes the slot the former agent's key held
+            assert await held(env) == [(5, "wrap"), (7, "wrap")]
+            await env.verify_logs()
+            assert await held(env) == [(5, "wrap"), (7, "wrap")]
             assert [a["detail"]["code"] for a in await env.audits()] == ["wrap_unauthorized"] * 2
 
     asyncio.run(main())
