@@ -67,7 +67,7 @@ there is no ADR.
     `SEARCH FROM` substring). The auth-page double is started with a matching sender in the tests; SCN-05 must do the
     same (`--mail-from`). Later replaced: the runner reads the mail with its own reader (`login/mailcode.py`, not the
     legacy poll), and a mail counts only when its `From` address is at exactly the domain `mail.anthropic.com`, in
-    INBOX only, received after the address was sent (05-runner §11.3).
+    INBOX only, received after the address was sent, with 5 s tolerance for the mail server's clock (05-runner §11.3).
 13. Trust: Chromium uses its own trust store. When `SSL_CERT_FILE` is set (private CA, also used by the legacy IMAP
     poll), the authorize origin's certificate is verified against it with Python's TLS (hostname and chain) and
     Chromium gets exactly that server key as `--ignore-certificate-errors-spki-list` (no blanket ignoring of

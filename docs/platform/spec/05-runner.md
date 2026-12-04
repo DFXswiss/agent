@@ -2096,7 +2096,9 @@ KOR-73, ADR-100. Same PTY start; instead of step 3 the runner drives the provide
   challenge title, stage or heading and any visible unsolved widget stay `challenge`.
 - **Mail:** INBOX only (never the spam folder); a mail counts only when the address of its single `From` header (never
   the display name) is at exactly the provider's sender domain (`mail.anthropic.com`) and the mail server received it
-  after the address was sent (its `INTERNALDATE`, never the `Date` header); ≤ 1 MiB, newest first, poll 5 s, ≤ 10 min;
+  after the address was sent (its `INTERNALDATE`, never the `Date` header; at most `DATE_SLACK_SECONDS` = 5 s earlier
+  counts as after, the tolerance for the mail server's clock against the device's, as the legacy poll allows); ≤ 1 MiB,
+  newest first, poll 5 s, ≤ 10 min;
   the sign-in link (`https://` only), else – when the page has a code input – the six-digit code of the mail.
 - **Account:** the login is stored for the address the automation signed in with; a full login whose program reports
   no address or another address ends `token_invalid` and stores nothing.
