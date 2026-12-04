@@ -7,8 +7,9 @@
   receive the consent as `model_consent` with the sessions and resume them. Answer `{task_id, model_consent: true}`.
 - `GET /v1/orgs/{org}/quotas` (`org:member`, read resource `org.quotas`): `agent_hub.models.quotas.org_quotas` with
   the verified platform log (ADR-079) and the hub's online window.
-- `PUT /v1/tasks/{task}/model` (`task:write`, KONZEPT E-57, ADR-641 section 1): `{model_id}` chooses the task's model
-  or clears it (null: the owner's default); `agent_hub.models.choice.set_task_model`. Answer `{}`.
+- `PUT /v1/tasks/{task}/model` (`task:write`, the task's owner only, KONZEPT E-57, ADR-641 section 1): `{model_id}`
+  chooses the task's model or clears it (null: the owner's default); `agent_hub.models.choice.set_task_model`. Answer
+  `{}`.
 - `GET /v1/orgs/{org}/models` (`org:member`, read resource `org.models`, ADR-641 section 4):
   `agent_hub.models.choice.org_models` with the hub's model catalog, the verified platform log and the online window.
 
@@ -92,7 +93,13 @@ def task_model(context: HubContext, user: UUID, task_id: UUID, model_id: str | N
     """`PUT /v1/tasks/{task}/model` (module docstring) in one transaction; the effects."""
     with transaction(context.pool) as connection:
         return choice.set_task_model(
-            connection, user, task_id, model_id, now=context.clock(), catalog=context.config.model_catalog
+            connection,
+            user,
+            task_id,
+            model_id,
+            now=context.clock(),
+            catalog=context.config.model_catalog,
+            root_key=context.config.platform_root_key,
         )
 
 

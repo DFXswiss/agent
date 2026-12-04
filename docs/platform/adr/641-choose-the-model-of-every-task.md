@@ -34,11 +34,16 @@ Decision for [E-57](../KONZEPT.md#e-57). (Numbered after its pull request, `adr/
 1. **The task's model.** `hub.task.model_id` (text, null) is the model chosen for the task; null means the person's
    default (`settings.model_id` with `settings.model_access`), as before. `POST /v1/tasks` takes `model_id` (also for a
    captured task, which keeps it for its first start, and for `start: true`); `PUT /v1/tasks/{task}/model {model_id}`
-   (`task:write`) chooses or clears it: the audit row `task.model {model_id}` (none for an unchanged value), the `task`
-   frame and the hint `reconcile {}` to the devices of the task's live sessions (the pattern of
-   `PUT /v1/tasks/{task}/github-identity`). A model must be one the catalog allows for some access kind (the union of
-   `/v1/config.models`, the check of `PUT /v1/me/settings`): else `400 params_invalid` at `/model_id`. A repeated
-   `POST /v1/tasks` must name the same model (`409 id_conflict`). The task row carries `model_id`; the session row
+   (`task:write`, and only the task's owner: `403 forbidden` for every other writer, because the task runs on its
+   owner's accesses and the list of section 4 describes its caller's) chooses or clears it: the audit row
+   `task.model {model_id}` (none for an unchanged value), the `task` frame and the hint `reconcile {}` to the devices of
+   the task's live sessions (the pattern of `PUT /v1/tasks/{task}/github-identity`). A model must be one the catalog
+   allows for some access kind (the union of `/v1/config.models`; `PUT /v1/me/settings` checks `auto` with the same
+   rule): else `400 params_invalid` at `/model_id`. Choosing a model (not clearing it) passes the feature gate
+   `task.model`: while an active device assigned to a workgroup of the organization has not announced it,
+   `409 peer_outdated` names those devices - an older runner would read past `model_required` and run the access
+   default (the pattern of `agent.profiles`, `agent_hub.device.features`). A repeated `POST /v1/tasks` must name the
+   same model (`409 id_conflict`). The task row carries `model_id`; the session row
    already carries the model the session runs on (`model_id`), so both are visible on the task page and in `task show`.
 2. **To the device: a required model.** The device state names, per session, `model_id_pref` = the task's model when it
    has one, else the person's default, and `model_required: true` when it is the task's model. The runner reads it into
@@ -53,8 +58,8 @@ Decision for [E-57](../KONZEPT.md#e-57). (Numbered after its pull request, `adr/
    same conversation, `agent_runner.prompts.resume`). A prompt that reaches an idle session before that suspends and
    resumes it first. A working session finishes its turn on its model. A session a person's terminal is attached to is
    never suspended by the runner (E-56): it gets the new model once its terminal has left and it was suspended. A
-   cleared model (back to the default) changes nothing for a running session; its next start or resume takes the
-   default.
+   cleared model (back to the default) applies the same way: an idle main session whose model is not the one its next
+   resolution would give for the person's default is suspended and resumed on it.
 4. **One list: `GET /v1/orgs/{org}/models` (`org:member`, read resource `org.models`).** For a task of the organization
    it answers the caller's `default` (`settings`), every model of the catalog in catalog order with `label`, `retires`,
    context window, output limit and list prices, and per access - `subscription` (the caller's own), `operator` (the
@@ -70,12 +75,15 @@ Decision for [E-57](../KONZEPT.md#e-57). (Numbered after its pull request, `adr/
 5. **The catalog grows; labels and withheld models.** Every Claude model the provider serves is allowed for
    `subscription` and `api_key` with its list prices; an entry may carry `label` and `retires`; the catalog's `withheld`
    names the models the provider does not offer at all. The packaged runner catalog stays equal to
-   `contracts/model-catalog.example.json`. Older runners and hubs ignore nothing they need: the runner reads only the
-   fields it knows, and the hub that ships with this catalog reads the new ones.
+   `contracts/model-catalog.example.json`. An older runner reads only the catalog fields it knows; it does not know
+   `model_required`, which is why a task's model waits for the feature gate of section 1. The hub that ships with this
+   catalog reads the new fields.
 6. **Quota and billing follow the model.** A required model on a subscription counts the subscription's week of that
    model (`weekly:<model>` whose model names the model's family: Fable, Opus, Sonnet, Haiku) besides the whole windows:
    an own subscription or an operator file whose reading shows that week used up is skipped for the model until its
-   reset, and that reset is a release time of the wait. The hub's state of a subscription for a model is the same rule
+   reset, and that reset is a release time of the wait (a used-up week without a known reset blocks until the next
+   reading); a running session on a required model whose week fills up is paused or moved like one whose whole
+   subscription is used up, never left to Claude Code, which would change the model itself. The hub's state of a subscription for a model is the same rule
    (`quotas.subscription_state(..., family=...)`, generalizing the Fable switch of ADR-091 section 3a). Billing already
    counts per model (`usage_model_counter`, ADR-477) at the catalog's list prices, which now exist for every model. The
    urgency rule of task 01a2421b (pull request #639: pause by urgency when the remaining quota falls low) applies per
@@ -94,6 +102,11 @@ Decision for [E-57](../KONZEPT.md#e-57). (Numbered after its pull request, `adr/
 - **Typing `/model` into the running TUI.** Rejected: nothing of the runner reaches a pane (ADR-016); suspend and resume
   is the existing way to start the same conversation with other arguments.
 - **A list of models in each client.** Rejected by the task: one source, the hub's catalog.
+- **`GET /v1/config` (`models`) or `GET /v1/orgs/{org}/quotas` instead of a new endpoint.** Neither does the job:
+  `/v1/config` names the allowed models per access kind for everybody (anonymous, the person's default setting), without
+  the person's accesses, their quota for a model or the withheld models; `/v1/orgs/{org}/quotas` names the state of each
+  access, not per model. `GET /v1/orgs/{org}/models` combines both for one person and one organization and is built from
+  their readings (`agent_hub.models.quotas`), not beside them.
 
 ## Consequences
 - The catalog decides what can be chosen; a model the provider adds is one catalog entry with its prices.

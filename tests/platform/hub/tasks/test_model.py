@@ -20,6 +20,12 @@ FABLE = "claude-fable-5-2"
 NO_CONTRACT = {"extensions": {"contract": False}}
 
 
+def _announce(desk: Desk, *devices: Actor) -> None:
+    """The devices announce `task.model` (ADR-641 section 1); without arguments both devices of the desk."""
+    for device in devices or (desk.scene.device, desk.scene.other_device):
+        desk.execute("UPDATE hub.device SET features = '{task.model}' WHERE id = %s", device.id)
+
+
 def _create(desk: Desk, actor: Actor, model: object, task: str | None = None, **more: Any) -> tuple[Any, Any]:
     task_id = task or new_id()
     body = {"task_id": task_id, "wg_id": desk.wg, "events": desk.task_events(actor, task_id), "model_id": model, **more}
@@ -32,6 +38,7 @@ def _put(actor: Actor, task: str, model: object, **options: Any) -> Any:
 
 def test_a_task_is_created_with_its_model_and_a_repeat_must_name_the_same(desk: Desk) -> None:
     writer = desk.scene.writer
+    _announce(desk)
     response, body = _create(desk, writer, OPUS_48)
     assert response.status_code == 200, response.text
     assert response.json()["task"]["model_id"] == OPUS_48
@@ -57,6 +64,7 @@ def test_a_task_is_created_with_its_model_and_a_repeat_must_name_the_same(desk: 
 def test_a_model_the_platform_cannot_run_is_refused_at_creation(
     desk: Desk, model: object, status: int, error: str
 ) -> None:
+    _announce(desk)
     response, _body = _create(desk, desk.scene.writer, model)
     assert response.status_code == status
     assert response.json()["error"] == error
@@ -67,10 +75,11 @@ def test_a_model_the_platform_cannot_run_is_refused_at_creation(
 
 def test_a_captured_task_and_a_start_without_a_prompt_keep_their_model(desk: Desk) -> None:
     writer = desk.scene.writer
+    _announce(desk)
     for start in (False, True):
         task_id = new_id()
         meta = desk.task_events(writer, task_id)[:1]
-        body = {"task_id": task_id, "wg_id": desk.wg, "events": meta, "model_id": FABLE}
+        body: dict[str, Any] = {"task_id": task_id, "wg_id": desk.wg, "events": meta, "model_id": FABLE}
         if start:
             body["start"] = True
         response = writer.browser.post("/v1/tasks", json=body)
@@ -86,6 +95,7 @@ def test_a_writer_chooses_changes_and_clears_the_model(world: World, fleet: Flee
         " VALUES (%s, 'subscription', 'claude-sonnet-5-5', 'de', now())",
         writer.id,
     )
+    _announce(desk)
     task, session = desk.started()
     [entry] = state(fleet, device)["sessions"]
     assert (entry["model_access_pref"], entry["model_id_pref"]) == ("subscription", "claude-sonnet-5-5")
@@ -114,6 +124,7 @@ def test_a_writer_chooses_changes_and_clears_the_model(world: World, fleet: Flee
 
 def test_a_child_session_runs_on_the_task_model(world: World, fleet: Fleet) -> None:
     desk = org_desk(world)
+    _announce(desk)
     response, body = _create(desk, desk.scene.writer, FABLE)
     assert response.status_code == 200, response.text
     task, main = body["task_id"], response.json()["session"]["session_id"]
@@ -133,12 +144,31 @@ def test_a_child_session_runs_on_the_task_model(world: World, fleet: Fleet) -> N
     assert found[child]["task_id"] == task
 
 
-@pytest.mark.parametrize("case", ["reader", "unknown", "bad_id", "bad_model", "withheld"])
+def test_an_older_device_holds_a_chosen_model_back(desk: Desk) -> None:
+    """The feature gate `task.model`: while an active device of the org has not announced it, a model is refused with
+    `409 peer_outdated` naming it - at creation and as a change -; clearing always passes."""
+    writer, other = desk.scene.writer, desk.scene.other_device
+    _announce(desk, desk.scene.device)
+    outdated = (409, {"error": "peer_outdated", "detail": {"devices": [other.id]}})
+    response, _body = _create(desk, writer, OPUS_48)
+    assert (response.status_code, response.json()) == outdated
+    assert desk.rows("SELECT count(*) FROM hub.task") == [(0,)]
+    task, _session = desk.started()
+    response = _put(writer, task, OPUS_48)
+    assert (response.status_code, response.json()) == outdated
+    assert _put(writer, task, None).status_code == 200
+    _announce(desk)
+    assert _put(writer, task, OPUS_48).status_code == 200
+
+
+@pytest.mark.parametrize("case", ["reader", "other_writer", "unknown", "bad_id", "bad_model", "withheld"])
 def test_refused_model_writes(desk: Desk, case: str) -> None:
     writer, reader = desk.scene.writer, desk.scene.reader
+    _announce(desk)
     task, _session = desk.started()
     caller, path, model = {
         "reader": (reader, task, OPUS_48),
+        "other_writer": (desk.scene.admin, task, OPUS_48),  # may write the task, but it runs on its owner's accesses
         "unknown": (writer, new_id(), OPUS_48),
         "bad_id": (writer, "not-a-uuid", OPUS_48),
         "bad_model": (writer, task, "claude-unknown-9"),
@@ -147,6 +177,7 @@ def test_refused_model_writes(desk: Desk, case: str) -> None:
     response = _put(caller, path, model, **NO_CONTRACT)
     expected = {
         "reader": (403, {"error": "forbidden"}),
+        "other_writer": (403, {"error": "forbidden"}),
         "unknown": (404, {"error": "not_found"}),
         "bad_id": (404, {"error": "not_found"}),
         "bad_model": (400, {"error": "params_invalid", "detail": {"pointers": ["/model_id"]}}),

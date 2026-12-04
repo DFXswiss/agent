@@ -54,7 +54,8 @@ subscription.
 - **Trigger**: a gateway `usage` record with status `429` of a session on such an access. **Confirmation**:
   - *readable quota* – the runner reads the usage endpoint with the same token at once (at most once per access per
     `CHECK_S` = 60 s): the access is exhausted when one of the windows of the whole subscription (`five_hour`,
-    `seven_day`; a per-model `weekly:<model>` window does not count – Claude Code changes the model itself) reports
+    `seven_day`; a per-model `weekly:<model>` window does not count – Claude Code changes the model itself –, except
+    for a session on a required model: there the week of its model family counts too, [ADR-641](641-choose-the-model-of-every-task.md) §6) reports
     `used_percent >= 100` with `resets_at` in the future; it is exhausted **until the latest `resets_at` of those full
     windows** (the provider's own release time). A read the endpoint does not answer (another status – its own `429`
     too –, a malformed document, a transport error) is repeated by the step `model_fallback` until it is answered or

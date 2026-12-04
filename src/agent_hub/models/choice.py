@@ -1,7 +1,10 @@
 """The model of a task and the list of models one may choose (KONZEPT E-57, ADR-641 sections 1 and 4).
 
-- `set_task_model(connection, user, task_id, model_id, *, now, catalog)`: `PUT /v1/tasks/{task}/model` in the caller's
-  transaction - `task:write` (`task_for_write`), the audit row `task.model {model_id}` (none for an unchanged value),
+- `set_task_model(connection, user, task_id, model_id, *, now, catalog, root_key)`: `PUT /v1/tasks/{task}/model` in
+  the caller's transaction - `task:write` (`task_for_write`) and the task's owner only (`403 forbidden` for every other
+  writer: the task runs on its owner's accesses, which the list below describes for its caller), a model of the catalog
+  (`agent_hub.models.allowed.check`) behind the feature gate `task.model` (`require_feature`; clearing always passes),
+  the audit row `task.model {model_id}` (none for an unchanged value),
   the `task` frame and the hint `reconcile {}` to the devices of the task's live sessions, which give the new model to
   the main session from its next turn (ADR-641 section 3). The pattern of `PUT /v1/tasks/{task}/github-identity`
   (`agent_hub.github.routes.set_task_identity`).
@@ -32,9 +35,10 @@ import psycopg
 from agent_hub.audit.recorder import unchanged
 from agent_hub.config import ModelCatalog
 from agent_hub.crypto.encoding import format_time, parse_time
+from agent_hub.errors import HubError
 from agent_hub.log.platform import PlatformState
 from agent_hub.models import quotas
-from agent_hub.models.allowed import check
+from agent_hub.models.allowed import check, require_feature
 from agent_hub.sessions import rows
 from agent_hub.sessions.effects import Effects
 from agent_hub.sessions.taskstate import Actor, audit
@@ -59,11 +63,22 @@ EXHAUSTED = "exhausted"
 
 
 def set_task_model(
-    connection: Connection, user: UUID, task_id: UUID, model_id: str | None, *, now: datetime, catalog: ModelCatalog
+    connection: Connection,
+    user: UUID,
+    task_id: UUID,
+    model_id: str | None,
+    *,
+    now: datetime,
+    catalog: ModelCatalog,
+    root_key: bytes,
 ) -> Effects:
     """`PUT /v1/tasks/{task}/model` in the caller's transaction (module docstring); the effects."""
     task = task_for_write(connection, user, task_id)
+    if task.owner_id != user:
+        raise HubError("forbidden")  # the task runs on its owner's accesses (ADR-641 section 1)
     check(catalog, model_id)  # `agent_hub.models.allowed`
+    if model_id is not None:
+        require_feature(connection, task.org_id, root_key)
     effects = Effects()
     current = cast(
         tuple[Any, ...], connection.execute("SELECT model_id FROM hub.task WHERE id = %s", (task.id,)).fetchone()

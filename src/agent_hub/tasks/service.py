@@ -66,6 +66,7 @@ from agent_hub.github import identities
 from agent_hub.http.context import HubContext
 from agent_hub.log.events import check_replay
 from agent_hub.models.allowed import check as check_model
+from agent_hub.models.allowed import require_feature as require_model_feature
 from agent_hub.modes.choice import choose
 from agent_hub.notifications import rules
 from agent_hub.orgs import rights
@@ -328,7 +329,8 @@ def create_task(
     without a first prompt: Claude Code waits in its terminal for the person, who attaches to it and types (never with
     an analysis or for the hosted orchestrator, `400 request_invalid` at `/start`). `model_id` is the task's model
     (KONZEPT E-57, ADR-641 section 1; null: the owner's default), a model the catalog allows for some access kind
-    (`400 params_invalid` at `/model_id`, `agent_hub.models.allowed.check`)."""
+    (`400 params_invalid` at `/model_id`, `agent_hub.models.allowed.check`) and passes the feature gate `task.model`
+    of the org (`409 peer_outdated`, `agent_hub.models.allowed.require_feature`)."""
     now = context.clock()
     fields_given = ticket or Ticket()
     given = Given(
@@ -365,6 +367,8 @@ def create_task(
                 connection, cast(UUID, rights.wg_org(connection, wg_id)), context.config.platform_root_key
             )
         org_id = cast(UUID, rights.wg_org(connection, wg_id))
+        if model_id is not None:
+            require_model_feature(connection, org_id, context.config.platform_root_key)
         fields.check_assignee(connection, org_id, fields_given.assignee_id, "/assignee_id")
         fields.check_topic(connection, org_id, fields_given.topic_id, "/topic_id")
         pin, decision = _placed(
