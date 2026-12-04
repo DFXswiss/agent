@@ -24,6 +24,7 @@ from agent_runner.crypto.log.state import ADMIN, DEVICE, MEMBER, USER, OrgState,
 from agent_runner.queries.rights import (
     NO_ACCESS,
     NO_WORKGROUP,
+    NOT_ORG_READER,
     UNKNOWN_HUMAN,
     NotServed,
     ReadRefused,
@@ -495,12 +496,19 @@ def test_a_child_reads_with_the_human_of_the_instruction_it_works_on(rig: Rig) -
 
 def test_a_support_person_instructs_reads_only_the_released_workgroup(rig: Rig) -> None:
     """ADR-096: a support person of the verified platform log instructs a session of a workgroup released to support:
-    the session reads that workgroup (owner ∩ support), never another; without the release every read is forbidden."""
+    the session reads that workgroup (owner ∩ support), never another and never the organization level (org whiteboard,
+    members of the organization, workgroup names); without the release every read is forbidden."""
     from agent_runner.crypto.log import vectors as v  # noqa: PLC0415 - only this test needs the vector identities
 
     sam = pid("sam")
+    org_reads: tuple[tuple[str, dict[str, Any]], ...] = (
+        ("get_whiteboard", {"level": "org"}),
+        ("list_members", {"scope": "org"}),
+        ("list_workgroups", {}),
+    )
 
     async def body(k: RKit) -> None:
+        k.events.board("whiteboard.entry", pid("entry/org-only"), {"level": "org", "text": "org only"}, level="org")
         await k.pull()
         k.env.world.platform.add("user_certify", user=sam, pub=v.pub("sam"))
         k.env.world.platform.add("role_grant", subject=sam, role="support")
@@ -512,5 +520,16 @@ def test_a_support_person_instructs_reads_only_the_released_workgroup(rig: Rig) 
         await k.extend(lambda log: log.add("support_grant", "alice", wg=WG, access="write"))
         assert (await k.read(sid, "list_tasks", {}))["status"] == "ok"
         assert (await k.read(sid, "list_tasks", {"workgroup_id": WG_ONE}))["status"] == "error"
+        assert (await k.read(sid, "list_members", {"scope": "workgroup"}))["status"] == "ok"
+        for tool, arguments in org_reads:
+            answer = await k.read(sid, tool, arguments)
+            assert answer["error"] == {"error": "forbidden", "message": NOT_ORG_READER.message}, tool
+            assert await audit_of(k) == ("denied", {"result_count": 0, "read_wg_id": None, "triggered_by": sam})
+        # the same reads of a member of the organization, and of a turn whose instructing human is unknown, are answered
+        for actor in (BOB, None):
+            await k.instruct(sid, actor)
+            for tool, arguments in org_reads:
+                assert (await k.read(sid, tool, arguments))["status"] == "ok", (actor, tool)
+        assert [e["text"] for e in (await k.ok(sid, "get_whiteboard", {"level": "org"}))["entries"]] == ["org only"]
 
     run(rig, body)

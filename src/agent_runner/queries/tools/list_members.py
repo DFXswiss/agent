@@ -1,6 +1,7 @@
 """`list_members {scope: "org" | "workgroup", workgroup_id?}` (03-api.md section 8.1, ADR-089).
 
-- `org` (organization level): every active user (`role` admin/member) and device (`role` device) of the org;
+- `org` (organization level, `ReadScope.require_org`): every active user (`role` admin/member) and device (`role`
+  device) of the org;
 - `workgroup` (workgroup level): the users with explicit access to the session's workgroup or to another workgroup
   the session may read (`workgroup_id`, allowed only for this scope; `ReadScope.readable`) (`access` read/write;
   default workgroup: every user writes; an admin's inherited read is not listed, it is no membership of the
@@ -52,6 +53,8 @@ async def list_members(call: QueryCall) -> QueryOutcome:
         if level == "workgroup":
             scope.require_workgroup()
             wg_id = await common.workgroup(call, scope, found_args)
+        else:
+            scope.require_org()
         target = wg_id or scope.org_id
         state = scope.state
         members: list[dict[str, Any]] = []

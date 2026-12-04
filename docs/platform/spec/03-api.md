@@ -925,7 +925,10 @@ Read scope (ADR-089): a session reads what both the task owner and the instructi
 read, evaluated on the verified membership log at call time (`agent_runner.queries.rights`). The instructing human
 (the turn's acting user; for a child the acting user of the instruction it accepted last) is captured when the
 `platform.query` record is journaled and handed to the tool with the call. Own org (workgroup names, members, org
-whiteboard) and own workgroup (tasks, messages, whiteboards, operations; the owner's explicit access). Another
+whiteboard; a known instructing human must be an active user of the org as well, otherwise `forbidden` "The person
+whose instruction this session works on is no member of this organization, so only this workgroup can be read." - a
+support person of a released workgroup, ADR-096) and own workgroup (tasks, messages, whiteboards, operations; the
+owner's explicit access). Another
 workgroup W is readable when the instructing human is known, the owner and that human both have effective access to
 W (explicit, or an admin's inherited read; archived W included) and this device is assigned to W (directly or
 through the organization); otherwise `forbidden` "This turn has instructions of several people (or none), so only
