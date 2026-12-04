@@ -467,7 +467,9 @@ Serialize event-driven single-PR runs and all-open sweeps in job-level
 concurrency groups with `cancel-in-progress: false`: one group per pull request
 (`pr`, keyed by the pull request number whether the run came from its event, a
 comment, a manual run or a completed CI workflow; a fork's completed run, which
-names no number, by its head commit) and one repository-wide `sweep` group, so
+names no number, by its head repository and branch, which stay the same across
+its heads, so a fork's pull request has at most two groups) and one
+repository-wide `sweep` group, so
 PR events cannot starve all-open reconciliation. Per pull request one run works
 and at most one waits: GitHub replaces the waiting run by the newest, which reads
 the pull request's state when it starts, so a burst of CI completions and
