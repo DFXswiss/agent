@@ -179,15 +179,33 @@ EVENT_SIGNAL = "a38 pr event"
 PR_ACTIONS = ["opened", "reopened", "synchronize", "edited", "ready_for_review"]
 
 
+def _trigger_names(triggers: object) -> set[str]:
+    """The event names of an `on:` value: a mapping, a list or one string."""
+    if isinstance(triggers, str):
+        return {triggers}
+    return {str(name) for name in triggers or []}  # type: ignore[union-attr]
+
+
+@pytest.mark.parametrize(
+    ("triggers", "names"),
+    [
+        ("pull_request_target", {"pull_request_target"}),
+        (["push", "pull_request_target"], {"push", "pull_request_target"}),
+        ({"pull_request_target": {"types": ["opened"]}}, {"pull_request_target"}),
+        (None, set()),
+    ],
+)
+def test_trigger_names_reads_every_form_of_on(triggers: object, names: set[str]) -> None:
+    assert _trigger_names(triggers) == names
+
+
 def test_no_workflow_and_no_example_uses_pull_request_target() -> None:
     # GitHub restricts pull_request_target on public repositories; an allowing policy would
     # open it for every workflow of the repository with a write token in pull-request context.
     paths = sorted(ROOT.glob(".github/workflows/*.y*ml")) + sorted(ROOT.glob("examples/*.y*ml"))
     assert paths
     for path in paths:
-        triggers = _triggers(str(path.relative_to(ROOT)))
-        names = set(triggers) if isinstance(triggers, dict) else set(triggers or [])
-        assert "pull_request_target" not in names, path
+        assert "pull_request_target" not in _trigger_names(_triggers(str(path.relative_to(ROOT)))), path
 
 
 @pytest.mark.parametrize("prefix", [".github/workflows", "examples"])
@@ -197,6 +215,12 @@ def test_the_guard_takes_pull_request_events_from_the_event_signal(prefix: str) 
     assert guard["workflow_run"]["types"] == ["completed"]
     assert "dfx pr guard" not in guard["workflow_run"]["workflows"]  # no loop
     assert set(guard) == {"issue_comment", "schedule", "workflow_dispatch", "workflow_run"}
+    # no read of a payload the guard no longer receives
+    text = (ROOT / f"{prefix}/a38-guard.yml").read_text(encoding="utf-8")
+    assert "github.event.pull_request" not in text
+    # an event run may wait for the one before it (cancel-in-progress false): wait and run stay under ten minutes
+    job = yaml.safe_load(text)["jobs"]["guard"]
+    assert job["timeout-minutes"].endswith("&& 45 || 4 }}")
 
 
 @pytest.mark.parametrize("prefix", [".github/workflows", "examples"])
