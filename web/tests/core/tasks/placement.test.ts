@@ -48,6 +48,7 @@ describe('the devices of a workgroup', () => {
           kind: 'platform',
           online: true,
           capacity: CAPACITY,
+          session_limit: 16,
           assigned_via: 'org',
           vms: [
             { vm_id: 'vm-bbbbbbbb', state: 'running', sessions: 2 },
@@ -57,7 +58,7 @@ describe('the devices of a workgroup', () => {
             null,
           ],
         },
-        { device_id: 'd2' },
+        { device_id: 'd2', session_limit: 0 },
         { device_id: 3 },
         null,
       ],
@@ -71,6 +72,8 @@ describe('the devices of a workgroup', () => {
         kind: 'platform',
         online: true,
         capacity: CAPACITY,
+        // the hub's session limit per VM (`session_limit`), never read from the capacity by the client
+        session_limit: 16,
         assigned_via: 'org',
         vms: [
           { vm_id: 'vm-aaaaaaaa', state: 'stopped', sessions: 0 },
@@ -78,7 +81,15 @@ describe('the devices of a workgroup', () => {
           { vm_id: 'vm-bbbbbbbb', state: 'running', sessions: 2 },
         ],
       },
-      { device_id: 'd2', kind: 'org', online: false, capacity: null, assigned_via: 'workgroup', vms: [] },
+      {
+        device_id: 'd2',
+        kind: 'org',
+        online: false,
+        capacity: null,
+        session_limit: null,
+        assigned_via: 'workgroup',
+        vms: [],
+      },
     ]);
     expect(found.vmPerTask).toBe(false); // an older hub names no test workgroup
     t.client.on(`GET /v1/workgroups/${t.wg}`, () => ({ devices: [], vm_per_task: true }));
@@ -98,6 +109,7 @@ describe('the devices of a workgroup', () => {
         kind: 'org',
         online: true,
         capacity: null,
+        session_limit: null,
         assigned_via: 'workgroup' as const,
         vms: [{ vm_id: 'vm-aaaaaaaa', state: 'running', sessions: 1 }],
       },

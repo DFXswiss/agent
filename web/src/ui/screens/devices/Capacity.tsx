@@ -1,22 +1,14 @@
 // The capacity of a device card (06-web.md section 7.3, contracts/changes/DEVICE-CPU.md): two bars of one style, one
-// under the other – the memory the host really uses of the RAM above its reserve, and the CPU load of its cores with the
-// bound up to which the device starts new VMs – each red while that input is short by the runner's rule (`lowReasons`),
-// and the capacity-low badge with its reason and its (i): the rule, with the device's numbers. The texts of the CPU,
-// the reasons and the (i) are the lazily added area `capacity`.
+// under the other – the memory the host really uses of the RAM above its reserve (`memory_use`), and the CPU load of
+// its cores with the bound up to which the device starts new VMs (`cpu_use`) – each red while the hub says that input is
+// short, and the capacity-low badge with the hub's reasons (`capacity_low_reasons`) and its (i): the rule, with the
+// device's numbers. Every figure is the hub's (03-api.md section 4.5); the client only formats them. The texts of the
+// CPU, the reasons and the (i) are the lazily added area `capacity`.
 import { useEffect, useRef, useState } from 'react';
 import '../../../core/i18n/lazy/capacity';
 import { useI18n } from '../../i18n';
-import {
-  capacityUse,
-  cpuLoad,
-  cpuUse,
-  type CpuUse,
-  type HubDevice,
-  LOW_DIVISOR,
-  type LowReason,
-  lowReasons,
-  memoryShort,
-} from '../../../core/org/devices';
+import { count } from '../../../core/org/capacity';
+import { cpuDigits, type CpuUse, type HubDevice } from '../../../core/org/devices';
 import { Explain } from '../../responsive/Explain';
 
 /** One bar of the card: the busy share of a resource, red while it is short, and its text below it. */
@@ -49,31 +41,42 @@ function Bar(props: {
   );
 }
 
+/** `cpu_use` with its load and bound in cores (null without the reported cores). */
+type CpuCores = CpuUse & { readonly cores: number; readonly load_cores: number; readonly bound_cores: number };
+const inCores = (cpu: CpuUse | null): CpuCores | null =>
+  cpu === null || cpu.cores === null ? null : (cpu as CpuCores);
+
+/** The memory in whole GiB (formatting of the hub's MiB). */
+export const wholeGib = (mib: number): number => Math.round(mib / 1024);
+
 /** The load and the bound of `cpu` in cores, with the decimals `cpuDigits` chose ("0.5 of 8 cores"). */
 function useCores() {
   const { locale } = useI18n();
-  return (cpu: CpuUse) => {
-    const format = new Intl.NumberFormat(locale, { maximumFractionDigits: cpu.digits });
-    return { load: format.format(cpu.load), cores: cpu.cores, bound: format.format(cpu.bound) };
+  return (cpu: CpuCores) => {
+    const digits = cpuDigits(cpu.load_cores, cpu.bound_cores);
+    const format = new Intl.NumberFormat(locale, { maximumFractionDigits: digits });
+    return { load: format.format(cpu.load_cores), cores: cpu.cores, bound: format.format(cpu.bound_cores) };
   };
 }
 
-/** The memory bar and, when the runner reports its load and cores, the CPU bar. A runner that does not report its free
- *  memory colours the memory bar by the hub's warning, as before. */
+/** The memory bar and, when the runner reports its load and cores, the CPU bar, each red while the hub says it is
+ *  short (an older runner's memory by its VM slots, `Capacity.memory_short`). */
 export function CapacityBars({ hub }: { readonly hub: HubDevice }) {
   const { t } = useI18n();
   const cores = useCores();
-  const use = capacityUse(hub.capacity);
-  const cpu = cpuUse(hub.capacity);
+  const memory = hub.memory_use;
+  const used = wholeGib(memory.used_mib);
+  const total = wholeGib(memory.budget_mib);
+  const cpu = inCores(hub.cpu_use);
   return (
     <div className="flex flex-col gap-2" data-testid="devices.item.capacity">
       <Bar
         testId="devices.item.memory"
-        text={t('devices.capacity', { used: use.used, total: use.total })}
-        share={use.share}
-        short={memoryShort(hub.capacity) ?? hub.capacity_low}
-        now={use.used}
-        max={use.total}
+        text={t('devices.capacity', { used, total })}
+        share={memory.share}
+        short={memory.short}
+        now={used}
+        max={total}
       />
       {cpu !== null && (
         <Bar
@@ -81,7 +84,7 @@ export function CapacityBars({ hub }: { readonly hub: HubDevice }) {
           text={t('capacity.cpu', cores(cpu))}
           share={cpu.share}
           short={cpu.short}
-          now={Math.min(cpu.load, cpu.cores)}
+          now={Math.min(cpu.load_cores, cpu.cores)}
           max={cpu.cores}
         />
       )}
@@ -100,7 +103,8 @@ export function CapacityBars({ hub }: { readonly hub: HubDevice }) {
   );
 }
 
-/** The badge's text per reason (`lowReasons` joined); without a reason the plain "Capacity low". */
+/** The badge's text per reason (`capacity_low_reasons` joined); any other (an older runner's `slots`) the plain
+ *  "Capacity low". */
 const BADGE: Readonly<Record<string, string>> = {
   cpu: 'capacity.low.cpu',
   memory: 'capacity.low.memory',
@@ -122,12 +126,13 @@ function LowBadge({ hub, onOpenChange }: { readonly hub: HubDevice; readonly onO
   const { t, locale } = useI18n();
   const cores = useCores();
   const gib = (mib: number) => new Intl.NumberFormat(locale, { maximumFractionDigits: 1 }).format(mib / 1024);
-  const reasons: readonly LowReason[] = lowReasons(hub.capacity);
+  const reasons = hub.capacity_low_reasons;
   const badge = t(BADGE[reasons.join(' ')] ?? 'devices.capacity-low');
-  const load = cpuLoad(hub.capacity);
-  const cpu = cpuUse(hub.capacity);
-  const short = memoryShort(hub.capacity);
-  const budget = hub.capacity.vm_memory_budget_mib;
+  const load = hub.cpu_use;
+  const cpu = inCores(load);
+  const memory = hub.memory_use;
+  // the memory's own sentence only for a runner that reports its free memory (an older one is judged by its slots)
+  const free = count(hub.capacity.memory_free_mib) ? hub.capacity.memory_free_mib : null;
   const box = useRef<HTMLSpanElement>(null);
   // the focus is in the badge's (i) or its sheet (React passes the sheet's focus events on through the portal)
   const focused = useRef(false);
@@ -172,22 +177,21 @@ function LowBadge({ hub, onOpenChange }: { readonly hub: HubDevice; readonly onO
         {cpu === null && load !== null && (
           <p className="tabular-nums" data-testid="devices.capacity-low.why.cpu">
             {t(load.short ? 'capacity.why.cpu.short.percent' : 'capacity.why.cpu.ok.percent', {
-              load: load.loadPct,
-              bound: load.boundPct,
+              load: load.load_pct,
+              bound: load.bound_pct,
             })}
           </p>
         )}
-        {short !== null && (
+        {free !== null && (
           <p className="tabular-nums" data-testid="devices.capacity-low.why.memory">
-            {t(short ? 'capacity.why.memory.short' : 'capacity.why.memory.ok', {
-              // `memoryShort` is not null only for a reported `memory_free_mib`
-              free: gib(hub.capacity.memory_free_mib!),
-              total: gib(budget),
-              threshold: gib(budget / LOW_DIVISOR),
+            {t(memory.short ? 'capacity.why.memory.short' : 'capacity.why.memory.ok', {
+              free: gib(free),
+              total: gib(memory.budget_mib),
+              threshold: gib(memory.low_below_mib),
             })}
           </p>
         )}
-        {hub.capacity_low && load === null && short === null && (
+        {hub.capacity_low && load === null && free === null && (
           <p data-testid="devices.capacity-low.why.unknown">{t('capacity.why.unknown')}</p>
         )}
       </Explain>

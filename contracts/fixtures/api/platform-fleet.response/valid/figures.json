@@ -1,0 +1,210 @@
+{
+  "devices": [
+    {
+      "device_id": "01930014-0000-7000-8000-000000000071",
+      "kind": "platform",
+      "state": "active",
+      "owner_org": null,
+      "org_ids": ["01930001-0000-7000-8000-000000000071"],
+      "online": true,
+      "last_seen_at": "2026-12-04T12:00:00.000Z",
+      "agent_version": "0.1.0",
+      "capacity": {
+        "vm_memory_budget_mib": 499712,
+        "vm_memory_used_mib": 234496,
+        "vm_slots_total": 59,
+        "vm_slots_free": 0,
+        "pool_ready": 0,
+        "cpus": 36,
+        "memory_free_mib": 265216,
+        "cpu_load_pct": 167,
+        "cpu_load_max_pct": 94
+      },
+      "capacity_low": true,
+      "capacity_low_reasons": ["cpu"],
+      "memory_use": {
+        "used_mib": 234496,
+        "budget_mib": 499712,
+        "share": 0.4692622950819672,
+        "short": false,
+        "low_below_mib": 49971.2
+      },
+      "cpu_use": {
+        "load_pct": 167,
+        "bound_pct": 94,
+        "short": true,
+        "share": 1,
+        "cores": 36,
+        "load_cores": 60.12,
+        "bound_cores": 33.84
+      },
+      "session_limit": null,
+      "latest": {
+        "ts": "2026-12-04T12:00:00.000Z",
+        "cpu_ratio": 9.0,
+        "mem_used_bytes": 1000,
+        "mem_limit_bytes": 4000,
+        "disk_used_bytes": 2000,
+        "disk_limit_bytes": 8000,
+        "net_rx_bytes": 110000,
+        "net_tx_bytes": 220000,
+        "uptime_seconds": 60,
+        "reachable": true,
+        "state": "running",
+        "free_vm_slots": null,
+        "free_mem_bytes": null,
+        "net_rx_rate": 1000.0,
+        "net_tx_rate": 2000.0
+      },
+      "stale": false,
+      "cpu_share": 0.25,
+      "group_counts": {
+        "agent": 1,
+        "pool": 1,
+        "work": 1,
+        "ci": 0,
+        "stopped": 1,
+        "broken": 1
+      }
+    }
+  ],
+  "vms": [
+    {
+      "vm_id": "vm-0a000081",
+      "device_id": "01930014-0000-7000-8000-000000000071",
+      "kind": "agent",
+      "state": "running",
+      "broken": false,
+      "size": {
+        "cpus": 4,
+        "memory_bytes": 8589934592,
+        "disk_bytes": 53687091200
+      },
+      "org_id": "01930001-0000-7000-8000-000000000071",
+      "wg_id": "01930002-0000-7000-8000-000000000071",
+      "sessions": 0,
+      "session_id": null,
+      "latest": {
+        "ts": "2026-12-04T12:00:00.000Z",
+        "cpu_ratio": 0.5,
+        "mem_used_bytes": 1000,
+        "mem_limit_bytes": 4000,
+        "disk_used_bytes": 2000,
+        "disk_limit_bytes": 8000,
+        "net_rx_bytes": 1,
+        "net_tx_bytes": 1,
+        "uptime_seconds": 60,
+        "reachable": true,
+        "state": "running",
+        "free_vm_slots": null,
+        "free_mem_bytes": null,
+        "guest_mem_total_bytes": 8589934592,
+        "guest_mem_available_bytes": 1073741824,
+        "mem_reserve_bytes": 859832320,
+        "swap_total_bytes": 0,
+        "mem_psi_some_avg10": 0.5,
+        "mem_psi_some_avg60": 0.25,
+        "mem_psi_full_avg10": null,
+        "mem_psi_full_avg60": null,
+        "oom_kills": 1,
+        "mem_state": "full",
+        "mem_alarms": ["reserve", "pressure"],
+        "net_rx_rate": null,
+        "net_tx_rate": null
+      },
+      "stale": false,
+      "group": "agent"
+    },
+    {
+      "vm_id": "vm-0a000082",
+      "device_id": "01930014-0000-7000-8000-000000000071",
+      "kind": "pool",
+      "state": "pool",
+      "broken": false,
+      "size": {
+        "cpus": 4,
+        "memory_bytes": 8589934592,
+        "disk_bytes": 53687091200
+      },
+      "org_id": null,
+      "wg_id": null,
+      "sessions": 0,
+      "session_id": null,
+      "latest": null,
+      "stale": true,
+      "group": "pool"
+    },
+    {
+      "vm_id": "vm-0a000083",
+      "device_id": "01930014-0000-7000-8000-000000000071",
+      "kind": "agent",
+      "state": "stopped",
+      "broken": false,
+      "size": {
+        "cpus": 4,
+        "memory_bytes": 8589934592,
+        "disk_bytes": 53687091200
+      },
+      "org_id": "01930001-0000-7000-8000-000000000071",
+      "wg_id": "01930002-0000-7000-8000-000000000071",
+      "sessions": 0,
+      "session_id": null,
+      "latest": null,
+      "stale": true,
+      "group": "stopped"
+    },
+    {
+      "vm_id": "vm-0a000084",
+      "device_id": "01930014-0000-7000-8000-000000000071",
+      "kind": "agent",
+      "state": "running",
+      "broken": true,
+      "size": {
+        "cpus": 4,
+        "memory_bytes": 8589934592,
+        "disk_bytes": 53687091200
+      },
+      "org_id": "01930001-0000-7000-8000-000000000071",
+      "wg_id": "01930002-0000-7000-8000-000000000071",
+      "sessions": 0,
+      "session_id": null,
+      "latest": null,
+      "stale": true,
+      "group": "broken"
+    },
+    {
+      "vm_id": "wvm-0a000085",
+      "device_id": "01930014-0000-7000-8000-000000000071",
+      "kind": "work",
+      "state": "running",
+      "broken": false,
+      "size": {
+        "cpus": 4,
+        "memory_bytes": 8589934592,
+        "disk_bytes": 53687091200
+      },
+      "org_id": "01930001-0000-7000-8000-000000000071",
+      "wg_id": "01930002-0000-7000-8000-000000000071",
+      "sessions": null,
+      "session_id": "01930005-0000-7000-8000-000000000071",
+      "latest": null,
+      "stale": true,
+      "group": "work"
+    }
+  ],
+  "orgs": [
+    {
+      "org_id": "01930001-0000-7000-8000-000000000071",
+      "private": false,
+      "owner_id": null
+    }
+  ],
+  "summary": {
+    "devices": 3,
+    "online": 2,
+    "vms": 7,
+    "memory_alarms": 1
+  },
+  "devices_truncated": true,
+  "vms_truncated": true
+}

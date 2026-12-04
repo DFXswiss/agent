@@ -370,6 +370,63 @@ def test_capacity_low_follows_the_inputs_the_runner_reports(reported: dict[str, 
 def test_a_device_without_ram_above_its_reserve_is_short_of_memory() -> None:
     capacity = Capacity.of({"memory_free_mib": 0, "cpu_load_pct": 0, "cpu_load_max_pct": 94})
     assert (capacity.cpu_short, capacity.memory_short, capacity.low) == (False, True, True)
+    # no RAM: no share of it in use; the reasons name the memory, the CPU is not short
+    assert capacity.fields() == {
+        "capacity": capacity.json(),
+        "capacity_low": True,
+        "capacity_low_reasons": ["memory"],
+        "memory_use": {"used_mib": 0, "budget_mib": 0, "share": 0, "short": True, "low_below_mib": 0},
+        "cpu_use": {
+            "load_pct": 0,
+            "bound_pct": 94,
+            "short": False,
+            "share": 0,
+            "cores": None,
+            "load_cores": None,
+            "bound_cores": None,
+        },
+        "session_limit": None,
+    }
+
+
+@pytest.mark.parametrize(
+    ("reported", "reasons"),
+    [
+        ({"memory_free_mib": 259 * GIB, "cpu_load_pct": 167, "cpu_load_max_pct": 94}, ["cpu"]),
+        ({"memory_free_mib": 0, "cpu_load_pct": 200, "cpu_load_max_pct": 94}, ["cpu", "memory"]),
+        ({"memory_free_mib": 49971, "cpu_load_pct": 50, "cpu_load_max_pct": 94}, ["memory"]),
+        ({"memory_free_mib": 49972, "cpu_load_pct": 50, "cpu_load_max_pct": 94}, []),
+        # an older runner without `memory_free_mib`: short by its VM slots (none of 59 free)
+        ({}, ["slots"]),
+        ({"vm_slots_free": 6}, []),
+    ],
+)
+def test_the_reasons_of_the_capacity_warning(reported: dict[str, int], reasons: list[str]) -> None:
+    """M6: `low_reasons` names what makes `low` true, in the order cpu, memory, slots; empty exactly when not low."""
+    capacity = Capacity.of({**BUSY_HOST, **reported})
+    assert capacity.low_reasons == reasons
+    assert capacity.low is bool(reasons)
+
+
+def test_the_cpu_and_memory_figures_and_the_session_limit() -> None:
+    """M6: the CPU in cores needs the reported cores (60.12 of 36 cores against a bound of 33.84), the busy share is at
+    most 1; the memory in use is at most the budget; an older runner's session limit per VM is served, 0 is none."""
+    load = {"cpu_load_pct": 167, "cpu_load_max_pct": 94}
+    capacity = Capacity.of({**BUSY_HOST, "vm_memory_used_mib": 600 * GIB, **load, "sessions_per_vm": 4})
+    assert capacity.cpu_use() == {
+        "load_pct": 167,
+        "bound_pct": 94,
+        "short": True,
+        "share": 1,
+        "cores": 36,
+        "load_cores": 60.12,
+        "bound_cores": 33.84,
+    }
+    assert capacity.memory_use()["used_mib"] == capacity.memory_use()["budget_mib"] == 488 * GIB
+    assert capacity.memory_use()["share"] == 1
+    assert capacity.session_limit == 4
+    assert Capacity.of({**BUSY_HOST, "sessions_per_vm": 0}).session_limit is None
+    assert Capacity.of(BUSY_HOST).cpu_use() is None
 
 
 @pytest.mark.parametrize(

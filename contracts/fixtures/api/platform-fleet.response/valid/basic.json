@@ -19,6 +19,16 @@
         "cpus": 24
       },
       "capacity_low": false,
+      "capacity_low_reasons": [],
+      "memory_use": {
+        "used_mib": 16384,
+        "budget_mib": 65536,
+        "share": 0.25,
+        "short": false,
+        "low_below_mib": 6553.6
+      },
+      "cpu_use": null,
+      "session_limit": null,
       "name_hint": "Mac Studio M5 Ultra",
       "latest": {
         "ts": "2026-12-01T21:22:00.000Z",
@@ -33,9 +43,20 @@
         "reachable": true,
         "state": "active",
         "free_vm_slots": 6,
-        "free_mem_bytes": 51539607552
+        "free_mem_bytes": 51539607552,
+        "net_rx_rate": null,
+        "net_tx_rate": null
       },
-      "stale": false
+      "stale": false,
+      "cpu_share": 0.14583333333333334,
+      "group_counts": {
+        "agent": 1,
+        "pool": 0,
+        "work": 0,
+        "ci": 0,
+        "stopped": 1,
+        "broken": 0
+      }
     }
   ],
   "vms": [
@@ -75,9 +96,12 @@
         "mem_psi_full_avg60": 0,
         "oom_kills": 0,
         "mem_state": "tight",
-        "mem_alarms": ["pressure"]
+        "mem_alarms": ["pressure"],
+        "net_rx_rate": null,
+        "net_tx_rate": null
       },
-      "stale": false
+      "stale": false,
+      "group": "agent"
     },
     {
       "vm_id": "wvm-0a1b2c3d",
@@ -91,7 +115,8 @@
       "sessions": null,
       "session_id": "01a1ee56-5e00-7003-8f1b-340691d99f03",
       "latest": null,
-      "stale": true
+      "stale": true,
+      "group": "stopped"
     }
   ],
   "orgs": [
@@ -101,5 +126,11 @@
       "private": true,
       "owner_id": "01930003-0000-7000-8000-000000000001"
     }
-  ]
+  ],
+  "summary": {
+    "devices": 1,
+    "online": 1,
+    "vms": 2,
+    "memory_alarms": 1
+  }
 }

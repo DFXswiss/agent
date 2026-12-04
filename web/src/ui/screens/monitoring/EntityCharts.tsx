@@ -1,7 +1,8 @@
 // The charts of one device, VM or session (06-web.md section 9.1, 08-monitoring.md section 6): a range switch (15 min,
-// 1 h, 6 h, 24 h from raw samples; 7, 30, 90 days from rollups) and the charts CPU, memory, disk (workspace for a
-// session) and network, each with legend, tooltip and data table. The series are read when the panel opens or the
-// range changes; the slice keeps only the series of the shown window.
+// 1 h, 6 h, 24 h, 7, 30, 90 days) and the charts CPU, memory, disk (workspace for a session) and network, each with
+// legend, tooltip and data table. The series are read by range when the panel opens or the range changes; the hub
+// answers the window of the range, and the line under the switch says what it read (raw samples or 5-minute rollups,
+// one point per step) once the first chart is loaded. The slice keeps only the series of the shown range.
 import { useEffect, useMemo, useState } from 'react';
 import type { EntityKind } from '../../../core/monitoring/overview';
 import {
@@ -12,7 +13,6 @@ import {
   rangeOf,
   seriesKey,
   type SeriesRequest,
-  seriesWindow,
 } from '../../../core/monitoring/series';
 import { dropSeries, loadSeries, selectChart } from '../../../core/store/slices/monitoring';
 import { useStore } from '../../hooks/useStore';
@@ -54,21 +54,33 @@ function ChartOf(props: {
   );
 }
 
-export function EntityCharts(props: { readonly kind: EntityKind; readonly id: string }) {
+/** What the hub read for the shown range (raw samples or rollups, one point per step), once a chart is loaded. */
+function RangeSource(props: { readonly spec: ChartSpec; readonly requests: readonly SeriesRequest[] }) {
   const { app } = useAppEnv();
   const { t } = useI18n();
   const units = useUnits();
+  const select = useMemo(() => selectChart(props.spec, props.requests), [props.spec, props.requests]);
+  const window = useStore(select, app.store).window;
+  if (window === null) return null;
+  return (
+    <p className="text-xs text-gray-600" data-testid="monitoring.range.source">
+      {t(window.rollup ? 'monitoring.range.rollups' : 'monitoring.range.raw', { step: units.duration(window.step) })}
+    </p>
+  );
+}
+
+export function EntityCharts(props: { readonly kind: EntityKind; readonly id: string }) {
+  const { app } = useAppEnv();
   const [rangeId, setRangeId] = useState(DEFAULT_RANGE);
   const range = rangeOf(rangeId);
-  // the window is fixed when the panel opens or the range changes (a new window means new requests)
-  const window = useMemo(() => seriesWindow(range, app.tasks.now()), [range, app]);
+  // the requests are made when the panel opens or the range changes (the hub answers the range's window)
   const requests = useMemo(
     () =>
       CHARTS.map((spec) => ({
         spec,
-        requests: spec.metrics.map((metric) => ({ kind: props.kind, id: props.id, metric, window })),
+        requests: spec.metrics.map((metric) => ({ kind: props.kind, id: props.id, metric, range: range.id })),
       })),
-    [props.kind, props.id, window],
+    [props.kind, props.id, range.id],
   );
   useEffect(() => {
     const all = requests.flatMap((chart) => chart.requests);
@@ -78,9 +90,7 @@ export function EntityCharts(props: { readonly kind: EntityKind; readonly id: st
   return (
     <div className="flex flex-col gap-3" data-testid="monitoring.charts" data-range={range.id}>
       <RangeSwitch ranges={RANGES} value={range} onChange={setRangeId} testId="monitoring.range" />
-      <p className="text-xs text-gray-600" data-testid="monitoring.range.source">
-        {t(range.rollup ? 'monitoring.range.rollups' : 'monitoring.range.raw', { step: units.duration(range.step) })}
-      </p>
+      <RangeSource spec={requests[0]!.spec} requests={requests[0]!.requests} />
       <div className="grid grid-cols-1 gap-3 lg:grid-cols-2">
         {requests.map((chart) => (
           <ChartOf key={chart.spec.id} kind={props.kind} spec={chart.spec} requests={chart.requests} />

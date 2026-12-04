@@ -87,11 +87,3 @@ export function formatPsi(percent: number, locale: string): string {
 export function availableShare(memory: VmMemory): number | null {
   return share(memory.availableBytes, memory.totalBytes);
 }
-
-/** The entities of `items` whose newest memory raised an alarm (below the reserve, pressure, a process ended); a stale
- * sample (an offline device, a work VM that is gone) counts no more. */
-export function alarmed<T extends { readonly latest: MetricSample | null; readonly stale: boolean }>(
-  items: readonly T[],
-): T[] {
-  return items.filter((item) => !item.stale && (vmMemory(item.latest)?.alarms.length ?? 0) > 0);
-}

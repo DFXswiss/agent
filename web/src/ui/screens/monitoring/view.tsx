@@ -17,13 +17,7 @@ import { useParams } from 'react-router-dom';
 import { formatNumber } from '../../../core/i18n';
 import { buildTree, type MonitoredSession, type Overview, type Tree } from '../../../core/monitoring/overview';
 import { selectDeviceLabels, DEVICE_PROFILE } from '../../../core/org/devices';
-import {
-  linkSessions,
-  loadOverview,
-  type OrgMonitoring,
-  orgMonitoring,
-  RELOAD_MS,
-} from '../../../core/store/slices/monitoring';
+import { loadOverview, type OrgMonitoring, orgMonitoring, RELOAD_MS } from '../../../core/store/slices/monitoring';
 import type { Selector, StoreState } from '../../../core/store/store';
 import { selectTitle } from '../../../core/tasks/directory';
 import { titles as pullTitles } from '../../../core/tasks/list';
@@ -119,7 +113,6 @@ export function useMonitoringView(part: TreePart): MonitoringView {
   const directory = useDirectory(org, ready);
   useLive(org);
   const entry = useStore((s) => orgMonitoring(s.monitoring, org), app.store);
-  const links = useStore((s) => s.monitoring.links, app.store);
   const labels = useStore(selectDeviceLabels(org), app.store);
   const [opened, setOpened] = useState<ReadonlySet<string>>(() => new Set());
   const overview = entry.overview;
@@ -131,12 +124,7 @@ export function useMonitoringView(part: TreePart): MonitoringView {
     if (ready) pullOnce(app.tasks, org, org, { kinds: [DEVICE_PROFILE] }).catch(() => 0);
   }, [app, org, ready]);
   useEffect(() => {
-    if (overview === null) return;
-    void linkSessions(
-      app.tasks,
-      overview.sessions.map((item) => item.session_id),
-    );
-    if (!ready) return;
+    if (overview === null || !ready) return;
     // the titles once per list (newest `task.meta` pages per workgroup), never a pull per row
     void pullTitles(
       app.tasks,
@@ -158,7 +146,7 @@ export function useMonitoringView(part: TreePart): MonitoringView {
     [],
   );
   const actions = useMemo(() => ({ org, flip }), [org, flip]);
-  const tree = useMemo(() => (overview === null ? null : buildTree(overview, links)), [overview, links]);
+  const tree = useMemo(() => (overview === null ? null : buildTree(overview)), [overview]);
   const workgroups = directory.workgroups;
   const rows = useMemo(
     () =>

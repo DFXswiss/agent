@@ -38,7 +38,6 @@ import {
   listedRows,
   loadOrgDevices,
   selectDeviceLabels,
-  sessionsPerVm,
   unassignOrgPlan,
   unassignPlan,
   unpairPlan,
@@ -107,7 +106,7 @@ const NO_HUB: readonly HubDevice[] = [];
 function CapacityDetails({ hub }: { readonly hub: HubDevice }) {
   const { t, locale } = useI18n();
   const gib = new Intl.NumberFormat(locale, { maximumFractionDigits: 1 });
-  const details = capacityDetails(hub.capacity);
+  const details = capacityDetails(hub);
   if (details.length === 0) return null;
   return (
     <ul className="flex flex-wrap gap-x-3 text-sm text-gray-700" data-testid="devices.item.details">
@@ -133,7 +132,7 @@ function VmList({ hub, wgName }: { readonly hub: HubDevice; readonly wgName: (wg
   const { t } = useI18n();
   const vms = hub.vms ?? [];
   if (vms.length === 0) return null;
-  const limit = sessionsPerVm(hub.capacity);
+  const limit = hub.session_limit;
   return (
     <ul className="flex flex-col text-sm text-gray-700" aria-label={t('devices.vms')}>
       {vms.map((vm) => (

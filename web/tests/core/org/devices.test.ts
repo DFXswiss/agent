@@ -14,11 +14,8 @@ import {
   canAssignToOrg,
   canManageDevices,
   capacityDetails,
-  capacityUse,
   type Capacity,
   cpuDigits,
-  cpuLoad,
-  cpuUse,
   deviceLabel,
   deviceRows,
   enrollCommand,
@@ -28,23 +25,25 @@ import {
   loadCandidates,
   listedRows,
   loadOrgDevices,
-  lowReasons,
-  memoryShort,
   renameDevice,
   selectDeviceLabels,
-  sessionsPerVm,
   unassignOrgPlan,
   unassignPlan,
   unpairPlan,
   WHOLE_ORG,
 } from '../../../src/core/org/devices';
+import { capacityFigures } from '../../../src/core/org/capacity';
 import { createStore } from '../../../src/core/store';
 import { putEvents } from '../../../src/core/store/slices/events';
 import { orgEntry, setPlatform } from '../../../src/core/store/slices/orgs';
 import type { Store } from '../../../src/core/store/store';
+import figures from '../../../../contracts/fixtures/api/org-devices.response/valid/capacity-figures.json';
 import type { Actor } from '../log/world';
 import { idOf } from '../log/world';
 import { holds, orgWorld, type OrgWorld } from './world';
+
+/** The rows of the shared fixture (the hub tests produce them, the agent tool prints them). */
+const FIGURE_ROWS = figures.devices as unknown as readonly HubDevice[];
 
 const CAPACITY: Capacity = {
   vm_memory_budget_mib: 8192,
@@ -53,6 +52,14 @@ const CAPACITY: Capacity = {
   vm_slots_free: 6,
   pool_ready: 1,
 };
+
+/** The hub's figures of `CAPACITY`. */
+const FIGURES = {
+  capacity_low_reasons: [],
+  memory_use: { used_mib: 0, budget_mib: 8192, share: 0, short: false, low_below_mib: 819.2 },
+  cpu_use: null,
+  session_limit: null,
+} as const;
 
 const hubRow = (id: string, extra: Partial<HubDevice> = {}): HubDevice => ({
   device_id: id,
@@ -63,6 +70,7 @@ const hubRow = (id: string, extra: Partial<HubDevice> = {}): HubDevice => ({
   agent_version: '0.1.0',
   capacity: CAPACITY,
   capacity_low: false,
+  ...FIGURES,
   assigned_wgs: [],
   ...extra,
 });
@@ -101,6 +109,7 @@ const pdevCandidate = (a: Record<string, Actor>, extra: object = {}) => ({
   online: true,
   capacity: CAPACITY,
   capacity_low: false,
+  ...FIGURES,
   ...extra,
 });
 
@@ -150,18 +159,8 @@ describe('labels, the command and capacity', () => {
     );
   });
 
-  it('computes the used share of the memory, not of VM slots (ADR-364)', () => {
-    expect(capacityUse(CAPACITY)).toEqual({ used: 0, total: 8, share: 0 });
-    expect(capacityUse({ ...CAPACITY, vm_memory_used_mib: 2048 })).toEqual({ used: 2, total: 8, share: 0.25 });
-    // the slot counters do not matter any more: 54 of 59 "slots" taken at 26 % real use is 26 %
-    const host = { ...CAPACITY, vm_memory_budget_mib: 520_192, vm_slots_total: 59, vm_slots_free: 5 };
-    expect(capacityUse({ ...host, vm_memory_used_mib: 137_216 }).used).toBe(134);
-    expect(capacityUse({ ...CAPACITY, vm_memory_budget_mib: 0 })).toEqual({ used: 0, total: 0, share: 0 });
-    expect(capacityUse({ ...CAPACITY, vm_memory_used_mib: 12_288 })).toEqual({ used: 8, total: 8, share: 1 });
-  });
-
-  it('lists the reported capacity details in order and reads the session limit per VM (ADR-075)', () => {
-    expect(capacityDetails(CAPACITY)).toEqual([]);
+  it('lists the reported capacity details in order (ADR-075), the cores only without the hub’s CPU bar', () => {
+    expect(capacityDetails({ capacity: CAPACITY, cpu_use: null })).toEqual([]);
     const full = {
       ...CAPACITY,
       vms_max: 0,
@@ -172,7 +171,7 @@ describe('labels, the command and capacity', () => {
       sessions_active: 3,
       sessions_per_vm: 16,
     } as Capacity;
-    expect(capacityDetails(full)).toEqual([
+    expect(capacityDetails({ capacity: full, cpu_use: null })).toEqual([
       ['cpus', 8],
       ['memory_total_mib', 16384],
       ['vms_running', 2],
@@ -180,70 +179,51 @@ describe('labels, the command and capacity', () => {
       ['sessions_per_vm', 16],
       ['vms_max', 0],
     ]);
-    expect(sessionsPerVm(full)).toBe(16);
-    expect(sessionsPerVm({ ...CAPACITY, sessions_per_vm: 0 })).toBeNull();
-    expect(sessionsPerVm(CAPACITY)).toBeNull();
-    expect(sessionsPerVm(null)).toBeNull();
+    // the cores stand in the CPU bar (the hub's load in cores), so not in the details as well
+    const [busy, , percent] = FIGURE_ROWS;
+    expect(capacityDetails(busy!)).toEqual([]);
+    expect(capacityDetails({ ...percent!, capacity: { ...percent!.capacity, cpus: 4 } })).toEqual([['cpus', 4]]);
   });
 
-  it('reads the CPU load, the free memory and the reasons of the warning by the runner’s rule (DEVICE-CPU)', () => {
-    const busy = {
-      ...CAPACITY,
-      vm_memory_budget_mib: 499_712,
-      cpus: 36,
-      memory_free_mib: 265_216,
-      cpu_load_pct: 167,
-      cpu_load_max_pct: 94,
-    };
-    expect(cpuUse(busy)).toEqual({
-      loadPct: 167,
-      boundPct: 94,
-      short: true,
-      load: 60.12,
-      bound: 33.84,
-      cores: 36,
-      share: 1,
-      digits: 0,
-    });
-    expect(cpuUse({ ...busy, cpu_load_pct: 94 })).toMatchObject({ share: 0.94, short: false });
+  it('chooses the decimals of the hub’s load and bound in cores', () => {
     // one percent over the bound: whole cores would print "34 of 36 cores · limit 34", so one decimal
-    expect(cpuUse({ ...busy, cpu_load_pct: 95 })).toMatchObject({ load: 34.2, short: true, digits: 1 });
+    expect(cpuDigits(34.2, 33.84)).toBe(1);
+    expect(cpuDigits(60.12, 33.84)).toBe(0);
     expect(cpuDigits(0.48, 7.04)).toBe(1);
     expect(cpuDigits(3.04, 3)).toBe(2);
     expect(cpuDigits(1.001, 1)).toBe(2); // at most two decimals
     expect(cpuDigits(5, 5)).toBe(1);
-    // the CPU verdict needs no cores (the hub's `Capacity.cpu_short`): the reason stays, only the bar needs them
-    expect(cpuLoad({ ...busy, cpus: undefined } as unknown as Capacity)).toEqual({
-      loadPct: 167,
-      boundPct: 94,
-      short: true,
+  });
+
+  it('reads the hub’s figures of a device row and refuses malformed ones', () => {
+    const [row] = FIGURE_ROWS;
+    const figures = capacityFigures(row as unknown as Record<string, unknown>)!;
+    expect(figures).toEqual({
+      capacity_low_reasons: ['cpu'],
+      memory_use: row!.memory_use,
+      cpu_use: row!.cpu_use,
+      session_limit: null,
     });
-    expect(lowReasons({ ...busy, cpus: undefined } as unknown as Capacity)).toEqual(['cpu']);
-    expect(cpuLoad(CAPACITY)).toBeNull();
-    expect(memoryShort(busy)).toBe(false);
-    expect(lowReasons(busy)).toEqual(['cpu']);
-    // the tenth of the RAM above the reserve in exact integers: 49 971.2 MiB
-    expect(memoryShort({ ...busy, memory_free_mib: 49_971 })).toBe(true);
-    expect(memoryShort({ ...busy, memory_free_mib: 49_972 })).toBe(false);
-    expect(memoryShort({ ...busy, vm_memory_budget_mib: 0, memory_free_mib: 0 })).toBe(true);
-    expect(lowReasons({ ...busy, memory_free_mib: 0 })).toEqual(['cpu', 'memory']);
-    expect(lowReasons({ ...busy, cpu_load_pct: 10, memory_free_mib: 0 })).toEqual(['memory']);
-    // the cores stand in the CPU bar, so not in the details as well
-    expect(capacityDetails(busy)).toEqual([]);
-    expect(capacityDetails({ ...busy, cpu_load_pct: undefined } as unknown as Capacity)).toEqual([['cpus', 36]]);
-    // a runner that does not report them (or a malformed or incomplete report): no CPU bar, no reason
-    for (const capacity of [
-      CAPACITY,
-      { ...busy, cpus: undefined },
-      { ...busy, cpus: 0 },
-      { ...busy, cpu_load_pct: -1 },
-      { ...busy, cpu_load_max_pct: 1.5 },
-    ] as Capacity[]) {
-      expect(cpuUse(capacity)).toBeNull();
+    const record = row as unknown as Record<string, unknown>;
+    for (const broken of [
+      { capacity_low_reasons: 'cpu' },
+      { capacity_low_reasons: ['disk'] },
+      { memory_use: null },
+      { memory_use: { ...row!.memory_use, share: 1.5 } },
+      { memory_use: { ...row!.memory_use, short: 'no' } },
+      { memory_use: { ...row!.memory_use, low_below_mib: -1 } },
+      { cpu_use: { ...row!.cpu_use, cores: 0 } },
+      { cpu_use: { ...row!.cpu_use, load_cores: -1 } },
+      { cpu_use: { ...row!.cpu_use, bound_cores: 'x' } },
+      { cpu_use: { ...row!.cpu_use, short: 1 } },
+      { cpu_use: { ...row!.cpu_use, load_pct: 1.5 } },
+      { cpu_use: undefined },
+      { session_limit: 0 },
+      { session_limit: undefined },
+    ]) {
+      expect(capacityFigures({ ...record, ...broken }), JSON.stringify(broken)).toBeNull();
     }
-    expect(memoryShort(CAPACITY)).toBeNull();
-    expect(memoryShort({ ...busy, memory_free_mib: -1 })).toBeNull();
-    expect(lowReasons(CAPACITY)).toEqual([]);
+    expect(capacityFigures({ ...record, session_limit: 16 })!.session_limit).toBe(16);
   });
 });
 
@@ -272,6 +252,9 @@ describe('the hub list', () => {
       { devices: [{ ...hubRow('d'), online: 'yes' }] },
       { devices: [{ ...hubRow('d'), agent_version: null }] },
       { devices: [{ ...hubRow('d'), capacity_low: null }] },
+      // the hub's figures belong to every row: an older form without them is refused
+      { devices: [{ ...hubRow('d'), capacity_low_reasons: undefined }] },
+      { devices: [{ ...hubRow('d'), memory_use: undefined }] },
       { devices: [{ ...hubRow('d'), assigned_org: 'yes' }] },
       { devices: [{ ...hubRow('d'), vms: 'x' }] },
       { devices: [{ ...hubRow('d'), vms: [{ vm_id: 'vm-1', wg_id: 'w', state: 'running', sessions: -1 }] }] },
@@ -409,7 +392,13 @@ describe('platform candidates', () => {
     const two = await idOf('wg two');
     candidates(w, two, [
       pdevCandidate(a),
-      pdevCandidate(a, { pub: a.dev1!.identity.public(), capacity: 'x', online: 'yes', capacity_low: 'no' }),
+      pdevCandidate(a, {
+        pub: a.dev1!.identity.public(),
+        capacity: 'x',
+        online: 'yes',
+        capacity_low: 'no',
+        memory_use: 'x',
+      }),
       { device_id: 'malformed' },
       'not a candidate',
     ]);
@@ -421,7 +410,9 @@ describe('platform candidates', () => {
     expect(rows[2]).toMatchObject({ device_id: 'malformed', verified: false, platform_seq: -1 });
     expect(rows[3]).toMatchObject({ device_id: '#4', verified: false });
     expect(rows[0]).toMatchObject({ device_id: a.pdev!.id, verified: true, online: true, capacity: CAPACITY });
+    expect(rows[0]!.memory_use).toEqual(FIGURES.memory_use);
     expect(rows[1]).toMatchObject({ verified: false, online: false, capacity: null, capacity_low: false });
+    expect(rows[1]!.memory_use).toBeNull(); // without the hub's figures: no memory figures
     // an unverified candidate refreshes the platform log once
     expect(w.context.refreshLog).toHaveBeenCalledTimes(1);
     candidates(w, two, [pdevCandidate(a)]);

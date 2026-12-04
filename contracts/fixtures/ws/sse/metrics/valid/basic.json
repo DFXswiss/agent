@@ -16,7 +16,9 @@
         "reachable": true,
         "state": "running",
         "free_vm_slots": null,
-        "free_mem_bytes": null
+        "free_mem_bytes": null,
+        "net_rx_rate": null,
+        "net_tx_rate": null
       }
     }
   ]

@@ -32,6 +32,8 @@ def _sample(device: uuid.UUID) -> dict[str, object]:
         "state": "running",
         "free_vm_slots": 3,
         "free_mem_bytes": 1 << 33,
+        "net_rx_rate": 1000.0,
+        "net_tx_rate": None,
     }
     return {"entity_kind": "device", "entity_id": str(device), "sample": sample}
 

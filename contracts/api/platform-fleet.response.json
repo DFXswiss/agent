@@ -74,6 +74,18 @@
           "capacity_low": {
             "type": "boolean"
           },
+          "capacity_low_reasons": {
+            "$ref": "objects.json#/$defs/capacity_low_reasons"
+          },
+          "memory_use": {
+            "$ref": "objects.json#/$defs/memory_use"
+          },
+          "cpu_use": {
+            "$ref": "objects.json#/$defs/cpu_use"
+          },
+          "session_limit": {
+            "$ref": "objects.json#/$defs/session_limit"
+          },
           "name_hint": {
             "$ref": "../common.json#/$defs/device_name_hint"
           },
@@ -90,6 +102,52 @@
           "stale": {
             "type": "boolean",
             "description": "true when latest is null or more than 60 s older than the hub clock"
+          },
+          "cpu_share": {
+            "anyOf": [
+              {
+                "type": "number",
+                "minimum": 0,
+                "maximum": 1
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "cpu_ratio of the newest device sample over the device's CPUs (capacity.cpus); null without both or above 100 %"
+          },
+          "group_counts": {
+            "type": "object",
+            "description": "the listed VMs of the device per group (the group of each VM)",
+            "properties": {
+              "agent": {
+                "$ref": "../common.json#/$defs/count"
+              },
+              "pool": {
+                "$ref": "../common.json#/$defs/count"
+              },
+              "work": {
+                "$ref": "../common.json#/$defs/count"
+              },
+              "ci": {
+                "$ref": "../common.json#/$defs/count"
+              },
+              "stopped": {
+                "$ref": "../common.json#/$defs/count"
+              },
+              "broken": {
+                "$ref": "../common.json#/$defs/count"
+              }
+            },
+            "required": [
+              "agent",
+              "pool",
+              "work",
+              "ci",
+              "stopped",
+              "broken"
+            ],
+            "additionalProperties": false
           }
         },
         "required": [
@@ -103,8 +161,14 @@
           "agent_version",
           "capacity",
           "capacity_low",
+          "capacity_low_reasons",
+          "memory_use",
+          "cpu_use",
+          "session_limit",
           "latest",
-          "stale"
+          "stale",
+          "cpu_share",
+          "group_counts"
         ],
         "additionalProperties": false
       },
@@ -244,6 +308,18 @@
           },
           "stale": {
             "type": "boolean"
+          },
+          "group": {
+            "type": "string",
+            "enum": [
+              "agent",
+              "pool",
+              "work",
+              "ci",
+              "stopped",
+              "broken"
+            ],
+            "description": "broken (set aside after a failed restart), stopped (stopping, stopped or deleting), else the kind"
           }
         },
         "required": [
@@ -258,7 +334,8 @@
           "sessions",
           "session_id",
           "latest",
-          "stale"
+          "stale",
+          "group"
         ],
         "additionalProperties": false
       },
@@ -309,12 +386,38 @@
     "orgs_truncated": {
       "type": "boolean",
       "const": true
+    },
+    "summary": {
+      "type": "object",
+      "description": "counted by the hub over the whole platform before any cap: devices, those online, VMs (workgroup, pool and work VMs), VMs whose fresh memory sample raised an alarm",
+      "properties": {
+        "devices": {
+          "$ref": "../common.json#/$defs/count"
+        },
+        "online": {
+          "$ref": "../common.json#/$defs/count"
+        },
+        "vms": {
+          "$ref": "../common.json#/$defs/count"
+        },
+        "memory_alarms": {
+          "$ref": "../common.json#/$defs/count"
+        }
+      },
+      "required": [
+        "devices",
+        "online",
+        "vms",
+        "memory_alarms"
+      ],
+      "additionalProperties": false
     }
   },
   "required": [
     "devices",
     "vms",
-    "orgs"
+    "orgs",
+    "summary"
   ],
   "additionalProperties": false
 }

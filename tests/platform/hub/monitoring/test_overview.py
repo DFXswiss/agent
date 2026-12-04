@@ -4,7 +4,9 @@ R-7.6)."""
 
 from __future__ import annotations
 
+import json
 from datetime import timedelta
+from pathlib import Path
 from typing import Any
 
 import pytest
@@ -13,7 +15,10 @@ from psycopg.types.json import Jsonb
 from agent_hub.monitoring import read
 from agent_hub.workgroups import read as workgroups_read
 from tests.platform.hub.monitoring.support import Watch
+from tests.platform.hub.monitoring.test_stream import MEMORY
 from tests.platform.hub.orgs.support import new_id
+
+FIGURES = Path(__file__).parents[4] / "contracts/fixtures/api/monitoring-overview.response/valid/figures.json"
 
 USAGE = {
     "requests": 3,
@@ -150,7 +155,81 @@ def test_an_org_without_entities(watch: Watch) -> None:
         "sessions_total": 0,
         "truncated": False,
         "devices_truncated": False,
+        "summary": {"capacity_low": 0, "memory_alarms": 0, "unassigned": 0},
     }
+
+
+def test_the_overview_serves_the_figures_of_the_shared_fixture(watch: Watch) -> None:
+    """M6 (`contracts/fixtures/api/monitoring-overview.response/valid/figures.json`, which the web client renders and
+    the agent tool prints as well): a device whose CPU is over its bound with its network rates (10 000 and 20 000
+    bytes in 10 s), a VM with a fresh memory alarm, a VM of a device the org does not list, a session on that VM and one
+    without a VM, and a work VM whose alarm is stale - the hub serves the fixture's figures and `summary`."""
+    fixture = json.loads(FIGURES.read_text())
+    wg = watch.mine.default_wg
+    watch.desk.set_capacity(watch.own, fixture["devices"][0]["capacity"])
+    watch.sample("device", watch.own.id, watch.own, age=15, net_rx_bytes=100000, net_tx_bytes=200000)
+    watch.sample("device", watch.own.id, watch.own, age=5, net_rx_bytes=110000, net_tx_bytes=220000)
+    vm = watch.vm(watch.own, wg)
+    watch.sample("vm", vm, watch.own, age=5, memory=MEMORY)
+    unlisted = watch.vm(watch.shared, wg)
+    watch.desk.execute(
+        "UPDATE hub.org_member SET removed_seq = 99 WHERE org_id = %s AND principal_id = %s",
+        watch.mine.id,
+        watch.shared.id,
+    )
+    _, placed = watch.session(watch.own, wg)
+    watch.desk.execute("UPDATE hub.session SET vm_id = %s WHERE id = %s", vm, placed)
+    _, loose = watch.session(watch.own, wg, state="suspended")
+    watch.sample("workvm", "wvm-0a000071", watch.own, age=120, session=placed, memory=MEMORY)
+
+    body = overview(watch, watch.admin)
+
+    assert body["summary"] == fixture["summary"]
+    [device] = body["devices"]
+    expected = fixture["devices"][0]
+    for key in ("capacity_low", "capacity_low_reasons", "memory_use", "cpu_use", "session_limit"):
+        assert device[key] == expected[key], key
+    rates = ("net_rx_rate", "net_tx_rate")
+    assert [device["latest"][key] for key in rates] == [expected["latest"][key] for key in rates] == [1000.0, 2000.0]
+    assert {item["vm_id"] for item in body["vms"]} == {vm, unlisted}
+    assert {item["session_id"]: item["vm_id"] for item in body["sessions"]} == {placed: vm, loose: None}
+    assert [item["vm_id"] for item in fixture["sessions"]] == [fixture["vms"][0]["vm_id"], None]
+    [workvm] = body["workvms"]
+    assert (workvm["stale"], workvm["latest"]["mem_alarms"]) == (True, ["reserve", "pressure"])
+
+
+def test_the_unassigned_sessions_are_counted_before_the_cap(watch: Watch, monkeypatch: pytest.MonkeyPatch) -> None:
+    """M6: `summary.unassigned` counts every session without a listed VM - none, a deleted one or one of a workgroup
+    the member does not read - also beyond `SESSIONS_MAX`."""
+    wg = watch.mine.default_wg
+    gone = watch.vm(watch.own, wg, "deleted")
+    hidden = watch.vm(watch.own, watch.hidden)
+    placed = watch.vm(watch.own, wg)
+    sessions = [watch.session(watch.own, wg)[1] for _ in range(4)]
+    for session, vm in zip(sessions, (gone, hidden, placed), strict=False):
+        watch.desk.execute("UPDATE hub.session SET vm_id = %s WHERE id = %s", vm, session)
+    monkeypatch.setattr(read, "SESSIONS_MAX", 1)
+    body = overview(watch, watch.member)
+    assert (len(body["sessions"]), body["sessions_total"]) == (1, 4)
+    assert body["summary"]["unassigned"] == 3
+
+
+def test_a_sample_carries_the_network_rates_since_the_sample_before(watch: Watch) -> None:
+    """M6: the rates are computed when a sample is read (`read.net_rates`): none for the first sample, bytes per second
+    since the sample before, none after a counter reset or without the counter."""
+    vm = watch.vm(watch.own, watch.mine.default_wg)
+
+    def rates() -> list[Any]:
+        latest = by(overview(watch, watch.admin)["vms"], "vm_id")[vm]["latest"]
+        return [latest["net_rx_rate"], latest["net_tx_rate"]]
+
+    watch.sample("vm", vm, watch.own, age=40, net_rx_bytes=1000, net_tx_bytes=1000)
+    assert rates() == [None, None]
+    watch.sample("vm", vm, watch.own, age=30, net_rx_bytes=1500, net_tx_bytes=3000)
+    assert rates() == [50.0, 200.0]
+    watch.sample("vm", vm, watch.own, age=20, net_rx_bytes=10, net_tx_bytes=None)
+    assert rates() == [None, None]
+    assert read.net_rates(watch.now(), 1, 1, (None, None, None)) == {"net_rx_rate": None, "net_tx_rate": None}
 
 
 def test_devices_beyond_the_cap_are_reported(watch: Watch, monkeypatch: pytest.MonkeyPatch) -> None:

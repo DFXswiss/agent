@@ -11,6 +11,16 @@
         "pool_ready": 2
       },
       "capacity_low": false,
+      "capacity_low_reasons": [],
+      "memory_use": {
+        "used_mib": 8192,
+        "budget_mib": 65536,
+        "share": 0.125,
+        "short": false,
+        "low_below_mib": 6553.6
+      },
+      "cpu_use": null,
+      "session_limit": null,
       "latest": {
         "ts": "2026-11-21T12:00:00.000Z",
         "cpu_ratio": 0.75,
@@ -24,7 +34,9 @@
         "reachable": true,
         "state": "running",
         "free_vm_slots": null,
-        "free_mem_bytes": null
+        "free_mem_bytes": null,
+        "net_rx_rate": null,
+        "net_tx_rate": null
       }
     }
   ],
@@ -47,7 +59,9 @@
         "reachable": true,
         "state": "running",
         "free_vm_slots": null,
-        "free_mem_bytes": null
+        "free_mem_bytes": null,
+        "net_rx_rate": null,
+        "net_tx_rate": null
       }
     }
   ],
@@ -57,6 +71,7 @@
       "task_id": "01930003-0000-7000-8000-000000000003",
       "wg_id": "01930002-0000-7000-8000-000000000002",
       "state": "working",
+      "vm_id": null,
       "latest": null,
       "usage": {
         "requests": 3,
@@ -94,9 +109,16 @@
         "reachable": true,
         "state": "running",
         "free_vm_slots": null,
-        "free_mem_bytes": null
+        "free_mem_bytes": null,
+        "net_rx_rate": null,
+        "net_tx_rate": null
       },
       "stale": false
     }
-  ]
+  ],
+  "summary": {
+    "capacity_low": 0,
+    "memory_alarms": 0,
+    "unassigned": 1
+  }
 }

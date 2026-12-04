@@ -1,14 +1,15 @@
-// U-WEB-monitoring-series: ranges, aligned windows, series requests, counter rates and chart data (06-web.md section
-// 9.1, 08-monitoring.md section 6, 03-api.md section 4.11).
+// U-WEB-monitoring-series: ranges, series requests by range, the hub's window and rates, and chart data (06-web.md
+// section 9.1, 08-monitoring.md section 6, 03-api.md section 4.11).
 import { describe, expect, it } from 'vitest';
+import range from '../../../../contracts/fixtures/api/monitoring-series.response/valid/range.json';
 import {
   CHARTS,
   chartData,
-  counterRates,
   DEFAULT_RANGE,
   hasData,
   lastValue,
   parsePoints,
+  parseSeries,
   RANGES,
   rangeOf,
   seriesKey,
@@ -47,20 +48,35 @@ describe('ranges and windows', () => {
     expect(seriesWindow(range, T0 + 14_999)).toEqual(window);
   });
 
-  it('builds the series request', () => {
-    const window = seriesWindow(rangeOf('15m'), T0);
-    const request = { kind: 'device' as const, id: DEV, metric: 'cpu_ratio' as const, window };
+  it('asks the hub for a range by its ID', () => {
+    const request = { kind: 'device' as const, id: DEV, metric: 'cpu_ratio' as const, range: '15m' };
     const url = new URL(seriesTarget(request), 'https://hub.example');
     expect(url.pathname).toBe('/v1/monitoring/series');
     expect(Object.fromEntries(url.searchParams)).toEqual({
       entity_kind: 'device',
       entity_id: DEV,
       metric: 'cpu_ratio',
-      from: iso(window.from),
-      to: iso(window.to),
-      step: '15',
+      range: '15m',
     });
-    expect(seriesKey(request)).toBe(`device ${DEV} cpu_ratio ${window.from} ${window.to} 15`);
+    expect(seriesKey(request)).toBe(`device ${DEV} cpu_ratio 15m`);
+  });
+});
+
+describe('the answer of a range (shared fixture)', () => {
+  it('takes the window and the rates of a counter as the hub answered them', () => {
+    // contracts/fixtures/api/monitoring-series.response/valid/range.json: the hub tests produce it, the agent tool
+    // prints it
+    const { points, window } = parseSeries(range);
+    expect(window).toEqual({ from: Date.parse(range.from), to: Date.parse(range.to), step: 15, rollup: false });
+    expect(points.map(([, value]) => value)).toEqual([null, 1000, null, 500, null]);
+    for (const broken of [
+      { ...range, from: 'x' },
+      { ...range, to: undefined },
+      { ...range, step: '15' },
+      { ...range, rollup: 'no' },
+    ]) {
+      expect(() => parseSeries(broken)).toThrow(HubError);
+    }
   });
 });
 
@@ -86,28 +102,6 @@ describe('points and chart data', () => {
     expect(() => parsePoints(null)).toThrow(HubError);
   });
 
-  it('turns counters into rates, averaged over gaps, and leaves resets empty', () => {
-    expect(
-      counterRates([
-        [T0, null],
-        [T0 + 10_000, 100],
-        [T0 + 20_000, 1100],
-        [T0 + 30_000, null],
-        [T0 + 40_000, 2100],
-        [T0 + 50_000, 500],
-        [T0 + 60_000, 600],
-      ]),
-    ).toEqual([
-      [T0, null],
-      [T0 + 10_000, null],
-      [T0 + 20_000, 100],
-      [T0 + 30_000, null],
-      [T0 + 40_000, 50],
-      [T0 + 50_000, null],
-      [T0 + 60_000, 10],
-    ]);
-  });
-
   it('aligns the metrics of a chart by bucket time', () => {
     const memory = CHARTS.find((chart) => chart.id === 'memory')!;
     const data = chartData(memory, {
@@ -122,16 +116,17 @@ describe('points and chart data', () => {
       { metric: 'mem_used_bytes', values: [1, 2] },
       { metric: 'mem_limit_bytes', values: [null, 8] },
     ]);
+    // the network chart shows the hub's rates as they came
     const network = CHARTS.find((chart) => chart.id === 'network')!;
     const rates = chartData(network, {
-      net_rx_bytes: [
-        [T0, 0],
-        [T0 + 15_000, 1500],
+      net_rx_rate: [
+        [T0, null],
+        [T0 + 15_000, 100],
       ],
     });
     expect(rates.series).toEqual([
-      { metric: 'net_rx_bytes', values: [null, 100] },
-      { metric: 'net_tx_bytes', values: [null, null] },
+      { metric: 'net_rx_rate', values: [null, 100] },
+      { metric: 'net_tx_rate', values: [null, null] },
     ]);
     expect(hasData(rates)).toBe(true);
     expect(hasData(chartData(network, {}))).toBe(false);
