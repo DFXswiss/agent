@@ -22,11 +22,12 @@ from agent_runner.contexts.cache import Cache
 from agent_runner.contexts.env import ContextEnv
 from agent_runner.crypto import context as crypto
 from agent_runner.crypto.ids import uuid7
+from agent_runner.github import identity as github_identity
 from agent_runner.github.client import GitHubError
 from agent_runner.orgs.keys import load_scope_key
 from agent_runner.sync.http import HubRefusal, HubTransportError
 
-from ..operations.kit import TASK, WG
+from ..operations.kit import OWNER, TASK, WG
 from ..sync.fakehub import SCHEMAS
 from .conftest import REPO
 from .run10_kit import R10, run10
@@ -292,6 +293,31 @@ def test_a_refused_token_is_logged(store_dsn: str, start_github: Any, tmp_path: 
         assert any("pr_outcome_unread" in line and "reason=identity" in line for line in r.ok.lines)
 
     run10(store_dsn, github, tmp_path, body, token="not a token")
+
+
+def test_a_hub_that_cannot_name_the_identity_leaves_the_read_for_later(
+    store_dsn: str, start_github: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The identity of the task owner (ADR-628) cannot be read from the hub: the read waits for the next round, and the
+    stand-in operation names the session's owner."""
+    github = start_github(world=world())
+    seen: list[Any] = []
+
+    async def unreachable(request: Any) -> Any:
+        seen.append(request.operation)
+        raise HubTransportError("hub_unreachable")
+
+    monkeypatch.setattr(github_identity, "resolve", unreachable)
+
+    async def body(r: R10) -> None:
+        sid = await r.session()
+        await session_state(r, sid, "idle")
+        missing = await opened(r, sid)
+        assert await outcomes.round(contexts(r, Hub(), tmp_path)) == 0
+        assert any(f"pr_outcome_unread operation_id={missing} reason=identity" in line for line in r.ok.lines)
+        assert [operation.owner_id for operation in seen] == [OWNER]
+
+    run10(store_dsn, github, tmp_path, body)
 
 
 @pytest.mark.parametrize(

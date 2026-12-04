@@ -1,7 +1,7 @@
 // The waiting card in a task's chat (06-web.md section 5.2, KOR-25, ADR-066): a `session.status` event of the state
-// `waiting` (folded per reason and addressee by `core/github/waiting.ts`) asks the person who gave the instruction
-// (`for_user`, HOT-14; the task owner for a body without it) to connect GitHub so that a held operation goes on – a
-// personal connection is never used on behalf of another person. That person connects right in the card (device flow or an existing token, the same `GithubConnect`
+// `waiting` (folded per reason and addressee by `core/github/waiting.ts`) asks the task owner (`for_user`, ADR-628;
+// also for a body without it) to connect GitHub so that a held operation goes on – a task acts only with an identity
+// of the task or of its owner. That person connects right in the card (device flow or an existing token, the same `GithubConnect`
 // as the settings section; it stacks on a phone). A stored connection older than the waiting item is the one the
 // runner could not use, so the card says "connect again". There is no approval card: a repository outside a
 // workgroup's optional list is refused as before (ADR-054).

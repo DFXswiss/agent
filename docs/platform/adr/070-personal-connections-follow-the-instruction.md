@@ -1,6 +1,8 @@
 # ADR-070: A personal connection follows the person who gave the instruction
 
-Status: Accepted (2026-11-24)
+Status: Accepted (2026-11-24); amended by [ADR-628](628-github-identity-of-the-task-owner.md) (2026-12-04): a
+GitHub operation acts only with an identity of the task or of the task owner; the person who gave the instruction must
+still be known and is named as `triggered_by`, but that person's own account is never used for another person's task.
 
 - [KONZEPT](../KONZEPT.md): [A15](../KONZEPT.md#a-15), [Idee 36](../KONZEPT.md#k-idee-36), [E-19](../KONZEPT.md#e-19)
 - Deviates from DESIGN.md: no

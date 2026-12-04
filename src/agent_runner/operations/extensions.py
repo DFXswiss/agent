@@ -97,9 +97,9 @@ def message_text(message: object) -> str | None:
 
 class CheckFailed(Exception):
     """A formal check or pre-check refused the operation: `code` of `operation-error-codes.json`, JSON `pointers`
-    (`params_invalid`), an optional English sentence and, of a GitHub access refusal, the one next step for the person
-    who gave the instruction (`next_step`, `contracts/events/objects.json` `github_next_step`; KOR-65) - kept out of
-    the error object, the pipeline puts it into the `waiting` event of the held operation."""
+    (`params_invalid`), an optional English sentence and, of a GitHub access refusal, the one next step for the owner
+    of the task's GitHub identity (`next_step`, `contracts/events/objects.json` `github_next_step`; KOR-65, ADR-628) -
+    kept out of the error object, the pipeline puts it into the `waiting` event of the held operation."""
 
     def __init__(
         self,

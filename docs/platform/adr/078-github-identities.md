@@ -4,7 +4,8 @@ Status: Accepted (2026-11-24); amended by [ADR-113](113-github-account-private-o
 private organization only the own record of the person who gave the instruction acts (no company record, no default,
 no operator's account); in a team organization a company record acts only in the workgroups an admin enabled it for;
 a commit of a company record has it as author and committer, is signed with its key and names that person as
-`Co-authored-by`.
+`Co-authored-by`. Amended by [ADR-628](628-github-identity-of-the-task-owner.md) (2026-12-04): the human H of section
+2 is the task owner, not the person who gave the instruction; another person's own record is never used.
 
 - [KONZEPT](../KONZEPT.md): [Idee 31](../KONZEPT.md#k-idee-31), [Idee 37](../KONZEPT.md#k-idee-37), [Idee 42](../KONZEPT.md#k-idee-42), [§16 Punkt 7](../KONZEPT.md#k-16-b7)
 - Deviates from DESIGN.md: yes (as ADR-015)

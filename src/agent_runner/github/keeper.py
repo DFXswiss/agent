@@ -19,9 +19,10 @@ ref update, the workspace import and the notice - and only when nobody waits for
 safe point to a prompt that arrived (`Deliverer.wanted`, an open delivery, any prompt since the export: `_marker`);
 then the round does nothing for the candidate (`skipped reason=prompt_waiting`) and the next round tries again:
 
-1. the identity: the ADR-078 resolution of an operation of the task (`github.identity.resolve`) whose acting user is
-   the person of the session's last turn (`credentials.acting.turn_actor`, as for the continuations of HOT-28);
-   none, or no usable identity, is a round without action; the workgroup's repository list and protected branches
+1. the identity: the ADR-078 resolution of an operation of the task (`github.identity.resolve`) for the task owner
+   (`Stand.owner_id`, ADR-628), whose acting user is the person of the session's last turn
+   (`credentials.acting.turn_actor`, as for the continuations of HOT-28); none, or no usable identity, is a round
+   without action; the workgroup's repository list and protected branches
    apply (`operations.settings`);
 2. a base tip seen before for the pull request (`Seen`, in memory) is checked with one `GET /git/ref` only (after a
    quiet round, step 4a, also the branch head: two): unchanged means nothing to do. Otherwise `GET /pulls/{n}`:
@@ -311,6 +312,11 @@ class Stand:
     actor_id: str
     type: str = STAND_IN_TYPE
     id: str = pull_status.NIL
+    owner_id: str | None = None
+    """The task owner, whose identities alone the round may use (ADR-628)."""
+    task_id: str | None = None
+    session_id: str | None = None
+    """The session the round reads for (named by the alarm line, `identity.foreign`)."""
 
 
 class Skip(Exception):
@@ -956,7 +962,7 @@ async def _client_data(
 ) -> tuple[Any, dict[str, Any], WorkgroupSettings]:
     async with env.transaction() as conn:
         settings = await workgroup_settings.load(conn, env.storage_key, session.wg_id)
-    operation = cast(Any, Stand(actor))
+    operation = cast(Any, Stand(actor, owner_id=session.owner_id, task_id=session.task_id, session_id=session.id))
     try:
         found = await identity.resolve(PrecheckRequest(env.context, operation, session, settings, {}))
     except (CheckFailed, HubTransportError):

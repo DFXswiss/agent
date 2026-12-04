@@ -1,11 +1,11 @@
 """Executor `github.request_connection` (KOR-25; 03-api.md section 9, `contracts/ops/objects.json`
 `result_github_request_connection`).
 
-The session asks for the GitHub connection of the acting user (the person whose instruction started the turn,
-`credentials.acting`, HOT-14) when its task needs GitHub but no other type fits yet. The formal checks and the
-pre-check (`precheck.connection`) see whether that person is connected; while not, the runner holds the operation and
-asks that person in the task's chat (KOR-25 part 3, `operations.pipeline`). Once connected the executor answers
-`{login}` from that person's credential body - no GitHub request. No acting user, a credential that is
+The session asks for the GitHub connection of the task owner (`credentials.acting.identity_user`, ADR-628; the turn
+still needs an acting user of HOT-14) when its task needs GitHub but no other type fits yet. The formal checks and the
+pre-check (`precheck.connection`) see whether the owner is connected; while not, the runner holds the operation and
+asks the owner in the task's chat (KOR-25 part 3, `operations.pipeline`). Once connected the executor answers
+`{login}` from the owner's credential body - no GitHub request. No acting user, a credential that is
 missing, refused or does not open, or a body without a valid login is `github_not_connected`; a hub that cannot be
 asked for the record is `upstream_error` (retryable).
 """

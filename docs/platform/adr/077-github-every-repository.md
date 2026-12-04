@@ -1,6 +1,7 @@
 # ADR-077: GitHub reaches every repository of the account, and a repository it does not reach ends with one next step
 
-Status: Accepted (2026-11-24)
+Status: Accepted (2026-11-24); amended by [ADR-628](628-github-identity-of-the-task-owner.md) (2026-12-04): the step
+of a refused access goes to the task owner, whose GitHub identity the task acts with.
 
 - [KONZEPT](../KONZEPT.md): [§9](../KONZEPT.md#k-9), [E-05](../KONZEPT.md#e-05), [E-27](../KONZEPT.md#e-27), [E-29](../KONZEPT.md#e-29)
 - Deviates from DESIGN.md: no
@@ -40,8 +41,8 @@ Status: Accepted (2026-11-24)
    and the OAuth App is set up), `install_app` (`<web>/apps/<slug>/installations/new`), `approve_app`
    (`<web>/settings/connections/applications/<client id>`), `authorize_sso` (the checked URL of `X-GitHub-SSO`),
    `new_token` (a pre-filled fine-grained token for the owner, or a classic token with `repo,workflow`),
-   `check_access` (the account itself has no access: the repository's page). The person who gave the instruction
-   (HOT-14) sees it as a card with one button or link (one card per owner of the step); types that write to the
+   `check_access` (the account itself has no access: the repository's page). The task owner (ADR-628; until then the
+   person who gave the instruction, HOT-14) sees it as a card with one button or link (one card per owner of the step); types that write to the
    repository itself (`create_branch`, `commit`, `push`) write through the identity's fork when it may only read the
    repository (HOT-33: never held, `repo_read_only` at once when no fork can be used), and a `403` access refusal
    that only the execution meets ends

@@ -231,7 +231,7 @@
   },
   "identity_forbidden": {
     "title": "Dieses GitHub-Konto kann hier nicht genutzt werden",
-    "body": "Für Aufgaben dieser Organisation können nur deine eigenen Konten und die Firmenkonten der Organisation gewählt werden.",
+    "body": "Für eine Aufgabe können nur die eigenen Konten ihres Eigentümers und die für die Arbeitsgruppe freigeschalteten Firmenkonten der Organisation gewählt werden.",
     "action": "Wähle ein anderes Konto oder Automatisch."
   },
   "identity_unavailable": {
