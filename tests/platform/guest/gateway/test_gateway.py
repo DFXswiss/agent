@@ -29,6 +29,7 @@ from agent_guest.state import Session
 from tests.platform.guest.conftest import SESSION_ID, SESSION_TOKEN, ControlClient, make_session
 from tests.platform.guest.gateway.conftest import (
     DEEPSEEK,
+    HOLD_COST,
     KINDS,
     OPUS,
     SECRETS,
@@ -488,33 +489,64 @@ def test_tls_upstream_must_present_a_valid_certificate(
     assert started.client.journal() == []
 
 
-def test_client_abort_still_records_usage(
-    raw_upstream: Callable[..., Any],
-    provision: Provision,
-    api: Api,
-    context: ControlContext,
-    capfd: pytest.CaptureFixture[str],
-) -> None:
-    """The session drops the connection mid-stream: the upstream is closed and the usage written."""
-    upstream = raw_upstream(hold=True)
-    provision("api_key", upstream.url)
+def stop_reading_after_message_start(api: Api) -> None:
+    """A platform request whose client reads only the first chunk and then closes its connection."""
     connection = api.connection()
     connection.request(
-        "POST", MESSAGES, body=json.dumps(messages(OPUS)), headers={"Authorization": f"Bearer {SESSION_TOKEN}"}
+        "POST", MESSAGES, body=json.dumps(messages(DEEPSEEK)), headers={"Authorization": f"Bearer {SESSION_TOKEN}"}
     )
     response = connection.getresponse()
     assert response.status == 200
     assert b"message_start" in response.read1(65536)
     connection.sock.shutdown(socket.SHUT_RDWR)
     connection.close()
+
+
+def test_an_answer_the_client_stops_reading_is_metered_and_charged_to_its_end(
+    raw_upstream: Callable[..., Any],
+    provision: Provision,
+    api: Api,
+    context: ControlContext,
+    capfd: pytest.CaptureFixture[str],
+) -> None:
+    """The session stops reading mid-stream while more than the final usage event is still to come: the gateway reads
+    the upstream answer to its end, journals its final usage and cost and charges the cost against the daily budget,
+    so the next request is refused."""
+    upstream = raw_upstream(hold=True)
+    provision("platform", upstream.url, budget={"usd_per_day": HOLD_COST, "spent_usd": 0.0})
+    stop_reading_after_message_start(api)
     upstream.release()
     [usage] = wait_for_usage(context, 1)
-    assert usage["input_tokens"] == 5
+    assert (usage["input_tokens"], usage["output_tokens"], usage["cost_usd"]) == (5, 7, HOLD_COST)
     assert usage["request_id"] == "req_raw_1"
-    assert upstream.closed.wait(10)
+    assert upstream.completed.wait(10)
+    assert not upstream.closed.is_set()
+    refused = api.request("POST", MESSAGES, messages(DEEPSEEK))
+    assert (refused.status, refused.json()["error"]["type"]) == (429, "budget_exceeded")
+    assert [usage["status"] for usage in wait_for_usage(context, 2)] == [200, 429]
     err = capfd.readouterr().err
     for secret in SECRETS:
         assert secret not in err
+
+
+def test_the_rest_of_an_answer_is_read_at_most_to_its_bound(
+    raw_upstream: Callable[..., Any],
+    provision: Provision,
+    api: Api,
+    context: ControlContext,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The rest of an answer the client stopped reading is read up to ``MAX_USAGE_JSON`` bytes only; then the
+    upstream is closed and the usage written with what was read."""
+    monkeypatch.setattr(gateway_module, "MAX_USAGE_JSON", 1)
+    upstream = raw_upstream(hold=True)
+    provision("platform", upstream.url)
+    stop_reading_after_message_start(api)
+    upstream.release()
+    [usage] = wait_for_usage(context, 1)
+    assert (usage["input_tokens"], "cost_usd" in usage) == (5, False)
+    assert upstream.closed.wait(10)
+    assert not upstream.completed.is_set()
 
 
 def test_upstream_abort_breaks_the_client_stream(

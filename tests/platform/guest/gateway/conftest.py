@@ -30,6 +30,8 @@ UPSTREAM_KEY = "test-api-key-not-real-0123456789abcdef"
 ROUTER_KEY = "test-router-key-not-real-0123456789abcdef"
 OAUTH_TOKEN = "test-oauth-token-not-real-0123456789abcdef"
 SECRETS = (UPSTREAM_KEY, ROUTER_KEY, OAUTH_TOKEN, SESSION_TOKEN)
+HOLD_COST = 0.002
+"""The cost the raw upstream's ``hold`` answer reports in its final ``message_delta``."""
 # Guest access kind -> (double access kind, upstream token, auth header, auth value, model).
 KINDS: dict[str, tuple[str, str, str, str, str]] = {
     "api_key": ("api_key", UPSTREAM_KEY, "x-api-key", UPSTREAM_KEY, OPUS),
@@ -218,8 +220,9 @@ def sse_events(raw: bytes) -> list[tuple[str, dict[str, Any]]]:
 class RawUpstream:
     """A hand-written HTTP upstream for failure shapes the model double does not produce.
 
-    ``hold``: SSE headers and ``message_start``, then (after ``release``) more chunks until the gateway hangs up
-    (``closed`` is set). ``cut``: a chunk shorter than announced, then the connection drops. ``silent``: reads the
+    ``hold``: SSE headers and ``message_start``, then (after ``release``) 40 ping chunks over one second and the final
+    ``message_delta`` with ``output_tokens`` 7 and cost ``HOLD_COST`` (``completed`` is set), unless the gateway hangs
+    up first (``closed`` is set). ``cut``: a chunk shorter than announced, then the connection drops. ``silent``: reads the
     request and closes without an answer. ``plain``: a JSON answer without ``Content-Type`` and ``request-id``, with a
     repeated header, a cookie and a cache header.
     """
@@ -229,6 +232,7 @@ class RawUpstream:
         self.requests: list[bytes] = []
         self.released = threading.Event()
         self.closed = threading.Event()
+        self.completed = threading.Event()
         self.listener = socket.create_server(("127.0.0.1", 0))
         self.thread = threading.Thread(target=self._serve, daemon=True)
         self.thread.start()
@@ -275,10 +279,16 @@ class RawUpstream:
         )
         self.released.wait(10)
         ping = b'event: ping\ndata: {"type":"ping"}\n\n'
+        delta = {"type": "message_delta", "usage": {"output_tokens": 7, "cost": HOLD_COST}}
+        stop = {"type": "message_stop"}
+        end = f"event: message_delta\ndata: {json.dumps(delta)}\n\nevent: message_stop\ndata: {json.dumps(stop)}\n\n"
+        end_bytes = end.encode()
         try:
-            for _ in range(400):
+            for _ in range(40):
                 connection.sendall(b"%x\r\n%s\r\n" % (len(ping), ping))
                 time.sleep(0.025)
+            connection.sendall(b"%x\r\n%s\r\n0\r\n\r\n" % (len(end_bytes), end_bytes))
+            self.completed.set()
         except OSError:
             self.closed.set()
 

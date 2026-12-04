@@ -59,7 +59,8 @@ Small decisions of the gateway/MCP package (05-runner.md §10.2–§10.5, §4.2,
 13. Response: status and body unchanged, chunks of at most 64 KiB via `read1`; headers except hop-by-hop,
     `content-length`, `cache-control`, `date`, `server`, `set-cookie`; repeated headers are joined with `, `.
     An upstream that breaks mid-stream breaks the client stream too (no clean end-of-stream that would hide the
-    failure); a client that hangs up closes the upstream. Both still write the usage record.
+    failure); when a client hangs up, the gateway reads the rest of the upstream answer (at most 16 MiB) for its
+    usage and cost, then closes it, so the request is charged against the budget. Both still write the usage record.
 14. Usage: SSE `message_start` (usage, `provider`) and `message_delta` (cumulative usage, `cost`,
     `output_tokens_details.thinking_tokens`), JSON `usage`/`provider`; events over 1 MiB and JSON bodies over 16 MiB
     are not parsed (forwarded anyway). `request_id` from `request-id`, `x-request-id` or `x-generation-id`, else
