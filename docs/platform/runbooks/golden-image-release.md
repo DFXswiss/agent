@@ -19,8 +19,10 @@ it was built from ([platform-release.md](platform-release.md), phase images); th
 build by hand on a platform device makes that device's record wrong: remove the image's entry from
 `<base>/components.json`, and the next release builds it again.
 
-1. Update the agent checkout of the runner installation to the release commit; `agent-runner doctor` must be green
-   except `golden` (Lima ≥ 2.3, `vz`, store, hub).
+1. Run the runner of the release commit: on a device installed from a checkout, update that checkout to it; on a
+   platform device in the release layout, `current` must name it (a release switches it), and every command below runs
+   as `<base>/current/.venv/bin/python -m agent_runner …` with the daemon's settings. `agent-runner doctor` must be
+   green except `golden` (Lima ≥ 2.3, `vz`, store, hub).
 2. `agent-runner image build` (optionally `--claude-version <V>`: must equal the pin, else the build refuses). The
    build creates `golden-build-<hex>`, provisions it, computes `exec-paths.json`, records `build.json`
    (`claude_version`, `guest_version`, `landlock_abi`, `exec_paths_sha256`, `built_at`, TUI start time), runs the

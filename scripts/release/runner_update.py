@@ -8,8 +8,9 @@ Layout below `RELEASE_BASE` (the runner account's): `repo.git` (a bare clone), `
 commit with its own `.venv`, complete once `.release-prepared` exists), `current`, a link to the active release, and
 `previous`, a link to the release before it (the way back by hand: switch `current` to it and restart). The
 LaunchDaemon starts `<RELEASE_BASE>/current/.venv/bin/python -m agent_runner run`, so a release is one atomic switch of
-`current`. No setting is written on a device: the base and the Python come from the installed LaunchDaemon, the rest
-has defaults (`load_conf`, KONZEPT E-50).
+`current`. No setting is kept on a device: the base and the Python come from the installed LaunchDaemon, the rest
+has defaults, and only the release command overrides them, the same for every device (`--set`, `load_conf`,
+KONZEPT E-50).
 
 Phases (`all` runs them in this order; each prints `release.<phase> … seconds=<n>`):
 
@@ -78,8 +79,6 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, NoReturn
 
-CONF = "/usr/local/etc/agent-runner-release.conf"
-"""Optional overrides of `DEFAULTS` (`load_conf`); a device needs none."""
 DEFAULT_BASE = "agent-release"
 """The release layout of a device `adopt` switches over: this directory beside the runner home (`AGENT_RUNNER_HOME`)."""
 LOG_PATH = Path("/var/log/agent-runner-release.log")
@@ -253,33 +252,22 @@ class Conf:
 
 
 CONF_LINE = re.compile(r"""([A-Z_][A-Z0-9_]*)=(?:"([^"$`\\]*)"|([^\s"'$`\\;&|<>()~]*))""")
-"""A settings line: the subset of `KEY=VALUE` a POSIX shell reads the same way (no space around `=`, a value with
-spaces in double quotes, no expansion, tilde or quoting characters), so the file means the same here and to a shell
-that sources it. Lines end at `\\n` only, and a control character anywhere is refused (`CONTROL`)."""
-CONTROL = re.compile(r"[\x00-\x08\x0b-\x1f\x7f]")
+"""One setting (`--set`): the subset of `KEY=VALUE` a POSIX shell reads the same way (no space around `=`, a value with
+spaces in double quotes, no expansion, tilde or quoting characters), so it means the same here and in the release
+command's settings, which a shell reads. A control character anywhere is refused (`CONTROL`)."""
+CONTROL = re.compile(r"[\x00-\x08\x0a-\x1f\x7f]")
 NUMBER = re.compile(r"[0-9]+")
 
 
-def load_conf(path: Path) -> Conf:
-    """Optional overrides, `KEY=VALUE` lines (`CONF_LINE`, `#` comments). A device needs no file: every setting has
-    `DEFAULTS` or comes from the installed LaunchDaemon (`RELEASE_BASE`, `PYTHON`; `load_device`), so nothing has to
-    be written on a device by hand (KONZEPT E-50). A file that exists but cannot be read is red."""
-    try:
-        with path.open(encoding="utf-8", newline="") as handle:  # no newline translation: a CR stays as a shell sees it
-            text = handle.read()
-    except FileNotFoundError:
-        text = ""
-    except OSError:
-        raise Red("conf_unreadable") from None
-    except UnicodeDecodeError:
-        raise Red("conf_invalid") from None
+def load_conf(settings: Sequence[str]) -> Conf:
+    """`DEFAULTS` with the overrides the release command passes (`--set KEY=VALUE`, `CONF_LINE`), the same for every
+    device. Nothing is read from or written on a device: every setting has a default or comes from the installed
+    LaunchDaemon (`RELEASE_BASE`, `PYTHON`; `load_device`), so no device has a setting of its own (KONZEPT E-50)."""
     values = dict(DEFAULTS)
-    for raw in text.split("\n"):
+    for raw in settings:
         if CONTROL.search(raw):
-            raise Red("conf_invalid")  # a CR of a CRLF file would end up in the value of a shell
+            raise Red("conf_invalid")  # a CR or a line break would end up in the value
         line = raw.strip(" \t")
-        if not line or line.startswith("#"):
-            continue
         found = CONF_LINE.fullmatch(line)
         if not found:
             raise Red("conf_invalid")
@@ -621,7 +609,7 @@ def prepare(device: Device, sha: str) -> None:
         device.say("prepare", started, commit=sha[:12], state="ready")
         return
     if active(device) == sha:  # the plan needs it (images to build with the running release)
-        raise Red("current_not_prepared")  # never remove the release the daemon runs from (runbook switch-over)
+        raise Red("current_not_prepared")  # never remove the release the daemon runs from (runbook, faults)
     build(device, sha)
     device.say("prepare", started, commit=sha[:12], state="prepared")
 
@@ -991,7 +979,9 @@ def parse(argv: Sequence[str]) -> argparse.Namespace:
     parser.add_argument("phase", choices=PHASES)
     parser.add_argument("--commit", required=True)
     parser.add_argument("--previous", help="a release cleanup keeps as well (default: the link `previous`)")
-    parser.add_argument("--conf", default=CONF)
+    parser.add_argument(
+        "--set", action="append", default=[], metavar="KEY=VALUE", help="a setting of the release command (`load_conf`)"
+    )
     parser.add_argument("--plist", default=PLIST)
     args = parser.parse_args(argv)
     for value in (args.commit, args.previous):
@@ -1009,7 +999,7 @@ def main(argv: Sequence[str], system: System | None = None) -> int:
     started = system.clock()
     switching = switched = False
     try:
-        conf = load_conf(Path(args.conf))
+        conf = load_conf(args.set)
         system.lock()
         adopting = args.phase in ("adopt", "all")
         device = load_device(system, conf, Path(args.plist), adopting=adopting)

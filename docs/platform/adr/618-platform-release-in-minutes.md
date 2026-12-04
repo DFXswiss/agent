@@ -142,5 +142,6 @@ is the same hub as the release's, because nothing it is built from differs.
   clone by hand and lose what the new daemon recorded.
 - No step by hand on a device ([E-50](../KONZEPT.md#e-50)): the first release switches a device over to the release
   layout itself (phase `adopt`, without a restart), and no setting is written on a device - the base directory and the
-  Python follow from the installed LaunchDaemon and its venv, the rest has defaults. A new device is one line in the
-  device list of the operator's release command.
+  Python follow from the installed LaunchDaemon and its venv, the rest has defaults, which only the release command
+  overrides, the same for every device (`--set`); no device keeps a setting of its own. A new device is one line in
+  the device list of the operator's release command.

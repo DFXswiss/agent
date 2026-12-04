@@ -107,7 +107,14 @@ devices). `AGENT_RUNNER_TEST_MODE` MUST be `0` in production. Home: `~/.local/sh
    `PATH=/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin <venv>/bin/agent-runner status` (identity,
    hub connection, outbox backlog, VMs, sessions, pool, capacity) and the same with `doctor`.
 
-Changing a setting means installing the service again with the new environment (the plist is rewritten).
+Changing a setting means installing the service again with the new environment (the plist is rewritten). The plist
+starts the interpreter the install command ran with. On a platform device the release command switched over to its
+release layout ([platform-release.md §2.1](platform-release.md#21-switch-over-by-itself-on-the-first-release)), run it
+with that layout's interpreter instead of `<venv>/bin/agent-runner`:
+`sudo env -i … <base>/current/.venv/bin/python -m agent_runner service install --profile platform --user <runner
+account>` (`<base>`: the directory the plist's `ProgramArguments` start `current/.venv/bin/python` from). An install
+from the venv of step 2 points the daemon back to that older checkout, and the next release would switch `current` to
+it (`adopt`).
 `sudo <venv>/bin/agent-runner service uninstall` (administrator account) unloads and removes the daemon only.
 
 ## 3a. Root of the runner account in the guest VMs (`GUEST_OPERATOR_ROOT`)

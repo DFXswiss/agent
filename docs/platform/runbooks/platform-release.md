@@ -76,12 +76,13 @@ drain left behind. Every line is
 `release.<phase> … seconds=<n>`, the last `release.green …` or `release.red phase=… reason=… exit=…`; the same lines go
 to `/var/log/agent-runner-release.log`, and a step goes on to its end when the caller's SSH connection drops.
 
-Settings: none have to be written on a device (KONZEPT E-50). The base directory follows from the installed LaunchDaemon
-(it starts `<base>/current/.venv/bin/python`), the Python of new releases is the one the running venv was made with
-(`pyvenv.cfg`), the rest has defaults. `/usr/local/etc/agent-runner-release.conf` (root, 0644) may override them, in
-`KEY=VALUE` lines a POSIX shell reads the same way (no space around `=`, a value with spaces in double quotes such as
-`IMAGES="golden workvm"`, no `$`, backquote, backslash, single quote or trailing comment; anything else is
-`conf_invalid`, an unreadable file `conf_unreadable`): `RELEASE_BASE` (must match the plist), `PYTHON`, `EXTRAS`
+Settings: a device keeps none of its own, and none is read from or written on it (KONZEPT E-50). The base directory
+follows from the installed LaunchDaemon (it starts `<base>/current/.venv/bin/python`), the Python of new releases is
+the one the running venv was made with (`pyvenv.cfg`), the rest has defaults. Only the release command overrides them,
+the same for every device, with `--set KEY=VALUE` (from its own settings, kept with the release command), in the form
+a POSIX shell reads the same way (no space around `=`, a value with spaces in double quotes such as
+`IMAGES="golden workvm"`, no `$`, backquote, backslash, single quote, control character or trailing comment; anything
+else is `conf_invalid`): `RELEASE_BASE` (must match the plist), `PYTHON`, `EXTRAS`
 (default `platform,login`), `IMAGES` (default `golden workvm`), `HEALTH_TIMEOUT_S` (600, the window of the own-device
 updater), `DRAIN_WAIT_S` (300, at most 900) and `REPO_URL`; `DRAIN_WAIT_S` + 30 s for the daemon's stop
 + 30 s for its PostgreSQL + `HEALTH_TIMEOUT_S` + 60 s stay below the 1200 s a drain holds (`conf_invalid` otherwise),
@@ -142,10 +143,10 @@ switch (a physical copy with `pg_basebackup`, its time follows the disks). The d
 |---|---|---|
 | `release.red phase=<phase> reason=not_switched_over` | the plist does not start `current`: `adopt` did not run on the device | run `adopt` (the release command does it first, §2.1) |
 | `reason=adopt_source` / `adopt_dirty` / `adopt_plist` (phase `adopt`, exit 1) | the running daemon is no editable install of a checkout, its checkout has local changes, or the plist could not be written; nothing changed for the daemon | `adopt_source`: install the runner as in runner-installation.md §3; `adopt_dirty`: `git status` in that checkout; `adopt_plist`: the plist's directory |
-| `reason=python_unknown` | the running venv's `pyvenv.cfg` names no Python | `PYTHON` in the settings file, or install the runner again |
+| `reason=python_unknown` | the running venv's `pyvenv.cfg` names no Python: the venv the daemon runs from is damaged | install the runner again (runner-installation.md §3); nothing changed |
 | `reason=plan_failed` (exit 1) | `components.py` of the release gave no decision | nothing changed; run `git -C <base>/repo.git show <sha>:scripts/release/components.py \| <python3.12> - --repo <base>/repo.git --to <sha> --base runner=<current>` as the runner account for the error |
 | `reason=busy` (exit 1) | another run on the device still goes on | wait for its end in `/var/log/agent-runner-release.log`, then release again |
-| `reason=current_not_prepared` | the running release has no `.release-prepared` | `touch` it as the runner account (§2.1 step 1) |
+| `reason=current_not_prepared` | the release `current` names has no `.release-prepared` (neither `adopt` nor `prepare` made it), and the release asks for it again; the script never rebuilds the release the daemon runs from | nothing changed; release a newer commit, whose `prepare` builds a complete release beside it |
 | `reason=switch_unfinished` (exit 3) | `<base>/.switch-pending`: an earlier switch moved `current` and neither ended green nor went back; the store may still show the old daemon's hub connection | look at the device as for exit 3; once the runner of `current` is known to run with the hub (`agent-runner status` after its start), `operations resume`, point `previous` at the release before, remove `pg.before-release` and `.switch-pending` |
 | `reason=current_not_running` (exit 3) | `current` names the commit, but the daemon does not run or its store records no hub connection; or the release keeps the runner (`unchanged`) and the daemon of `current` does not run | as exit 3 below |
 | `reason=way_back_unknown` (exit 3) | the new release was started and unhealthy; after its stop neither release's `status` read the store's last hub connection, so the previous release was not started | both daemons are stopped, the store is the new release's (`pg.before-release` the one before); `agent-runner status` of `previous` for the error, then start the previous release or fix forward (§2.3) |

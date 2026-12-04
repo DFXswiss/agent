@@ -388,9 +388,17 @@ def device(tmp_path: Path) -> FakeDevice:
     return fake
 
 
+def settings(device: FakeDevice) -> list[str]:
+    """The release command's settings of this test (`release.conf` of the test, one `KEY=VALUE` a line): what it passes
+    to every device with `--set`."""
+    with (device.base.parent / "release.conf").open(encoding="utf-8", newline="") as handle:
+        text = handle.read()
+    return [line for line in text.split("\n") if line.strip(" \t") and not line.lstrip(" \t").startswith("#")]
+
+
 def main(device: FakeDevice, *args: str) -> int:
-    conf = str(device.base.parent / "release.conf")
-    code: int = ru.main([*args, "--conf", conf, "--plist", str(device.base / "plist")], device.system())
+    given = [part for setting in settings(device) for part in ("--set", setting)]
+    code: int = ru.main([*args, *given, "--plist", str(device.base / "plist")], device.system())
     return code
 
 
@@ -738,7 +746,7 @@ def test_a_connection_of_the_old_daemon_during_its_stop_is_no_sign_of_the_new_on
 
 
 def test_a_slow_probe_ends_the_health_check_at_its_deadline(device: FakeDevice) -> None:
-    target = ru.load_device(device.system(), ru.load_conf(device.base.parent / "release.conf"), device.base / "plist")
+    target = ru.load_device(device.system(), ru.load_conf(settings(device)), device.base / "plist")
     device.probe_takes = 25.0  # past the 20 s window: no status probe and no second round after the deadline
     began = device.now
     assert ru.healthy(target, OLD, "never") is False
@@ -851,7 +859,7 @@ def test_a_daemon_that_does_not_stop_or_cannot_start_again_is_exit_3(device: Fak
     assert device.lines[-1] == "release.red phase=switch reason=store_clone+bootstrap exit=3"
 
 
-def test_the_limits_follow_the_drain_of_the_runner_and_the_defaults_keep_the_marker(device: FakeDevice) -> None:
+def test_the_limits_follow_the_drain_of_the_runner_and_the_defaults_keep_the_marker() -> None:
     from agent_runner.install import update  # noqa: PLC0415 - the own-device updater whose window this reuses
     from agent_runner.operations import cli as operations_cli  # noqa: PLC0415 - the runner package, for the check
     from agent_runner.operations import drain  # noqa: PLC0415
@@ -862,29 +870,22 @@ def test_the_limits_follow_the_drain_of_the_runner_and_the_defaults_keep_the_mar
     windows = ru.STOP_S + ru.PG_STOP_S + ru.MARGIN_S
     defaults = int(ru.DEFAULTS["DRAIN_WAIT_S"]) + int(ru.DEFAULTS["HEALTH_TIMEOUT_S"]) + windows
     assert defaults < ru.MAX_DRAIN_S
-    conf = device.base.parent / "boundary.conf"
-    conf.write_text("RELEASE_BASE=/x\nPYTHON=p\nDRAIN_WAIT_S=479\n", encoding="utf-8")  # 1199: the last one allowed
-    assert ru.load_conf(conf).drain_wait_s == 479
+    assert ru.load_conf(["RELEASE_BASE=/x", "PYTHON=p", "DRAIN_WAIT_S=479"]).drain_wait_s == 479  # 1199: the last one
 
 
-def test_the_configuration_reads_as_a_shell_reads_it(device: FakeDevice) -> None:
-    conf = device.base.parent / "shell.conf"
-    conf.write_text(
-        '  RELEASE_BASE="/srv/run ner"\nPYTHON=/opt/py3.12\nIMAGES="golden"\nEXTRAS=platform,login\n',
-        encoding="utf-8",
-    )
-    found = ru.load_conf(conf)
+def test_the_settings_read_as_a_shell_reads_them() -> None:
+    given = ['  RELEASE_BASE="/srv/run ner"', "PYTHON=/opt/py3.12", 'IMAGES="golden"', "EXTRAS=platform,login"]
+    found = ru.load_conf(given)
     assert (found.base, found.python, found.images, found.extras) == (
         Path("/srv/run ner"),
         "/opt/py3.12",
         ["golden"],
         "platform,login",
     )
-    conf.write_text('RELEASE_BASE=/x\nPYTHON=p\nIMAGES="golden workvm"\n', encoding="utf-8")
-    assert ru.load_conf(conf).images == ["golden", "workvm"]
-    conf.write_bytes(b"RELEASE_BASE=/x\xff\nPYTHON=p\n")  # not UTF-8
+    assert ru.load_conf(['IMAGES="golden workvm"']).images == ["golden", "workvm"]
+    assert ru.load_conf([]).base is None  # no setting at all: every value from its default or the LaunchDaemon
     with pytest.raises(ru.Red) as invalid:
-        ru.load_conf(conf)
+        ru.load_conf(["EXTRAS=platform\nIMAGES=golden"])  # one argument, two lines
     assert invalid.value.reason == "conf_invalid"
 
 
@@ -935,7 +936,7 @@ def test_switch_needs_a_prepared_release(device: FakeDevice) -> None:
 
 def test_health_waits_through_a_daemon_that_is_not_running_yet_and_an_unreadable_status(device: FakeDevice) -> None:
     assert main(device, "prepare", "--commit", NEW) == 0
-    conf = ru.load_conf(device.base.parent / "release.conf")
+    conf = ru.load_conf(settings(device))
     target = ru.load_device(device.system(), conf, device.base / "plist")
     device.started = None  # `state = waiting`
     assert ru.healthy(target, NEW, "t1") is False
@@ -1006,7 +1007,7 @@ def test_an_unknown_record_of_the_images_builds_them(device: FakeDevice) -> None
     assert main(device, "plan", "--commit", NEW) == 0
     assert f"release.plan commit={NEW[:12]} runner=keep golden=build workvm=build" in stripped(device)
     assert device.plans[0][-5:] == ["--base", "golden=unknown", "--base", "workvm=unknown", "--json"]
-    target = ru.load_device(device.system(), ru.load_conf(device.base.parent / "release.conf"), device.base / "plist")
+    target = ru.load_device(device.system(), ru.load_conf(settings(device)), device.base / "plist")
     (device.base / ru.BUILT).write_text('["golden"]', encoding="utf-8")
     assert ru.built_from(target) == {}
     (device.base / ru.BUILT).write_text(json.dumps({"golden": "HEAD", "workvm": OLD, "x": OLD}), encoding="utf-8")
@@ -1156,7 +1157,6 @@ def test_preflight_is_red_before_anything_changed(device: FakeDevice, change: st
 @pytest.mark.parametrize(
     ("text", "reason"),
     [
-        (None, "conf_unreadable"),  # there, but not readable: never taken for absent
         ("RELEASE_BASE=/x\nnot a line\n", "conf_invalid"),
         ("RELEASE_BASE=/x\nPYTHON=p\n", "conf_invalid"),  # another layout than the daemon starts from
         ("release_base=/x\nPYTHON=p\n", "conf_invalid"),
@@ -1182,13 +1182,8 @@ def test_preflight_is_red_before_anything_changed(device: FakeDevice, change: st
         ("RELEASE_BASE=/x\nPYTHON=p\nHEALTH_TIMEOUT_S=²\n", "conf_invalid"),
     ],
 )
-def test_a_wrong_configuration_is_red(device: FakeDevice, text: str | None, reason: str) -> None:
-    conf = device.base.parent / "release.conf"
-    if text is None:
-        conf.unlink()
-        conf.mkdir()
-    else:
-        conf.write_text(text, encoding="utf-8")
+def test_a_wrong_configuration_is_red(device: FakeDevice, text: str, reason: str) -> None:
+    (device.base.parent / "release.conf").write_text(text, encoding="utf-8")
     assert main(device, "preflight", "--commit", NEW) == 1
     assert device.lines[-1] == f"release.red phase=preflight reason={reason} exit=1"
 
@@ -1227,7 +1222,8 @@ def test_a_daemon_not_installed_from_current_is_red(device: FakeDevice, data: An
 
 def legacy(device: FakeDevice, tmp_path: Path) -> list[str]:
     """The device as `service install` left it: the plist starts the venv of its installation (an editable install of a
-    checkout of `OLD`), no release layout and no settings file. Returns the arguments that name plist and settings."""
+    checkout of `OLD`), no release layout, and the release command passes no setting. Returns the arguments that name
+    the plist."""
     install = tmp_path / "install"
     (install / ".venv/bin").mkdir(parents=True)
     (install / ".venv/pyvenv.cfg").write_text("home = /opt\nexecutable = /opt/python3.12\n", encoding="utf-8")
@@ -1237,7 +1233,7 @@ def legacy(device: FakeDevice, tmp_path: Path) -> list[str]:
     plist.write_bytes(plistlib.dumps(data))
     device.source = str(install / "src/agent_runner/__init__.py")
     device.base = tmp_path / ru.DEFAULT_BASE  # beside the runner home
-    return ["--conf", str(tmp_path / "absent.conf"), "--plist", str(plist)]
+    return ["--plist", str(plist)]
 
 
 def test_the_first_release_switches_a_device_over_without_a_step_by_hand(device: FakeDevice, tmp_path: Path) -> None:
@@ -1394,10 +1390,8 @@ def test_usage_errors_exit_64(device: FakeDevice, argv: list[str]) -> None:
     assert ru.main(argv, device.system()) == 64
 
 
-def test_the_script_runs_as_a_program(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
-) -> None:
-    monkeypatch.setattr(sys, "argv", ["runner_update.py", "preflight", "--commit", NEW, "--conf", str(tmp_path)])
+def test_the_script_runs_as_a_program(monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
+    monkeypatch.setattr(sys, "argv", ["runner_update.py", "preflight", "--commit", NEW, "--set", "IMAGES=other"])
     previous = signal.getsignal(signal.SIGHUP)
     try:
         with pytest.raises(SystemExit) as ended:
@@ -1406,7 +1400,7 @@ def test_the_script_runs_as_a_program(
     finally:
         signal.signal(signal.SIGHUP, previous)
     assert ended.value.code == 1
-    assert capsys.readouterr().out == "release.red phase=preflight reason=conf_unreadable exit=1\n"
+    assert capsys.readouterr().out == "release.red phase=preflight reason=conf_invalid exit=1\n"
 
 
 class GoneCaller:
