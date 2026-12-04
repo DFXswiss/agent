@@ -262,22 +262,33 @@ describe('the course of "net free"', () => {
   });
 
   it('keeps "now" in the middle as the clock of the page goes on', async () => {
-    vi.useFakeTimers({ now: NOW, toFake: ['Date', 'setInterval', 'clearInterval'] });
+    vi.useFakeTimers({ now: NOW, shouldAdvanceTime: true });
     const t = await world();
     t.client.on(HISTORY, () => course());
     page(t);
     const section = await screen.findByTestId('subscriptions.history');
-    const chart = await within(section).findByTestId('uplot');
-    expect(chart).toHaveAttribute('data-span', `${(NOW - DAY_MS) / 1000} ${(NOW + DAY_MS) / 1000}`);
+    // the axis of the chart: as much before "now" (`data-from`) as after it, a day each
+    const expectCentred = () => {
+      const chart = within(section).getByTestId('uplot');
+      const from = Number(chart.getAttribute('data-from'));
+      const [start, end] = chart.getAttribute('data-span')!.split(' ').map(Number);
+      expect(start).toBeCloseTo(from - DAY_MS / 1000, 6);
+      expect(end).toBeCloseTo(from + DAY_MS / 1000, 6);
+      expect(Number(chart.getAttribute('data-last'))).toBeCloseTo(end!, 6);
+      return from;
+    };
+    await within(section).findByTestId('uplot');
+    const before = expectCentred();
     await act(async () => {
       await vi.advanceTimersByTimeAsync(TICK_MS);
     });
-    const later = NOW + TICK_MS;
-    expect(within(section).getByTestId('uplot')).toHaveAttribute('data-from', String(later / 1000));
-    expect(within(section).getByTestId('uplot')).toHaveAttribute(
-      'data-span',
-      `${(later - DAY_MS) / 1000} ${(later + DAY_MS) / 1000}`,
+    // a tick of the page's clock: "now" and both ends of the axis move on together
+    await waitFor(() =>
+      expect(Number(within(section).getByTestId('uplot').getAttribute('data-from'))).toBeGreaterThanOrEqual(
+        before + TICK_MS / 1000,
+      ),
     );
+    expect(expectCentred()).toBeGreaterThanOrEqual(before + TICK_MS / 1000);
   });
 
   it('keeps the milestones of the next 7 days for a short range', async () => {

@@ -7,7 +7,9 @@
 // props); new points – a new read, or a preview that moves with the page's clock – are set into it (`setData`), so the
 // tooltip, the series hidden in the legend and the canvas stay. With a preview
 // (`ChartPreview`, ADR-091 section 3d) every series has a second, dashed and stepped part from now on (named with the
-// preview's mark in the legend), the preview's area its background, caption and the line "now".
+// preview's mark in the legend), the preview's area its background, caption and the line "now", and the time axis the
+// preview's `span` when it has one ("now" in its middle, set again with the points). Every tick of the time axis gets
+// the room of its label (`tickSpace`), so labels never overlap.
 import { useEffect, useLayoutEffect, useRef } from 'react';
 import uPlot from 'uplot';
 import 'uplot/dist/uPlot.min.css';
@@ -187,7 +189,8 @@ export default function UPlotChart(props: ChartProps) {
             const { ctx } = plot;
             ctx.save();
             ctx.font = font(false);
-            const room = tickSpace(latest.current.formatTick(max, max - min), (text) => ctx.measureText(text).width, uPlot.pxRatio);
+            const label = latest.current.formatTick(max, max - min);
+            const room = tickSpace(label, (text) => ctx.measureText(text).width, uPlot.pxRatio);
             ctx.restore();
             return room;
           },
@@ -198,10 +201,11 @@ export default function UPlotChart(props: ChartProps) {
         },
         { size: 80, values: (_plot, values) => values.map((value) => latest.current.format(value)) },
       ],
-      // from zero, with headroom (or up to the fixed top); at least one unit high (an all-zero series still gets an axis)
-      // the time axis of the preview (`span`: "now" in its middle), else the points'
       scales: {
+        // the time axis of the preview (`span`: "now" in its middle), else the points'
         x: { time: true, range: (_plot, min, max) => xRange(latest.current.preview, min, max) },
+        // from zero, with headroom (or up to the fixed top); at least one unit high (an all-zero series still gets an
+        // axis)
         y: { range: (_plot, _min, max) => [0, yMax ?? Math.max(max * 1.1, 1)] },
       },
       plugins: [tooltipPlugin(latest, tooltip), ...(ahead ? [previewPlugin(latest)] : [])],
