@@ -639,7 +639,7 @@ def pair_device(client: TestClient, code: str, device_id: str, name: str = "lapt
     )
     assert prep.status_code == 200, prep.text
     sign_in(client, code)
-    confirm = client.post("/pair/confirm", json={"challenge": challenge})
+    confirm = client.post("/pair/confirm", json={"challenge": challenge, "pair_code": prep.json()["pair_code"]})
     assert confirm.status_code == 200, confirm.text
     wait = client.get("/pair/wait", params={"device_id": device_id, "challenge": challenge})
     assert wait.status_code == 200
