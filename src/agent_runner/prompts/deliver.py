@@ -671,7 +671,9 @@ class Deliverer:
         - else, only when the task's model was cleared - the session's last resolution was made with a required model
           (`access.Provisions.models`, `model_required` true) and its entry is no longer required -: what the resume
           would resolve for the session's access kind from the person's default (`selection.choose_model`; the
-          operator's pool is kind `subscription`), and the resume stores exactly that model. A changed personal default
+          operator's pool is kind `subscription`), and the resume stores exactly that model. A clear that resolves to
+          the model the session runs needs no switch: it is recorded as resolved with the entry's preference (not
+          required), as a resume would have recorded it. A changed personal default
           (`PUT /v1/me/settings`: the entry's preference changes, never required) never switches a running session; it
           applies at the session's next start or resume. Neither does a session whose last resolution this daemon does
           not know (resolved by an older runner or before a restart of the daemon)."""
@@ -688,6 +690,11 @@ class Deliverer:
             if resolved is None or not resolved[1]:
                 return None  # not a cleared task model: a preference only, also a changed personal default
             target = selection.choose_model(self.env.catalog, kind, wanted.model_id_pref)
+            if target == session.model_id:
+                # the clear needs no switch: recorded as resolved with the preference, so a later change of the
+                # personal default never switches the session either (ADR-641 section 3)
+                access.provisions(self.env.context).models[session.id] = (wanted.model_id_pref, False)
+                return None
         if target == session.model_id:
             return None
         label = DEFAULT_TARGET if target is None else target

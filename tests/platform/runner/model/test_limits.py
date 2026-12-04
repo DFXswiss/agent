@@ -94,6 +94,14 @@ def test_the_week_of_a_model_family_by_the_rule_of_adr_641() -> None:
     assert found.week_until(OWN, None) is None
     assert found.week_until("operator:a", "claude-sonnet-5-5") is None
     assert found.week_until("operator:b", "claude-sonnet-5-5") is None
+    # a week without a known reset: released at the reading's time plus the probe time; a newer reading that still
+    # shows it used up blocks again from its own time
+    probe = T0 + limits.PROBE_S
+    found.readings["operator:c"] = Reading(True, tuple(unknown), T0)
+    assert found.week_until("operator:c", "claude-sonnet-5-5") == probe
+    assert found.week_until("operator:c", "claude-sonnet-5-5", probe) is None
+    found.readings["operator:c"] = Reading(True, tuple(unknown), probe)
+    assert found.week_until("operator:c", "claude-sonnet-5-5", probe) == probe + limits.PROBE_S
     # a running session on the access: the later of its row and the week (`used_up`)
     assert found.used_up(OWN, None) is None
     weekly = found.used_up(OWN, "claude-sonnet-5-5")

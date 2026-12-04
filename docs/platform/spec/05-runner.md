@@ -1924,8 +1924,9 @@ cause,blocker}` (08-monitoring.md section 3), alert after 30 minutes.
   whole). A session with a required model also counts the week of that model's family (ADR-641 §6): an own
   subscription or operator file whose latest reading shows a `weekly:<name>` window naming the family word
   (`fable`, `opus`, `sonnet`, `haiku`) that the model ID names too at `used_percent >= 100` with `resets_at` in the
-  future - or without a known `resets_at`: then released at the reading's time plus 900 s, the probe time of an
-  unknown release - is skipped for that model - nothing is marked - and the latest such release is its release time
+  future - or without a known `resets_at`: then released at the reading's `fetched_at` plus `PROBE_S` (900 s), the
+  time the runner uses for an unknown release, and a newer reading that still shows it used up blocks again from its
+  own `fetched_at` - is skipped for that model - nothing is marked - and the latest such release is its release time
   in the wait (a used-up file: the later of both). A running session on such an access (a required model: the task's
   or a subagent's own) is handled as on a used-up access (Order, Wait and §10.7 steps of `model_fallback`: another
   operator file with that week left by its renewal, else moved, paused or waiting until that release), because

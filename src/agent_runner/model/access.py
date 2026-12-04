@@ -124,9 +124,11 @@ class Provisions:
     """One lock per session: renewal and withdrawal of a session never interleave (`model.gateways`)."""
     withdrawn: set[str] = field(default_factory=set)
     models: dict[str, tuple[str | None, bool]] = field(default_factory=dict)
-    """Session ID -> `(model_id_pref, model_required)` its last resolution was made with (`resolve`): the next turn of
-    a running main session changes its model only when its entry names another one since (`prompts.deliver`, ADR-641
-    section 3). Unknown after a restart of the daemon - such a session then keeps its model until its next resume."""
+    """Session ID -> `(model_id_pref, model_required)` its last resolution was made with (`resolve`): a running main
+    session last resolved with a required model whose entry is no longer required (a cleared task model) changes its
+    model from its next turn; a clear that needs no switch is recorded as resolved with the entry's preference
+    (`prompts.deliver.Deliverer._new_model`, ADR-641 section 3). Unknown after a restart of the daemon - such a session
+    then keeps its model until its next resume."""
 
     def lock(self, session_id: str) -> asyncio.Lock:
         return self.locks.setdefault(session_id, asyncio.Lock())

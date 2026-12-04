@@ -177,6 +177,33 @@ def test_a_changed_personal_default_never_switches_a_running_session(rig: Rig) -
     run(rig, body)
 
 
+def test_a_clear_without_a_switch_then_a_changed_default_switches_nothing(rig: Rig) -> None:
+    """The task's model is cleared while the session already runs what the person's default resolves to: no switch,
+    and the resolution counts as the preference from then on, so a later change of the default switches nothing
+    either (ADR-641 section 3)."""
+
+    async def body(env: Any) -> None:
+        pk = await setup(env, idle_seconds=60)
+        senv = pk.kit.session_env
+        models = access.provisions(env.context).models
+        sid = await pk.add_session(state="suspended")
+        senv.desired = task_state(1, model=MODEL)  # the task's model: the one the session runs
+        await turn(env, pk, sid, 1)
+        assert models[sid] == (MODEL, True)
+        senv.desired = task_state(1, model=MODEL, required=False)  # cleared: the default resolves to the same model
+        await pk.deliverer.suspend_idle()
+        assert models[sid] == (MODEL, False)
+        senv.desired = task_state(1, required=False)  # then the person chose another default
+        await pk.deliverer.suspend_idle()
+        await turn(env, pk, sid, 2)
+        assert suspends(pk, sid) == 0
+        assert [request["model"]["model_id"] for request in created(pk)] == [MODEL]
+        assert (await pk.session(sid)).model_id == MODEL
+        assert not any("model_switch" in line for line in pk.lines)
+
+    run(rig, body)
+
+
 def test_what_a_cleared_or_unchanged_entry_switches_to(rig: Rig) -> None:
     async def body(env: Any) -> None:
         pk = await setup(env, idle_seconds=60)
@@ -193,9 +220,13 @@ def test_what_a_cleared_or_unchanged_entry_switches_to(rig: Rig) -> None:
         # nothing either - it applies at the next start or resume
         models[sid] = (MODEL, False)
         assert deliverer._new_model(session) is None
-        # another preference that the access kind resolves to the model it runs: nothing either
+        # a cleared task model whose preference the access kind resolves to the model it runs: nothing either, and it
+        # counts as the preference from now on - a later change of the default switches nothing
         models[sid] = (PRO, True)
         senv.desired = task_state(1, model="claude-opus-5-5", required=False)
+        assert deliverer._new_model(session) is None
+        assert models[sid] == ("claude-opus-5-5", False)
+        senv.desired = task_state(1, required=False)
         assert deliverer._new_model(session) is None
         # Claude Code's default (no `--model`) on a subscription: the sentinel, tried once
         on_opus = replace(session, model_access="subscription", model_id="claude-opus-5-5")
