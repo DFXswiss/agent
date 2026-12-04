@@ -27,8 +27,9 @@ session, so no prompt is handed over in between:
 **The person of the interrupted turn** (HOT-28): the pause records the acting user of the session's turn
 (`runner.credit_pause.actor_id`, `acting.TURN_ACTOR`); the continuation is stored with that person before it is handed
 over (`acting.continuation`), so the continued turn acts for the same person - also after a restart of the daemon -
-while its sender line stays the platform's. A turn without acting user stays without one. The audit
-`session.continued` (`acting.continued`) names the person taken over.
+while its sender line stays the platform's. A turn without acting user stays without one, and so does a turn whose
+person no longer writes in the session's workgroup (`acting.still_acting`, checked in the transaction that stores the
+continuation). The audit `session.continued` (`acting.continued`) names the person the continued turn acts for.
 
 `deferred(env, session)`: while its org is exhausted no prompt is handed to a session this device acts on - neither
 to a suspended one (no resume) nor to one that is still idle before the pause; the prompt stays pending and is
@@ -234,8 +235,8 @@ async def _continue(
         assert current is not None  # its VM runs
         continued = prompt_id(session_id, paused_at)
         async with env.transaction() as conn:
-            actor_id = await acting.still_acting(env.context, conn, session_id, actor_id)
-            await acting.continuation(conn, session_id=session_id, prompt_id=continued, actor_id=actor_id, cause=CAUSE)
+            actor = await acting.still_acting(env.context, conn, session_id, actor_id)
+            await acting.continuation(conn, session_id=session_id, prompt_id=continued, actor_id=actor, cause=CAUSE)
         try:
             async with await env.client(row) as guest:
                 await speaker.register(
@@ -250,9 +251,9 @@ async def _continue(
         except (GuestError, RunnerError) as exc:
             env.line(f"credit_continue_failed session_id={session_id} code={exc.code}")
             return
-        env.line(f"credit_continued session_id={session_id} acting={actor_id or '-'}")
+        env.line(f"credit_continued session_id={session_id} acting={actor or '-'}")
         audit = acting.continued(
-            task_id=current.task_id, session_id=session_id, prompt_id=continued, actor_id=actor_id, cause=CAUSE
+            task_id=current.task_id, session_id=session_id, prompt_id=continued, actor_id=actor, cause=CAUSE
         )
     async with env.transaction() as conn:
         await conn.execute(

@@ -7,6 +7,7 @@ from __future__ import annotations
 from agent_runner.credentials import acting
 from agent_runner.crypto.ids import uuid7
 from agent_runner.crypto.log import vectors as v
+from agent_runner.orgs.book import book_for
 
 from ..queries.kit import ALICE, BOB, CAROL, WG_ONE, RKit, run
 from ..reconcile.rig import Rig, pid
@@ -45,5 +46,21 @@ def test_only_a_person_who_still_writes_in_the_workgroup_is_kept(rig: Rig) -> No
         async with k.env.pool.connection() as conn:
             await conn.execute("UPDATE runner.session SET org_id = %s WHERE id = %s", (uuid7(), sid))
         assert await still(sam) is None
+
+    run(rig, body)
+
+
+def test_a_check_before_the_first_load_reads_the_stored_copies(rig: Rig) -> None:
+    """A continuation handed over before anything else of the daemon loaded the verified logs keeps a person who still
+    writes in the workgroup: the check loads the stored copies itself."""
+
+    async def body(k: RKit) -> None:
+        await k.pull()
+        sid = await k.session(1, wg=WG_ONE)
+        book = book_for(k.env.context)
+        book.loaded, book.logs = False, {}  # a daemon that has not loaded its stored copies yet
+        async with k.env.pool.connection() as conn:
+            assert await acting.still_acting(k.env.context, conn, sid, CAROL) == CAROL
+        assert book.loaded
 
     run(rig, body)

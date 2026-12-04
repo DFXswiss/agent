@@ -818,7 +818,8 @@ with access to its model is free; the model on both sides, `until` null; same ga
 HOT-28 adds the outbox audit action `session.continued` `{cause: credit|model, continuation_id, triggered_by}` (target
 the session): the runner handed a session the continuation it writes itself for a turn it interrupted (a credit pause
 or a model pause); `continuation_id` is the ID of the continuation prompt, `triggered_by` the acting user of the
-interrupted turn the continuation keeps (null: that turn had none). An older hub refuses the unknown action for that
+interrupted turn the continuation keeps (null: that turn had none, or that person no longer writes in the session's
+workgroup when the continuation is stored, ADR-070 addendum). An older hub refuses the unknown action for that
 one item. HOT-41 renamed the key `prompt_id` of HOT-28 to `continuation_id`: the audit chain refuses every detail key
 that names plaintext such as a prompt; a hub that still receives the old key refuses only that item.
 

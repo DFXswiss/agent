@@ -71,8 +71,9 @@ prompt for the guest; they carry no user text. The sentences of a pause have the
 ADR-083; an older guest gets them without). **The person of the interrupted turn** (HOT-28): the pause records the
 acting user of the session's turn (`runner.model_pause.actor_id`); the sentence is stored with that person before it
 is handed over (`acting.continuation`), so the continued turn - on the new access, also after a restart of the daemon -
-acts for the same person; a turn without acting user stays without one. The audit `session.continued` names the person
-taken over.
+acts for the same person; a turn without acting user stays without one, and so does a turn whose person no longer
+writes in the session's workgroup (`acting.still_acting`, checked in the transaction that stores the sentence). The
+audit `session.continued` names the person the continued turn acts for.
 """
 
 from __future__ import annotations

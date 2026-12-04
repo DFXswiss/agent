@@ -1950,7 +1950,8 @@ cause,blocker}` (08-monitoring.md section 3), alert after 30 minutes.
   connection then), and to the person who chose a working mode: its driver holds the mode - no step, no operation, no
   wake - until the hub switches it off (`chooser_left`). The sender line stays the platform's
   (`agent.dfx.swiss instruction from: the platform (not a person): …`). The outbox audit `session.continued`
-  `{cause: credit|model, continuation_id, triggered_by}` names the person taken over (null: none);
+  `{cause: credit|model, continuation_id, triggered_by}` names the person the continued turn acts for after that
+  check (null: none);
   `continuation_id` is the ID of the continuation prompt (HOT-41: no audit detail key names a prompt).
 - **Refused access** (HOT-26, ADR-092 §5, `model/revocation.py`). A gateway `usage` record with status `401` of a main
   session on a `subscription` access (own or operator pool) marks the session refused – in the daemon's memory: time,

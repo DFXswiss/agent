@@ -45,7 +45,9 @@ keeps it so).
   session's organization gives them `wg:write` on the session's workgroup, or they are a support person while the
   workgroup is released to support with `write` (ADR-096); otherwise the platform acts for nobody - the continuation
   is stored without a person and the branch keeper and the moved-target check use no personal connection. Every
-  caller of `continuation` passes its person through `still_acting` first (a structural test keeps it so).
+  caller of `continuation` passes its person through `still_acting` first (a structural test keeps it so), in the
+  transaction that stores it, and names the checked person in `session.continued`: rights, credentials and audit name
+  the same person.
 - `stamp(conn, session)`: the acting user at the receipt of an operation request (journal handler) and of a forwarded
   read (ADR-089): the turn's acting user of a main session; of a child session (`depth` > 0) the acting user of its
   turn once it accepted an instruction, before that (and for a child older than the instructions) the acting user of
@@ -162,19 +164,22 @@ async def continuation(
     conn: AsyncConnection[Any], *, session_id: str, prompt_id: str, actor_id: str | None, cause: str
 ) -> None:
     """Store a continuation prompt the platform writes for the session's interrupted turn with that turn's acting user
-    (module docstring); a repeated hand-over of the same prompt keeps the first row."""
+    (module docstring); a repeated hand-over of the same prompt keeps the first row, except that a hand-over for
+    nobody (`still_acting` dropped the person meanwhile) clears the person of a row the guest has not accepted yet."""
     if cause not in CAUSES:
         raise ValueError("unknown continuation cause")
     await conn.execute(
         "INSERT INTO runner.platform_prompt (prompt_id, session_id, actor_id, cause) VALUES (%s, %s, %s, %s)"
-        " ON CONFLICT (prompt_id) DO NOTHING",
+        " ON CONFLICT (prompt_id) DO UPDATE SET actor_id = NULL WHERE EXCLUDED.actor_id IS NULL"
+        " AND runner.platform_prompt.session_id = EXCLUDED.session_id AND runner.platform_prompt.accepted_at IS NULL",
         (prompt_id, session_id, actor_id, cause),
     )
 
 
 def continued(*, task_id: str, session_id: str, prompt_id: str, actor_id: str | None, cause: str) -> dict[str, Any]:
     """The outbox audit row `session.continued` of a continuation handed to the guest: the person taken over
-    (`triggered_by`, null when the interrupted turn had none) and the continuation prompt's ID (`continuation_id`; a
+    (`triggered_by`: the person `still_acting` kept, null when the interrupted turn had none or that person no longer
+    writes in the session's workgroup) and the continuation prompt's ID (`continuation_id`; a
     detail key never names a prompt, `agent_hub.audit.chain` refuses such keys, HOT-41)."""
     return {
         "action": CONTINUED,
@@ -225,6 +230,7 @@ async def still_acting(context: Any, conn: AsyncConnection[Any], session_id: str
         return None
     org_id, wg_id = found
     book = book_for(context)
+    await book.ensure_loaded(conn)  # a check before the daemon's first load reads the stored copies, never none
     log = book.log(org_id)
     if log is None:
         return None

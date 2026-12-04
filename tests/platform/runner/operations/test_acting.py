@@ -327,6 +327,49 @@ def test_a_continuation_of_the_platform_acts_for_the_person_of_the_turn_it_conti
     run(rig, body)
 
 
+def test_a_repeated_hand_over_for_nobody_clears_the_person_of_a_continuation_not_yet_accepted(rig: Rig) -> None:
+    """A continuation stored for a person and handed over again after the person was dropped (`still_acting`) acts
+    for nobody; a hand-over for a person never changes the stored one, an accepted row and a row of another session
+    stay as they are."""
+
+    async def body(env: Any) -> None:
+        kit = await setup(env)
+        turns = Turns(kit, await kit.session(actor=None))
+        other = await kit.session(2, actor=None)
+
+        async def hand_over(prompt_id: str, actor: str | None, session: str | None = None) -> None:
+            async with env.pool.connection() as conn:
+                await acting.continuation(
+                    conn, session_id=session or turns.sid, prompt_id=prompt_id, actor_id=actor, cause="credit"
+                )
+
+        async def stored(prompt_id: str) -> list[tuple[Any, ...]]:
+            return await env.rows(
+                "SELECT session_id::text, actor_id::text FROM runner.platform_prompt WHERE prompt_id = %s", prompt_id
+            )
+
+        async with env.pool.connection() as conn:
+            await conn.execute("UPDATE runner.session SET turn_open = false")
+        first = uuid7()
+        await hand_over(first, BOB)
+        await hand_over(first, ALICE)
+        assert await stored(first) == [(turns.sid, BOB)]  # a person never replaces the stored one
+        await hand_over(first, None, other)
+        assert await stored(first) == [(turns.sid, BOB)]  # a hand-over for another session changes nothing
+        await hand_over(first, None)
+        assert await stored(first) == [(turns.sid, None)]  # bob was dropped meanwhile: nobody
+        await turns.accepted(first)
+        assert await turns.turn() == (None, True)
+        await turns.idle()
+        accepted = uuid7()
+        await hand_over(accepted, BOB)
+        await turns.accepted(accepted)
+        await hand_over(accepted, None)
+        assert await stored(accepted) == [(turns.sid, BOB)]  # accepted already: the row is history
+
+    run(rig, body)
+
+
 def test_a_continuation_names_a_known_cause_and_its_audit_the_person() -> None:
     async def scenario() -> None:
         with pytest.raises(ValueError, match="cause"):
