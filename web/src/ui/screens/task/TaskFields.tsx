@@ -25,6 +25,7 @@ import {
   writeMeta,
 } from '../../../core/tasks/tickets';
 import type { TaskRow } from '../../../core/store/slices/tasks';
+import { taskAction } from '../../../core/tasks/details';
 import { useStore } from '../../hooks/useStore';
 import { useI18n } from '../../i18n';
 import { personName } from '../../names/names';
@@ -249,7 +250,8 @@ export function TaskFields({
             : t('tickets.panel.failed', { reason: error(code.code).title })}
         </p>
       )}
-      {row.main_session_id === null && row.state !== 'closed' && (
+      {/* the hub's `start_agent` (an open task without a main session; contracts/changes/TASK-SESSION-FACTS.md) */}
+      {taskAction(row, 'start_agent') && (
         <StartAgent row={row} writer={writer} title={meta.title} description={meta.description} />
       )}
     </section>

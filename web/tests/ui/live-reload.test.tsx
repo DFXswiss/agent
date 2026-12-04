@@ -105,7 +105,8 @@ describe('screens after a reconnect or resync', () => {
     tokens = 2;
     frame(t.store, 'resync');
     await waitFor(() => expect(screen.getByTestId('task.state')).toHaveAttribute('data-state', 'working'));
-    expect(t.client.of(`GET /v1/tasks/${row().task_id}`)).toHaveLength(calls + 1);
+    // the reload, and the model switch line's read for the main session's new state (`model_switch`)
+    await waitFor(() => expect(t.client.of(`GET /v1/tasks/${row().task_id}`)).toHaveLength(calls + 2));
     expect(t.store.getState().tasks.sessions[sessionRow(t).session_id]!.row.state).toBe('working');
     expect(t.store.getState().usage.bySession[sessionRow(t).session_id]!.usage.requests).toBe(2);
     // a failed reload keeps what the page shows; the next round tries again
@@ -113,7 +114,7 @@ describe('screens after a reconnect or resync', () => {
       throw new HubError('unavailable', 503);
     });
     frame(t.store, 'hello');
-    await waitFor(() => expect(t.client.of(`GET /v1/tasks/${row().task_id}`)).toHaveLength(calls + 2));
+    await waitFor(() => expect(t.client.of(`GET /v1/tasks/${row().task_id}`)).toHaveLength(calls + 3));
     expect(screen.getByTestId('task.state')).toHaveAttribute('data-state', 'working');
   });
 

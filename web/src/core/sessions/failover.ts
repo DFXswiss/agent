@@ -2,7 +2,8 @@
 // `session_row` `interrupted_at` (the session's device failed while it was active; the session continues there or on
 // another device by itself) and `failover_of` (this session continues the session lost to a device failure, from the
 // last synchronised checkpoint). Older hubs send neither field, so anything missing or malformed means "nothing to
-// show". An ended session (`stopped`, `failed`) is no longer interrupted.
+// show". An ended session is no longer interrupted: the hub sends its `interrupted_at` null
+// (contracts/changes/TASK-SESSION-FACTS.md).
 import { isUuid7 } from '../encoding/ids';
 import { parseTime } from '../encoding/time';
 import { isRecord } from '../registry';
@@ -14,8 +15,6 @@ export interface DeviceFailure {
   /** The lost session this session continues; null for a session that continues none. */
   readonly failoverOf: string | null;
 }
-
-const ENDED: ReadonlySet<unknown> = new Set(['stopped', 'failed']);
 
 function time(value: unknown): number | null {
   try {
@@ -29,7 +28,7 @@ function time(value: unknown): number | null {
 export function deviceFailure(entry: SessionEntry | null | undefined): DeviceFailure | null {
   const raw: unknown = entry?.row;
   const row: Readonly<Record<string, unknown>> = isRecord(raw) ? raw : {};
-  const interruptedAt = ENDED.has(row.state) ? null : time(row.interrupted_at);
+  const interruptedAt = time(row.interrupted_at);
   const failoverOf = isUuid7(row.failover_of) ? row.failover_of : null;
   return interruptedAt === null && failoverOf === null ? null : { interruptedAt, failoverOf };
 }

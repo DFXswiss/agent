@@ -6,7 +6,8 @@
   without one `stopped`; closing again answers the closed row;
 - `GET /v1/tasks/{task}/operations?before&limit` (`task:read`, `limit` 1-200, any other parameter `400`), newest first
   with `next_before`; `GET /v1/operations/{id}` with its transitions;
-- `GET /v1/sessions/{id}` (`task:read`): row, transitions, usage, VM, children, `undelivered_control`;
+- `GET /v1/sessions/{id}` (`task:read`): row (with the hub's facts, `hubfake.session_facts`), transitions, usage, VM,
+  children, `undelivered_control` and `device_online` (the presence `Extra.online` the device list serves);
 - `POST /v1/sessions/{id}/control {action: interrupt|stop}` (`task:write`): recorded as the device hint; `stop`
   ends the session at once without a device and makes it `stopping` with one.
 
@@ -25,7 +26,8 @@ from agent_runner.crypto.event import new_header, seal_event
 from agent_runner.crypto.ids import uuid7
 from agent_runner.crypto.log.state import WG
 
-from ..hubfake import HubFake, Json, Request, User, now_ms_text
+from ..hubfake import HubFake, Json, Request, User, now_ms_text, session_facts
+from .membership import extra
 
 LIVE = ("starting", "working", "waiting", "ready")
 
@@ -172,8 +174,16 @@ def install(hub: HubFake) -> None:
             return 404, {"error": "not_found"}
         children = [s["session_id"] for s in found.rows.values() if s["parent_session_id"] == session]
         transitions = [{"seq": 1, "state": row["state"], "reason": None, "at": now_ms_text(), "received_at": None}]
-        answer = {"session": row, "transitions": transitions, "usage": None, "vm": None, "children": children}
-        return 200, {**answer, "undelivered_control": found.undelivered.get(session)}
+        answer = {"session": session_facts(row), "transitions": transitions, "usage": None, "vm": None}
+        # the hub's presence of the device (`agent_hub.stream.presence.is_online`: a device never seen is offline)
+        device = row["device_id"]
+        online = None if device is None else extra(hub).online.get(device, False)
+        return 200, {
+            **answer,
+            "children": children,
+            "undelivered_control": found.undelivered.get(session),
+            "device_online": online,
+        }
 
     def control(request: Request, body: Any, session: str) -> tuple[int, Any]:
         row = found.rows.get(session)

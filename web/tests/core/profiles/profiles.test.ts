@@ -1,5 +1,5 @@
-// Rights profiles in the web core (ADR-094): snapshots, the role of a session along its parents and its task, the
-// profile list, own profiles of a workgroup or an organization and the profile of a task.
+// Rights profiles in the web core (ADR-094): snapshots (the role of a session is the hub's `effective_profile`,
+// tests/ui/profiles.test.tsx), the profile list, own profiles of a workgroup or an organization and the profile of a task.
 import { describe, expect, it } from 'vitest';
 import {
   deleteProfile,
@@ -7,20 +7,12 @@ import {
   profileLabel,
   profileOf,
   saveProfile,
-  sessionRole,
   setTaskProfile,
 } from '../../../src/core/profiles/profiles';
-import { putTasks, type SessionEntry, type TaskRow } from '../../../src/core/store/slices/tasks';
+import { putTasks, type TaskRow } from '../../../src/core/store/slices/tasks';
 import { taskRow, taskWorld } from '../tasks/world';
 
 const REVIEW = { name: 'review', operations: ['review.verdict'], reads: 'all' };
-
-const entry = (id: string, parent: string | null, profile: unknown = null): SessionEntry =>
-  ({
-    row: { session_id: id, parent_session_id: parent, agent_profile: profile },
-    transitions: [],
-    estimatedAt: null,
-  }) as unknown as SessionEntry;
 
 describe('profiles', () => {
   it('reads well-formed snapshots only', () => {
@@ -37,22 +29,6 @@ describe('profiles', () => {
     ]) {
       expect(profileOf(bad)).toBeNull();
     }
-  });
-
-  it('names the role of a session from itself, its parents or its task', () => {
-    const sessions = {
-      main: entry('main', null),
-      child: entry('child', 'main', { ...REVIEW, name: 'merge' }),
-      grandchild: entry('grandchild', 'child'),
-      loop: entry('loop', 'loop'),
-      orphan: entry('orphan', 'gone'),
-    };
-    expect(sessionRole(sessions, 'grandchild', null)).toBe('merge');
-    expect(sessionRole(sessions, 'main', REVIEW)).toBe('review');
-    expect(sessionRole(sessions, 'main', null)).toBeNull();
-    expect(sessionRole(sessions, 'loop', REVIEW)).toBe('review');
-    expect(sessionRole(sessions, 'orphan', null)).toBeNull();
-    expect(sessionRole(sessions, 'unknown', 'broken')).toBeNull();
   });
 
   it('lists, saves and deletes profiles', async () => {

@@ -20,7 +20,7 @@ import { OPERATION_KINDS } from '../../../core/operations/load';
 import { pullOnce } from '../../../core/tasks/pull';
 import { formatMoney, formatNumber } from '../../../core/i18n';
 import { formatDuration } from '../../../core/monitoring/units';
-import { runtimeSeconds } from '../../../core/sessions/runtime';
+import { runtimeRuns, runtimeSeconds } from '../../../core/sessions/runtime';
 import {
   flatten,
   indentLevel,
@@ -78,19 +78,16 @@ export function SessionState({ state }: { readonly state: string }) {
   );
 }
 
-/** The states after which a session runs no more (its runtime stops at `ended_at`). */
-export const ENDED_STATES: ReadonlySet<string> = new Set(['stopped', 'failed', 'suspended']);
-
 /** "<device> · vm-…" (the VM once the session has one, ADR-075 section 6). */
 export const placementText = (device: string, vm: string | null): string =>
   vm === null ? device : `${device} · ${vm}`;
 
-/** The runtime of a session; a running one is redrawn every `RUNTIME_TICK_MS` (only this element). */
+/** The runtime of a session the hub serves; one whose clock runs is redrawn every `RUNTIME_TICK_MS` (only this
+ * element). */
 function Runtime({ row }: { readonly row: SessionEntry['row'] }) {
   const { t } = useI18n();
-  const running = !ENDED_STATES.has(row.state);
-  const now = useNow(running, RUNTIME_TICK_MS);
-  const seconds = runtimeSeconds(row.first_working_at ?? row.created_at, row.ended_at, running, now);
+  const now = useNow(runtimeRuns(row), RUNTIME_TICK_MS);
+  const seconds = runtimeSeconds(row, now);
   return seconds === null ? null : (
     <span data-testid="session.runtime">{t('task.sessions.runtime', { duration: formatDuration(seconds) })}</span>
   );
@@ -241,7 +238,7 @@ function Node({ item }: { readonly item: Item }) {
             : t('task.chat.subagent', { path: handle ?? node.path.join('.') })}
         </span>
         <SessionState state={node.entry.row.state} />
-        <RoleBadge session={id} task={node.entry.row.task_id} />
+        <RoleBadge session={id} />
         {node.entry.row.state === 'stopped' && node.entry.row.state_reason === 'device_failed' && (
           <span className="text-xs text-gray-600" data-testid="sessions.device-failed">
             {t('task.sessions.device_failed')}

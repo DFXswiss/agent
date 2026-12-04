@@ -2,13 +2,11 @@
 // (its access was used up, could not be used or was released again) or continues a session whose access the provider
 // refused once it was renewed (`renewed`, HOT-26), the runner writes the audit row
 // `session.model_switched` with the access kinds and models before and after, the cause and the release time of the
-// used-up access – metadata only. The task view shows the newest one as a line ("Model switched: … → …"). The rows come
-// from the organization's audit filtered by the action and the task (`GET /v1/orgs/{org}/audit`, members see the rows
-// of the workgroups they may read); a row whose detail does not have this form (an access or a cause outside the
-// closed lists of the contract) is left out.
+// used-up access – metadata only. The task view shows the newest one as a line ("Model switched: … → …"). The hub
+// names it with the task (`model_switch` of `GET /v1/tasks/{task}`, contracts/changes/TASK-SESSION-FACTS.md; `loadTask`
+// keeps it in the store, slice `tasks`); one that does not have this form (an access or a cause outside the closed lists of the contract) counts as none.
 import { parseTime } from '../encoding/time';
-import { type AuditRow, auditTarget, NO_FILTERS, parseAuditPage } from '../monitoring/audit';
-import type { RequestsContext } from '../requests/client';
+import { isRecord } from '../registry';
 
 export const SWITCH_ACTION = 'session.model_switched';
 
@@ -46,32 +44,23 @@ function time(value: unknown): number | null | undefined {
   }
 }
 
-/** The switch of an audit row, or null when the row is not one or its detail is malformed. */
-export function modelSwitch(row: AuditRow): ModelSwitch | null {
-  const { detail } = row;
-  const until = time(detail.until);
-  if (row.action !== SWITCH_ACTION || !oneOf(SWITCH_ACCESSES, detail.from_access)) return null;
-  if (!oneOf(SWITCH_ACCESSES, detail.to_access) || !oneOf(SWITCH_CAUSES, detail.cause)) return null;
-  if (!optionalText(detail.from_model) || !optionalText(detail.to_model) || until === undefined) return null;
+/** The switch the hub names (`model_switch`), or null when it names none or a malformed one. */
+export function modelSwitch(value: unknown): ModelSwitch | null {
+  if (!isRecord(value)) return null;
+  const at = time(value.at);
+  const until = time(value.until);
+  if (typeof at !== 'number' || !optionalText(value.session_id)) return null;
+  if (!oneOf(SWITCH_ACCESSES, value.from_access) || !oneOf(SWITCH_ACCESSES, value.to_access)) return null;
+  if (!oneOf(SWITCH_CAUSES, value.cause) || until === undefined) return null;
+  if (!optionalText(value.from_model) || !optionalText(value.to_model)) return null;
   return {
-    at: Date.parse(row.at),
-    sessionId: row.session_id,
-    fromAccess: detail.from_access,
-    toAccess: detail.to_access,
-    fromModel: detail.from_model,
-    toModel: detail.to_model,
-    cause: detail.cause,
+    at,
+    sessionId: value.session_id,
+    fromAccess: value.from_access,
+    toAccess: value.to_access,
+    fromModel: value.from_model,
+    toModel: value.to_model,
+    cause: value.cause,
     until,
   };
-}
-
-/** The task's newest model switch, null when it has none. */
-export async function loadModelSwitch(
-  context: RequestsContext,
-  org: string,
-  task: string,
-): Promise<ModelSwitch | null> {
-  const target = auditTarget(org, { ...NO_FILTERS, action: SWITCH_ACTION, task }, null);
-  const page = parseAuditPage(await context.client.request('GET', target));
-  return page.rows.map(modelSwitch).find((found) => found !== null) ?? null;
 }

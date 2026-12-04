@@ -450,13 +450,16 @@ reach the repository, the platform holds it and the chat of `task show` and `tas
 for `github_access` the `action` and its link `url` (`install_app`, `approve_app`: an organisation's approval,
 `authorize_sso`, `new_token`: create a token there and store it with `--token -`, `check_access`: the account has no
 access). Tell your user the link when it needs their account at GitHub; the task goes on by itself once GitHub allows
-it. `reconnect: true` means the stored connection could not be used (expired or revoked). `task show` also gives the task's `runtime_s`, `session show`
-the session's `runtime_s` and whether the hub reaches its device (`device_reachable`), and `undelivered_control`
+it. `reconnect: true` means the stored connection could not be used (expired or revoked). `task show` also gives the
+task's `runtime_s`, `session show` the session's `runtime_s` (both the runtime the hub serves: `runtime_ms`, or the
+clock from `runtime_since` while it runs; null when the hub shows none) and whether the hub reaches its device
+(`device_reachable`, the hub's `device_online`), and `undelivered_control`
 (null, or `{action, at, since, reason}`: a `session stop` or `session interrupt` that has not taken effect two online
 windows of the device after the hub accepted it - `reason` `device_offline`, or `not_carried_out` while the device is
 online and the interrupted turn still runs or the stopped session has not ended). `task show` names the state of
 the task's agent as the web's tab "Details" does (`agent_state`: `working`, `waiting` for a person, `no_agent`,
-`closed`, or `unknown` while the hub has not sent its attention record) and the task's `last_change`.
+`closed`, or `unknown` while the hub has not sent its attention record) and the task's `last_change` (the hub's
+`last_change_at`).
 
 Sessions run lint, formatting and tests of private repositories as test runs (operation `test.run`, each in a fresh
 VM); the tests of a public repository run on GitHub Actions only, and the platform refuses a test run or an A38 run for

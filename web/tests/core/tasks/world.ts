@@ -145,8 +145,47 @@ export function candidate(
   };
 }
 
-/** A task row. */
+/**
+ * The facts the hub serves on a task row by its state (`agent_hub.sessions.rows.task_actions`,
+ * contracts/changes/TASK-SESSION-FACTS.md); the shared fixture `task-get.response/valid/facts.json` holds the hub's
+ * own values for both clients (`tests/core/sessions/facts.test.tsx`).
+ */
+export function taskFacts(row: Record<string, unknown>): Record<string, unknown> {
+  const times = [row.state_at, row.last_activity_at].filter((value): value is string => typeof value === 'string');
+  const facts = {
+    last_change_at: times.sort().at(-1),
+    ...runtime(row.created_at, row.closed_at, row.state !== 'closed'),
+  };
+  if (row.state === 'closed') return { ...facts, actions: [] };
+  const profile = row.analysis == null ? ['set_profile'] : [];
+  const start = row.main_session_id === null ? ['start_agent'] : [];
+  return { ...facts, actions: ['close', 'rename_agent', 'set_identity', ...profile, 'set_modes', ...start] };
+}
+
+/** The facts the hub serves on a session row by its state (`agent_hub.sessions.rows.session_facts`). */
+export function sessionFacts(row: Record<string, unknown>): Record<string, unknown> {
+  const ended = row.state === 'stopped' || row.state === 'failed';
+  const ending = ended || row.state === 'stopping';
+  const controls = [...(row.state === 'working' ? ['interrupt'] : []), ...(ending ? [] : ['stop'])];
+  const clock = !ended && row.state !== 'suspended';
+  return { running: !ended, controls, ...runtime(row.first_working_at ?? row.created_at, row.ended_at, clock) };
+}
+
+/** `runtime_ms` and `runtime_since` as the hub serves them (`agent_hub.sessions.rows.runtime`). */
+function runtime(start: unknown, end: unknown, running: boolean): Record<string, unknown> {
+  const from = typeof start === 'string' ? Date.parse(start) : Number.NaN;
+  if (Number.isNaN(from)) return {};
+  if (typeof end === 'string') return { runtime_ms: Math.max(0, Date.parse(end) - from), runtime_since: null };
+  return { runtime_ms: null, runtime_since: running ? start : null };
+}
+
+/** A task row (with the hub's facts by its state unless the test names them). */
 export function taskRow(t: { org: string; wg: string; me: Actor }, overrides: Record<string, unknown> = {}) {
+  const row = taskFields(t, overrides);
+  return { ...taskFacts(row), ...row };
+}
+
+function taskFields(t: { org: string; wg: string; me: Actor }, overrides: Record<string, unknown>) {
   return {
     task_id: '0190f000-0000-7000-8000-000000000001',
     org_id: t.org,
@@ -165,8 +204,13 @@ export function taskRow(t: { org: string; wg: string; me: Actor }, overrides: Re
   };
 }
 
-/** A session row. */
+/** A session row (with the hub's facts by its state unless the test names them). */
 export function sessionRow(t: { org: string; wg: string; me: Actor }, overrides: Record<string, unknown> = {}) {
+  const row = sessionFields(t, overrides);
+  return { ...sessionFacts(row), ...row };
+}
+
+function sessionFields(t: { org: string; wg: string; me: Actor }, overrides: Record<string, unknown>) {
   return {
     session_id: '0190f000-0000-7000-8000-0000000000a1',
     task_id: '0190f000-0000-7000-8000-000000000001',
