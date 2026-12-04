@@ -222,9 +222,9 @@ class RawUpstream:
 
     ``hold``: SSE headers and ``message_start``, then (after ``release``) 40 ping chunks over one second and the final
     ``message_delta`` with ``output_tokens`` 7 and cost ``HOLD_COST`` (``completed`` is set), unless the gateway hangs
-    up first (``closed`` is set). ``cut``: a chunk shorter than announced, then the connection drops. ``silent``: reads the
-    request and closes without an answer. ``plain``: a JSON answer without ``Content-Type`` and ``request-id``, with a
-    repeated header, a cookie and a cache header.
+    up first (``closed`` is set). ``cut``: a chunk shorter than announced, then the connection drops. ``silent``: reads
+    the request and closes without an answer. ``plain``: a JSON answer without ``Content-Type`` and ``request-id``,
+    with a repeated header, a cookie and a cache header.
     """
 
     def __init__(self, mode: str) -> None:
