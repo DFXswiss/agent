@@ -150,12 +150,12 @@ OWN_BEFORE = (
     " AND s.bucket <= %(since)s AND s.at < %(since)s ORDER BY s.bucket DESC LIMIT 1) b"
     f" WHERE c.owner_id = %(user)s AND c.kind = 'claude_subscription' AND {_IDS.format(column='c.id')} ORDER BY c.id"
 )
+"""Per own record its newest sample before the span (through the primary key, one row each)."""
 OWN_IDS = (
     "SELECT id FROM hub.credential WHERE owner_id = %s AND kind = 'claude_subscription'"
     " AND (%s::uuid IS NULL OR id > %s::uuid) ORDER BY id"
 )
 """The IDs of the own records after a cursor (None: all), by ID: the order of the answer and of its pages."""
-"""Per own record its newest sample before the span (through the primary key, one row each)."""
 OPERATOR_BEFORE = (
     f"SELECT DISTINCT ON (f.label) f.label, b.at, b.entry FROM ({CURRENT_FILES}) f"
     " CROSS JOIN LATERAL (SELECT o.at, o.entry FROM hub.operator_sample o WHERE o.device_id = f.device_id"

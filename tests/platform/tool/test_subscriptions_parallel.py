@@ -215,8 +215,8 @@ def test_add_many_takes_two_hundred_and_paces_its_reads(
     tool: Tool, hub: HubFake, account: User, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """2026-12-04: one batch holds every subscription a user may hold (200; 201 entries are refused before anything is
-    sent, below); the rounds that follow the open logins are spaced so that the reads stay within `READS_PER_MINUTE`
-    (200 open logins: one round every 40 s instead of every `POLL_S`)."""
+    sent, below); the starts and the rounds that follow the open logins are spaced so that the requests stay within
+    `REQUESTS_PER_MINUTE` (a start every 0.4 s; 200 open logins: one round every 40 s instead of every `POLL_S`)."""
     parallel_device(tool, hub, account)
     slept: list[float] = []
     monkeypatch.setattr(subscriptions, "time", SimpleNamespace(monotonic=time.monotonic, sleep=slept.append))
@@ -227,14 +227,57 @@ def test_add_many_takes_two_hundred_and_paces_its_reads(
     assert [row["name"] for row in rows] == [f"sub-{index}" for index in range(200)]
     assert {row["step"] for row in rows} == {"waiting"}
     assert len(relay(hub).requests) == 200
-    assert slept
-    assert set(slept) == {200 * 60 / subscriptions.READS_PER_MINUTE} == {40.0}
-    # few open logins: the poll interval of before (2 s)
+    per_minute = subscriptions.REQUESTS_PER_MINUTE
+    assert slept[:199] == [subscriptions.START_REQUESTS * 60 / per_minute] * 199 == [0.4] * 199
+    assert slept[199:]
+    assert set(slept[199:]) == {200 * 60 / per_minute} == {40.0}
+    # one entry: no pause before its start, and few open logins are read at the poll interval of before (2 s)
     monkeypatch.setattr(devicereq, "POLL_S", 2.0)
     slept.clear()
     tool.run("subscriptions", "add-many", "--file", "-", "--wait", "1", stdin=json.dumps([{"name": "one"}]))
     assert slept
     assert set(slept) == {2.0}
+
+
+def test_add_many_waits_when_the_hub_limits_its_rate(
+    tool: Tool, hub: HubFake, account: User, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A read the hub refuses for the rate (`429 rate_limited`) waits as the hub says (`Retry-After`, else 1 s) and is
+    read again in the next round; the other logins go on, and a login never read is shown waiting. Another refusal
+    still ends the command."""
+    parallel_device(tool, hub, account)
+    slept: list[float] = []
+    monkeypatch.setattr(subscriptions, "time", SimpleNamespace(monotonic=time.monotonic, sleep=slept.append))
+    index = next(
+        place
+        for place, (method, pattern, _handler) in enumerate(hub.routes)
+        if method == "GET" and pattern.startswith("/v1/device-requests/")
+    )
+    method, pattern, view = hub.routes[index]
+    refusals: list[tuple[int, Json]] = []
+
+    def limited(request: Any, body: Any, **groups: str) -> tuple[int, Any]:
+        return refusals.pop(0) if refusals else view(request, body, **groups)
+
+    hub.routes[index] = (method, pattern, limited)
+    done = ({"step": "done", "email": "x@example.com"}, True)
+    relay(hub).script["claude.login"] = [[done], [done]]
+    refusals[:] = [(429, {"error": "rate_limited"})] * 2
+    entries = json.dumps([{"name": "one"}, {"name": "two"}])
+    code, found = tool.run("subscriptions", "add-many", "--file", "-", "--wait", "5", stdin=entries)
+    assert code == 0, found
+    assert [row["step"] for row in found["subscriptions"]] == ["done", "done"]
+    assert slept.count(1.0) == 2
+    # the deadline passes while the hub still refuses: the login is shown waiting, with the command that follows it
+    refusals[:] = [(429, {"error": "rate_limited"})] * 1000
+    found = tool.run("subscriptions", "add-many", "--file", "-", "--wait", "0", stdin=json.dumps([{"name": "x"}]))[1]
+    [row] = found["subscriptions"]
+    assert row["step"] == "waiting"
+    assert row["next"] == f"agent-platform subscriptions check --request {row['request_id']}"
+    # another refusal ends the command
+    refusals[:] = [(403, {"error": "forbidden"})]
+    failed = tool.run("subscriptions", "add-many", "--file", "-", "--wait", "5", stdin=json.dumps([{"name": "y"}]))[1]
+    assert (failed["error"], failed["hub_error"]) == ("hub_refused", "forbidden")
 
 
 @pytest.mark.parametrize(

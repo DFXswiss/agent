@@ -69,8 +69,9 @@ subscription as the plaintext `slot`, so logins of different subscriptions do no
   account?}`; a mailbox or a registration means the automatic login.
 - `subscriptions add-many --file F` (`-` = stdin): a JSON list of at most `MAX_MANY` (200) entries with the same
   fields (`name`, `note`, `email`, `automatic`, `mailbox`, `orgs`, `account`), all checked before anything is sent;
-  then every login starts at once and the tool follows them up to `--wait` seconds, its rounds of reads paced to
-  `READS_PER_MINUTE`: one result per subscription with its step and `next`.
+  then every login starts and the tool follows them up to `--wait` seconds, its starts and rounds of reads paced to
+  `REQUESTS_PER_MINUTE` (a read the hub refuses for the rate waits and is read again): one result per subscription
+  with its step and `next`.
 - `subscriptions mailbox --id (... | --clear | --check)`: set or remove the own mailbox of a further subscription, or
   let a device check it (`mailbox.check {subscription_id}`); `list` shows its address (`mailbox`), never the
   password. The new login of a record with its own mailbox goes only to such a device as well.
@@ -154,9 +155,12 @@ ENTRY_FIELDS = frozenset({"name", "note", "email", "automatic", "mailbox", "orgs
 ACCOUNT_FIELDS = frozenset({"name", "birth_date", "consents"})
 MAX_MANY = 200
 """At most this many entries of `add-many` (the subscriptions a user may hold, `agent_hub.credentials.records`)."""
-READS_PER_MINUTE = 300
-"""The reads of the open logins of `add-many` per minute at most: half of what the hub allows an agent or a browser
-session (`agent_hub.http.limits.SESSION_PER_MINUTE`), so 200 logins followed at once leave room for the rest."""
+REQUESTS_PER_MINUTE = 300
+"""The requests of `add-many` per minute at most, its starts and its reads of the open logins: half of what the hub
+allows an agent or a browser session (`agent_hub.http.limits.SESSION_PER_MINUTE`, a bucket of 600 that refills 10 a
+second), so 200 logins started and followed leave room for the rest."""
+START_REQUESTS = 2
+"""The requests of one start at most: the record written first (`PUT /v1/subscriptions/{id}`) and the login."""
 MAX_FILE = 1024 * 1024
 STEPS = frozenset({"authorize", "verify", "done", "failed"})
 Target = tuple[str, Keys, bool]
@@ -690,14 +694,32 @@ def _entries(args: Any, context: Context) -> list[dict[str, Any]]:
     return entries
 
 
+def _followed(record_id: str, prepared: dict[str, Any], found: dict[str, Any]) -> dict[str, Any]:
+    """The result of one login of `add-many` as it was read last."""
+    result = {
+        "subscription_id": record_id,
+        "request_id": prepared["id"],
+        "device_id": prepared["device"],
+        **_shown(found),
+    }
+    step = _next(prepared["id"], found)
+    if step is not None:
+        result["next"] = step
+    return result
+
+
 def add_many(account: Account, args: Any, context: Context) -> dict[str, Any]:
-    """Several subscriptions at once (ADR-100 section 2): every login starts before any is followed."""
+    """Several subscriptions at once (ADR-100 section 2): every login starts before any is followed; the starts and
+    the rounds of reads are paced to `REQUESTS_PER_MINUTE`, and a read the hub refuses for the rate (`rate_limited`)
+    waits its `retry_after` and is read again in the next round."""
     _wait_option(args)
     entries = _entries(args, context)
     target = _device(account, args.device, parallel=True)
     started: list[tuple[str, dict[str, Any], dict[str, Any] | None]] = []
     results: dict[str, dict[str, Any]] = {}
-    for entry in entries:
+    for index, entry in enumerate(entries):
+        if index:
+            time.sleep(START_REQUESTS * 60 / REQUESTS_PER_MINUTE)
         record_id = uuid7()
         try:
             started.append((record_id, entry, _start(account, target, record_id, entry)))
@@ -710,21 +732,21 @@ def add_many(account: Account, args: Any, context: Context) -> dict[str, Any]:
         for record_id, _entry, prepared in started:
             if prepared is None or (record_id in results and results[record_id]["step"] in ("done", "failed")):
                 continue
-            found = progress(read(account, prepared))
-            results[record_id] = {
-                "subscription_id": record_id,
-                "request_id": prepared["id"],
-                "device_id": prepared["device"],
-                **_shown(found),
-            }
-            step = _next(prepared["id"], found)
-            if step is not None:
-                results[record_id]["next"] = step
+            try:
+                found = progress(read(account, prepared))
+            except PlatformError as error:
+                if error.fields.get("hub_error") != "rate_limited":
+                    raise
+                time.sleep(float(error.fields.get("retry_after", 1)))
+                results.setdefault(record_id, _followed(record_id, prepared, {"step": "waiting"}))
+                open_ones += 1
+                continue
+            results[record_id] = _followed(record_id, prepared, found)
             open_ones += found["step"] not in STEPS
         if open_ones == 0 or time.monotonic() >= deadline:
             break
-        # one round reads every open login: rounds far enough apart to stay within `READS_PER_MINUTE`
-        time.sleep(max(devicereq.POLL_S, open_ones * 60 / READS_PER_MINUTE))
+        # one round reads every open login: rounds far enough apart to stay within `REQUESTS_PER_MINUTE`
+        time.sleep(max(devicereq.POLL_S, open_ones * 60 / REQUESTS_PER_MINUTE))
     return {"subscriptions": [{"name": entry["name"], **results[record_id]} for record_id, entry, _prepared in started]}
 
 
