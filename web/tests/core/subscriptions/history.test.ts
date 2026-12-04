@@ -178,6 +178,15 @@ describe('parseHistory', () => {
     expect(found.records.get('b')).toEqual([]);
   });
 
+  it('counts the samples of the subscriptions of other owners like the own records (ADR-528)', () => {
+    const shared = { id: 'theirs', samples: [sample(T - 5 * MIN, [win('five_hour', 40)])] };
+    const found = parseHistory({ subscriptions: [], shared: [shared, { id: 'a' }], operator: [] }, WINDOW, []);
+    expect([...found.records.keys()]).toEqual(['theirs', 'a']);
+    expect(found.records.get('theirs')!.map((item) => item.at)).toEqual([T - 5 * MIN]);
+    // an older hub sends none; a malformed one is none
+    expect(parseHistory({ subscriptions: [], shared: 'x', operator: [] }, WINDOW, []).records.size).toBe(0);
+  });
+
   it('keeps the token files of granted organizations, the newest per step', () => {
     const files = (label: string, ...ats: number[]) => ({
       label,

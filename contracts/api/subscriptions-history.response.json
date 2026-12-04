@@ -40,6 +40,30 @@
       "minItems": 0,
       "maxItems": 40
     },
+    "shared": {
+      "type": "array",
+      "description": "ADR-528: the same of every subscription of another owner the caller's sessions may use (the scope of shared in GET /v1/me/subscriptions), by ID, each reading without its measuring device; absent from an older hub",
+      "items": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "$ref": "../common.json#/$defs/uuid"
+          },
+          "samples": {
+            "type": "array",
+            "items": {
+              "$ref": "#/$defs/shared_sample"
+            },
+            "minItems": 1,
+            "maxItems": 401
+          }
+        },
+        "required": ["id", "samples"],
+        "additionalProperties": false
+      },
+      "minItems": 0,
+      "maxItems": 100
+    },
     "operator": {
       "type": "array",
       "description": "per organization the caller is an active member of and the platform log grants the operator's subscriptions (by ID): the token files of its active platform devices with a sample in the span or before it, only those of the devices' current snapshots (the files the page lists), by label",
@@ -93,6 +117,26 @@
         },
         "reading": {
           "$ref": "objects.json#/$defs/subscription_reading"
+        },
+        "state": {
+          "$ref": "objects.json#/$defs/subscription_state"
+        },
+        "fable_state": {
+          "$ref": "objects.json#/$defs/subscription_fable_state"
+        }
+      },
+      "required": ["at", "reading", "state", "fable_state"],
+      "additionalProperties": false
+    },
+    "shared_sample": {
+      "type": "object",
+      "description": "ADR-528: one measurement of another owner's subscription record, as sample, its reading without the measuring device",
+      "properties": {
+        "at": {
+          "$ref": "../common.json#/$defs/time"
+        },
+        "reading": {
+          "$ref": "objects.json#/$defs/shared_subscription_reading"
         },
         "state": {
           "$ref": "objects.json#/$defs/subscription_state"

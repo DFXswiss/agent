@@ -1,0 +1,94 @@
+# ADR-528: "My subscriptions" shows every subscription my tasks may use
+
+Status: Accepted (2026-12-03)
+
+- [KONZEPT](../KONZEPT.md): [E-30](../KONZEPT.md#e-30), [E-31](../KONZEPT.md#e-31), [E-04](../KONZEPT.md#e-04)
+- Deviates from DESIGN.md: no
+- Summary: `GET /v1/me/subscriptions` and its history also give, as `shared`, every subscription of another owner the caller's sessions may use (the operator's pool, an organization's share) - named by its ID only, with its reading, the hub's states, the caller's own use and tasks, never its owner; the page "My subscriptions" counts them in "DFX Workspace" and lists them apart, `agent-platform subscriptions list` shows them under `shared`
+
+Extends [ADR-091](091-subscriptions-at-a-glance.md) (the page and its one count) and
+[ADR-103](103-subscription-usage-per-person.md) (the use per person) on the use of
+[ADR-090](090-every-subscription-logged-in-centrally.md) §3.
+
+## Context
+
+A user saw on "My subscriptions" and in `agent-platform subscriptions list` only the subscriptions they own. Their
+sessions mostly run on subscriptions owned by somebody else: the operator's pool and the shares of their
+organizations. On 2026-12-03 a user saw "1 subscription, usable now: 1 of 1, net 20% free" for their own subscription,
+while `subscriptions usage` showed their sessions on about twenty subscriptions of the operator. Where their quota
+comes from and how much of it is left was not visible. ADR-091 §5 ("Only the owner") and ADR-103 §3 (another person's
+subscription only when the caller used it in the span) were the reasons.
+
+The user decided (2026-12-03):
+
+1. Both the web page and the agent tool (`subscriptions list`, and `usage` where it fits) show them.
+2. Per subscription of another owner: a label or stable short ID (no owner address, never a token), what is left of the
+   5 hours and the week with their resets, which of the user's tasks and sessions use it, and the user's estimated
+   share.
+3. Scope: every subscription the user's sessions **may** use (the operator's pool and the organizations' shares), not
+   only those used in the current window; the headline "net free" and "usable now x of y" count them too; the own
+   subscriptions stay visibly apart.
+
+## Decision
+
+1. **Scope: the rule of the use, on the hub's mirror** (`agent_hub.subscriptions.shared.usable_by`). A further
+   `claude_subscription` record of another owner is listed when its use mirror (`hub.subscription_use`) names an
+   organization the caller is an active member of, or puts it into the operator's pool while the verified platform log
+   grants the operator's subscriptions to one of those organizations and the owner holds the platform role `operator`
+   there - the rule the runner applies to the sealed use (ADR-090 §3). The hub knows only the mirror. The runner's check
+   (`Pool.allowed` / `Pool.allows` of `agent_runner.model.operator`) has another job: on one device it decides whether
+   one session may bind one opened record, by the sealed use and the device's own fallback list of organizations,
+   neither of which the hub has; so the hub cannot call it. A mirror that
+   claims more than the sealed use lists a subscription the runner then refuses. Nothing is listed that no session of
+   the caller could use: no primary record of another person, no record "measure only", no use of another
+   organization. The user's model access setting (`own` first, fallbacks) is not part of the scope: it decides the
+   order, not what may be used.
+   The answer lists at most 100 of them, the newest changes first (`MAX_SHARED`, ADR-086 §2), and says so with
+   `shared_truncated` when the bound left some out; the page then notes that only the 100 most recently changed are
+   listed and counted, and `subscriptions list` gives the flag. The page shows them in a plain list, which that bound
+   keeps small (ADR-086 §1).
+2. **What is shown: numbers, never the owner.** `shared` of `GET /v1/me/subscriptions`, per subscription: its record ID
+   (the tool's label is `shared-` and its last eight characters, the random part of the UUIDv7; the page names it
+   "Shared subscription" with its ID as a small second line, `NoName` of ADR-073, which keeps ID fragments off the
+   main line of a screen), `via` (the pool, and only the caller's organizations its use names), its newest
+   reading **without the measuring device**, the hub's `state` and `fable_state` by the rule of a further subscription
+   (ADR-081 §6), `mine` - per running window (`five_hour`, `week`, as ADR-103 §2 defines them) the caller's own
+   requests, tokens, sessions, share of the tokens and estimated share of the quota (zero without use) - and `tasks`,
+   the caller's tasks (with their organization, for the link) and their sessions on it in the running week, the newest
+   use first. No owner ID, no name, no note, no address, no device, nothing of other people but the measured
+   percentage of the whole subscription, which the provider reports for everybody together. The record itself
+   (`GET /v1/subscriptions/{id}`) stays the owner's: the sealed name and use are never opened by anyone else.
+3. **The history counts them.** `GET /v1/me/subscriptions/history` gives the samples of the same subscriptions as
+   `shared` (readings without the device), so the chart "net free" (ADR-091 §3c) and its preview stay the figure the
+   page shows.
+4. **Web.** The rows join "DFX Workspace" (their use is never "measure only"): the headline "net free", "usable now x of
+   y" and the next release count them like the own ones (ADR-091 §3b stays the one count). On level 2 they follow the
+   own subscriptions apart, under "Used by your tasks, owned by others"; level 3 shows their windows as for every
+   subscription and, on the page, the user's use per window and the tasks, each the task link of the pull requests
+   (`TaskLink`: its verified title, a link to its page). Nothing is shown twice (06-web.md §12.3b).
+5. **Agent tool.** `subscriptions list` gives `shared` beside `subscriptions` (label, use, the last reading as for an
+   own one without the device, state, `mine`, `tasks`); `subscriptions usage` names a subscription of `shared` by the
+   same label and leaves its `owner_id` out; the page's sub-page "Who used how much" names it like the page, "Shared
+   subscription" with its ID as a second line (its rows come from the same list); another person's own subscription there (a task of theirs the user wrote in) stays named
+   by its owner, as ADR-103 §3 decided; `subscriptions history` counts them in `workspace`, as the page.
+
+## Consequences
+
+- ADR-091 §5 ("Only the owner") is narrowed: the owner alone sees name, address, note, use and the people of an own
+  subscription; a person whose sessions may use it sees its ID, its quota and their own use.
+- A user who is a member of an organization learns how many subscriptions the operator's pool and the shares of the
+  organization hold and how full they are. That is the information the decision asks for; it names no person.
+- The token files of the platform devices (ADR-052) stay visible to the holder of the role `operator` only: they have no
+  record ID to label them by, and they are being replaced by records (ADR-091 §3b).
+- An older hub sends no `shared`: the page and the tool show the own subscriptions only, as before.
+- The answer of `GET /v1/me/subscriptions/usage` (ADR-103) keeps its `owner_id` of a subscription the caller used: its
+  contract requires it and older clients read it. That is no new information (ADR-103 §3 gave it before this decision);
+  the page and the tool show a subscription of `shared` by its ID (the tool's label, the page's second line).
+
+## Alternatives considered
+
+- A new endpoint for the shared subscriptions: the page and the tool read `GET /v1/me/subscriptions` already; one more
+  read per minute and a second scope to keep in step with the history for the same job.
+- Only the subscriptions used in the current window (the scope of `GET /v1/me/subscriptions/usage`): refused by the
+  decision (3) - the headline must say what the sessions may still use.
+- Naming the owner: refused by the decision (2).

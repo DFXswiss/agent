@@ -159,7 +159,9 @@ export function parseHistory(body: unknown, window: SeriesWindow, granted: reado
     throw new HubError('unavailable', 200);
   }
   const records = new Map<string, RecordSample[]>();
-  for (const item of body.subscriptions) {
+  // the subscriptions of other owners the user's sessions may use count like the own records (ADR-528; none from an
+  // older hub)
+  for (const item of [...body.subscriptions, ...(Array.isArray(body.shared) ? body.shared : [])]) {
     if (!isRecord(item) || typeof item.id !== 'string' || records.has(item.id)) continue;
     records.set(
       item.id,

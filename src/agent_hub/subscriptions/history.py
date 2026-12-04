@@ -28,7 +28,9 @@ browser computes the figure for every point of the chart with the code of the pa
   into steps from `since`; per subscription first its newest sample before the span (when there is one: the page counts
   every subscription with its newest reading, also an older one), then the newest sample of each step with a
   measurement (`at` in the span), oldest first. `subscriptions`: the caller's own records (rights and scope of `GET
-  /v1/me/subscriptions`), by ID. `operator`: per organization the caller is an active member of
+  /v1/me/subscriptions`), by ID. `shared` (ADR-528): the same of every subscription of another owner the caller's
+  sessions may use (`agent_hub.subscriptions.shared.usable_by`, the scope of `shared` in `GET /v1/me/subscriptions`),
+  by ID, each reading without its measuring device. `operator`: per organization the caller is an active member of
   (`agent_hub.orgs.logs.member_orgs`) and the verified platform log grants the operator's subscriptions, the token files
   of its active platform devices (the scope of `GET /v1/orgs/{org}/quotas`) per label, the newest read of its devices
   per step (a file never read only without a read one, as the page keeps the newest read), only for the files of the
@@ -58,6 +60,7 @@ from agent_hub.log.platform import PlatformState
 from agent_hub.models.quotas import OPERATOR_DEVICES, operator_entry, own_usage, subscription_usage
 from agent_hub.monitoring.rollup import BUCKET_SECONDS, ROLLUP_RETENTION, bucket_start
 from agent_hub.orgs.logs import member_orgs
+from agent_hub.subscriptions.shared import usable_by, without_device
 from agent_hub.subscriptions.store import reading_of
 
 Connection = psycopg.Connection[Any]
@@ -84,14 +87,19 @@ IN_SPAN = (
     " {table}.at >= %(since)s AND {table}.at < %(until)s"
     " AND {table}.bucket >= %(since)s - make_interval(secs => %(sample)s) AND {table}.bucket < %(until)s"
 )
-OWN_SAMPLES = (
+RECORD_SAMPLES = (
     "SELECT s.credential_id, s.at, s.reading, s.state, s.fable_state FROM hub.subscription_sample s JOIN ("
-    f"SELECT p.credential_id, max(p.bucket) AS bucket FROM hub.subscription_sample p WHERE p.owner_id = %(user)s"
+    "SELECT p.credential_id, max(p.bucket) AS bucket FROM hub.subscription_sample p WHERE p.{which}"
     f" AND{IN_SPAN.format(table='p')} GROUP BY p.credential_id, {STEP_OF.format(table='p')}) n"
     " ON s.credential_id = n.credential_id AND s.bucket = n.bucket ORDER BY s.credential_id, s.at"
 )
-"""Per own record the newest sample of each step: one row per bucket, so the newest bucket of a step holds its newest
-measurement; chosen on the keys alone, the payload joined through the primary key."""
+"""Per record (`which`: the caller's own, or the shared ones by ID) the newest sample of each step: one row per bucket,
+so the newest bucket of a step holds its newest measurement; chosen on the keys alone, the payload joined through the
+primary key."""
+OWN = "owner_id = %(user)s"
+SHARED = "credential_id = ANY(%(ids)s::uuid[])"
+OWN_SAMPLES = RECORD_SAMPLES.replace("{which}", OWN)
+SHARED_SAMPLES = RECORD_SAMPLES.replace("{which}", SHARED)
 CURRENT_FILES = (
     "SELECT q.device_id, e.value->>'name' AS label FROM hub.operator_quota q CROSS JOIN LATERAL"
     f" jsonb_array_elements(q.snapshot) e WHERE q.device_id IN ({OPERATOR_DEVICES.replace('%s', '%(org)s')})"
@@ -124,13 +132,16 @@ PRUNE_OPERATOR = (
     " AND e.value->>'name' = o.label))"
 )
 """The same per device and token file: the newest stays while the device's current snapshot lists the file."""
-OWN_BEFORE = (
+RECORD_BEFORE = (
     "SELECT c.id, b.at, b.reading, b.state, b.fable_state FROM hub.credential c CROSS JOIN LATERAL ("
     "SELECT s.at, s.reading, s.state, s.fable_state FROM hub.subscription_sample s WHERE s.credential_id = c.id"
     " AND s.bucket <= %(since)s AND s.at < %(since)s ORDER BY s.bucket DESC LIMIT 1) b"
-    " WHERE c.owner_id = %(user)s AND c.kind = 'claude_subscription' ORDER BY c.id"
+    " WHERE c.{which} AND c.kind = 'claude_subscription' ORDER BY c.id"
 )
-"""Per own record its newest sample before the span (through the primary key, one row each)."""
+"""Per record (`which`, as `RECORD_SAMPLES`) its newest sample before the span (through the primary key, one row
+each)."""
+OWN_BEFORE = RECORD_BEFORE.replace("{which}", OWN)
+SHARED_BEFORE = RECORD_BEFORE.replace("{which}", SHARED.replace("credential_id", "id"))
 OPERATOR_BEFORE = (
     f"SELECT DISTINCT ON (f.label) f.label, b.at, b.entry FROM ({CURRENT_FILES}) f"
     " CROSS JOIN LATERAL (SELECT o.at, o.entry FROM hub.operator_sample o WHERE o.device_id = f.device_id"
@@ -241,14 +252,27 @@ def _params(query: Query, **more: Any) -> dict[str, Any]:
     return {"since": query.since, "until": query.until, "step": query.step, "sample": SAMPLE_SECONDS, **more}
 
 
-def _own(connection: Connection, user: UUID, query: Query) -> list[dict[str, Any]]:
+def _records(
+    connection: Connection, statements: tuple[str, str], params: dict[str, Any], *, own: bool
+) -> list[dict[str, Any]]:
+    """The samples of the records `statements` choose, by ID; the reading of another owner's record without its
+    measuring device (`agent_hub.subscriptions.shared.without_device`)."""
     found: dict[str, list[dict[str, Any]]] = {}
-    params = _params(query, user=user)
-    for statement in (OWN_BEFORE, OWN_SAMPLES):
+    for statement in statements:
         for record, at, reading, state, fable in connection.execute(statement, params):
-            sample = {"at": format_time(at), "reading": reading, "state": state, "fable_state": fable}
+            shown = reading if own else without_device(reading)
+            sample = {"at": format_time(at), "reading": shown, "state": state, "fable_state": fable}
             found.setdefault(str(record), []).append(sample)
     return [{"id": record, "samples": found[record]} for record in sorted(found)]
+
+
+def _own(connection: Connection, user: UUID, query: Query) -> list[dict[str, Any]]:
+    return _records(connection, (OWN_BEFORE, OWN_SAMPLES), _params(query, user=user), own=True)
+
+
+def _shared(connection: Connection, user: UUID, query: Query, platform: PlatformState | None) -> list[dict[str, Any]]:
+    ids = [found.id for found in usable_by(connection, user, platform).found]
+    return _records(connection, (SHARED_BEFORE, SHARED_SAMPLES), _params(query, ids=ids), own=False)
 
 
 def fable_floor(entry: dict[str, Any]) -> dict[str, Any]:
@@ -295,5 +319,6 @@ def answer(connection: Connection, user: UUID, query: Query, platform: PlatformS
         "until": format_time(query.until),
         "step": query.step,
         "subscriptions": _own(connection, user, query),
+        "shared": _shared(connection, user, query, platform),
         "operator": [{"org_id": str(org), "subscriptions": _operator(connection, org, query)} for org in granted],
     }

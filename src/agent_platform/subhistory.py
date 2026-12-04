@@ -4,7 +4,8 @@
 `subscriptions history [--range 1h|5h|24h|7d|30d|90d] [--fable] [--preview]` reads `GET /v1/me/subscriptions/history`
 for the range (steps of the web: 1, 5, 24 h in 5 min, 7 days in 30 min, 30 days in 2 h, 90 days in 6 h; the window
 ends with the step that holds now) and computes, as the web does, per step, category and provider the mean of the one
-figure of the subscriptions listed by `subscriptions list` (`net` of the page: per subscription the product of the
+figure of the subscriptions listed by `subscriptions list`, its `shared` ones included (ADR-528), (`net` of the page:
+per subscription the product of the
 shares left of its counted windows - 5 hours and week, with `--fable` 5 hours and the fuller of the week and the week
 of Fable -, 0 % while the hub's state counts it as not usable; one without a measurement and an unreadable one count in
 no total). The categories are those of the page: `workspace` ("DFX Workspace", every subscription sessions may use)
@@ -15,7 +16,9 @@ its end, now for the step that holds now - is `null` (a gap); a record used up u
 counts as usable again, as the page's list computes it. The token files of the organizations the verified platform log
 grants the operator's subscriptions count for the holder of the platform role `operator` (a file named like an own
 subscription - its record's own name, the primary one's sealed name - is that subscription, as on the page). The
-answer: the range, its span and step, and per category that holds a subscription and provider (`lines`) its points
+answer: the range, its span and step, `shared_truncated` of `subscriptions list` (the lines count at most the hub's
+bound of subscriptions of other owners, ADR-528), and per category that holds a subscription and provider (`lines`)
+its points
 `{at, free_percent}` (the start of the step); with `--preview` also `preview`, how each line recovers over the next 7
 days without further use (ADR-091 §3d, `agent_platform.subpreview`), from the same read. A malformed answer of the hub
 is `response_invalid`.
@@ -281,10 +284,14 @@ def _files(account: Account, answer: dict[str, Any], step: int, since: int) -> d
 def parsed(
     account: Account, answer: dict[str, Any], step: int, since: int
 ) -> tuple[dict[str, list[dict[str, Any]]], dict[str, list[dict[str, Any]]]]:
-    """The samples of the answer, oldest first: per record (`record_sample`) and per token file (`_files`)."""
+    """The samples of the answer, oldest first: per record (`record_sample`) - the own ones and those of other owners
+    the user's sessions may use (`shared`, ADR-528; none from an older hub) - and per token file (`_files`)."""
+    shared = answer.get("shared", [])
+    if not isinstance(shared, list):
+        raise unverified("response_invalid")
     records = {
         str(item.get("id")): sorted(map(record_sample, item.get("samples") or []), key=lambda found: found["at"])
-        for item in answer["subscriptions"]
+        for item in [*answer["subscriptions"], *shared]
         if isinstance(item, dict)
     }
     return records, _files(account, answer, step, since)
@@ -324,7 +331,10 @@ def history(account: Account, range_id: str, fable: bool, ahead: bool) -> dict[s
     if not isinstance(answer.get("subscriptions"), list):
         raise unverified("response_invalid")
     records, files = parsed(account, answer, step, since)
-    entries = overview(account)["subscriptions"] if records or files else []
+    empty: dict[str, Any] = {"subscriptions": [], "shared": [], "shared_truncated": False}
+    listed = overview(account) if records or files else empty
+    # the subscriptions of other owners the user's sessions may use count in `workspace`, as on the page (ADR-528)
+    entries = [*listed["subscriptions"], *listed["shared"]]
     rows = rows_of(entries, records, files)
     lines = []
     for category in CATEGORIES:
@@ -334,7 +344,15 @@ def history(account: Account, range_id: str, fable: bool, ahead: bool) -> dict[s
             ]
             lines.append({"category": category, "provider": PROVIDER[0], "name": PROVIDER[1], "points": points})
     span = {"since": _text(since), "until": _text(until), "step": step}
-    result: dict[str, Any] = {"range": range_id, **span, "fable": fable, "lines": lines}
+    # the lines count at most the hub's bound of shared subscriptions: said as `list` says it (ADR-086 section 2)
+    shared_truncated = listed["shared_truncated"]
+    result: dict[str, Any] = {
+        "range": range_id,
+        **span,
+        "fable": fable,
+        "lines": lines,
+        "shared_truncated": shared_truncated,
+    }
     if ahead:
         # the preview of the next 7 days from the same rows (ADR-091 section 3d, `subpreview`)
         result["preview"] = subpreview.preview(rows, fable=fable, now=now)
