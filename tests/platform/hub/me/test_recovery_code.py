@@ -17,7 +17,8 @@ from agent_hub.crypto.bundle import RECOVERY_SLOT, open_bundle, seal_bundle
 from agent_hub.crypto.kdf import kek_from_recovery_code
 from agent_hub.crypto.recovery import format_recovery_code, generate_recovery_code, recovery_id
 from tests.platform.hub.auth.authenticator import FLAG_UP, Account, FakeBrowser, seed_invite
-from tests.platform.hub.auth.test_passkeys_manage import add_passkey
+from tests.platform.hub.auth.test_passkeys_manage import add_passkey, assertion
+from tests.platform.hub.auth.test_passkeys_manage import proof_begin as begin
 from tests.platform.hub.conftest import HubHarness, SignedClient
 
 NO_CONTRACT = {"contract": False}
@@ -36,26 +37,6 @@ def account(browser: FakeBrowser) -> Account:
 @pytest.fixture
 def client(browser: FakeBrowser, account: Account) -> SignedClient:
     return browser.client(browser.login(account))
-
-
-def begin(client: SignedClient) -> dict[str, Any]:
-    response = client.post("/v1/me/recovery/begin", json={})
-    assert response.status_code == 200, response.text
-    body: dict[str, Any] = response.json()
-    return body
-
-
-def assertion(browser: FakeBrowser, credential_id: bytes, started: dict[str, Any], **get: Any) -> dict[str, str]:
-    """`get()` over the ceremony challenge with the passkey `credential_id`."""
-    challenge = b64url_decode(started["challenge"]) or b""
-    signed = browser.authenticator.get(credential_id, challenge, **get)
-    return {
-        "ceremony_id": started["ceremony_id"],
-        "credential_id": b64url_encode(credential_id),
-        "authenticator_data": b64url_encode(signed["authenticator_data"]),
-        "client_data_json": b64url_encode(signed["client_data_json"]),
-        "signature": b64url_encode(signed["signature"]),
-    }
 
 
 def new_slot(account: Account) -> tuple[bytes, dict[str, str]]:

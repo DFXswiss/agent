@@ -327,8 +327,9 @@ passkey without PRF is kept with a passphrase instead of refused.
 
 ### 3.6 Passkeys in `/settings`
 
-List (`GET /v1/me`: created, last used, `prf_seen`), "Add passkey" (`04-crypto.md` §5.6; option "on another device"
-uses the platform's hybrid/QR UI of `create()`; a passkey without PRF output is removed again, §3.3), "Remove" (`DELETE /v1/passkeys/{id}`; disabled for the last one,
+List (`GET /v1/me`: created, last used, `prf_seen`), "Add passkey" (`04-crypto.md` §5.6: first a confirmation with an
+existing passkey, `get()` over the challenge of `POST /v1/me/recovery/begin`, then `create()`; option "on another
+device" uses the platform's hybrid/QR UI of `create()`; a passkey without PRF output is removed again, §3.3), "Remove" (`DELETE /v1/passkeys/{id}`; disabled for the last one,
 `last_passkey`). With ADR-563 this section becomes "Sign-in methods" (§3.7).
 
 ### 3.7 Sign-in methods **(new, ADR-563, rule E-55; built by AUTH-04 … AUTH-06)**

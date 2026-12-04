@@ -22,6 +22,7 @@
   "unnamed.task": "…",
   "unnamed.subject": "Someone",
   "text.agent.passkey_removed": "Agent “{agent}” removed a passkey",
+  "text.agent.passkey_added": "A passkey was added to your account",
   "text.agent.recovery_replaced": "Agent “{agent}” replaced the recovery code",
   "text.agent.recovery_finished": "Agent “{agent}” completed an account recovery",
   "text.agent.agent_revoked": "Agent “{agent}” disconnected an agent",

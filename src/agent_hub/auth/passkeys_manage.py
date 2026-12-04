@@ -1,9 +1,14 @@
 """Adding and removing passkeys of the signed-in user (03-api.md section 4.1, 04-crypto.md section 5.6).
 
-- `POST /v1/passkeys/register/begin {add: true}` (signed): `agent_hub.auth.register.begin` hands the request to
-  `begin_add`, which opens an `add_passkey` ceremony for the caller and answers `{ceremony_id, user_id, options}`
-  (the creation options exclude the user's active passkeys). `register/finish` adds the passkey (HUB-03, audited
-  `auth.passkey_add`); the browser then uploads the new passkey slot (`PUT /v1/me/bundles/passkey:<id>`).
+- `POST /v1/passkeys/register/begin {add: true, assertion}` (signed): `agent_hub.auth.register.begin` hands the
+  request to `begin_add`. A session alone may not add a passkey: `assertion` is a fresh assertion of an active passkey
+  of the caller over the challenge of a `POST /v1/me/recovery/begin` ceremony, checked exactly as for the replacement
+  of the recovery code (`agent_hub.me.recovery_code`, KOR-01: the caller's open, unexpired ceremony, consumed by this
+  one attempt, else `400 ceremony_invalid`; an active own passkey, else `credential_invalid`; the assertion like a
+  sign-in, counter included); without it `403 forbidden`. Only then `begin_add` opens an `add_passkey` ceremony for
+  the caller and answers `{ceremony_id, user_id, options}` (the creation options exclude the user's active passkeys).
+  `register/finish` adds the passkey (HUB-03, audited `auth.passkey_add`, notification `passkey_added`); the browser
+  then uploads the new passkey slot (`PUT /v1/me/bundles/passkey:<id>`).
 - `DELETE /v1/passkeys/{credential_id}` (signed): removes an active passkey of the caller (`removed_at`), deletes its
   identity-bundle slot and ends the browser sessions certified by it; the caller's last active passkey is refused
   (`403 last_passkey`), an unknown, foreign or removed passkey is `404 not_found`. The user's active passkeys are
@@ -24,6 +29,8 @@ from agent_hub.auth.keys import Principal
 from agent_hub.db.pool import transaction
 from agent_hub.errors import HubError
 from agent_hub.http.context import HubContext
+from agent_hub.me import recovery_code
+from agent_hub.me.recovery_code import RecoveryAssertion
 from agent_hub.notifications.rules import publish_rows
 
 
@@ -42,11 +49,18 @@ def active_passkeys(connection: Any, user_id: uuid.UUID, *, lock: bool = False) 
     return [bytes(row[0]) for row in rows]
 
 
-def begin_add(context: HubContext, principal: Principal) -> dict[str, Any]:
-    """`register/begin {add: true}` of a signed-in user."""
+def begin_add(context: HubContext, principal: Principal, assertion: RecoveryAssertion | None) -> dict[str, Any]:
+    """`register/begin {add: true, assertion}` of a signed-in user: the ceremony opens only after the assertion of an
+    active passkey of the caller verified (`403 forbidden` without one)."""
     user_id = _user(principal)
+    if assertion is None:
+        raise HubError("forbidden")
     now = context.clock()
-    with context.pool.connection() as connection:
+    proof = recovery_code.take(context, user_id, assertion, now)
+    with transaction(context.pool) as connection:
+        recovery_code.verify_assertion(
+            connection, context, user_id=user_id, assertion=assertion, ceremony=proof, now=now
+        )
         exclude = active_passkeys(connection, user_id)
     ceremony = create_ceremony(context.pool, kind="add_passkey", now=now, user_id=user_id)
     return {

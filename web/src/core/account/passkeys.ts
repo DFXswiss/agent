@@ -1,6 +1,7 @@
 // The passkeys of the signed-in user (06-web.md section 3.6, 04-crypto.md section 5.6, 03-api.md section 4.1): the list
-// of `GET /v1/me`, adding a passkey (signed `register/begin {add:true}`, `create()` with PRF, `register/finish`; the
-// caller then signs in restricted to the new credential and uploads its slot), removing one (`DELETE
+// of `GET /v1/me`, adding a passkey (a fresh assertion of an existing passkey, signed `register/begin {add:true,
+// assertion}`, `create()` with PRF, `register/finish`; the caller then signs in restricted to the new credential and
+// uploads its slot), removing one (`DELETE
 // /v1/passkeys/{id}`, refused for the last with `last_passkey`), and whether a recovery code exists at all (the
 // recovery slot is not the unset one of a registration without code, section 3.2, KOR-22).
 import { b64uDecode } from '../encoding/b64u';
@@ -12,7 +13,7 @@ import { creationOptions } from '../passkey/options';
 import { attestationJson } from '../passkey/response';
 import { isRecord } from '../registry';
 import { createCredential, type Credentials } from './ceremony';
-import type { SignedRequest } from './recover';
+import { freshAssertion, type SignedRequest } from './recover';
 
 /** One passkey of `GET /v1/me` → `passkeys`. */
 export interface PasskeyRow {
@@ -74,16 +75,20 @@ export function placeOptions(
 }
 
 /**
- * Registers a further passkey for `userId` (signed `register/begin {add:true}`, gesture, `register/finish`); returns
- * its b64u credential ID. A cancelled gesture rejects with `CeremonyCancelled`.
+ * Registers a further passkey for `userId`: a confirmation with an existing passkey (`freshAssertion`, restricted to
+ * `existing`, the b64u IDs of the account's passkeys, when known), signed `register/begin {add:true, assertion}`, the
+ * gesture of the new passkey, `register/finish`; returns its b64u credential ID. A cancelled gesture rejects with
+ * `CeremonyCancelled`.
  */
 export async function registerPasskey(
   request: SignedRequest,
   credentials: Credentials,
   userId: string,
   place: PasskeyPlace,
+  existing: readonly string[] = [],
 ): Promise<string> {
-  const begun = await request('POST', '/v1/passkeys/register/begin', { body: { add: true } });
+  const assertion = await freshAssertion(request, credentials, existing);
+  const begun = await request('POST', '/v1/passkeys/register/begin', { body: { add: true, assertion } });
   if (!isRecord(begun) || begun.user_id !== userId || typeof begun.ceremony_id !== 'string') {
     fail('header_invalid');
   }

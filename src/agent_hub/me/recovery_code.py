@@ -22,6 +22,10 @@ take the identity over. The replacement needs one of:
 
 Both replace `user_identity.recovery_id` (`409 id_conflict` when another user has it) and the slot, and are audited
 as `auth.recovery {step: "rotate"}`.
+
+The same fresh passkey assertion (`take`, `verify_assertion`) is what `POST /v1/passkeys/register/begin {add: true,
+assertion}` requires before a further passkey is added (`agent_hub.auth.passkeys_manage.begin_add`, 04-crypto.md
+section 5.6).
 """
 
 from __future__ import annotations

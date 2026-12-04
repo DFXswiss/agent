@@ -1,5 +1,6 @@
 // A fake WebAuthn authenticator for the account-flow tests (structurally a `Credentials`): `create()` makes a
-// credential with a random ID and a per-credential PRF secret, `get()` asserts with the last (or chosen) credential.
+// credential with a random ID and a per-credential PRF secret, `get()` asserts with the last (or chosen) credential,
+// among those of a non-empty `allowCredentials`.
 // PRF output = SHA-256(secret || prf input) – stable per credential like a real authenticator. Knobs: no PRF, a
 // cancelled ceremony (`NotAllowedError`/`AbortError`) or no credential at all, and `prfAtCreate = false` for an
 // authenticator that answers PRF at `get()` without reporting it at `create()`.
@@ -12,6 +13,14 @@ import type { Identity } from '../../../src/core/crypto/keys';
 export interface FakeCredential {
   readonly id: Uint8Array<ArrayBuffer>;
   readonly secret: Uint8Array<ArrayBuffer>;
+}
+
+/** A comparable text of a credential ID. */
+function idKey(source: BufferSource): string {
+  const bytes = ArrayBuffer.isView(source)
+    ? new Uint8Array(source.buffer, source.byteOffset, source.byteLength)
+    : new Uint8Array(source);
+  return Array.from(bytes).join(',');
 }
 
 export class FakeAuthenticator implements Credentials {
@@ -62,7 +71,10 @@ export class FakeAuthenticator implements Credentials {
     const refused = this.#refusal();
     if (refused !== null) return refused;
     this.lastGet = options.publicKey;
-    const credential = this.use ?? this.credentials[this.credentials.length - 1]!;
+    // like a real authenticator, a non-empty `allowCredentials` restricts the answer to the listed credentials
+    const allowed = (options.publicKey.allowCredentials ?? []).map((item) => idKey(item.id));
+    const matching = this.credentials.filter((item) => allowed.length === 0 || allowed.includes(idKey(item.id)));
+    const credential = this.use ?? matching.at(-1) ?? this.credentials[this.credentials.length - 1]!;
     const results = await this.#prf(credential, options.publicKey.extensions?.prf?.eval?.first);
     return {
       rawId: credential.id,

@@ -201,10 +201,45 @@ export async function replaceRecoveryCode(request: SignedRequest, prepared: NewR
   }
 }
 
+/** A fresh passkey assertion of the signed-in user, the field `assertion` of the request it authorises (KOR-01). */
+export interface FreshAssertion {
+  readonly ceremony_id: string;
+  readonly credential_id: string;
+  readonly authenticator_data: string;
+  readonly client_data_json: string;
+  readonly signature: string;
+}
+
 /**
- * Replaces the recovery code of the signed-in user at any time (06-web.md section 3.2; KOR-01): `POST
- * /v1/me/recovery/begin` (a ceremony of this user), one `get()` over its challenge (any passkey of the user; a
- * cancelled gesture rejects with `CeremonyCancelled` and nothing changes), then `PUT /v1/me/bundles/recovery` with the
+ * A fresh passkey assertion of the signed-in user (KOR-01): `POST /v1/me/recovery/begin` (a ceremony of this user) and
+ * one `get()` over its challenge (any passkey of the user, or one of `allow`, the b64u IDs of the account's passkeys;
+ * a cancelled gesture rejects with `CeremonyCancelled`). It authorises one replacement of the recovery code or one
+ * further passkey (`registerPasskey`).
+ */
+export async function freshAssertion(
+  request: SignedRequest,
+  credentials: Credentials,
+  allow: readonly string[] = [],
+): Promise<FreshAssertion> {
+  const begun = await request('POST', '/v1/me/recovery/begin', { body: {} });
+  if (!isRecord(begun) || typeof begun.ceremony_id !== 'string') fail('header_invalid');
+  const options = await requestOptions(begun.options, b64uDecode(begun.challenge, CHALLENGE_BYTES));
+  if (allow.length > 0) {
+    options.allowCredentials = allow.map((id) => ({ type: 'public-key' as const, id: b64uDecode(id) }));
+  }
+  const signed = certificateJson(new Uint8Array(0), await getAssertion(credentials, options));
+  return {
+    ceremony_id: begun.ceremony_id,
+    credential_id: signed.credential_id,
+    authenticator_data: signed.authenticator_data,
+    client_data_json: signed.client_data_json,
+    signature: signed.signature,
+  };
+}
+
+/**
+ * Replaces the recovery code of the signed-in user at any time (06-web.md section 3.2; KOR-01): a fresh passkey
+ * assertion (`freshAssertion`; a cancelled gesture changes nothing), then `PUT /v1/me/bundles/recovery` with the
  * prepared slot and the assertion. Call it only after the user confirmed the new code; the old code stays valid until
  * the hub accepted the new one.
  */
@@ -213,16 +248,6 @@ export async function rotateRecoveryCode(
   credentials: Credentials,
   prepared: NewRecoveryCode,
 ): Promise<void> {
-  const begun = await request('POST', '/v1/me/recovery/begin', { body: {} });
-  if (!isRecord(begun) || typeof begun.ceremony_id !== 'string') fail('header_invalid');
-  const options = await requestOptions(begun.options, b64uDecode(begun.challenge, CHALLENGE_BYTES));
-  const signed = certificateJson(new Uint8Array(0), await getAssertion(credentials, options));
-  const assertion = {
-    ceremony_id: begun.ceremony_id,
-    credential_id: signed.credential_id,
-    authenticator_data: signed.authenticator_data,
-    client_data_json: signed.client_data_json,
-    signature: signed.signature,
-  };
+  const assertion = await freshAssertion(request, credentials);
   await request('PUT', '/v1/me/bundles/recovery', { body: { ...prepared.body, assertion } });
 }

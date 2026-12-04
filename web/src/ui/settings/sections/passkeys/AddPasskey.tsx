@@ -1,5 +1,7 @@
-// "Add passkey" (06-web.md section 3.6, 04-crypto.md section 5.6) with the unlocked identity in memory: signed
-// `register/begin {add:true}`, `create()` on this device or on another one (the platform's hybrid/QR and security-key
+// "Add passkey" (06-web.md section 3.6, 04-crypto.md section 5.6) with the unlocked identity in memory: a confirmation
+// with an existing passkey (`get()` over a `me/recovery/begin` challenge, restricted to the listed passkeys of the
+// account), signed `register/begin {add:true,
+// assertion}`, `create()` on this device or on another one (the platform's hybrid/QR and security-key
 // UI), `register/finish`; then one confirmation with the new passkey (`get()` restricted to it, a sign-in that
 // certifies a new session key and yields its PRF output) whose slot is uploaded, so the new passkey unlocks the keys
 // on its own. The previous session is ended and this browser continues with the new one. A passkey without PRF output
@@ -8,7 +10,7 @@
 import { useState } from 'react';
 import { CeremonyCancelled } from '../../../../core/account/ceremony';
 import { signIn } from '../../../../core/account/login';
-import { credentialBytes, type PasskeyPlace, registerPasskey } from '../../../../core/account/passkeys';
+import { credentialBytes, type PasskeyPlace, passkeysOf, registerPasskey } from '../../../../core/account/passkeys';
 import { useStore } from '../../../hooks/useStore';
 import { useI18n } from '../../../i18n';
 import { useAppEnv } from '../../../shell/context';
@@ -28,6 +30,7 @@ export function AddPasskey() {
   const { app, credentials, origin } = useAppEnv();
   const { t, error } = useI18n();
   const identity = useStore((state) => state.me.identity, app.store);
+  const profile = useStore((state) => state.me.profile, app.store);
   const [state, setState] = useState<State>({ step: 'idle', notice: null, busy: false });
   const failure = (caught: unknown) => {
     if (caught instanceof CeremonyCancelled) return t('passkeys.add.cancelled');
@@ -41,7 +44,8 @@ export function AddPasskey() {
     try {
       const request = (method: string, target: string, options?: { body: unknown }) =>
         app.client.request(method, target, options);
-      const credentialId = await registerPasskey(request, credentials, app.userId!, place);
+      const existing = passkeysOf(profile).map((row) => row.credentialId);
+      const credentialId = await registerPasskey(request, credentials, app.userId!, place, existing);
       setState({ step: 'confirm', credentialId, notice: null, busy: false });
     } catch (caught) {
       setState({ step: 'idle', notice: failure(caught), busy: false });
