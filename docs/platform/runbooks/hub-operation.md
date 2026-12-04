@@ -50,8 +50,8 @@ Limits per minute ([03 §1](../spec/03-api.md#1-conventions)), token buckets wit
 
 | Class | Limit | Key |
 |---|---|---|
-| anonymous (unsigned requests, enrollment, invitation lookup, registration and recovery begin) | 30 | **source address** |
-| failed signature checks | 30 | source address |
+| anonymous (unsigned requests, enrollment, invitation lookup, registration and recovery begin) | 30 | **source** (IPv4 address, IPv6 /64) |
+| failed signature checks | 30 | source (IPv4 address, IPv6 /64) |
 | browser session | 600 | session key |
 | device | 6000 | device key |
 | platform root (operator CLI) | 600 | root key |
@@ -61,7 +61,9 @@ needs HTTPS, so production always has a TLS reverse proxy in front: set `AGENT_H
 address or network and, if the proxy writes `Forwarded` instead of `X-Forwarded-For`, `AGENT_HUB_FORWARDED_HEADER=forwarded`.
 The hub then takes the rightmost untrusted address of that one header (KOR-06; prefix length 0, networks with host
 bits and IPv4-mapped networks are refused at start). **Without these settings behind a proxy, all users share one
-anonymous bucket.**
+anonymous bucket.** The per-source limits (anonymous, failed signature checks and the 5 recovery begins per hour)
+count an IPv4 source by its address and an IPv6 source by its /64 network, like the per-source limit of pairings.
+Each class keeps its own bucket store, so many new sources never displace the bucket of a key.
 
 **Idle connections behind a proxy.** `agent-hub serve` keeps an idle HTTP connection for 120 s (uvicorn's default
 would be 5 s). On every hop the client must close an idle connection before the server does, otherwise a request sent

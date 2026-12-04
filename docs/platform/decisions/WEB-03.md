@@ -57,7 +57,7 @@ basic form, §13; 04-crypto.md §5.1, §5.3, §5.4; 03-api.md §4.1, §4.3; ADR-
 16. **Settings sections.** The frame renders the discovered sections; `language` has order 90 so that the sections of
     later packages (passkeys, recovery, model, credentials, GitHub, quotas) come first. Sign-out is part of the frame.
 17. **Rate limit of the test hub.** All Playwright tests reach the hub from 127.0.0.1, and the anonymous limit (30 per
-    minute per source address, 03-api §1) refused the suite's ceremonies after a few tests. `scripts/hub_test_server.py`
+    minute per source address, 03-api §1; since 2026-12-04 per source: an IPv4 address or an IPv6 /64 network) refused the suite's ceremonies after a few tests. `scripts/hub_test_server.py`
     now starts the hub through a small launcher that raises `PER_MINUTE["anonymous"]` in that process only; the limit
     itself stays covered by the hub's tests.
 18. **Merged coverage.** (a) `src/core/**` is gated by Vitest's own thresholds and left out of the merge
