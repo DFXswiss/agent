@@ -2,7 +2,9 @@
 # section 8; ADR-552): the release checks, lint, types, the Vitest suite with its coverage thresholds and the build on
 # a GitHub-hosted runner, about two minutes. The execution of every run stays under ten minutes. The Playwright suite
 # against the real hub with the merged browser coverage gate takes far longer than ten minutes in one job; it runs in
-# platform-web-e2e.yml every night on develop and by hand, never on a pull request or a push.
+# platform-web-e2e.yml every night on develop and by hand, never on a pull request or a push. A pull request runs it
+# only when it changes what the web client's tests read (`plan`, scripts/ci_plan.py: web/, contracts/, tests/vectors/,
+# the agent guide); a push always.
 name: platform-web
 
 on:
@@ -20,7 +22,28 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
+  plan:
+    runs-on: ubuntu-latest
+    timeout-minutes: 4
+    outputs:
+      run: ${{ steps.plan.outputs.run }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+      - id: plan
+        env:
+          EVENT: ${{ github.event_name }}
+          BASE_REF: ${{ github.base_ref }}
+        run: python scripts/ci_plan.py web >> "$GITHUB_OUTPUT"
+
   web:
+    needs: plan
+    if: needs.plan.outputs.run == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 9
     defaults:

@@ -4,6 +4,9 @@
 # reusable workflow platform-guest-linux.yml; `combine` merges their coverage and holds the 100 % gate of
 # .coveragerc-platform. Lint and types: platform-static.yml; the web client: platform-web.yml. The jobs `combine`
 # waits for have at most 7 minutes and it has 2, so the execution of every run stays under ten minutes.
+# A pull request runs only the tests its change touches (`plan`, scripts/affected_tests.py --ci: the tests of the
+# changed areas and every test that uses a changed module, the top-level tests always), in as few shards as they need,
+# and gates the coverage of the modules it changed; a push to develop runs the whole suite and the whole gate.
 name: platform-runner
 
 on:
@@ -21,16 +24,40 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
+  plan:
+    runs-on: ubuntu-latest
+    timeout-minutes: 4
+    outputs:
+      targets: ${{ steps.plan.outputs.targets }}
+      shards: ${{ steps.plan.outputs.shards }}
+      shard_list: ${{ steps.plan.outputs.shard_list }}
+      cover: ${{ steps.plan.outputs.cover }}
+      guest_linux: ${{ steps.plan.outputs.guest_linux }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+      - id: plan
+        env:
+          EVENT: ${{ github.event_name }}
+          BASE_REF: ${{ github.base_ref }}
+        run: PYTHONPATH=scripts python scripts/ci_plan.py platform >> "$GITHUB_OUTPUT"
+
   runner:
     # Measured on 4 CPUs with six shards and the PostgreSQL server: 4.2 to 7 minutes of tests per shard (36 minutes in
     # all) plus about 2.5 minutes of setup; twelve shards keep every job at about 5 to 6 minutes, within its 7.
-    name: platform tests ${{ matrix.shard }}/12
+    name: platform tests ${{ matrix.shard }}/${{ needs.plan.outputs.shards }}
+    needs: plan
     runs-on: ubuntu-latest
     timeout-minutes: 7
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]
+        shard: ${{ fromJSON(needs.plan.outputs.shard_list) }}
     services:
       # The hub tests (tests/platform/hub) need a PostgreSQL server; throwaway, the password is a constant of this
       # container only. The runner tests start ephemeral clusters of their own (initdb).
@@ -47,7 +74,8 @@ jobs:
           --health-retries 20
     env:
       AGENT_HUB_TEST_POSTGRES: postgresql://postgres:postgres@127.0.0.1:55432/postgres
-      PYTEST_SHARD: ${{ matrix.shard }}/12
+      PYTEST_SHARD: ${{ matrix.shard }}/${{ needs.plan.outputs.shards }}
+      TARGETS: ${{ needs.plan.outputs.targets }}
       PYTHONPATH: scripts
       COVERAGE_FILE: .coverage.shard${{ matrix.shard }}
     steps:
@@ -76,7 +104,7 @@ jobs:
       - run: >-
           coverage run --rcfile=.coveragerc-platform -m pytest -c tests/platform/pytest.ini
           --confcutdir=tests/platform --import-mode=importlib -p pytest_shard -n 4
-          -m "not linux and not live" tests/platform
+          -m "not linux and not live" $TARGETS
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: coverage-runner-${{ matrix.shard }}
@@ -85,13 +113,26 @@ jobs:
           if-no-files-found: error
 
   guest-linux:
+    needs: plan
+    if: needs.plan.outputs.guest_linux == 'true'
     uses: ./.github/workflows/platform-guest-linux.yml
 
   combine:
-    needs: [runner, guest-linux]
+    needs: [plan, runner, guest-linux]
+    if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
     timeout-minutes: 2
+    env:
+      COVER: ${{ needs.plan.outputs.cover }}
     steps:
+      - name: Every shard passed, and the Linux guest tests when they ran
+        if: >-
+          needs.plan.result != 'success' || needs.runner.result != 'success'
+          || (needs.guest-linux.result != 'success' && needs.guest-linux.result != 'skipped')
+        run: |
+          echo "plan: ${{ needs.plan.result }}, runner: ${{ needs.runner.result }}"
+          echo "guest-linux: ${{ needs.guest-linux.result }}"
+          exit 1
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
@@ -104,4 +145,13 @@ jobs:
           pattern: coverage-*
           merge-multiple: true
       - run: coverage combine --rcfile=.coveragerc-platform .
-      - run: coverage report --rcfile=.coveragerc-platform
+      # the whole gate on a push; on a pull request the gate of the modules it changed (none: nothing to gate)
+      - if: env.COVER != 'none'
+        run: |
+          # a changed module that no test measures (deleted, or excluded in the configuration) has nothing to report
+          set +e
+          out=$(coverage report --rcfile=.coveragerc-platform ${COVER:+--include="$COVER"} 2>&1)
+          status=$?
+          echo "$out"
+          if [ $status -ne 0 ] && [ -n "$COVER" ] && echo "$out" | grep -q "No data to report"; then exit 0; fi
+          exit $status
