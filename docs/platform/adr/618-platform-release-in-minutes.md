@@ -52,7 +52,7 @@ release commit):
    hub connection, end the drain. Red before the clone is done: the old release runs on (started again), its drain
    ended. Red after it (link, start, connection): the way back - stopped cluster, the old `current` on the store the
    new daemon left (the clone as the store only when the new daemon never started), a start, the drain ended. A
-   release that changes the runner store's migrations (`runner_migrations`, §4) has no automatic way back once its
+   release that adds runner store migrations (`runner_migrations`, §4) has no automatic way back once its
    daemon started: that daemon migrated the store and the old one refuses it, so the switch ends with exit 3 and the
    new release stays `current`, stopped while its drain still holds (so it executes nothing once the marker expires
    and a restore of the clone runs no held operation twice), for a fix forward or that restore by hand. Exit 3 only
@@ -138,3 +138,8 @@ is the same hub as the release's, because nothing it is built from differs.
   restore by hand until the next switch of the device clones the store again. A release with a runner store
   migration whose new daemon started but did not become healthy needs a person (exit 3): fix forward, or restore the
   clone by hand and lose what the new daemon recorded.
+- Open deviation from [E-50](../KONZEPT.md#e-50) (listed in [KONZEPT Teil D](../KONZEPT.md#d-offen)): a release
+  needs no step per device, but each platform device is switched over to the release layout once by hand, its release
+  settings (`agent-runner-release.conf`) live only on it, and the device list lives with the operator's release
+  command. It closes when the installation of a platform device sets up the release layout itself and takes its
+  settings centrally.
