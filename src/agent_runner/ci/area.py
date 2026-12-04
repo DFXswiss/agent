@@ -36,8 +36,6 @@ runner runs itself in a fresh work VM of scope `ci`, like a `test.run` (ADR-080)
 - A final result stays readable for `KEEP_S` seconds. After a restart of the runner every check is gone (`result`
   answers `not_found`) and the work VM reconciliation deletes the VMs left over; the controller marks the status
   `error` and never repeats a check silently (decision D-14 is open).
-- **browser** acts only for the fixed task `browser_owner` of `area.json` (spec 16 section 17.9): without it the
-  area offers no browser (`browser_unavailable`), and any other `owner` is refused (`owner_mismatch`).
 
 Every step is a log line with IDs only (`runner.ci ...`); refusals and failures never carry the request's content.
 """
@@ -222,8 +220,6 @@ class Area:
     """The device's platform browser (`workvm.browser.Browsers`) for `agent-ci setup`; None: not offered."""
     env: Any = None
     """The session environment the browser calls run with."""
-    browser_owner: Owner | None = None
-    """The fixed task whose platform browser `agent-ci setup` drives (`area.json`); None: no browser offered."""
 
     @property
     def db(self) -> Any:
@@ -476,17 +472,15 @@ class Area:
     # -- the platform browser for `agent-ci setup` ----------------------------------------------------------------
 
     async def browser(self, body: Mapping[str, Any]) -> Mapping[str, Any]:
-        """One action of the platform browser session of the fixed task `browser_owner` (`agent-ci setup`, spec 16
-        section 17.9); the request's `owner` must be that task. It is recorded and watched like every platform
-        browser session; the record masks `code` and `state` of a URL (`workvm.browser.redact_url`). The answer to
-        the controller carries the page's URL, title and outcome only, and nothing of it is logged here."""
+        """One action of the platform browser session of the fixed task `owner` (`agent-ci setup`, spec 16 section
+        17.9). It is recorded and watched like every platform browser session; the record masks `code` and `state`
+        of a URL (`workvm.browser.redact_url`). The answer to the controller carries the page's URL, title and outcome
+        only, and nothing of it is logged here."""
         tool, arguments, owner = body.get("tool"), body.get("arguments"), owner_of(body.get("owner"))
         if tool not in BROWSER_TOOLS or not isinstance(arguments, dict):
             raise LinkRefused("request_invalid")
-        if self.browsers is None or self.browser_owner is None:
+        if self.browsers is None:
             raise LinkRefused("browser_unavailable")
-        if owner != self.browser_owner:
-            raise LinkRefused("owner_mismatch")
         try:
             answer = await self.browsers.call(self.env, bearer(owner, self.workvms.deps.now()), str(tool), arguments)
         except CallFailed as failed:

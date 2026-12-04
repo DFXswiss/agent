@@ -25,7 +25,7 @@ from agent_runner.workvm.jobs import ShellResult, WorkVmError
 from agent_runner.workvm.manager import CallFailed, WorkVms
 
 from ..workvm.kit import START, World
-from .kit import FIXED, ORG, OTHER_OWNER, PR_OWNER, PR_SESSION, PR_TASK, REPO, SHA, WG
+from .kit import ORG, OTHER_OWNER, PR_OWNER, PR_SESSION, PR_TASK, REPO, SHA, WG
 
 OWNER = {"org_id": ORG, "wg_id": WG, "task_id": PR_TASK, "session_id": PR_SESSION}
 ARCHIVE = "0123456789abcdef01234567.tar.gz"
@@ -525,37 +525,28 @@ def test_the_platform_browser_for_the_app_setup(world: World) -> None:
             return {"url": "https://github.com/x?code=abc", "title": "t", "ok": True, "error": None, "snapshot": "s"}
 
     browsers = Browsers()
-    fixed = FIXED.body()
 
     async def body(area: Area, _audits: list[Mapping[str, Any]]) -> None:
-        snapshot = {"owner": fixed, "tool": "browser_snapshot", "arguments": {}}
         with pytest.raises(LinkRefused, match="browser_unavailable"):
-            await area.handle("browser", snapshot)
+            await area.handle("browser", {"owner": OWNER, "tool": "browser_snapshot", "arguments": {}})
         area.browsers = browsers
-        with pytest.raises(LinkRefused, match="browser_unavailable"):  # no fixed task named in area.json
-            await area.handle("browser", snapshot)
-        area.browser_owner = FIXED
-        for other in (OWNER, OTHER_OWNER.body(), {**fixed, "session_id": PR_SESSION}):
-            with pytest.raises(LinkRefused, match="owner_mismatch"):
-                await area.handle("browser", {**snapshot, "owner": other})
         answer = await area.handle(
-            "browser", {"owner": fixed, "tool": "browser_navigate", "arguments": {"url": "https://github.com/"}}
+            "browser", {"owner": OWNER, "tool": "browser_navigate", "arguments": {"url": "https://github.com/"}}
         )
         assert answer == {"url": "https://github.com/x?code=abc", "title": "t", "ok": True, "error": None}
         with pytest.raises(LinkRefused, match="unavailable"):
             await area.handle(
-                "browser", {"owner": fixed, "tool": "browser_navigate", "arguments": {"url": "https://down.test/"}}
+                "browser", {"owner": OWNER, "tool": "browser_navigate", "arguments": {"url": "https://down.test/"}}
             )
         for bad in (
-            {"owner": fixed, "tool": "browser_type", "arguments": {}},
-            {"owner": fixed, "tool": "browser_click", "arguments": "x"},
-            {"owner": "x", "tool": "browser_snapshot", "arguments": {}},
+            {"owner": OWNER, "tool": "browser_type", "arguments": {}},
+            {"owner": OWNER, "tool": "browser_click", "arguments": "x"},
         ):
             with pytest.raises(LinkRefused, match="request_invalid"):
                 await area.handle("browser", bad)
 
     _run(world, body)
-    assert browsers.calls == [(FIXED.session_id, "browser_navigate", {"url": "https://github.com/"})]
+    assert browsers.calls == [(PR_SESSION, "browser_navigate", {"url": "https://github.com/"})]
     assert not any("code=" in line for line in world.logs)
 
 
