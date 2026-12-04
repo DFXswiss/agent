@@ -228,6 +228,36 @@ def test_a_batch_without_exactly_this_agent_by_another_principal_or_forged_is_re
     assert heads(world) == [(uuid.UUID(draft.id), 0)]
 
 
+def test_a_confirmation_batch_holds_only_entries_the_log_route_takes(world: World) -> None:
+    hub = world.hub
+    user, first, second = two_orgs(world)
+    before = heads(world)
+    agent = paired(hub)
+    session = gesture_client(hub, user_uuid(user), agent.agent_id)
+    # an invitation exists only through its own route, with its row; a batch of the second org that carries one is
+    # refused before any batch of the confirmation is appended
+    found = second.invite(user, role="admin")
+    confirm = confirm_body(hub, agent, user, [first, second])
+    assert [entry["body"]["type"] for entry in confirm.body["batches"][1]["entries"]] == ["invite", "agent_add"]
+    response = session.post("/v1/me/agents", json=confirm.body)
+    assert (response.status_code, response.json()) == (
+        400,
+        {"error": "request_invalid", "detail": {"pointers": ["/batches/1/entries/0"]}},
+    )
+    assert heads(world) == before
+    assert world.rows("SELECT count(*) FROM hub.invite WHERE id = %s", found.invite_id) == [(0,)]
+    assert rows(hub, "SELECT count(*) FROM hub.audit WHERE action IN ('log.invite', 'log.agent_add')") == [(0,)]
+    row = agent_row(hub, agent.agent_id)
+    assert row is not None
+    assert row["state"] == "open"
+    # the same confirmation without that entry adds the agent
+    first.drop_pending()
+    second.drop_pending()
+    confirm = confirm_body(hub, agent, user, [first, second])
+    response = session.post("/v1/me/agents", json=confirm.body)
+    assert (response.status_code, response.json()) == (200, {"agent_id": str(agent.agent_id)})
+
+
 def test_the_generation_and_the_certificate_are_checked(world: World) -> None:
     hub = world.hub
     user = world.user()
@@ -552,6 +582,25 @@ def test_the_conversion_is_checked_like_a_confirmation(world: World) -> None:
         with pytest.raises(HubError) as refused:
             store.convert(connection, agent.agent_id, user_uuid(user), own, hub.clock())
     assert refused.value.code == "key_revoked"
+
+
+def test_a_conversion_batch_holds_only_entries_the_log_route_takes(world: World) -> None:
+    hub = world.hub
+    draft, agent = holding_agent(world)
+    user = draft.founder
+    client = agent.client(hub)
+    draft.add("invite_revoke", user, invite_id=new_id())
+    confirm = confirm_body(hub, agent, user, [draft])
+    body = {key: confirm.body[key] for key in OWN_KEYS}
+    response = client.post("/v1/agent/identity", json=body)
+    assert (response.status_code, response.json()) == (
+        400,
+        {"error": "request_invalid", "detail": {"pointers": ["/batches/0/entries/0"]}},
+    )
+    assert heads(world) == [(uuid.UUID(draft.id), 0)]
+    row = agent_row(hub, agent.agent_id)
+    assert row is not None
+    assert (row["own_identity"], row["bundle_ct"] is not None) == (False, True)
 
 
 OWN_KEYS = ("gen", "cert", "user_ct", "batches", "cred_wraps")

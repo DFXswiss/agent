@@ -80,8 +80,9 @@ Key model: `key-model.md` §11 "KOR-57" (rules KM-28, KM-29, KM-30, KM-37).
   orchestrator is in that log: `remove{subject: previous}` + one `rotate` per element of R + the wraps of the new
   epochs for every remaining reader, then (b) `agent_add{by: user}` + wraps of every epoch the browser holds of every
   scope the user reads, to the new agent – and `cred_wraps`: every epoch of the user's `CK` the browser holds, wrapped
-  to the agent. The hub checks every batch with the ordinary batch rules (`check_batch`, W3 with `wrapped_by` = the
-  user) and stores the confirmation, the replacement and all batches in **one transaction**: either the new agent is
+  to the agent. The hub refuses an entry that `POST /v1/orgs/{org}/log` refuses (`invite`, `invite_revoke`, a device
+  `accept`; `400 request_invalid` at `/batches/{i}/entries/{j}`, HUB-05), checks every batch with the ordinary batch
+  rules (`check_batch`, W3 with `wrapped_by` = the user) and stores the confirmation, the replacement and all batches in **one transaction**: either the new agent is
   in every log with its keys and the previous one is out of every log with its scopes rotated, or nothing changed.
 - **The agent's anchor: its user's public keys, bound to `r`.** Instead of the identity the browser seals the user's
   **public** identity keys and the certificate the same way the identity was sealed (`k` from `r`, HPKE to the
