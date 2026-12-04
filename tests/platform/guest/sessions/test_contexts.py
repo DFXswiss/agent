@@ -1029,7 +1029,7 @@ def test_a_failed_hand_over_closes_its_directories(tmp_path: Path) -> None:
         with pytest.raises(PermissionError):
             contexts.restore(found, str(base), chown)
     for fd in opened:
-        with pytest.raises(OSError):
+        with pytest.raises(OSError, match="Bad file descriptor"):
             os.fstat(fd)
 
 

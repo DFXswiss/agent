@@ -71,8 +71,9 @@ session directory; then everything below ``home/.claude`` and ``work`` is handed
 without following links). The session user owns ``home`` and everything below it, so every directory there is opened
 relative to its parent without following a link (``files.open_dir``) and every create, rename and ``chown`` names an
 entry of such an open directory; a link where the restore needs a directory fails it (the caller fails the sandbox),
-and the hand-over hands a link over itself and never enters it. ``discard(staged)`` removes the staging afterwards. Claude Code resumes the conversation
-under the same ID and appends to the same file (``--resume``, never ``--fork-session``).
+and the hand-over hands a link over itself and never enters it. ``discard(staged)`` removes the staging afterwards.
+Claude Code resumes the conversation under the same ID and appends to the same file (``--resume``, never
+``--fork-session``).
 """
 
 from __future__ import annotations
