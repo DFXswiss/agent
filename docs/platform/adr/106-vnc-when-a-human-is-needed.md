@@ -81,10 +81,14 @@ Status: Accepted (2026-11-26)
 - **Agent tool** (`agent-platform`, its own small WebSocket client `agent_platform.wsclient` on the standard library,
   so the tool still reaches only `httpx` and `cryptography`): `vnc --login <request> | --session <id> | --task <id>`
   sends `vnc.open`, listens
-  on `127.0.0.1` only (a free port), starts the viewer itself – on macOS the built-in Screen Sharing with
-  `open vnc://:<password>@127.0.0.1:<port>`, elsewhere `vncviewer` when installed (else port and password on stderr
-  for the person) – and joins the first local connection with the tunnel; no further local connection is accepted,
-  and the command returns when the connection ended. No link to click. `subscriptions add|login --vnc` puts
+  on `127.0.0.1` only (a free port), starts the viewer itself with the port only – on macOS the built-in Screen
+  Sharing with `open vnc://127.0.0.1:<port>`, elsewhere `vncviewer` when installed – and prints the port and the
+  one-time password on stderr for the person; the password is never an argument of another program. Every local
+  connection first runs the RFB handshake with the tool (RFB 3.8, VNC authentication with a fresh challenge of the
+  tool); a connection that does not answer the one-time password is refused and closed, and the tool waits on. The
+  first connection that answers it is joined with the tunnel: the tool authenticates to the device's VNC server with
+  the same password and only then accepts the viewer (a device server that refuses ends it as `refused`); no further
+  local connection is accepted, and the command returns when the connection ended. No link to click. `subscriptions add|login --vnc` puts
   `vnc: true` into the login and, when `needs_human` arrives with `vnc_available`, opens the connection on its own and
   then follows the login again: the owner's control session opens VNC by itself when a human is needed.
 
@@ -108,7 +112,8 @@ Status: Accepted (2026-11-26)
   records unchanged, limits, audit without content), the routes (only the owner's own identity and the addressed
   device; an agent's request and a foreign user are refused), the handler (agent refused, no screen, start failure,
   every end reason), the flow check for humans → VNC → the login continues, and the agent tool (loopback only, viewer
-  started, `--vnc` opens by itself, an agent is refused).
+  started with the port only, only the connection that answers the one-time password joined, a device server that
+  refuses the tool's handshake, `--vnc` opens by itself, an agent is refused).
 
 ## Consequences
 - The hub learns that a person took a screen over, when, for how long and how many bytes flowed; never what was on it.

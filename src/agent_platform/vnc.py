@@ -11,12 +11,17 @@ will keinen link, ich will dass du alles erledigst und wenn ich eingreifen muss 
 3. The tool sends `vnc.open {kind, id}` (sealed to the device, slot = the target) and waits up to `--wait` seconds for
    `{step: "vnc", key, password}`; a failure is `device_request_failed` with its code (`no_screen`, `forbidden`, ...).
 4. It listens on `127.0.0.1` only (a free port) and opens the viewer itself, no link to click: on macOS the built-in
-   Screen Sharing (`open vnc://:<password>@127.0.0.1:<port>`), elsewhere `vncviewer` when installed; the port (and,
-   without a viewer that takes it, the one-time password) is printed on stderr for the person, never in the result.
-5. The first local connection is joined with the hub's tunnel (`GET /v1/vnc/{request}`, signed; the records are
-   encrypted with the key of step 3, `agent_runner.vnc.tunnel`); no further local connection is accepted. The command
-   returns when the connection ends: the check passed (`ended`), idle, closed by the viewer, or the request's time ran
-   out; the result names the device's reason.
+   Screen Sharing (`open vnc://127.0.0.1:<port>`), elsewhere `vncviewer` when installed. The viewer is given the port
+   only; the port and the one-time password are printed on stderr for the person, never in the result and never in
+   another program's arguments.
+5. Every local connection first runs the RFB handshake with the tool itself (`admit`: RFB 3.8, VNC authentication
+   with a fresh challenge of the tool); a connection that does not answer the one-time password is refused and
+   closed, and the listener waits on. The first connection that answers it is joined with the hub's tunnel
+   (`GET /v1/vnc/{request}`, signed; the records are encrypted with the key of step 3, `agent_runner.vnc.tunnel`):
+   the tool authenticates to the device's VNC server with the same password (`authenticate`) and only then tells the
+   viewer that it was accepted; no further local connection is accepted. The command returns when the connection
+   ends: the check passed (`ended`), idle, closed by the viewer, or the request's time ran out; the result names the
+   device's reason.
 
 `take_over` is the same for a login the tool follows itself (`subscriptions add|login --vnc`): when the device answers
 `needs_human` with `vnc_available`, the tool opens the connection on its own and then follows the login again.
@@ -25,11 +30,18 @@ will keinen link, ich will dass du alles erledigst und wenn ich eingreifen muss 
 from __future__ import annotations
 
 import asyncio
+import hmac
+import os
+import re
 import shutil
+import struct
 import subprocess
 import sys
 from collections.abc import Callable, Mapping
 from typing import Any
+
+from cryptography.hazmat.decrepit.ciphers.algorithms import TripleDES
+from cryptography.hazmat.primitives.ciphers import Cipher, modes
 
 from agent_platform import browser
 from agent_platform.account import Account
@@ -41,7 +53,16 @@ from agent_platform.hub import segment
 from agent_platform.sessions import session_row
 from agent_platform.wsclient import connect as websocket_connect
 from agent_runner.crypto.encoding import b64u_decode
-from agent_runner.vnc.tunnel import CLIENT, Connect, Tunnel, close_writer, splice
+from agent_runner.vnc.tunnel import (
+    CLIENT,
+    LOCAL_ERRORS,
+    Connect,
+    Socket,
+    SocketClosed,
+    Tunnel,
+    close_writer,
+    splice,
+)
 
 KIND = "vnc.open"
 FEATURE = "vnc"
@@ -51,7 +72,95 @@ ACCEPT_SECONDS = 120.0
 PAIR_SECONDS = 120.0
 DEFAULT_WAIT_S = 60
 PAIRED = '{"type":"paired"}'
-Opener = Callable[[int, str], str | None]
+RFB_VERSION = b"RFB 003.008\n"
+SERVER_VERSION = re.compile(rb"RFB (\d{3})\.(\d{3})\n")
+VNC_AUTH = 2
+CHALLENGE_BYTES = 16
+ACCEPTED = struct.pack(">I", 0)
+REFUSED = b"password refused"
+Opener = Callable[[int], str | None]
+"""Starts the person's viewer for a port; it is never given the one-time password (module docstring point 4)."""
+
+
+class Refused(Exception):
+    """The device's VNC server did not accept the handshake (another version, no VNC authentication, or the
+    password)."""
+
+
+def vnc_key(password: str) -> bytes:
+    """The DES key of a VNC password: the first 8 bytes, padded with zero bytes, each with its bits reversed."""
+    raw = password.encode("latin-1")[:8].ljust(8, b"\0")
+    return bytes(int(f"{byte:08b}"[::-1], 2) for byte in raw)
+
+
+def vnc_response(password: str, challenge: bytes) -> bytes:
+    """The answer to a VNC authentication challenge (RFC 6143 section 7.2.2)."""
+    encryptor = Cipher(TripleDES(vnc_key(password) * 3), modes.ECB()).encryptor()  # DES of the RFB protocol
+    return encryptor.update(challenge) + encryptor.finalize()
+
+
+async def admit(reader: asyncio.StreamReader, writer: asyncio.StreamWriter, password: str) -> bool:
+    """The tool's own RFB handshake with a local connection (module docstring point 5): version 3.8, the single
+    security type VNC authentication and a fresh challenge. True when the answer is the one-time password; a wrong
+    answer is told the RFB failure. The security result of a right answer follows once the device accepted too."""
+    writer.write(RFB_VERSION)
+    await writer.drain()
+    if await reader.readexactly(len(RFB_VERSION)) != RFB_VERSION:
+        return False
+    writer.write(bytes([1, VNC_AUTH]))
+    await writer.drain()
+    if await reader.readexactly(1) != bytes([VNC_AUTH]):
+        return False
+    challenge = os.urandom(CHALLENGE_BYTES)
+    writer.write(challenge)
+    await writer.drain()
+    if hmac.compare_digest(await reader.readexactly(CHALLENGE_BYTES), vnc_response(password, challenge)):
+        return True
+    refuse(writer)
+    return False
+
+
+def refuse(writer: asyncio.StreamWriter) -> None:
+    """The RFB 3.8 security result "failed" with its reason; the connection is closed afterwards."""
+    writer.write(struct.pack(">II", 1, len(REFUSED)) + REFUSED)
+
+
+class DeviceStream:
+    """The device's RFB stream inside the tunnel while the tool authenticates to it; `splice` takes over afterwards
+    with the same `tunnel` (its record numbers go on)."""
+
+    def __init__(self, socket: Socket, tunnel: Tunnel) -> None:
+        self.socket = socket
+        self.tunnel = tunnel
+        self.buffer = b""
+
+    async def read(self, size: int) -> bytes:
+        while len(self.buffer) < size:
+            chunk = self.tunnel.open(await self.socket.recv())
+            if not chunk:
+                raise Refused("closed")
+            self.buffer += chunk
+        data, self.buffer = self.buffer[:size], self.buffer[size:]
+        return data
+
+    async def send(self, data: bytes) -> None:
+        await self.socket.send(self.tunnel.seal(data))
+
+
+async def authenticate(device: DeviceStream, password: str) -> None:
+    """The tool's handshake as the client of the device's VNC server: version 3.8 (a server of 3.8 or later),
+    VNC authentication with the one-time password, security result "ok"; `Refused` otherwise."""
+    version = SERVER_VERSION.fullmatch(await device.read(len(RFB_VERSION)))
+    if version is None or (int(version[1]), int(version[2])) < (3, 8):
+        raise Refused("version")
+    await device.send(RFB_VERSION)
+    types = await device.read((await device.read(1))[0])
+    if VNC_AUTH not in types:
+        raise Refused("security_type")
+    await device.send(bytes([VNC_AUTH]))
+    await device.send(vnc_response(password, await device.read(CHALLENGE_BYTES)))
+    if await device.read(len(ACCEPTED)) != ACCEPTED:
+        raise Refused("password")
 
 
 def human_only(account: Account, reason: str = "human_only") -> None:
@@ -61,10 +170,11 @@ def human_only(account: Account, reason: str = "human_only") -> None:
         raise PlatformError("invalid_argument", reason=reason)
 
 
-def open_viewer(port: int, password: str, *, platform: str = sys.platform) -> str | None:
-    """Start the person's VNC viewer on the local end; which one (None: none found, the person starts one)."""
+def open_viewer(port: int, *, platform: str = sys.platform) -> str | None:
+    """Start the person's VNC viewer on the local end with the port only; which one (None: none found, the person
+    starts one). The viewer asks the person for the one-time password."""
     if platform == "darwin":
-        subprocess.Popen(["open", f"vnc://:{password}@{HOST}:{port}"])
+        subprocess.Popen(["open", f"vnc://{HOST}:{port}"])
         return "screen_sharing"
     viewer = shutil.which("vncviewer")
     if viewer is not None:
@@ -74,10 +184,10 @@ def open_viewer(port: int, password: str, *, platform: str = sys.platform) -> st
 
 
 def _tell(port: int, password: str, viewer: str | None) -> None:
-    if viewer == "screen_sharing":
-        print(f"agent-platform: Screen Sharing opens the screen on {HOST}:{port}", file=sys.stderr)
+    if viewer is None:
+        print(f"agent-platform: VNC on {HOST}:{port}, one-time password {password}", file=sys.stderr)
         return
-    print(f"agent-platform: VNC on {HOST}:{port}, one-time password {password}", file=sys.stderr)
+    print(f"agent-platform: the viewer opens {HOST}:{port}; enter the one-time password {password}", file=sys.stderr)
 
 
 async def bridge(
@@ -92,27 +202,39 @@ async def bridge(
     accept_seconds: float = ACCEPT_SECONDS,
     pair_seconds: float = PAIR_SECONDS,
 ) -> str:
-    """Listen on the loopback, open the viewer and join its connection with the tunnel; why it ended locally:
-    `not_opened` (no viewer connected in time), `unpaired` (the device did not join), or the end of `splice`."""
-    accepted: asyncio.Queue[tuple[asyncio.StreamReader, asyncio.StreamWriter]] = asyncio.Queue()
-    taken: list[bool] = []
+    """Listen on the loopback, open the viewer and join the connection that answers the one-time password with the
+    tunnel (module docstring point 5); why it ended locally: `not_opened` (no connection answered the password in
+    time), `unpaired` (the device did not join), `refused` (the device's VNC server did not accept the tool's
+    handshake), or the end of `splice`."""
+    chosen: asyncio.Future[tuple[asyncio.StreamReader, asyncio.StreamWriter]] = (
+        asyncio.get_running_loop().create_future()
+    )
+    waiting: set[asyncio.StreamWriter] = set()
 
     async def arrive(reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
-        if accepted.empty() and not taken:
-            accepted.put_nowait((reader, writer))
+        waiting.add(writer)
+        try:
+            admitted = await admit(reader, writer, password)
+        except LOCAL_ERRORS:
+            admitted = False
+        finally:
+            waiting.discard(writer)
+        if admitted and not chosen.done():
+            chosen.set_result((reader, writer))
             return
-        await close_writer(writer)  # one viewer per connection
+        await close_writer(writer)  # a wrong password, or one viewer per connection
 
     server = await asyncio.start_server(arrive, HOST, 0)
     port = int(server.sockets[0].getsockname()[1])
-    _tell(port, password, opener(port, password))
+    _tell(port, password, opener(port))
     try:
-        reader, writer = await asyncio.wait_for(accepted.get(), accept_seconds)
+        reader, writer = await asyncio.wait_for(chosen, accept_seconds)
     except TimeoutError:
         return "not_opened"
     finally:
         server.close()
-    taken.append(True)
+        for other in list(waiting):
+            other.close()  # a handshake still open ends
     try:
         async with connect(url, dict(headers)) as socket:
             try:
@@ -121,7 +243,14 @@ async def bridge(
                 return "unpaired"
             if paired != PAIRED:
                 return "unpaired"
-            return await splice(reader, writer, socket, Tunnel(key, request_id, CLIENT))
+            device = DeviceStream(socket, Tunnel(key, request_id, CLIENT))
+            try:
+                await asyncio.wait_for(authenticate(device, password), pair_seconds)
+            except (Refused, SocketClosed, TimeoutError):
+                refuse(writer)
+                return "refused"
+            writer.write(ACCEPTED + device.buffer)
+            return await splice(reader, writer, socket, device.tunnel)
     finally:
         await close_writer(writer)
 
