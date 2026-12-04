@@ -236,11 +236,13 @@ describe('mac.restore (ADR-325)', () => {
   });
 });
 
-describe('process.profile (05-runner.md section 5.6)', () => {
-  it('is never sent by the browser, which reads only its failure', () => {
-    expect(isRequestKind('process.profile')).toBe(true);
-    expect(validRequestBody('process.profile', { target: 'runner', mode: 'dump' }, false)).toBe(false);
-    expect(checkResponseBody('process.profile', { step: 'chunk', index: 0, data: 'H4sIAAAA' })).toBeNull();
-    expect(checkResponseBody('process.profile', { step: 'failed', code: 'busy' })).not.toBeNull();
+describe('process.profile and terminal.attach (ADR-544)', () => {
+  it('are never sent by the browser, which reads only their failure', () => {
+    for (const kind of ['process.profile', 'terminal.attach'] as const) {
+      expect(isRequestKind(kind)).toBe(true);
+      expect(validRequestBody(kind, { session: '0190f000-0000-7000-8000-0000000000e1' }, false)).toBe(false);
+      expect(checkResponseBody(kind, { step: 'terminal', key: 'x', host_key: 'y' })).toBeNull();
+    }
+    expect(checkResponseBody('terminal.attach', { step: 'failed', code: 'no_terminal' })).not.toBeNull();
   });
 });

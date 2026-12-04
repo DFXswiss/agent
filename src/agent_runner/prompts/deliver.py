@@ -60,14 +60,20 @@
   `state_conflict`; so a repeat never types or accepts a prompt twice. A row `typed` whose session is ready again
   without a result after `TYPED_RETRY_S` (the guest's in-memory queue was lost with a restart of its control
   process) is sent again the same way.
-- **Idle -> suspend** (`suspend_idle`): a main session `idle` for `SESSION_IDLE_SECONDS` without open prompts gets the
+- **Idle -> suspend** (`suspend_idle`): a main session `idle` (or `prompt_delivering` without an open prompt: it
+  started or was woken without a prompt and waits in its terminal, KONZEPT E-56) for `SESSION_IDLE_SECONDS` gets the
   guest control action `suspend` (unit stopped, directories and transcript kept) and becomes `suspended`. Idle times
   are kept in memory; after a daemon restart a session counts as idle from the first time it is seen. `pause` does
   the same at once for the idle sessions of a VM that moves to the newest golden (HOT-38, `prompts/vm_retire.py`).
+  Neither touches a session a person's terminal is attached to (`terminal.attached`, KONZEPT E-56).
+- **Wake for a terminal** (`wake_session`): a person opens the window of a suspended main session
+  (`terminal.attach`): it is resumed without a prompt, as for a prompt but with nothing to deliver; the person's
+  terminal attaches once its pane is there.
 - **Controls** (`control`, from the hint `session.control`): `interrupt` -> guest `interrupt` (`Escape`); `stop` ->
-  the session area's stop. Nothing else reaches a pane (ADR-016). The hint may be lost (2026-12-03), so neither depends
-  on it: a stop the hub accepted lists the session `stopping`, which the session area's reconcile stops, and an
-  interrupt that has not taken effect is named in the device state (`interrupt_at`, `interrupts`) and carried out once.
+  the session area's stop. Nothing else of the runner reaches a pane (ADR-016); a person's terminal does (E-56). The
+  hint may be lost (2026-12-03), so neither depends on it: a stop the hub accepted lists the session `stopping`, which
+  the session area's reconcile stops, and an interrupt that has not taken effect is named in the device state
+  (`interrupt_at`, `interrupts`) and carried out once.
 """
 
 from __future__ import annotations
@@ -103,6 +109,7 @@ from agent_runner.sessions.records import LocalSession
 from agent_runner.sessions.stop import stop_guest
 from agent_runner.subagents import guest_features
 from agent_runner.sync.hints import MAX_SKEW_S
+from agent_runner.terminal import attached
 
 ATTRIBUTE = "prompt_deliverer"
 PERIOD_S = 5.0
@@ -121,6 +128,9 @@ WORKING = "working"
 """A main session in a turn: its next prompt is handed to the guest at once, which holds it until the turn ends and
 tells the agent in its tool answers that an instruction waits (module docstring)."""
 RESUMABLE = frozenset({"suspended", "resuming"})
+SUSPENDABLE = frozenset({"idle", "prompt_delivering"})
+"""States of a main session without an open prompt that `suspend_idle` suspends after the idle time (module
+docstring)."""
 ENDED = frozenset({"stopping", "stopped", "failed"})
 CONTROL_ACTIONS = frozenset({"interrupt", "stop"})
 _UUID_RE = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$")
@@ -690,11 +700,15 @@ class Deliverer:
             busy = set(await queue.sessions_with_open_rows(conn))
             # the main orchestrator's session stays: a suspend would end its keys in the VM (05-runner.md section 17.6)
             busy |= await orchestrator_store.session_ids(conn)
-        idle = {session.id: session for session in local if session.state == "idle"}
+        busy |= attached.sessions()  # a person's terminal is on its pane (KONZEPT E-56): nobody suspends it
+        idle = {session.id: session for session in local if session.state in SUSPENDABLE}
         for session_id in list(self.idle_since):
             if session_id not in idle:
                 del self.idle_since[session_id]
         for session_id, session in idle.items():
+            if session_id in attached.sessions():
+                self.idle_since[session_id] = now  # the idle time counts from when the last terminal left
+                continue
             since = self.idle_since.setdefault(session_id, now)
             if now - since < self.idle_seconds or session_id in busy:
                 continue
@@ -705,7 +719,7 @@ class Deliverer:
         async with self.lock(session.id):
             async with env.transaction() as conn:
                 current = await records.get(conn, session.id)
-            if current is None or current.state != "idle":
+            if current is None or current.state not in SUSPENDABLE:
                 return
             row = await vm_running(env, current)
             if row is None:
@@ -726,6 +740,21 @@ class Deliverer:
             self.idle_since.pop(session.id, None)
             self.line(f"suspended session_id={session.id}")
 
+    async def wake_session(self, session_id: str) -> str | None:
+        """Resume a suspended main session for a person's terminal without a prompt (module docstring, "Wake for a
+        terminal"), under the session's lock like a delivery; the resume's outcome, None when there is nothing to wake
+        (not a main session, not suspended, or the organization's credit is used up: it stays paused)."""
+        async with self.lock(session_id):
+            async with self.env.transaction() as conn:
+                session = await records.get(conn, session_id)
+            if session is None or session.depth != 0 or session.state not in RESUMABLE:
+                return None
+            if pause.deferred(self.env, session):
+                return None
+            outcome = await self.resumer.resume(session)
+            self.line(f"woken session_id={session_id} outcome={outcome}")
+            return outcome
+
     async def pause(self, session_ids: Sequence[str]) -> dict[str, bool]:
         """Pause idle main sessions now, before their VM moves to the newest golden (`prompts/vm_retire.py`, HOT-38):
         the same suspend as after `SESSION_IDLE_SECONDS`, with the same exceptions (a session with an open prompt, the
@@ -733,6 +762,7 @@ class Deliverer:
         env = self.env
         async with env.transaction() as conn:
             busy = set(await queue.sessions_with_open_rows(conn)) | await orchestrator_store.session_ids(conn)
+        busy |= attached.sessions()
         found: dict[str, bool] = {}
         for session_id in session_ids:
             async with env.transaction() as conn:

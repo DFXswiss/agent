@@ -411,6 +411,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "vnc.open",
                         "mac.restore",
                         "process.profile",
+                        "terminal.attach",
                     ],
                 }
             ],
@@ -432,6 +433,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "vnc.open",
                         "mac.restore",
                         "process.profile",
+                        "terminal.attach",
                     ],
                 }
             ],
@@ -453,6 +455,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "vnc.open",
                         "mac.restore",
                         "process.profile",
+                        "terminal.attach",
                     ],
                 }
             ],
@@ -474,6 +477,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "vnc.open",
                         "mac.restore",
                         "process.profile",
+                        "terminal.attach",
                     ],
                 }
             ],
@@ -495,6 +499,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "vnc.open",
                         "mac.restore",
                         "process.profile",
+                        "terminal.attach",
                     ],
                 }
             ],
@@ -2461,6 +2466,28 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
             "vm_id": [{"type": "string", "pattern": "^vm-[0-9a-f]{8}$"}, {"type": "null"}],
         },
         "required": ["device_id", "vm_id"],
+    },
+    "terminal.close": {
+        "properties": {
+            "reason": [
+                {
+                    "type": "string",
+                    "enum": ["client_left", "device_left", "record_invalid", "record_too_large", "expired"],
+                }
+            ],
+            "seconds": [{"type": "integer", "minimum": 0}],
+            "bytes": [{"type": "integer", "minimum": 0}],
+        },
+        "required": ["reason", "seconds", "bytes"],
+    },
+    "terminal.connect": {
+        "properties": {
+            "session_id": [
+                {"type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"}
+            ],
+            "access": [{"type": "string", "enum": ["read", "write"]}],
+        },
+        "required": ["session_id", "access"],
     },
     "vm.switch_requested": {
         "properties": {
