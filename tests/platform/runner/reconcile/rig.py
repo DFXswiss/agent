@@ -121,9 +121,10 @@ def seal(
     label: str = "e",
     body: Json | None = None,
     key: bytes | None = None,
+    ts: str = "2026-11-21T12:30:00.000Z",
     **extra: str,
 ) -> Json:
-    """A sealed event of `org` by `author` (wg scope of the default workgroup unless stated)."""
+    """A sealed event of `org` by `author` (wg scope of the default workgroup unless stated), signed at `ts`."""
     target = scope_id or (org.default_wg if scope == "wg" else org.org)
     wg = target if scope == "wg" else extra.pop("wg", "")
     header = event_format.new_header(
@@ -134,7 +135,7 @@ def seal(
         epoch=epoch,
         author=pid(author),
         kind=kind,
-        ts="2026-11-21T12:30:00.000Z",
+        ts=ts,
         lh=len(org.log.entries) - 1 if lh is None else lh,
         wg=wg,
         **extra,

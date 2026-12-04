@@ -78,7 +78,7 @@ level has no device row: section 7 says why.
   (header, `ct`, `sig`): the event carries its own evidence (section 7). The person is the person of that prompt, so
   the body names no person of its own. Text, quote and prompt together must fit the bound of an event's ciphertext
   (256 KiB, `MAX_CT_BYTES` of `agent_hub/crypto/event.py`; section 7, "Size").
-- **Newest wins** by the hub's scope order (`scope_seq`), as for `settings.workgroup`; readers check the author's right
+- **Newest wins** by the hub's scope order (`scope_seq`), as for `task.agent_name`; readers check the author's right
   (E1–E5).
 - **Hub:** the kinds join `contracts/events/kinds.json`, the event-kind enums and the rights table `KIND_RULES`; the hub
   stores ciphertext only and hands the events to the devices of the scope as every other event of it. No hub migration
