@@ -22,7 +22,7 @@
 //   is refused with `settings_conflict` unless `overwrite` is set (the concurrent-edit warning of section 8.1). The
 //   own event is read back through the reader at the position the hub gave it.
 import { bodyJson } from '../encoding/json';
-import { uuid7 } from '../encoding/ids';
+import { isUuid7, uuid7 } from '../encoding/ids';
 import { formatTime } from '../encoding/time';
 import { newHeader, sealEvent } from '../crypto/event';
 import { epochKey, WG } from '../log/state';
@@ -62,7 +62,6 @@ export interface WorkgroupSettings {
 }
 
 const PROFILE_RE = /^[a-z][a-z0-9_-]{0,39}$/;
-const TASK_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 const CRITERIA_KEYS = ['passed_verdicts', 'verdict_profile', 'checks_green', 'github_approvals'];
 const OPTIONAL_KEYS = ['merge_criteria', 'separate_duties', 'unsigned_commits', 'fixed_tasks'];
 
@@ -247,9 +246,7 @@ function checkFixedTasks(value: unknown): Readonly<Record<string, string>> | nul
   if (!isRecord(value)) return null;
   const entries = Object.entries(value);
   if (entries.length > MAX_REPOSITORIES) return null;
-  const valid = entries.every(
-    ([repo, task]) => LOWER_REPO_RE.test(repo) && typeof task === 'string' && TASK_RE.test(task),
-  );
+  const valid = entries.every(([repo, task]) => LOWER_REPO_RE.test(repo) && isUuid7(task));
   return valid ? (value as Record<string, string>) : null;
 }
 
