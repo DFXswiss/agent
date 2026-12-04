@@ -24,8 +24,9 @@ function text(value: unknown): string | null {
 type Translate = (key: string, values?: Record<string, string>) => string;
 
 /** Why a start failed, in the reader's language from the runner's `details` (what the VM refused, at which fields,
- * the saved state it restored); the runner's English `cause` only when the details name no guest error; else null. */
-function failureCause(body: unknown, t: Translate): string | null {
+ * the saved state it restored); the runner's English `cause` only when the details name no guest error; else null.
+ * The tab "Claude Code" draws it below its failure line too (`ui/claude-items/session.status.tsx`). */
+export function failureCause(body: unknown, t: Translate): string | null {
   if (!isRecord(body) || !isRecord(body.details)) return null;
   const details = body.details;
   const code = text(details.guest_error);

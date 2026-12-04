@@ -2,7 +2,10 @@
 
 Status: Accepted (2026-12-02; the owner took section 1: the gapless numbers stay, a collision is checked before the
 merge and the branch that is not merged yet takes the free number by itself). Section 2 built with #386, section 3 in
-the branch keeper, section 4 in the harness rules; section 5 rests with the CI task (#285).
+the branch keeper, section 4 in the harness rules; section 5 rests with the CI task (#285). Superseded for ID series
+by [ADR-504](504-migration-ids-instead-of-numbers.md): in a series that `.agent/migration-ids.json` names, sections 1
+to 4 hold with IDs instead of numbers as ADR-504 §6 says (no `taken`, no `gap`; the keeper converts and restamps);
+numbered series keep this ADR, amended by ADR-504 §7 for the repair of a duplicate.
 
 - [KONZEPT](../KONZEPT.md): [E-19](../KONZEPT.md#e-19)
 - Deviates from DESIGN.md: no

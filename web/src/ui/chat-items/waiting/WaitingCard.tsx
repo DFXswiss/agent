@@ -36,7 +36,7 @@ import { knownPersonName } from '../../names/names';
 const LINK = 'min-h-11 self-start rounded bg-blue-700 px-4 py-2.5 text-white';
 
 /** The one next step of an access card for its addressee (module comment). */
-function AccessStep({ step }: { readonly step: NextStep }) {
+export function AccessStep({ step }: { readonly step: NextStep }) {
   const { t } = useI18n();
   return (
     <div className="flex flex-col gap-2" data-testid="waiting.step" data-action={step.action}>
@@ -52,10 +52,13 @@ function AccessStep({ step }: { readonly step: NextStep }) {
   );
 }
 
-function TaskCard({ item, card, task }: { readonly item: TimelineItem; readonly card: Card; readonly task: TaskRow }) {
+/**
+ * What a waiting card shows (module comment): its status, kind, addressee and their name, whether the reader is the
+ * addressee, whether a stored connection is stale, and the clock; shared by the chat's card and the tab "Claude Code".
+ */
+export function useWaiting(card: Card, task: TaskRow) {
   const { app } = useAppEnv();
   const { t } = useI18n();
-  const typeLabel = useTypeLabel();
   const { state, userId } = useOrgView(task.org_id);
   const tasks = useMemo(() => [task], [task]);
   useTitles(tasks);
@@ -77,6 +80,17 @@ function TaskCard({ item, card, task }: { readonly item: TimelineItem; readonly 
   const status = waitStatus(card, { now, connectedAt, rows });
   const access = card.reason === 'github_access';
   const kind = access ? 'access' : 'connection';
+  const ownerName =
+    knownPersonName(t, directory, addressee) ??
+    t(card.forUser === null ? 'github.waiting.owner.unknown' : 'github.waiting.person.unknown');
+  const stale = github.status === 'unverifiable' || connectedAt !== null;
+  return { status, access, kind, isOwner, ownerName, stale, now };
+}
+
+function TaskCard({ item, card, task }: { readonly item: TimelineItem; readonly card: Card; readonly task: TaskRow }) {
+  const { t } = useI18n();
+  const typeLabel = useTypeLabel();
+  const { status, access, kind, isOwner, ownerName, stale, now } = useWaiting(card, task);
   if (status !== 'open')
     return (
       <p
@@ -89,10 +103,6 @@ function TaskCard({ item, card, task }: { readonly item: TimelineItem; readonly 
         {t(`github.waiting.${status}.${kind}`)} <EventTime at={item.at} />
       </p>
     );
-  const ownerName =
-    knownPersonName(t, directory, addressee) ??
-    t(card.forUser === null ? 'github.waiting.owner.unknown' : 'github.waiting.person.unknown');
-  const stale = github.status === 'unverifiable' || connectedAt !== null;
   return (
     <section
       className="flex min-w-0 flex-col gap-3 rounded border border-amber-300 bg-amber-50 p-3 sm:p-4"
@@ -146,12 +156,17 @@ function TaskCard({ item, card, task }: { readonly item: TimelineItem; readonly 
   );
 }
 
-/** The card of a folded waiting item; null while the item's task is not in the store. */
-export function WaitingCard({ item, card }: { readonly item: TimelineItem; readonly card: Card }) {
+/** The task of a waiting item's session, while it is in the store. */
+export function useWaitingTask(item: TimelineItem): TaskRow | undefined {
   const { app } = useAppEnv();
-  const task = useStore((store) => {
+  return useStore((store) => {
     const id = store.tasks.sessions[item.sessionId ?? '']?.row.task_id;
     return id === undefined ? undefined : store.tasks.tasks[id];
   }, app.store);
+}
+
+/** The card of a folded waiting item; null while the item's task is not in the store. */
+export function WaitingCard({ item, card }: { readonly item: TimelineItem; readonly card: Card }) {
+  const task = useWaitingTask(item);
   return task === undefined ? null : <TaskCard item={item} card={card} task={task} />;
 }

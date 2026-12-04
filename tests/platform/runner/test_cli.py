@@ -34,6 +34,7 @@ from agent_runner.__main__ import main
 from agent_runner.cli import Output, run_cli
 from agent_runner.errors import RunnerError
 from agent_runner.identity import Device, generate_keys, load_identity, write_device, write_keys
+from agent_runner.logstamp import Background
 from agent_runner.profiling import install as profiling_install
 from agent_runner.store.cluster import ClusterTools, lock_path
 from agent_runner.store.migrate import load_migrations
@@ -684,11 +685,19 @@ def test_the_exit_watchdog_ends_a_process_that_does_not_end() -> None:
     ended: list[int] = []
     order: list[str] = []
     log = io.StringIO()
-    watchdog = lifecycle.ExitWatchdog(0.01, lambda: order.append("store"), log, hard_exit=ended.append)
+    # the daemon log's waiting lines are written first (`logstamp.Background.close`), then its own line
+    out = Background(log)
+    out.write("runner.supervisor stopped\n")
+
+    def drain() -> None:
+        out.close()
+        order.append("log")
+
+    watchdog = lifecycle.ExitWatchdog(0.01, lambda: order.append("store"), log, hard_exit=ended.append, drain=drain)
     watchdog.arm(75)
     watchdog.thread.join(5)
-    assert (ended, order) == ([75], ["store"])
-    assert "runner.exit_forced code=75 after_s=0.01" in log.getvalue()
+    assert (ended, order) == ([75], ["log", "store"])
+    assert log.getvalue().endswith("runner.supervisor stopped\nrunner.exit_forced code=75 after_s=0.01\n")
     cancelled = lifecycle.ExitWatchdog(60, lambda: order.append("never"), log, hard_exit=ended.append)
     cancelled.arm(0)
     cancelled.cancel()
@@ -698,7 +707,7 @@ def test_the_exit_watchdog_ends_a_process_that_does_not_end() -> None:
     never_armed.thread.join(5)
     assert not cancelled.thread.is_alive()
     assert not never_armed.thread.is_alive()
-    assert (ended, order) == ([75], ["store"])
+    assert (ended, order) == ([75], ["log", "store"])
 
 
 def test_the_exit_watchdog_is_armed_without_starting_a_thread(monkeypatch: pytest.MonkeyPatch) -> None:

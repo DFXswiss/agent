@@ -640,10 +640,12 @@ def close(context: HubContext, user: UUID, task_id: UUID) -> Outcome:
 
 def control(context: HubContext, user: UUID, session_id: UUID, action: str) -> Outcome:
     """`POST /v1/sessions/{session}/control` (`task:write`): the hint `session.control {session_id, action}` to the
-    session's device and the audit row `session.control`. A session that already ended is left alone; a local session
-    keeps the action for its starter's agent, which gets it with its next heartbeat (ADR-308, second revision); any
-    other session without a device has no runner to ask: `stop` ends it at once (`stopped`), `interrupt` does
-    nothing."""
+    session's device and the audit row `session.control`. The hint may be lost, so neither action depends on it
+    (`agent_hub.sessions.controls`): a `stop` moves a session with a device to `stopping` at once, which every
+    reconcile of the device carries out, and an `interrupt` of a `working` session stays in the device state while the
+    turn it was sent to lasts. A session that already ended is left alone; a local session keeps the action for its
+    starter's agent, which gets it with its next heartbeat (ADR-308, second revision); any other session without a
+    device has no runner to ask: `stop` ends it at once (`stopped`), `interrupt` does nothing."""
     now = context.clock()
     actor = Actor("user", user)
     with context.pool.connection() as connection, connection.transaction():
@@ -655,6 +657,8 @@ def control(context: HubContext, user: UUID, session_id: UUID, action: str) -> O
         outcome = Outcome(body={})
         if session.state not in FINAL:
             if session.device_id is not None:
+                if action == "stop":
+                    hub_transition(connection, task, session, STOPPING, now, actor=actor, effects=outcome.effects)
                 outcome.effects.hint(session.device_id, CONTROL_HINT, {"session_id": str(session_id), "action": action})
             elif local_sessions.keep_control(connection, session_id, action):
                 pass  # a local session: its starter's agent gets it with the next heartbeat (ADR-308)

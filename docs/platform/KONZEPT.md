@@ -112,8 +112,8 @@ Eine einladungsbasierte, verschlüsselte Plattform für KI-gestützte Aufgaben. 
 - <a id="k-6-b3"></a>`agent.dfx.swiss` muss auch auf dem Smartphone den aktuellen Zustand und zeitlich präzise Ereignisse anzeigen.
 - <a id="k-6-b4"></a>Jede Aktion, Änderung und Ausführung wird nachvollziehbar protokolliert: Akteur, Zeitpunkt, Task, Session, Workgroup, Gerät, Ziel, Ergebnis und Änderungen.
 - <a id="k-6-b5"></a>Vorgeschlagenes technisches Prinzip: **Append-only Event-Log** mit Wiederholung nach Verbindungsunterbrüchen; absolute verzögerungsfreie Netzwerksynchronisierung ist nicht garantierbar.
-- <a id="k-6-b6"></a>Standardansicht: Chat mit Prompts und Ergebnissen.
-- <a id="k-6-b7"></a>Zusätzliche **native Claude-Code-Session-Ansicht**: vollständige Live-Terminalausgabe und Historie, ausdrücklich **read-only**. Prompts werden nur über die Standardansicht eingegeben.
+- <a id="k-6-b6"></a>Standardansicht: Chat mit Prompts und Ergebnissen. (Geändert durch [E-43](#e-43): am 2026-11-27 zur Ansicht „Claude Code“, am 2026-12-02 zum Task selbst, Tab „Details“: „wenn ich sage gib mir den link zum task dann will ich den task, nicht claude code“ – „nein, ich will dass es der default der plattform so macht“.)
+- <a id="k-6-b7"></a>Zusätzliche **native Claude-Code-Session-Ansicht**: vollständige Live-Terminalausgabe und Historie, ausdrücklich **read-only**. Prompts werden nur über die Standardansicht eingegeben. (Seit [E-43](#e-43) über das eine Eingabefeld der Ansicht „Claude Code“ oder des Chats; die Standardansicht ist seit 2026-12-02 der Tab „Details“, der kein Eingabefeld hat.)
 
 <a id="k-7"></a>
 
@@ -1066,6 +1066,15 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
 - **Umsetzung:** gebaut – Task-Tab „Claude Code“ ([ADR-105](adr/105-claude-code-view-as-task-default.md),
   [spec/06-web.md](spec/06-web.md) §5.2a, Nachweis [acceptance/E-43](acceptance/E-43/README.md)); seit
   [E-46](#e-46) zeigt der Tab das Textprotokoll im Stil von Claude Code statt der Terminalaufzeichnung.
+- **Änderung 2026-12-02 (Standardansicht):** Der Link eines Tasks ohne Tab öffnet den Task selbst, nicht mehr
+  „Claude Code“: Standard und erster Tab der Task-Seite ist „Details“ (der Task als Ticket, [spec/06-web.md](spec/06-web.md)
+  §5.2b); „Claude Code“ wählt man als Tab (`?tab=terminal`), und wer einen Agenten startet, landet dort. Das gilt für
+  jeden Link auf einen Task (App, Benachrichtigungen, Mails, Werkzeuge, von außen eingefügt); Links mit Tab öffnen
+  weiter diesen Tab. Wortlaut: „wenn ich sage gib mir den link zum task dann will ich den task, nicht claude code“ und
+  auf das Angebot, Links mit `?tab=details` zu verteilen: „nein, ich will dass es der default der plattform so macht“.
+  Damit ändert sich die Standardansicht von [§6 Punkt 6](#k-6-b6) erneut; das Aussehen und die Bedienung des Tabs
+  „Claude Code“ bleiben, wie oben festgelegt ([ADR-105](adr/105-claude-code-view-as-task-default.md), Nachtrag vom
+  2026-12-02).
 
 <a id="e-44"></a>
 
@@ -1256,8 +1265,9 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   [E-46](#e-46): Das Fenster zeigt das Textprotokoll der Session, das die Plattform ohnehin als Text speichert und
   überträgt; es wird nichts aufgezeichnet, kein Bildschirm- oder Terminalinhalt verlässt den Rechner oder die VM.
   **Ändert [§6 Punkt 7](#k-6-b7) in der Form von [E-43](#e-43)** (zur Bestätigung mit dem Merge): Nach E-43 ist die
-  Standardansicht das Textprotokoll im Stil von Claude Code mit genau einem Eingabefeld, und Prompts kommen nur über
-  dieses Eingabefeld. Das Fenster ist eine zweite Darstellung genau dieser Standardansicht ausserhalb des Browsers –
+  Ansicht „Claude Code“ das Textprotokoll im Stil von Claude Code mit genau einem Eingabefeld (seit 2026-12-02 nicht
+  mehr die Standardansicht, das ist der Tab „Details“), und Prompts kommen nur über dieses Eingabefeld. Das Fenster
+  ist eine zweite Darstellung genau dieser Ansicht ausserhalb des Browsers –
   Textprotokoll oben, eine Eingabezeile unten –, nicht die Terminalansicht der Session; ein Prompt aus der
   Eingabezeile ist derselbe signierte Prompt wie aus dem Eingabefeld im Browser (dieselbe Route, dieselben Rechte,
   dieselbe Warteschlange), ein Tastaturweg ins Terminal der Session entsteht nicht. Damit gibt es eine zweite Stelle,
