@@ -491,7 +491,7 @@ def test_a_woken_child_nobody_types_into_is_suspended_again_after_the_idle_time(
     async def body(env: Any) -> None:
         found = await setup(env)
         found.controller.idle_seconds = 60
-        _parent, child, _first = await full_child(found)
+        parent, child, _first = await full_child(found)
         await turn_ends(found, child)
         await settle_turn(found)
         found.env.clock.now += 60
@@ -500,6 +500,7 @@ def test_a_woken_child_nobody_types_into_is_suspended_again_after_the_idle_time(
         pinged = list(found.pinged)
         with attached.held(child):
             assert await found.controller.turns.wake_child(child) == RESUMED
+            assert (await found.stored(child)).resume_reason == TERMINAL_WAKE
             await found.state(child, "agent_starting")
             await found.state(child, "prompt_delivering")
             assert (await found.stored(child)).state == "idle"
@@ -512,6 +513,9 @@ def test_a_woken_child_nobody_types_into_is_suspended_again_after_the_idle_time(
         assert controls(found)[-1] == (child, "suspend")
         assert (await found.stored(child)).state == "suspended"
         assert found.pinged == pinged
+        # its next resume is for an instruction: no wake for a terminal any more
+        assert (await instruct(found, parent, child)).state == "succeeded"
+        assert (await found.stored(child)).resume_reason is None
 
     run(rig, body)
 
@@ -531,6 +535,31 @@ def test_a_child_held_by_a_credit_or_model_pause_is_not_woken(rig: Rig, monkeypa
         monkeypatch.setattr(pause, "deferred", lambda _env, _session: True)
         assert await found.controller.turns.wake_child(child) is None
         assert (await found.stored(child)).state == "suspended"
+
+    run(rig, body)
+
+
+def test_a_turn_typed_at_once_after_the_instruction_neither_replaces_nor_holds_back_its_result(rig: Rig) -> None:
+    """A person types into the child's pane at once after its instruction's turn ended, before the end was handled
+    (inside `GRACE_S` and the settle time): the result is still the instruction's answer, kept when the journal reported
+    the end, and the parent is pinged for it while the typed turn still runs - not after it."""
+
+    async def body(env: Any) -> None:
+        found = await setup(env)
+        parent, child, first = await full_child(found)
+        await found.output(child, "Answer.", "msg_a")
+        await turn_ends(found, child)
+        await found.state(child, "prompt_accepted", prompt_id=str(uuid7()))  # typed at once
+        await found.output(child, "Typed answer, still running.", "msg_b")
+        assert (await found.stored(child)).state == "working"
+        await settle_turn(found)
+        assert [p.ping_id for p in found.pinged] == [turns.ping_id(child, first)]
+        answer = await result(found, parent, child)
+        assert (answer["final_text"], answer["instruction_id"]) == ("Answer.", first)
+        found.controller.turns.texts.clear()
+        assert (await result(found, parent, child))["final_text"] == "Answer."
+        await settle_turn(found)  # handled once: no second ping while the typed turn runs on
+        assert len(found.pinged) == 1
 
     run(rig, body)
 

@@ -2,7 +2,8 @@
 13, ADR-088 section 1): every record of a child session (`depth` > 0) tells the controller its state, so the end of a
 turn (`idle`) and the child's end are handled at once instead of at the next tick. In the journal page's transaction
 it also moves the child's instructions (`instructions.py`): `prompt_accepted {prompt_id}` -> that instruction's turn
-began, `idle` -> the turn of every accepted instruction ended."""
+began, `idle` -> the turn of every accepted instruction ended, with the message it ended with as its result
+(`results.final`; a turn a person types into the pane later never replaces it, KONZEPT E-56)."""
 
 from __future__ import annotations
 
@@ -15,7 +16,7 @@ from psycopg import AsyncConnection
 
 from agent_runner.sessions.extensions import StateObserver
 from agent_runner.sessions.records import LocalSession
-from agent_runner.subagents import instructions
+from agent_runner.subagents import instructions, results
 from agent_runner.subagents.controller import existing
 
 _UUID_RE = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$")
@@ -29,7 +30,9 @@ async def observe(journal: Any, conn: AsyncConnection[Any], session: LocalSessio
     if state == "prompt_accepted" and isinstance(prompt_id, str) and _UUID_RE.fullmatch(prompt_id):
         await instructions.accepted(conn, session.id, prompt_id, at)
     elif state == "idle":
-        await instructions.turn_ended(conn, session.id, at)
+        # the turn's last message, read in this transaction: its output came before this record in journal order
+        _text, message = await results.final(conn, journal.env.storage_key, session)
+        await instructions.turn_ended(conn, session.id, at, message)
     controller = existing(journal.env.context)
     if controller is not None:
         controller.observed(session)

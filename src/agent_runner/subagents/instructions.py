@@ -7,9 +7,10 @@ the guest's `prompt_id`. The rows hold no text (the prompt is the operation's pa
 - `add`: the instruction is known (`created_at` = the receipt of its operation, the order of creation);
 - `delivered`: the guest registered its prompt (the start's initial prompt counts as registered with the start);
 - `accepted` (the state observer, guest `prompt_accepted` with that `prompt_id`): the child's turn on it began;
-- `turn_ended` (the state observer, guest `idle`): every accepted instruction of the child whose turn had not ended;
-- `result_message` (`turns.Turns._turn_ended`): the `message_id` of the message the turn ended with, its result
-  (migration `0070_subagent_result_message`, KONZEPT E-56 change of 2026-12-04).
+- `turn_ended` (the state observer, guest `idle`): every accepted instruction of the child whose turn had not ended,
+  with the `message_id` of the message the turn ended with (`result_message`, its result; migration
+  `0070_subagent_result_message`, KONZEPT E-56 change of 2026-12-04: a turn a person types into the pane afterwards
+  never becomes it); `result_message` keeps it for a row whose end came before the column (`turns.Turns._turn_ended`).
 
 **Live** instructions are the delivered ones and those whose operation is still `executing` (its executor waits for
 its turn). A row that was never delivered and whose operation ended (failed, or failed `timeout` after a restart of
@@ -165,9 +166,11 @@ async def accepted(conn: AsyncConnection[Any], child_id: str, prompt_id: str, at
     )
 
 
-async def turn_ended(conn: AsyncConnection[Any], child_id: str, at: datetime) -> None:
+async def turn_ended(conn: AsyncConnection[Any], child_id: str, at: datetime, message: str | None = None) -> None:
+    """The turn of every accepted instruction of the child that had not ended ended at `at`, with the message
+    `message` (`result_message`, kept once)."""
     await conn.execute(
-        "UPDATE runner.subagent_instruction SET ended_at = %s WHERE child_session_id = %s AND accepted_at IS NOT NULL"
-        " AND ended_at IS NULL",
-        (at, child_id),
+        "UPDATE runner.subagent_instruction SET ended_at = %s, result_message = COALESCE(result_message, %s)"
+        " WHERE child_session_id = %s AND accepted_at IS NOT NULL AND ended_at IS NULL",
+        (at, message, child_id),
     )

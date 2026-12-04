@@ -154,21 +154,25 @@ warum? Ein Unteragent wird ja auch ganz normal als Claude Code gestartet." Pull 
    **Found while building this, for every woken session:** a resumed session never enters the start chain again, so
    the guest's `prompt_delivering` of its resumed agent was no transition and a session woken for a window stayed
    `resuming` - the window waited for a pane it never saw (`terminal.requests.ready` waits for `PANE_STATES`), and the
-   hub's watchdog ended the session after 20 minutes in `resuming`. Now a `resuming` session that a person's terminal
-   is connecting to (`attached`) becomes `idle` when its guest reports the agent ready (`sessions.journal`): the step
-   `resuming` -> `idle` of a resumed agent without a prompt that the state machine already names
-   (`agent_hub.sessions.derive`). The wake's `resuming` transition carries the reason `terminal_wake`
-   (`prompts.resume.TERMINAL_WAKE`) so the hub shows why it resumed. A resume for a prompt keeps its former course. An
-   idle woken session is suspended again by the idle time once nobody is on its pane, a main session by the prompt
-   delivery, a subagent by the subagent controller.
+   hub's watchdog ended the session after 20 minutes in `resuming`. Now the wake's `resuming` transition carries the
+   reason `terminal_wake`, kept on the runner's row (`runner.session.resume_reason`, runner migration
+   `0070_subagent_result_message`), and such a session becomes `idle` when its guest reports the agent ready
+   (`sessions.journal`) - also when the window that woke it closed meanwhile: the step `resuming` -> `idle` of a
+   resumed agent without a prompt that the state machine already names (`agent_hub.sessions.derive`). A resume for a
+   prompt or an instruction clears the reason and keeps its former course. An idle woken session is suspended again by
+   the idle time once nobody is on its pane, a main session by the prompt delivery, a subagent by the subagent
+   controller.
 3. **A typed turn in a subagent's pane.** It is reported `working` with the reason `typed_prompt` when its prompt is no
    instruction of the parent (`runner.subagent_instruction`, or the `subagent.request` of a child from before the
    instructions): `sessions.journal.turn_reason`. It is no instruction: it does not count as one, the parent gets no
    ping for it, an instruction of the parent waits until the typed turn ended (`turns.HANDABLE`), and its answer never
-   becomes the result of the parent's instruction: when the instruction's turn end is handled, the `message_id` of the
-   message it ended with is kept on the instruction (runner migration `0070_subagent_result_message`, only the ID,
-   never text) and the result is read from that message (`results.final`), also after a restart of the daemon; a row
-   from before the column has none and keeps the former answer, the child's newest message. Which operations
+   becomes the result of the parent's instruction: when the journal reports the end of the instruction's turn
+   (`idle`, `subagents.session_state`), the `message_id` of the message it ended with is kept on the instruction
+   (`result_message`, runner migration `0070_subagent_result_message`, only the ID, never text) and the result is read
+   from that message (`results.final`), also after a restart of the daemon; a row from before the column has none and
+   keeps the former answer, the child's newest message. A person who types at once after the end does not hold back
+   the parent's `subagent.finished` either: the end of a `working` child's newest instruction that was not handled yet
+   is handled at once (`Turns.ended_unhandled`). Which operations
    the agent may use in it follows the same rule as a typed turn in the main session: the rule of task 01a24211
    (pull request #636, "the agent acts as the agent of its task"); until that is merged, a typed turn of a subagent has
    no acting person, like one of the main session ([E-52](../KONZEPT.md#e-52)). Nothing here depends on the depth.

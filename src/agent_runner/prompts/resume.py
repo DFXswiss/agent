@@ -79,10 +79,9 @@ Amend = Callable[[LocalSession, dict[str, Any]], Awaitable[None]]
 """Completes the `POST /v1/sessions` request of a resumed child session (module docstring)."""
 RESUMED = "resumed"
 RETRY = "retry"
-TERMINAL_WAKE = "terminal_wake"
-"""The reason of the `resuming` transition of a session woken for a person's terminal without a prompt
-(`prompts.deliver.Deliverer.wake_session`, `subagents.turns.Turns.wake_child`; KONZEPT E-56): it says why the session
-resumed. Once its agent is ready it is `idle` (`sessions.journal`)."""
+TERMINAL_WAKE = records.TERMINAL_WAKE
+"""The reason of the `resuming` transition of a session woken for a person's terminal without a prompt, kept as its
+`resume_reason` (`sessions.records`)."""
 ENDED = "ended"
 MAX_ATTEMPTS = 10
 """Resume attempts of one session that end `guest_unreachable` (unreachable, unhealthy or reassigned guest) before
@@ -173,7 +172,9 @@ class Resumer:
         env = self.env
         sid = session.id
         async with env.transaction() as conn:
-            await records.advance(conn, env.outbox, sid, "resuming", at=env.at(), reason=reason)
+            # the reason stays on the row until the next resume: the journal reads it when the agent is ready
+            fields = {"resume_reason": reason}
+            await records.advance(conn, env.outbox, sid, "resuming", at=env.at(), reason=reason, fields=fields)
             current = await records.get(conn, sid)
         if current is None or current.state != "resuming":
             # stopped (or failed) meanwhile: no guest session is started again

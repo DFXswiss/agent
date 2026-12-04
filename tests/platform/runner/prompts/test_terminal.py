@@ -89,16 +89,18 @@ def test_a_child_started_before_its_instructions_is_no_typed_turn(rig: Rig) -> N
 
 def test_a_session_woken_for_a_terminal_is_idle_once_its_agent_is_ready(rig: Rig) -> None:
     """A resumed session never enters the start chain again, so its guest's `prompt_delivering` is no transition and it
-    stayed `resuming`: the window waited for a pane it never saw, and the hub's watchdog ended the session. A session a
-    person's terminal is connecting to (woken for it) becomes `idle` instead - a resumed agent without a prompt; a
-    resume for a prompt keeps the former course."""
+    stayed `resuming`: the window waited for a pane it never saw, and the hub's watchdog ended the session. A session
+    woken for a terminal (`resume_reason` `terminal_wake`) becomes `idle` instead - a resumed agent without a prompt -,
+    also when the window that woke it is gone by then; a resume for a prompt keeps the former course."""
 
     async def body(env: Any) -> None:
         pk = await setup(env)
         woken = await pk.add_session(state="resuming")
         other = await pk.add_session(2, state="resuming")
-        with attached.held(woken):
-            await pk.journal(woken, state="prompt_delivering", at=AT)
+        async with env.pool.connection() as conn:
+            await conn.execute("UPDATE runner.session SET resume_reason = %s WHERE id = %s", (TERMINAL_WAKE, woken))
+        assert not attached.sessions()  # nobody is on it any more
+        await pk.journal(woken, state="prompt_delivering", at=AT)
         await pk.journal(other, state="prompt_delivering", at=AT)
         assert (await pk.session(woken)).state == "idle"
         assert ("idle", None) in await pk.kit.transitions(woken)

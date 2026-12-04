@@ -395,6 +395,16 @@ class Turns:
             return False
         return self.key(child.id, newest) not in self.turned or idle_for >= self.c.idle_seconds
 
+    def ended_unhandled(self, child: LocalSession, newest: Instruction | None) -> bool:
+        """A `working` child whose newest instruction's turn ended and was not handled: a person typed into its pane
+        before the end was handled (KONZEPT E-56); `work` handles the end at once."""
+        return (
+            child.state == "working"
+            and newest is not None
+            and newest.ended_at is not None
+            and self.key(child.id, newest) not in self.turned
+        )
+
     async def work(self, child: LocalSession, newest: Instruction | None) -> None:
         """What `due` found: the end of the newest turn when it was not handled yet, else the suspension."""
         key = self.key(child.id, newest)
