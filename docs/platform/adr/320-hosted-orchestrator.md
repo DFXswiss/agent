@@ -132,7 +132,10 @@ The mode routes judge the orchestrator's agent as every agent inside a platform 
   billing, GitHub, test or community command and no generic `api` call (`not_in_session`).
 - **The hub**: the agent of a hosted orchestrator's session passes only the writes of the table
   (`agent_hub.agents.scope.ORCHESTRATION_WRITES`, `403 forbidden` otherwise); its reads stay open, because reading a
-  task's state and messages needs its user's logs, keys and rows.
+  task's state and messages needs its user's logs, keys and rows. The hub recognizes that agent by the profile snapshot
+  of the agent's own task (the built-in `orchestrator`, which this task never loses), not by `hub.hosted_orchestrator`:
+  that row names the user's newest hosted task, so after a close and a new hosted task the agent of the old session
+  keeps its limit until it is revoked (`agent_hub.agents.keys.resolve_agent`).
 - **The runner**: the relay forwards for a session with the profile `orchestrator` only a read, an agent route and the
   writes of the table (`agent_runner.orchestrator.scope.relay_allowed`); every other request is refused before it
   reaches the hub.

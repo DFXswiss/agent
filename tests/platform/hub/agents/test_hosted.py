@@ -12,6 +12,7 @@ import uuid
 from typing import Any
 
 import pytest
+from psycopg.types.json import Jsonb
 
 from agent_hub.agents import hosted
 from agent_hub.agents.scope import ORCHESTRATION_WRITES, agent_allowed
@@ -163,6 +164,13 @@ def hosted_scene(world: World, fleet: Fleet) -> Scene:
         scene.task,
         now,
     )
+    # the snapshot a hosted orchestrator's task gets at its creation (`tasks.service._profile_snapshot`)
+    execute(
+        world.hub,
+        "UPDATE hub.task SET agent_profile = %s WHERE id = %s",
+        Jsonb(BUILTIN[ORCHESTRATOR].as_json()),
+        scene.task,
+    )
     return scene
 
 
@@ -254,6 +262,33 @@ def test_the_hosted_agent_is_refused_every_other_write_at_the_hub(world: World, 
     plain = build(world, fleet)
     other = orchestrator_of(plain)
     assert other.client(plain.hub).delete("/v1/me/agents").status_code == 200
+
+
+def test_the_hosted_agent_keeps_its_limit_after_a_newer_hosted_task(world: World, fleet: Fleet) -> None:
+    """The limit comes from the profile of the agent's own task, which never changes, not from the user's row of
+    `hub.hosted_orchestrator`, which names the newest hosted task: the agent of the closed task's session, still active
+    while that session stops, keeps it."""
+    scene = hosted_scene(world, fleet)
+    agent = orchestrator_of(scene)
+    client = agent.client(scene.hub)
+    assert client.post(f"/v1/tasks/{scene.task}/close", json={}).status_code == 200
+    newer = body(scene.draft, scene.user)
+    assert create(scene.user, newer).status_code == 200
+    assert rows(world.hub, "SELECT task_id::text FROM hub.hosted_orchestrator") == [(newer["task_id"],)]
+    assert rows(world.hub, "SELECT state FROM hub.session WHERE id = %s", scene.session) == [("stopping",)]
+    assert agent_row(scene.hub, agent.agent_id)["state"] == "active"  # type: ignore[index]
+    refused(client.delete("/v1/me/agents"), 403, "forbidden")
+    refused(client.post(f"/v1/orgs/{scene.draft.id}/log", json={}, extensions=NOT_CONTRACT), 403, "forbidden")
+    # an ordinary task with the built-in profile is limited the same way, as the runner's relay limits its session
+    plain = build(world, fleet)
+    other = orchestrator_of(plain)
+    execute(
+        world.hub,
+        "UPDATE hub.task SET agent_profile = %s WHERE id = %s",
+        Jsonb(BUILTIN[ORCHESTRATOR].as_json()),
+        plain.task,
+    )
+    refused(other.client(plain.hub).delete("/v1/me/agents"), 403, "forbidden")
 
 
 def test_the_view_without_a_session_and_for_an_agent_of_the_user(world: World, fleet: Fleet) -> None:

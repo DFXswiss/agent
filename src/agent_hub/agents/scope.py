@@ -19,7 +19,8 @@ registered route against this rule.
 
 The one narrower agent is the hosted orchestrator's (ADR-320 section 3, the owner's decision of 2026-12-01: "der
 Orchestrator darf nichts selbst erledigen. er darf ausschliesslich tasks erfassen und andere sessions managen."): its
-writes are limited to `ORCHESTRATION_WRITES`.
+writes are limited to `ORCHESTRATION_WRITES`. The resolver marks it by the profile snapshot of the agent's own task
+(`agent_hub.agents.keys.resolve_agent`), so the limit stays with the agent for its whole life.
 """
 
 from __future__ import annotations
