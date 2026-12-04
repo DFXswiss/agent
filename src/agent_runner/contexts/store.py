@@ -641,10 +641,14 @@ async def involvement_work(conn: AsyncConnection[Any], at: datetime, limit: int 
     return [Touch(**row) for row in await cursor.fetchall()]
 
 
-async def pull_of_branch(conn: AsyncConnection[Any], task_id: str, repo: str, branch: str) -> int | None:
+async def pull_of_branch(
+    conn: AsyncConnection[Any], task_id: str, repo: str, branch: str, *, at: datetime, others: bool
+) -> int | None:
     """The pull request whose head is `branch` of `repo` as an operation of this device names it: the pull request
     it opened (`github.create_pull_request`), read (`github.get_pull_request`) or merged its base into
-    (`github.merge_base`); those of the task first, then the newest."""
+    (`github.merge_base`). Without `others` only the operations of the task count (its newest); with `others` only
+    those of other tasks, the one nearest in time to `at` (the push), so a branch name reused later or earlier names
+    the pull request of its own time."""
     named = (
         "SELECT ({number})::bigint AS number, task_id, created_at FROM runner.operation"
         " WHERE type = '{type}' AND state = 'succeeded' AND lower(params->>'repo') = lower(%(repo)s)"
@@ -658,9 +662,14 @@ async def pull_of_branch(conn: AsyncConnection[Any], task_id: str, repo: str, br
             ("github.merge_base", "params->>'number'", "result->>'branch'", "params->'number'"),
         )
     )
+    choice = (
+        " WHERE task_id <> %(task)s ORDER BY abs(extract(epoch FROM created_at - %(at)s)) LIMIT 1"
+        if others
+        else " WHERE task_id = %(task)s ORDER BY created_at DESC LIMIT 1"
+    )
     cur = await conn.execute(
-        f"SELECT number FROM ({union}) found ORDER BY task_id = %(task)s DESC, created_at DESC LIMIT 1",
-        {"branch": branch, "repo": repo, "task": task_id},
+        f"SELECT number FROM ({union}) found{choice}",
+        {"branch": branch, "repo": repo, "task": task_id, "at": at},
     )
     row = await cur.fetchone()
     return None if row is None else int(row[0])

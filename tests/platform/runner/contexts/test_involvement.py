@@ -168,7 +168,7 @@ def test_a_push_waits_for_its_pull_request(rig: Rig) -> None:
                 "SELECT state, attempts, waits FROM runner.context_pr_involvement WHERE operation_id = %s", (push,)
             )
             assert await cur.fetchone() == ("pending", 0, 31)
-        # the pull request of the branch, opened by another task of this device; due again after the backoff
+        # a pull request of the branch another task of this device opened: not this task's, so the push still waits
         await op(
             ck,
             "github.create_pull_request",
@@ -178,9 +178,16 @@ def test_a_push_waits_for_its_pull_request(rig: Rig) -> None:
         )
         async with ck.contexts.sessions.transaction() as conn:
             await conn.execute("UPDATE runner.context_pr_involvement SET next_at = NULL")
-        # after the long wait one failure of the hub is retried, not given up
-        ck.hub.errors = [transport_error()]
         assert await involvement.round(ck.contexts) == 2
+        assert (await states(ck))[push] == "pending"
+        # once the window is over another task's pull request counts; one failure of the hub is retried
+        async with ck.contexts.sessions.transaction() as conn:
+            await conn.execute(
+                "UPDATE runner.operation SET created_at = created_at - interval '3 days' WHERE id = %s", (push,)
+            )
+            await conn.execute("UPDATE runner.context_pr_involvement SET next_at = NULL")
+        ck.hub.errors = [transport_error()]
+        assert await involvement.round(ck.contexts) == 1
         assert (await states(ck))[push] == "pending"
         async with ck.contexts.sessions.transaction() as conn:
             await conn.execute("UPDATE runner.context_pr_involvement SET next_at = NULL")
@@ -195,6 +202,41 @@ def test_a_push_waits_for_its_pull_request(rig: Rig) -> None:
         )
         assert await involvement.round(ck.contexts) == 1
         assert (await states(ck))[still] == "skipped"
+
+    run(rig, body)
+
+
+def test_a_branch_name_used_again_never_takes_a_new_tasks_push(rig: Rig) -> None:
+    async def body(env: Any) -> None:
+        ck = await ckit(env)
+        # another task opened PR 10 from feature/x a month ago; a new task pushes feature/x, then opens PR 20
+        await op(
+            ck,
+            "github.create_pull_request",
+            {"repo": REPO, "head": BRANCH, "base": "develop"},
+            {"number": 10},
+            task=OTHER_TASK,
+            age=timedelta(days=30),
+        )
+        push = await op(ck, "github.push", {"repo": REPO, "branch": BRANCH, "commit_sha": "a" * 40})
+        assert await involvement.round(ck.contexts) == 2
+        assert (await states(ck))[push] == "pending"
+        await op(ck, "github.create_pull_request", {"repo": REPO, "head": BRANCH, "base": "develop"}, {"number": 20})
+        async with ck.contexts.sessions.transaction() as conn:
+            await conn.execute("UPDATE runner.context_pr_involvement SET next_at = NULL")
+        assert await involvement.round(ck.contexts) == 2
+        assert roles(ck)[push] == (session_id(1), tag(20), "pushed")
+        # an old push of a third task, back-filled: the pull request nearest in time to it, not the newest
+        third = "01930004-0000-7000-8000-000000000003"
+        old = await op(
+            ck,
+            "github.push",
+            {"repo": REPO, "branch": BRANCH, "commit_sha": "b" * 40},
+            task=third,
+            age=timedelta(days=29),
+        )
+        assert await involvement.round(ck.contexts) == 1
+        assert roles(ck)[old] == (session_id(1), tag(10), "pushed")
 
     run(rig, body)
 

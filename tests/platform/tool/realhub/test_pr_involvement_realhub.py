@@ -116,18 +116,20 @@ def test_a_pull_request_leads_to_every_task_and_session(real: RealHub) -> None:
     assert shown["unverified"] == 0
     assert [(link["task_id"], link["session_id"]) for link in shown["links"]] == [(first, main)]
     tasks = shown["involved"]["tasks"]
+    # newest first: the task that last took part leads
     assert [(t["task_id"], t["title"], t["roles"]) for t in tasks] == [
-        (first, "Open the pull request", ["created", "reviewed"]),
-        (second, "Finish the pull request", ["read", "pushed"]),
         (third, "Resolve its conflicts", ["resolved_conflicts", "pushed"]),
+        (second, "Finish the pull request", ["read", "pushed"]),
+        (first, "Open the pull request", ["created", "reviewed"]),
     ]
-    sessions = [(s["session_id"], s["kind"], [r["role"] for r in s["roles"]]) for s in tasks[0]["sessions"]]
+    opener = tasks[2]
+    sessions = [(s["session_id"], s["kind"], [r["role"] for r in s["roles"]]) for s in opener["sessions"]]
     assert sessions == [
         (main, "main", ["created"]),
         (review_1, "subagent", ["reviewed"]),
         (review_2, "subagent", ["reviewed"]),
     ]
-    assert [s["model_id"] for s in tasks[0]["sessions"]] == [
+    assert [s["model_id"] for s in opener["sessions"]] == [
         None,
         "claude-opus-5-5",
         "claude-fable-5-2",
@@ -145,7 +147,8 @@ def test_a_pull_request_leads_to_every_task_and_session(real: RealHub) -> None:
     # a person asks the first task to resolve conflicts: recorded as `asked`
     sent = run_ok(ada.tool, "pr", "fix-conflicts", ADDRESS, "--task", first, "--anyway")
     assert sent["asked"] == {"recorded": True, "code": None}
-    asked = run_ok(ada.tool, "pr", "show", ADDRESS, "--no-status")["involved"]["tasks"][0]["asked"]
+    again = run_ok(ada.tool, "pr", "show", ADDRESS, "--no-status")["involved"]["tasks"]
+    asked = next(task for task in again if task["task_id"] == first)["asked"]
     assert [item["user_id"] for item in asked] == [ada.id]
     # a member of another organization finds nothing of it
     eve = person(real, "Eve")

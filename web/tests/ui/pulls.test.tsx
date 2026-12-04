@@ -797,7 +797,9 @@ describe('Who worked on it (ADR-650)', () => {
     fireEvent.click(within(first).getByTestId('pulls.involved.open'));
     const panel = await within(first).findByTestId('pulls.involved');
     const tasks = within(panel).getAllByTestId('pulls.involved.task');
-    expect(tasks.map((node) => node.dataset.task)).toEqual([TASK, OTHER]);
+    // newest first: the other task pushed last
+    expect(tasks.map((node) => node.dataset.task)).toEqual([OTHER, TASK]);
+    tasks.reverse();
     // the row names its task already: the part says "the linked task" instead of the title again
     expect(within(tasks[0]!).getByTestId('pulls.involved.own')).toHaveTextContent('The linked task');
     expect(within(tasks[0]!).queryByTestId('pulls.involved.task-link')).toBeNull();

@@ -81,21 +81,23 @@ def test_a_pull_request_shows_every_task_and_session_with_its_role(tool: Tool, h
     found_involved = shown["involved"]
     assert (found_involved["platform"], found_involved["note"]) == (True, None)
     tasks = found_involved["tasks"]
+    # newest first: the task that last took part leads
     assert [(t["task_id"], t["title"], t["roles"]) for t in tasks] == [
-        (first, "Fix the login bug", ["created", "reviewed"]),
-        (second, "Finish it", ["pushed", "rebased", "resolved_conflicts"]),
         (third, "Review it", ["pushed", "read"]),
+        (second, "Finish it", ["pushed", "rebased", "resolved_conflicts"]),
+        (first, "Fix the login bug", ["created", "reviewed"]),
     ]
-    assert (tasks[0]["first_at"], tasks[0]["last_at"], tasks[0]["state"]) == (at(1), at(3), "working")
-    assert (tasks[0]["org_id"], tasks[0]["wg_id"], tasks[0]["asked"]) == (org, wg, [])
-    trees = [(s["session_id"], s["kind"], [r["role"] for r in s["roles"]]) for s in tasks[0]["sessions"]]
+    opener = tasks[2]
+    assert (opener["first_at"], opener["last_at"], opener["state"]) == (at(1), at(3), "working")
+    assert (opener["org_id"], opener["wg_id"], opener["asked"]) == (org, wg, [])
+    trees = [(s["session_id"], s["kind"], [r["role"] for r in s["roles"]]) for s in opener["sessions"]]
     assert trees == [
         (main, "main", ["created"]),
         (review_1, "subagent", ["reviewed", "reviewed"]),
         (review_2, "subagent", ["reviewed"]),
     ]
-    assert tasks[0]["sessions"][2]["model_id"] == "claude-fable-5-2"
-    assert tasks[2]["sessions"] == []  # the hub named none
+    assert opener["sessions"][2]["model_id"] == "claude-fable-5-2"
+    assert tasks[0]["sessions"] == []  # the hub named none
     entries = found_involved["entries"]
     assert [(e["role"], e.get("review"), e.get("after_review"), e.get("commits")) for e in entries] == [
         ("created", None, None, None),

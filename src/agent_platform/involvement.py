@@ -18,9 +18,9 @@ then reads the link alone (`GET .../pr-links/{epoch}/{tag}`).
   within its task (Review 1, Review 2: a session's verdict and its A38 comment are one review). The link counts as an
   entry too: a person's link as `linked` with `user_id`, a device's link as `created` when no row of that operation
   says so yet.
-- `tasks`: every task those name, the link's task first, with its verified title, state, roles, first and last time,
-  every session (main sessions and the subagents under them, each with `kind` `main` or `subagent` and its own roles)
-  and the people who asked it (`asked`).
+- `tasks`: every task those name, newest first (by the time of its last part), with its verified title, state, roles,
+  first and last time, every session (main sessions and the subagents under them, each with `kind` `main` or
+  `subagent` and its own roles) and the people who asked it (`asked`).
 - `platform`: whether any platform task took part; without one, `note` says so and how a person links it.
 - `truncated`: the hub cut a list (rows, tasks or the sessions of a task), so the answer is incomplete.
 """
@@ -310,7 +310,8 @@ def _tasks(
                 "sessions": _sessions(row, mine),
             }
         )
-    return involved
+    # newest first: the task that last took part leads (equal times keep the order of their first part)
+    return sorted(involved, key=lambda task: str(task["last_at"]), reverse=True)
 
 
 def record_ask(account: Account, wg: str, pull_request: tuple[str, int], task: str) -> dict[str, Any]:

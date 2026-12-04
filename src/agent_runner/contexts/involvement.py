@@ -21,12 +21,14 @@ learns the role and the time but never the repository or the number.
 
 A read counts once per session and pull request (the first one).
 
-A push or rebase names a branch, not a pull request: the pull request is the one an operation of this device names
-with that head (`store.pull_of_branch`: opened, read or merged into; the task's own first). While none does, the
-operation waits (a push usually comes before the pull request is opened) - at most `RESOLVE_WINDOW` after it was
-made, then it is `skipped`; the waits are counted apart from the failed attempts (`waits`, `attempts`), each paces its
-own backoff. An operation that names no pull request (a malformed parameter, a merge preparation or rebase that found
-the branch up to date, a second read) is `skipped` at once.
+A push or rebase names a branch, not a pull request: the pull request is the one an operation of the same task on
+this device names with that head (`store.pull_of_branch`: opened, read or merged into). While none does, the operation
+waits (a push usually comes before the pull request is opened) - at most `RESOLVE_WINDOW` after it was made. Only then
+an operation of another task counts, the one nearest in time to the push (a branch name used again for another pull
+request never takes a new task's push); without one it is `skipped`. A back-filled push older than the window is
+resolved the same way at once; the waits are counted apart from the failed attempts (`waits`, `attempts`), each
+paces its own backoff. An operation that names no pull request (a malformed parameter, a merge preparation or
+rebase that found the branch up to date, a second read) is `skipped` at once.
 
 Answers: accepted -> `done`; a transport failure, `not_found` (the hub has not seen the operation's end yet, or an
 older hub without the endpoint), `unavailable` or `rate_limited` -> retried with backoff (5 s doubling, at most an
@@ -83,8 +85,13 @@ async def target(env: ContextEnv, touch: Touch) -> tuple[str, int | None, str] |
         branch, role = _text(params.get("branch")), BRANCHED[touch.type]
         if repo is None or branch is None:
             return "params"
+        # the task's own pull request first; another task's only once the wait is over, the one nearest the push
+        others = env.now() - touch.created_at > RESOLVE_WINDOW
         async with env.sessions.transaction() as conn:
-            return repo, await store.pull_of_branch(conn, touch.task_id, repo, branch), role
+            number = await store.pull_of_branch(conn, touch.task_id, repo, branch, at=touch.created_at, others=False)
+            if number is None and others:
+                number = await store.pull_of_branch(conn, touch.task_id, repo, branch, at=touch.created_at, others=True)
+        return repo, number, role
     else:
         repo, number = _text(params.get("repo")), _number(params.get("number"))
         if touch.type == "github.comment":

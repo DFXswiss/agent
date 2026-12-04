@@ -102,10 +102,11 @@ describe('readInvolvement', () => {
     const found = await readInvolvement(t.context, t.org, t.wg, { link });
     expect([found.unverified, found.truncated, found.older]).toEqual([0, false, false]);
     expect(found.tasks.map((task) => [task.taskId, task.state, task.roles, task.firstAt, task.lastAt])).toEqual([
-      [TASK, 'idle', ['created', 'reviewed'], at(1), at(3)],
+      // newest first: the task that last took part leads
       [OTHER, null, ['pushed', 'read'], at(4), at(4)],
+      [TASK, 'idle', ['created', 'reviewed'], at(1), at(3)],
     ]);
-    const [first, second] = found.tasks;
+    const [second, first] = found.tasks;
     expect(first!.sessions.map((s) => [s.sessionId, s.kind, s.parentSessionId, s.modelId])).toEqual([
       [SESSION, 'main', null, 'claude-opus-5-5'],
       [REVIEW_1, 'subagent', SESSION, null],
@@ -139,8 +140,8 @@ describe('readInvolvement', () => {
     }));
     const found = await readInvolvement(t.context, t.org, t.wg, { link });
     expect(found.tasks.map((task) => [task.taskId, task.roles])).toEqual([
-      [TASK, ['created']],
       [OTHER, ['pushed']],
+      [TASK, ['created']],
     ]);
     expect(found.truncated).toBe(true);
     t.client.on(route(t, link.tag), () => ({ ...EMPTY, tasks_truncated: true }));
@@ -260,7 +261,9 @@ describe('the bound of the tasks', () => {
     }
     t.client.on(route(t, link.tag), () => ({ ...EMPTY, involved: many }));
     const found = await readInvolvement(t.context, t.org, t.wg, { link });
-    expect([found.tasks.length, found.truncated, found.tasks[0]!.taskId]).toEqual([TASKS_MAX, true, TASK]);
+    expect([found.tasks.length, found.truncated]).toEqual([TASKS_MAX, true]);
+    // the link's task is kept within the bound; the oldest part comes last
+    expect(found.tasks[TASKS_MAX - 1]!.taskId).toBe(TASK);
   });
 });
 

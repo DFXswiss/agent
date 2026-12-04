@@ -12,7 +12,8 @@
 //   but the link the row already holds (`older` when every read was such a `404`). Any other failure is thrown.
 //   `truncated`: the hub cut a list, or the epochs together name more than `TASKS_MAX` tasks (the first ones stay).
 //   The answer covers the workgroup `wg` only; the tool's `pr show` reads every workgroup the person may read.
-// - The tasks come in the order of their first entry (a link's task first), each with its roles, first and last time,
+// - The tasks come newest first (by their last entry; the bound keeps a link's task and then the earliest named ones),
+//   each with its roles, first and last time,
 //   the people who asked it and every session the hub names for it (main sessions and the subagents under them) with
 //   the roles of that session; entries of no listed session (a person's, an older hub's) are `unplaced`. A review
 //   carries the number of its reviewing session within the task (`review`: a session's verdict and its A38 comment are
@@ -279,7 +280,9 @@ export async function readInvolvement(
       unplaced: mine.filter((entry) => entry.sessionId === null || !listed.has(entry.sessionId)),
     };
   });
-  return { tasks, unverified, truncated, older: read.length > 0 && answered === 0 };
+  // newest first (06-web.md section 12.4): the task that last took part leads; equal times keep their order
+  const newest = [...tasks].sort((a, b) => b.lastAt.localeCompare(a.lastAt));
+  return { tasks: newest, unverified, truncated, older: read.length > 0 && answered === 0 };
 }
 
 /**

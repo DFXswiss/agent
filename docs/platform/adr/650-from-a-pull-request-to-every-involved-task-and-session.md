@@ -57,9 +57,10 @@ the client's). Both are audited `pr.involved {epoch, role}`.
 The `contexts` task registers each succeeded operation of the table above that has no row in
 `runner.context_pr_involvement` yet, oldest first. That is also the back-fill: after the update every device registers
 the operations it ever executed, so #544 gets its three tasks and their subagents from the devices that ran them. A
-push or rebase names a branch: its pull request is the one an operation of the device names with that head (opened,
-read or merged into; the task's own first); a push waits for it up to two days (the first push of a task comes before
-its pull request), then it is skipped.
+push or rebase names a branch: its pull request is the one an operation of the same task on the device names with that
+head (opened, read or merged into); a push waits for it up to two days (the first push of a task comes before its pull
+request). Only then an operation of another task counts, the one nearest in time to the push, so a branch name used
+again never gives a new task's push to an old pull request; without one the push is skipped.
 
 ### 3. Reading (`GET /v1/workgroups/{wg}/pr-involvement/{epoch}/{tag}`, `wg:read`)
 
