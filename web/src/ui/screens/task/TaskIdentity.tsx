@@ -112,6 +112,7 @@ export function TaskIdentity({
             onChange={setValue}
             disabled={busy}
             testId="task.identity.select"
+            ownerId={row.owner_id}
           />
           <button
             type="button"

@@ -38,9 +38,9 @@
 //   cannot open are left alone; a concurrent write (`version_conflict`, `epoch_stale`) waits for the next run.
 // - `setEnablement`: `PUT /v1/github-identities/{id}/workgroups`, the workgroups a company account is enabled for
 //   (ADR-113; admins of its organization).
-// - `usableIdentities` / `identityName`: the identities a task may choose (own accounts and the company accounts of
-//   its organization enabled for its workgroup; only own accounts in a private organization, ADR-113) and the name of
-//   an identity for the Operations tab.
+// - `usableIdentities` / `identityName`: the identities a task may choose (the task owner's own accounts and the
+//   company accounts of its organization enabled for its workgroup; only the owner's own accounts in a private
+//   organization, ADR-113, ADR-628) and the name of an identity for the Operations tab.
 import { uuid7 } from '../encoding/ids';
 import { parseJson } from '../encoding/json';
 import { formatTime, parseTime } from '../encoding/time';
@@ -557,9 +557,9 @@ export const enabledWorkgroups = (enablement: readonly GithubEnablement[] | null
   enablement === null ? null : enablement.filter((item) => item.identityId === id).map((item) => item.wgId);
 
 /**
- * The identities a task may choose (ADR-078 section 3, ADR-113): own verified accounts, then the company accounts of
- * its organization enabled for its workgroup – none in a private organization, where every GitHub action uses the
- * person's own account.
+ * The identities a task may choose (ADR-078 section 3, ADR-113, ADR-628): the verified own accounts of `userId` (the
+ * task owner as far as the browser holds them; null: none), then the company accounts of its organization enabled for
+ * its workgroup – none in a private organization, where every GitHub action uses the task owner's own account.
  */
 export function usableIdentities(
   identities: readonly GithubIdentity[],
@@ -582,8 +582,8 @@ export function usableIdentities(
 
 /**
  * The company record "Automatic" acts with in a task (ADR-078 section 3, ADR-113): the workgroup's default, else the
- * organization's, each only when it is enabled for the workgroup; null – the person's own account – in a private
- * organization or without such a default.
+ * organization's, each only when it is enabled for the workgroup; null – the task owner's own account (ADR-628) – in a
+ * private organization or without such a default.
  */
 export function automaticIdentity(
   defaults: readonly GithubDefault[],
