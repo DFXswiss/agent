@@ -14,7 +14,7 @@ import os
 import socket
 import subprocess
 import sys
-import time
+import threading
 from pathlib import Path
 
 import psycopg
@@ -60,10 +60,11 @@ def test_run_keeps_check_bytes_and_the_environment(no_fork: list[str]) -> None:
 
 
 def test_run_times_out_and_kills_the_child(no_fork: list[str]) -> None:
-    started = time.monotonic()
+    """`subprocess.run` kills the child at the time limit and raises; a child left running would hold the test until
+    the suite's own time limit (no wall-clock assertion here)."""
     with pytest.raises(subprocess.TimeoutExpired):
         spawner.run([SH, "-c", "exec sleep 30"], capture_output=True, timeout=0.3)
-    assert time.monotonic() - started < 10
+    assert no_fork == [SH]
 
 
 def test_a_bare_name_is_found_on_the_path_of_the_child(tmp_path: Path, no_fork: list[str]) -> None:
@@ -107,33 +108,26 @@ def test_start_goes_through_posix_spawn(no_fork: list[str]) -> None:
 
 
 def test_start_prepares_off_the_event_loop(monkeypatch: pytest.MonkeyPatch, no_fork: list[str]) -> None:
-    """The descriptor discovery of `start` runs in a worker thread: while it is held up the event loop goes on."""
+    """The descriptor discovery of `start` runs in a worker thread: it waits for a callback that only the running event
+    loop can deliver. Prepared on the loop's own thread, the callback could never run and the wait would end unset at
+    its safety bound (no wall-clock assertion: the outcome is the handshake, not a duration)."""
     real = spawner.seal
+    released = threading.Event()
+    handshakes: list[bool] = []
 
-    def slow(fd_dir: str) -> int:
-        time.sleep(0.3)
+    def waiting(fd_dir: str) -> int:
+        handshakes.append(released.wait(10))
         return real(fd_dir)
 
-    monkeypatch.setattr(spawner, "seal", slow)
+    monkeypatch.setattr(spawner, "seal", waiting)
 
     async def scenario() -> int:
-        ticks = 0
-        ended = asyncio.Event()
-
-        async def ticker() -> None:
-            nonlocal ticks
-            while not ended.is_set():
-                ticks += 1
-                await asyncio.sleep(0.01)
-
-        task = asyncio.ensure_future(ticker())
+        asyncio.get_running_loop().call_soon(released.set)
         process = await spawner.start([CAT], stdin=asyncio.subprocess.DEVNULL, stdout=asyncio.subprocess.DEVNULL)
-        await process.wait()
-        ended.set()
-        await task
-        return ticks
+        return await process.wait()
 
-    assert asyncio.run(scenario()) >= 10
+    assert asyncio.run(scenario()) == 0
+    assert handshakes == [True]
     assert no_fork == [CAT]
 
 
