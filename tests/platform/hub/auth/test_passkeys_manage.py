@@ -112,6 +112,13 @@ def test_add_a_passkey_and_use_it(browser: FakeBrowser, account: Account, client
     assert [item["credential_id"] for item in me["passkeys"]] == active(hub, account)[::-1]
     audit = rows(hub, "SELECT actor_id::text, target_id FROM hub.audit WHERE action = 'auth.passkey_add'")
     assert audit == [(account.user_id, b64url_encode(second.credential_id))]
+    # each opened addition audits its proof with the confirming passkey (twice here: two begins)
+    proofs = rows(
+        hub,
+        "SELECT actor_id::text, target_kind, target_id FROM hub.audit WHERE action = 'auth.recovery'"
+        " AND detail->>'step' = 'passkey_add'",
+    )
+    assert proofs == [(account.user_id, "passkey", b64url_encode(account.credential_id))] * 2
 
 
 def test_add_ceremony_belongs_to_its_user(browser: FakeBrowser, account: Account, client: SignedClient) -> None:

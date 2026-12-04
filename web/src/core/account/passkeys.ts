@@ -13,7 +13,8 @@ import { creationOptions } from '../passkey/options';
 import { attestationJson } from '../passkey/response';
 import { isRecord } from '../registry';
 import { createCredential, type Credentials } from './ceremony';
-import { freshAssertion, type SignedRequest } from './recover';
+import { freshAssertion } from './proof';
+import type { SignedRequest } from './recover';
 
 /** One passkey of `GET /v1/me` → `passkeys`. */
 export interface PasskeyRow {

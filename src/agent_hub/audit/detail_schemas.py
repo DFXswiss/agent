@@ -112,7 +112,9 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
         "required": ["passkey_id"],
     },
     "auth.recovery": {
-        "properties": {"step": [{"type": "string", "enum": ["begin", "finish", "rotate", "rotate_begin"]}]},
+        "properties": {
+            "step": [{"type": "string", "enum": ["begin", "finish", "rotate", "rotate_begin", "passkey_add"]}]
+        },
         "required": ["step"],
     },
     "auth.refused": {

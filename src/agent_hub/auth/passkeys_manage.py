@@ -5,7 +5,8 @@
   of the caller over the challenge of a `POST /v1/me/recovery/begin` ceremony, checked exactly as for the replacement
   of the recovery code (`agent_hub.me.recovery_code`, KOR-01: the caller's open, unexpired ceremony, consumed by this
   one attempt, else `400 ceremony_invalid`; an active own passkey, else `credential_invalid`; the assertion like a
-  sign-in, counter included); without it `403 forbidden`. Only then `begin_add` opens an `add_passkey` ceremony for
+  sign-in, counter included); without it `403 forbidden`. The consumed proof is audited as `auth.recovery {step:
+  "passkey_add"}` with the confirming passkey as target. Only then `begin_add` opens an `add_passkey` ceremony for
   the caller and answers `{ceremony_id, user_id, options}` (the creation options exclude the user's active passkeys).
   `register/finish` adds the passkey (HUB-03, audited `auth.passkey_add`, notification `passkey_added`); the browser
   then uploads the new passkey slot (`PUT /v1/me/bundles/passkey:<id>`).
@@ -58,10 +59,24 @@ def begin_add(context: HubContext, principal: Principal, assertion: RecoveryAsse
     now = context.clock()
     proof = recovery_code.take(context, user_id, assertion, now)
     with transaction(context.pool) as connection:
-        recovery_code.verify_assertion(
+        proven_by = recovery_code.verify_assertion(
             connection, context, user_id=user_id, assertion=assertion, ceremony=proof, now=now
         )
         exclude = active_passkeys(connection, user_id)
+        # the proof is audited like the one of a recovery-code replacement (`step: rotate`), naming its passkey
+        append_audit(
+            connection,
+            AuditRow(
+                at=now,
+                actor_kind="user",
+                actor_id=user_id,
+                action="auth.recovery",
+                result="ok",
+                target_kind="passkey",
+                target_id=proven_by,
+                detail={"step": "passkey_add"},
+            ),
+        )
     ceremony = create_ceremony(context.pool, kind="add_passkey", now=now, user_id=user_id)
     return {
         "ceremony_id": str(ceremony.id),
