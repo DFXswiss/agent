@@ -54,6 +54,10 @@ RECONNECT_STEP = 0.25
 SENT = "sent"
 """``ApiSockError.detail`` of an ``unavailable`` after the request was sent: the op may have run, so it must not be
 repeated blindly (HOT-51 stage 2, ``hooks._again``)."""
+NOT_SENT = "not_sent"
+"""``ApiSockError.detail`` of an ``unavailable`` before anything reached the control process (no connection, or the
+send broke; a line cut off before its end is never run): the op did not run. An ``unavailable`` the control process
+answered itself carries neither mark - the op may have run."""
 
 ApiOp = Callable[[Any, dict[str, Any]], dict[str, Any]]
 
@@ -235,7 +239,7 @@ class ApiClient:
                 # no connection, nothing sent: the control process is away (starting again) - wait for it
                 if self._wait_for_control(deadline):
                     continue
-                raise ApiSockError("unavailable") from None
+                raise ApiSockError("unavailable", [NOT_SENT]) from None
             if reused and _gone(connection):
                 # a pooled connection whose other end went away while it was idle (the control process started
                 # again): nothing was sent on it - the pool is emptied and a new connection is taken (HOT-42)
@@ -254,10 +258,10 @@ class ApiClient:
                     continue
                 if self._wait_for_control(deadline):
                     continue
-                raise ApiSockError("unavailable") from None
+                raise ApiSockError("unavailable", [NOT_SENT]) from None
             except OSError:
                 connection.close()
-                raise ApiSockError("unavailable") from None
+                raise ApiSockError("unavailable", [NOT_SENT]) from None
             try:
                 # once sent, the op may have run: an end of file or a reset now is `unavailable`, never a resend
                 # (an `append` must not run twice; review of HOT-42)

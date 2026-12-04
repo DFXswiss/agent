@@ -1204,9 +1204,11 @@ holds for every op. A `pending.wait` whose connection ended after it was sent is
 (it only reads; the pending call is in the journal). So a control process that is back within that wait (a restart:
 about one to three seconds) ends no session through a failed hook (`hook_unavailable`) and fails no platform tool
 with "The platform is not reachable right now" (2026-12-04). A `prompt.check` that was never sent because the control
-process stayed away longer accepted nothing: Claude Code has its `block` and the session goes on, like a refusal. A
-turn's end tries its calls again (`hooks._again`, `TURN_RETRY_SECONDS`) and stops waiting after
-`TURN_RETRY_BUDGET_SECONDS` of attempts and waits, since each attempt may itself wait for the control process.
+process stayed away longer (the client marks it `apisock.NOT_SENT`) accepted nothing: Claude Code has its `block` and
+the session goes on, like a refusal; an `unavailable` the control process answered itself may come after the
+acceptance was committed and still ends the session. A turn's end tries its calls again (`hooks._again`,
+`TURN_RETRY_SECONDS`) and waits no further once its attempts and waits took `TURN_RETRY_BUDGET_SECONDS`, since each
+attempt may itself wait for the control process.
 
 ### 5.2 Hook events
 
@@ -1272,7 +1274,8 @@ blank line); it is part of the decision, not an addon. A row without it gets no 
   (or `tool_choice`, `mcp_servers`) only during a turn the `UserPromptSubmit` hook confirmed (session `working`),
   else `403` and `guest.error turn_unconfirmed`. A failed decision hook (`UserPromptSubmit`, `PreToolUse`, `Stop`,
   `StopFailure`: fault, failed control call, exception, answer later than the hook timeout) ends the session with
-  `failed hook_unavailable`. Layer 1 denies and the layer 2 sandbox remain; the attack suite proves layer 2 alone
+  `failed hook_unavailable` - except a `UserPromptSubmit` whose check never reached the control process (§5.1:
+  `apisock.NOT_SENT`, nothing accepted, Claude Code has its `block`) and a `PreToolUse`, which gets its `deny`. Layer 1 denies and the layer 2 sandbox remain; the attack suite proves layer 2 alone
   with the switch `open` and the production reaction with `500` (ATK-38 `outage`). Hook failures are counted
   (`agent_runner_session_hook_errors_total`).
 - Pings: see §9; the `additionalContext` text is exactly the one of `03-api.md` §8.2.

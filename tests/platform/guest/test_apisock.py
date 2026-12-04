@@ -195,7 +195,7 @@ def test_client_without_server(short_tmp: Path) -> None:
     client = ApiClient(str(short_tmp / "missing.sock"), clock=time.clock, sleep=time.sleep)
     with pytest.raises(ApiSockError) as error:
         client.hello()
-    assert error.value.code == "unavailable"
+    assert (error.value.code, error.value.detail) == ("unavailable", [apisock.NOT_SENT])
     assert sum(time.slept) == pytest.approx(apisock.RECONNECT_SECONDS)
     assert max(time.slept) == apisock.RECONNECT_STEP
 
@@ -380,7 +380,7 @@ def test_a_new_connection_that_breaks_before_the_send_waits_for_the_control_proc
             client.call("echo")
     client.close()
     assert error.value.code == "unavailable"
-    assert error.value.detail == []  # nothing was sent
+    assert error.value.detail == [apisock.NOT_SENT]  # nothing was sent
 
 
 def test_a_send_that_fails_otherwise_is_unavailable_at_once(sock_path: str, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -395,7 +395,7 @@ def test_a_send_that_fails_otherwise_is_unavailable_at_once(sock_path: str, monk
         patched.setattr(socket.socket, "sendall", failing)
         with pytest.raises(ApiSockError) as error:
             client.call("echo")
-    assert (error.value.code, error.value.detail, time.slept) == ("unavailable", [], [])
+    assert (error.value.code, error.value.detail, time.slept) == ("unavailable", [apisock.NOT_SENT], [])
     assert client._idle == []
 
 

@@ -14,7 +14,7 @@ from typing import Any, cast
 import pytest
 
 from agent_guest import fault, hooks
-from agent_guest.apisock import SENT, ApiClient, ApiSockError
+from agent_guest.apisock import NOT_SENT, SENT, ApiClient, ApiSockError
 from agent_guest.config import GuestConfig, load_config
 from agent_guest.hooks import HookAddon, HookCall
 from agent_guest.routing import BodyReader, HttpError, Request, Response
@@ -38,9 +38,12 @@ class Control:
         slow: tuple[str, ...] = (),
         answers: dict[str, dict[str, Any]] | None = None,
         sent: tuple[str, ...] = (),
+        unsent: tuple[str, ...] = (),
     ) -> None:
-        self.fail, self.raise_on, self.slow, self.sent = fail, raise_on, slow, sent
-        """`fail`: never reached the control process; `sent`: reached it, no answer in time (`apisock.SENT`)."""
+        self.fail, self.raise_on, self.slow = fail, raise_on, slow
+        self.sent, self.unsent = sent, unsent
+        """`fail`: the control process answered `unavailable`; `sent`: it got the request and gave no answer in time
+        (`apisock.SENT`); `unsent`: the request never reached it (`apisock.NOT_SENT`)."""
         self.answers = answers or {}
         self.release = threading.Event()
         """The ops of `slow` wait for it (a control process held up by its disk)."""
@@ -70,6 +73,8 @@ class Control:
             raise ApiSockError("unavailable")
         if op in self.sent:
             raise ApiSockError("unavailable", [SENT])
+        if op in self.unsent:
+            raise ApiSockError("unavailable", [NOT_SENT])
         if op in self.raise_on:
             raise RuntimeError("broken")
         answers: dict[str, dict[str, Any]] = {
