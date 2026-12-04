@@ -73,6 +73,10 @@ class LoginOptions:
     """Seconds per page step of the mailbox automation."""
     mail_poll: float = 5.0
     mail_wait: float = 600.0
+    mail_turn_hold: float = 6.0
+    """Seconds a login keeps its mailbox's turn after it read its sign-in mail (`automation.Driver.release`): the next
+    login of the mailbox sends its address only then, so its window, which starts `DATE_SLACK_SECONDS` (5 s) before
+    that address and compares whole seconds, starts after this mail was received."""
     mail_from: str = "mail.anthropic.com"
     """The domain of the sign-in mail's sender address: only a mail whose `From` address is at exactly this domain
     counts, never its display name (`mailcode.newest_sign_in`)."""

@@ -63,8 +63,8 @@ REASONS = frozenset(
 """The `reason` values of the fall-back response (`contracts/requests/claude.login.response.json`)."""
 MAX_STEPS = 16
 _MAIL_LOCKS: dict[tuple[int, str, int, str], asyncio.Lock] = {}
-"""One lock per mailbox: logins that share a mailbox (aliases) take turns from the address entered to the mail read,
-so none takes the sign-in mail of another (ADR-100 section 2)."""
+"""One lock per mailbox: logins that share a mailbox (aliases) take turns from the address entered to `mail_turn_hold`
+after the mail read, so none takes the sign-in mail of another (ADR-100 section 2)."""
 
 
 def mail_lock(mailbox: Mailbox) -> asyncio.Lock:
@@ -165,6 +165,8 @@ class Driver:
         self.loop = asyncio.get_running_loop()
         self.lock = mail_lock(plan.mailbox)
         self.holding = False
+        self.turn_ends = float("-inf")
+        """The loop time before which a release of the turn waits (`release`)."""
         self.read = False
         """Whether the awaited mail was read (and no address entered since): a later check needs no turn."""
 
@@ -186,9 +188,15 @@ class Driver:
             self.release()
 
     def release(self) -> None:
+        """Give the mailbox's turn up; after a mail was read only `mail_turn_hold` later (`check_email`), so the next
+        login's mail window starts after the mail this login took."""
         if self.holding:
             self.holding = False
-            self.lock.release()
+            wait = self.turn_ends - self.loop.time()
+            if wait > 0:
+                self.loop.call_later(wait, self.lock.release)
+            else:
+                self.lock.release()
 
     async def _run(self) -> str:
         await self.sandbox.goto(self.url)
@@ -274,6 +282,7 @@ class Driver:
             await asyncio.sleep(self.opts.mail_poll)
         kind, value = found
         self.read = True
+        self.turn_ends = self.loop.time() + self.opts.mail_turn_hold
         self.release()
         if kind == "link":
             await self.progress("magic_link_received")

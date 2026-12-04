@@ -29,7 +29,7 @@ from agent_runner.workvm.jobs import ShellResult
 
 BOX = Mailbox(host="h", user="u", password="p", port=993)
 FAST = LoginOptions(page_timeout=0.3, page_poll=0.01, mail_poll=0.01, mail_wait=1.0, verify_tick=0.01)
-FAST = dataclasses.replace(FAST, verify_wait=0.3, verify_settle=0.0)
+FAST = dataclasses.replace(FAST, verify_wait=0.3, verify_settle=0.0, mail_turn_hold=0.0)
 
 
 def page(kind: str, **extra: Any) -> str:
@@ -738,6 +738,39 @@ def test_a_check_after_the_address_keeps_the_time_of_the_address() -> None:
     ]
     code, seen, read = _check_then_mail(script)
     assert (code, seen, read) == ("C#S", [(1.0, True)], [1.0])
+
+
+@pytest.mark.timing  # the turn is given up within a bound after `mail_turn_hold` (CONTRIBUTING: `timing`)
+def test_the_mailbox_turn_ends_only_a_while_after_the_mail_was_read() -> None:
+    """Logins that share a mailbox: the next one sends its address only `mail_turn_hold` after this one read its mail,
+    so the mail this one took was received before the next one's window starts (ADR-100 section 2)."""
+    box = Scripted([page("challenge"), page("check_email"), page("code", code="C#S")])
+
+    async def main() -> tuple[str, bool, bool]:
+        driver = Driver(
+            box,
+            PLAN,
+            url="https://x.example/oauth/authorize",
+            opts=dataclasses.replace(FAST, mail_turn_hold=0.05),
+            progress=lambda _s: asyncio.sleep(0),
+            human=lambda _b, _p: owner(),
+            end=asyncio.get_running_loop().time() + 1.0,
+            clock=lambda: 1.0,
+        )
+
+        async def owner() -> None:
+            box._next("human sends the address")
+
+        async def mail(_with_code: bool) -> tuple[str, str]:
+            return "link", "https://x.example/magic-link#t"
+
+        driver._mail = mail  # type: ignore[method-assign,assignment]
+        code = await driver.run()
+        held = driver.lock.locked()
+        await asyncio.sleep(0.5)
+        return code, held, driver.lock.locked()
+
+    assert asyncio.run(main()) == ("C#S", True, False)
 
 
 # --- the code of the mail ------------------------------------------------------------------------------------------
