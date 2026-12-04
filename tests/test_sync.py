@@ -469,11 +469,11 @@ def test_session_mail_inbox_skips_rows_without_a_matching_parent(hub: TestClient
     assert pushed.status_code == 200, pushed.text
     # Rows the push rules no longer accept, as an older hub may have stored them.
     store = hub.app.state.hub.store
-    to_bob = {"to_session": "sess-b16"}
+    to_bob = {"type": "message", "payload": {"to_session": "sess-b16"}}
     for row_id, payload in (
         ("plain-text", "note"),
-        ("mail-without-parent", {"id": "mail-without-parent", "type": "message", "payload": to_bob}),
-        ("mail-other-origin", {"id": "mail-other-origin", "session_id": "sess-b16", "type": "message", "payload": to_bob}),
+        ("mail-without-parent", {"id": "mail-without-parent", **to_bob}),
+        ("mail-other-origin", {"id": "mail-other-origin", "session_id": "sess-b16", **to_bob}),
     ):
         store.execute(
             "INSERT INTO row_replica (table_name, row_id, origin_device_id, github_login, payload, updated_at) "
