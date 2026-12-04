@@ -1216,3 +1216,25 @@ def test_operation_answers_for_older_guests(world: World) -> None:
         "status": "failed",
         "error": {"code": "x"},
     }
+
+
+def test_a_refused_release_answers_older_guests_without_in_use(world: World) -> None:
+    """`in_use` of `workvm.release` (contracts/changes/WORKVM-RELEASE-IN-USE.md): a guest without the change gets the
+    refusal as `released: false` only (its contracts refuse the field); a guest with it gets the whole answer."""
+    answer = {"status": "succeeded", "result": {"released": False, "workvm_id": "wvm-0123abcd", "in_use": True}}
+
+    async def body(vms: WorkVms) -> list[dict[str, Any]]:
+        await guest(vms, "0.40.0")
+        found = [await guest_features.answer_for(vms.deps.db, VM_ID, answer)]
+        async with vms.deps.db.connection() as conn:
+            await conn.execute("UPDATE runner.golden SET guest_changes = %s", ([guest_features.RELEASE_IN_USE.name],))
+        found.append(await guest_features.answer_for(vms.deps.db, VM_ID, answer))
+        return found
+
+    older, current = world.run(body)
+    assert older == {"status": "succeeded", "result": {"released": False, "workvm_id": "wvm-0123abcd"}}
+    assert current == answer
+    assert guest_features.without_in_use({"status": "failed", "error": {"code": "x"}}) == {
+        "status": "failed",
+        "error": {"code": "x"},
+    }

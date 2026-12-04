@@ -465,7 +465,7 @@ def test_a_stop_that_finished_meanwhile_is_not_stopped_again(world: World, monke
         created = await vms.request(session(), {})
         world.instances[(await vm_of(vms, TASK)).lima_name] = "Stopped"
 
-        async def settled(vm: WorkVm, *, at_teardown: bool, ended: Ended | None = None) -> None:
+        async def settled(vm: WorkVm, *, ended: Ended | None) -> None:
             assert ended is not None  # the stop names why a running job ended
             await records.update(vms.deps.db, created["workvm_id"], state="stopped")  # the other stop was first
 

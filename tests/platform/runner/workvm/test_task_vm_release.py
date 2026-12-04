@@ -8,6 +8,7 @@ nothing while the volume of the slot homes is not in place."""
 from __future__ import annotations
 
 import asyncio
+from datetime import timedelta
 from pathlib import Path
 from typing import Any
 
@@ -131,6 +132,28 @@ def test_a_call_in_progress_holds_the_task_vm(world: World) -> None:
     assert states(world) == {"task": "running"}
 
 
+def test_a_call_that_begins_during_the_check_holds_the_task_vm(world: World) -> None:
+    """A tool call does not take the VM's lock: one that begins while the holders are read (here: while the job list
+    is read) is caught by the second look at the calls after the VM is marked, which puts the VM back."""
+
+    async def body(vms: WorkVms) -> tuple[Any, Any]:
+        task_vm = await vms.request(session(), {})
+        original = vms._jobs
+
+        async def jobs(vm: Any) -> list[dict[str, Any]]:
+            vms.calls[vm.id] += 1  # another session's call begins now
+            return await original(vm)
+
+        vms._jobs = jobs  # type: ignore[method-assign]
+        refused = await vms.release(session(), {})
+        return task_vm, refused
+
+    task_vm, refused = world.run(body)
+    assert refused == {"released": False, "workvm_id": task_vm["workvm_id"], "in_use": True}
+    assert states(world) == {"task": "running"}
+    assert not any("job_lost" in line for line in world.logs)
+
+
 def test_a_job_from_before_a_restart_holds_the_task_vm_while_another_session_lives(world: World) -> None:
     """After a restart of the runner its runs are gone from memory, the jobs in the VM run on: a job the daemon does
     not know holds the VM while another live session of the task may own it; without one it ends with the VM."""
@@ -188,6 +211,21 @@ def test_a_stopped_task_vm_is_released_without_a_look_at_jobs(world: World) -> N
 def test_the_default_volume_check_counts_the_volume_in_place() -> None:
     """`Deps.volume_ok` without the service's `VolumeCheck` (a device in self mode, the tests of other areas)."""
     assert asyncio.run(manager_module._in_place()) is True
+
+
+def test_the_idle_pressure_and_sweep_passes_change_nothing_while_the_volume_is_away(world: World) -> None:
+    """Without the slot homes a job list fails and a deletion counts as done: a VM idle long enough would be stopped
+    or deleted with its disk, and memory pressure would make idle VMs give way - none of it while the volume is away."""
+
+    async def body(vms: WorkVms) -> tuple[list[str], int, int]:
+        await vms.request(session(), {})
+        world.now = START + timedelta(days=2)  # idle and stopped long enough for both rules
+        world.free_mib = -100_000  # memory pressure
+        world.volume = False
+        return await vms.idle_pass(), await vms.pressure_pass(), await vms.sweep()
+
+    assert world.run(body) == ([], 0, 0)
+    assert states(world) == {"task": "running"}
 
 
 def test_the_start_reconciliation_waits_for_the_volume(world: World) -> None:
@@ -330,17 +368,20 @@ def test_a_vm_deleted_without_settling_still_names_its_jobs(world: World, monkey
     assert f"runner.workvm job_lost job_id={first} workvm_id={vm_id} action=deleted reason=failed" in world.logs
 
 
-def test_a_teardown_without_a_known_reason_counts_as_failed(world: World) -> None:
+def test_a_release_of_a_vm_not_settled_still_names_the_releasing_session(world: World) -> None:
+    """A VM that is not `running` when it is released ends its open runs in `_remove`: they keep the releasing
+    session as well."""
+
     async def body(vms: WorkVms) -> tuple[WorkVms, str, str]:
         task_vm = await vms.request(session(), {})
         running = await job(vms, session())
-        vm = await records.get(vms.deps.db, task_vm["workvm_id"])
-        assert vm is not None
-        await vms._settle_runs(vm, at_teardown=True)
+        with psycopg.connect(world.dsn, autocommit=True) as conn:
+            conn.execute("UPDATE runner.workvm SET state = 'stopping' WHERE id = %s", (task_vm["workvm_id"],))
+        assert (await vms.release(session(), {}))["released"] is True
         return vms, task_vm["workvm_id"], running
 
     vms, vm_id, running = world.run(body)
-    assert vms.lost_jobs[running] == Ended(vm_id, TASK, "deleted", "failed")
+    assert vms.lost_jobs[running] == Ended(vm_id, TASK, "deleted", "released", SESSION)
 
 
 def test_the_slot_pass_changes_nothing_while_the_volume_is_away(world: World) -> None:
@@ -382,6 +423,21 @@ def test_a_start_waits_for_the_volume_to_be_mounted_back(world: World) -> None:
     assert world.run(body)["workvm_id"]
     assert world.sleeps[:2] == [manager_module.VOLUME_POLL, manager_module.VOLUME_POLL]
     assert not any("unavailable cause=" in line for line in world.logs)
+
+
+def test_a_tool_call_does_not_wait_for_the_volume(world: World) -> None:
+    """Inside a tool call (a VM too small for its declaration) the guest waits less than `VOLUME_WAIT`: the call gets
+    the volume's sentence at once instead of a bare timeout."""
+    world.volume = False
+
+    async def body(vms: WorkVms) -> OperationFailed:
+        with pytest.raises(OperationFailed) as caught:
+            await vms.check_new(session(), size="standard", wait=False)
+        return caught.value
+
+    failed = world.run(body)
+    assert (failed.code, failed.message) == ("workvm_unavailable", manager_module.NO_VOLUME)
+    assert world.sleeps == []
 
 
 def test_a_volume_that_stays_away_names_itself_to_the_session(world: World) -> None:
