@@ -316,18 +316,11 @@ describe('startHosted', () => {
     ]);
   });
 
-  it('never sends a second prompt while one waits: a paused one is held, an ended one is waited for', async () => {
+  it('never sends a second prompt to a paused orchestrator a prompt already waits for', async () => {
     const waits = { ...QUOTA, until: null, resumable: false, prompt_waiting: true };
     const paused = await scene();
     paused.answers.push(hosted(paused.t, running('suspended'), ACTIVE, 'idle', waits));
     expect(await startHosted(paused.env)).toMatchObject({ held: { promptWaiting: true }, resumed: false });
-    const ended = await scene();
-    const carried = { ...waits, phase: 'ended', reason: 'agent_exited' };
-    ended.answers.push(
-      hosted(ended.t, running('failed'), null, 'failed', carried),
-      hosted(ended.t, running('working'), ACTIVE),
-    );
-    expect(await startHosted(ended.env)).toMatchObject({ taskId: TASK });
     expect(mocks.sendFollowUp).not.toHaveBeenCalled();
   });
 

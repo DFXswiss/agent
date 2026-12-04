@@ -270,6 +270,7 @@ def test_the_view_without_a_session_and_for_an_agent_of_the_user(world: World, f
     with world.hub.pool.connection() as connection:
         assert not hosted.is_hosted_session(connection, uuid.UUID(new_id()))
         assert hosted.is_hosted_task(connection, uuid.UUID(scene.task))
+        hosted.locked(connection, uuid.UUID(new_id()))  # another task's profile may change
 
 
 # --- the computed status (ADR-320 section 1a) -------------------------------------------------------------------------
@@ -401,10 +402,13 @@ def test_the_status_function_judges_every_phase() -> None:
     # `until` belongs to a quota pause only
     other = replace(paused, session_reason="model_switched", wait_until=now + timedelta(hours=1))
     assert (hosted.status(other, now).until, hosted.status(other, now).resumable) == (None, True)
-    # a prompt that already waits: an ended orchestrator is not prompted again either
-    assert hosted.status(replace(base, prompt_waiting=True), now).resumable is False
+    # a prompt an ended session holds is never delivered by itself: the next prompt starts the new main session
+    assert hosted.status(replace(base, prompt_waiting=True), now).resumable is True
     ended = replace(base, session_state="failed", session_reason="agent_exited", prompt_waiting=True)
-    assert (hosted.status(ended, now).resumable, hosted.status(ended, now).prompt_waiting) == (False, True)
+    assert (hosted.status(ended, now).resumable, hosted.status(ended, now).prompt_waiting) == (True, False)
+    # a failed-over session names the prompt that waits for it
+    moved = replace(base, session_state="working", interrupted=True, prompt_waiting=True)
+    assert (hosted.status(moved, now).phase, hosted.status(moved, now).prompt_waiting) == ("waiting", True)
     assert hosted.Status("running", now).as_json() == {
         "phase": "running",
         "step": None,

@@ -181,23 +181,25 @@ def status(facts: Facts, now: datetime) -> Status:
     - `connecting`: the session runs and its agent is not active yet (the page approves it in the background);
     - `running`: the session runs and its agent is active.
 
-    `resumable`: a prompt of the user continues it now - an ended one, or a paused one unless only new credit ends the
-    pause (`CREDIT`) or the quota is still used up (`until` ahead) - and **no prompt waits for it yet**
-    (`prompt_waiting`: the page never sends a second one). A quota pause whose `until` has passed, or that the runner
-    reported ended (`wait_until` cleared, the reason stays until the next transition), is resumable: the runner ends
-    the pause at that time and then delivers the waiting prompt - an idle session paused for quota stays suspended until
-    its next prompt (`agent_runner.model.fallback`), so that prompt is what continues it."""
+    `resumable`: a prompt of the user continues it now - always an ended one (its prompt starts the new main session,
+    which takes over the prompts the ended one held), and a paused one unless only new credit ends the pause (`CREDIT`),
+    the quota is still used up (`until` ahead) or **a prompt already waits for it** (`prompt_waiting`, reported for a
+    session that has not ended: the page never sends a second one). A quota pause whose `until` has passed, or that the
+    runner reported ended (`wait_until` cleared, the reason stays until the next transition), is resumable: the runner
+    ends the pause at that time and then delivers the waiting prompt - an idle session paused for quota stays suspended
+    until its next prompt (`agent_runner.model.fallback`), so that prompt is what continues it."""
     session = facts.session_state
     if facts.task_state == "closed":
         return Status("closed", facts.task_since)
-    waiting = facts.prompt_waiting
     if session is None:
-        return Status("ended", facts.task_since, resumable=not waiting, prompt_waiting=waiting)
+        return Status("ended", facts.task_since, resumable=True)
     since = facts.session_since or facts.task_since
     if session in ENDED:
-        return Status("ended", since, reason=facts.session_reason, resumable=not waiting, prompt_waiting=waiting)
+        # a prompt an ended session holds is never delivered by itself (a failed one keeps it for "Retry", a stopped
+        # one until the next follow-up): the page's prompt starts the new main session that takes it over
+        return Status("ended", since, reason=facts.session_reason, resumable=True)
     if facts.interrupted:
-        return Status("waiting", since, reason=DEVICE_FAILED, prompt_waiting=waiting)
+        return Status("waiting", since, reason=DEVICE_FAILED, prompt_waiting=facts.prompt_waiting)
     return _live(facts, session, since, now)
 
 
