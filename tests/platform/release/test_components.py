@@ -12,7 +12,8 @@ bundles, the own-device package) and the runner's import closure is checked on t
 | `web/src/` (`web/tests/` nothing) | hub, web |
 | `src/agent_runner/` | runner, golden (the orchestrator tool), own-device package |
 | `src/agent_guest/` module the runner does not import | golden, own-device package |
-| `src/agent_guest/` module the runner imports, or data of its package | runner as well |
+| `src/agent_guest/` module the runner imports, or data its package declares | runner as well |
+| web lint, format, test and dev-server files | nothing |
 | `src/agent_cli/` module the runner does not import (the legacy CLI) | own-device package |
 | `src/agent_cli/` module the runner imports (also relatively) | runner, golden (`TOOL_FILES`) as well |
 | `src/agent_platform/` (the operator's `agent-platform`) | operator CLI, golden (orchestrator tool), own-device |
@@ -71,6 +72,9 @@ dependencies = ["httpx"]
 platform = ["psycopg"]
 login = ["playwright"]
 hub = ["fastapi"]
+
+[tool.setuptools.package-data]
+agent_guest = ["contract_changes/*.json"]
 
 [tool.ruff]
 line-length = 120
@@ -215,8 +219,15 @@ def with_pyproject(old: str, new: str) -> dict[str, str | None]:
         # the work image's builder makes the image as much as images/ does
         ({"src/agent_runner/workvm/image.py": "SEAL = 1\n"}, expect("runner", "golden", "workvm", "own_device")),
         ({"web/src/ä b.ts": "x\n"}, expect("hub", "web")),  # a name git would quote without -z
-        # not a skipped cache: data of a package the runner loads
-        ({"src/agent_guest/prompt_cache/a.txt": "x\n"}, expect("runner", "golden", "own_device")),
+        # data of a package the runner loads but does not declare (the guest's own files, e.g. its journal schema):
+        # the golden only; not a skipped cache either
+        ({"src/agent_guest/prompt_cache/a.txt": "x\n"}, expect("golden", "own_device")),
+        ({"src/agent_guest/schema.sql": "create table z();\n"}, expect("golden", "own_device")),
+        # any file of a runner package the daemon loads
+        ({"src/agent_runner/vm/notes.txt": "x\n"}, expect("runner", "golden", "own_device")),
+        # lint, format, test and dev-server files of the web: no build reads them
+        ({"web/eslint.config.js": "x\n", "web/vitest.config.ts": "x\n", "web/local/start.ts": "x\n"}, expect()),
+        ({"web/.prettierrc": "{}\n", "web/playwright.config.ts": "x\n", "web/eslint/i18n.js": "x\n"}, expect()),
         ({"images/golden.yaml": "golden 2\n"}, expect("golden", "workvm", "own_device")),
         ({"images/.DS_Store": "x", "src/agent_runner/__pycache__/cli.cpython-312.pyc": "x"}, expect()),
         ({"scripts/macos-package/build.sh": "echo 2\n"}, expect("own_device")),
@@ -240,6 +251,36 @@ def test_a_release_changes_exactly_the_components_its_files_make_up(
     repo: tuple[Path, str], change: dict[str, str | None], expected: dict[str, bool]
 ) -> None:
     assert decide(repo, change) == expected
+
+
+def test_the_package_data_and_its_globs() -> None:
+    declared = '[tool.setuptools.package-data]\nagent_cli = ["skills/**"]\nother = "not a list"\n'
+    assert comp.package_data(declared) == {"agent_cli": ["skills/**"]}
+    assert comp.package_data("not [toml") == {}
+    assert comp.package_data("[tool.setuptools]\npackage-data = 1\n") == {}
+    assert comp.package_data(None) == {}
+    for glob, path, hit in (
+        ("skills/**", "skills/review/SKILL.md", True),
+        ("**/*.sql", "store/0001.sql", True),
+        ("**/*.sql", "0001.sql", True),
+        ("*.json", "changes/a.json", False),
+        ("model/model-catalog.json", "model/model-catalog.json", True),
+        ("a?.txt", "ab.txt", True),
+        ("a?.txt", "a/.txt", False),
+    ):
+        assert bool(comp.glob_pattern(glob).fullmatch(path)) is hit, (glob, path)
+
+
+def test_the_web_build_reads_none_of_the_files_the_rule_skips() -> None:
+    """The hub image runs `npm ci`, `npm run build` (`web/scripts/build.mjs`, Vite) and `npm run build:check`: their
+    sources name no lint, format, test or dev-server file (`WEB_SKIP`)."""
+    web = ROOT / "web"
+    sources = [web / "vite.config.ts", web / "index.html", *web.glob("scripts/*.mjs"), *web.glob("build/*.ts")]
+    assert len(sources) > 3
+    for path in sources:
+        text = path.read_text(encoding="utf-8")
+        for name in ("eslint", "vitest", "playwright", "prettier", "local/"):
+            assert name not in text, (path, name)
 
 
 def test_the_hidden_files_are_left_out_but_the_web_keeps_its_own() -> None:

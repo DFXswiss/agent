@@ -67,7 +67,9 @@ release commit):
    daemon before the marker expires, so a held operation never runs on the new runner and again after the way back.
 3. **images**: golden and work image of the new release, each only when its bundle changed since it was built (§4);
    the runner serves with the ready golden meanwhile (golden-image-release.md), a failed build keeps it and the next
-   release builds again.
+   release builds again. Then the host parts that used to be steps by hand, each only when it differs: `workvm
+   install` (work-vms.md §3) after a runner switch on a device with work VMs, and Claude Code on the host at the
+   golden's pin (runner-installation.md §1), installed as the administrator the release command signs in as.
 
 The one exception: a device whose running release is from before the drain (its first release after this change)
 switches without one - what still executes ends with `timeout` as before, and an operation the new runner executes
@@ -113,7 +115,9 @@ serves, its extra), the runner daemon (its import closure, computed from the rel
 reads while it runs, and its dependencies) and its store migrations (they decide the way back, §2), the golden and the work image (their bundles and the work image's builder with the modules it imports,
 pinned to their builders by tests), and - reported only - the operator CLI and the own-device
 package. A release that does not change the runner restarts no runner, so no operation ends with `timeout`; one that
-does not change a bundle builds no image; one that changes neither the hub nor its stack does not touch the hub. Each
+does not change a bundle builds no image; one that changes neither the hub nor its stack does not touch the hub. A
+component whose base is not known - an image without a build record, on a device's first release through the
+command - counts as changed and is built once: a wrong "unchanged" would leave a stale image in service. Each
 device decides for itself against its own `current` and the commits its images were built from, so a device that
 missed a release or a failed image build catches up with the next one. The decision is printed per component with the
 first changed path. Two couplings stay by design: the golden carries the orchestrator tool's sources
@@ -145,5 +149,6 @@ is the same hub as the release's, because nothing it is built from differs.
 - No step by hand on a device ([E-50](../KONZEPT.md#e-50)): the first release switches a device over to the release
   layout itself (phase `adopt`, without a restart), and no setting is written on a device - the base directory and the
   Python follow from the installed LaunchDaemon and its venv, the rest has defaults, which only the release command
-  overrides, the same for every device (`--set`); no device keeps a setting of its own. A new device is one line in
-  the device list of the operator's release command.
+  overrides, the same for every device (`--set`); no device keeps a setting of its own. The host parts of a release
+  (`workvm install`, Claude Code on the host) run in the release as well. A new device is one line in the device list
+  of the operator's release command.

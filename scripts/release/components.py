@@ -6,15 +6,18 @@ commit as the runner account (`runner_update.py plan`), and the operator's relea
 against a bare clone. Every rule names what the component is built or loaded from:
 
 - `hub` (base: the hub's `RELEASE_COMMIT`): `src/agent_hub/`, `src/agent_core/` (the hub image copies only these),
-  `web/` without its tests and the files outside `web/` its build reads (`WEB_INPUTS`, the agent guide), the `hub`
-  extra and the build metadata of `pyproject.toml`, the model catalog. tests/platform/release/test_components.py
+  `web/` without its tests, lint, format and dev-server files (`WEB_SKIP`) and the files outside `web/` its build
+  reads (`WEB_INPUTS`, the agent guide), the `hub` extra and the build metadata of `pyproject.toml`, the model
+  catalog. tests/platform/release/test_components.py
   resolves every path the web build names outside `web/` and finds it in this rule.
 - `web`, `model_catalog`, `hub_migrations` (base as `hub`): the parts of `hub` named on their own - `web/` without its
   tests, `contracts/model-catalog.example.json` (copied to the hub's `model-catalog.json`),
   `src/agent_hub/db/migrations/` (the hub's migration plan counts what is pending).
 - `runner` (base: the device's `current`): every module the daemon can import - all of `agent_runner` and,
-  transitively, the first-party modules it imports (`agent_cli`, `agent_guest`, ...) - the data files of those
-  packages, the files of its tree it reads while it runs (`RUNNER_TREE_FILES`: the work VM template, the pins), and
+  transitively, the first-party modules it imports (`agent_cli`, `agent_guest`, ...) - every file of the
+  `agent_runner` packages it loads and the data the other packages it loads declare (`[tool.setuptools.package-data]`:
+  what an installed package can read; the guest's `contract_changes/`, not its journal's `schema.sql`), the files of
+  its tree it reads while it runs (`RUNNER_TREE_FILES`: the work VM template, the pins), and
   what `pyproject.toml` installs for it (base dependencies, the device's extras, scripts, package data).
 - `runner_migrations` (base as `runner`): the migration files (`.sql`) below `src/agent_runner/store/migrations/` the
   release commit has and its base does not have the same - the new daemon applies them when it starts, and an older
@@ -88,7 +91,20 @@ cleanup steps, the bundle filter, the Lima calls - make the image as much as `im
 part of its bundle through `TOOL_PARTS`)."""
 OWN_DEVICE_PARTS = ("images", "src/agent_guest", "contracts", "src/agent_platform", "src/agent_runner", "src/agent_cli")
 HUB_PACKAGES = ("src/agent_hub", "src/agent_core")
-WEB_SKIP = ("web/tests", "web/e2e", "web/node_modules")
+WEB_SKIP = (
+    "web/tests",
+    "web/e2e",
+    "web/node_modules",
+    "web/local",
+    "web/eslint",
+    "web/eslint.config.js",
+    "web/vitest.config.ts",
+    "web/playwright.config.ts",
+    "web/.prettierrc",
+    "web/.prettierignore",
+)
+"""Tests, lint, format and the local dev server: the hub image's web build (`npm ci`, `npm run build`, `build:check`)
+reads none of them (the test pins that the build's sources name none)."""
 WEB_INPUTS = ("src/agent_platform/guide.md",)
 """Files outside `web/` the web build reads (`web/build/guide.ts`: the guide served as `/agents.md`); the test resolves
 every path the build names outside `web/` and finds it here."""
@@ -370,8 +386,9 @@ def classify(repo: Repo, to: str, bases: dict[str, str | None], extras: Sequence
     return decisions
 
 
-Closure = tuple[str, set[str], set[str], set[str]]
-"""A program's top package, the modules it can load, the package directories they live in, every package of `src/`."""
+Closure = tuple[str, set[str], set[str], set[str], dict[str, list[str]]]
+"""A program's top package, the modules it can load, the package directories they live in, every package of `src/`,
+and the data each top package declares (`[tool.setuptools.package-data]` of `pyproject.toml`)."""
 
 
 def _closure_files(repo: Repo, to: str, package: str) -> Closure:
@@ -379,16 +396,53 @@ def _closure_files(repo: Repo, to: str, package: str) -> Closure:
     reached = runner_closure(repo.read(to, python), package)
     packages = {str(PurePosixPath(path).parent) for path in python if path.endswith("/__init__.py")}
     reached_dirs = {str(PurePosixPath(path).parent) for path in reached}
-    return package, reached, reached_dirs & packages, packages
+    return package, reached, reached_dirs & packages, packages, package_data(repo.text(to, PYPROJECT))
+
+
+def package_data(text: str | None) -> dict[str, list[str]]:
+    """`[tool.setuptools.package-data]`: per top package the globs of its data files (what an installed package can
+    read); an unreadable `pyproject.toml` declares none."""
+    try:
+        found = tomllib.loads(text or "").get("tool", {}).get("setuptools", {}).get("package-data", {})
+    except tomllib.TOMLDecodeError:
+        return {}
+    if not isinstance(found, dict):
+        return {}
+    return {str(name): [str(glob) for glob in globs] for name, globs in found.items() if isinstance(globs, list)}
+
+
+def glob_pattern(glob: str) -> re.Pattern[str]:
+    """A setuptools data glob as a pattern of the path below its package: `**` any depth, `*` and `?` within a name."""
+    out = ""
+    at = 0
+    while at < len(glob):
+        if glob.startswith("**/", at):
+            out, at = out + "(?:.*/)?", at + 3
+        elif glob.startswith("**", at):
+            out, at = out + ".*", at + 2
+        elif glob[at] == "*":
+            out, at = out + "[^/]*", at + 1
+        elif glob[at] == "?":
+            out, at = out + "[^/]", at + 1
+        else:
+            out, at = out + re.escape(glob[at]), at + 1
+    return re.compile(out)
 
 
 def _loads(path: str, closure: Closure) -> bool:
     """Whether the program of `closure` loads `path`: one of its modules (or one of its own package, also a deleted
-    one), or a data file of a package it loads (`contract_changes/` of the guest)."""
-    top, modules, reached_packages, packages = closure
+    one), any file of a package of its own it loads, or a data file another package it loads declares
+    (`contract_changes/` of the guest; not `schema.sql` of the guest's journal, which the runner never loads)."""
+    top, modules, reached_packages, packages, data = closure
     if path.endswith(".py"):
         return path in modules or under(path, "src/" + top)
-    return not hidden(path) and package_dir(path, packages) in reached_packages
+    if hidden(path) or package_dir(path, packages) not in reached_packages:
+        return False
+    if under(path, "src/" + top):
+        return True
+    name = PurePosixPath(path).parts[1]
+    below = path[len(f"src/{name}/") :]
+    return any(glob_pattern(glob).fullmatch(below) for glob in data.get(name, []))
 
 
 def _belongs(name: str, path: str, closure: Closure | None) -> bool:
