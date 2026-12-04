@@ -48,8 +48,10 @@ RUN_OPTIONS = frozenset({"input", "capture_output", "timeout", "check", "text", 
 START_OPTIONS = frozenset({"env", "limit", *STREAMS})
 
 
-class SpawnRefused(RunnerError):
-    """A start that `posix_spawn` cannot honour; `name` is the option or the reason (module docstring)."""
+class SpawnRefused(RunnerError, OSError):
+    """A start that `posix_spawn` cannot honour; `name` is the option or the reason (module docstring). It is also an
+    `OSError`, like a start `subprocess` could not make, so a caller that turns a failure to run into a failed command
+    (or an unknown reading) does the same with a refusal."""
 
     def __init__(self, reason: str) -> None:
         super().__init__("spawn_refused", reason)
@@ -90,12 +92,16 @@ def seal(fd_dir: str = FD_DIR) -> int:
     return sealed
 
 
-def _stream_descriptor(value: Any) -> int | None:
-    """The parent's descriptor a standard stream of the child is redirected to; None for inherit, `PIPE`, `DEVNULL`
-    and `STDOUT` (those open a new descriptor or follow `stdout`)."""
-    if value is None or (isinstance(value, int) and value < 0):
-        return None
-    return value if isinstance(value, int) else int(value.fileno())
+def _stream_spawns(name: str, value: Any) -> bool:
+    """True when `posix_spawn` honours the standard stream `name` of the child: inherited, `PIPE` or `DEVNULL` (a new
+    descriptor), `STDOUT` for `stderr` (it follows `stdout`), or a descriptor of the parent above 2. Any other negative
+    value is no sentinel of `subprocess` and makes it fork."""
+    if value is None:
+        return True
+    if isinstance(value, int) and value < 0:
+        return value in (subprocess.PIPE, subprocess.DEVNULL) or (name == "stderr" and value == subprocess.STDOUT)
+    descriptor = value if isinstance(value, int) else int(value.fileno())
+    return descriptor > 2
 
 
 def _stdio_open() -> bool:
@@ -119,9 +125,7 @@ def prepare(argv: Sequence[str], options: Mapping[str, Any], allowed: frozenset[
     if not argv:
         raise SpawnRefused("argv")
     for name in STREAMS:
-        value = options.get(name)
-        descriptor = _stream_descriptor(value)
-        if (descriptor is not None and descriptor <= 2) or (name != "stderr" and value == subprocess.STDOUT):
+        if not _stream_spawns(name, options.get(name)):
             raise SpawnRefused(name)
     if options.get("stderr") == subprocess.STDOUT and options.get("stdout") is None:
         raise SpawnRefused("stderr")

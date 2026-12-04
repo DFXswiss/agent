@@ -16,7 +16,7 @@ from types import SimpleNamespace
 import pytest
 
 from agent_cli import pg
-from agent_runner import hardware
+from agent_runner import hardware, spawner
 from agent_runner.mac import box, restore
 from agent_runner.metrics import probes
 from agent_runner.profiling import host as profiling_host
@@ -117,6 +117,24 @@ def test_capacity_and_self_check(bin_dir: Path, monkeypatch: pytest.MonkeyPatch,
     assert check.task_thread_limit(log, platform="darwin", command=(str(true), "x")) is None
     assert log.getvalue() == "runner.selfcheck thread_limit=unknown\n"
     assert no_fork == [str(vm_stat), str(true), str(true)]
+
+
+def test_a_refused_start_is_a_start_that_could_not_run(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, no_fork: list[str]
+) -> None:
+    """Out of descriptors `/dev/fd` cannot be listed and the start is refused: the call sites that turn a start that
+    cannot run (`OSError`) into an unknown reading or a failed command do the same with the refusal, so the self-check
+    still builds its check with an unknown thread limit."""
+    monkeypatch.setattr(spawner, "FD_DIR", str(tmp_path / "missing"))
+    log = io.StringIO()
+    assert check.task_thread_limit(log, platform="darwin", command=("/bin/true",)) is None
+    assert log.getvalue() == "runner.selfcheck thread_limit=unknown\n"
+    assert service.run_command(["/bin/true"], 20.0).returncode == 1
+    assert volume.run_command(["/bin/true"], 20.0).returncode == 1
+    assert hardware.run_profiler(["/bin/true"]).returncode == 1
+    assert capacity.measured_used_mib() is None
+    assert asyncio.run(box.run_command(["/bin/true"], 20.0)) == (1, "")
+    assert no_fork == []
 
 
 def test_mac_box_restore_and_profiling(bin_dir: Path, monkeypatch: pytest.MonkeyPatch, no_fork: list[str]) -> None:
