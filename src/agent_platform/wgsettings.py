@@ -4,8 +4,9 @@ sections 9 and 10, ADR-054; twin of `web/src/core/wg-settings/settings.ts`).
 The settings are a `settings.workgroup` event of the workgroup scope, sealed with the workgroup's current key and
 signed by the user (`POST /v1/events`); the newest verified one wins by its signed header (`ts`, then the event ID),
 never by the hub's `scope_seq`, as the runner decides (ADR-039); a body that does not fit the contract counts as
-`invalid` and the defaults apply. A new event is signed at least one millisecond after the newest one shown, so it
-wins also when this device's clock is behind the one that wrote it. Writing needs `wg:write` (checked here against the
+`invalid` and the defaults apply. A new event is signed at least one millisecond after the latest signed one of the
+scope, also one under an epoch this user holds no key of, so it wins also when this device's clock is behind the one
+that wrote it. Writing needs `wg:write` (checked here against the
 verified log, and again by the hub). Repositories are `owner/name` (stored lower case, duplicates dropped, at most
 500); an empty list allows every repository the user's GitHub connection reaches. Protected branch patterns: at most
 100.
@@ -95,11 +96,13 @@ def _place(account: Account, wg: str) -> str:
 
 
 def current(account: Account, wg: str) -> dict[str, Any]:
-    """`{status: none|set|invalid, seq, ts, settings, author}` of the newest verified settings event (module
-    docstring)."""
+    """`{status: none|set|invalid, seq, ts, settings, author}` of the newest readable verified settings event (module
+    docstring), and `newest_ts`, the latest signed time of every verified one, also of one sealed under an epoch this
+    user holds no key of: a new event is signed after it."""
     org = _place(account, wg)
     items, _last = pull(account, wg, {"kinds": KIND})
     events, skipped = open_all(account, org, (WG, wg), items)
+    newest_ts = max((str(event["ts"]) for event in events), default=None)
     found: dict[str, Any] = {"status": "none", "seq": 0, "ts": None, "settings": DEFAULTS, "author": None}
     readable = [event for event in events if not event.get("locked")]
     if readable:
@@ -113,7 +116,14 @@ def current(account: Account, wg: str) -> dict[str, Any]:
             "author": event["author"],
         }
     writable = account.org_log(org).state.can_write_wg(account.user_id, wg)
-    return {"org_id": org, "wg_id": wg, **found, "writable": writable, "unverified": skipped}
+    return {
+        "org_id": org,
+        "wg_id": wg,
+        **found,
+        "newest_ts": newest_ts,
+        "writable": writable,
+        "unverified": skipped,
+    }
 
 
 def signed_after(newest: str | None) -> str:
@@ -124,8 +134,8 @@ def signed_after(newest: str | None) -> str:
 
 
 def save(account: Account, wg: str, settings: dict[str, Any], newest: str | None = None) -> dict[str, Any]:
-    """Seal and send new settings, signed after the shown event signed at `newest` (`no_write_access` without
-    `wg:write`)."""
+    """Seal and send new settings, signed after `newest`, the latest signed time of the scope's settings events
+    (`current`'s `newest_ts`; `no_write_access` without `wg:write`)."""
     org = _place(account, wg)
     if not account.org_log(org).state.can_write_wg(account.user_id, wg):
         raise PlatformError("no_write_access")
@@ -172,7 +182,7 @@ def repos_change(account: Account, wg: str, names: list[str], allow: bool) -> di
         return {**_repos_result(shown), "changed": False}
     if len(repositories) > MAX_REPOSITORIES:
         raise PlatformError("invalid_argument", reason="too_many")
-    saved = save(account, wg, {**settings, "repositories": repositories}, shown["ts"])
+    saved = save(account, wg, {**settings, "repositories": repositories}, shown["newest_ts"])
     return {**_repos_result(saved), "changed": True}
 
 
@@ -218,7 +228,7 @@ def wg_settings(
         settings["protected_branches"] = values
     if draft is not None:
         settings["pr_draft_default"] = draft == "true"
-    return save(account, wg, settings, shown["ts"])
+    return save(account, wg, settings, shown["newest_ts"])
 
 
 def wg_rename(account: Account, wg: str, name: str) -> dict[str, Any]:

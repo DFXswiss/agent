@@ -7,7 +7,9 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
-from agent_platform import wgsettings
+import pytest
+
+from agent_platform import eventio, wgsettings
 from agent_runner.crypto.encoding import body_json, format_time, parse_time
 from agent_runner.crypto.event import new_header, seal_event
 from agent_runner.crypto.ids import uuid7
@@ -145,6 +147,32 @@ def test_the_signed_time_decides_the_newest_settings(tool: Tool, hub: HubFake, a
     own_event(hub, account, wg, {**wgsettings.DEFAULTS, "repositories": ["acme/high"]}, ts=same, event_id=high)
     own_event(hub, account, wg, {**wgsettings.DEFAULTS, "repositories": ["acme/low"]}, ts=same, event_id=low)
     assert tool.run("repos", "list", "--wg", wg)[1]["repositories"] == ["acme/high"]
+
+
+def test_a_change_is_signed_after_an_event_this_user_cannot_open(
+    tool: Tool, hub: HubFake, account: User, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """An event sealed under an epoch this user holds no key of (`locked`) still has a checked signed time: the shown
+    settings come from the readable event, and a change is signed after the locked one."""
+    wg = default_wg(hub, account)
+    shown_ts = now_ms_text(-timedelta(hours=1))
+    own_event(hub, account, wg, {**wgsettings.DEFAULTS, "repositories": ["acme/shown"]}, ts=shown_ts)
+    ahead = now_ms_text(timedelta(hours=1))
+    hidden = own_event(hub, account, wg, {**wgsettings.DEFAULTS, "repositories": ["acme/hidden"]}, ts=ahead)
+    real = eventio.open_all
+
+    def without_key(*args: Any, **kwargs: Any) -> tuple[list[dict[str, Any]], int]:
+        events, skipped = real(*args, **kwargs)
+        locked = [{**{k: v for k, v in e.items() if k != "body"}, "locked": True} for e in events if e["id"] == hidden]
+        return [e for e in events if e["id"] != hidden] + locked, skipped
+
+    monkeypatch.setattr(wgsettings, "open_all", without_key)
+    shown = tool.run("wg", "settings", "--wg", wg)[1]
+    assert (shown["settings"]["repositories"], shown["ts"], shown["newest_ts"]) == (["acme/shown"], shown_ts, ahead)
+    changed = tool.run("repos", "allow", "--wg", wg, "--repo", "acme/new")[1]
+    assert changed["repositories"] == ["acme/new", "acme/shown"]
+    signed = hub.events[wg][-1]["event"]["header"]["ts"]
+    assert signed == format_time(parse_time(ahead) + timedelta(milliseconds=1))
 
 
 def test_a_new_settings_event_is_signed_now_or_after_the_newest() -> None:

@@ -211,7 +211,7 @@ describe('saveSettings', () => {
     );
   });
 
-  it('signs now, but after the newest event when this clock is behind it', async () => {
+  it('signs now, but after the latest signed event when this clock is behind it', async () => {
     const t = await taskWorld();
     t.client.on('POST /v1/events', (body) => {
       const event = (body as { events: { event: { header: { id: string } } }[] }).events[0]!.event;
@@ -229,6 +229,18 @@ describe('saveSettings', () => {
     putEvents(t.store, t.wg, [entry(t, 6, { junk: true }, 'verified', 'settings.workgroup', ahead)]);
     await saveSettings(t.context, { org: t.org, wg: t.wg, settings: VALID, base: shown() });
     expect(signed(1)).toBe(formatTime(parseTime(ahead) + 1));
+    // an event this user cannot open (`locked`) still has a checked signed time; unverifiable events and other kinds
+    // do not count
+    const locked = formatTime(t.clock.now + 7_200_000);
+    const beyond = formatTime(t.clock.now + 10_800_000);
+    putEvents(t.store, t.wg, [
+      entry(t, 20, null, 'locked', 'settings.workgroup', locked),
+      entry(t, 21, VALID, 'verified', 'settings.workgroup', before),
+      entry(t, 22, null, 'unverifiable', 'settings.workgroup', beyond),
+      entry(t, 23, { title: 'x' }, 'verified', 'task.meta', beyond),
+    ]);
+    await saveSettings(t.context, { org: t.org, wg: t.wg, settings: VALID, base: shown() });
+    expect(signed(2)).toBe(formatTime(parseTime(locked) + 1));
   });
 
   it('refuses readers, invalid bodies, missing keys, blocked and unknown orgs, and anonymous users', async () => {

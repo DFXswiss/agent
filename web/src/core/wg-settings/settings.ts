@@ -18,7 +18,8 @@
 //   signed `ts` and ID and the body (a body that does not fit the contract is reported, the defaults are shown
 //   instead); `orderOf` its signed order, which decides "newer" everywhere, also for the form.
 // - `saveSettings`: seals the body with the workgroup's current key (`lh` = verified head), signed now but at least one
-//   millisecond after the newest event (so it wins also when this browser's clock is behind the one that wrote it),
+//   millisecond after the latest signed event of the scope, also one under an epoch this user holds no key of
+//   (`locked`; so it wins also when this browser's clock is behind the one that wrote it),
 //   and sends it with `POST /v1/events`. `base` is the signed order the form started from: when a newer event arrived
 //   meanwhile the save is refused with `settings_conflict` unless `overwrite` is set (the concurrent-edit warning of
 //   section 8.1). The own event is read back through the reader at the position the hub gave it; the save returns its
@@ -297,6 +298,18 @@ export const selectCurrent =
     return scope === undefined ? NONE : currentOf(scope);
   };
 
+/** The latest signed `ts` of the scope's checked `settings.workgroup` events, also of one sealed under an epoch this
+ *  user holds no key of (`locked`): a new event is signed after it (module comment); null when there is none. */
+const newestTsOf = memoize((scope: ScopeEvents): string | null => {
+  let newest: string | null = null;
+  for (const entry of scope.entries.values()) {
+    if ((entry.status !== 'verified' && entry.status !== 'locked') || entry.header!.kind !== KIND) continue;
+    const ts = entry.header!.ts as string;
+    if (newest === null || ts > newest) newest = ts;
+  }
+  return newest;
+});
+
 /** Settings of a `Current` (the defaults when none or invalid). */
 export const settingsOf = (current: Current): WorkgroupSettings =>
   current.status === 'set' ? current.settings : DEFAULTS;
@@ -339,7 +352,9 @@ export async function saveSettings(
   if (!input.overwrite && orderOf(current) > input.base) refuse('settings_conflict');
   const epoch = log.state.epoch(WG, input.wg);
   const key = entry.keys.get(epochKey(WG, input.wg, epoch)) ?? refuse('epoch_stale');
-  const now = current.status === 'none' ? context.now() : Math.max(context.now(), parseTime(current.ts) + 1);
+  const scope = store.getState().events[input.wg];
+  const newest = scope === undefined ? null : newestTsOf(scope);
+  const now = newest === null ? context.now() : Math.max(context.now(), parseTime(newest) + 1);
   const id = uuid7(now);
   const ts = formatTime(now);
   const header = newHeader({

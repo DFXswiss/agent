@@ -43,10 +43,11 @@ GitHub connect, workgroup settings, operation cards and the Operations tab, suba
    03-api.md §9 and stored lower case (the event contract requires lower case); patterns with the contract's character
    set; duplicates dropped; line-precise errors. Saved as a `settings.workgroup` event (`task`, `session`, `ref`
    empty). The newest verified event wins by its signed header (`ts`, then the event ID), as the runner decides
-   (ADR-039); a new event is signed at least one millisecond after the newest one, so it wins also when the browser's
-   clock is behind; a body that does not fit the contract is reported and the defaults are shown. An unedited form follows newer events; an edited one shows the concurrent-edit warning ("show
-   the newer settings" / "save mine anyway"); a save checks again right before sealing (`settings_conflict`, client
-   only). Readers see the values without any control (06-web.md §1).
+   (ADR-039); a new event is signed at least one millisecond after the latest signed one, also one under an epoch the
+   user holds no key of, so it wins also when the browser's clock is behind; a body that does not fit the contract is
+   reported and the defaults are shown. An unedited form follows newer events; an edited one shows the concurrent-edit
+   warning ("show the newer settings" / "save mine anyway"); a save checks again right before sealing
+   (`settings_conflict`, client only). Readers see the values without any control (06-web.md §1).
 10. **Operation cards.** `ui/chat-items/operation.params.tsx` renders the card (`ui/chat-items/operation/Card.tsx`,
     also used by the tab): type, live state from the `operation` frames (slice `operations`, rows never go back),
     subject from the decrypted parameters, result facts (PR number + URL, commit SHA, pushed branch + URL, comment URL,
