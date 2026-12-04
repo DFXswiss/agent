@@ -11,6 +11,8 @@ Pre-check (after the identity resolution of ADR-078):
    signed with a key of its GitHub account; without one refused, FIX-03);
 2. `GET /repos/{repo}` with the right to push (`access.repository`); the repository must be a fork (`fork` true,
    else `merge_unsupported`) and `upstream`, when given, its parent (else `merge_unsupported`; default the parent);
+   the parent must be on the workgroup's repository list when it is set (`repo_not_allowed`, ADR-054: the formal
+   check sees only a given `upstream`, the parent is known only here);
 3. the branch head `GET /repos/{repo}/git/ref/heads/{branch}` (missing -> `not_found`) equals `expected_sha` when given
    (else `non_fast_forward`: the lease) and is a commit this task created (`github.commit` or an earlier
    `github.rebase`, `records.task_commits`; else `not_found`): only the task's own branch is rewritten.
@@ -55,7 +57,7 @@ from urllib.parse import quote
 
 from agent_runner.github import access, commit, gitobj, merge3, merge_base, ops, push, signing
 from agent_runner.github.client import GitHubClient, GitHubError
-from agent_runner.operations import records
+from agent_runner.operations import checks, records
 from agent_runner.operations.extensions import (
     CheckFailed,
     OperationContext,
@@ -96,6 +98,8 @@ async def check(request: PrecheckRequest) -> PrecheckResult:
         upstream = str(params.get("upstream", parent))
         if upstream.lower() != parent.lower():
             raise CheckFailed("merge_unsupported", message=OTHER_UPSTREAM)
+        if not request.settings.allows(parent):
+            raise CheckFailed("repo_not_allowed", message=checks.NOT_ALLOWED)
         head = await push.head(github, repo, branch)
         url = ops.text(info.get("html_url"), ops.URL_RE)
         when = int(github.wall())

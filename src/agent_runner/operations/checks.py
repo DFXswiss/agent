@@ -17,8 +17,10 @@ booleans; the guest's `local_check:"passed"` is only a hint) and adds the rules 
    this to the runner, KOR-25); `github.update_pull_request` names at least one of `title`, `body`, `draft`,
    `labels` (`params_invalid`, HOT-30; it has no field that merges, closes or approves);
 2. commit paths (`path_invalid`, with pointers): relative, no empty, `.`, `..` or `.git` segment;
-3. repository allow-list of the workgroup settings when it is set (`repo_not_allowed`; every type with `repo`, so
-   not `github.list_repositories` and `github.request_connection`; without a list every repository passes, KOR-30);
+3. repository allow-list of the workgroup settings when it is set (`repo_not_allowed`; every repository a request
+   names: `repo` of every type with it, so not `github.list_repositories` and `github.request_connection`, and the
+   `upstream` of `github.rebase`, whose default - the fork's parent - its pre-check checks; without a list every
+   repository passes, KOR-30);
 4. protected branches (`branch_protected`): the branch of `create_branch`, `commit`, `push` and the head of a pull
    request;
 5. a GitHub identity may be available for the acting user (`github_not_connected`, every `github.*` type but
@@ -56,6 +58,9 @@ from agent_runner.sessions.records import LocalSession
 
 MAX_POINTERS = 32
 NOT_CONNECTED = "The person who gave this instruction has not connected GitHub."
+NOT_ALLOWED = "The repository is not allowed for this workgroup."
+REPO_FIELDS = ("repo", "upstream")
+"""The parameters that name a repository; each one must be on the workgroup's list when it is set (step 3)."""
 MAX_NUMBER = 2_147_483_647
 _MODEL_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:/@+-]{0,127}$")
 _UUID_RE = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$")
@@ -632,8 +637,8 @@ def check(request: CheckRequest) -> dict[str, Any]:
         _pull_update_check(params)
     out = effective(op_type, params, settings)
     github = op_type.startswith("github.")
-    if "repo" in out and not settings.allows(out["repo"]):
-        raise CheckFailed("repo_not_allowed", message="The repository is not allowed for this workgroup.")
+    if any(name in out and not settings.allows(out[name]) for name in REPO_FIELDS):
+        raise CheckFailed("repo_not_allowed", message=NOT_ALLOWED)
     field = PROTECTED_FIELD.get(op_type)
     if field is not None and rules.protected(out[field], settings.protected_branches):
         raise CheckFailed("branch_protected", message="The branch is protected.")
