@@ -84,9 +84,8 @@ def test_without_the_owners_connection_the_step_waits_and_never_takes_the_instru
         assert failed.code == "github_not_connected"
         operation = request_of(env).operation
         assert acting.identity_user(operation) == ALICE
-        with pytest.raises(cache.CredentialUnavailable):
-            async with acting.opened(env.context, operation, "github"):
-                pass  # pragma: no cover - never reached: the owner holds no record
+        with pytest.raises(cache.CredentialUnavailable):  # the owner holds no record
+            await acting.opened(env.context, operation, "github").__aenter__()
         async with env.pool.connection() as conn:
             assert await acting.cached_version(conn, operation, "github") is None
             assert await acting.primary_record_id(conn, operation) is None
@@ -114,17 +113,14 @@ def test_a_choice_of_another_persons_own_account_is_refused_counted_and_logged(s
         found = await identities.meta(env.context, bobs)
         assert found is not None
         with pytest.raises(cache.CredentialUnavailable) as closed:
-            async with acting.opened_identity(env.context, operation, found):
-                pass  # pragma: no cover - never reached
+            await acting.opened_identity(env.context, operation, found).__aenter__()
         assert closed.value.reason == "not_actor"
         stale = {"github_identity": bobs, "identity_owner": BOB, "identity_kind": "user", "identity_primary": False}
         with pytest.raises(ops.NotConnected):
-            async with ops.identity_client(env.context, operation, stale):
-                pass  # pragma: no cover - never reached
+            await ops.identity_client(env.context, operation, stale).__aenter__()
         stale_primary = {**stale, "identity_primary": True}
         with pytest.raises(ops.NotConnected):
-            async with ops.identity_client(env.context, operation, stale_primary):
-                pass  # pragma: no cover - never reached
+            await ops.identity_client(env.context, operation, stale_primary).__aenter__()
 
     run(store_dsn, body)
 

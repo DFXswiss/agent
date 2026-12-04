@@ -164,8 +164,8 @@ USE_SIGNER = (
 )
 KEEP_SIGNED = ' Next step: commit without signing "none": the commits of {login} are signed.'
 NO_SIGNER = (
-    " Next step: the person who gave the instruction connects a GitHub account with a signing key, or an admin of the"
-    " organization enables a company account with a signing key for this workgroup."
+    " Next step: the task owner connects a GitHub account with a signing key, or an admin of the organization"
+    " enables a company account with a signing key for this workgroup."
 )
 MERGE_PENDING = (
     "A merge of this repository was prepared in this session and is not pushed yet: commit it with merge: true and push"

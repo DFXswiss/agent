@@ -218,13 +218,13 @@ GITHUB_WAIT_API = 3
 """`model_fallback.api` of a hub that takes `cause` in the item `session_wait` (the GitHub quota wait, HOT-52)."""
 TIMEOUT_MESSAGES = {
     "github_connection": "The task owner did not connect GitHub within 15 minutes.",
-    "github_access": "The person who gave this instruction did not give the GitHub connection access to the"
+    "github_access": "The owner of the task's GitHub identity did not give the GitHub connection access to the"
     " repository within 15 minutes.",
 }
 FULL_MESSAGES = {
-    "github_connection": "The person who gave this instruction is already being asked to connect GitHub. Wait for"
-    " the pending GitHub operations of this session before you request more.",
-    "github_access": "The person who gave this instruction is already being asked to give GitHub access. Wait for"
+    "github_connection": "The task owner is already being asked to connect GitHub. Wait for the pending GitHub"
+    " operations of this session before you request more.",
+    "github_access": "The owner of the task's GitHub identity is already being asked to give GitHub access. Wait for"
     " the pending GitHub operations of this session before you request more.",
 }
 """The answer to an operation beyond `HOLD_MAX` (a fixed platform text)."""

@@ -55,7 +55,7 @@ from agent_runner.profiles.model import NAME_RE as PROFILE_NAME_RE
 from agent_runner.sessions.records import LocalSession
 
 MAX_POINTERS = 32
-NOT_CONNECTED = "The person who gave this instruction has not connected GitHub."
+NOT_CONNECTED = "The task owner has not connected GitHub."
 MAX_NUMBER = 2_147_483_647
 _MODEL_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:/@+-]{0,127}$")
 _UUID_RE = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$")

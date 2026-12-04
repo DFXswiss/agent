@@ -268,7 +268,7 @@ def test_a_request_older_than_the_hold_and_a_hold_that_ended_are_rejected_as_bef
         op = await kit_.op(ended)
         assert (op.state, op.error_code) == ("rejected", "github_not_connected")
         assert op.answer is not None
-        assert op.answer["error"]["message"] == "The person who gave this instruction has not connected GitHub."
+        assert op.answer["error"]["message"] == "The task owner has not connected GitHub."
 
     run(rig, body)
 
