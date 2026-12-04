@@ -647,6 +647,18 @@ def test_a_long_line_is_cut_to_the_terminals_width() -> None:
     term.close()
 
 
+def test_a_line_is_cut_by_the_columns_it_takes() -> None:
+    """Wide characters (a Japanese file name, an emoji) take two columns, combining marks none: the cut counts columns,
+    so no line wraps on the last row."""
+    assert ptyrelay.fit("Put a.png", 20) == "Put a.png"
+    assert ptyrelay.fit("Put 画像.png into", 8) == "Put 画像"  # 4 + 2 + 2 columns
+    assert ptyrelay.fit("Put 画像.png into", 7) == "Put 画"
+    accented = "e\u0301" * 3  # each an e and a combining accent: one column
+    assert ptyrelay.fit(accented + "x", 3) == accented
+    assert ptyrelay.fit("\U0001f4f7 shot", 2) == "\U0001f4f7"  # a camera emoji: two columns
+    assert ptyrelay.fit("\U0001f4f7 shot", 1) == ""
+
+
 def test_a_filter_that_fails_unexpectedly_lets_the_keys_go_on() -> None:
     def broken(_data: bytes) -> bytes:
         raise RuntimeError("a defect of the filter")

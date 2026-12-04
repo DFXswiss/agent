@@ -12,8 +12,8 @@ bytes between the two, as `script` or `tmux` do:
   the keys go on as typed;
 - a change of this terminal's size goes to the pseudo terminal and `ssh` is told (`SIGWINCH`), so tmux in the VM
   follows it as before;
-- `say` writes one plain line of the window on the terminal's last row, cut to its width, the cursor kept where it
-  was (tmux draws that row again with its next update).
+- `say` writes one plain line of the window on the terminal's last row, cut to its width in columns (`fit`: wide
+  characters take two), the cursor kept where it was (tmux draws that row again with its next update).
 
 Nothing is stored, logged or sent anywhere but to `ssh` and to this terminal (KONZEPT E-46).
 """
@@ -32,6 +32,7 @@ import subprocess
 import termios
 import threading
 import tty
+import unicodedata
 from collections.abc import Callable, Sequence
 from typing import Any
 
@@ -41,6 +42,19 @@ JOIN_SECONDS = 2.0
 MODE_POLL_S = 0.05
 """How often the key thread looks whether `ssh` put the pseudo terminal into raw mode yet (`Relay._follow`)."""
 _CONTROL = re.compile(r"[\x00-\x1f\x7f-\x9f]")
+
+
+def fit(text: str, columns: int) -> str:
+    """The start of `text` that takes at most `columns` columns of a terminal: a wide character (CJK, most emoji)
+    takes two, a combining mark none."""
+    used = 0
+    for index, char in enumerate(text):
+        if unicodedata.combining(char):
+            continue
+        used += 2 if unicodedata.east_asian_width(char) in ("W", "F") else 1
+        if used > columns:
+            return text[:index]
+    return text
 
 
 def size_of(fd: int) -> bytes | None:
@@ -126,7 +140,7 @@ class Relay:
             return
         with contextlib.suppress(termios.error):
             if not termios.tcgetattr(self.master)[3] & termios.ICANON:
-                tty.setraw(self.stdin)
+                tty.setraw(self.stdin, termios.TCSANOW)  # at once, and without dropping keys typed ahead
                 self.raw = True
 
     def _write(self, data: bytes) -> None:
@@ -144,7 +158,7 @@ class Relay:
         if rows < 1 or cols < 2:
             self._write(f"{text}\r\n".encode())
             return
-        self._write(f"\x1b7\x1b[{rows};1H\x1b[2K{text[: cols - 1]}\x1b8".encode())
+        self._write(f"\x1b7\x1b[{rows};1H\x1b[2K{fit(text, cols - 1)}\x1b8".encode())
 
     def resized(self, _signum: int = signal.SIGWINCH, _frame: object = None) -> None:
         """This terminal changed its size: the pseudo terminal takes it and `ssh` is told."""
