@@ -7,9 +7,17 @@ An agent signs every request with its Ed25519 key under the key ID `agent.<32 he
 - a revoked agent or a disabled user: `401 key_revoked` (after the signature verified, response-signed);
 - otherwise the principal of kind `agent` acting for its user (`principal_id` = user ID, audit actor `user`) with
   `attributes` `agent_id`, `state` (`confirmed` or `active`) and `own_identity` (the agent signs log entries, events,
-  wraps and records under its own ID, ADR-082; `agents.identity.actor`) and `orchestrator` (the agent of a hosted
-  orchestrator's session, ADR-320: the pipeline admits only its orchestration routes) and the verifier of the agent's
-  key.
+  wraps and records under its own ID, ADR-082; `agents.identity.actor`) and `orchestrator` (the agent of a session
+  whose task has the built-in profile `orchestrator`, ADR-320: the pipeline admits only its orchestration routes) and
+  the verifier of the agent's key.
+
+The `orchestrator` flag comes from the profile snapshot of the agent's own task, the same marker the runner's relay
+filters by (`agent_runner.orchestrator.scope`). Only the hosted orchestrator's task gets that snapshot, at its
+creation, and it never loses it (`hosted.locked`), so the limit holds for the agent's whole life, also after the
+user's `hub.hosted_orchestrator` row names a newer task. Hub migration `0078_orchestrator_profile_hosted_only` aligned
+the stored snapshots with this rule: a task created as a hosted orchestrator whose snapshot a previous hub let a writer
+change or clear has the built-in `orchestrator` again, and every other task or child session with that snapshot has it
+renamed to `orchestrator_assigned`.
 
 The pipeline then admits the principal only on the routes of `agent_hub.agents.scope`. `last_used_at` is written by
 `touch`, which the pipeline calls only after the signature verified (an unsigned or forged request writes nothing,
@@ -25,6 +33,7 @@ from types import MappingProxyType
 from uuid import UUID
 
 from agent_hub.auth.keys import AGENT_PREFIX, KeyContext, KeyResolver, Principal, ResolvedKey, ed25519_verifier
+from agent_hub.profiles.model import ORCHESTRATOR
 
 LAST_USED_SECONDS = 60
 
@@ -52,10 +61,10 @@ def resolve_agent(context: KeyContext, key_id: str) -> ResolvedKey | None:
     with context.pool.connection() as connection:
         row = connection.execute(
             "SELECT a.state, a.sig_pub, a.user_id, a.expires_at, u.disabled_at IS NOT NULL, a.own_identity,"
-            " EXISTS (SELECT 1 FROM hub.session s JOIN hub.hosted_orchestrator h ON h.task_id = s.task_id"
-            " WHERE s.id = a.session_id)"
+            " EXISTS (SELECT 1 FROM hub.session s JOIN hub.task t ON t.id = s.task_id"
+            " WHERE s.id = a.session_id AND t.agent_profile->>'name' = %s)"
             " FROM hub.agent a LEFT JOIN hub.principal u ON u.id = a.user_id WHERE a.id = %s",
-            (agent_id,),
+            (ORCHESTRATOR, agent_id),
         ).fetchone()
         if row is None:
             return None

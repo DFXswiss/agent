@@ -91,8 +91,9 @@ type falls into the roles by its class without a list being edited:
 ### 3. Enforced three times
 - **Hub (binding), check H2b** after H2a: the type is in the session's effective operation list (`denied`
   `rights_denied`, audited like every denial); for `subagent.request` the requested child profile (the registration's
-  plaintext field `child_profile`, a name) resolves in the task's workgroup and is within the parent's effective
-  rights (§1), else `denied` `rights_denied`. The child row stores the resolved snapshot
+  plaintext field `child_profile`, a name) resolves in the task's workgroup, is within the parent's effective rights
+  (§1) and is not the built-in `orchestrator` (only the creation of a hosted orchestrator gives it, ADR-320 §3), else
+  `denied` `rights_denied`. The child row stores the resolved snapshot
   (`hub.session.agent_profile`) and the answer returns it (`child_profile`), so the runner starts the child with it
   without waiting for the next desired state. An older runner that does not send `child_profile` gives children the
   parent's rights – never more. The task's profile is changed under the task row lock that every registration takes,
