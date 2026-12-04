@@ -1635,9 +1635,10 @@ the pool whose binding ended, and for any other access. Deltas of different subs
   growing (ADR-086 §3, `limits.TerminalLimits`) → journal `session.terminal` → runner → encrypted events (≤ 64 KiB).
   An event holds ≤ 16 KiB data, a record's body JSON ≤ 64 KiB − 16 bytes; the runner splits a well-formed record
   of an older guest whose sealed event would still be too large into several `session.terminal` events (KOR-02).
-- The platform's writers to the pane are the prompt delivery and interrupt of §6 (driven by verified prompt events
-  and authorised control requests); typing into the pane is no longer forbidden (KONZEPT E-52, §5.4); the person's keys reach
-  the pane only through the window's `tmux attach` over SSH (ADR-544, §11.3b), no other API carries keys. Latency target pane → browser p95 < 1 s.
+- The platform's writers to the pane are the prompt delivery and interrupt of §6 (driven by verified prompt events and
+  authorised control requests); typing into the pane is no longer forbidden (KONZEPT E-52, §5.4); the person's keys
+  reach the pane only through the window's `tmux attach` over SSH (ADR-544, §11.3b), no other API carries keys.
+  Latency target pane → browser p95 < 1 s.
 - History: all chunks are kept as events (full history); the web client replays them (`06-web.md`).
 
 ## 8. Harness
@@ -2151,23 +2152,22 @@ follow-ups, 12 hours (`requests.service.EXPIRY_BY_KIND`; `terminal/requests.py`)
 agent alike (E-49). The requester must be able to read the session's workgroup in the verified org log, and the session
 must be a main session (`depth = 0`), before the device wakes it or says anything about it (`terminal.readable`; else
 `failed no_terminal`, as for a session that is not there). The session must run on this device with its pane
-(`agent_starting`, `prompt_delivering`,
-`working`, `idle`) in a VM whose golden has the guest change `ADR-544`; a suspended main session is woken first
-without a prompt (`prompts.deliver.Deliverer.wake_session`) and its pane awaited (180 s); else `failed no_terminal`.
-The VM's host key (`agent-guest-attach.sh hostkey` over `limactl shell`; `failed upstream_error` when it cannot be
-read) and a fresh tunnel key go out as `{step:"terminal", key, host_key}`; the device joins
-`GET /v1/device/terminal/{request}` and waits up to 120 s for the hub's `{"type":"paired","session","access"}`
+(`agent_starting`, `prompt_delivering`, `working`, `idle`) in a VM whose golden has the guest change `ADR-544`; a
+suspended main session is woken first without a prompt (`prompts.deliver.Deliverer.wake_session`) and its pane awaited
+(180 s); else `failed no_terminal`. The VM's host key (`agent-guest-attach.sh hostkey` over `limactl shell`; `failed
+upstream_error` when it cannot be read) and a fresh tunnel key go out as `{step:"terminal", key, host_key}`; the device
+joins `GET /v1/device/terminal/{request}` and waits up to 120 s for the hub's `{"type":"paired","session","access"}`
 (`unpaired`; another session or no access: `refused`; a closed socket: `closed`). Only then it runs
-`agent-guest-attach.sh sshd SESSION ACCESS KEY` in the VM - one `sshd -i` for this connection (its privilege
-separation directory `/run/sshd` made when missing), the forced command
-`tmux attach` to the session's pane, read-only for `read` (`agent_guest.attach`) - and joins its standard input and
-output with the tunnel (`vnc/tunnel.py`). It ends `closed` (the person detached or left, the pane ended, the tunnel
-went), `timeout`, `broken` or `unreachable`; the `sshd` ends with its input (killed after 5 s otherwise); final
-`{step:"done", reason}`. While a connection is joined the session is not suspended for idleness
-(`terminal.attached`), and its idle time counts from when the last terminal left, also for a connection that began and
-ended between two rounds of the idle suspension (`attached.touched`). Nothing of the stream is logged, only `runner.terminal attached|closed|failed` lines. A turn
-of text typed into a main session's pane (an accepted prompt the runner never delivered) is reported `working` with
-the reason `typed_prompt` (`sessions/journal.py`), which the hub does not count as a delivered prompt.
+`agent-guest-attach.sh sshd SESSION ACCESS KEY` in the VM - one `sshd -i` for this connection (its privilege separation
+directory `/run/sshd` made when missing), the forced command `tmux attach` to the session's pane, read-only for `read`
+(`agent_guest.attach`) - and joins its standard input and output with the tunnel (`vnc/tunnel.py`). It ends `closed`
+(the person detached or left, the pane ended, the tunnel went), `timeout`, `broken` or `unreachable`; the `sshd` ends
+with its input (killed after 5 s otherwise); final `{step:"done", reason}`. While a connection is joined the session is
+not suspended for idleness (`terminal.attached`), and its idle time counts from when the last terminal left, also for a
+connection that began and ended between two rounds of the idle suspension (`attached.touched`). Nothing of the stream is
+logged, only `runner.terminal attached|closed|failed` lines. A turn of text typed into a main session's pane (an
+accepted prompt the runner never delivered) is reported `working` with the reason `typed_prompt`
+(`sessions/journal.py`), which the hub does not count as a delivered prompt.
 
 ### 11.4 GitHub connect (ADR-015)
 

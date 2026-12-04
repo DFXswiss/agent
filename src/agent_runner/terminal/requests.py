@@ -302,6 +302,12 @@ async def terminal_attach(flow: Flow) -> None:
     if not await opts.readable(flow.context, session, flow.user):
         await _fail(flow, "no_terminal")
         return
+    # from here on a person is connecting: the idle suspension leaves the session alone (wake, host key, pairing)
+    with attached.held(session):
+        await _attach(flow, session, public_key, opts)
+
+
+async def _attach(flow: Flow, session: str, public_key: str, opts: TerminalOptions) -> None:
     vm = await ready(flow, session, opts)
     if vm is None:
         await _fail(flow, "no_terminal")

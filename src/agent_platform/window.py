@@ -263,6 +263,7 @@ OPENED = (
     " open {task}` comes back.\n"
 )
 LOST = "The connection to Claude Code broke ({why}); it keeps running there. Connecting again ...\n"
+FAILED = "The terminal of Claude Code in its VM did not start; Claude Code keeps running there. Trying again ...\n"
 GONE = "Claude Code of this task ended there. This window attaches to the next session of the task.\n"
 AGAIN = "This window attaches as soon as a session of the task runs again."
 NO_TERMINAL = (
@@ -458,6 +459,9 @@ class Window:
             return True
         if found.status == terminal.GONE:
             self.say(GONE)
+        elif found.status == terminal.FAILED:
+            self.say(FAILED)
+            self.local.sleep(RETRY_S)
         else:
             self.say(LOST.format(why=found.local.reason))
             self.local.sleep(RETRY_S)

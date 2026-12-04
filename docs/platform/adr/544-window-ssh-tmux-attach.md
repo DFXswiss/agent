@@ -142,7 +142,6 @@ Decision for [E-56](../KONZEPT.md#e-56). (Numbered after its pull request, `adr/
 |---|---|---|
 | attach, keys, screen, resize, detach, reattach, reader, refusal over the real path | real `ssh`, the tool's bridge, the hub on uvicorn, the runner's device end, `sshd -i`, tmux, a curses program | `tests/platform/hub/stream/test_terminal_e2e.py` (root, Linux) |
 | latency from a key to its echo | measured through the same path | `test_terminal_e2e.py` writes `terminal-latency.json` |
-
 | the hub's rights and pairing, audit without content | `agent_hub.terminal.routes` | `tests/platform/hub/stream/test_terminal_tunnel.py` |
 | the guest helper | `agent_guest.attach` | `tests/platform/guest/test_attach.py` |
 | the device end | `agent_runner.terminal` | `tests/platform/runner/terminal/test_requests.py` |

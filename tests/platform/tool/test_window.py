@@ -590,7 +590,7 @@ def test_a_tmux_client_that_failed_in_the_vm_connects_again(tmp_path: Path, monk
     local = mac.make()
     local.attach = person.attach
     assert window.window_open(signed_in_stub(), local, task)["connections"] == 2
-    assert "The connection to Claude Code broke (local_closed)" in mac.text()
+    assert window.FAILED in mac.text()  # said as what it is, not as a broken connection
 
 
 def test_a_refused_attach_reads_the_task_again_and_attaches_to_its_next_session(
