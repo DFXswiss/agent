@@ -9,6 +9,7 @@ PostgreSQL connection, a pipe and a socket open and lists the descriptors the he
 from __future__ import annotations
 
 import asyncio
+import errno
 import os
 import socket
 import subprocess
@@ -137,6 +138,8 @@ def test_start_can_kill_a_child(no_fork: list[str]) -> None:
         ({"stdin": 0}, "stdin"),
         ({"stdout": 1}, "stdout"),
         ({"stderr": 2}, "stderr"),
+        ({"stdin": subprocess.STDOUT}, "stdin"),
+        ({"stdout": subprocess.STDOUT}, "stdout"),
         ({"stdout": subprocess.DEVNULL, "stderr": subprocess.STDOUT}, None),
         ({"stderr": subprocess.STDOUT}, "stderr"),
     ],
@@ -199,6 +202,28 @@ def test_an_unreadable_descriptor_listing_is_refused(
         spawner.run([SH, "-c", "true"])
     assert caught.value.name == "descriptors_unreadable"
     assert no_fork == []
+
+
+def test_a_descriptor_that_cannot_be_sealed_is_refused(monkeypatch: pytest.MonkeyPatch, no_fork: list[str]) -> None:
+    """Only a descriptor closed in the meantime (`EBADF`) may be skipped; any other failure would leave it inheritable."""
+    read, write = os.pipe()
+    real = os.set_inheritable
+
+    def interrupted(descriptor: int, inheritable: bool) -> None:
+        if descriptor == read:
+            raise OSError(errno.EINTR, "interrupted")
+        real(descriptor, inheritable)
+
+    try:
+        os.set_inheritable(read, True)
+        monkeypatch.setattr(os, "set_inheritable", interrupted)
+        with pytest.raises(SpawnRefused) as caught:
+            spawner.run([SH, "-c", "true"])
+        assert caught.value.name == "descriptors_unreadable"
+        assert no_fork == []
+    finally:
+        os.close(read)
+        os.close(write)
 
 
 def test_seal_skips_the_standard_and_closed_descriptors(tmp_path: Path) -> None:
