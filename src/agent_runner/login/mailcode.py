@@ -17,7 +17,6 @@ import contextlib
 import imaplib
 import re
 import ssl
-import time
 from collections.abc import Callable
 from email import message_from_bytes
 from email import policy as email_policy
@@ -35,10 +34,12 @@ from agent_cli.account_login import (
     _message_bytes,
 )
 from agent_cli.store import StoreError
+from agent_runner.mail.reader import _arrival as internal_date
 
 CODE_RE = re.compile(r"code[^0-9]{0,40}?\b([0-9]{6})\b", re.IGNORECASE)
 ARRIVAL_SLACK = 5.0
 """Seconds the mail server's clock may lag behind the device's when the sign-in was requested."""
+INTERNALDATE_RE = re.compile(rb'INTERNALDATE "([^"]+)"')
 
 
 def code_in(message: Message) -> str | None:
@@ -54,20 +55,17 @@ def code_in(message: Message) -> str | None:
 
 
 def arrival(fetched: list[Any]) -> float | None:
-    """The time the mail server received the message (`INTERNALDATE` of the FETCH answer), None without one.
+    """The time the mail server received the message (`INTERNALDATE` of the FETCH answer, read like `mail.reader`
+    reads it), None without one or when it does not parse.
 
     The server may answer the item before or after the message text; only the answer's own lines are read, never the
     text of the message."""
     for item in fetched:
         line = item[0] if isinstance(item, tuple) else item
-        if not isinstance(line, bytes):
-            continue
-        try:
-            parsed = imaplib.Internaldate2tuple(line)
-            if parsed is not None:
-                return time.mktime(parsed)
-        except (KeyError, ValueError, OverflowError):
-            return None
+        found = INTERNALDATE_RE.search(line) if isinstance(line, bytes) else None
+        if found is not None:
+            when = internal_date(found.group(1).decode("ascii", "replace"))
+            return None if when is None else when.timestamp()
     return None
 
 

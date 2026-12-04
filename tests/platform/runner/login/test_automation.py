@@ -1,9 +1,10 @@
 """U-RUN-login (automation): `claude.login` mode `automatic` (05-runner.md section 11.3, ADR-100) in the process sandbox
 (`LOGIN_SANDBOX=process`: headless Chromium of Playwright for Python, browsers under `PLAYWRIGHT_BROWSERS_PATH`), the
 auth-page double with the real page shapes, the mail double (magic link in INBOX, or only the code; a mail of another
-sender or in the spam folder is never taken) and the login-CLI double: the sign-in by link or code, the registration of a new account with the owner's consents only, the
-check for humans done by the owner's click into the picture, and the fall-back to the relay with
-`automation:"failed"` (and `reason` for a client with `extended`) on every other state."""
+sender or in the spam folder is never taken) and the login-CLI double: the sign-in by link or code, the registration
+of a new account with the owner's consents only, the check for humans done by the owner's click into the picture, and
+the fall-back to the relay with `automation:"failed"` (and `reason` for a client with `extended`) on every other
+state."""
 
 from __future__ import annotations
 
