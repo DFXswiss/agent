@@ -156,8 +156,8 @@ def _prepare(hub: HubHarness, args: Json) -> datetime:
 
 
 def _task_of(hub: HubHarness, event: Json) -> None:
-    """The task row of a reader-valid task-bound event in its workgroup (check 7 of `agent_hub.events.store`), unless the
-    case's session row brought it already."""
+    """The task row of a reader-valid task-bound event in its workgroup (check 7 of `agent_hub.events.store`), unless
+    the case's session row brought it already."""
     header = event["header"]
     if header["kind"] not in TASK_KINDS:
         return
