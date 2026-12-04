@@ -22,8 +22,9 @@ against a bare clone. Every rule names what the component is built or loaded fro
   orchestrator tool in the guest (`TOOL_PARTS`, `TOOL_FILES`: a runner change is a golden change as well).
 - `workvm` (base: the commit the device's ready work image was built from): its bundle (`agent_runner/workvm/image.py`),
   `images/`, and that builder itself (`WORKVM_BUILDER`).
-- `operator_cli` (base as `hub`; reported, not delivered: each operator updates their install): `src/agent_cli/` and
-  the base dependencies.
+- `operator_cli` (base as `hub`; reported, not delivered: each operator updates their install): the operator's
+  `agent-platform` - every module it can import (all of `agent_platform` and, transitively, what it imports), their
+  packages' data, and the base dependencies.
 - `own_device` (base as `hub`; reported, published by its own pipeline): the own-device package
   (`agent_runner/install/build.py` `GOLDEN_PARTS`, `scripts/macos-package/`).
 
@@ -84,6 +85,8 @@ every path the build names outside `web/` and finds it here."""
 MODEL_CATALOG = "contracts/model-catalog.example.json"
 HUB_MIGRATIONS = "src/agent_hub/db/migrations"
 RUNNER_PACKAGE = "agent_runner"
+CLOSURES = {"runner": RUNNER_PACKAGE, "operator_cli": "agent_platform"}
+"""Components that are a program: what it can import decides (the runner daemon, the operator's `agent-platform`)."""
 RUNNER_TREE_FILES = ("images/workvm.yaml", "images/versions.json")
 """Files of its own tree the daemon reads while it runs: the work VM template its slots clone from
 (`workvm/service.py` `default_template`) and the pins its doctor compares (`doctor/checks.py`, `golden.load_source`)."""
@@ -122,10 +125,6 @@ def in_web(path: str) -> bool:
 
 def in_hub(path: str) -> bool:
     return any(under(path, top) for top in HUB_PACKAGES) or in_web(path) or path == MODEL_CATALOG
-
-
-def in_operator_cli(path: str) -> bool:
-    return under(path, "src/agent_cli")
 
 
 def in_own_device(path: str) -> bool:
@@ -210,12 +209,12 @@ def _imports(tree: ast.AST, module: str, package: bool) -> Iterable[str]:
             yield from (f"{base}.{alias.name}" if base else alias.name for alias in node.names)
 
 
-def runner_closure(sources: dict[str, str]) -> set[str]:
-    """The paths of every first-party module the daemon can import: all of `agent_runner`, then, transitively, what
+def runner_closure(sources: dict[str, str], package: str = RUNNER_PACKAGE) -> set[str]:
+    """The paths of every first-party module a program can import: all of its `package`, then, transitively, what
     those modules import (with each module's parent packages). `sources` maps the `.py` paths below `src/` to their
     text; a module that does not parse is kept but not followed."""
     modules = {name: path for path in sources if (name := module_of(path)) is not None}
-    todo = [name for name in modules if name == RUNNER_PACKAGE or name.startswith(RUNNER_PACKAGE + ".")]
+    todo = [name for name in modules if name == package or name.startswith(package + ".")]
     seen: set[str] = set()
 
     def reach(name: str) -> None:
@@ -324,9 +323,10 @@ def classify(repo: Repo, to: str, bases: dict[str, str | None], extras: Sequence
     }
     known = {sha for sha in wanted.values() if sha is not None and SHA.fullmatch(sha) and repo.has(sha)}
     changed = {sha: repo.changed(sha, to) for sha in known}
-    closure: tuple[set[str], set[str], set[str]] | None = None
-    if "runner" in wanted and wanted["runner"] in known:
-        closure = _runner_files(repo, to)
+    closures: dict[str, Closure] = {}
+    for name, package in CLOSURES.items():
+        if name in wanted and wanted[name] in known:
+            closures[name] = _closure_files(repo, to, package)
     decisions: dict[str, Decision] = {}
     for name, base in wanted.items():
         if base not in known:
@@ -334,33 +334,37 @@ def classify(repo: Repo, to: str, bases: dict[str, str | None], extras: Sequence
             continue
         assert base is not None
         paths = changed[base]
-        hits = [path for path in paths if path != PYPROJECT and _belongs(name, path, closure)]
+        hits = [path for path in paths if path != PYPROJECT and _belongs(name, path, closures.get(name))]
         if PYPROJECT in paths and _pyproject_changed(repo, name, base, to, extras):
             hits.append(PYPROJECT)
         decisions[name] = Decision(bool(hits), base, hits)
     return decisions
 
 
-def _runner_files(repo: Repo, to: str) -> tuple[set[str], set[str], set[str]]:
-    """The runner's modules at `to`, the package directories they live in, and every package directory of `src/`."""
+Closure = tuple[str, set[str], set[str], set[str]]
+"""A program's top package, the modules it can load, the package directories they live in, every package of `src/`."""
+
+
+def _closure_files(repo: Repo, to: str, package: str) -> Closure:
     python = [path for path in repo.files(to, "src") if path.endswith(".py")]
-    sources = repo.read(to, python)
-    reached = runner_closure(sources)
+    reached = runner_closure(repo.read(to, python), package)
     packages = {str(PurePosixPath(path).parent) for path in python if path.endswith("/__init__.py")}
     reached_dirs = {str(PurePosixPath(path).parent) for path in reached}
-    return reached, reached_dirs & packages, packages
+    return package, reached, reached_dirs & packages, packages
 
 
-def _belongs(name: str, path: str, closure: tuple[set[str], set[str], set[str]] | None) -> bool:
-    if name == "runner":
-        assert closure is not None
-        modules, reached_packages, packages = closure
-        if path in RUNNER_TREE_FILES:
-            return True
-        if path.endswith(".py"):
-            return path in modules or (under(path, "src/" + RUNNER_PACKAGE))
-        # a data file belongs to the runner when its package is one the runner loads (`contract_changes/` of the guest)
-        return not hidden(path) and package_dir(path, packages) in reached_packages
+def _loads(path: str, closure: Closure) -> bool:
+    """Whether the program of `closure` loads `path`: one of its modules (or one of its own package, also a deleted
+    one), or a data file of a package it loads (`contract_changes/` of the guest)."""
+    top, modules, reached_packages, packages = closure
+    if path.endswith(".py"):
+        return path in modules or under(path, "src/" + top)
+    return not hidden(path) and package_dir(path, packages) in reached_packages
+
+
+def _belongs(name: str, path: str, closure: Closure | None) -> bool:
+    if closure is not None:  # the runner daemon and the operator CLI: what the program loads
+        return (name == "runner" and path in RUNNER_TREE_FILES) or _loads(path, closure)
     rules: dict[str, Callable[[str], bool]] = {
         "hub": in_hub,
         "web": in_web,
@@ -368,7 +372,6 @@ def _belongs(name: str, path: str, closure: tuple[set[str], set[str], set[str]] 
         "hub_migrations": lambda path: under(path, HUB_MIGRATIONS),
         "golden": in_golden,
         "workvm": in_workvm,
-        "operator_cli": in_operator_cli,
         "own_device": in_own_device,
     }
     return rules[name](path)

@@ -39,7 +39,7 @@ component runs (its base) and the release commit; its docstring names exactly wh
 | runner | the device's `current` | every module the daemon can import (all of `agent_runner` and what it imports, transitively), their packages' data, the files of its tree it reads while it runs (`images/workvm.yaml`, the slot template; `images/versions.json`, the doctor's pins), the runner's dependencies |
 | golden | the commit the ready golden was built from | its bundle: `images/`, `src/agent_guest/`, the JSON contracts the guest validates, and the orchestrator tool's sources (`src/agent_runner/`, `src/agent_platform/`, `src/agent_cli/__init__.py`, `src/agent_cli/keys.py`) - a runner change is a golden change too |
 | work image | the commit the ready work image was built from | `images/` and its builder `src/agent_runner/workvm/image.py` |
-| operator CLI, own-device package | the hub's commit | reported only: they are not delivered by a release |
+| operator CLI (`agent-platform`: `src/agent_platform/` and what it imports), own-device package | the hub's commit | reported only: they are not delivered by a release |
 
 Everything else - documentation, tests, CI, tools - changes nothing: a release of such a commit touches no component.
 An unknown base (an image without a record) changes the component. The release output shows every decision with the

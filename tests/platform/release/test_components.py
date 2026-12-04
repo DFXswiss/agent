@@ -13,8 +13,9 @@ bundles, the own-device package) and the runner's import closure is checked on t
 | `src/agent_runner/` | runner, golden (the orchestrator tool), own-device package |
 | `src/agent_guest/` module the runner does not import | golden, own-device package |
 | `src/agent_guest/` module the runner imports, or data of its package | runner as well |
-| `src/agent_cli/` module the runner does not import | operator CLI, own-device package |
-| `src/agent_cli/` module the runner imports (also relatively) | runner as well |
+| `src/agent_cli/` module the runner does not import (the legacy CLI) | own-device package |
+| `src/agent_cli/` module the runner imports (also relatively) | runner, golden (`TOOL_FILES`) as well |
+| `src/agent_platform/` (the operator's `agent-platform`) | operator CLI, golden (orchestrator tool), own-device |
 | JSON contract the guest validates (not `tools/`, `changes/`, fixtures) | golden, own-device package |
 | model catalog | hub, model catalog, golden (a JSON contract), own-device package |
 | `images/workvm/` | work image, golden (the bundle has all of `images/`), own-device package |
@@ -176,7 +177,10 @@ def with_pyproject(old: str, new: str) -> dict[str, str | None]:
         ({"web/src/app.ts": "export const app = 2;\n"}, expect("hub", "web")),
         ({"web/.nvmrc": "25\n"}, expect("hub", "web")),
         ({"web/tests/app.test.ts": "other\n"}, expect()),
-        ({"src/agent_platform/guide.md": "the guide\n"}, expect("hub", "web", "golden", "own_device")),
+        (
+            {"src/agent_platform/guide.md": "the guide\n"},
+            expect("hub", "web", "golden", "operator_cli", "own_device"),
+        ),
         (
             {"src/agent_runner/cli.py": BASE_FILES["src/agent_runner/cli.py"] + "Z = 1\n"},
             expect("runner", "golden", "own_device"),
@@ -187,8 +191,10 @@ def with_pyproject(old: str, new: str) -> dict[str, str | None]:
         ({"src/agent_guest/control_routes/notes.txt": "other\n"}, expect("golden", "own_device")),
         ({"src/agent_guest/sandbox.py": "def run(): return 1\n"}, expect("runner", "golden", "own_device")),
         ({"src/agent_guest/contract_changes/B.json": "{}\n"}, expect("runner", "golden", "own_device")),
-        ({"src/agent_cli/runner_cmd.py": "import sys\n"}, expect("operator_cli", "own_device")),
-        ({"src/agent_cli/keys.py": "def load(): return 1\n"}, expect("runner", "golden", "operator_cli", "own_device")),
+        ({"src/agent_cli/runner_cmd.py": "import sys\n"}, expect("own_device")),  # the legacy CLI: no deployed part
+        ({"src/agent_cli/keys.py": "def load(): return 1\n"}, expect("runner", "golden", "own_device")),
+        # the operator's agent-platform (and the orchestrator tool in the golden)
+        ({"src/agent_platform/cli.py": "import os\n"}, expect("golden", "operator_cli", "own_device")),
         ({"contracts/api/objects.json": "[]\n"}, expect("golden", "own_device")),
         ({"contracts/api/README.md": "new\n"}, expect("own_device")),
         ({"contracts/tools/schema.json": "[]\n", "contracts/vectors/v.json": "[]\n"}, expect("own_device")),
