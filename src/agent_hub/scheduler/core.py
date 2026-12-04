@@ -308,7 +308,8 @@ class Candidate:
         workgroup with room (after a refusal only a running one) as `LAST_RESORT` with its own level as `base`."""
         if self.start_failed:
             return Fit(0, False, slots, pending_new, True)
-        levels = ((1, RUNNING),) if self.refused else ((1, RUNNING), (2, STOPPED), (3, OTHER))
+        everything = ((1, RUNNING), (2, STOPPED), (3, OTHER))
+        levels: tuple[tuple[int, str], ...] = everything[:1] if self.refused else everything
         base = next((level for level, state in levels if left[state] > 0), 0)
         return Fit(LAST_RESORT if base else 0, False, slots, pending_new, True, base)
 

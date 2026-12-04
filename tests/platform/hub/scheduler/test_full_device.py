@@ -16,7 +16,7 @@ from agent_hub.scheduler import jobs, load, move
 from agent_hub.scheduler.core import LAST_RESORT, Candidate, Capacity, NoPlacement, Placement, Vm, choose
 from agent_hub.stream.publish import MemoryPublisher
 from tests.platform.hub.orgs.support import Actor, new_id
-from tests.platform.hub.tasks.support import CAPACITY, Desk, audit_rows, hints
+from tests.platform.hub.tasks.support import CAPACITY, Desk, audit_rows
 
 A = "01900000-0000-7000-8000-00000000000a"
 B = "01900000-0000-7000-8000-00000000000b"
@@ -242,7 +242,12 @@ def test_full_device_and_free_device_the_waiting_session_moves(desk: Desk, publi
         ("failed/capacity_exhausted", device.id),
         ("requested", other.id),
     ]
-    assert hints(published, device, "reconcile") != []
+    reconciled = [
+        str(item.audience.id)
+        for item in published.items()
+        if item.audience.kind == "device" and item.frame == move.RECONCILE_HINT
+    ]
+    assert reconciled == [device.id]
     assert [(row[0], row[2], row[3]["reason"]) for row in audit_rows(desk, "session.failed")] == [
         ("hub", session, "capacity_exhausted")
     ]
@@ -408,7 +413,7 @@ def test_target_when_the_only_other_device_is_full_after_its_choice(desk: Desk) 
 
 def test_target_with_the_own_device_unknown(desk: Desk) -> None:
     with desk.hub.pool.connection() as connection:
-        found = move.target(connection, UUID(desk.wg), UUID(desk.scene.writer.id), B, desk.hub.clock(), 60)
+        found = move.target(connection, UUID(desk.wg), UUID(desk.scene.writer.id), B, now=desk.hub.clock(), online=60)
     assert found == (move.STAYS_NOT_FULL, None)
 
 

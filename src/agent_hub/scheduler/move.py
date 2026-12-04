@@ -151,7 +151,7 @@ def decide(found: list[Candidate], device_id: str) -> tuple[str, str | None]:
 
 
 def target(
-    connection: Connection, wg_id: UUID, owner: UUID, device_id: str, now: datetime, online: int
+    connection: Connection, wg_id: UUID, owner: UUID, device_id: str, *, now: datetime, online: int
 ) -> tuple[str, str | None]:
     """`decide` on the scheduler's inputs read now (module docstring)."""
     return decide(load.inputs(connection, wg_id, now, online, owner=owner).candidates, device_id)
@@ -173,7 +173,7 @@ def handle(connection: Connection, session_id: UUID, now: datetime, online: int)
     if not prompts.routing(connection, [item.task_id])[str(session_id)].pending:
         # nothing for the next attempt to take (a start without a first prompt): ending it would fail the task
         return Outcome(STAYS_SKIPPED)
-    reason, device = target(connection, item.wg_id, item.owner_id, item.device_id, now, online)
+    reason, device = target(connection, item.wg_id, item.owner_id, item.device_id, now=now, online=online)
     if device is None:
         return Outcome(reason)
     applied = apply(connection, session_id, FAILED, CAPACITY_EXHAUSTED, now, received_at=now, reported_by=None)
