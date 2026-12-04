@@ -155,7 +155,9 @@ PROBE = {
 
 
 def test_parse_probe_accepts_only_the_closed_shape() -> None:
-    assert parse_probe(answer(PROBE)) == Probe(PROBE["generation"], ("agentctl",), False, True, True)  # type: ignore[arg-type]
+    generation = PROBE["generation"]
+    assert isinstance(generation, str)
+    assert parse_probe(answer(PROBE)) == Probe(generation, ("agentctl",), False, True, True)
     assert parse_probe(answer({**PROBE, "screen_local": False})).screen_local is False
     bad = [
         answer(PROBE, code=1),

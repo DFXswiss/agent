@@ -9,8 +9,8 @@ verification). Strict host-key checking, no agent, no forwarding, batch mode.
   unchanged): `workvm-job` of the box's bootstrap package speaks the protocol of the work VM's helper and runs every
   command as the allocation's account (`/var/db/agent-mac/account`).
 - `SshControl` uses the box helper `/usr/local/sbin/agent-mac`: `probe` (one JSON line: `generation`, `accounts`,
-  `workspace`, `helper`, `screen_local`), `account-add NAME` (`{"ok":true}`: a fresh administrator, `/workspace` owned by it), and reads
-  the host key with `ssh-keyscan`. Every answer is untrusted: bounded, one closed JSON object, anything else is
+  `workspace`, `helper`, `screen_local`), `account-add NAME` (`{"ok":true}`: a fresh administrator, `/workspace`
+  owned by it), and reads the host key with `ssh-keyscan`. Every answer is untrusted: bounded, one closed JSON object, anything else is
   `mac_answer_invalid`.
 """
 
