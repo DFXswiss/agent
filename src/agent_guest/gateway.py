@@ -10,8 +10,8 @@ gateway is the only way to a model provider (nftables lets only the ``platform``
    (``authguard.py``, ATK-36).
 2. **Body** - a JSON object with a string ``model`` and none of the OpenRouter routing fields ``ROUTING_FIELDS``
    (``400 invalid_request_error`` otherwise; nothing is forwarded). At most half the API process's handlers (measured
-   on the VM, ``capacity.model_requests``; HOT-42) wait for their upstream at a time (else ``529
-   overloaded_error``), so hooks and MCP keep handler slots.
+   on the VM, ``capacity.model_requests``; HOT-42) wait for their upstream or read on the rest of an answer the session
+   stopped reading (step 8) at a time (else ``529 overloaded_error``), so hooks and MCP keep handler slots.
 3. **Credential** - taken over from the control process (``credential.take``, serialized) into
    ``CredentialStore``. None provisioned (a restart of this process lost it, KOR-09): journal
    ``guest.error credential_missing`` (the runner provisions again or ends the session with
