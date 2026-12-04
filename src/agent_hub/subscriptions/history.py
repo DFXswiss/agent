@@ -64,6 +64,7 @@ from agent_hub.analysis.reads import period
 from agent_hub.credentials.records import SUBSCRIPTION
 from agent_hub.crypto.encoding import format_time, parse_time
 from agent_hub.errors import HubError
+from agent_hub.events.read import PAGE_BYTES  # the JSON of one page at most, well below the 8 MiB of signed clients
 from agent_hub.log.platform import PlatformState
 from agent_hub.models.quotas import OPERATOR_DEVICES, operator_entry, own_usage, subscription_usage
 from agent_hub.monitoring.rollup import BUCKET_SECONDS, ROLLUP_RETENTION, bucket_start
@@ -79,8 +80,6 @@ STEP_RE = re.compile(r"^[1-9][0-9]{0,7}$")
 FIRST = "start"
 """The `cursor` of the first page (module docstring)."""
 CURSOR_RE = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$")
-PAGE_BYTES = 4 * 1024 * 1024
-"""The JSON of one page at most (beyond its first record): well below the 8 MiB of the signed clients."""
 PAGE_RECORDS = 20
 """Own records read from the store at a time while a page is filled."""
 _IDS = "(%(ids)s::uuid[] IS NULL OR {column} = ANY(%(ids)s::uuid[]))"

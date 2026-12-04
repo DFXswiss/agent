@@ -294,7 +294,7 @@ describe('the parallel login', () => {
     // each start reported as it is known, in order
     expect(reported).toEqual(started.map((item) => item.subscriptionId));
     // a pause between two starts (2026-12-04, batches of up to 200): a start is at most START_REQUESTS requests, and
-    // the starts stay at 300 requests a minute, half of the hub's 600 per browser session
+    // the starts stay at 150 requests a minute, a quarter of the hub's 600 per browser session
     expect(waits).toEqual([START_SPACING_MS, START_SPACING_MS]);
     expect(START_SPACING_MS).toBe((START_REQUESTS * 60_000) / START_REQUESTS_PER_MINUTE);
     expect([START_REQUESTS, START_REQUESTS_PER_MINUTE, START_SPACING_MS]).toEqual([5, 150, 2000]);

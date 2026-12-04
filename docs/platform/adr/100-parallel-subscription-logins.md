@@ -78,8 +78,11 @@ Status: Accepted (2026-11-26)
   reads together stay at 150 a minute (`watchRequest`) and the list is read again at most every 5 s after finished
   rows; the agent tool starts one every `START_REQUESTS * 60 / REQUESTS_PER_MINUTE` s and follows the logins in
   rounds within 300 a minute. The other half carries what is not planned (reads of pushed responses, other pages). A
-  web start (three attempts in all) or a following-up read the hub still refuses for the rate waits its `Retry-After`
-  and is tried again; the agent tool's starts alone stay well within the limit. How many logins run at once is the device's capacity (§3).
+  web start the hub still refuses for the rate waits its `Retry-After` (1 s without one) and is tried again, three
+  attempts in all; a web row's read refused for the rate shows "read failed" and is read again on its next fallback
+  tick or pushed response. The agent tool waits the `Retry-After` of a refused following-up read (1 s without one)
+  and reads it again; its starts alone stay well within the limit. How many logins run at once is the device's
+  capacity (§3).
 
 ### 3. Every login in its own sandbox
 - `LOGIN_SANDBOX` (runner setting, `vm` default, `process`):
