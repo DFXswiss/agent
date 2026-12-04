@@ -25,7 +25,7 @@ from agent_runner.workvm.jobs import ShellResult, WorkVmError
 from agent_runner.workvm.manager import CallFailed, WorkVms
 
 from ..workvm.kit import START, World
-from .kit import ORG, PR_OWNER, PR_SESSION, PR_TASK, REPO, SHA, WG
+from .kit import FIXED, ORG, OTHER_OWNER, PR_OWNER, PR_SESSION, PR_TASK, REPO, SHA, WG
 
 OWNER = {"org_id": ORG, "wg_id": WG, "task_id": PR_TASK, "session_id": PR_SESSION}
 ARCHIVE = "0123456789abcdef01234567.tar.gz"
@@ -41,6 +41,8 @@ def check(name: str = "unit", command: str = PASSING, **changes: Any) -> dict[st
 
 def request(name: str = "unit", key: str | None = None, **changes: Any) -> dict[str, Any]:
     return {
+        "repo": REPO,
+        "number": 7,
         "owner": OWNER,
         "key": key or f"{REPO}#7@{SHA}/{name}",
         "archive": ARCHIVE,
@@ -76,7 +78,8 @@ def spool(tmp_path: Path) -> Path:
 Body = Callable[[Area, list[Mapping[str, Any]]], Awaitable[Any]]
 
 
-def _run(world: World, body: Body, **settings: Any) -> Any:
+def _run(world: World, body: Body, *, created: bool = True, **settings: Any) -> Any:
+    """Run `body` against a real area; with `created` a session of the device created pull request #7 of `REPO`."""
     audits: list[Mapping[str, Any]] = []
 
     async def enqueue(item: Mapping[str, Any]) -> None:
@@ -84,6 +87,8 @@ def _run(world: World, body: Body, **settings: Any) -> Any:
 
     async def main(workvms: WorkVms) -> Any:
         area = Area(workvms, enqueue, world.logs.append, **{"poll_s": 0.0, **settings})
+        if created:
+            await _pull_operation(area, REPO, 7, n=99)
         try:
             return await body(area, audits)
         finally:
@@ -138,7 +143,7 @@ def test_a_pull_request_counts_only_when_a_session_of_the_device_created_it(worl
         with pytest.raises(LinkRefused, match="unknown_op"):
             await area.handle("format_disk", {})
 
-    _run(world, body)
+    _run(world, body, created=False)
 
 
 def test_a_check_runs_on_the_head_in_a_fresh_ci_vm_billed_to_the_pull_request(world: World, spool: Path) -> None:
@@ -177,6 +182,36 @@ def test_a_check_runs_on_the_head_in_a_fresh_ci_vm_billed_to_the_pull_request(wo
     assert logs[0][3].startswith("ck-")
     assert any(line.startswith("runner.ci check_ended") and "state=passed" in line for line in world.logs)
     assert not any(PASSING in line or REPO in line for line in world.logs)
+
+
+def test_a_check_runs_only_for_the_owner_the_device_resolves_for_its_pull_request(world: World, spool: Path) -> None:
+    async def body(area: Area, _audits: list[Mapping[str, Any]]) -> None:
+        refused = [
+            request(),  # no session of the device created pull request #7 yet
+            {**request(), "number": 8},
+        ]
+        for named in refused:
+            with pytest.raises(LinkRefused, match="owner_mismatch"):
+                await area.handle("check", named)
+        await _pull_operation(area, REPO, 7)
+        for named in (
+            {**request(), "owner": OTHER_OWNER.body()},
+            {**request(), "owner": {**OWNER, "org_id": "0193000c-0000-7000-8000-0000000000f1"}},
+            {**request(), "number": 8},
+        ):
+            with pytest.raises(LinkRefused, match="owner_mismatch"):
+                await area.handle("check", named)
+        assert area.checks == {}
+        assert await records.live(area.db) == []
+        async with area.db.connection() as conn:
+            assert await work_vms(None, conn) == []
+        check_id = (await area.handle("check", {**request(), "repo": REPO.upper()}))["check_id"]
+        assert area.checks[check_id].owner == PR_OWNER
+        await area.handle("cancel", {"check_id": check_id, "reason": "stopped"})
+        await _ended(area, check_id)
+
+    _run(world, body, created=False, spool=spool)
+    assert sum(line.startswith("runner.ci check_started") for line in world.logs) == 1
 
 
 def test_the_unpack_strips_github_s_top_directory() -> None:
@@ -417,6 +452,8 @@ def test_requests_that_do_not_fit_are_refused(world: World, spool: Path) -> None
         bad_requests: list[dict[str, Any]] = [
             {**request(), "owner": "x"},
             {**request(), "owner": {**OWNER, "task_id": "nope"}},
+            {**request(), "repo": "no-slash"},
+            {**request(), "number": "7"},
             {**request(), "archive": "../etc/passwd"},
             {**request(), "archive": 5},
             {**request(), "key": "bad key"},
@@ -479,28 +516,37 @@ def test_the_platform_browser_for_the_app_setup(world: World) -> None:
             return {"url": "https://github.com/x?code=abc", "title": "t", "ok": True, "error": None, "snapshot": "s"}
 
     browsers = Browsers()
+    fixed = FIXED.body()
 
     async def body(area: Area, _audits: list[Mapping[str, Any]]) -> None:
+        snapshot = {"owner": fixed, "tool": "browser_snapshot", "arguments": {}}
         with pytest.raises(LinkRefused, match="browser_unavailable"):
-            await area.handle("browser", {"owner": OWNER, "tool": "browser_snapshot", "arguments": {}})
+            await area.handle("browser", snapshot)
         area.browsers = browsers
+        with pytest.raises(LinkRefused, match="browser_unavailable"):  # no fixed task named in area.json
+            await area.handle("browser", snapshot)
+        area.browser_owner = FIXED
+        for other in (OWNER, OTHER_OWNER.body(), {**fixed, "session_id": PR_SESSION}):
+            with pytest.raises(LinkRefused, match="owner_mismatch"):
+                await area.handle("browser", {**snapshot, "owner": other})
         answer = await area.handle(
-            "browser", {"owner": OWNER, "tool": "browser_navigate", "arguments": {"url": "https://github.com/"}}
+            "browser", {"owner": fixed, "tool": "browser_navigate", "arguments": {"url": "https://github.com/"}}
         )
         assert answer == {"url": "https://github.com/x?code=abc", "title": "t", "ok": True, "error": None}
         with pytest.raises(LinkRefused, match="unavailable"):
             await area.handle(
-                "browser", {"owner": OWNER, "tool": "browser_navigate", "arguments": {"url": "https://down.test/"}}
+                "browser", {"owner": fixed, "tool": "browser_navigate", "arguments": {"url": "https://down.test/"}}
             )
         for bad in (
-            {"owner": OWNER, "tool": "browser_type", "arguments": {}},
-            {"owner": OWNER, "tool": "browser_click", "arguments": "x"},
+            {"owner": fixed, "tool": "browser_type", "arguments": {}},
+            {"owner": fixed, "tool": "browser_click", "arguments": "x"},
+            {"owner": "x", "tool": "browser_snapshot", "arguments": {}},
         ):
             with pytest.raises(LinkRefused, match="request_invalid"):
                 await area.handle("browser", bad)
 
     _run(world, body)
-    assert browsers.calls == [(PR_SESSION, "browser_navigate", {"url": "https://github.com/"})]
+    assert browsers.calls == [(FIXED.session_id, "browser_navigate", {"url": "https://github.com/"})]
     assert not any("code=" in line for line in world.logs)
 
 

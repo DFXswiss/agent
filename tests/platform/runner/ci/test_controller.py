@@ -172,6 +172,8 @@ def test_an_agent_pull_request_is_checked_and_its_statuses_follow_the_checks(tmp
     started = link.ops("check")
     assert [body["check"]["name"] for body in started] == ["unit", "lint"]
     assert started[0] == {
+        "repo": REPO,
+        "number": 7,
         "owner": PR_OWNER.body(),
         "archive": archive.name,
         "key": f"{REPO}#7@{SHA}/unit",

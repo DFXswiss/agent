@@ -5,11 +5,15 @@ The area is switched on per device by the file `<HOME>/ci/area.json` (`agent-ci 
 
 ```json
 {"socket": "/var/run/agent-ci/ci.sock", "gid": 600, "spool": "/var/agent-ci/spool",
- "merge_gate": ["example-org/example-repo"]}
+ "merge_gate": ["example-org/example-repo"],
+ "browser_owner": {"org_id": "<uuid>", "wg_id": "<uuid>", "task_id": "<uuid>", "session_id": "<uuid>"}}
 ```
 
 - `socket`, `gid`: the socket the controller reaches and the group of the controller's account;
 - `spool`: the directory of the controller's head archives (optional; without it the area runs no checks);
+- `browser_owner`: the fixed task (and its main session) whose platform browser `agent-ci setup` drives, the same
+  as the first repository of the controller's configuration (optional; without it the area offers no browser, and a
+  `browser` request for any other owner is refused);
 - `merge_gate`: the repositories whose `github.merge` needs green checks (`gated`, optional, default none). The gate
   is switched on per repository by the operator only once the checks carry it (stage R3); until then one review is
   enough and green checks are not required (rule of the owner).
@@ -27,8 +31,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from agent_runner.ci.area import Area
-from agent_runner.ci.link import serve
+from agent_runner.ci.area import Area, Owner, owner_of
+from agent_runner.ci.link import LinkRefused, serve
 from agent_runner.ci.repos import repo_name
 from agent_runner.registry import TaskSpec
 from agent_runner.workvm.service import Capturer, browsers_of, workvms_for
@@ -42,6 +46,7 @@ class AreaSettings:
     gid: int
     spool: Path | None = None
     merge_gate: tuple[str, ...] = ()
+    browser_owner: Owner | None = None
 
 
 def _read(home: Path) -> dict[str, Any] | None:
@@ -76,7 +81,14 @@ def settings(home: Path) -> AreaSettings | None:
     gate = _gate(data.get("merge_gate"))
     if gate is None:
         return None
-    return AreaSettings(Path(socket), gid, None if spool is None else Path(spool), gate)
+    named = data.get("browser_owner")
+    browser_owner: Owner | None = None
+    if named is not None:
+        try:
+            browser_owner = owner_of(named)
+        except LinkRefused:
+            return None
+    return AreaSettings(Path(socket), gid, None if spool is None else Path(spool), gate, browser_owner)
 
 
 def gated(home: Path, repo: str) -> bool:
@@ -120,6 +132,7 @@ async def run_ci(context: Any) -> None:
         capture=Capturer(context, workvms.deps.shell_for),
         browsers=browsers_of(context, workvms),
         env=env,
+        browser_owner=found.browser_owner,
     )
     server = await serve(found.socket, area.handle, gid=found.gid, failed=failed)
     _line(context, "runner.ci listening")

@@ -19,6 +19,8 @@ import pytest
 from agent_runner.ci import tasks
 from agent_runner.ci.link import LinkRefused, RunnerLink
 
+from .kit import FIXED
+
 
 @pytest.fixture
 def home() -> Iterator[Path]:
@@ -47,6 +49,8 @@ def test_settings(home: Path) -> None:
         {"socket": "/x", "gid": 1, "spool": 5},
         {"socket": "/x", "gid": 1, "merge_gate": "example-org/example-repo"},
         {"socket": "/x", "gid": 1, "merge_gate": ["no-slash"]},
+        {"socket": "/x", "gid": 1, "browser_owner": "x"},
+        {"socket": "/x", "gid": 1, "browser_owner": {**FIXED.body(), "task_id": "nope"}},
     ):
         _write(home, bad)
         assert tasks.settings(home) is None
@@ -61,6 +65,8 @@ def test_settings(home: Path) -> None:
     )
     assert tasks.gated(home, "example-org/EXAMPLE-repo")
     assert not tasks.gated(home, "example-org/other")
+    _write(home, {"socket": "/run/ci.sock", "gid": 20, "browser_owner": FIXED.body()})
+    assert tasks.settings(home) == tasks.AreaSettings(Path("/run/ci.sock"), 20, browser_owner=FIXED)
 
 
 def _context(home: Path) -> Any:

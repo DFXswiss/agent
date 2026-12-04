@@ -1291,7 +1291,8 @@ Ordered by the client on 2026-11-27 ("mach du das mit browser use"): no person c
 
 1. **Create** in the organisation of the first repository through GitHub's app-manifest flow, in a session of the
    platform browser ([ADR-085](../adr/085-browser-as-platform-operation.md)) of the repository's fixed task, driven
-   by the controller over the runner's socket (op `browser`, only navigate, evaluate, click, snapshot, wait): open
+   by the controller over the runner's socket (op `browser`, only navigate, evaluate, click, snapshot, wait; the
+   runner acts only for the fixed task `browser_owner` of `<HOME>/ci/area.json` and refuses every other owner): open
    `organizations/<org>/settings/apps/new`, post the manifest with a random `state`, confirm "Create GitHub App".
    Manifest: name "agent CI", webhook off, no events, `public` only when several organisations install it, and only
    the permission `organization_self_hosted_runners: write` – the right to register runners of the organisation,
@@ -1354,7 +1355,9 @@ of `agent-runner` behind the local socket. No GitHub Actions, no GitHub runner, 
    runner's account, mode 0640) and deletes it when every check of the head has ended; archives left by a restart go
    after 6 h.
 5. **Run** (`area.py`, op `check`). A check starts only while a CI VM of its size would start now (`capacity`, the
-   device's admission, kind `ci`, §6.6); otherwise it waits in the controller. The area then obtains a fresh work VM of
+   device's admission, kind `ci`, §6.6); otherwise it waits in the controller. The request names the repository and
+   number; the area runs it only for the owner its own lookup of step 2 answers for them (`owner_mismatch`
+   otherwise). The area then obtains a fresh work VM of
    scope `ci` whose row names the pull request's task and creating session (D-13), unpacks the head archive into
    `/workspace` (`sudo -n /bin/sh -c 'tar -xz --strip-components=1 …'`), runs the command as a job of the VM's job
    helper (`bash -lc` as root in `/workspace/<cwd>`) and follows it like a test run
