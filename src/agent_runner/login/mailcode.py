@@ -7,8 +7,9 @@ untouched): IMAPS with certificate verification, INBOX only and read-only (never
 counts only when the address of its single `From` header - never its display name - is at exactly the sender domain
 `mail_from`, and only when the mail server received it (its `INTERNALDATE`, never the sender's `Date` header) after
 `since` minus `DATE_SLACK_SECONDS` (the legacy poll's slack for the mail server's clock); a mail received earlier and a
-mail without a receive time are skipped. The messages are read from the highest sequence number down. A link is the first `https://` match of the pattern (`newest_link`); a code is six digits within 40
-characters after the word "code" in a text part (`newest_code`). The link and the code are never logged.
+mail without a receive time are skipped. The messages are read from the highest sequence number down. A link is the
+first `https://` match of the pattern (`newest_link`); a code is six digits within 40 characters after the word "code"
+in a text part (`newest_code`). The link and the code are never logged.
 """
 
 from __future__ import annotations
