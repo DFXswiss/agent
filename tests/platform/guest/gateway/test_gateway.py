@@ -544,6 +544,7 @@ def test_an_upstream_that_breaks_while_the_rest_is_read_still_records_usage(
 
 
 def test_an_answer_the_client_stops_reading_is_closed_unread_without_a_free_model_request_slot(
+    *,
     raw_upstream: Callable[..., Any],
     provision: Provision,
     api: Api,
