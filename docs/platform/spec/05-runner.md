@@ -779,7 +779,9 @@ has nothing to save (HOT-24): it never worked (no prompt accepted for it on this
 its newest request found no complete turn and it never had a checkpoint (`nothing`: guest `state_conflict`, archive
 `context_incomplete`).
 Otherwise it is *held*; each cause is reported with `since` (persisted, `runner.golden_switch_hold`):
-`session_active` (a session that is not paused, also the main orchestrator, which is never suspended), `subagent` (a
+`session_active` (a session that is not paused, also the main orchestrator, which is never suspended; at the last
+check before the stop also a paused session whose agent unit still runs, or without `session_id` a VM whose agent
+units cannot be read, step 3 below), `subagent` (a
 child on the VM that has not ended: it has its own workspace and no checkpoint; it ends with its turn,
 `subagent.stop`, its parent's end, the task's close or the runtime setting - and since ADR-075 addendum 9 no new
 subagent is placed on a VM of an older golden while another VM can be had, also when its parent works there, so the

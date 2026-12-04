@@ -686,6 +686,28 @@ def test_an_answer_to_a_guest_that_stays_unreachable_is_abandoned_after_a_while(
     run(rig, body)
 
 
+def test_an_answer_the_scan_would_not_come_back_to_is_abandoned_at_once(rig: Rig) -> None:
+    """The first failed round of an answer comes so late that its give-up time lies beyond `ANSWER_WINDOW_S`, after
+    which the scan never looks at it again: it ends in that round instead of being left behind unanswered."""
+
+    async def body(env: Any) -> None:
+        kit_, _ = await comment_kit(env)
+        sid = await kit_.session()
+        op_id = await kit_.request(sid, "task.set_title", {"title": "x"})
+        await kit_.age(op_id, pipeline_module.ANSWER_WINDOW_S - pipeline_module.ANSWER_GIVE_UP_S)
+        kit_.guest.answer_errors[:] = [GuestUnreachable("pending")] * 3
+        await kit_.pipeline.process(op_id)
+        op = await kit_.op(op_id)
+        assert op.answered_at is not None
+        assert kit_.pipeline.unanswered == {}
+        assert [line for line in kit_.lines if "answer_abandoned" in line] == [
+            f"runner.operations answer_abandoned operation_id={op_id} vm_id={op.vm_id} reason=guest_unreachable"
+            " seconds=0"
+        ]
+
+    run(rig, body)
+
+
 def test_a_late_final_answer_pings_operation_finished(rig: Rig) -> None:
     async def body(env: Any) -> None:
         kit_, _ = await comment_kit(env)

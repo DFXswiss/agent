@@ -20,7 +20,8 @@ decides; `start(...)` creates the attempt after the failure is stored:
   undelivered prompts in event order and, when its turn was running (`working`, not interrupted by a user), its last
   accepted prompt again first - also when the platform had cut that turn off before the failure (`cut_by_platform`:
   the runner found the session's VM stopped or gone and paused it, reason `device_restart` or `vm_lost`; the failure
-  then comes from its resume or from the guest's report of its ended agent, 2026-12-04) - stored once as
+  then comes from its resume or from the guest's report of its ended agent, 2026-12-04; not when a later prompt
+  reached the hub after the cut, which replaces it) - stored once as
   `redeliver_event_id` of the failed session, and the attempt is marked `failover_of` that session with the newest
   checkpoint of the task pinned (`restore_object`), so the runner hands that prompt over once more and does not wait
   for a final checkpoint of a session whose VM may be gone. Nothing to take (no instruction is unanswered): no
@@ -143,18 +144,31 @@ def _applies(connection: Connection, task: TaskRow, session_id: UUID, cause: str
     return cause != MODEL_ACCESS or _model_credential(connection, task.owner_id)
 
 
-def cut_by_platform(connection: Connection, session_id: UUID) -> bool:
-    """Whether the newest turn of the session did not end but was cut off by the platform: the transition right after
-    its newest `working` is `idle` with a reason of `CUT_REASONS` (the runner found its VM stopped or gone and paused
-    it, `agent_runner.sessions.service`). Such a session fails later (its resume, or the guest's report of its ended
-    agent) in a state that is not `working`, and its interrupted instruction is still unanswered (module docstring)."""
+def cut_by_platform(connection: Connection, session_id: UUID) -> datetime | None:
+    """When the platform cut off the newest turn of the session, None when that turn was not cut off: the transition
+    right after its newest `working` is `idle` with a reason of `CUT_REASONS` (the runner found its VM stopped or gone
+    and paused it, `agent_runner.sessions.service`); the time the hub received that transition. Such a session fails
+    later (its resume, or the guest's report of its ended agent) in a state that is not `working`, and its interrupted
+    instruction is still unanswered (module docstring)."""
     row = connection.execute(
-        "SELECT n.state, n.reason FROM hub.session_transition w JOIN hub.session_transition n"
+        "SELECT n.state, n.reason, n.received_at FROM hub.session_transition w JOIN hub.session_transition n"
         " ON n.session_id = w.session_id AND n.seq = w.seq + 1"
         " WHERE w.session_id = %s AND w.state = 'working' ORDER BY w.seq DESC LIMIT 1",
         (session_id,),
     ).fetchone()
-    return row is not None and row[0] == "idle" and row[1] in CUT_REASONS
+    if row is None or row[0] != "idle" or row[1] not in CUT_REASONS:
+        return None
+    return cast(datetime, row[2])
+
+
+def _repeats_cut(connection: Connection, session_id: UUID, routed: prompts.Routed) -> bool:
+    """Whether the instruction of a turn the platform cut off is still the one to continue (`cut_by_platform`): no
+    prompt reached the hub for the session after the cut. A later prompt replaces it - a successful resume would have
+    handed over only that one, so the attempt does too (an instruction like "forget that, do Y" is never undone)."""
+    cut_at = cut_by_platform(connection, session_id)
+    if cut_at is None:
+        return False
+    return not any(prompt.received_at > cut_at for prompt in (*routed.delivered, *routed.pending))
 
 
 def attempt_number(connection: Connection, task_id: UUID) -> int:
@@ -184,7 +198,7 @@ def planned(
     if stopped or was == STOPPING:
         return None
     routed = prompts.routing(connection, [task.id])[str(session_id)]
-    cut = was == WORKING or cut_by_platform(connection, session_id)
+    cut = was == WORKING or _repeats_cut(connection, session_id, routed)
     again = routed.delivered[-1:] if cut and not interrupted else ()
     if not again and not routed.pending:
         return None

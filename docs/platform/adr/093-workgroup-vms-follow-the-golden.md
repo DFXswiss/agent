@@ -66,7 +66,7 @@ Otherwise it is **held**, with one entry per cause (`holds`, at most 16, session
 
 | `reason` | Who holds | Ends when |
 |---|---|---|
-| `session_active` | a session that is not paused (`session_id`), also the orchestrator session | it is paused, stopped or failed |
+| `session_active` | a session that is not paused (`session_id`), also the orchestrator session; since the addendum of 2026-12-04 also a paused session whose agent unit still runs in the VM (`session_id`), or - without `session_id` - a VM whose agent units cannot be read at the stop | it is paused, stopped or failed; its unit ended; the read answers or `MAX_UNREAD` passes went by |
 | `subagent` | a child session on the VM that is not stopped or failed (`session_id`): it has its own workspace and no checkpoint, and it never moves (ADR-088). Since ADR-075 addendum 9 no new child is placed on an outdated VM while another VM can be had, so this hold ends without new ones taking its place | its turn ends (an older guest), its parent stops it or ends, the task is closed or the runtime setting is reached |
 | `checkpoint_due` | a paused session whose checkpoint is still due (`session_id`) | it is taken |
 | `checkpoint_missing` | a paused session without checkpoint or without its local object (`session_id`) | a checkpoint is taken |

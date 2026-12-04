@@ -195,9 +195,11 @@ restarted all three by hand.
 ### Decision
 `recovery.planned` takes the last accepted prompt again also when the platform had cut the newest turn off:
 the transition right after the session's newest `working` is `idle` with a reason of `recovery.CUT_REASONS`
-(`device_restart`, `vm_lost`; `recovery.cut_by_platform`). Everything else of section 1 applies unchanged: the cause
-must be one of `CAUSES`, a user's stop or interrupt of that turn wins, the attempts are counted and limited. A turn
-that ended normally (`idle` without a reason) or a later turn after the resume that ended is not repeated.
+(`device_restart`, `vm_lost`; `recovery.cut_by_platform`), and no prompt reached the hub for the session after that
+cut: a later prompt replaces the cut instruction - a successful resume would have handed over only that one - so the
+attempt takes only the later prompt. Everything else of section 1 applies unchanged: the cause must be one of
+`CAUSES`, a user's stop or interrupt of that turn wins, the attempts are counted and limited. A turn that ended
+normally (`idle` without a reason) or a later turn after the resume that ended is not repeated.
 
 ### Consequences
 - The three sessions of the finding would have been started again after 30 s with their interrupted instruction.

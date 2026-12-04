@@ -168,13 +168,32 @@ def test_a_turn_the_platform_cut_off_is_repeated_when_the_session_fails_later(
     desk.transition(first, "suspended", cut)
     desk.walk(first, *then)
     with desk.hub.pool.connection() as connection:
-        assert recovery.cut_by_platform(connection, UUID(first))
+        assert recovery.cut_by_platform(connection, UUID(first)) is not None
     desk.transition(first, "failed", cause)
     _lost, attempt = mains(desk, task)
     assert (attempt["recovery_of"], attempt["recovery_cause"], attempt["failover_of"]) == (first, cause, first)
     ids = prompt_ids(desk, task)
     assert pending(desk, task, attempt["id"]) == ids
     assert desk.rows("SELECT redeliver_event_id::text FROM hub.session WHERE id = %s", first) == [(ids[0],)]
+
+
+def test_a_prompt_after_the_cut_replaces_the_cut_instruction(desk: Desk) -> None:
+    """The person wrote again after the platform cut the turn off; the resume for that prompt failed. A successful
+    resume would have handed over only the new prompt, so the attempt takes only that one - the cut instruction is not
+    repeated (it may have been replaced, "forget that, do Y")."""
+    task, first = desk.started()
+    desk.walk(first, "vm_assigning", "prompt_delivering", "working")
+    desk.transition(first, "idle", "device_restart")
+    desk.transition(first, "suspended", "device_restart")
+    desk.hub.clock.advance(1)
+    follow = desk.prompt_event(desk.scene.writer, task)
+    assert desk.prompt(desk.scene.writer, task, follow).json()["session_id"] == first
+    desk.transition(first, "resuming")
+    desk.transition(first, "failed", "sandbox_failed")
+    _lost, attempt = mains(desk, task)
+    assert (attempt["recovery_of"], attempt["failover_of"]) == (first, None)
+    assert pending(desk, task, attempt["id"]) == prompt_ids(desk, task)[1:]
+    assert desk.rows("SELECT redeliver_event_id FROM hub.session WHERE id = %s", first) == [(None,)]
 
 
 @pytest.mark.parametrize("case", ["ended", "resumed", "interrupted"])
@@ -197,7 +216,7 @@ def test_a_turn_that_ended_is_not_repeated_after_a_pause_of_the_platform(desk: D
         desk.transition(first, "idle", "device_restart")
         desk.transition(first, "suspended", "device_restart")
     with desk.hub.pool.connection() as connection:
-        assert recovery.cut_by_platform(connection, UUID(first)) is (case == "interrupted")
+        assert (recovery.cut_by_platform(connection, UUID(first)) is not None) is (case == "interrupted")
     before = len(mains(desk, task))
     desk.transition(first, "failed", "agent_exited")
     assert len(mains(desk, task)) == before
