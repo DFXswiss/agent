@@ -771,6 +771,19 @@ def _open_dir(parent: int, name: str, *, create: bool = False) -> int:
         raise NotADirectoryError(errno.ENOTDIR, error.code, name) from None
 
 
+def _target(claude: int, inner: Sequence[str]) -> int:
+    """The directory ``inner`` below the open Claude directory (a new descriptor), each missing part created."""
+    current = os.dup(claude)
+    try:
+        for part in inner:
+            parent, current = current, _open_dir(current, part, create=True)
+            os.close(parent)
+    except BaseException:
+        os.close(current)
+        raise
+    return current
+
+
 def _move_into(source: str, target: int, name: str, trash: str) -> None:
     """The root-owned ``source`` becomes ``name`` below the open directory ``target``; an existing entry of that name
     (file, directory or link) is moved into ``trash`` first."""
@@ -827,20 +840,18 @@ def restore(found: Staged, base: str, chown: Chown) -> None:
         home = _open_dir(root, "home")
         try:
             claude = _open_dir(home, ".claude")
+            targets: list[tuple[str, int]] = []
             try:
+                # every target directory is opened before the first move: a refused one leaves the sandbox as it was
                 for top in sorted(os.listdir(transcript_dir)) if os.path.isdir(transcript_dir) else ():
                     inner = ["projects", cwd_key(f"{base}/{WORK}")] if top == "projects" else [top]
-                    target = files.walk(claude, [])
-                    try:
-                        for part in inner:
-                            parent, target = target, _open_dir(target, part, create=True)
-                            os.close(parent)
-                        source = "/".join([transcript_dir, *inner])
-                        for name in sorted(os.listdir(source)) if os.path.isdir(source) else ():
-                            _move_into(f"{source}/{name}", target, name, trash)
-                    finally:
-                        os.close(target)
+                    targets.append(("/".join([transcript_dir, *inner]), _target(claude, inner)))
+                for source, target in targets:
+                    for name in sorted(os.listdir(source)) if os.path.isdir(source) else ():
+                        _move_into(f"{source}/{name}", target, name, trash)
             finally:
+                for _, target in targets:
+                    os.close(target)
                 os.close(claude)
             staged_work = f"{found.path}/{WORK}"
             if os.path.isdir(staged_work):

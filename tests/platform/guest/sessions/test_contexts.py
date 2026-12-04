@@ -963,6 +963,11 @@ def test_the_restore_refuses_a_link_where_it_needs_a_directory(tmp_path: Path, l
         contexts.restore(found, str(base), recorder(seen))
     assert sorted(os.listdir(outside)) == ["kept.conf"]
     assert seen == []
+    # refused before the first move: everything is still staged
+    staged = Path(found.path)
+    assert (staged / "transcript" / "projects" / cwd_key(str(base / "work")) / f"{CID}.jsonl").is_file()
+    assert (staged / "transcript" / "todos" / f"{CID}-agent.json").is_file()
+    assert (staged / "work" / "readme.txt").is_file()
 
 
 def test_the_restore_refuses_a_missing_claude_directory(tmp_path: Path) -> None:
