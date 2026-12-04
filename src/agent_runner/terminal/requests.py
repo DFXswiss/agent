@@ -106,7 +106,7 @@ async def readable(context: Any, session_id: str, user: str) -> bool:
     a person without the right causes no resume and learns nothing (the hub checks again at the pairing)."""
     async with context.pool.connection() as conn:
         local = await records.get(conn, session_id)
-    if local is None:
+    if local is None or local.depth != 0:  # only the main session's pane (KONZEPT E-56)
         return False
     book = book_for(context)
     async with org_session(context.pool) as conn:
