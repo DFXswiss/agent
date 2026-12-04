@@ -2093,8 +2093,12 @@ KOR-73, ADR-100. Same PTY start; instead of step 3 the runner drives the provide
   runner waits `page_timeout` for another page (`unknown_page` otherwise). Once the address was sent, a check widget
   left in the page that is invisible or solved by its own answer blocks nothing: the page is `check_email`; a
   challenge title, stage or heading and any visible unsolved widget stay `challenge`.
-- **Mail:** INBOX + spam folder, sender filter, ≤ 1 MiB, newest first, poll 5 s, ≤ 10 min; the sign-in link
-  (`https://` only), else – when the page has a code input – the six-digit code of the mail.
+- **Mail:** INBOX only (never the spam folder); a mail counts only when the address of its single `From` header (never
+  the display name) is at exactly the provider's sender domain (`mail.anthropic.com`) and the mail server received it
+  after the address was sent (its `INTERNALDATE`, never the `Date` header); ≤ 1 MiB, newest first, poll 5 s, ≤ 10 min;
+  the sign-in link (`https://` only), else – when the page has a code input – the six-digit code of the mail.
+- **Account:** the login is stored for the address the automation signed in with; a full login whose program reports
+  another address ends `token_invalid` and stores nothing.
 - **Registration:** `account {name, birth_date?, consents?}` of the root (never stored or logged): name and date of
   birth are filled, only boxes whose consent was given are ticked (`account_missing`, `consent_missing` otherwise).
 - **Check for humans** (never circumvented): responses `verify {frame, image}` – the sandbox's picture, sealed to the
@@ -2259,7 +2263,8 @@ environment, `BROWSER` capture helper (so the device never opens a browser), PTY
 - **Login.** After the code the program must end with status 0 within `token_wait`. The runner reads
   `$CLAUDE_CONFIG_DIR/.credentials.json` (`claudeAiOauth`; regular file of the runner account, not a link, ≤ 64 KiB)
   and the address of `.claude.json` (`oauthAccount.emailAddress`, optional). Missing or malformed → `token_invalid`;
-  `scopes` without `user:profile` and `user:inference` → `scope_missing`. The record gets `{token, refresh_token,
+  `scopes` without `user:profile` and `user:inference` → `scope_missing`; after the automation of §11.3, a reported
+  address other than the one it signed in with → `token_invalid`. The record gets `{token, refresh_token,
   expires_at, scopes, subscription_type?, rate_limit_tier?, email, kind:"oauth_login"}` plus the kept `name`, `note`,
   `use` (no `relogin`). The tokens never reach a log, a response or a guest (sessions get `token` only, §10.1).
 

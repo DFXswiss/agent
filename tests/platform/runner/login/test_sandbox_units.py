@@ -7,6 +7,8 @@ import asyncio
 import base64
 import builtins
 import dataclasses
+import imaplib
+import io
 import json
 import os
 from collections.abc import Callable
@@ -21,6 +23,7 @@ from agent_cli.account_login import MAX_MESSAGE_BYTES, Mailbox
 from agent_cli.store import StoreError
 from agent_runner.login import automation, mailcode, pages, requests, sandbox
 from agent_runner.login.automation import AutomationFailed, Driver, Plan
+from agent_runner.login.full_login import FullLogin
 from agent_runner.login.pages import Page
 from agent_runner.login.relay import LoginOptions
 from agent_runner.login.sandbox import HelperSandbox, Picture, ProcessSandbox, SandboxError
@@ -507,7 +510,7 @@ def test_the_mail_is_read_link_first_then_the_code_and_imap_errors_are_retried(m
             raise value
         return str(value)
 
-    monkeypatch.setattr(automation, "newest_magic_link", link)
+    monkeypatch.setattr(mailcode, "newest_link", link)
     monkeypatch.setattr(mailcode, "newest_code", code)
 
     async def main() -> list[Any]:
@@ -742,66 +745,145 @@ def test_a_check_after_the_address_keeps_the_time_of_the_address() -> None:
 # --- the code of the mail ------------------------------------------------------------------------------------------
 
 
-def mail(text: str, *, html: bool = False, date: str = "Thu, 26 Nov 2026 12:00:00 +0000") -> bytes:
+RECEIVED = 1_795_694_400.0
+"""2026-11-26 12:00:00 UTC: when the mail server received a test mail."""
+
+
+def mail(text: str, *, html: bool = False, sender: str = "Claude <no-reply-4b1e@mail.anthropic.com>") -> bytes:
     message = EmailMessage()
-    message["From"] = "Claude <no-reply@mail.anthropic.com>"
-    message["Date"] = date
+    message["From"] = sender
+    message["Date"] = "Thu, 26 Nov 2026 12:00:00 +0000"
     message.set_content(text, subtype="html" if html else "plain")
     return message.as_bytes()
 
 
 class Imap:
-    def __init__(self, folders: dict[str, list[bytes]], *, junk: bool = True, failing: str | None = None) -> None:
+    """An IMAP server: `INBOX` (and any other folder) of raw mails; `received` is the receive time per INBOX mail
+    (`RECEIVED` by default, None: the answer names none), `after` answers `INTERNALDATE` after the message text."""
+
+    def __init__(
+        self,
+        folders: dict[str, list[bytes]],
+        *,
+        failing: str | None = None,
+        received: list[float | None] | None = None,
+        after: bool = False,
+    ) -> None:
         self.folders = folders
-        self.junk = junk
         self.failing = failing
-        self.selected = ""
+        self.received = received
+        self.after = after
+        self.selected: list[str] = []
+        self.searched: list[tuple[Any, ...]] = []
         self.logged_out = False
 
     def login(self, user: str, password: str) -> None:
         return None
 
     def select(self, folder: str, readonly: bool) -> tuple[str, list[bytes]]:
-        folder = folder.strip('"')
-        self.selected = folder
+        self.selected.append(folder)
         return ("OK" if folder in self.folders and self.failing != "select" else "NO"), [b""]
 
-    def list(self) -> tuple[str, list[bytes]]:
-        return "OK", [b'(\\HasNoChildren \\Junk) "/" "Junk"'] if self.junk else []
-
-    def search(self, *_a: Any) -> tuple[str, builtins.list[bytes]]:
+    def search(self, *criteria: Any) -> tuple[str, builtins.list[bytes]]:
+        self.searched.append(criteria)
         if self.failing == "search":
             return "NO", []
-        count = len(self.folders[self.selected])
+        count = len(self.folders["INBOX"])
         return "OK", [" ".join(str(n + 1) for n in range(count)).encode()]
 
-    def fetch(self, number: bytes, _what: str) -> tuple[str, builtins.list[Any]]:
+    def fetch(self, number: bytes, what: str) -> tuple[str, builtins.list[Any]]:
+        assert what == f"(INTERNALDATE BODY.PEEK[]<0.{MAX_MESSAGE_BYTES + 1}>)"
         if self.failing == "fetch":
             return "NO", []
-        return "OK", [(b"1 (BODY[] {1}", self.folders[self.selected][int(number) - 1]), b")"]
+        index = int(number) - 1
+        raw = self.folders["INBOX"][index]
+        if raw == b"":
+            return "OK", [None]  # an answer without the message
+        when = RECEIVED if self.received is None else self.received[index]
+        item = b"" if when is None else b"INTERNALDATE " + imaplib.Time2Internaldate(when).encode()
+        if self.after:
+            return "OK", [(number + b" (BODY[] {1}", raw), b" " + item + b")"]
+        return "OK", [(number + b" (" + item + b" BODY[] {1}", raw), b")"]
 
     def logout(self) -> None:
         self.logged_out = True
+        if self.failing == "logout":
+            raise imaplib.IMAP4.error("gone")
 
 
 def newest(imap: Imap, since: float = 0.0) -> str | None:
-    return mailcode.newest_code(BOX, since, mail_from="anthropic.com", imap_factory=lambda *_a, **_k: imap)
+    return mailcode.newest_code(BOX, since, mail_from="mail.anthropic.com", imap_factory=lambda *_a, **_k: imap)
 
 
-def test_the_code_of_the_newest_sign_in_mail_is_found_in_inbox_or_junk() -> None:
-    old = mail("Your login code is 111111.", date="Thu, 26 Nov 2026 11:00:00 +0000")
+def test_the_code_of_the_newest_sign_in_mail_is_found_in_the_inbox_only() -> None:
+    old = mail("Your login code is 111111.")
     new = mail("<p>Your login code is <b>222222</b>.</p>", html=True)
-    assert newest(Imap({"INBOX": [old], "Junk": [new]})) == "222222"
-    assert newest(Imap({"INBOX": [new], "Junk": [old]})) == "222222"
-    assert newest(Imap({"INBOX": [mail("Hello, no number here.")], "Junk": []})) is None
-    assert newest(Imap({"INBOX": [old]}, junk=False)) == "111111"
-    assert newest(Imap({"INBOX": [old], "Junk": [old]})) == "111111"
-    assert newest(Imap({"INBOX": [b"x" * (MAX_MESSAGE_BYTES + 1)]})) is None
-    assert newest(Imap({"INBOX": [old]}), since=2e9) is None
-    message = EmailMessage()
-    message["From"] = "Claude <no-reply@mail.anthropic.com>"
-    message.set_content("Your code: 333333")
-    assert newest(Imap({"INBOX": [message.as_bytes()], "Junk": [message.as_bytes()]})) == "333333"
+    imap = Imap({"INBOX": [old, new]}, received=[RECEIVED - 60, RECEIVED])
+    assert newest(imap) == "222222"
+    assert imap.searched == [(None, "FROM", '"mail.anthropic.com"')]
+    imap = Imap({"INBOX": [old], "Junk": [new]})
+    assert newest(imap) == "111111"
+    assert imap.selected == ["INBOX"]
+    assert newest(Imap({"INBOX": [mail("Hello, no number here.")]})) is None
+    assert newest(Imap({"INBOX": [old, b"x" * (MAX_MESSAGE_BYTES + 1), b""]})) == "111111"
+    assert newest(Imap({"INBOX": [old]}, after=True)) == "111111"
+    assert newest(Imap({"INBOX": [old]}, failing="logout")) == "111111"  # a failed logout loses nothing
+
+
+def test_the_servers_receive_time_decides_never_the_date_header() -> None:
+    old, new = mail("Your login code is 111111."), mail("Your login code is 222222.")
+    # Received before `since` (minus the slack): the search ends there.
+    assert newest(Imap({"INBOX": [old]}), since=RECEIVED + 3600) is None
+    assert newest(Imap({"INBOX": [old]}), since=RECEIVED + mailcode.ARRIVAL_SLACK) == "111111"
+    # The mail received last wins, whatever its Date header says; one without a receive time is skipped.
+    assert newest(Imap({"INBOX": [new, old]}, received=[RECEIVED - 60, RECEIVED])) == "111111"
+    assert newest(Imap({"INBOX": [old, new]}, received=[RECEIVED, None])) == "111111"
+    # A receive time written into the message text does not count.
+    written = mail('INTERNALDATE "01-Jan-2030 00:00:00 +0000" code 333333')
+    assert newest(Imap({"INBOX": [old, written]}, received=[RECEIVED, None])) == "111111"
+
+
+def test_a_malformed_receive_time_is_none() -> None:
+    assert mailcode.arrival([7, (b'1 (INTERNALDATE "26-Foo-2026 12:00:00 +0000" BODY[] {1}', b"x"), b")"]) is None
+    assert mailcode.arrival([(b"1 (BODY[] {1}", b"x"), b")"]) is None
+    assert mailcode.arrival([(b'1 (INTERNALDATE "26-Nov-2026 12:00:00 +0000" BODY[] {1}', b"x")]) == RECEIVED
+
+
+@pytest.mark.parametrize(
+    "sender",
+    [
+        '"mail.anthropic.com" <someone@example.invalid>',
+        '"no-reply@mail.anthropic.com" <someone@example.invalid>',
+        "Claude <no-reply@mail.anthropic.com.example.invalid>",
+        "Claude <no-reply@other-mail.anthropic.com>",
+        "Claude <no-reply@x.mail.anthropic.com>",
+        "no-reply@mail.anthropic.com, someone@example.invalid",
+        "undisclosed-recipients:;",
+    ],
+)
+def test_the_code_is_taken_only_from_an_address_at_the_sender_domain(sender: str) -> None:
+    genuine, other = mail("Your login code is 111111."), mail("Your login code is 222222.", sender=sender)
+    assert newest(Imap({"INBOX": [genuine, other]})) == "111111"
+
+
+def test_the_sender_domain_is_compared_without_case_and_only_once() -> None:
+    upper = mail("Your login code is 111111.", sender="<NO-REPLY@MAIL.ANTHROPIC.COM>")
+    assert newest(Imap({"INBOX": [upper]})) == "111111"
+    twice = upper.replace(b"From:", b"From: someone@example.invalid\nFrom:", 1)
+    assert newest(Imap({"INBOX": [twice]})) is None
+
+
+def test_the_link_of_the_newest_sign_in_mail() -> None:
+    link = "https://claude.example/magic-link#t0k3n"
+    imap = Imap({"INBOX": [mail(f"Sign in: {link}"), mail("Sign in: https://claude.example/other")]})
+    found = mailcode.newest_link(
+        BOX,
+        0.0,
+        pattern=automation.magic_pattern("https://claude.example/oauth/authorize"),
+        mail_from="mail.anthropic.com",
+        imap_factory=lambda *_a, **_k: imap,
+    )
+    assert found == link
 
 
 @pytest.mark.parametrize("failing", ["select", "search", "fetch"])
@@ -810,6 +892,24 @@ def test_a_failing_mailbox_raises_and_logs_out(failing: str) -> None:
     with pytest.raises(StoreError):
         newest(imap)
     assert imap.logged_out
+
+
+def test_an_automatic_login_reported_for_another_account_is_not_stored() -> None:
+    log = io.StringIO()
+    flow: Any = SimpleNamespace(id="request-1", context=SimpleNamespace(log=log))
+    login = FullLogin(
+        token="access",
+        refresh_token="refresh",
+        expires_at="2027-01-01T00:00:00.000Z",
+        scopes=("user:inference", "user:profile"),
+        subscription_type=None,
+        rate_limit_tier=None,
+        email="other@example.test",
+    )
+    with pytest.raises(requests.Failed) as failed:
+        asyncio.run(requests._store(flow, login, "seat@example.test", {"subscription_id": "record"}))
+    assert failed.value.code == "token_invalid"
+    assert log.getvalue() == "runner.login account_mismatch request_id=request-1\n"
 
 
 def test_a_message_without_text_part_has_no_code() -> None:

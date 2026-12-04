@@ -1,11 +1,14 @@
-"""The code of a sign-in mail (KOR-73, ADR-100 section 4): when the provider's page asks for the code from the mail
-and the mail carries no sign-in link, the automation types the code instead.
+"""The sign-in mail of the login automation (KOR-73, ADR-100 section 4; 05-runner.md section 11.3): its link, or -
+when the provider's page asks for the code from the mail and the mail carries no sign-in link - its code.
 
-Same mailbox rules as the link of the legacy `agent_cli.account_login.newest_magic_link` (whose helpers it reuses,
-the legacy module stays untouched): IMAPS with certificate verification, INBOX and then the spam folder read-only,
-the sender filter, at most `MAX_MESSAGES` newest messages per folder of at most `MAX_MESSAGE_BYTES`, nothing dated
-before `since` (minus the slack); the code of the later dated message wins. A code is six digits within 40 characters
-after the word "code" in a text part. The code is never logged.
+`newest_sign_in` reads the mailbox (reusing the helpers of the legacy `agent_cli.account_login`, which stays
+untouched): IMAPS with certificate verification, INBOX only and read-only (never the spam folder), at most
+`MAX_MESSAGES` newest messages that the server finds for the sender domain, of at most `MAX_MESSAGE_BYTES`. A mail
+counts only when the address of its single `From` header - never its display name - is at exactly the sender domain
+`mail_from`, and only when the mail server received it (its `INTERNALDATE`, never the sender's `Date` header) after
+`since` minus `ARRIVAL_SLACK`; the search stops at the first mail received earlier, and a mail without a receive time
+is skipped. A link is the first `https://` match of the pattern (`newest_link`); a code is six digits within 40
+characters after the word "code" in a text part (`newest_code`). The link and the code are never logged.
 """
 
 from __future__ import annotations
@@ -14,25 +17,28 @@ import contextlib
 import imaplib
 import re
 import ssl
+import time
 from collections.abc import Callable
 from email import message_from_bytes
 from email import policy as email_policy
 from email.message import Message
+from email.utils import getaddresses
 from typing import Any, cast
 
 from agent_cli.account_login import (
-    DATE_SLACK_SECONDS,
+    _EMAIL,
     IMAP_TIMEOUT_SECONDS,
     MAX_MESSAGE_BYTES,
     MAX_MESSAGES,
     Mailbox,
-    _junk_folder,
+    _link_in,
     _message_bytes,
-    _message_time,
 )
 from agent_cli.store import StoreError
 
 CODE_RE = re.compile(r"code[^0-9]{0,40}?\b([0-9]{6})\b", re.IGNORECASE)
+ARRIVAL_SLACK = 5.0
+"""Seconds the mail server's clock may lag behind the device's when the sign-in was requested."""
 
 
 def code_in(message: Message) -> str | None:
@@ -47,32 +53,70 @@ def code_in(message: Message) -> str | None:
     return None
 
 
-def _newest(conn: Any, since: float, mail_from: str) -> tuple[float | None, str] | None:
+def arrival(fetched: list[Any]) -> float | None:
+    """The time the mail server received the message (`INTERNALDATE` of the FETCH answer), None without one.
+
+    The server may answer the item before or after the message text; only the answer's own lines are read, never the
+    text of the message."""
+    for item in fetched:
+        line = item[0] if isinstance(item, tuple) else item
+        if not isinstance(line, bytes):
+            continue
+        try:
+            parsed = imaplib.Internaldate2tuple(line)
+            if parsed is not None:
+                return time.mktime(parsed)
+        except (KeyError, ValueError, OverflowError):
+            return None
+    return None
+
+
+def sender_domain(message: Message) -> str | None:
+    """The domain (lower case) of the one address of the one `From` header; None for several headers or addresses."""
+    headers = message.get_all("From") or []
+    if len(headers) != 1:
+        return None
+    found = getaddresses([str(headers[0])])
+    if len(found) != 1 or not _EMAIL.fullmatch(found[0][1]):
+        return None
+    return found[0][1].rsplit("@", 1)[1].casefold()
+
+
+def _newest(conn: Any, since: float, mail_from: str, read: Callable[[Message], str | None]) -> str | None:
     status, found = conn.search(None, "FROM", f'"{mail_from}"')
     if status != "OK":
         raise StoreError("mailbox search failed")
     ids = found[0].split() if found and isinstance(found[0], bytes) else []
     for message_id in reversed(ids[-MAX_MESSAGES:]):
-        status, fetched = conn.fetch(message_id, f"(BODY.PEEK[]<0.{MAX_MESSAGE_BYTES + 1}>)")
+        # A partial fetch bounds what any sender can make this loop read.
+        status, fetched = conn.fetch(message_id, f"(INTERNALDATE BODY.PEEK[]<0.{MAX_MESSAGE_BYTES + 1}>)")
         if status != "OK":
             raise StoreError("mailbox fetch failed")
         raw = _message_bytes(fetched)
-        if raw is None or len(raw) > MAX_MESSAGE_BYTES:
+        received = arrival(fetched) if raw is not None else None
+        if raw is None or len(raw) > MAX_MESSAGE_BYTES or received is None:
             continue
-        message = message_from_bytes(raw, policy=email_policy.compat32)
-        sent = _message_time(message)
-        if sent is not None and sent < since - DATE_SLACK_SECONDS:
+        if received < since - ARRIVAL_SLACK:
             return None
-        code = code_in(message)
-        if code is not None:
-            return sent, code
+        message = message_from_bytes(raw, policy=email_policy.compat32)
+        if sender_domain(message) != mail_from.casefold():
+            continue
+        value = read(message)
+        if value is not None:
+            return value
     return None
 
 
-def newest_code(
-    mailbox: Mailbox, since: float, *, mail_from: str, imap_factory: Callable[..., Any] = imaplib.IMAP4_SSL
+def newest_sign_in(
+    mailbox: Mailbox,
+    since: float,
+    *,
+    mail_from: str,
+    read: Callable[[Message], str | None],
+    imap_factory: Callable[..., Any] = imaplib.IMAP4_SSL,
 ) -> str | None:
-    """The code of the newest matching sign-in mail sent after `since` (module docstring), None when there is none."""
+    """What `read` finds in the newest sign-in mail received after `since` (module docstring), None when none has it.
+    The connection is always logged out."""
     conn = imap_factory(
         mailbox.host, mailbox.port, ssl_context=ssl.create_default_context(), timeout=IMAP_TIMEOUT_SECONDS
     )
@@ -81,13 +125,28 @@ def newest_code(
         status, _ = conn.select("INBOX", readonly=True)
         if status != "OK":
             raise StoreError("cannot open INBOX")
-        best = _newest(conn, since, mail_from)
-        junk = _junk_folder(conn)
-        if junk is not None and conn.select(junk, readonly=True)[0] == "OK":
-            other = _newest(conn, since, mail_from)
-            if other is not None and (best is None or (other[0] or 0.0) > (best[0] or 0.0)):
-                best = other
-        return None if best is None else best[1]
+        return _newest(conn, since, mail_from, read)
     finally:
         with contextlib.suppress(imaplib.IMAP4.error, OSError):
             conn.logout()
+
+
+def newest_link(
+    mailbox: Mailbox,
+    since: float,
+    *,
+    pattern: re.Pattern[str],
+    mail_from: str,
+    imap_factory: Callable[..., Any] = imaplib.IMAP4_SSL,
+) -> str | None:
+    """The sign-in link of the newest sign-in mail received after `since`."""
+    return newest_sign_in(
+        mailbox, since, mail_from=mail_from, read=lambda message: _link_in(message, pattern), imap_factory=imap_factory
+    )
+
+
+def newest_code(
+    mailbox: Mailbox, since: float, *, mail_from: str, imap_factory: Callable[..., Any] = imaplib.IMAP4_SSL
+) -> str | None:
+    """The code of the newest sign-in mail received after `since`."""
+    return newest_sign_in(mailbox, since, mail_from=mail_from, read=code_in, imap_factory=imap_factory)

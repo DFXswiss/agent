@@ -104,8 +104,9 @@ Status: Accepted (2026-11-26)
   check-email page, the registration page, a page with a check for humans) and the automation never reads its
   markers.
 - The sign-in mail: its link (`<origin>/magic-link#…`) is opened in the sandbox; without a link, the code of the mail
-  (six digits after "code") is typed into the code input. INBOX and the spam folder, the sender filter and the
-  limits of 05-runner §11.3 stay.
+  (six digits after "code") is typed into the code input. Both are read under the mail rules and limits of
+  05-runner §11.3: INBOX only, a sender address at exactly the provider's sender domain, received by the mail server
+  after the address was sent.
 - **A check for humans is never circumvented**: no disguise of the automated browser (no change of the user agent,
   of `navigator.webdriver`, of the automation flags), no solver, no third-party service, no repetition to wear the
   check down. When the classification says `challenge`, the login **pauses** and hands the check to its owner:

@@ -13,7 +13,9 @@ instead of the mailbox's own; a malformed one of them is `upstream_error`):
 With `subscription_id` the login is the full login (`SUBSCRIPTION_LOGIN_ARGV`, section 11.6, ADR-092, KOR-71): the
 command gets `--email <address>` when an address is known (the automatic login's, else the one the record holds), the
 record stores `{token, refresh_token, expires_at, scopes, subscription_type?, rate_limit_tier?, email,
-kind:"oauth_login"}`, and a login without `user:profile` and `user:inference` ends `scope_missing`.
+kind:"oauth_login"}`, and a login without `user:profile` and `user:inference` ends `scope_missing`. An automatic login
+whose program reports another address than the one the automation signed in with ends `token_invalid` and stores
+nothing.
 
 - `manual` (setup-token relay, section 11.2): start the login command (`relay.LoginSession`), response 1
   `{step:"authorize", url}`, wait for the follow-up with the code until shortly before the request expires, type it,
@@ -378,12 +380,17 @@ async def _automate(
 
 
 async def _store(flow: Flow, login: str | FullLogin, email: str | None, target: Mapping[str, object]) -> None:
-    # a full login knows the address the program reports, unless the automation signed in with its own
+    # a full login knows the address the program reports; the automation's login is stored only for the account it
+    # signed in for (`email`), never for another one the program reports
     body = login.body() if isinstance(login, FullLogin) else {"token": login, "email": None, "kind": "setup_token"}
-    if email is not None:
-        body["email"] = email
     record_id = target.get("subscription_id")
     try:
+        if email is not None:
+            reported = body["email"]
+            if isinstance(reported, str) and reported.casefold() != email.casefold():
+                _line(flow, "account_mismatch")
+                raise Failed("token_invalid")
+            body["email"] = email
         if isinstance(record_id, str):
             fields = {**body, **{name: target[name] for name in ("name", "note") if name in target}}
             try:

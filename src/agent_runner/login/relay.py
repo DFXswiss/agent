@@ -73,8 +73,9 @@ class LoginOptions:
     """Seconds per page step of the mailbox automation."""
     mail_poll: float = 5.0
     mail_wait: float = 600.0
-    mail_from: str = "anthropic.com"
-    """Sender filter of the magic-link mail (IMAP `SEARCH FROM`, a substring of the sender)."""
+    mail_from: str = "mail.anthropic.com"
+    """The domain of the sign-in mail's sender address: only a mail whose `From` address is at exactly this domain
+    counts, never its display name (`mailcode.newest_sign_in`)."""
     imap_factory: Callable[..., Any] = imaplib.IMAP4_SSL
     playwright: Callable[[], Callable[[], Any]] | None = None
     """Returns `playwright.async_api.async_playwright` (None: import it from the `login` extra)."""

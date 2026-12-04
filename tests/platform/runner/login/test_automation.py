@@ -1,7 +1,7 @@
 """U-RUN-login (automation): `claude.login` mode `automatic` (05-runner.md section 11.3, ADR-100) in the process sandbox
 (`LOGIN_SANDBOX=process`: headless Chromium of Playwright for Python, browsers under `PLAYWRIGHT_BROWSERS_PATH`), the
-auth-page double with the real page shapes, the mail double (magic link in the Junk folder, or only the code) and the
-login-CLI double: the sign-in by link or code, the registration of a new account with the owner's consents only, the
+auth-page double with the real page shapes, the mail double (magic link in INBOX, or only the code; a mail of another
+sender or in the spam folder is never taken) and the login-CLI double: the sign-in by link or code, the registration of a new account with the owner's consents only, the
 check for humans done by the owner's click into the picture, and the fall-back to the relay with
 `automation:"failed"` (and `reason` for a client with `extended`) on every other state."""
 
@@ -11,6 +11,7 @@ import asyncio
 import base64
 import dataclasses
 import importlib.util
+import time
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
@@ -19,6 +20,7 @@ import pytest
 
 from agent_doubles.login_cli import codes
 from agent_doubles.login_cli.authpage import Scenario
+from agent_doubles.mail.message import compose
 from agent_runner.credentials import cache
 
 from ..credentials.kit import ALICE
@@ -39,10 +41,29 @@ def progress(bodies: list[dict[str, Any]]) -> list[str]:
     return [b["stage"] for b in bodies if b["step"] == "progress"]
 
 
-def test_automation_signs_in_through_the_junk_folder_and_stores_the_subscription(
+def _plant(login: Login, token: str, *, spam: bool) -> None:
+    """A mail carrying a link of the auth page's origin from an address outside the sender domain, dated a day ahead,
+    delivered before the login starts."""
+    link = f"{login.auth.page_url}/magic-link#{token}"
+    raw = compose(
+        '"mail.anthropic.com" <someone@example.invalid>',
+        [USER],
+        "Secure link to log in to Claude",
+        when=time.time() + 86_400,
+        text=f"Sign in: {link}",
+        html=f'<a href="{link}">Sign in</a>',
+        spam=spam,
+    )
+    login.mail.store.deliver(raw, sender="someone@example.invalid", recipients=[USER])
+
+
+def test_automation_signs_in_through_the_inbox_and_stores_the_subscription(
     store_dsn: str, tmp_path: Path, doubles: Callable[..., Login]
 ) -> None:
-    login = doubles(Scenario(junk=True, expect=("mail_sent", "signed_in", "authorized", "code_page", "token")))
+    login = doubles(Scenario(expect=("mail_sent", "signed_in", "authorized", "code_page", "token")))
+    # Earlier mails of another sender, one of them in the spam folder, are never taken.
+    _plant(login, "otherToken1", spam=True)
+    _plant(login, "otherToken2", spam=False)
 
     async def check(run: Run) -> None:
         await run.settle()
@@ -56,7 +77,7 @@ def test_automation_signs_in_through_the_junk_folder_and_stores_the_subscription
                 "email": USER,
                 "kind": "setup_token",
             }
-        assert login.mail.store.counts()[USER] == {"INBOX": 0, "Junk": 1}
+        assert login.mail.store.counts()[USER] == {"INBOX": 2, "Junk": 1}
         state = login.auth.state()
         assert (state["ok"], state["failures"]) == (True, [])
         run.secrets_absent(
@@ -92,7 +113,7 @@ def test_an_unexpected_page_falls_back_to_the_relay(
     store_dsn: str, tmp_path: Path, doubles: Callable[..., Login], fault: str
 ) -> None:
     stages, reason = FAULTS[fault]
-    login = doubles(Scenario(junk=True, fault=fault))
+    login = doubles(Scenario(fault=fault))
 
     async def check(run: Run) -> None:
         bodies = await run.wait_bodies(len(stages) + 1, seconds=60)
@@ -238,7 +259,7 @@ ACCOUNT = {"name": "Ada Example", "birth_date": "1990-04-01", "consents": ["term
 def test_a_new_address_is_registered_with_the_given_consents_only(
     store_dsn: str, tmp_path: Path, doubles: Callable[..., Login]
 ) -> None:
-    login = doubles(Scenario(junk=True, new_accounts=(USER,), expect=("registered", "token")))
+    login = doubles(Scenario(new_accounts=(USER,), expect=("registered", "token")))
 
     async def check(run: Run) -> None:
         await run.settle()

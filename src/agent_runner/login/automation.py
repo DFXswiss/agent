@@ -10,9 +10,10 @@ double's markers) and handled once, then the automation waits for a different pa
   from within the check, so while the mail is still awaited the mailbox's turn and the time of the mail start with
   it;
 - `email` - the address is typed and the continue button pressed - progress `email_entered`;
-- `check_email` - the mailbox is polled every `mail_poll` seconds until `mail_wait` (INBOX and the spam folder, sender
-  filter): the sign-in link is opened (progress `magic_link_received`), else - when the page has a code input - the
-  code of the mail is typed (`mail_code_received`);
+- `check_email` - the mailbox is polled every `mail_poll` seconds until `mail_wait` (`mailcode`: INBOX only, a sender
+  address at exactly the domain `mail_from`, received after the address was sent): the sign-in link is opened (progress
+  `magic_link_received`), else - when the page has a code input - the code of the mail is typed
+  (`mail_code_received`);
 - `register` - a new account: the name and date of birth of `plan.account` are filled, only the boxes whose consent
   the owner gave are ticked (`account_missing`, `consent_missing` otherwise) - progress `registered`;
 - `authorize` - the allow button; `code` - progress `authorized`, the code is read;
@@ -32,7 +33,7 @@ from dataclasses import dataclass
 from typing import Any
 from urllib.parse import urlsplit
 
-from agent_cli.account_login import Mailbox, newest_magic_link
+from agent_cli.account_login import Mailbox
 from agent_cli.store import StoreError
 from agent_runner.login import mailcode
 from agent_runner.login.pages import CLASSIFY, Page, parse
@@ -241,7 +242,7 @@ class Driver:
         since = self.since if self.since is not None else self.clock()
         try:
             link = await asyncio.to_thread(
-                newest_magic_link,
+                mailcode.newest_link,
                 mailbox,
                 since,
                 pattern=magic_pattern(self.url),
