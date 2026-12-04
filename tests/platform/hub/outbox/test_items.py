@@ -449,6 +449,33 @@ def test_audit_items(outbox: Outbox) -> None:
         contracts_registry().validate(f"audit/{row[0]}.json", row[9])
 
 
+def test_a_ci_job_row_names_its_head_or_check_by_an_opaque_id_only(outbox: Outbox) -> None:
+    """Spec 16 section 18.1: the target of `ci.job` is `ci:<24 hex>` or `ci:<24 hex>:<8 hex>`; a pull request number,
+    commit or check name is refused and not stored."""
+    task, _session = outbox.session()
+    detail = {
+        "stage": "refused",
+        "event": "pull_request",
+        "basis": None,
+        "reason": "pull_request_not_from_agent",
+        "result": None,
+        "size": None,
+        "duration_ms": None,
+        "workvm_id": None,
+    }
+    head, check = "ci:" + "0a" * 12, "ci:" + "0a" * 12 + ":1b2c3d4e"
+    targets = [head, check, "pull:7:aaaaaaaaaaaa", "pull:7:aaaaaaaaaaaa:unit", head + ":unit", "x"]
+    items = [
+        outbox.audit(seq, "ci.job", detail, result="denied", task_id=task, target_kind="ci_job", target_id=target)
+        for seq, target in enumerate(targets, start=1)
+    ]
+    assert outbox.statuses(*items) == [(1, "ok", None), (2, "ok", None)] + [
+        (seq, "rejected", "request_invalid") for seq in range(3, 7)
+    ]
+    rows = outbox.desk.rows("SELECT target_id FROM hub.audit WHERE action = 'ci.job' ORDER BY seq")
+    assert rows == [(head,), (check,)]
+
+
 def test_ping_delivered_marks_the_ping(outbox: Outbox) -> None:
     _task, session = outbox.session()
     ping = new_id()
