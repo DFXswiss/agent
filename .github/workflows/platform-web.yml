@@ -1,55 +1,43 @@
-# Platform web gate (docs/platform/spec/07-testing.md section 8): the same commands as `make platform-web`.
-# The Playwright suite runs against the real hub (scripts/hub_test_server.py) on a throwaway PostgreSQL.
+# Platform web gate of every pull request to develop and of every push to it (docs/platform/spec/07-testing.md
+# section 8; ADR-552): the release checks, lint, types, the Vitest suite with its coverage thresholds and the build on
+# a GitHub-hosted runner, about two minutes. The execution of every run stays under ten minutes. The Playwright suite
+# against the real hub with the merged browser coverage gate takes far longer than ten minutes in one job; it runs in
+# platform-web-e2e.yml every night on develop and by hand, never on a pull request or a push.
 name: platform-web
 
 on:
   pull_request:
-    branches: [ad5f2026-agent-platform]
+    branches: [develop]
   push:
-    branches: [ad5f2026-agent-platform]
+    branches: [develop]
 
 permissions:
   contents: read
 
+# a newer head of a pull request cancels the run of the older one; every push runs at once, in a group of its own
+concurrency:
+  group: platform-web-${{ github.event.pull_request.number || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
   web:
     runs-on: ubuntu-latest
-    services:
-      # Throwaway test server; the password is a constant of this container only.
-      postgres:
-        image: postgres:16
-        env:
-          POSTGRES_PASSWORD: postgres
-        ports:
-          - 127.0.0.1:55432:5432
-        options: >-
-          --health-cmd "pg_isready -U postgres"
-          --health-interval 5s
-          --health-timeout 5s
-          --health-retries 20
-    env:
-      AGENT_HUB_TEST_POSTGRES: postgresql://postgres:postgres@127.0.0.1:55432/postgres
-      WEB_E2E_PYTHON: python
+    timeout-minutes: 9
     defaults:
       run:
         working-directory: web
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          python-version: "3.12"
-      - working-directory: .
-        run: pip install -e ".[platform]"
-      - uses: actions/setup-node@v4
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version-file: web/.nvmrc
           cache: npm
           cache-dependency-path: web/package-lock.json
       - run: npm ci
+      - run: npm run build:check
       - run: npm run lint
       - run: npm run typecheck
       - run: npm run test:coverage
-      - run: npx playwright install --with-deps chromium
-      - run: npm run test:e2e
-      - run: npm run build:check
       - run: npm run build

@@ -275,6 +275,16 @@ MANDATORY = [
     "never a target branch that has stopped moving.",
     "When your change is finished, run its tests, reviews and reports now.",
     "is counted, shown to the people of the workgroup and answered with this rule.",
+    # ADR-552: tests of a public repository run on GitHub Actions, never in a work VM
+    "## Tests of a public repository run on GitHub Actions",
+    "The tests and checks of a pull request in a public repository run on GitHub's own runners (GitHub Actions), never"
+    " in a work VM of the platform",
+    "A private repository keeps its tests in the work VMs",
+    "For a public repository request no `test.run` and run no `agent a38 run`.",
+    "(`test.run` with `repo_not_allowed`, the A38 run in `workvm_exec` with `params_invalid`)",
+    "Push the finished head and wait for the checks of the pull request: `github.get_checks` with the head SHA",
+    "Never run them in a work VM instead.",
+    "This is for private repositories only",
 ]
 FORBIDDEN = [
     "say so in your answer",

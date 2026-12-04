@@ -468,7 +468,9 @@ online and the interrupted turn still runs or the stopped session has not ended)
 the task's agent as the web's tab "Details" does (`agent_state`: `working`, `waiting` for a person, `no_agent`,
 `closed`, or `unknown` while the hub has not sent its attention record) and the task's `last_change`.
 
-Sessions run lint, formatting and tests as test runs (operation `test.run`, each in a fresh VM). `test list` gives the
+Sessions run lint, formatting and tests of private repositories as test runs (operation `test.run`, each in a fresh
+VM); the tests of a public repository run on GitHub Actions only, and the platform refuses a test run or an A38 run for
+it (ADR-552). `test list` gives the
 runs (`run_id` `tr-…`, `state` `running|passed|failed|error|timed_out|cancelled`, `summary` counts, `duration_ms`,
 `log` with its size); `test show` adds the last 8 KiB of the output (`tail`). `test log` decrypts the complete output:
 a window of `--limit` bytes from `--offset` (`next_offset` goes on; `truncated` means only the last `stored_bytes` of

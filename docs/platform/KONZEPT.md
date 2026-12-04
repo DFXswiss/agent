@@ -1301,6 +1301,24 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
 - **Umsetzung:** teils – die erste Fassung ist gebaut ([spec/06-web.md §2.4a](spec/06-web.md#24a-landing-page)); die
   Überarbeitung mit Fable 5.2 ist offen.
 
+<a id="e-54"></a>
+
+### E-54 – Tests öffentlicher Repositories laufen auf GitHub Actions, nie auf Arbeits-VMs
+
+- **Datum:** 2026-12-03
+- **Regel:** Tests und CI-Prüfungen eines Pull Requests in einem öffentlichen Repository laufen immer auf den Runnern
+  von GitHub (GitHub Actions), nie auf Arbeits-VMs der Plattform; die Sitzung wartet auf diese Prüfungen und nimmt ihr
+  Ergebnis als Nachweis. Für private Repositories bleibt es bei den Arbeits-VMs. Selbst gehostete Runner bleiben aus.
+  Gilt für alle Organisationen.
+- **Wortlaut:** „Bei öffentlichen Repos laufen Tests und CI-Prüfungen von PRs immer auf den Runnern von GitHub (GitHub
+  Actions), nie auf Arbeits-VMs der Plattform. Alles andere wäre reine Verschwendung unserer Rechenleistung. Für
+  private Repos bleibt es bei den Arbeits-VMs, weil GitHub-Runner dort Minuten kosten.“ (Vorgabe des Auftraggebers,
+  in den Worten der Person, die sie weitergab)
+- **Bezug:** ergänzt [Idee 27](#k-idee-27) (Wegwerf-VM je Testlauf) und [E-36](#e-36): der Testlauf in einer
+  Arbeits-VM gilt nur noch für private Repositories. Steht neben [E-34](#e-34): dort geht es um selbst gehostete Läufe,
+  die aus bleiben.
+- **Umsetzung:** gebaut – [ADR-552](adr/552-tests-of-public-repositories-run-on-github-actions.md).
+
 ## Teil C – Auslegungen, bis der Auftraggeber anders entscheidet
 
 **Dies sind Auslegungen, keine Entscheide des Auftraggebers.** Sie lösen Widersprüche zwischen Konzept und Regeln und

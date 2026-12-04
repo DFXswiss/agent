@@ -1,0 +1,89 @@
+"""`scripts/pytest_shard.py` (ADR-552): the shards of a matrix are disjoint, together the whole suite, and stable per
+test file; without `PYTEST_SHARD` every test runs, an invalid value stops the run."""
+
+from __future__ import annotations
+
+import importlib.util
+import sys
+from pathlib import Path
+from types import ModuleType, SimpleNamespace
+from typing import Any
+
+import pytest
+
+ROOT = Path(__file__).resolve().parents[2]
+
+
+def load() -> ModuleType:
+    spec = importlib.util.spec_from_file_location("pytest_shard_under_test", ROOT / "scripts" / "pytest_shard.py")
+    assert spec is not None
+    assert spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = module
+    spec.loader.exec_module(module)
+    return module
+
+
+shard = load()
+
+FILES = [f"tests/test_{name}.py" for name in ("a", "b", "c", "d", "e", "f", "g", "h", "i", "j", "k", "l")]
+
+
+def items() -> list[Any]:
+    return [SimpleNamespace(nodeid=f"{path}::test_{n}") for path in FILES for n in range(3)]
+
+
+class Config:
+    def __init__(self) -> None:
+        self.deselected: list[Any] = []
+        self.hook = SimpleNamespace(pytest_deselected=self._deselected)
+
+    def _deselected(self, *, items: list[Any]) -> None:
+        self.deselected.extend(items)
+
+
+def run(monkeypatch: pytest.MonkeyPatch, value: str | None) -> tuple[list[Any], list[Any]]:
+    if value is None:
+        monkeypatch.delenv(shard.VARIABLE, raising=False)
+    else:
+        monkeypatch.setenv(shard.VARIABLE, value)
+    config = Config()
+    found = items()
+    shard.pytest_collection_modifyitems(config, found)
+    return found, config.deselected
+
+
+@pytest.mark.parametrize("value", [None, ""])
+def test_without_the_variable_every_test_runs(monkeypatch: pytest.MonkeyPatch, value: str | None) -> None:
+    kept, dropped = run(monkeypatch, value)
+    assert [item.nodeid for item in kept] == [item.nodeid for item in items()]
+    assert dropped == []
+
+
+@pytest.mark.parametrize("count", [1, 2, 3, 5])
+def test_the_shards_are_disjoint_and_together_the_whole_suite(monkeypatch: pytest.MonkeyPatch, count: int) -> None:
+    seen: list[str] = []
+    for index in range(1, count + 1):
+        kept, dropped = run(monkeypatch, f"{index}/{count}")
+        assert len(kept) + len(dropped) == len(items())
+        seen.extend(item.nodeid for item in kept)
+        # every test of one file lands on the same shard (module fixtures stay in one job)
+        files = {item.nodeid.split("::")[0] for item in kept}
+        assert files.isdisjoint({item.nodeid.split("::")[0] for item in dropped})
+    assert sorted(seen) == sorted(item.nodeid for item in items())
+
+
+def test_a_file_keeps_its_shard() -> None:
+    assert shard.shard_of("tests/test_a.py", 4) == shard.shard_of("tests/test_a.py", 4)
+    assert all(1 <= shard.shard_of(path, 4) <= 4 for path in FILES)
+
+
+@pytest.mark.parametrize(("value", "parsed"), [("1/1", (1, 1)), (" 2/3 ", (2, 3)), ("999/999", (999, 999))])
+def test_parse(value: str, parsed: tuple[int, int]) -> None:
+    assert shard.parse(value) == parsed
+
+
+@pytest.mark.parametrize("value", ["0/3", "4/3", "1", "a/b", "1/0", "-1/2", "1000/1000", "1/2/3"])
+def test_an_invalid_value_stops_the_run(monkeypatch: pytest.MonkeyPatch, value: str) -> None:
+    with pytest.raises(shard.ShardError):
+        run(monkeypatch, value)
