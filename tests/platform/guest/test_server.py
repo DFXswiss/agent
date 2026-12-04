@@ -35,7 +35,6 @@ from agent_guest.routing import (
     Router,
     compile_path,
     error_response,
-    in_handler,
     json_response,
 )
 from agent_guest.schema import SchemaSet
@@ -127,17 +126,17 @@ def chunked_close(context: Any, request: Request) -> Response:
 
 
 class ClosableBody:
-    """A streamed body with ``close()`` that records the threads that closed it and whether each ran a handler."""
+    """A streamed body with ``close()`` that records the threads that closed it."""
 
     def __init__(self) -> None:
-        self.closed_by: list[tuple[str, bool]] = []
+        self.closed_by: list[str] = []
         self.done = threading.Event()
 
     def __iter__(self) -> Iterator[bytes]:
         return iter([b"one", b"two"])
 
     def close(self) -> None:
-        self.closed_by.append((threading.current_thread().name, in_handler()))
+        self.closed_by.append(threading.current_thread().name)
         self.done.set()
 
 
@@ -205,8 +204,8 @@ def test_a_sent_body_is_closed_once_by_the_connection(lab_port: int) -> None:
     status, _, body = get(lab_port, "GET", "/closable")
     assert (status, body) == (200, b"onetwo")
     assert SENT_BODY.done.wait(10)
-    [(name, handler)] = SENT_BODY.closed_by
-    assert (name != "agent-guest-handler", handler) == (True, False)
+    assert len(SENT_BODY.closed_by) == 1
+    assert SENT_BODY.closed_by[0] != "agent-guest-handler"
 
 
 def test_a_late_body_of_a_timed_out_handler_is_closed_in_the_handler(lab_port: int) -> None:
@@ -218,8 +217,7 @@ def test_a_late_body_of_a_timed_out_handler_is_closed_in_the_handler(lab_port: i
         RELEASE.set()
     assert (status, json.loads(body)) == (503, {"error": "unavailable"})
     assert LATE_BODY.done.wait(10)
-    assert LATE_BODY.closed_by == [("agent-guest-handler", True)]
-    assert not in_handler()
+    assert LATE_BODY.closed_by == ["agent-guest-handler"]
 
 
 def test_route_timeout_overrides_the_default(lab_port: int) -> None:

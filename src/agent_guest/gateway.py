@@ -10,9 +10,9 @@ gateway is the only way to a model provider (nftables lets only the ``platform``
    (``authguard.py``, ATK-36).
 2. **Body** - a JSON object with a string ``model`` and none of the OpenRouter routing fields ``ROUTING_FIELDS``
    (``400 invalid_request_error`` otherwise; nothing is forwarded). At most half the API process's handlers (measured
-   on the VM, ``capacity.model_requests``; HOT-42) wait for their upstream or, in a handler that timed out, read on
-   the rest of an answer the session stopped reading (step 8) at a time (else ``529 overloaded_error``), so hooks and
-   MCP keep handler slots.
+   on the VM, ``capacity.model_requests``; HOT-42) of model requests are open at a time - from this check until their
+   answer ended (step 8), also while its rest is read on - else ``529 overloaded_error``, so hooks and MCP keep
+   handler slots.
 3. **Credential** - taken over from the control process (``credential.take``, serialized) into
    ``CredentialStore``. None provisioned (a restart of this process lost it, KOR-09): journal
    ``guest.error credential_missing`` (the runner provisions again or ends the session with
@@ -36,8 +36,9 @@ gateway is the only way to a model provider (nftables lets only the ``platform``
    server-sent events reach Claude Code as they arrive. ``UsageMeter`` reads the usage on the way.
 8. **Journal ``usage``** once per request after the response ended (also for refusals 4-6 and provider errors, and
    for a response that is dropped unread: ``Relay``; for a platform response the session stopped reading, the gateway
-   reads the rest of the upstream answer through ``UsageMeter`` - in the connection's thread, or in a timed-out
-   handler under a model-request slot of step 2 - so its final usage and cost still count: ``_drain``), with
+   reads the rest of the upstream answer through ``UsageMeter`` under the request's slot of step 2, so its final
+   usage and cost still count: ``_drain``; the control process takes this record also when the session stopped
+   meanwhile), with
    request/response bytes and status; ``provider_outside_allowlist`` when OpenRouter named a provider outside the
    provisioned list (never blocked, 05 §10.2). OpenRouter ``usage.cost`` is charged against the budget. An error
    answer of the provider whose message says the subscription does not cover the model ("Usage credits are required
@@ -72,7 +73,7 @@ from urllib.parse import urlencode
 from agent_guest import capacity, peer
 from agent_guest.apisock import ApiClient, ApiSockError, AuthLimited
 from agent_guest.gateway_credentials import Credential, CredentialStore, parse_credential
-from agent_guest.routing import Request, Response, in_handler, json_response, parse_json
+from agent_guest.routing import Request, Response, json_response, parse_json
 
 CHUNK = 64 * 1024
 CONNECT_TIMEOUT = 30.0
@@ -112,7 +113,8 @@ ROUTING_FIELDS = frozenset({"models", "provider", "route", "transforms", "preset
 # The only query parameter forwarded to the provider (Claude Code sends `?beta=true`).
 FORWARDED_QUERY = frozenset({"beta"})
 # Model requests may hold at most half the API process's handlers (hooks and MCP keep the rest); measured on the VM,
-# no fixed number (`capacity.model_requests`, HOT-42). A number replaces the measured value (tests).
+# no fixed number (`capacity.model_requests`, HOT-42). A request holds its slot until its answer ended (`_Stream.slot`).
+# A number replaces the measured value (tests).
 MAX_MODEL_REQUESTS: int | None = None
 
 
@@ -365,6 +367,7 @@ class Gateway:
         slot = _Slot(self._slots)
         if not slot.take():
             return _overloaded()
+        relay: Relay | None = None
         try:
             call = self._call(request, record_usage)
             if path == MESSAGES_PATH and call.acts and not self._confirmed(call.session_id):
@@ -379,26 +382,28 @@ class Gateway:
                     return _overloaded()
             credential = self._admit(call, found)
             connection, upstream = self._send(call, credential, request, path)
+            call.request_id = next(
+                (
+                    value
+                    for value in map(upstream.getheader, REQUEST_ID_HEADERS)
+                    if value and REQUEST_ID_RE.fullmatch(value)
+                ),
+                "",
+            )
+            content_type = upstream.getheader("Content-Type") or "application/json"
+            headers: dict[str, str] = {}
+            for name, value in upstream.getheaders():
+                if name.lower() not in RESPONSE_DROPPED:
+                    headers[name] = f"{headers[name]}, {value}" if name in headers else value
+            meter = UsageMeter(streaming=content_type.lower().startswith("text/event-stream"))
+            # The answer keeps the slot until it ended (``Gateway._finish``), also while the rest is read on.
+            relay = self._relay(connection, upstream, call, credential, meter, slot)
+            return Response(status=upstream.status, body=relay, content_type=content_type, headers=headers)
         except _Refusal as refusal:
             return refusal.response
         finally:
-            slot.give_back()
-        call.request_id = next(
-            (
-                value
-                for value in map(upstream.getheader, REQUEST_ID_HEADERS)
-                if value and REQUEST_ID_RE.fullmatch(value)
-            ),
-            "",
-        )
-        content_type = upstream.getheader("Content-Type") or "application/json"
-        headers: dict[str, str] = {}
-        for name, value in upstream.getheaders():
-            if name.lower() not in RESPONSE_DROPPED:
-                headers[name] = f"{headers[name]}, {value}" if name in headers else value
-        meter = UsageMeter(streaming=content_type.lower().startswith("text/event-stream"))
-        stream = self._relay(connection, upstream, call, credential, meter)
-        return Response(status=upstream.status, body=stream, content_type=content_type, headers=headers)
+            if relay is None:
+                slot.give_back()
 
     def unknown(self, request: Request) -> Response:
         try:
@@ -554,22 +559,19 @@ class Gateway:
         call: _Call,
         credential: Credential,
         meter: UsageMeter,
+        slot: _Slot,
     ) -> Relay:
-        return Relay(self, _Stream(connection, upstream, call, credential, meter))
+        return Relay(self, _Stream(connection, upstream, call, credential, meter, slot))
 
     def _finish(self, stream: _Stream) -> None:
-        """Once per forwarded request, however its response ends: read the rest, close, charge, journal ``usage``."""
-        if not stream.ended and stream.credential.policy.access == "platform":
-            # The connection's thread holds no handler slot: it reads on as a reading client would. A timed-out
-            # handler holds one: it reads on only under a model-request slot (HOT-42), so hooks and MCP keep their
-            # handler slots, and closes the answer unread while every model-request slot is taken.
-            slot = _Slot(self._slots)
-            if not in_handler() or slot.take():
-                try:
-                    _drain(stream)
-                finally:
-                    slot.give_back()
-        stream.connection.close()
+        """Once per forwarded request, however its response ends: read the rest, close, give back the model-request
+        slot, charge, journal ``usage``."""
+        try:
+            if not stream.ended and stream.credential.policy.access == "platform":
+                _drain(stream)
+            stream.connection.close()
+        finally:
+            stream.slot.give_back()
         stream.meter.finish()
         charge = None
         if stream.meter.cost is not None:
@@ -626,6 +628,8 @@ class _Stream:
     call: _Call
     credential: Credential
     meter: UsageMeter
+    slot: _Slot
+    """The model-request slot the request took; held until the answer ended, also while its rest is read on."""
     sent: int = 0
     ended: bool = False
     """Nothing more is read: the upstream answer was read to its end or broke off, or the body was dropped without
@@ -640,10 +644,10 @@ def _drain(stream: _Stream) -> None:
     The trade-off: a provider that would stop generating when the connection is dropped now finishes the answer, and
     the organization is charged what a session that kept reading would pay - instead of an unknown amount that the
     budget never saw. It reads as such a session would: to the end of the answer, each read bounded by the read
-    timeout, in the thread that holds the connection's slot (``routing.Handler._send``), or in the timed-out
-    handler's thread (``routing.Handler._run``) under one of the gateway's model-request slots (``Gateway._finish``),
-    so reads on in handlers are bounded by the same limit as the requests waiting for their upstream. A broken
-    upstream ends it; the cost then stays unknown, as for a relayed answer."""
+    timeout, in the thread that holds the connection's slot (``routing.Handler._send``) or the timed-out handler's
+    slot (``routing.Handler._run``), while the request still holds its model-request slot (``_Stream.slot``), so
+    reads on are bounded by the same limit as every open model request. A broken upstream ends it; the cost then stays
+    unknown, as for a relayed answer."""
     with contextlib.suppress(OSError, http.client.HTTPException, ValueError):
         while chunk := stream.upstream.read1(CHUNK):
             stream.meter.feed(chunk)
@@ -652,14 +656,13 @@ def _drain(stream: _Stream) -> None:
 class Relay:
     """The response body of a forwarded request (chunks of at most ``CHUNK`` bytes as they arrive).
 
-    The end of the request (``Gateway._finish``: read the rest, close, charge, ``usage``) runs exactly once: after the
-    last chunk, on a read error, or on ``close()`` - which ``routing.Handler._send`` calls in the connection's thread
-    once the sending ended, also when the client went away before or while the body was written, and
-    ``routing.Handler._run`` in the handler's thread when the handler timed out after the headers (AUD-01 A-26). A
-    platform answer left before its end is read to its end there (``_drain``; in the handler's thread only while a
-    model-request slot is free). A
-    generator's ``finally`` would not run when the body was never started, because a generator that never started has
-    nothing to finish. A body dropped without any of these is finished by a backstop in a thread of its own, which
+    The end of the request (``Gateway._finish``: read the rest, close, give back the model-request slot, charge,
+    ``usage``) runs exactly once: after the last chunk, on a read error, or on ``close()`` - which
+    ``routing.Handler._send`` calls in the connection's thread once the sending ended, also when the client went away
+    before or while the body was written, and ``routing.Handler._run`` in the handler's thread when the handler timed
+    out after the headers (AUD-01 A-26). A platform answer left before its end is read to its end there (``_drain``).
+    A generator's ``finally`` would not run when the body was never started, because a generator that never started
+    has nothing to finish. A body dropped without any of these is finished by a backstop in a thread of its own, which
     closes the upstream unread (the router sends or closes every body, so it does not reach the backstop).
     """
 
@@ -697,7 +700,7 @@ class Relay:
 
 
 def _finish_in_thread(finish: Callable[[_Stream], None], stream: _Stream) -> None:
-    stream.ended = True  # the backstop's thread has no slot: it closes the upstream without reading on
+    stream.ended = True  # the backstop's thread holds no connection or handler: it closes the upstream unread
     threading.Thread(target=finish, args=(stream,), name="agent-guest-usage", daemon=True).start()
 
 

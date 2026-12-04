@@ -1755,8 +1755,8 @@ settings and the task's consent (§10.7, ADR-081).
   OpenRouter, `usage.cost` and `provider`; non-stream JSON `usage`. Writes journal `usage` per request. When the
   session stops reading a `platform` answer, the gateway reads the rest of it from the provider for its usage and
   cost, so the request is charged against the budget and recorded however the session consumed it (the provider
-  finishes that answer instead of stopping it). It reads in the connection's thread; a handler that timed out reads
-  its late answer on only under one of the model-request slots and closes it unread while every slot is taken. An
+  finishes that answer instead of stopping it). The request keeps its model-request slot until the answer ended,
+  also while the rest is read on, and its `usage` record is taken also when the session stopped meanwhile. An
   error
   answer of the provider whose message says the subscription does not cover the requested model ("Usage credits are
   required for this model", "not included in your plan", …) adds `refusal: "model_not_in_plan"` (HOT-26, §10.7).

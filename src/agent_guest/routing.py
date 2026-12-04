@@ -17,8 +17,7 @@ Routes are data (``Route``) contributed by the discovered modules ``control_rout
   route's ``on_timeout`` answer: the closed answer of a decision hook, HOT-51 stage 2)
 * a streamed body with a ``close()`` is closed in the connection's thread once its sending ends, also when the client
   went away, and a late body of a timed-out handler in that handler's thread before it frees its slot (the model
-  gateway then reads the rest of a platform answer for its usage, GST-04 decision 13); ``in_handler()`` tells the
-  two threads apart
+  gateway then reads the rest of a platform answer for its usage, GST-04 decision 13)
 """
 
 from __future__ import annotations
@@ -96,15 +95,6 @@ def close_body(body: object) -> None:
     close = getattr(body, "close", None)
     if close is not None:
         close()
-
-
-_handler_thread = threading.local()
-
-
-def in_handler() -> bool:
-    """Whether this thread runs a handler under one of the server's handler slots (``Handler._run``); the connection's
-    own thread does not (the model gateway reads on there without a model-request slot, GST-04 decision 13)."""
-    return bool(getattr(_handler_thread, "slot", False))
 
 
 def json_response(value: object, status: int = 200) -> Response:
@@ -396,7 +386,6 @@ class Handler(BaseHTTPRequestHandler):
             raise HttpError("unavailable")
 
         def guarded() -> None:
-            _handler_thread.slot = True  # the thread ends with the handler: the mark is never cleared
             try:
                 work()
             finally:
