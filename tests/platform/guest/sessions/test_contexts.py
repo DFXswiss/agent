@@ -989,6 +989,19 @@ def test_the_restore_refuses_a_missing_claude_directory(tmp_path: Path) -> None:
     assert not (base / "home" / ".claude").exists()
 
 
+def test_the_restore_makes_the_project_directory_when_none_is_staged(tmp_path: Path) -> None:
+    """A staged ``projects`` without the project directory still gets that directory, empty and handed over."""
+    base, _ = sandbox(tmp_path)
+    found = link_staging(tmp_path, base)
+    key = cwd_key(str(base / "work"))
+    shutil.rmtree(Path(found.path) / "transcript" / "projects" / key)
+    seen: list[Entry] = []
+    contexts.restore(found, str(base), recorder(seen))
+    project = base / "home" / ".claude" / "projects" / key
+    assert os.listdir(project) == []
+    assert entry(project) in seen
+
+
 def test_the_hand_over_never_enters_a_link(tmp_path: Path) -> None:
     """Links below ``home/.claude`` and in a kept workspace are handed over themselves and never entered."""
     base, outside = sandbox(tmp_path)
