@@ -479,9 +479,7 @@ def cmd_install(args: argparse.Namespace, ctx: Any) -> int:
 
     action, repaired = _install_volume(machine, args.quota_gib)
     # the daemon may mount this volume back itself (`volume.keep_in_place`): its two commands, by this volume's UUID
-    sudoers_text = accounts.sudoers(
-        args.runner_account, names, volume_commands=volume.daemon_commands(repaired.uuid)
-    )
+    sudoers_text = accounts.sudoers(args.runner_account, names, volume_commands=volume.daemon_commands(repaired.uuid))
     out.fact(
         "workvm.install",
         {
