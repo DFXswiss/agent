@@ -5,8 +5,11 @@ verified logs, events and audit chains, only projections that equal their source
 from __future__ import annotations
 
 import json
+import re
+import secrets
 from collections.abc import Callable, Sequence
 from pathlib import Path
+from uuid import UUID
 
 import pytest
 
@@ -21,11 +24,16 @@ from agent_hub.backup.restore import (
     restore,
     verify_platform,
 )
-from agent_hub.backup.tables import Column, Table
+from agent_hub.backup.tables import OWN_ORG_ROWS, RULES, Column, Table
+from agent_hub.community import store as community
 from agent_hub.config import load_config
+from agent_hub.credentials import records
 from agent_hub.crypto.encoding import b64u_encode
 from agent_hub.db.migrate import OWNER_VARIABLE, WRITER_VARIABLE, run_migrate
+from agent_hub.http import nonces
 from agent_hub.log.entries import entry_hash
+from agent_hub.push import store as push_store
+from agent_hub.push.webpush import Subscription
 from tests.platform.hub.backup.support import (
     Estate,
     Json,
@@ -394,15 +402,246 @@ def test_two_exports_of_one_moment_disagreeing_on_a_row_are_refused(
 
 
 def test_the_newest_export_wins_for_a_changed_row(estate: Estate, target: HubDatabase) -> None:
+    """DR-01 5, what remains: every file holds the rollup cursor; changed between the exports without an audit row, it
+    passes both checks (equal heads, no file lacks it) and is restored with the newer value, never the older one."""
     first = estate.export()
     estate.hub.clock.advance(60)
     with estate.hub.pool.connection() as connection:
         connection.execute("UPDATE hub.metric_rollup_cursor SET received_through = '2026-11-22T00:00:00Z'")
     other = estate.export(estate.other_org)
+    assert _same_heads(first, other)
     assert run(target, [other, first]).startswith("restored")
     with target.admin() as admin:
         cursor = admin.execute("SELECT received_through = '2026-11-22T00:00:00Z' FROM hub.metric_rollup_cursor")
         assert cursor.fetchall() == [(True,)]
+
+
+RECORD = UUID("01930028-0000-7000-8000-0000000007e1")
+
+
+def _set_moderator(estate: Estate, user: UUID, granted: bool) -> None:
+    with estate.hub.pool.connection() as connection, connection.transaction():
+        assert community.set_moderator(connection, user, granted, estate.hub.clock())
+
+
+def _add_record(estate: Estate, owner: UUID) -> None:
+    """A `github` credential record of `owner` (dummy ciphertext)."""
+    now = estate.hub.clock()
+    with estate.hub.pool.connection() as connection, connection.transaction():
+        connection.execute(
+            "INSERT INTO hub.credential (id, owner_id, kind, version, epoch, header_text, ct, sig, updated_at,"
+            " created_at, is_primary) VALUES (%s, %s, 'github', 1, 1, '{}', %s, %s, %s, %s, false)",
+            (RECORD, owner, secrets.token_bytes(40), secrets.token_bytes(64), now, now),
+        )
+
+
+def _delete_record(estate: Estate, owner: UUID) -> None:
+    """Delete the record with the hub's own function (it writes its audit row and notices)."""
+    with estate.hub.pool.connection() as connection, connection.transaction():
+        identity = records.load_identity(connection, RECORD)
+        assert identity is not None
+        records.delete_identity(
+            connection,
+            identity,
+            actor=records.Author(id=owner, kind="user", sig_public=b""),
+            now=estate.hub.clock(),
+            root_key=estate.hub.config.platform_root_key,
+        )
+
+
+def _holds(data: bytes, table: str, column: str, value: UUID) -> bool:
+    return any(row[column] == str(value) for row in rows_of(data, table))
+
+
+def test_a_hub_wide_row_deleted_between_two_exports_refuses_the_restore(estate: Estate, target: HubDatabase) -> None:
+    """DR-01 5: every file holds the hub-wide rows; a moderator role revoked between two exports is missing only from
+    the newer file, so the files show two states of the hub and the restore refuses them in either order."""
+    moderator = UUID(str(estate.scene.reader.id))
+    _set_moderator(estate, moderator, True)
+    first = estate.export()
+    estate.hub.clock.advance(60)
+    _set_moderator(estate, moderator, False)
+    second = estate.export(estate.other_org)
+    assert _holds(first, "community_moderator", "user_id", moderator)
+    assert not _holds(second, "community_moderator", "user_id", moderator)
+    assert run(target, [first, second]) == "failed conflict"
+    assert run(target, [second, first]) == "failed conflict"
+    assert empty(target)
+    assert table_rows(target, "community_moderator") == []
+    assert run(target, [second, estate.export()]).startswith("restored ")  # one state: the newer one
+    with target.admin() as admin:
+        assert not community.is_moderator(admin, moderator)
+
+
+def test_a_row_of_a_member_of_two_orgs_deleted_between_two_exports_refuses_the_restore(
+    estate: Estate, target: HubDatabase
+) -> None:
+    """The record of a user of both orgs is in both files; deleted between the exports, it is missing only from the
+    newer file, whose selection holds the user, so the restore refuses."""
+    scene = estate.scene
+    owner = UUID(str(scene.stranger.id))
+    scene.world.join(scene.draft, scene.stranger)  # the founder of the other org joins this one
+    _add_record(estate, owner)
+    first = estate.export()
+    estate.hub.clock.advance(60)
+    _delete_record(estate, owner)
+    second = estate.export(estate.other_org)
+    assert _holds(first, "credential", "id", RECORD)
+    assert not _holds(second, "credential", "id", RECORD)
+    assert run(target, [first, second]) == "failed conflict"
+    assert run(target, [second, first]) == "failed conflict"
+    assert table_rows(target, "credential") == []
+    assert run(target, [second, estate.export()]).startswith("restored ")
+    with target.admin() as admin:
+        assert records.load_identity(admin, RECORD) is None
+
+
+def test_a_row_of_a_member_of_one_org_deleted_between_two_exports_refuses_the_restore(
+    estate: Estate, target: HubDatabase
+) -> None:
+    """Only the older file holds the record of a user of one org, but its deletion is audited: the newer file names
+    another audit head, so the restore refuses instead of restoring the record beside the audit row of its deletion."""
+    owner = UUID(str(estate.scene.writer.id))
+    _add_record(estate, owner)
+    first = estate.export()
+    estate.hub.clock.advance(60)
+    _delete_record(estate, owner)
+    second = estate.export(estate.other_org)
+    assert _holds(first, "credential", "id", RECORD)
+    assert not _holds(second, "credential", "id", RECORD)
+    assert _file_header(first)["audit_head"] != _file_header(second)["audit_head"]
+    assert run(target, [first, second]) == "failed conflict"
+    assert table_rows(target, "credential") == []
+
+
+def _file_header(data: bytes) -> Json:
+    return lines(data)[0]
+
+
+NONCE_KEY = "backup-test-key"
+ENDPOINT = "https://push.example.test/subscription"
+
+
+def _add_subscription(estate: Estate, user: UUID) -> UUID:
+    subscription = Subscription(endpoint=ENDPOINT, service="mozilla", p256dh=b"\x04" + b"\x01" * 64, auth=b"\x02" * 16)
+    with estate.hub.pool.connection() as connection, connection.transaction():
+        stored, _created = push_store.save(connection, user, subscription, "en", estate.hub.clock())
+    return stored
+
+
+def _remove_subscription(estate: Estate, stored: UUID) -> None:
+    """The push service reported the endpoint gone: the hub deletes the row without an audit row."""
+    with estate.hub.pool.connection() as connection, connection.transaction():
+        push_store.gone(connection, stored, ENDPOINT)
+
+
+def _same_heads(first: bytes, second: bytes) -> bool:
+    names = ("platform_head", "audit_head")
+    return [_file_header(first)[name] for name in names] == [_file_header(second)[name] for name in names]
+
+
+def test_a_hub_wide_row_deleted_without_audit_between_two_exports_refuses_the_restore(
+    estate: Estate, target: HubDatabase
+) -> None:
+    """A request nonce that ended between two exports: equal heads, but the newer file lacks a row it selects (every
+    file holds all nonces) that the older one holds, so the restore refuses in either order."""
+    assert nonces.insert_nonce(estate.hub.pool, NONCE_KEY, "n-1", estate.hub.clock())
+    first = estate.export()
+    estate.hub.clock.advance(nonces.NONCE_WINDOW_SECONDS + 60)
+    assert nonces.purge_nonces(estate.hub.pool, estate.hub.clock()) >= 1
+    second = estate.export(estate.other_org)
+    assert _same_heads(first, second)
+    assert _holds_nonce(first)
+    assert not _holds_nonce(second)
+    assert run(target, [first, second]) == "failed conflict"
+    assert run(target, [second, first]) == "failed conflict"
+    assert table_rows(target, "request_nonce") == []
+    assert run(target, [second, estate.export()]).startswith("restored ")
+
+
+def _holds_nonce(data: bytes) -> bool:
+    return any(row["key_id"] == NONCE_KEY for row in rows_of(data, "request_nonce"))
+
+
+def test_a_row_of_a_member_of_two_orgs_deleted_without_audit_refuses_the_restore(
+    estate: Estate, target: HubDatabase
+) -> None:
+    """The push subscription of a user of both orgs is in both files; removed between the exports without an audit
+    row, it is missing only from the newer file, whose selection holds the user."""
+    scene = estate.scene
+    scene.world.join(scene.draft, scene.stranger)
+    stored = _add_subscription(estate, UUID(str(scene.stranger.id)))
+    first = estate.export()
+    estate.hub.clock.advance(60)
+    _remove_subscription(estate, stored)
+    second = estate.export(estate.other_org)
+    assert _same_heads(first, second)
+    assert _holds(first, "push_subscription", "id", stored)
+    assert not _holds(second, "push_subscription", "id", stored)
+    assert run(target, [first, second]) == "failed conflict"
+    assert run(target, [second, first]) == "failed conflict"
+    assert table_rows(target, "push_subscription") == []
+
+
+def test_a_row_of_a_member_of_one_org_deleted_without_audit_has_the_state_of_its_file(
+    estate: Estate, target: HubDatabase
+) -> None:
+    """DR-01 5, what remains: the push subscription of a user of one org is in that org's file only and its deletion
+    after that export writes no audit row, so neither check sees it; the restore keeps the state of that file."""
+    stored = _add_subscription(estate, UUID(str(estate.scene.writer.id)))
+    first = estate.export()
+    estate.hub.clock.advance(60)
+    _remove_subscription(estate, stored)
+    second = estate.export(estate.other_org)
+    assert _same_heads(first, second)
+    assert run(target, [first, second]).startswith("restored ")
+    with target.admin() as admin:
+        assert admin.execute("SELECT id FROM hub.push_subscription WHERE id = %s", (stored,)).fetchall() == [(stored,)]
+
+
+def test_a_row_added_without_audit_between_two_exports_is_kept(estate: Estate, target: HubDatabase) -> None:
+    """A nonce only the newer file holds was added after the older export: the files do not show two states for it,
+    and the restore keeps it."""
+    first = estate.export()
+    estate.hub.clock.advance(60)
+    assert nonces.insert_nonce(estate.hub.pool, NONCE_KEY, "n-2", estate.hub.clock())
+    second = estate.export(estate.other_org)
+    assert _same_heads(first, second)
+    assert not _holds_nonce(first)
+    assert _holds_nonce(second)
+    assert run(target, [second, first]).startswith("restored ")
+    with target.admin() as admin:
+        assert admin.execute("SELECT nonce FROM hub.request_nonce WHERE key_id = %s", (NONCE_KEY,)).fetchall() == [
+            ("n-2",)
+        ]
+
+
+def test_the_conditions_of_one_org_name_only_the_org_and_its_workgroups() -> None:
+    """A condition of `OWN_ORG_ROWS` is not compared across files, so it must select by the org alone: no user,
+    device or principal set and no constant alternative."""
+    for condition in OWN_ORG_ROWS:
+        assert set(re.findall(r"%\((\w+)\)s", condition)) <= {"org", "wgs"}
+        assert " OR " not in condition
+
+
+SUBSET_TEST = re.compile(r"\(SELECT restore_file, id FROM pg_temp\.restore_subset_[0-9]+\)")
+
+
+def test_no_compared_condition_runs_a_subquery_per_row_and_file() -> None:
+    """Every subquery of a compared rule is read from a table filled once for all files: what remains of the condition
+    for a row and a file holds no other subquery, and the fill itself has none (`device_response` reads its requests
+    so)."""
+    subsets = {}
+    for rule in RULES:
+        if rule.where in OWN_ORG_ROWS:
+            continue
+        selected = restore_module._selected_by(rule)
+        assert "SELECT" not in SUBSET_TEST.sub("", selected.where), rule.table
+        assert "hub." not in selected.where, rule.table
+        assert all("SELECT" not in condition for _table, condition in selected.subsets), rule.table
+        subsets[rule.table] = [table for table, _condition in selected.subsets]
+    assert subsets["device_response"] == ["device_request"]
+    assert {name for name, tables in subsets.items() if tables} == {"device_response"}
 
 
 def test_the_owner_connection_string_belongs_to_the_same_database(target: HubDatabase) -> None:
