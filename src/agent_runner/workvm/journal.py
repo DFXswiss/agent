@@ -308,6 +308,7 @@ class Calls:
         moves = moves_of(env.context)
         moved = refused is None and moves.closed(session.task_id, session.id)
         self.running[session.id] = self.running.get(session.id, 0) + 1
+        crowded = self.running[session.id] > MAX_CALLS_PER_SESSION
         task = asyncio.ensure_future(
             self._answer(
                 env,
@@ -318,6 +319,7 @@ class Calls:
                 arguments=arguments,
                 refused=refused,
                 moved=moved,
+                crowded=crowded,
                 begun=env.wall(),
             )
         )
@@ -336,16 +338,18 @@ class Calls:
         arguments: Mapping[str, Any],
         refused: str | None = None,
         moved: bool = False,
+        crowded: bool = False,
         begun: float = 0.0,
     ) -> None:
-        """The answer of one call (`spawn` counted it in `running`); a call that ran - not refused, and more than the
-        answer that its VM still starts (`moving.effect_of`) - is recorded as an effect of its task at `begun`."""
+        """The answer of one call (`spawn` counted it in `running` and judged the session's limit, `crowded`); a call
+        that ran - not refused, and more than the answer that its VM still starts (`moving.effect_of`) - is recorded as
+        an effect of its task at `begun`."""
         try:
             if refused is not None:
                 answer = _error("forbidden", refused)
             elif moved:
                 answer = _error("unavailable", MOVING)
-            elif self.running[session.id] > MAX_CALLS_PER_SESSION:
+            elif crowded:
                 answer = _error("unavailable", "Too many work VM calls of this session run at once. Try again.")
             else:
                 on_mac = machine(tool, arguments) == "mac"

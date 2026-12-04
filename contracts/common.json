@@ -328,49 +328,59 @@
       "description": "why the hub moves a task off its device while that device works (ADR-631 section 1): device_short - the device is over its bound and a work VM start of it waits, while another device has room. The reasons of the release request and of the audit row task.moved; each is also a session failure reason, with which the device ends a released session stopping and stopped (as device_failed for a failed device)"
     },
     "release_request": {
-      "type": "object",
       "description": "the hub's request to release a main session for a move (ADR-631 sections 3 and 6): reason, within_s - the seconds after the device read the request within which it may still answer releasing or cutting (the hub's RELEASE_TIMEOUT), cut - the session's turn waits for a work VM start and may be cut and repeated on the target (section 6) instead of a release between turns; prompt_event_id - with cut only and required there: the queue prompt the hub will deliver again (its redeliver_event_id), which must have started the running turn",
-      "properties": {
-        "reason": {
-          "$ref": "#/$defs/move_reason"
-        },
-        "within_s": {
-          "type": "integer",
-          "minimum": 1,
-          "maximum": 3600
-        },
-        "cut": {
-          "type": "boolean"
-        },
-        "prompt_event_id": {
-          "$ref": "#/$defs/uuid"
-        }
-      },
-      "required": [
-        "reason",
-        "within_s",
-        "cut"
-      ],
-      "if": {
-        "properties": {
-          "cut": {
-            "const": true
-          }
-        }
-      },
-      "then": {
-        "required": [
-          "prompt_event_id"
-        ]
-      },
-      "else": {
-        "not": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "reason": {
+              "$ref": "#/$defs/move_reason"
+            },
+            "within_s": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 3600
+            },
+            "cut": {
+              "type": "boolean",
+              "const": false
+            }
+          },
           "required": [
+            "reason",
+            "within_s",
+            "cut"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "reason": {
+              "$ref": "#/$defs/move_reason"
+            },
+            "within_s": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 3600
+            },
+            "cut": {
+              "type": "boolean",
+              "const": true
+            },
+            "prompt_event_id": {
+              "$ref": "#/$defs/uuid"
+            }
+          },
+          "required": [
+            "reason",
+            "within_s",
+            "cut",
             "prompt_event_id"
-          ]
+          ],
+          "additionalProperties": false
         }
-      },
-      "additionalProperties": false
+      ]
     },
     "release_outcome": {
       "type": "string",

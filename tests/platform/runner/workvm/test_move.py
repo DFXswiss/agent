@@ -1,0 +1,136 @@
+"""The work VMs of a task that moves off this device (ADR-631 sections 3 and 6, `WorkVms` part of the release
+decision of `prompts.release`): what the decision reads, and the withdrawal of a waiting request for a cut - it ends
+`device_short` and its place in the queue goes to the others at once."""
+
+from __future__ import annotations
+
+import asyncio
+import dataclasses
+from pathlib import Path
+from typing import Any, cast
+
+import psycopg
+import pytest
+
+from agent_runner.operations.extensions import OperationFailed
+from agent_runner.store.migrate import migrate
+from agent_runner.workvm import manager
+from agent_runner.workvm.manager import WorkVms
+
+from .kit import CHILD, ORG, SESSION, START, TASK, TASK_B, WG, Job, World, session
+
+
+@pytest.fixture
+def world(runner_dsn: str, tmp_path: Path) -> World:
+    assert migrate(runner_dsn).status == "applied"
+    created = World(dsn=runner_dsn, tmp=tmp_path)
+    created.settings = dataclasses.replace(created.settings, slots=1, queue_seconds=60)
+    return created
+
+
+def working(world: World, *sessions: tuple[str, str]) -> None:
+    """Each `(session, task)` works on this device: its VM is not idle and gives no slot away."""
+    with psycopg.connect(world.dsn, autocommit=True) as conn:
+        for session_id, task_id in sessions:
+            conn.execute(
+                "INSERT INTO runner.session (id, task_id, org_id, wg_id, state, depth, created_at)"
+                " VALUES (%s, %s, %s, %s, 'working', 0, %s)",
+                (session_id, task_id, ORG, WG, START),
+            )
+
+
+OTHER = "0193000a-0000-7000-8000-0000000000b2"
+
+
+async def held(vms: WorkVms) -> asyncio.Event:
+    """Every later poll of the queue blocks until the queue is woken (`_wake`): a waiting request looks only then."""
+    polled = asyncio.Event()
+
+    async def hold(_seconds: float) -> None:
+        polled.set()
+        await asyncio.Event().wait()
+
+    vms.deps.sleep = hold
+    return polled
+
+
+def test_a_withdrawn_request_ends_device_short_and_gives_its_place_to_the_next(world: World) -> None:
+    """The only slot is held by a working session of another task; a `workvm.request` of the task waits for it. The
+    withdrawal ends it at once with `device_short` (not after `WORKVM_QUEUE_SECONDS`), it leaves the queue and its
+    mirror, `left` is set, and the log names it; nothing of another task is touched."""
+    working(world, (OTHER, TASK_B), (SESSION, TASK))
+
+    async def body(vms: WorkVms) -> list[Any]:
+        await vms.request(session(OTHER, task_id=TASK_B), {})
+        polled = await held(vms)
+        waiting = asyncio.ensure_future(vms.request(session(SESSION, task_id=TASK), {}))
+        await asyncio.wait_for(polled.wait(), 5)
+        found = [len(vms.waiting(TASK)), len(vms.waiting(TASK_B)), vms.booting(TASK)]
+        withdrawn = vms.withdraw(TASK)
+        with pytest.raises(OperationFailed) as ended:
+            await asyncio.wait_for(waiting, 5)
+        await asyncio.wait_for(withdrawn[0].left.wait(), 5)
+        return [*found, len(withdrawn), ended.value.code, ended.value.message, vms.queue, vms.withdraw(TASK)]
+
+    found = world.run(body)
+    assert found == [1, 0, False, 1, "device_short", manager.WITHDRAWN, [], []]
+    with psycopg.connect(world.dsn, autocommit=True) as conn:
+        row = conn.execute("SELECT count(*) FROM runner.workvm_wait").fetchone()
+    assert row is not None
+    assert row[0] == 0
+    assert [line for line in world.logs if "withdrawn" in line] == [
+        f"runner.workvm withdrawn task_id={TASK} requests=1"
+    ]
+
+
+def test_the_views_of_a_task_name_its_vms_starts_calls_and_jobs(world: World) -> None:
+    """`task_vms` lists every live VM of the task (task and session scope, not another task's), `in_flight` sees a
+    request in the queue and an implicit start of the task scope or of a session's own scope, `booting` a granted
+    request, `calls_in` a call in progress, `jobs_running` a running job, and `vm_lock` is the VM's own lock."""
+    world.settings = dataclasses.replace(world.settings, slots=2)
+    working(world, (SESSION, TASK), (OTHER, TASK_B))
+
+    async def body(vms: WorkVms) -> list[Any]:
+        task_vm = (await vms.request(session(SESSION, task_id=TASK), {}))["workvm_id"]
+        child = session(CHILD, task_id=TASK, parent_id=SESSION)
+        own_vm = (await vms.request(child, {"scope": "session"}))["workvm_id"]
+        found: list[Any] = [sorted(vm.id for vm in await vms.task_vms(TASK)) == sorted([task_vm, own_vm])]
+        found.append([vm.id for vm in await vms.task_vms(TASK_B)])
+        rows = await vms.task_vms(TASK)
+        found += [vms.in_flight(TASK, {SESSION}), vms.calls_in(rows), await vms.jobs_running(rows)]
+        starting = cast(dict[tuple[str, str], Any], vms.starting)
+        starting[("task", TASK)] = object()
+        found.append(vms.in_flight(TASK, set()))
+        del starting[("task", TASK)]
+        starting[("session", CHILD)] = object()
+        found += [vms.in_flight(TASK, {CHILD}), vms.in_flight(TASK, {SESSION})]
+        del starting[("session", CHILD)]
+        waiter = manager.Waiter("t1", task_id=TASK, granted=True)
+        vms.queue.append(waiter)
+        found += [vms.in_flight(TASK, set()), vms.booting(TASK), vms.waiting(TASK), vms.booting(TASK_B)]
+        vms.queue.remove(waiter)
+        vms.calls[own_vm] += 1
+        found.append(vms.calls_in(rows))
+        vms.calls[own_vm] -= 1
+        world.helper.jobs["j-000000000001"] = Job(command="sleep 600")
+        found.append(await vms.jobs_running(rows))
+        found.append(vms.vm_lock(task_vm) is vms.vm_lock(task_vm) and vms.vm_lock(task_vm) is not vms.vm_lock(own_vm))
+        return found
+
+    assert world.run(body) == [
+        True,
+        [],
+        False,
+        False,
+        False,
+        True,
+        True,
+        False,
+        True,
+        True,
+        [],
+        False,
+        True,
+        True,
+        True,
+    ]

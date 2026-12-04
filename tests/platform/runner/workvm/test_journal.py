@@ -32,6 +32,7 @@ ROOT = Path(__file__).resolve().parents[4]
 PENDING = "0192f3a4-5b6c-7d8e-9f01-23456789abcd"
 JOB = "j-0123456789ab"
 SESSION_A = "0192f3a4-0000-7000-8000-00000000000a"
+TASK = "0192f3a4-0000-7000-8000-0000000000aa"
 SESSION_B = "0192f3a4-0000-7000-8000-00000000000b"
 Json = dict[str, Any]
 
@@ -41,7 +42,7 @@ def pending(n: int) -> str:
 
 
 def session(session_id: str = SESSION_A) -> LocalSession:
-    return cast(LocalSession, SimpleNamespace(id=session_id, parent_id=None, depth=0))
+    return cast(LocalSession, SimpleNamespace(id=session_id, task_id=TASK, parent_id=None, depth=0))
 
 
 VM = cast(VmRow, SimpleNamespace(id="vm-0a1b2c3d"))
@@ -398,6 +399,9 @@ class FakeEnv:
 
     def log(self, line: str) -> None:
         self.lines.append(line)
+
+    def wall(self) -> float:
+        return 1_000.0
 
 
 @dataclass

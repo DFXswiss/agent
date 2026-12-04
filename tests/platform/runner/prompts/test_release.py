@@ -1,0 +1,826 @@
+"""The release of a main session for a move and the cut of a waiting turn (ADR-631 sections 3 and 6, implementation
+step 2; `agent_runner.prompts.release`).
+
+Every test runs the real decision over the real prompt delivery (`Deliverer`), the real subagent turns (`Turns`), the
+real work VMs (`WorkVms` over the fake Lima of the work VM kit, in the rig's store), the real calls (`Calls`) and the
+real session stop against the fake guest; the hub is the rig's contract-checking fake.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import time
+import uuid
+from dataclasses import dataclass, field
+from datetime import UTC, datetime
+from pathlib import Path
+from types import SimpleNamespace
+from typing import Any
+
+import pytest
+
+from agent_runner.guestlink.client import JournalRecord
+from agent_runner.operations import journal as op_journal
+from agent_runner.operations import records as op_records
+from agent_runner.operations.extensions import OperationFailed
+from agent_runner.prompts import release
+from agent_runner.prompts.release import BUSY, CUTTING, RELEASING, Releaser, Request, Seen, parse_requests
+from agent_runner.reconcile.wire import ResponseInvalid
+from agent_runner.sessions import moving, records
+from agent_runner.sessions.consume import VmJournal
+from agent_runner.subagents import instructions
+from agent_runner.subagents.turns import Turns, continued, kept_parents
+from agent_runner.terminal import attached
+from agent_runner.terminal.requests import PANE_STATES
+from agent_runner.workvm import manager
+from agent_runner.workvm.journal import Calls
+from agent_runner.workvm.manager import WorkVms
+
+from ..reconcile.rig import Env, Rig
+from ..sessions.kit import ORG, OWNER, TASK, WG, session_id
+from ..workvm.kit import Job, World
+from .kit import PKit, PromptGuest, add_prompt, pull, run, setup
+
+OTHER_TASK = "01930004-0000-7000-8000-000000000002"
+MAIN = session_id(1)
+CHILD = session_id(2)
+OTHER = session_id(3)
+
+
+@dataclass
+class ReleaseGuest(PromptGuest):
+    answered: list[tuple[str, dict[str, Any]]] = field(default_factory=list)
+
+    async def answer_pending(self, pending_id: str, answer: dict[str, Any]) -> None:
+        self._call("answer_pending", (pending_id, answer))
+        self.answered.append((pending_id, dict(answer)))
+
+
+@dataclass
+class R:
+    env: Env
+    pk: PKit
+    vms: WorkVms
+    world: World
+    turns: Turns
+    calls: Calls
+    releaser: Releaser
+    polled: asyncio.Event | None = None
+
+    @property
+    def moves(self) -> moving.Moves:
+        return moving.moves_of(self.env.context)
+
+    @property
+    def guest(self) -> ReleaseGuest:
+        assert isinstance(self.pk.guest, ReleaseGuest)
+        return self.pk.guest
+
+    async def local(self, sid: str = MAIN) -> records.LocalSession:
+        return await self.pk.session(sid)
+
+    async def child(self, sid: str = CHILD, state: str = "idle", *, task: str = TASK, parent: str = MAIN) -> str:
+        row = await self.pk.vm()
+        async with self.env.pool.connection() as conn, conn.transaction():
+            await records.insert(
+                conn,
+                session_id=sid,
+                task_id=task,
+                org_id=ORG,
+                wg_id=WG,
+                parent_id=parent,
+                depth=1,
+                owner_id=OWNER,
+                created_at=datetime(2026, 11, 21, 12, 0, tzinfo=UTC),
+            )
+            await records.update(conn, sid, state=state, vm_id=row.id)
+        return sid
+
+    async def sql(self, query: str, *params: Any) -> None:
+        async with self.env.pool.connection() as conn:
+            await conn.execute(query, params)
+
+    async def answers(self) -> list[tuple[str, str]]:
+        return [(body["session_id"], body["outcome"]) for body in await self.pk.kit.of_kind(release.ITEM)]
+
+    def why(self) -> list[str]:
+        return [line.split(" why=")[1] for line in self.pk.lines if " outcome=busy why=" in line]
+
+    async def ask(self, sid: str = MAIN, *, cut: bool = False, prompt: str | None = None, within: int = 60) -> None:
+        body: dict[str, Any] = {"reason": "device_short", "within_s": within, "cut": cut}
+        if prompt is not None:
+            body["prompt_event_id"] = prompt
+        await self.releaser.apply({"capacity_move": {"api": 1}, "sessions": [{"session_id": sid, "release": body}]})
+
+    async def occupy(self) -> None:
+        """The device's only slot is held by a working session of another task."""
+        await self.sql(
+            "INSERT INTO runner.session (id, task_id, org_id, wg_id, state, depth, created_at)"
+            " VALUES (%s, %s, %s, %s, 'working', 0, now())",
+            OTHER,
+            OTHER_TASK,
+            ORG,
+            WG,
+        )
+        other = await self.pk.session(OTHER)
+        await self.vms.request(other, {})
+
+    async def waiting_request(self, sid: str = MAIN) -> asyncio.Future[Any]:
+        """A `workvm.request` of the session that waits in the queue (every later poll blocks until a wake)."""
+        polled = asyncio.Event()
+
+        async def hold(_seconds: float) -> None:
+            polled.set()
+            await asyncio.Event().wait()
+
+        self.vms.deps.sleep = hold
+        waiting = asyncio.ensure_future(self.vms.request(await self.local(sid), {}))
+        await asyncio.wait_for(polled.wait(), 5)
+        return waiting
+
+    async def turn(self, sid: str = MAIN, seq: int = 1) -> str:
+        """The session works on the turn a routed queue prompt started (the guest accepted it)."""
+        event_id = add_prompt(self.env, seq, f"p{seq}")
+        await pull(self.env)
+        await self.pk.route(sid, seq, event_id)
+        await self.pk.journal(sid, state="prompt_accepted", prompt_id=event_id)
+        return event_id
+
+
+async def rig_up(env: Env, tmp: Path, *, state: str = "idle", slots: int = 1) -> R:
+    pk = await setup(env, guest=ReleaseGuest())
+    pk.kit.session_env.wall = time.time  # the store's clock and the runner's are the same host's
+    world = World(dsn="", tmp=tmp)
+    world.settings = world.settings.__class__(**{**world.settings.__dict__, "slots": slots, "queue_seconds": 600})
+    async with env.pool.connection() as conn:
+        await conn.execute(
+            "INSERT INTO runner.workvm_image (name, state, built_at) VALUES (%s, 'ready', now())"
+            " ON CONFLICT DO NOTHING",
+            (world.image,),
+        )
+    vms = WorkVms(world.deps(env.pool))
+    turns = Turns(SimpleNamespace(env=pk.kit.session_env))
+    calls = Calls(vms)
+    releaser = Releaser(pk.kit.session_env, deliverer=pk.deliverer, turns=turns, workvms=vms, calls=calls)
+    await pk.add_session(1, state)
+    return R(env=env, pk=pk, vms=vms, world=world, turns=turns, calls=calls, releaser=releaser)
+
+
+def go(rig: Rig, tmp_path: Path, body: Any, *, state: str = "idle", slots: int = 1) -> None:
+    async def main(env: Env) -> None:
+        r = await rig_up(env, tmp_path, state=state, slots=slots)
+        try:
+            await body(r)
+        finally:
+            await r.releaser.settle()
+            for task in list(r.calls.tasks):
+                await asyncio.wait_for(task, 5)
+
+    run(rig, main)
+
+
+# -- the request ---------------------------------------------------------------------------------------------------
+
+
+def test_requests_are_read_only_from_a_hub_that_sends_capacity_move() -> None:
+    """An older hub (no `capacity_move`) gets nothing new, whatever its sessions carry; a well-formed request is read
+    with its prompt for a cut; a malformed one fails the step (`prompt_event_id` goes with `cut` only, the reason is
+    closed, `within_s` 1-3600, no other key)."""
+    sid, prompt = str(uuid.UUID(int=1)), str(uuid.UUID(int=2))
+    plain = {"reason": "device_short", "within_s": 60, "cut": False}
+    cut = {"reason": "device_short", "within_s": 60, "cut": True, "prompt_event_id": prompt}
+    assert parse_requests({"sessions": [{"session_id": sid, "release": plain}]}) == []
+    sessions = [{"session_id": sid, "release": plain}, {"session_id": prompt}, {"session_id": prompt, "release": cut}]
+    assert parse_requests({"capacity_move": {"api": 1}, "sessions": sessions}) == [
+        Request(sid, "device_short", 60, False, None),
+        Request(prompt, "device_short", 60, True, prompt),
+    ]
+    for wrong in (
+        {**plain, "prompt_event_id": prompt},
+        {**plain, "cut": True},
+        {**plain, "reason": "device_failed"},
+        {**plain, "within_s": 0},
+        {**plain, "within_s": 3601},
+        {**plain, "within_s": True},
+        {**plain, "cut": 1},
+        {**plain, "target": sid},
+    ):
+        with pytest.raises(ResponseInvalid):
+            parse_requests({"capacity_move": {"api": 1}, "sessions": [{"session_id": sid, "release": wrong}]})
+
+
+# -- between turns -------------------------------------------------------------------------------------------------
+
+
+def test_an_idle_main_session_is_released_once_and_ends_stopped_with_device_short(rig: Rig, tmp_path: Path) -> None:
+    """`releasing`: the main session goes `stopping` with `device_short` and its sessions get the leaving mark before
+    the item is written; then it ends `stopped` with `device_short` through the guest's stop. The request is answered
+    once, also when the hub lists it again; the marks go when the sessions ended."""
+
+    async def body(r: R) -> None:
+        await r.child(state="idle")
+        r.moves.refuse(await insert_operation(r, "github.comment", "received"))  # refused by a gate: not open work
+        await r.ask()
+        assert await r.answers() == [(MAIN, RELEASING)]
+        assert r.moves.leaving == {MAIN: TASK, CHILD: TASK}
+        await r.releaser.settle()
+        assert await r.pk.kit.transitions(MAIN) == [("stopping", "device_short"), ("stopped", "device_short")]
+        assert ("control", (MAIN, "stop")) in r.guest.calls
+        await r.ask()
+        assert await r.answers() == [(MAIN, RELEASING)]
+        await r.pk.set_state(CHILD, "stopped")
+        await r.releaser.apply({"capacity_move": {"api": 1}, "sessions": []})
+        assert r.moves.leaving == {}
+        assert r.releaser.answered == set()
+
+    go(rig, tmp_path, body)
+
+
+def test_after_releasing_a_prompt_routed_late_and_a_terminal_start_no_turn(
+    rig: Rig, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A prompt routed while the decision runs waits for the Deliverer's lock, which the decision holds; when it gets
+    it the session is `stopping` already, so it is never handed to the guest. `stopping` has no pane, so a terminal
+    that attaches late finds none (`terminal.requests.PANE_STATES`)."""
+
+    async def body(r: R) -> None:
+        delivering: list[asyncio.Future[None]] = []
+        real = kept_parents
+
+        async def late_prompt(conn: Any) -> set[str]:
+            found = await real(conn)  # the prompt comes after this check
+            event_id = add_prompt(r.env, 1, "late")
+            await pull(r.env)
+            await r.pk.route(MAIN, 1, event_id)
+            delivering.append(asyncio.ensure_future(r.pk.deliverer.advance(MAIN)))
+            await asyncio.sleep(0)
+            return found
+
+        monkeypatch.setattr("agent_runner.prompts.release.kept_parents", late_prompt)
+        await r.ask()
+        await asyncio.wait_for(delivering[0], 5)
+        assert await r.answers() == [(MAIN, RELEASING)]
+        assert r.guest.sent() == []
+        assert (await r.local()).state in ("stopping", "stopped")
+        assert "stopping" not in PANE_STATES
+
+    go(rig, tmp_path, body)
+
+
+@pytest.mark.parametrize(
+    "case",
+    [
+        "terminal",
+        "terminal_since",
+        "open_row",
+        "orchestrator",
+        "accepted_since",
+        "child_working",
+        "instruction_waiting",
+        "kept",
+        "operation",
+        "call",
+        "state",
+        "late",
+    ],
+)
+def test_a_session_that_is_not_free_between_turns_is_busy(rig: Rig, tmp_path: Path, case: str) -> None:
+    """Each condition of section 3 step 2 answers `busy` (named in the log line) and leaves the session as it was."""
+    expected = {
+        "terminal": "terminal",
+        "terminal_since": "terminal",
+        "open_row": "prompt",
+        "orchestrator": "orchestrator",
+        "accepted_since": "prompt",
+        "child_working": "subagent",
+        "instruction_waiting": "subagent",
+        "kept": "kept",
+        "operation": "operation",
+        "call": "workvm",
+        "state": "state",
+        "late": "late",
+    }[case]
+
+    async def body(r: R) -> None:  # noqa: PLR0912 - one branch per case
+        holding = None
+        if case == "terminal":
+            holding = attached.held(MAIN)
+            holding.__enter__()
+        elif case == "terminal_since":
+            r.releaser.seen[MAIN] = Seen(r.env.clock(), time.time(), attached.attaches(MAIN))
+            with attached.held(MAIN):
+                pass
+        elif case == "open_row":
+            event_id = add_prompt(r.env, 1, "open")
+            await pull(r.env)
+            await r.pk.route(MAIN, 1, event_id)
+        elif case == "orchestrator":
+            await r.sql(
+                "INSERT INTO runner.orchestrator (session_id, pairing_id, state, registered_at)"
+                " VALUES (%s, %s, 'registered', now())",
+                MAIN,
+                str(uuid.uuid4()),
+            )
+        elif case == "accepted_since":
+            r.releaser.seen[MAIN] = Seen(r.env.clock(), time.time() - 60, 0)
+            event_id = add_prompt(r.env, 1, "accepted")
+            await pull(r.env)
+            await r.pk.route(MAIN, 1, event_id)
+            await r.sql("UPDATE runner.prompt_delivery SET state = 'accepted' WHERE event_id = %s", event_id)
+        elif case == "child_working":
+            await r.child(state="working")
+        elif case == "instruction_waiting":
+            await r.child(state="idle")
+            async with r.env.pool.connection() as conn:
+                await instructions.add(
+                    conn,
+                    operation_id=str(uuid.uuid4()),
+                    child_id=CHILD,
+                    parent_id=MAIN,
+                    actor_id=None,
+                    created_at=datetime.now(UTC),
+                    delivered_at=datetime.now(UTC),
+                )
+        elif case == "kept":
+            await r.sql(
+                "INSERT INTO runner.turn_retry (session_id, stop_error, failed_at, due_at)"
+                " VALUES (%s, 'overloaded', now(), now())",
+                MAIN,
+            )
+        elif case == "operation":
+            await insert_operation(r, "github.comment", "executing")
+        elif case == "call":
+            r.calls.running[MAIN] = 1
+        elif case == "state":
+            await r.pk.set_state(MAIN, "working")
+        else:
+            r.releaser.seen[MAIN] = Seen(r.env.clock() - 61, time.time(), 0)
+        await r.ask()
+        if holding is not None:
+            holding.__exit__(None, None, None)
+        r.calls.running.pop(MAIN, None)
+        assert await r.answers() == [(MAIN, BUSY)]
+        assert r.why() == [expected]
+        assert r.moves.leaving == {}
+        assert await r.pk.kit.transitions(MAIN) == []
+
+    go(rig, tmp_path, body, state="working" if case == "state" else "idle")
+
+
+def test_the_decision_does_not_consume_the_record_of_attaches_the_idle_suspension_reads(
+    rig: Rig, tmp_path: Path
+) -> None:
+    """A terminal attached and left before the decision: the decision says `busy` (it attached since the request was
+    read) and the idle suspension still sees the attach afterwards (`attached.touched`)."""
+
+    async def body(r: R) -> None:
+        r.releaser.seen[MAIN] = Seen(r.env.clock(), time.time(), attached.attaches(MAIN))
+        with attached.held(MAIN):
+            pass
+        await r.ask()
+        assert (await r.answers(), r.why()) == ([(MAIN, BUSY)], ["terminal"])
+        assert MAIN in attached.touched()
+
+    go(rig, tmp_path, body)
+
+
+def test_a_held_lock_or_a_start_in_flight_is_busy_at_once_and_never_waited_for(rig: Rig, tmp_path: Path) -> None:
+    """The Deliverer's lock of the main session, a subagent's `Turns.lock` (an instruction being handed over) and a
+    work VM's lock are each looked at, never waited for: the decision answers `busy` at once while the lock stays
+    held. A start of the task in the queue is `busy` as well, and so is a running job (also one started with
+    `wait_seconds` 0). The device's `slot_lock` is never taken: held by someone else, the session is still released."""
+
+    async def body(r: R) -> None:
+        await r.child(state="idle")
+        vm = (await r.vms.request(await r.local(), {}))["workvm_id"]
+        found = []
+        for lock in (r.pk.deliverer.lock(MAIN), r.turns.lock(CHILD), r.vms.vm_lock(vm)):
+            async with lock:
+                await asyncio.wait_for(r.ask(), 2)
+            found.append(r.why()[-1])
+            r.releaser.answered.clear()
+        r.vms.queue.append(manager.Waiter("t", task_id=TASK))
+        await r.ask()
+        r.vms.queue.clear()
+        r.releaser.answered.clear()
+        r.world.helper.jobs["j-000000000001"] = Job(command="sleep 600")
+        await r.ask()
+        r.world.helper.jobs.clear()
+        r.releaser.answered.clear()
+        r.vms.calls[vm] += 1  # a tool call in progress in the task VM
+        await r.ask()
+        r.vms.calls[vm] -= 1
+        r.releaser.answered.clear()
+        found += r.why()[-3:]
+        async with r.vms.slot_lock:
+            await asyncio.wait_for(r.ask(), 2)
+        assert found == ["locked", "locked", "locked", "workvm", "workvm", "workvm"]
+        assert (await r.answers())[-1] == (MAIN, RELEASING)
+
+    go(rig, tmp_path, body)
+
+
+def test_a_request_for_a_session_this_device_does_not_run_or_that_ends_gets_no_answer(rig: Rig, tmp_path: Path) -> None:
+    async def body(r: R) -> None:
+        await r.ask(str(uuid.uuid4()))
+        await r.child(state="idle")
+        await r.ask(CHILD)
+        await r.pk.set_state(MAIN, "stopping")
+        await r.ask()
+        assert await r.answers() == []
+
+    go(rig, tmp_path, body)
+
+
+# -- the cut -------------------------------------------------------------------------------------------------------
+
+
+def test_a_turn_that_waits_for_its_work_vm_is_cut(rig: Rig, tmp_path: Path) -> None:
+    """The turn the queue prompt started waits for its `workvm.request`; nothing with an effect happened. `cutting`:
+    the session goes `stopping` with `device_short`, its request leaves the queue with `device_short` (the slot goes to
+    the others), the turn is interrupted, then the session ends `stopped` with `device_short`. From then on every call
+    and operation of the task's sessions is refused."""
+
+    async def body(r: R) -> None:
+        await r.occupy()
+        prompt = await r.turn()
+        waiting = await r.waiting_request()
+        await r.ask(cut=True, prompt=prompt)
+        with pytest.raises(OperationFailed) as withdrawn:
+            await asyncio.wait_for(waiting, 5)
+        assert withdrawn.value.code == "device_short"
+        assert (await r.answers(), r.vms.queue) == ([(MAIN, CUTTING)], [])
+        assert ("control", (MAIN, "interrupt")) in r.guest.calls
+        await r.releaser.settle()
+        assert (await r.pk.kit.transitions(MAIN))[-2:] == [("stopping", "device_short"), ("stopped", "device_short")]
+        assert r.moves.closed(TASK, MAIN)
+        assert r.moves.refuses(str(uuid.uuid4()), MAIN)
+        assert r.moves.gated == set()
+        session = await r.local()
+        task = r.calls.spawn(
+            r.pk.kit.session_env, await r.pk.vm(), session, pending_id=str(uuid.uuid4()), tool="workvm_exec",
+            arguments={"command": "true"},
+        )  # fmt: skip
+        assert task is not None
+        await asyncio.wait_for(task, 5)
+        assert r.guest.answered[-1][1] == {
+            "status": "error",
+            "error": {"error": "unavailable", "message": moving.MOVING},
+        }
+
+    go(rig, tmp_path, body, state="idle")
+
+
+@pytest.mark.parametrize(
+    "case",
+    [
+        "platform_prompt",
+        "typed_prompt",
+        "other_prompt",
+        "unknown_turn",
+        "effect",
+        "operation",
+        "held_operation",
+        "child_working",
+        "no_start",
+        "booting",
+        "call",
+        "kept",
+        "orchestrator",
+        "not_working",
+        "terminal",
+        "locked",
+        "late",
+    ],
+)
+def test_a_turn_that_is_not_free_to_cut_is_busy_and_the_gate_opens_again(  # noqa: PLR0915 - one branch per case
+    rig: Rig, tmp_path: Path, case: str
+) -> None:
+    """Each condition of section 6 step 3.2 answers `busy` (named in the log line); the turn goes on, its request still
+    waits, and the gate is open again."""
+    expected = {
+        "platform_prompt": "platform_prompt",
+        "typed_prompt": "typed_prompt",
+        "other_prompt": "turn",
+        "unknown_turn": "turn",
+        "effect": "effect",
+        "operation": "operation",
+        "held_operation": "operation",
+        "child_working": "subagent",
+        "no_start": "no_start",
+        "booting": "no_start",
+        "call": "workvm",
+        "kept": "kept",
+        "orchestrator": "orchestrator",
+        "not_working": "state",
+        "terminal": "terminal",
+        "locked": "locked",
+        "late": "late",
+    }[case]
+
+    async def body(r: R) -> None:  # noqa: PLR0912, PLR0915 - one branch per case
+        await r.occupy()
+        prompt = await r.turn()
+        asked = prompt
+        holding: Any = None
+        if case == "orchestrator":
+            await r.sql(
+                "INSERT INTO runner.orchestrator (session_id, pairing_id, state, registered_at)"
+                " VALUES (%s, %s, 'registered', now())",
+                MAIN,
+                str(uuid.uuid4()),
+            )
+        elif case == "not_working":
+            await r.pk.journal(MAIN, state="idle")
+        elif case == "terminal":
+            holding = attached.held(MAIN)
+            holding.__enter__()
+        elif case == "locked":
+            await r.pk.deliverer.lock(MAIN).acquire()
+        elif case == "late":
+            r.releaser.seen[MAIN] = Seen(r.env.clock() - 61, time.time(), 0)
+        if case == "platform_prompt":
+            platform = str(uuid.uuid4())
+            await r.sql(
+                "INSERT INTO runner.platform_prompt (prompt_id, session_id, cause) VALUES (%s, %s, 'credit')",
+                platform,
+                MAIN,
+            )
+            await r.pk.journal(MAIN, state="prompt_accepted", prompt_id=platform)
+            asked = platform
+        elif case == "typed_prompt":
+            asked = str(uuid.uuid4())
+            await r.pk.journal(MAIN, state="prompt_accepted", prompt_id=asked)
+        elif case == "other_prompt":
+            asked = str(uuid.uuid4())
+        elif case == "unknown_turn":
+            r.moves.turns.clear()  # a daemon that restarted during the turn
+        elif case == "effect":
+            r.moves.effect(TASK, time.time())
+        elif case == "operation":
+            await insert_operation(r, "github.push", "failed")
+        elif case == "held_operation":
+            await insert_operation(r, "test.run", "received")
+        elif case == "child_working":
+            await r.child(state="working")
+        elif case == "call":
+            r.calls.running[MAIN] = 1
+        elif case == "kept":
+            await r.sql(
+                "INSERT INTO runner.turn_retry (session_id, stop_error, failed_at, due_at)"
+                " VALUES (%s, 'overloaded', now(), now())",
+                MAIN,
+            )
+        waiting = None if case == "no_start" else await r.waiting_request()
+        if case == "booting":
+            r.vms.queue[0].granted = True
+        await asyncio.wait_for(r.ask(cut=True, prompt=asked), 5)
+        r.calls.running.pop(MAIN, None)
+        if case == "terminal":
+            holding.__exit__(None, None, None)
+        elif case == "locked":
+            r.pk.deliverer.lock(MAIN).release()
+        assert await r.answers() == [(MAIN, BUSY)]
+        assert r.why() == [expected]
+        assert r.moves.gated == set()
+        assert not r.moves.closed(TASK, MAIN)
+        assert (await r.local()).state == ("idle" if case == "not_working" else "working")
+        if waiting is not None:
+            assert not waiting.done()
+            waiting.cancel()
+            await asyncio.gather(waiting, return_exceptions=True)
+
+    go(rig, tmp_path, body)
+
+
+def test_operations_of_class_read_refused_or_rejected_and_the_waiting_request_do_not_keep_a_turn(
+    rig: Rig, tmp_path: Path
+) -> None:
+    """Since the turn began the session read an issue, had a push rejected and a commit denied (refused before any
+    effect), the gate refused one, and its `workvm.request` executes while its start waits: the turn is cut."""
+
+    async def body(r: R) -> None:
+        await r.occupy()
+        prompt = await r.turn()
+        await insert_operation(r, "github.get_issue", "succeeded")
+        await insert_operation(r, "github.push", "rejected")
+        await insert_operation(r, "github.commit", "denied")
+        refused = await insert_operation(r, "github.comment", "received")
+        r.moves.refuse(refused)
+        await insert_operation(r, "workvm.request", "executing")
+        waiting = await r.waiting_request()
+        await r.ask(cut=True, prompt=prompt)
+        assert await r.answers() == [(MAIN, CUTTING)]
+        with pytest.raises(OperationFailed):
+            await asyncio.wait_for(waiting, 5)
+
+    go(rig, tmp_path, body)
+
+
+def test_a_call_and_an_operation_that_begin_during_the_decision_are_refused_by_the_gate(
+    rig: Rig, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """While the cut decision checks, a `workvm_exec` and a `github.comment` of the task arrive: the call is answered
+    `unavailable` with `MOVING`, the operation is remembered as refused and not counted, and the decision still goes
+    on - here to `busy` (an earlier call of the turn ran), after which the gate is open again."""
+
+    async def body(r: R) -> None:
+        await r.occupy()
+        prompt = await r.turn()
+        r.moves.effect(TASK, time.time())  # an earlier call of the turn ran: the decision ends `busy`
+        waiting = await r.waiting_request()
+        real = continued
+        arrived: list[Any] = []
+
+        async def arrive(conn: Any) -> set[str]:
+            session = await r.local()
+            arrived.append(
+                r.calls.spawn(
+                    r.pk.kit.session_env,
+                    await r.pk.vm(),
+                    session,
+                    pending_id=str(uuid.uuid4()),
+                    tool="workvm_exec",
+                    arguments={"command": "true"},
+                )
+            )
+            arrived.append(await journal_operation(r, "github.comment"))
+            return await real(conn)
+
+        monkeypatch.setattr("agent_runner.prompts.release.continued", arrive)
+        await r.ask(cut=True, prompt=prompt)
+        await asyncio.wait_for(arrived[0], 5)
+        assert r.guest.answered[0][1]["error"] == {"error": "unavailable", "message": moving.MOVING}
+        assert arrived[1] in r.moves.refused
+        assert (await r.answers(), r.why()) == ([(MAIN, BUSY)], ["effect"])
+        assert not r.moves.closed(TASK, MAIN)
+        waiting.cancel()
+        await asyncio.gather(waiting, return_exceptions=True)
+
+    go(rig, tmp_path, body)
+
+
+def test_the_journal_remembers_the_turn_of_a_main_session_only(rig: Rig, tmp_path: Path) -> None:
+    """The guest's `prompt_accepted` of a main session is its running turn (prompt, reason, store time); a subagent's
+    turns come from its main agent and are never cut, so none is kept for it."""
+
+    async def body(r: R) -> None:
+        before = time.time() - 1
+        prompt = await r.turn()
+        await r.child(state="idle")
+        await r.pk.journal(CHILD, state="prompt_accepted", prompt_id=str(uuid.uuid4()))
+        turn = r.moves.turns[MAIN]
+        assert (turn.prompt_id, turn.reason, turn.at > before) == (prompt, None, True)
+        assert CHILD not in r.moves.turns
+        await r.pk.journal(MAIN, state="prompt_accepted", prompt_id=7)
+        assert (r.moves.turns[MAIN].prompt_id, r.moves.turns[MAIN].reason) == (None, "typed_prompt")
+
+    go(rig, tmp_path, body)
+
+
+def test_the_cut_of_a_turn_ends_even_without_a_withdrawn_request_leaving_in_time(
+    rig: Rig, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The wait for the withdrawn requests is bounded (`WITHDRAW_S`): a request that does not leave in time does not
+    hold the cut."""
+
+    async def body(r: R) -> None:
+        await r.occupy()
+        prompt = await r.turn()
+        r.vms.queue.append(manager.Waiter("stuck", task_id=TASK))
+        monkeypatch.setattr(release, "WITHDRAW_S", 0.01)
+        await r.ask(cut=True, prompt=prompt)
+        assert await r.answers() == [(MAIN, CUTTING)]
+        assert r.vms.queue[0].withdrawn
+
+    go(rig, tmp_path, body)
+
+
+def test_an_end_that_fails_leaves_the_session_stopping_and_is_logged(rig: Rig, tmp_path: Path) -> None:
+    async def body(r: R) -> None:
+        async def broken(_sid: str) -> bool:
+            raise RuntimeError("store gone")
+
+        r.releaser.end = broken
+        await r.ask()
+        await r.releaser.settle()
+        assert (await r.local()).state == "stopping"
+        assert any(line.endswith(f"release_end_failed session_id={MAIN} error=RuntimeError") for line in r.pk.lines)
+
+    go(rig, tmp_path, body)
+
+
+def test_a_failing_transition_takes_the_leaving_mark_back(
+    rig: Rig, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    async def body(r: R) -> None:
+        async def refused(*_args: Any, **_kwargs: Any) -> None:
+            raise RuntimeError("no")
+
+        monkeypatch.setattr("agent_runner.sessions.records.advance", refused)
+        with pytest.raises(RuntimeError):
+            await r.ask()
+        assert r.moves.leaving == {}
+        assert not r.pk.deliverer.lock(MAIN).locked()
+
+    go(rig, tmp_path, body)
+
+
+def test_a_device_without_work_vms_or_subagents_decides_as_well(rig: Rig, tmp_path: Path) -> None:
+    """Without `WorkVms` and without the subagent controller only the other conditions count: a session between
+    turns is released, and a turn is never cut (there is no start to wait for)."""
+
+    async def body(r: R) -> None:
+        bare = Releaser(r.pk.kit.session_env, deliverer=r.pk.deliverer, turns=None, workvms=None, calls=Calls(None))
+        prompt = await r.turn()
+        await bare.handle(Request(MAIN, "device_short", 60, True, prompt))
+        assert r.why() == ["no_start"]
+        await r.pk.journal(MAIN, state="idle")
+        await bare.handle(Request(OTHER, "device_short", 60, False, None))
+        bare.answered.clear()
+        await bare.handle(Request(MAIN, "device_short", 60, False, None))
+        await bare.settle()
+        assert await r.answers() == [(MAIN, BUSY), (MAIN, RELEASING)]
+
+    go(rig, tmp_path, body)
+
+
+def test_the_releaser_is_built_once_per_daemon_and_the_step_skips_a_state_without_desired(
+    rig: Rig, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """`releaser_for` builds the releaser over the daemon's delivery, subagent turns, work VMs and calls once; the
+    reconcile step 62 runs it with the desired state and skips a run without one."""
+    from agent_runner.prompts import reconcile as step  # noqa: PLC0415
+    from agent_runner.subagents import controller  # noqa: PLC0415
+    from agent_runner.workvm import journal as workvm_journal  # noqa: PLC0415
+    from agent_runner.workvm import service  # noqa: PLC0415
+
+    async def body(r: R) -> None:
+        monkeypatch.setattr(service, "workvms_for", lambda _context: r.vms)
+        monkeypatch.setattr(workvm_journal, "calls_for", lambda _context: r.calls)
+        monkeypatch.setattr(controller, "controller_for", lambda _context: None)
+        built = release.releaser_for(r.env.context)
+        assert built is not None
+        assert release.releaser_for(r.env.context) is built
+        assert (built.deliverer, built.turns, built.workvms, built.calls) == (r.pk.deliverer, None, r.vms, r.calls)
+        await step.release_step(SimpleNamespace(desired=None, context=r.env.context))  # type: ignore[arg-type]
+        await step.release_step(
+            SimpleNamespace(desired={"capacity_move": {"api": 1}, "sessions": []}, context=r.env.context)  # type: ignore[arg-type]
+        )
+        delattr(r.env.context, release.ATTRIBUTE)
+        monkeypatch.setattr(controller, "controller_for", lambda _context: SimpleNamespace(turns=r.turns))
+        rebuilt = release.releaser_for(r.env.context)
+        assert rebuilt is not None
+        assert rebuilt.turns is r.turns
+        bare = SimpleNamespace(identity=None)  # not enrolled: no delivery
+        assert release.releaser_for(bare) is None
+        assert [item.order for item in step.STEPS] == [60, 62]
+        await step.release_step(SimpleNamespace(desired={"sessions": []}, context=bare))  # type: ignore[arg-type]
+
+    go(rig, tmp_path, body)
+
+
+# -- helpers -------------------------------------------------------------------------------------------------------
+
+
+async def insert_operation(r: R, op_type: str, state: str, sid: str = MAIN) -> str:
+    """A row of `runner.operation` of the session recorded now (since the turn began)."""
+    operation_id = str(uuid.uuid4())
+    row = await r.pk.vm()
+    async with r.env.pool.connection() as conn:
+        await op_records.insert(
+            conn,
+            operation_id=operation_id,
+            pending_id=str(uuid.uuid4()),
+            session_id=sid,
+            task_id=TASK,
+            wg_id=WG,
+            org_id=ORG,
+            vm_id=row.id,
+            op_type=op_type,
+            params={},
+            requested_at="2026-11-21T12:00:00.000Z",
+            idempotency_key=None,
+            local_error=None,
+            actor_id=None,
+        )
+        if state != "received":
+            await conn.execute("UPDATE runner.operation SET state = %s WHERE id = %s", (state, operation_id))
+    return operation_id
+
+
+async def journal_operation(r: R, op_type: str, sid: str = MAIN) -> str:
+    """An `operation.request` of the session through the real journal handler."""
+    operation_id = str(uuid.uuid4())
+    body = {
+        "pending_id": str(uuid.uuid4()),
+        "operation_id": operation_id,
+        "type": op_type,
+        "params": {},
+        "requested_at": "2026-11-21T12:00:00.000Z",
+        "local_check": "passed",
+    }
+    record = JournalRecord(seq=900, ts="2026-11-21T12:00:01.000Z", session_id=sid, kind=op_journal.KIND, body=body)
+    reader = VmJournal(r.pk.kit.session_env, await r.pk.vm(), handlers=op_journal.HANDLERS)
+    await reader.handle([record])
+    return operation_id
