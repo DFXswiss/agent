@@ -100,7 +100,7 @@ describe('readInvolvement', () => {
       tasks_truncated: false,
     }));
     const found = await readInvolvement(t.context, t.org, t.wg, { link });
-    expect([found.unverified, found.truncated]).toEqual([0, false]);
+    expect([found.unverified, found.truncated, found.older]).toEqual([0, false, false]);
     expect(found.tasks.map((task) => [task.taskId, task.state, task.roles, task.firstAt, task.lastAt])).toEqual([
       [TASK, 'idle', ['created', 'reviewed'], at(1), at(3)],
       [OTHER, null, ['pushed', 'read'], at(4), at(4)],
@@ -234,7 +234,13 @@ describe('readInvolvement', () => {
       tasks: [],
       unverified: 0,
       truncated: false,
+      older: false,
     });
+    // a hub without the route answers 404 for every epoch: no involvement recorded there
+    t.client.on(route(t, link.tag), () => {
+      throw new HubError('not_found', 404);
+    });
+    expect(await readInvolvement(t.context, t.org, t.wg, { ref: REF })).toMatchObject({ tasks: [], older: true });
   });
 });
 

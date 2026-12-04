@@ -9,7 +9,9 @@
 //   a row that does not open or does not fit the row shape is left out and counted (`unverified`). A link in an answer
 //   is an entry too (`openLink`): a person's link `linked`, a device's link `created` unless a row of its session says
 //   so. The hub answers a tag nothing names with the empty form; an older hub without the route (`404`) gives nothing
-//   but the link the row already holds. Any other failure is thrown. `truncated`: the hub cut a list.
+//   but the link the row already holds (`older` when every read was such a `404`). Any other failure is thrown.
+//   `truncated`: the hub cut a list. The answer covers the workgroup `wg` only; the tool's `pr show` reads every
+//   workgroup the person may read.
 // - The tasks come in the order of their first entry (a link's task first), each with its roles, first and last time,
 //   the people who asked it and every session the hub names for it (main sessions and the subagents under them) with
 //   the roles of that session; entries of no listed session (a person's, an older hub's) are `unplaced`. A review
@@ -80,6 +82,8 @@ export interface Involvement {
   readonly unverified: number;
   /** The hub cut a list: the answer is incomplete. */
   readonly truncated: boolean;
+  /** Every read was answered `404`: a hub without the route, which records no involvement. */
+  readonly older: boolean;
 }
 
 /** What to read: the pull request of a link (the rows of the views) or one named by its address. */
@@ -127,13 +131,13 @@ async function openEntry(place: Place, row: Record<string, unknown>): Promise<En
   };
 }
 
-/** The hub's answer for one tag; an older hub without the route answers nothing (module comment). */
+/** The hub's answer for one tag; null from an older hub without the route (module comment). */
 async function answerOf(
   context: TasksContext,
   wg: string,
   epoch: number,
   tag: string,
-): Promise<Record<string, unknown>> {
+): Promise<Record<string, unknown> | null> {
   try {
     const body = await context.client.request(
       'GET',
@@ -144,7 +148,7 @@ async function answerOf(
     }
     return body;
   } catch (error) {
-    if (error instanceof HubError && error.code === 'not_found') return { involved: [], tasks: [] };
+    if (error instanceof HubError && error.code === 'not_found') return null;
     throw error;
   }
 }
@@ -220,9 +224,13 @@ export async function readInvolvement(
   const hubTasks = new Map<unknown, Record<string, unknown>>();
   let unverified = 0;
   let truncated = false;
+  let answered = 0;
   if ('link' in target) links.set(`${target.link.epoch}/${target.link.tag}`, target.link);
-  for (const place of await places(context, org, wg, target)) {
+  const read = await places(context, org, wg, target);
+  for (const place of read) {
     const answer = await answerOf(context, wg, place.epoch, place.tag);
+    if (answer === null) continue;
+    answered += 1;
     if (isLinkRow(answer.link)) {
       const link = await openLink(context.store, org, wg, place.epoch, place.tag, answer.link);
       links.set(`${place.epoch}/${place.tag}`, link);
@@ -262,7 +270,7 @@ export async function readInvolvement(
       unplaced: mine.filter((entry) => entry.sessionId === null || !listed.has(entry.sessionId)),
     };
   });
-  return { tasks, unverified, truncated };
+  return { tasks, unverified, truncated, older: read.length > 0 && answered === 0 };
 }
 
 /**

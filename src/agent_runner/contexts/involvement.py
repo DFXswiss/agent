@@ -168,9 +168,10 @@ async def _retry(env: ContextEnv, touch: Touch, why: str, *, capped: bool = True
     (`capped` False) until `RESOLVE_WINDOW` ends (`register`)."""
     if capped and touch.attempts + 1 >= MAX_ATTEMPTS:
         return await _state(env, touch, "refused", f"pr_involvement_refused gave_up {why}")
-    next_at = env.now() + timedelta(seconds=retry_delay(touch.attempts))
+    # the wait and the failures keep counts of their own: a long wait never uses up the retries of a failing hub
+    next_at = env.now() + timedelta(seconds=retry_delay(touch.attempts if capped else touch.waits))
     async with env.sessions.transaction() as conn:
-        await store.involvement_state(conn, touch.operation_id, "pending", next_at=next_at)
+        await store.involvement_state(conn, touch.operation_id, "pending", next_at=next_at, waited=not capped)
     env.line(f"pr_involvement_retry operation_id={touch.operation_id} {why}")
     return "retry"
 

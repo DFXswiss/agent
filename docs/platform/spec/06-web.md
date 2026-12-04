@@ -1189,8 +1189,9 @@ of its VM and **"Watch live"**, which opens the session's **Browser** tab. The o
   "The linked task", its title stands in the row already), its roles, and under it the main sessions and subagents the
   hub names with model and their own roles - "Review 1", "Review 2" per reviewing session, "Pushed after a review".
   Rows that do not verify are counted, a list the hub cut says so. "Who worked on a pull request?" of the workgroup
-  view shows the same for any pasted address, also of a pull request without a link, and says when no platform task
-  or session worked on it.
+  view shows the same for any pasted address, also of a pull request without a link, and says when no task or session
+  of this workgroup worked on it (the tool's `pr show` reads every workgroup the person may read), or that the hub does
+  not record it yet (every read answered `404`).
 - **Feedback.** "Conflicts fixed, branch updated (merge commit …)" once the task's verified operation events hold a
   succeeded `github.push` to the pull request's head branch of a commit made by `github.commit` with `merge: true`
   (`core/pulls/fixed.ts`); the state is then read again until it shows the merge commit as head.

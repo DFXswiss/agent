@@ -159,13 +159,17 @@ def test_a_push_waits_for_its_pull_request(rig: Rig) -> None:
         assert await involvement.round(ck.contexts) == 2
         assert await states(ck) == {push: "pending", old: "skipped"}
         assert any(f"pr_involvement_retry operation_id={push} no_pull_request" in line for line in ck.lines)
-        # the wait is no failure: past MAX_ATTEMPTS it still waits until the window ends
+        # the wait is no failure: it counts waits, never attempts, however long it lasts
         async with ck.contexts.sessions.transaction() as conn:
             await conn.execute(
-                "UPDATE runner.context_pr_involvement SET next_at = NULL, attempts = %s", (involvement.MAX_ATTEMPTS,)
+                "UPDATE runner.context_pr_involvement SET next_at = NULL, waits = %s", (involvement.MAX_ATTEMPTS,)
             )
         assert await involvement.round(ck.contexts) == 1
-        assert (await states(ck))[push] == "pending"
+        async with ck.contexts.sessions.transaction() as conn:
+            cur = await conn.execute(
+                "SELECT state, attempts, waits FROM runner.context_pr_involvement WHERE operation_id = %s", (push,)
+            )
+            assert await cur.fetchone() == ("pending", 0, involvement.MAX_ATTEMPTS + 1)
         # the pull request of the branch, opened by another task of this device; due again after the backoff
         await op(
             ck,
@@ -176,7 +180,13 @@ def test_a_push_waits_for_its_pull_request(rig: Rig) -> None:
         )
         async with ck.contexts.sessions.transaction() as conn:
             await conn.execute("UPDATE runner.context_pr_involvement SET next_at = NULL")
+        # after the long wait one failure of the hub is retried, not given up
+        ck.hub.errors = [transport_error()]
         assert await involvement.round(ck.contexts) == 2
+        assert (await states(ck))[push] == "pending"
+        async with ck.contexts.sessions.transaction() as conn:
+            await conn.execute("UPDATE runner.context_pr_involvement SET next_at = NULL")
+        assert await involvement.round(ck.contexts) == 1
         assert roles(ck)[push] == (session_id(1), tag(7), "pushed")
         # a rebase that found the branch up to date moved nothing
         still = await op(

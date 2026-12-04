@@ -620,6 +620,7 @@ class Touch:
     result: dict[str, Any]
     created_at: datetime
     attempts: int
+    waits: int
 
 
 async def involvement_work(conn: AsyncConnection[Any], at: datetime, limit: int = 50) -> list[Touch]:
@@ -630,7 +631,7 @@ async def involvement_work(conn: AsyncConnection[Any], at: datetime, limit: int 
         "SELECT o.id::text AS operation_id, o.session_id::text AS session_id, o.task_id::text AS task_id,"
         " o.wg_id::text AS wg_id, o.type, o.params,"
         " CASE WHEN jsonb_typeof(o.result) = 'object' THEN o.result ELSE '{}'::jsonb END AS result, o.created_at,"
-        " COALESCE(i.attempts, 0) AS attempts"
+        " COALESCE(i.attempts, 0) AS attempts, COALESCE(i.waits, 0) AS waits"
         " FROM runner.operation o LEFT JOIN runner.context_pr_involvement i ON i.operation_id = o.id"
         " WHERE o.type = ANY(%s) AND o.state = 'succeeded' AND o.org_id IS NOT NULL"
         " AND (i.operation_id IS NULL OR (i.state = 'pending' AND (i.next_at IS NULL OR i.next_at <= %s)))"
@@ -680,13 +681,21 @@ async def read_before(conn: AsyncConnection[Any], touch: Touch, repo: str, numbe
 
 
 async def involvement_state(
-    conn: AsyncConnection[Any], operation_id: str, state: str, *, next_at: datetime | None = None
+    conn: AsyncConnection[Any],
+    operation_id: str,
+    state: str,
+    *,
+    next_at: datetime | None = None,
+    waited: bool = False,
 ) -> None:
-    """The registration's state (`pending` counts an attempt)."""
+    """The registration's state: `pending` counts a failed attempt, or with `waited` one more wait for the pull request
+    of a branch (the two never share a count)."""
+    failed = 1 if state == "pending" and not waited else 0
     await conn.execute(
-        "INSERT INTO runner.context_pr_involvement (operation_id, state, attempts, next_at)"
-        " VALUES (%s, %s, %s, %s)"
+        "INSERT INTO runner.context_pr_involvement (operation_id, state, attempts, waits, next_at)"
+        " VALUES (%s, %s, %s, %s, %s)"
         " ON CONFLICT (operation_id) DO UPDATE SET state = EXCLUDED.state, next_at = EXCLUDED.next_at,"
-        " attempts = runner.context_pr_involvement.attempts + EXCLUDED.attempts, updated_at = now()",
-        (operation_id, state, 1 if state == "pending" else 0, next_at),
+        " attempts = runner.context_pr_involvement.attempts + EXCLUDED.attempts,"
+        " waits = runner.context_pr_involvement.waits + EXCLUDED.waits, updated_at = now()",
+        (operation_id, state, failed, 1 if waited else 0, next_at),
     )

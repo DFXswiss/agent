@@ -841,7 +841,9 @@ describe('Who worked on it (ADR-650)', () => {
     // a pull request no platform task touched says so
     fireEvent.change(input, { target: { value: 'https://github.com/Org/App/pull/7' } });
     fireEvent.click(within(lookup).getByTestId('pulls.involved.lookup.submit'));
-    expect(await within(lookup).findByTestId('pulls.involved.none')).toHaveTextContent('No platform task or session');
+    const none = await within(lookup).findByTestId('pulls.involved.none');
+    expect(none).toHaveTextContent('No task or session of this workgroup');
+    expect(none).toHaveAttribute('data-older', 'no');
     expect(within(lookup).queryByTestId('pulls.involved.lookup.invalid')).toBeNull();
     // one a session commented on without a link: its task with its title
     const comment = await row(t, tag, TASK, DEVICE, 'commented', '2026-12-04T10:05:00.000Z');
@@ -851,5 +853,12 @@ describe('Who worked on it (ADR-650)', () => {
     const task = await within(lookup).findByTestId('pulls.involved.task');
     expect(within(task).getByTestId('pulls.involved.task-link')).toHaveTextContent('Release notes');
     expect(within(task).getByTestId('pulls.involved.roles')).toHaveTextContent('Commented');
+    // a hub without the route records nothing: it says so instead of "nobody"
+    t.client.on(route, () => {
+      throw new HubError('not_found', 404);
+    });
+    fireEvent.click(within(lookup).getByTestId('pulls.involved.lookup.submit'));
+    await waitFor(() => expect(within(lookup).getByTestId('pulls.involved.none')).toHaveAttribute('data-older', 'yes'));
+    expect(within(lookup).getByTestId('pulls.involved.none')).toHaveTextContent('does not record yet');
   });
 });
