@@ -85,8 +85,10 @@ Both are derived from the current inputs of the hub only (no history; every hub 
   samples of the task's work VMs) plus everything already booked on it.
 - **Booked** on a device is, across all workgroups, every open `release_requested` mark whose target it is (section
   3) and every main session a move created there that has no VM yet. The job and the prompt path read the bookings
-  and write their own mark under one lock, as `failover.sweep` does (the global audit lock first, then the task and
-  session rows `FOR UPDATE SKIP LOCKED`), so no round and no hub process counts the same room twice.
+  and write their own mark under the global audit lock, taken first: the job then takes the task and session rows
+  `FOR UPDATE SKIP LOCKED` as `failover.sweep` does; the prompt path (`agent_hub/tasks/service.py` `add_prompt`,
+  which locks the task row at `service.py:513`) takes the audit lock before `lock_task` and waits instead of skipping.
+  So no round and no hub process counts the same room twice.
 
 ### 2. What may move
 
@@ -113,9 +115,12 @@ A move therefore uses a request of its own:
 
 1. The hub sets the mark `release_requested` on the session row (its time and the chosen target; not a state: the
    session keeps its state) and lists it to the device with
-   `release: {reason: "device_short", within_s: RELEASE_TIMEOUT}`. While the mark is set, the hub holds back new
-   prompts for the session (stored as today) and refuses new operations of the task's sessions with a retryable
-   answer that the task is moving.
+   `release: {reason: "device_short", within_s: RELEASE_TIMEOUT}`. While the mark is set, and while the session is
+   `stopping` with reason `device_short`, the hub holds back new prompts for the session: `add_prompt` stores them as
+   today but creates no session - its branch that creates a new main session at once for a main session in `ENDING`
+   (`agent_hub/tasks/service.py:517`, `agent_hub/sessions/derive.py:38`) is switched off for this case, so only the
+   end of the session (step 4) creates the next one. It also refuses new operations of the task's sessions with a
+   retryable answer that the task is moving.
 2. The device decides under, in this order, the `Deliverer.lock` of the main session
    (`agent_runner/prompts/deliver.py:243`, which serialises the delivery of its prompts), the `Turns.lock` of every
    live subagent of the task (`agent_runner/subagents/turns.py:131`, under which an instruction is handed to a child;
@@ -138,32 +143,40 @@ A move therefore uses a request of its own:
      pause or a due turn retry);
    - `within_s` has not passed since the device read the request.
    With `releasing`, still under the locks, it moves the main session to `stopping` with reason `device_short` (the
-   Deliverer and `Turns` refuse a session in that state, `ENDING`, `turns.py:67`, so no prompt, no instruction and no
-   typed turn starts after the decision), marks the task's work VM scopes as leaving (new calls, jobs and starts are
+   Deliverer refuses a session in that state, `ENDED`, `agent_runner/prompts/deliver.py:142`; `Turns` refuses its
+   children, `ENDING`, `turns.py:67`; and a typed turn is not taken, `PANE_STATES` has no `stopping`,
+   `agent_runner/terminal/requests.py:68` - so no prompt, no instruction and no typed turn starts after the
+   decision), marks the task's work VM scopes as leaving (new calls, jobs and starts are
    refused with the message that the task moves), sends `session.release {session_id, outcome: "releasing"}` at once,
    and only then lets go of the locks. `busy` is sent at once as well.
 3. Then the device ends the session `stopped` with reason `device_short` (not a `session.control` stop), its
    subagents with it (a child ends with its parent's end, `agent_runner/subagents/controller.py:27`) and the task's
    work VMs as `session_ended`, and uploads the session's final checkpoint as at every end.
-4. The `stopped`/`device_short` transition - not the answer - creates at most one next main session (section 4): it
-   comes after the session's `ended_at`, so `resume_from` names it and the restore waits for its final checkpoint
-   (`agent_runner/contexts/restore.py:451` `wait_final`, at most 180 s). Carry-over does not run for this end: its
-   stop query (`agent_hub/sessions/prompts.py:284-291`) also leaves out the reason `device_short`, so there is never a
-   second session. `failover.held` is not involved (it serves the successors of failed sessions).
-5. The mark stays from the request until the `stopped` transition (after `releasing`) or until `busy`. Without any
-   answer within `RELEASE_TIMEOUT` (60 s) plus the outbox's delivery window (longer when the hint is lost and the
-   device reads the request at its 30 s reconcile) the hub clears it - the device never answers `releasing` after
-   `within_s`, so no `releasing` can follow - and then, as on `busy`, the held-back prompts are delivered to the session
-   as today, the task's operations are accepted again, and the task stays (its cooldown starts).
+4. Every end of a session that carries the mark or is `stopping` with reason `device_short` - the device's
+   `stopped`/`device_short`, the watchdog's `stopped`/`stalled` after 600 s (`agent_hub/failover/watchdog.py:69`), or
+   a device failure while it is `stopping` (where `failover.successor` makes none,
+   `agent_hub/sessions/failover.py:109`), clears the mark and creates at most one next main session (section 4). It comes after the session's `ended_at`,
+   so `resume_from` names it and the restore waits for its final checkpoint (`agent_runner/contexts/restore.py:451`
+   `wait_final`, at most 180 s). Carry-over does not run for these ends: its stop query
+   (`agent_hub/sessions/prompts.py:284-291`) also leaves out the reason `device_short`, so there is never a second
+   session. `failover.held` is not involved (it serves the successors of failed sessions).
+5. The mark stays from the request until such an end (after `releasing`) or until `busy`. Without any answer within
+   `RELEASE_TIMEOUT` (60 s) plus the outbox's delivery window (longer when the hint is lost and the device reads the
+   request at its 30 s reconcile) the hub clears it, and then, as on `busy`, the held-back prompts are delivered to the
+   session as today, the task's operations are accepted again, and the task stays (its cooldown starts). A
+   `releasing` or an end with `device_short` that still arrives later (the outbox's delivery has no upper bound) is
+   handled like one in time: the end creates the next session with every undelivered prompt; without a stored target
+   it goes to the next best device with room, else to the scheduler.
 
 ### 4. An idle or suspended main session
 
 The hub job `capacity.rebalance` (every 15 s, like `failover.sweep`) takes the tasks of section 2, longest unused
 first, at most `REBALANCE_PER_ROUND` (2) per short device and round, and sends the release request. A prompt that
-arrives for such a task sends it right away instead of waiting for the round. At the `stopped`/`device_short`
-transition:
+arrives for such a task sends it right away instead of waiting for the round. At the end of the session (section 3
+step 4):
 
-- with undelivered prompts of the released session (held back during the request), the hub creates the next main
+- with undelivered prompts of the released session (held back during the request or while it was `stopping`, or
+  handed back after a timeout and not delivered before a late end), the hub creates the next main
   session at once and places it on the stored target after checking its room again, as `sweep.move` places a
   successor on the device `target` chose (`agent_hub/failover/sweep.py:228`) - not through `load.decide`, which
   would not exclude the short device; when the target has no room any more, the next best device with room, and else
@@ -228,7 +241,10 @@ These still wait while another device has room, and the owner is asked about eac
    pinned) for section 4 in which the second candidate takes a task when the best one is booked; a working session,
    a job, an operation, a waiting subagent, an attached terminal, a held continuation and a dedicated Mac each keep
    the task; `busy` and a timeout deliver the held-back prompt to the old session; a prompt during the request starts
-   the new main session at the end, also for a session that never delivered a prompt; at most one next session per
+   the new main session at the end, also for a session that never delivered a prompt; a follow-up between `releasing`
+   and `stopped` yields exactly one next session, on the target, with `resume_from`; the watchdog's `stalled` end and
+   a device failure while `stopping` each clear the mark and create the next session; a late `releasing` and a late
+   end after the timeout still create it, with the prompts handed back meanwhile; at most one next session per
    release; two hub processes never book the same room; the next session is placed on the target and waits for the
    final checkpoint; a task moves at most once in 30 minutes.
 3. Docs: 02-data-model.md (the mark, the reason), 03-api.md sections 4.6.2, 4.6.3 (held-back prompts, carry-over)
