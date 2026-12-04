@@ -89,9 +89,11 @@ Both are derived from the current inputs of the hub only (no history; every hub 
   only re-read the bookings and write their mark, so no round and no hub process counts the same room twice:
   - the job takes the audit lock first and the task and session rows `FOR UPDATE SKIP LOCKED`, as `failover.sweep`
     does (it never waits on a row);
-  - the prompt path (`agent_hub/tasks/service.py` `add_prompt`) keeps the lock order of the tasks area
-    (`agent_hub/sessions/taskstate.py:9-12`: events, the task row, its session rows, then audit): it holds the task
-    row (`lock_task`, `service.py:513`) and takes the audit lock after it.
+  - the prompt path (`agent_hub/tasks/service.py` `add_prompt`) computes the candidates and their room at the start
+    of its transaction, before `append_events` (`service.py:501`), which for a prompt already takes the audit lock
+    (`agent_hub/events/store.py:344` -> `append_audit`, `agent_hub/audit/chain.py:276`, held until the transaction
+    ends); after `lock_task` (`service.py:513`) it only re-reads the bookings and writes the mark under the lock it
+    already holds. This is the order `add_prompt` has today, so it adds no new wait; the job never waits on a row.
 
 ### 2. What may move
 
@@ -242,10 +244,11 @@ These still wait while another device has room, and the owner is asked about eac
 2. Hub: the mark `release_requested` with its target, `RELEASE_TIMEOUT`, held-back prompts and refused operations,
    carry-over's stop query leaving out `device_short`, `short` / `room` in #626's terms from VM-QUEUE and the work VM
    samples with every open mark and every moved session without a VM booked under the audit lock, the job
-   `capacity.rebalance`, the prompt path of section 4, the next session created by every end of
-   section 3 step 4 on the stored target (none for a closed task or after a person's stop), the cooldown; tests: a
-   task closed and a session stopped by a person during a release create no next session; a three-device simulation (one short, two with room, one
-   pinned) for section 4 in which the second candidate takes a task when the best one is booked; a working session,
+   `capacity.rebalance`, the prompt path of section 4, the next session created by every end of section 3 step 4 on
+   the stored target (none for a closed task or after a person's stop), the cooldown; tests: a task closed and a
+   session stopped by a person during a release create no next session; a four-device simulation (one short, two
+   with room, one pinned) for section 4 in which the second candidate takes a task when the best one is booked; a
+   working session,
    a job, an operation, a waiting subagent, an attached terminal, a held continuation and a dedicated Mac each keep
    the task; `busy` and a timeout deliver the held-back prompt to the old session; a prompt during the request starts
    the new main session at the end, also for a session that never delivered a prompt; a follow-up between `releasing`
@@ -253,8 +256,8 @@ These still wait while another device has room, and the owner is asked about eac
    a device failure while `stopping` each clear the mark and create the next session; a late `releasing` and a late
    end after the timeout still create it, with the prompts handed back meanwhile; at most one next session per
    release; two hub processes never book the same room; a prompt path and a concurrent transition of the same task
-   do not deadlock (task row before audit lock); the room is computed outside the audit lock; the next session is placed on the target and waits for the
-   final checkpoint; a task moves at most once in 30 minutes.
+   do not deadlock; the room is computed before the audit lock is taken, on both paths; the next session is
+   placed on the target and waits for the final checkpoint; a task moves at most once in 30 minutes.
 3. Docs: 02-data-model.md (the mark, the reason), 03-api.md sections 4.6.2, 4.6.3 (held-back prompts, carry-over)
    and 4.6.5, 05-runner.md (delivery and the release), 06-web (the note on the task page), 13-work-vm.md, the runbook
    work-vms.md, and an addendum to ADR-087 (a task now also moves off a device that is short of room).
