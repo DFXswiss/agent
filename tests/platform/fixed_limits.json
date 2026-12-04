@@ -807,6 +807,11 @@
   "src/agent_runner/github/merge3.py": {
    "TEXT_LIMIT": "size"
   },
+  "src/agent_runner/github/keeper_migrations.py": {
+   "NAMED_MAX": "size",
+   "OTHERS_MAX_PAGES": "page",
+   "TEXT_MAX": "size"
+  },
   "src/agent_runner/github/migration_numbers.py": {
    "DESCRIPTION_MAX": "size",
    "FILE_MAX": "size",
@@ -2296,6 +2301,7 @@
   },
   "contracts/requests/objects.json": {
    "/$defs/github_body/properties/scopes/maxItems": "answer",
+   "/$defs/migration_check/properties/added/items/properties/late/maximum": "integer",
    "/$defs/migration_check/properties/added/items/properties/version/maximum": "integer",
    "/$defs/migration_check/properties/added/maxItems": "answer",
    "/$defs/migration_check/properties/findings/maxItems": "answer",

@@ -6,7 +6,8 @@ LOCK_TIMEOUT_MS for the advisory lock MIGRATE_LOCK and applies every pending fil
 transaction. It prints exactly one line - `applied <n>`, `unchanged <n>` (`n` is the number of migration files) or
 `failed <step>` - and never a value of the configuration or the text of a database error (the connection strings are
 secrets). The files are numbered `0001`... or carry an ID (ADR-504, `agent_hub.db.migration_files`); the applied
-versions are a set, and `hub.schema_version.version` is widened to `bigint` by the run itself.
+versions are a set, and `hub.schema_version.version` is widened to `bigint` by the run itself. `agent-hub migrate
+--plan` (`run_plan`) only reads: the applied and the pending migrations, late ones marked (ADR-504 section 9).
 """
 
 from __future__ import annotations
@@ -26,9 +27,17 @@ from agent_core.record.connection import (
     libpq_supported,
     read_connection_string,
 )
-from agent_hub.db.migration_files import MigrationFile, MigrationFileError, load
+from agent_hub.db.migration_files import MigrationFile, MigrationFileError, load, version_text
 
-__all__ = ["Migration", "MigrationChecksumMismatch", "MigrationFileError", "load_migrations", "pending", "run_migrate"]
+__all__ = [
+    "Migration",
+    "MigrationChecksumMismatch",
+    "MigrationFileError",
+    "load_migrations",
+    "pending",
+    "run_migrate",
+    "run_plan",
+]
 
 OWNER_VARIABLE = "AGENT_HUB_OWNER_DATABASE"
 WRITER_VARIABLE = "AGENT_HUB_DATABASE"
@@ -171,6 +180,43 @@ def run_migrate(
     except _StepFailed as failure:
         return _failed(failure.step)
     return _run(owner, writer.role, migrations, lock_timeout_ms)
+
+
+def run_plan(
+    environ: Mapping[str, str], *, directory: Traversable | None = None, listing: bool = False
+) -> tuple[list[str], int]:
+    """`agent-hub migrate --plan` (ADR-504 section 9): read-only, as the owner, the applied and the pending migrations,
+    without applying one, so a release can compare sets instead of counts. The first line is `plan <applied>
+    <pending>`; with `listing` each pending version follows on its own line as the file spells it, a late one (below
+    the newest applied version) followed by ` late`. The steps and their refusals are those of `run_migrate` (`config`,
+    `files`, `owner`, `checksum`: an applied version the files do not have, or one whose name or checksum differ); the
+    run takes no lock and changes nothing, not even the type of `schema_version.version`."""
+    try:
+        owner, _writer = _config(environ)
+        migrations = _files(directory)
+    except _StepFailed as failure:
+        return [_failed(failure.step)[0]], 1
+    step = STEP_OWNER
+    try:
+        with owner.connect(autocommit=True) as connection:
+            for statement in SESSION_STATEMENTS:
+                connection.execute(statement)
+            check = _one(connection, _OWNER_CHECK, (owner.role,))
+            if not check[0] or check[1] or not check[2]:
+                return [_failed(STEP_OWNER)[0]], 1
+            step = STEP_CHECKSUM
+            with connection.transaction():
+                connection.execute("SET TRANSACTION READ ONLY")
+                applied = _applied(connection)
+                todo = pending(migrations, applied)
+    except Exception:
+        # Never the exception itself: a database message can carry a value.
+        return [_failed(step)[0]], 1
+    newest = max((version for version, _name, _checksum in applied), default=0)
+    lines = [f"plan {len(applied)} {len(todo)}"]
+    if listing:
+        lines.extend(f"{version_text(item.version)}{' late' if item.version < newest else ''}" for item in todo)
+    return lines, 0
 
 
 def _run(owner: ConnectionString, writer: str, migrations: list[Migration], lock_timeout_ms: int) -> tuple[str, int]:

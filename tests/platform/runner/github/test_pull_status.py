@@ -454,6 +454,150 @@ def test_open_pull_requests_carry_their_migration_check(store_dsn: str, start_gi
     run(store_dsn, gh, body)
 
 
+REPAIR_REPO = "octo-org/repair"
+
+
+def repair_world() -> dict[str, Any]:
+    """`github_world` plus `octo-org/repair` (ADR-504 section 7): `main` holds `db/0002_*` twice and a `released.txt`
+    that lists no release above its seed; #1 (`fix`) renames `0002_c` to `0003_c` with its bytes."""
+    found = github_world()
+    declaration = '{"series": [{"name": "db", "dir": "db"}]}'
+    base = {
+        ".agent/migrations.json": declaration,
+        "db/0001_a.sql": "a",
+        "db/0002_b.sql": "b",
+        "db/0002_c.sql": "c",
+        "db/released.txt": "# seed 1\n0001_a 1\n",
+    }
+    found["repositories"].append(
+        {
+            "full_name": REPAIR_REPO,
+            "private": True,
+            "branches": [
+                {"name": "main", "commits": [{"files": base}]},
+                {"name": "fix", "from": "main", "commits": [{"files": {"db/0002_c.sql": None, "db/0003_c.sql": "c"}}]},
+            ],
+            "pulls": [{"title": "Fix", "head": "fix", "base": "main", "user": "octo-user"}],
+        }
+    )
+    found["installations"][0]["repositories"].append(REPAIR_REPO)
+    return found
+
+
+def test_a_repair_of_a_duplicate_waits_for_a_trusted_released_txt(
+    store_dsn: str, start_github: Callable[..., GitHub]
+) -> None:
+    """The double reports the rename as GitHub does (`renamed`, `changes` 0): while `released.txt` lists no release
+    above its seed the rename stays `changed` (the review decides), once it does the repair passes."""
+    gh = start_github(world=repair_world())
+
+    async def body(env: Env, _hub: IdentityHub) -> None:
+        await legacy(env, token=TOKEN)
+        answer = await ask(env, request((REPAIR_REPO, 1)))
+        assert answer["pulls"][0]["migrations"] == {
+            "blocked": True,
+            "findings": [{"series": "db", "code": "changed", "file": "0002_c.sql", "free": None}],
+            "added": [{"series": "db", "version": 3}],
+            "overlaps": [],
+        }
+        commit = {
+            "repo": REPAIR_REPO,
+            "branch": "main",
+            "commit": {"files": {"db/released.txt": "# seed 1\n0001_a 1\n0002_b 2\n"}},
+        }
+        assert gh.control.request("POST", "/_double/commits", commit).status == 200
+        again = await ask(env, request((REPAIR_REPO, 1)))
+        assert again["pulls"][0]["migrations"] == {
+            "blocked": False,
+            "findings": [],
+            "added": [{"series": "db", "version": 3}],
+            "overlaps": [],
+        }
+
+    run(store_dsn, gh, body)
+
+
+IDS_REPO = "octo-org/ids"
+
+
+def ids_world() -> dict[str, Any]:
+    """`github_world` plus `octo-org/ids` (ADR-504 section 6): `main` names `db` in `.agent/migration-ids.json` and has
+    the ID `20261203120000`; #1 (`one`) and #2 (`two`) both add the ID `20261203130000`, #1 with a requirement on the
+    base's `0001_a`; #3 (`early`) adds an ID below the base's; #4 (`bad`) requires a migration that does not exist."""
+    found = github_world()
+    declaration = '{"series": [{"name": "db", "dir": "db"}]}'
+    main = {
+        ".agent/migrations.json": declaration,
+        ".agent/migration-ids.json": '{"series": ["db"]}',
+        "db/0001_a.sql": "x",
+        "db/20261203120000_base.sql": "b",
+    }
+    found["repositories"].append(
+        {
+            "full_name": IDS_REPO,
+            "private": True,
+            "branches": [
+                {"name": "main", "commits": [{"files": main}]},
+                {
+                    "name": "one",
+                    "from": "main",
+                    "commits": [{"files": {"db/20261203130000_one.sql": "-- requires: 0001_a\n"}}],
+                },
+                {"name": "two", "from": "main", "commits": [{"files": {"db/20261203130000_two.sql": "z"}}]},
+                {"name": "early", "from": "main", "commits": [{"files": {"db/20261203110000_early.sql": "e"}}]},
+                {
+                    "name": "bad",
+                    "from": "main",
+                    "commits": [{"files": {"db/20261203140000_bad.sql": "-- requires: 0009_gone\n"}}],
+                },
+            ],
+            "pulls": [
+                {"title": "One", "head": "one", "base": "main", "user": "octo-user"},
+                {"title": "Two", "head": "two", "base": "main", "user": "octo-user"},
+                {"title": "Early", "head": "early", "base": "main", "user": "octo-user"},
+                {"title": "Bad", "head": "bad", "base": "main", "user": "octo-user"},
+            ],
+        }
+    )
+    found["installations"][0]["repositories"].append(IDS_REPO)
+    return found
+
+
+def test_open_pull_requests_carry_their_migration_check_with_ids(
+    store_dsn: str, start_github: Callable[..., GitHub]
+) -> None:
+    gh = start_github(world=ids_world())
+
+    async def body(env: Env, _hub: IdentityHub) -> None:
+        await legacy(env, token=TOKEN)
+        answer = await ask(env, request((IDS_REPO, 1), (IDS_REPO, 2), (IDS_REPO, 3), (IDS_REPO, 4)))
+        one, two, early, bad = (item.get("migrations") for item in answer["pulls"])
+        assert one == {
+            "blocked": False,
+            "findings": [],
+            "added": [{"series": "db", "version": 20261203130000}],
+            "overlaps": [{"number": 2, "series": "db", "version": 20261203130000}],
+        }
+        # the lower number keeps the shared ID; the other one takes one above every ID of both and of the base
+        assert two is not None
+        assert two["findings"] == [
+            {"series": "db", "code": "duplicate", "file": "20261203130000_two.sql", "free": 20261203130001}
+        ]
+        assert early == {
+            "blocked": False,
+            "findings": [],
+            "added": [{"series": "db", "version": 20261203110000, "late": 20261203120000}],
+            "overlaps": [],
+        }
+        assert bad is not None
+        assert bad["findings"] == [{"series": "db", "code": "requires", "file": "20261203140000_bad.sql", "free": None}]
+        reads = gh.paths()
+        assert reads.count(f"GET /repos/{IDS_REPO}/contents/.agent/migration-ids.json") == 1
+        assert sum(line.startswith(f"GET /repos/{IDS_REPO}/git/blobs/") for line in reads) == 4
+
+    run(store_dsn, gh, body)
+
+
 PULL = {
     "title": "t" * 2000,
     "state": "closed",

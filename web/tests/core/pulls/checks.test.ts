@@ -120,6 +120,18 @@ describe('github.pull_status', () => {
     for (const code of MIGRATION_CODES) {
       expect(isMigrationCheck({ ...check, findings: [{ ...finding, code, free: null }] })).toBe(true);
     }
+    // ADR-504 section 6: an ID of 14 digits, the finding `requires` and a late new migration
+    const ids = {
+      blocked: true,
+      findings: [
+        { series: 'hub', code: 'requires', file: '20261203101530_x.sql', free: null },
+        { series: 'hub', code: 'duplicate', file: '20261203101530_y.sql', free: 20261203120001 },
+      ],
+      added: [{ series: 'hub', version: 20261203101530, late: 20261203120000 }],
+      overlaps: [{ number: 7, series: 'runner', version: 99_999_999_999_999 }],
+    };
+    expect(isPullState({ ...found, migrations: ids })).toBe(true);
+    expect(MIGRATION_CODES).toContain('requires');
     for (const bad of [
       null,
       { ...check, extra: 1 },
@@ -134,7 +146,11 @@ describe('github.pull_status', () => {
       { ...check, findings: [{ ...finding, file: 'x'.repeat(256) }] },
       { ...check, findings: [{ ...finding, free: 0 }] },
       { ...check, findings: [{ ...finding, extra: 1 }] },
-      { ...check, added: [{ ...added, version: 10000 }] },
+      { ...check, added: [{ ...added, version: 100_000_000_000_000 }] },
+      { ...check, added: [{ ...added, late: 9999 }] },
+      { ...check, added: [{ ...added, late: 100_000_000_000_000 }] },
+      { ...check, added: [{ ...added, late: null }] },
+      { ...check, added: [{ ...added, other: 1 }] },
       { ...check, added: [{ series: 'runner' }] },
       { ...check, added: [{ ...added, series: 1 }] },
       { ...check, overlaps: [{ ...overlap, number: 0 }] },

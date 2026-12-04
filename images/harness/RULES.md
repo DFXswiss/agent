@@ -400,7 +400,16 @@ repository whose base branch declares `.agent/migrations.json`:
   its full stem, for example `0050_operation_quota`, never by the bare number, so a rename stays mechanical.
 - Never edit, rename or remove a migration that is on the base branch: databases have applied it and check its bytes.
   A change is a new migration. If your branch already changed, renamed or removed one, restore its exact name and
-  bytes from the base branch and put the change into a new migration.
+  bytes from the base branch and put the change into a new migration - except for the repair of a duplicate below.
+- Repair of a duplicate: when the base branch holds two migrations with the same number in one series (or the same ID)
+  and the platform names it - in the status `agent/migrations`, on the "Pull requests" page, in a notice, by a runner
+  or hub of the base branch that does not start, or by the uniqueness test - you may rename the migrations no release
+  shipped. A migration listed in `released.txt` of its series is never renamed. Move only unreleased migrations of
+  that series, from the duplicate on, in an order that keeps every dependency between them, with the repository's
+  tool where it has one (`scripts/new_migration.py --restamp <file>... --repair`); a moved numbered migration keeps
+  its bytes, and the numbers that stay and the moved ones are gapless. Rewrite the references to the moved migrations,
+  also in lines that are on the base branch. Name in the pull request the duplicate, the release commits you compared
+  with, that no release shipped the moved files, and the dependencies between them.
 - When the platform names a finding of your branch's migrations with the number to take - taken, used twice, a gap or
   a name that is not `NNNN_<name>.sql`; in the status `agent/migrations` of the pull request, on the "Pull requests"
   page or in a notice of the platform about the branch - rename that migration of your branch to that number, and
@@ -410,8 +419,27 @@ repository whose base branch declares `.agent/migrations.json`:
   migration in a merge commit already, nothing is needed for that migration; follow the rest of the notice, for
   example check out the branch again when it says so.
 - While renumbering or resolving a merge, never change a reference to a migration or to an ADR that is on the base
-  branch; change one only when your instruction asks for it. A new ADR takes the number of its pull request where the
-  repository says so.
+  branch; change one only when your instruction asks for it, or for a reference to a migration a repair of a duplicate
+  moves (above). A new ADR takes the number of its pull request where the repository says so.
+
+A series that `.agent/migration-ids.json` of the base branch names takes IDs instead of numbers. For such a series the
+points below replace the points above about numbers (`NNNN_<name>.sql`, `free`, renumbering); the rules above about
+migrations, references and ADRs that are on the base branch stay as they are:
+
+- Create a new migration with the repository's tool where it has one (`scripts/new_migration.py <series> <name>
+  --purpose "<one line>"`), otherwise name it `<UTC timestamp>_<name>.sql`, the time of its creation in 14 digits
+  (`20261203101530_task_links.sql`). Refer to it everywhere by its full stem.
+- Never edit, rename or remove a migration that is on the base branch, and never change a reference to a migration or
+  to an ADR that is on the base branch, as above - also here except for the repair of a duplicate ID, as above.
+- When a migration builds on another one, name it in a header line `-- requires: <stem>`.
+- Give a migration of your branch a new ID only when the platform names a duplicate ID or a requirement - in the status
+  `agent/migrations` of the pull request, on the "Pull requests" page or in a notice of the platform about the branch -
+  together with the branch's later migrations of that series, in their order: with the repository's tool where it has
+  one (`scripts/new_migration.py --restamp <file>`), otherwise by hand. A numbered migration of your branch that is not
+  on the base takes an ID the same way (`scripts/new_migration.py --convert <file>...`). Update the references to a
+  renamed migration in files your branch adds or changes. When a notice says the platform gave a migration a new ID in
+  a merge commit already, nothing is needed for that migration; follow the rest of the notice, for example check out
+  the branch again when it says so.
 
 ## When the platform has no work VM for you
 
