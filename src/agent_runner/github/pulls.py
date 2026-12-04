@@ -23,9 +23,10 @@ checks). A `422` because such a pull request was opened meanwhile is answered th
 `not_found`; other refusals are `upstream_error`. On a retry of this operation a pull request found open is its own
 (without `existing`) when GitHub opened it not before the operation reached the runner (less the accepted clock skew),
 it carries the operation's title, body and draft flag, and GitHub names the identity's own account as its author
-(`GET /user`): the earlier attempt's `POST` opened it and only its answer was lost. CI counts only a result without `existing` (`ci/area.py`). An identity that may only read the
-repository opens the pull request from its fork when the fork holds `head` (the pre-check's `fork`, HOT-33): `head` is
-then `<fork owner>:<head>` and the result names the fork (`fork`).
+(`GET /user`): the earlier attempt's `POST` opened it and only its answer was lost. CI counts only a result without
+`existing` (`ci/area.py`). An identity that may only read the repository opens the pull request from its fork when the
+fork holds `head` (the pre-check's `fork`, HOT-33): `head` is then `<fork owner>:<head>` and the result names the fork
+(`fork`).
 """
 
 from __future__ import annotations
