@@ -83,11 +83,18 @@ What existed (and is reused, not duplicated):
   stopped it and it was not `stopping`. Decided in the transaction that stores the failure, before it is stored, like
   the capacity attempt; the task never shows `failed` in between.
 - **What it takes**: the undelivered prompts in order, and when the turn was running (`working`, not interrupted by a
-  user) the last accepted prompt again first – stored once as `redeliver_event_id` of the failed session; the attempt
+  user; since the addendum of 2026-12-04 also a turn the platform cut off when no prompt reached the hub after the
+  cut) the last accepted prompt again first – stored once as `redeliver_event_id` of the failed session; the attempt
   is then `failover_of` that session with the newest checkpoint pinned, so the runner hands that prompt over once more
   (ADR-087 §3.4) and does not wait for a final checkpoint of a session whose VM may be gone (ADR-087 §3.5; the restore
   note then speaks of a device failure or restart, which is what a lost VM is to the session). Nothing to take (no
   instruction is unanswered): no attempt - a session without an instruction would only wait. The attempt acts for the author of the first prompt it takes (`triggered_by`).
+  Addendum 2026-12-04 (attempts that waited in `prompt_delivering` for an instruction that never came): an attempt
+  after a session that itself continued an earlier one (`failover_of` set) and delivered nothing keeps that session's
+  `failover_of` and `restore_object`, like the attempt after a capacity refusal - the device still holds the
+  instruction as accepted by the earlier session, and it hands that row only to a session whose `failovers` entry names
+  its holder (ADR-087 section 3.4). Before, the attempt got no `failover_of`, the row stayed with the earlier session
+  and nothing in the runner's log said why.
 - **Limit against loops**: `MAX_ATTEMPTS` = 3 automatic attempts in a row since the last session a person caused (a
   session whose first transition has no reason); the hub's other attempts in between neither count nor break the row.
   Attempt n waits `BACKOFF_SECONDS[n-1]` = 30 s, 120 s, 600 s (`not_before`); the task is meanwhile `scheduling` with
@@ -181,6 +188,29 @@ What existed (and is reused, not duplicated):
   `session.recovery_exhausted` row that says so; stage 2 counts and alarms them.
 - A start that is legitimately slower than its maximum (a heavily loaded device) is ended and started again: the
   maxima are generous and are lowered once HOT-42 has made starts fast.
+
+## Addendum (2026-12-04): a turn the platform cut off counts as running
+
+### Finding
+After release 49 a device's runner found the workgroup VM of three working main sessions stopped (09:13 UTC). As
+05-runner.md section 6.3 prescribes it paused them (`working` -> `idle` -> `suspended`, reason `device_restart`). They
+failed only afterwards: two `agent_exited` (the guest reported the agents the stop had ended), one `sandbox_failed`
+(its resume). Section 1 took the interrupted instruction again only when the failed session was `working` at the
+failure; these were `suspended` or `resuming`, nothing else was pending, so no attempt was made, and a person
+restarted all three by hand.
+
+### Decision
+`recovery.planned` takes the last accepted prompt again also when the platform had cut the newest turn off:
+the transition right after the session's newest `working` is `idle` with a reason of `recovery.CUT_REASONS`
+(`device_restart`, `vm_lost`; `recovery.cut_by_platform`), and no prompt reached the hub for the session after that
+cut: a later prompt replaces the cut instruction - a successful resume would have handed over only that one - so the
+attempt takes only the later prompt. Everything else of section 1 applies unchanged: the cause must be one of
+`CAUSES`, a user's stop or interrupt of that turn wins, the attempts are counted and limited. A turn that ended
+normally (`idle` without a reason) or a later turn after the resume that ended is not repeated.
+
+### Consequences
+- The three sessions of the finding would have been started again after 30 s with their interrupted instruction.
+- No contract change: the reasons are the runner's existing ones.
 
 ## Alternatives
 - **Restart inside the failed session** (a new start of the same session ID): a failed session is final (ADR-013) and

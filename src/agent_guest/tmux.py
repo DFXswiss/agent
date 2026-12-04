@@ -1,8 +1,9 @@
 """The root tmux server of the session terminals (05-runner.md section 7, ADR-016); standard library only.
 
 One tmux server (root) on ``/run/agent-guest/tmux.sock`` (0600), one tmux session ``s-<session_id>`` of 160x48 per
-session, ``remain-on-exit off``. Nobody attaches; the only writers to a pane are the prompt delivery and the
-interrupt (GST-06), both through ``Tmux``.
+session, ``remain-on-exit off``. The platform writes to a pane with the prompt delivery and the interrupt (GST-06),
+both through ``Tmux``; a person attaches to it from the window of the agent tool over SSH (KONZEPT E-56,
+``agent_guest.attach``), with the reduced key tables of that module.
 
 The pane does not run ``systemd-run`` directly: a tmux command line travels through tmux's client/server messages
 (limited to a few KiB), while the session command carries the initial prompt (up to 100 KiB). The control process
@@ -23,7 +24,7 @@ Interface:
 * ``session_name(session_id) -> str`` - ``s-<session_id>``
 * ``Tmux(socket=SOCKET, run=subprocess.run, scope=True)`` - ``argv(*args)``, ``new_session(name, command)``,
   ``has_session(name)``, ``list_sessions()``, ``kill_session(name)``, ``send_keys(name, *keys, literal=False)``,
-  ``capture(name)``
+  ``capture(name)``, ``command(*args)``
 * ``write_launch(path, command, status, env=None)`` - the launch file (0600)
 * ``read_status(path) -> int | None`` - the exit status written by ``exec``
 * ``main(argv=None, *, call=...) -> int`` - the ``exec`` entry point
@@ -127,6 +128,11 @@ class Tmux:
 
     def capture(self, name: str) -> str:
         return self._call(self.argv("capture-pane", "-p", "-t", f"={name}:")).stdout
+
+    def command(self, *args: str) -> subprocess.CompletedProcess[str]:
+        """Any other tmux command on this server; its result, also for a failed status (the key tables of a person's
+        terminal, `agent_guest.attach`)."""
+        return self._call(self.argv(*args), check=False)
 
 
 def write_launch(path: str, command: Sequence[str], status: str, env: Mapping[str, str] | None = None) -> None:

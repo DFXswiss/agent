@@ -11,7 +11,8 @@ Routes are data (``Route``) contributed by the discovered modules ``control_rout
   JSON bodies are parsed strictly (UTF-8, no duplicate keys, no ``NaN``) and, like query parameters, validated
   against ``Route.request_schema`` (``400 request_invalid`` with ``detail.pointers``)
 * ``Route.body == "raw"`` hands the handler a bounded reader instead (tar streams, model requests)
-* handlers return a ``Response``; raising ``HttpError`` produces the error body ``{"error": code, "detail"?}``; any
+* handlers return a ``Response``; raising ``HttpError`` produces the error body ``{"error": code, "detail"?}``
+  (``detail.pointers``, the failed fields of the request; ``detail.cause``, a code that names why it failed); any
   other exception is logged to stderr and answered ``503 unavailable`` without exception text
 * ``handler_timeout`` (API process: 10 s) bounds a handler; after it the client gets ``503 unavailable`` (or the
   route's ``on_timeout`` answer: the closed answer of a decision hook, HOT-51 stage 2)
@@ -54,11 +55,15 @@ STATUS_BY_CODE = {
 
 
 class HttpError(Exception):
-    def __init__(self, code: str, status: int | None = None, detail: Sequence[str] = ()) -> None:
+    def __init__(
+        self, code: str, status: int | None = None, detail: Sequence[str] = (), *, cause: str | None = None
+    ) -> None:
         super().__init__(code)
         self.code = code
         self.status = status if status is not None else STATUS_BY_CODE[code]
         self.detail = list(detail)
+        self.cause = cause
+        """Why the request failed, as a code (`detail.cause`, for example `enospc`); None names nothing."""
 
 
 @dataclass
@@ -94,8 +99,13 @@ def json_response(value: object, status: int = 200) -> Response:
 
 def error_response(error: HttpError) -> Response:
     body: dict[str, Any] = {"error": error.code}
+    detail: dict[str, Any] = {}
     if error.detail:
-        body["detail"] = {"pointers": error.detail[:32]}
+        detail["pointers"] = error.detail[:32]
+    if error.cause is not None:
+        detail["cause"] = error.cause
+    if detail:
+        body["detail"] = detail
     return json_response(body, error.status)
 
 

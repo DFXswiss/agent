@@ -99,7 +99,9 @@ For every task whose newest main session is live on a failed device (interrupted
    state names it as the successor's `context` while it is complete (then the newest again), so a checkpoint the lost
    device uploads late never changes what the successor restores. `failovers {session_id, from_session,
    cancelled_runs}` tells the runner not to wait for the final checkpoint of the lost session (it will not come;
-   ADR-072 §7 would wait `CONTEXT_WAIT_SECONDS`). The session notice says in one sentence that the session continues
+   ADR-072 §7 would wait `CONTEXT_WAIT_SECONDS`). (Addendum 2026-12-04: the hub's attempts after a failure of its own,
+   ADR-371, carry the same entry, also through a chain of attempts that delivered nothing; the restore skips the wait
+   only when `from_session` is the session the successor continues, `resume_from`.) The session notice says in one sentence that the session continues
    on another device after the device it ran on failed, the time of the checkpoint, that work after it may be lost,
    which test runs were cancelled, and that a work VM must be requested again. An attempt after a refused successor
    (ADR-049) keeps `failover_of` and the pinned checkpoint.
