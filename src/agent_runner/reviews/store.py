@@ -26,7 +26,7 @@ _COMMITS = (
     " UNION SELECT session_id::text, params->>'commit_sha' FROM runner.operation WHERE type = 'github.push'"
     " AND state = 'succeeded' AND {where}"
     " UNION SELECT session_id::text, result->>'new_sha' FROM runner.operation WHERE type = 'github.rebase'"
-    " AND state = 'succeeded' AND result ? 'new_sha' AND (result->>'commits')::int > 0 AND {where}"
+    " AND state = 'succeeded' AND result ? 'new_sha' AND result->'commits' <> '0'::jsonb AND {where}"
     " UNION SELECT session_id::text, written->>'sha' FROM runner.operation,"
     " jsonb_array_elements(CASE WHEN jsonb_typeof(result->'written') = 'array' THEN result->'written'"
     " ELSE '[]'::jsonb END) AS written WHERE type = 'github.rebase' AND state = 'succeeded' AND {where}"

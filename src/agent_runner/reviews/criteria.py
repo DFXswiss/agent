@@ -2,7 +2,7 @@
 deterministic and formal, never on content).
 
 `refusal(...)` is a pure function of what the runner read: the workgroup's `MergeCriteria` and `separate_duties`, the
-pull request's head, the verdicts the device knows, the sessions that made or pushed a commit of the pull request, the
+pull request's head, the verdicts the device knows, the sessions that made, pushed or rebased a commit of the pull request, the
 state of the head's checks and GitHub's approvals. It answers the sentence of the first criterion not met (E-05: what
 is required, what is there, what to do), None when the merge may go on. Without criteria (the default) nothing is
 required: GitHub's own rules decide at the merge call (E-11).
@@ -17,8 +17,8 @@ from agent_runner.operations.settings import MergeCriteria
 from agent_runner.reviews.store import Verdict
 
 SEPARATE = (
-    "This session made or pushed a commit of this pull request; with separate duties another session reviews and merges"
-    " it."
+    "This session made, pushed or rebased a commit of this pull request; with separate duties another session reviews"
+    " and merges it."
 )
 
 
@@ -28,7 +28,7 @@ class Facts:
     session_id: str
     verdicts: tuple[Verdict, ...]
     committers: frozenset[str]
-    """Sessions that made or pushed a commit of the pull request."""
+    """Sessions that made, pushed or rebased a commit of the pull request."""
     checks_state: str | None = None
     """`success`, `failure`, `pending` or `none`; None when not read (no criterion needs it)."""
     approvals: frozenset[str] = frozenset()

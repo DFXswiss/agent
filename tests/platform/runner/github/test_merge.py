@@ -272,6 +272,14 @@ def test_the_commits_a_rebase_wrote_belong_to_its_session(
             for each in written:
                 assert await store.committers(conn, WG, {each}) == {writer}
 
+        # a rebase that wrote nothing names the head it found: that head stays the writer's alone
+        nothing = await r.run(other, "github.rebase", {"repo": FORK, "branch": "work", "onto": "main"})
+        assert nothing.result is not None, nothing.answer
+        assert (nothing.result["new_sha"], nothing.result["commits"]) == (head, 0)
+        async with store_session(r.ok.env.pool) as conn:
+            assert head not in await store.session_commits(conn, other)
+            assert await store.committers(conn, WG, {head}) == {writer}
+
         own = await r.run(writer, "review.verdict", {**verdict(head), "number": pull.number})
         assert refused(own) == "rights_denied"
         assert "separate duties" in own.answer["error"]["message"]  # type: ignore[index]
