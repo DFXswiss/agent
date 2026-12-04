@@ -5,9 +5,10 @@ when the provider's page asks for the code from the mail and the mail carries no
 untouched): IMAPS with certificate verification, INBOX only and read-only (never the spam folder), at most
 `MAX_MESSAGES` newest messages that the server finds for the sender domain, of at most `MAX_MESSAGE_BYTES`. A mail
 counts only when its single `From` header holds one `@` and one address, written in the header as it is, and that
-address - never the display name - is at exactly the sender domain `mail_from`, and only when the mail server received it (its `INTERNALDATE`, never the sender's `Date` header) after
-`since` minus `DATE_SLACK_SECONDS` (the legacy poll's slack for the mail server's clock); a mail received earlier and a
-mail without a receive time are skipped. The messages are read from the highest sequence number down. A link is the
+address - never the display name - is at exactly the sender domain `mail_from`, and only when the mail server
+received it (its `INTERNALDATE`, never the sender's `Date` header) after `since` minus `DATE_SLACK_SECONDS` (the
+legacy poll's slack for the mail server's clock); a mail received earlier and a mail without a receive time are
+skipped. The messages are read from the highest sequence number down. A link is the
 first `https://` match of the pattern (`newest_link`); a code is six digits within 40 characters after the word "code"
 in a text part (`newest_code`). The link and the code are never logged.
 
