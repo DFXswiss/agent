@@ -402,12 +402,10 @@ agent-platform session mac --session <session_id>             # its dedicated Ma
 agent-platform mac restore --device <device_id> --box mini-01  # emergency path: DFU restore of a box (its operators)
 agent-platform device profile --device <device_id> --target control --vm arp-48c7da54 --seconds 30  # py-spy (operators)
 agent-platform device profile --device <device_id> --target control --vm <vm_id> --seconds 30  # py-spy (operators)
-agent-platform window install                    # this Mac: tmux and the "DFX Cloud Task" program on the desktop
-agent-platform window new --text "Fix the login bug."   # a normal task that runs on the platform, in a tmux window here
-agent-platform window open <task_id>             # the tmux window of any task you may read, again or on another Mac
-agent-platform window list                       # the task windows open on this computer
-agent-platform window log <task_id>              # the text log of a task, live (the upper pane of a window)
-agent-platform window input <task_id>            # write prompts line by line (the lower pane of a window)
+agent-platform window install                    # this Mac: the "DFX Cloud Task" program on the desktop
+agent-platform window new                        # a new task on the platform; its Claude Code opens in this terminal
+agent-platform window open <task_id>             # Claude Code of any task you may read in this terminal (tmux over SSH)
+agent-platform window log <task_id>              # the text log of a task, live and from its beginning
 agent-platform test list --session <session_id>               # its test runs (or --task <task_id>), newest first
 agent-platform test show <run_id> --session <session_id>      # one run: state, summary, end of the output, log
 agent-platform test log <run_id> --session <session_id> [--offset 0] [--limit 65536]   # the full output, decrypted
@@ -418,16 +416,13 @@ agent-platform browser frames --session <session_id> --output pictures          
 agent-platform browser frames --session <session_id> --output live --follow [--kbps 1000] [--seconds 60]   # watch live
 ```
 
-**A cloud task in a tmux window** (KONZEPT E-51, ADR-484): `window install` puts the program "DFX Cloud Task" on your
-user's desktop. A double click asks for a text; that text is the new task and its first prompt, exactly as with `task
-create`, and the task runs on the platform like every other. The window is a tmux session on this computer with two
-panes: the task's text log from its beginning and live (above) and a prompt line (below; Enter sends, a line ending in
-`\` goes on, a paste is one prompt, `/approve` and `/decline` answer an approval). It says in words when the hub is not
-reachable, when the task waits for a place to run and why, and when the session works, waits for an answer, its pull
-request waits for the merge, it waits for model quota, nobody started it yet, finished its turn, failed or the task
-closed; a text longer than a prompt may be (65,536 characters) is refused at once. Closing the
-window, sleep or a switched-off computer do not touch the task; `window open <task_id>` shows it again, also for a task
-created elsewhere. The program replaces the local session of KONZEPT E-47 (the icon "DFX Agent", `local …`), which is
+**A cloud task in your terminal** (KONZEPT E-51 and E-56, ADR-484, ADR-544): `window install` puts the program "DFX
+Cloud Task" on your user's desktop. A double click asks nothing: it starts a new task on the platform and, once its
+main session's pane is there, this terminal is that session's real Claude Code, a `tmux attach` over SSH to its VM
+(Claude Code runs on the platform's subscriptions, never on this computer). Who may only read the task attaches
+read-only. Until the pane is there, one line says that the session starts. Closing the window, sleep or a
+switched-off computer do not touch the task; `window open <task_id>` attaches again, also for a task created
+elsewhere; `window log <task_id>` shows the text log. The program replaces the local session of KONZEPT E-47 (the icon "DFX Agent", `local …`), which is
 removed: `window install` removes that icon and ends its old tmux server with the Claude Code in it and its bridge,
 and says what it ended.
 
