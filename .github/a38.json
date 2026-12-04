@@ -112,28 +112,23 @@
     },
     {
       "workflow": ".github/workflows/platform-runner.yml",
-      "job": "lint",
-      "reason": "Platform lint, type and contract gate; platform-runner.yml triggers only on pull_request and push for the ad5f2026-agent-platform branch. It never runs on pull requests to develop. Pull requests to ad5f2026-agent-platform, which A38 also enforces through the a38.default of .github/pr-guard.json, still run it as a GitHub check, and A38 does not replace GitHub checks on this public repository."
-    },
-    {
-      "workflow": ".github/workflows/platform-runner.yml",
       "job": "runner",
-      "reason": "Platform test gate on Linux and macOS; platform-runner.yml triggers only on pull_request and push for the ad5f2026-agent-platform branch. It never runs on pull requests to develop. Pull requests to ad5f2026-agent-platform, which A38 also enforces through the a38.default of .github/pr-guard.json, still run it as a GitHub check, and A38 does not replace GitHub checks on this public repository."
+      "reason": "Shards of the platform test gate (tests/platform) on GitHub-hosted ubuntu runners for pull requests to develop and pushes to it; this public repository's GitHub checks run them (ADR-552) and A38 does not replace GitHub checks here. Not part of the author report, whose required jobs are pytest and platform-static."
     },
     {
       "workflow": ".github/workflows/platform-runner.yml",
       "job": "guest-linux",
-      "reason": "Only the uses: call of the reusable platform-guest-linux.yml inside platform-runner.yml, which triggers only on pull_request and push for the ad5f2026-agent-platform branch. It never runs on pull requests to develop. Pull requests to ad5f2026-agent-platform, which A38 also enforces through the a38.default of .github/pr-guard.json, still run it as a GitHub check, and A38 does not replace GitHub checks on this public repository."
+      "reason": "Only the uses: call of the reusable platform-guest-linux.yml (Linux-only guest tests as root) inside platform-runner.yml; a GitHub check of this public repository (ADR-552), not part of the author report."
     },
     {
       "workflow": ".github/workflows/platform-runner.yml",
       "job": "combine",
-      "reason": "Combined platform coverage report; platform-runner.yml triggers only on pull_request and push for the ad5f2026-agent-platform branch. It never runs on pull requests to develop. Pull requests to ad5f2026-agent-platform, which A38 also enforces through the a38.default of .github/pr-guard.json, still run it as a GitHub check, and A38 does not replace GitHub checks on this public repository."
+      "reason": "Combined platform coverage report with the 100 % gate of .coveragerc-platform over the shards and the Linux-only guest tests; a GitHub check of this public repository (ADR-552), not part of the author report."
     },
     {
       "workflow": ".github/workflows/platform-guest-linux.yml",
       "job": "guest-linux",
-      "reason": "Reusable Linux-only platform guest tests; triggered only by workflow_call from platform-runner.yml and by manual workflow_dispatch, never by a pull_request event of its own. It never runs on pull requests to develop. Pull requests to ad5f2026-agent-platform, which A38 also enforces through the a38.default of .github/pr-guard.json, still run it as a GitHub check, and A38 does not replace GitHub checks on this public repository."
+      "reason": "Reusable Linux-only platform guest tests (root, real kernel); triggered only by workflow_call from platform-runner.yml and by manual workflow_dispatch, never by a pull_request event of its own; a GitHub check of this public repository (ADR-552)."
     },
     {
       "workflow": ".github/workflows/agent-core-dev.yaml",
@@ -151,14 +146,24 @@
       "reason": "Repository housekeeping after a push to develop: opens the develop to main release pull request through the GitHub API; measures nothing about the change, not a pull-request test."
     },
     {
-      "workflow": ".github/workflows/platform-hub.yml",
-      "job": "hub",
-      "reason": "Platform hub test gate (former agent-core repository); platform-hub.yml triggers only on pull_request and push for the ad5f2026-agent-platform branch. It never runs on pull requests to develop. Pull requests to ad5f2026-agent-platform, which A38 also enforces through the a38.default of .github/pr-guard.json, still run it as a GitHub check, and A38 does not replace GitHub checks on this public repository."
-    },
-    {
       "workflow": ".github/workflows/platform-web.yml",
       "job": "web",
-      "reason": "Platform web gate (former agent-core repository); platform-web.yml triggers only on pull_request and push for the ad5f2026-agent-platform branch. It never runs on pull requests to develop. Pull requests to ad5f2026-agent-platform, which A38 also enforces through the a38.default of .github/pr-guard.json, still run it as a GitHub check, and A38 does not replace GitHub checks on this public repository."
+      "reason": "Platform web gate (release checks, lint, types, Vitest with its coverage thresholds, build) on a GitHub-hosted runner for pull requests to develop and pushes to it; a GitHub check of this public repository (ADR-552), not part of the author report."
+    },
+    {
+      "workflow": ".github/workflows/platform-web-e2e.yml",
+      "job": "e2e",
+      "reason": "Playwright suite of the platform web client against the real hub with the merged browser coverage gate; it takes far longer than ten minutes, so it runs every night on develop and by hand, never on a pull request or a push (ADR-552); not a pull-request test."
+    },
+    {
+      "workflow": ".github/workflows/test.yml",
+      "job": "shard",
+      "reason": "Shards of the legacy pytest suite on GitHub-hosted runners (ADR-552); the required job pytest of the same workflow combines their coverage, and the A38 job pytest runs the whole suite in one command."
+    },
+    {
+      "workflow": ".github/workflows/test.yml",
+      "job": "timing",
+      "reason": "The tests marked timing of the legacy suite without coverage tracing, a step of the A38 job pytest; on GitHub a job of its own beside the shards (ADR-552)."
     }
   ]
 }

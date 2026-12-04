@@ -1,6 +1,6 @@
 // Claude Code item `session.status` (06-web.md section 5.2): the platform's session rows in Claude Code's manner. A
-// failed session is `●` and its reason in Claude Code's red (a local session that was not taken over with its own
-// text, ADR-308), and the cause of a failed start the runner names (`failureCause` of the chat's row) a `⎿` line below
+// failed session is `●` and its reason in Claude Code's red (a stored local session of ADR-308 that was not taken over
+// reads as its failure reason, ADR-484), and the cause of a failed start the runner names (`failureCause` of the chat's row) a `⎿` line below
 // it in red, as Claude Code writes the error of a call; suspended, ended, a closed task and every other state are dim
 // `✻` lines, as Claude Code shows its own status lines; a `waiting` event is the waiting card (`parts/Waiting.tsx`).
 // The detailed transcript (Ctrl+O) puts the time above it.
@@ -22,21 +22,15 @@ function Status({ item }: ChatItemProps) {
   if (waiting !== undefined) return <ClaudeWaiting item={timeline} card={waiting} />;
   const state = isRecord(body) && typeof body.state === 'string' ? body.state : '';
   const reason = isRecord(body) && typeof body.reason === 'string' ? body.reason : null;
-  const details = isRecord(body) && isRecord(body.details) ? body.details : null;
-  const local = details?.local === 'not_adopted';
-  const cause = local && typeof details?.cause === 'string' ? details.cause : 'unknown';
   const meta = <Meta at={at} who={null} />;
   if (state === 'failed') {
-    // the cause of a failed start; a local session that was not taken over names its own in the line above
-    const started = local ? null : failureCause(body, t);
+    const started = failureCause(body, t);
     return (
       <div data-testid="chat.status" data-state={state} data-source={source}>
         {meta}
         <Bullet color={CLAUDE.error}>
           <span style={{ color: CLAUDE.error }}>
-            {local
-              ? t('task.chat.status.local_not_adopted', { cause })
-              : t('task.chat.status.failed', { reason: error(reason ?? 'unavailable').title })}
+            {t('task.chat.status.failed', { reason: error(reason ?? 'unavailable').title })}
           </span>
         </Bullet>
         {started !== null && (

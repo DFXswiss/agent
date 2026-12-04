@@ -19,18 +19,13 @@
 // author of a prompt, the model of an answer. "ctrl+o to expand" in the status line switches it on a click as well (a
 // touch screen has no Ctrl+O); the status line then says so and switches back on a click.
 //
-// A local session (KONZEPT E-47, ADR-308 section 8) runs on its starter's own Mac and is never recorded as a terminal
-// (KONZEPT E-46): this tab shows its text protocol like every other. While it lives it takes no prompts (the hub
-// refuses them, `session_local`); its starter writes text messages in the same input (`useComposer` sends them as
-// `session.input`, as the chat does) and sees the command that reopens the session locally; every other reader gets
-// no input and a line saying who may write.
+// An ended local session of KONZEPT E-47 (removed by ADR-484) shows its text protocol like every other.
 import { useEffect, useMemo, useState } from 'react';
 import { duration, turnSince } from '../../../core/chat/claude';
 import { loadChat } from '../../../core/chat/actions';
 import { promptCount } from '../../../core/chat/queue';
 import { selectTimeline, type TimelineItem } from '../../../core/chat/timeline';
 import { isRecord } from '../../../core/registry';
-import { localSession } from '../../../core/sessions/input';
 import type { TaskRow } from '../../../core/store/slices/tasks';
 import { settled } from '../../../core/tasks/countdown';
 import { retryPrompt } from '../../../core/tasks/send';
@@ -180,9 +175,6 @@ function ClaudeCodeView({ task }: { readonly task: TaskRow }) {
   // the start of the main session stays visible until it works or failed
   const failed = main === null ? task.state === 'failed' : main.row.state === 'failed';
   const starting = !settled(task, main) || failed;
-  const { local, live, typing } = localSession(main, userId);
-  // a live local session takes no prompts (the hub refuses them, `session_local`), only its starter's text messages
-  const prompting = writer && !live;
   const working = composer.working;
   return (
     <DetailedContext.Provider value={detailed}>
@@ -245,20 +237,8 @@ function ClaudeCodeView({ task }: { readonly task: TaskRow }) {
           <PromptQueue task={task} writer={writer} prompts={promptCount(items)} look="claude" texts={texts} />
         </div>
         <div className="px-2 text-sm">
-          {(prompting || typing) && <ClaudeInput composer={composer} />}
-          {local && (
-            <p
-              className="whitespace-pre-wrap [overflow-wrap:anywhere]"
-              style={{ color: RULE_COLOR }}
-              data-testid="task.terminal.local-session"
-              data-typing={typing}
-            >
-              {typing
-                ? t('task.terminal.local-session.reopen', { session: task.main_session_id! })
-                : t('task.terminal.local-session.read-only')}
-            </p>
-          )}
-          {!writer && !local && (
+          {writer && <ClaudeInput composer={composer} />}
+          {!writer && (
             <ClaudeLine color={RULE_COLOR} testId="chat.read-only">
               {t('task.chat.read-only')}
             </ClaudeLine>
@@ -266,8 +246,8 @@ function ClaudeCodeView({ task }: { readonly task: TaskRow }) {
           <StatusLine
             detailed={detailed}
             onToggle={() => setDetailed((shown) => !shown)}
-            interrupt={working && (prompting || typing)}
-            mode={prompting && main !== null && !local}
+            interrupt={working && writer}
+            mode={writer && main !== null}
           />
         </div>
       </section>

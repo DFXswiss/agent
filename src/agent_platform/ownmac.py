@@ -74,8 +74,7 @@ NEXT_GOLDEN_FAILED = (
 )
 NEXT_PREPARING = (
     "This computer builds the image for VM tasks only when a VM session is placed on it (that task waits a few minutes "
-    "and then starts by itself); until then it keeps no image and no VM. Local sessions (`agent-platform local "
-    "install`) need neither."
+    "and then starts by itself); until then it keeps no image and no VM."
 )
 ON_DEMAND_GOLDEN = "on_demand"
 """The golden state of an own device without demand (`agent_runner.vm.demand.ON_DEMAND`): nothing is built yet."""

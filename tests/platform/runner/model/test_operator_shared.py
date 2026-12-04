@@ -16,6 +16,7 @@ from typing import Any, cast
 import pytest
 
 from agent_runner.credentials import subscriptions
+from agent_runner.credentials.cache import RecordRefused
 from agent_runner.metrics.sampler import Sampler
 from agent_runner.model import access, exhaustion, gateways, limits, operator, provision
 from agent_runner.model.operator import BLOCKED, USABLE, Entry, Pool, Use
@@ -189,6 +190,21 @@ def test_without_a_directory_the_pool_is_made_for_listed_shared_subscriptions(
         before = pool.shared[name]
         await operator.refresh_shared(context, pool)
         assert pool.shared[name] is before  # the same version is not opened again
+        # but its author is checked again: one that is no writer any more (a new pairing replaced the agent that wrote
+        # it, ADR-082 section 9.14) takes the entry out of the pool, and no session is offered it
+        verify = subscriptions.verify
+
+        async def refused(*_args: object) -> Any:
+            raise RecordRefused("author_not_writer")
+
+        monkeypatch.setattr(subscriptions, "verify", refused)
+        await operator.refresh_shared(context, pool)
+        assert pool.entries() == {}
+        assert await operator.pick(context, ORG) is None
+        assert f"shared_unusable id={record} reason=invalid" in context.log.getvalue()
+        monkeypatch.setattr(subscriptions, "verify", verify)
+        await operator.refresh_shared(context, pool)
+        assert sorted(pool.entries()) == [name]  # a writer again (re-signed): opened and back
         # metrics and the operator's quota show token files only
         assert Sampler.operator(cast(Any, SimpleNamespace(context=context))) is None
         assert quota_operator.snapshot(context) is None

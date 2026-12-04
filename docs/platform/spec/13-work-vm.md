@@ -157,7 +157,7 @@ Five MCP tools of the `platform` server. The guest forwards each call as journal
 {pending_id, tool, arguments}` (pending kind `workvm`), waits for the runner's answer up to the call's
 `wait_seconds` + 5 s (at most 33 s, below the `/mcp` route limit) and returns it. They are not reads: no
 `platform.read` event, no `read.session.*` audit; every call is visible in the chat as the `session.tool` event of the
-transcript (input and result) and in the read-only terminal (Claude Code's own rendering).
+transcript (input and result) and in the terminal (Claude Code's own rendering).
 
 | Tool | Input | Output |
 |---|---|---|
@@ -683,6 +683,11 @@ and exit code are kept outside the VM. The work VM stays unrestricted (E-08).
   run VMs, ADR-075 addendum 2), `workvm_unavailable`, `timeout` of the
   capacity queue, `upstream_error` (workspace not readable, VM did not start; retryable). Once the command started the
   operation succeeds with the run's state.
+- Public repositories (E-54, ADR-552): a run whose command or `cwd` names `repos/<owner>/<name>` or
+  `bundles/<owner>/<name>` of a repository the task fetched as public (`github.checkout` / `github.bundle` pre-check
+  data `public`), or that names none while every repository the task fetched is public, is refused `repo_not_allowed`
+  by its pre-check before any VM: its tests run on GitHub Actions. `workvm_exec` of `agent a38 run` for such a
+  repository (or with `--public`) is the tool error `params_invalid` by the same rule; every other command stays allowed.
 - Duplicates (§11 of the concept): a request of the same session with the same `kind`, `command`, `cwd`, `size`,
   `timeout_seconds` and workspace digest (SHA-256 over the export manifest's paths and hashes, a hash with the suffix
   `+x` for an executable file - `sync.mirror_value`, HOT-62) while a run is queued, starting or running joins it (same

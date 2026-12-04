@@ -40,6 +40,7 @@ import { NotificationText } from '../../src/ui/screens/notifications/text';
 import { durationLabel } from '../../src/ui/screens/tasks/TaskItem';
 import { AppEnvProvider } from '../../src/ui/shell/context';
 import { Nav } from '../../src/ui/shell/Nav';
+import { type CredWorld, storedRecord } from '../core/credentials/world';
 import { idOf } from '../core/log/world';
 import { at, record } from '../core/attention/rows';
 import { sessionRow, taskRow, type TaskWorld, taskWorld, type WorldOptions } from '../core/tasks/world';
@@ -322,14 +323,26 @@ describe('situation view', () => {
         },
       ],
     });
+    /** The record of the subscription, sealed by the user (it verifies: one that does not is "not verifiable" and asks
+     *  nobody, ADR-082 section 9.14). */
+    const serveRecord = async (w: TaskWorld) => {
+      w.client.on('GET /v1/wraps', () => ({ wraps: [{ ...w.credWrap, created_at: at }] }));
+      // the record needs only the user and its `CK` of the task world (no device, no credential store)
+      const world = w as unknown as CredWorld;
+      const sealed = await storedRecord(
+        world,
+        'claude_subscription',
+        { kind: 'setup_token', email: null },
+        { id: SUB },
+      );
+      w.client.on(`GET /v1/subscriptions/${SUB}`, () => ({ owner_id: w.me.id, primary: false, record: sealed }));
+    };
     const tile = () => screen.getByTestId('overview.count.decision');
     // only the subscription asks: the list is not empty, the tile counts it (0 tasks of the summary + 1), the sum of the
     // open tasks does not (it is no task)
     const t = await world();
     t.client.on('GET /v1/me/subscriptions', () => listed(true));
-    t.client.on(`GET /v1/subscriptions/${SUB}`, () => {
-      throw new HubError('forbidden', 403);
-    });
+    await serveRecord(t);
     const router = mount(t, `/o/${t.org}?show=decision`);
     const group = screen.getByTestId('attention.group.situation:decision');
     const entry = await within(group).findByTestId('attention.subscription');
@@ -352,9 +365,7 @@ describe('situation view', () => {
     // with a task as well: the subscription stands first
     const both = await world((w) => ({ needs_decision: [item(w, 'q', { reason: 'credit_empty' })] }));
     both.client.on('GET /v1/me/subscriptions', () => listed(true));
-    both.client.on(`GET /v1/subscriptions/${SUB}`, () => {
-      throw new HubError('forbidden', 403);
-    });
+    await serveRecord(both);
     cleanupAll();
     mount(both, `/o/${both.org}?show=decision`);
     const second = screen.getByTestId('attention.group.situation:decision');
@@ -364,9 +375,7 @@ describe('situation view', () => {
     // a subscription that needs nothing asks nobody: the empty list says so
     const none = await world();
     none.client.on('GET /v1/me/subscriptions', () => listed(false));
-    none.client.on(`GET /v1/subscriptions/${SUB}`, () => {
-      throw new HubError('forbidden', 403);
-    });
+    await serveRecord(none);
     cleanupAll();
     mount(none, `/o/${none.org}?show=decision`);
     const third = screen.getByTestId('attention.group.situation:decision');

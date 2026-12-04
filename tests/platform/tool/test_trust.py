@@ -118,6 +118,7 @@ def test_the_upkeep_names_the_orgs_that_wait_and_reports_a_failing_check(monkeyp
     monkeypatch.setattr(selfadd, "add_everywhere", lambda account: ([], []))
     monkeypatch.setattr(upkeep, "_orgs", lambda account, report: [])
     monkeypatch.setattr(credkey, "rotate_if_owed", lambda account: {"status": "not_owed"})
+    monkeypatch.setattr(credkey, "follow_replacements", lambda account: {})
     waiting = [{"org_id": v.ORG, "name": "Acme", "ask": "Ask the person", "command": "agent-platform org catch-up"}]
     monkeypatch.setattr(trust, "pending", lambda account, orgs: waiting)
     report: Json = {}

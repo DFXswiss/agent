@@ -8,7 +8,6 @@ import argparse
 import io
 from pathlib import Path
 
-from agent_platform import local as localcmd
 from agent_platform import window
 from agent_platform.account import Account
 from agent_platform.commands import Context
@@ -24,7 +23,7 @@ def test_the_window_names_the_prompt_of_the_paired_agent_by_its_person(real: Rea
     task = str(run_ok(ada.tool, "task", "create", "--wg", wg, "--text", "Fix the login bug")["task_id"])
     account: Account = Context(ada.tool.env, io.StringIO()).account(argparse.Namespace())
     said: list[str] = []
-    local = localcmd.Local({"HOME": str(tmp_path)}, say=said.append, sleep=lambda _seconds: None)
+    local = window.Local({"HOME": str(tmp_path)}, say=said.append, sleep=lambda _seconds: None)
     try:
         window.window_log(account, local, task, rounds=1)
         # the agent wrote its person's profile (`ref` = the user): it is the person's name for every reader of names

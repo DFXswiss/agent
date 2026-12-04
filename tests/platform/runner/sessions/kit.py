@@ -157,8 +157,9 @@ class FakeGuest:
         """`GET /v1/metrics` with the sessions of `cpu_usec`."""
         if self.cpu_usec is None:
             raise guest_unreachable()
-        vm: dict[str, Any] = dict.fromkeys(("cpu_usage_usec", "disk_used_bytes", "uptime_seconds"), 1)
-        vm |= {"mem_used_bytes": 2 * 1024**3, "mem_total_bytes": 8 * 1024**3, "disk_total_bytes": 2, "load1": 0.4}
+        vm: dict[str, Any] = dict.fromkeys(("cpu_usage_usec", "uptime_seconds"), 1)
+        vm |= {"mem_used_bytes": 2 * 1024**3, "mem_total_bytes": 8 * 1024**3, "load1": 0.4}
+        vm |= {"disk_used_bytes": 10 * 1024**3, "disk_total_bytes": 40 * 1024**3}
         vm |= {"net_rx_bytes": 0, "net_tx_bytes": 0}
         sessions = []
         for sid, used in self.cpu_usec.items():

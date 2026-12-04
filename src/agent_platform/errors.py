@@ -31,6 +31,12 @@ NEXT: dict[str, str] = {
     ),
     "no_pending_pairing": "No pairing is pending; start one with `agent-platform pair --hub <url> --remote`.",
     "pairing_busy": "Another `agent-platform pair --wait` is running for this pairing; wait for it to finish.",
+    "already_paired": (
+        "This computer already holds a pairing (`agent_id`): keep using it (`agent-platform status`). A new pairing "
+        "replaces that agent and revokes it, so replace it only on purpose: run the same command with `--replace "
+        '--reason "<why>"`; the reason is shown where the new pairing is confirmed and kept in replacements.jsonl of '
+        "the state directory."
+    ),
     "pairing_failed": (
         "Pair again; the confirmation did not match this agent (or the code from the page was wrong). Ask the user "
         "for a new connection; on an account of an agent alone its agent confirms again with "
@@ -132,14 +138,12 @@ NEXT: dict[str, str] = {
         "instruction without this check."
     ),
     "tmux_missing": (
-        "This Mac has no tmux: run `agent-platform local install`, which installs it with Homebrew; without Homebrew "
-        "install Homebrew (https://brew.sh) first."
+        "This Mac has no tmux, which the window of a cloud task needs: run `agent-platform window install`, which "
+        "installs it with Homebrew; without Homebrew install Homebrew (https://brew.sh) first."
     ),
     "local_unavailable": (
-        "The local session could not be started on this Mac (see `reason`): `socket_dir_unsafe` means the directory "
-        "/tmp/dfx-agent-<uid> belongs to another account or is open to others - remove it and run the command again; "
-        "`tmux_failed` means tmux did not start the session - the task says so; `claude_missing` means there is no "
-        "`claude` on the PATH - install Claude Code and run the command again."
+        "The window could not be opened on this Mac: the directory /tmp/dfx-agent-<uid> belongs to another account or "
+        "is open to others - remove it and run the command again. The task on agent.dfx.swiss is not affected."
     ),
     "kas_refused": (
         "The KAS API of the mail provider refused the stored KAS login or answered in a form this tool does not read "
@@ -177,7 +181,7 @@ NEXT_FOR_REASON: dict[tuple[str, str], str] = {
     ("invalid_argument", "org_ambiguous"): (
         "More than one organization fits (`orgs` names them when known): name one with `--org <org_id>` and, for "
         "another workgroup than its default one, `--wg <wg_id>`. `agent-platform org list` shows their names; in a "
-        "terminal `agent-platform local install` asks."
+        "terminal `agent-platform window install` asks."
     ),
     ("invalid_argument", "owner_root"): (
         "Run `device add` as the account that is to own the device, not as root; if that account may use sudo "
@@ -237,10 +241,6 @@ NEXT_FOR_REASON: dict[tuple[str, str], str] = {
         "Name exactly one screen: `--login <request_id>` (a Claude login waiting for a check for humans), "
         "`--session <session_id>` or `--task <task_id>` (an open platform browser)."
     ),
-    ("tmux_missing", "window_tmux"): (
-        "This Mac has no tmux, which the window of a cloud task needs: run `agent-platform window install`, which "
-        "installs it with Homebrew; without Homebrew install Homebrew (https://brew.sh) first."
-    ),
     ("tmux_missing", "window_no_homebrew"): (
         "This Mac has neither tmux nor Homebrew: install Homebrew (https://brew.sh), then run "
         "`agent-platform window install` again."
@@ -249,12 +249,21 @@ NEXT_FOR_REASON: dict[tuple[str, str], str] = {
         "`brew install tmux` did not finish: run it in a terminal to see why, then run `agent-platform window install` "
         "again."
     ),
-    ("local_unavailable", "window_socket_dir_unsafe"): (
-        "The window could not be opened on this Mac: the directory /tmp/dfx-agent-<uid> belongs to another account or "
-        "is open to others - remove it and run the command again. The task on agent.dfx.swiss is not affected."
-    ),
     ("no_device", "session_not_running"): (
         "The session runs on no device now; start it again (`agent-platform task prompt`) and run the command again."
+    ),
+    ("hub_refused", "author_not_writer"): (
+        "The newest version of this record was written by an author this account does not accept now, so it does not "
+        "verify and nothing is written over it. Look at the record's entry in `subscriptions list`, `mailbox list`, "
+        "`github accounts` or `credentials list` and run the step it names as `next` (`agent-platform credentials "
+        "rotate --force` re-signs what a replaced agent of this account wrote; a company account is connected again). "
+        "Without a `next` the author may be removed or foreign, or the verdict waits for an organization log the hub "
+        "does not serve now: list it again later, and remove and add the record only when it stays so."
+    ),
+    ("invalid_argument", "replace_reason"): (
+        '`--replace` and `--reason "<why>"` go together: the reason is one line of 1 to 200 characters. With '
+        "`--message` the page shows the reason in front of the message, and both together must fit the 500 characters "
+        "of the request's message: shorten one of them."
     ),
     ("hub_refused", "mode_needs_instruction"): (
         "An agent inside a platform session cannot switch on a mode; ask the person, or use the operation task.mode "
