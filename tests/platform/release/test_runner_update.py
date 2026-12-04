@@ -20,7 +20,9 @@ answers of `agent-runner` per release. Every command the script runs goes throug
 | another run holds the device's lock | `busy`, nothing changed, exit 1 |
 | switch to the commit already `current` | green only with a running, connected daemon (drain ended), else exit 3 |
 | prepare of the running commit without its marker | `current_not_prepared`, nothing removed |
-| an unexpected fault | exit 3 during a switch, else 1 |
+| an unexpected fault | exit 3 during a switch, 4 after a green switch of `all`, else 1 |
+| a switch that neither ended green nor went back | recorded; every later switch exit 3 `switch_unfinished` |
+| images before the switch | `not_switched`, nothing built |
 | usage | exit 64 |
 """
 
@@ -483,7 +485,29 @@ def test_a_failed_way_back_exits_3(device: FakeDevice, trouble: str, reason: str
         device.healthy[OLD] = False
     assert main(device, "switch", "--commit", NEW) == 3
     assert device.lines[-1] == f"release.red phase=switch reason={reason} exit=3"
+    # the unfinished switch stays recorded: a run again is never green on a store with the old daemon's connection
+    assert (device.base / ru.SWITCH_PENDING).exists()
+    device.as_user = original  # type: ignore[method-assign]
+    device.healthy[OLD] = device.healthy[NEW] = True
+    for commit in (NEW, OLD):
+        calls = len(device.calls)
+        assert main(device, "switch", "--commit", commit) == 3
+        assert device.lines[-1] == "release.red phase=switch reason=switch_unfinished exit=3"
+        assert device.calls[calls:] == []  # nothing stopped, started or resumed
 
+
+def test_a_finished_switch_leaves_no_record(device: FakeDevice) -> None:
+    assert main(device, "prepare", "--commit", NEW) == 0
+    device.healthy[NEW] = False
+    assert main(device, "switch", "--commit", NEW) == 2  # the way back is complete
+    assert not (device.base / ru.SWITCH_PENDING).exists()
+    device.healthy[NEW] = True
+    assert main(device, "switch", "--commit", NEW) == 0
+    assert not (device.base / ru.SWITCH_PENDING).exists()
+    assert main(device, "prepare", "--commit", OTHER) == 0
+    device.fail["touch"] = 1  # the record cannot be written: nothing was switched
+    assert main(device, "switch", "--commit", OTHER) == 1
+    assert (current(device), device.lines[-1]) == (NEW, "release.red phase=switch reason=switch_record exit=1")
 
 @pytest.mark.parametrize(("trouble", "reason"), [("cp", "store_clone"), ("pg", "store_running")])
 def test_red_before_the_clone_is_done_starts_the_old_release_again(
@@ -656,8 +680,39 @@ def test_a_refused_doctor_is_a_red_preflight(device: FakeDevice) -> None:
 # -- images -----------------------------------------------------------------------------------------------------
 
 
+def test_images_are_built_only_for_the_running_release(device: FakeDevice) -> None:
+    assert main(device, "prepare", "--commit", NEW) == 0
+    assert main(device, "images", "--commit", NEW) == 1  # before the switch: the old runner serves from that store
+    assert device.lines[-1] == "release.red phase=images reason=not_switched exit=1"
+    assert not any("build" in call for call in device.calls)
+    assert main(device, "switch", "--commit", NEW) == 0
+    device.fail["touch"] = 1  # the images are built, their marker cannot be written
+    assert main(device, "images", "--commit", NEW) == 4
+    assert device.lines[-1] == "release.red phase=images reason=marker exit=4"
+
+
+def test_a_step_after_a_green_switch_never_says_nothing_changed(
+    device: FakeDevice, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def crash(*_args: object) -> None:
+        raise KeyError("x")
+
+    def red(*_args: object) -> None:
+        raise ru.Red("current_missing")
+
+    monkeypatch.setattr(ru, "images", crash)
+    assert main(device, "all", "--commit", NEW) == 4
+    assert device.lines[-1] == "release.red phase=all reason=unexpected_KeyError exit=4"
+    assert current(device) == NEW
+    monkeypatch.setattr(ru, "images", lambda *_args: None)
+    monkeypatch.setattr(ru, "cleanup", red)
+    assert main(device, "all", "--commit", NEW) == 4
+    assert device.lines[-1] == "release.red phase=all reason=current_missing exit=4"
+
+
 def test_images_are_built_only_when_their_inputs_changed(device: FakeDevice) -> None:
     assert main(device, "prepare", "--commit", NEW) == 0
+    assert main(device, "switch", "--commit", NEW) == 0
     device.diff_rc = 0
     assert main(device, "images", "--commit", NEW, "--previous", OLD) == 0
     assert line(device, "release.images").startswith(f"release.images commit={NEW[:12]} state=unchanged")
@@ -667,6 +722,7 @@ def test_images_are_built_only_when_their_inputs_changed(device: FakeDevice) -> 
 
 def test_a_failed_image_build_is_exit_4_and_builds_nothing_after_it(device: FakeDevice) -> None:
     assert main(device, "prepare", "--commit", NEW) == 0
+    assert main(device, "switch", "--commit", NEW) == 0
     device.image_rc["image"] = 1
     assert main(device, "images", "--commit", NEW) == 4
     assert "release.images.golden state=failed" in [found.split(" seconds=")[0] for found in device.lines]

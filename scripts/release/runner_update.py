@@ -26,16 +26,19 @@ Phases (`all` runs them in this order; each prints `release.<phase> … seconds=
   exit 1 (3 when the daemon did not stop or cannot be started again). Red after it (link, start, health): the way back
   - old store, old `current`, start, health, drain ended - and exit 2; a failed way back exits 3. A switch to the
   commit `current` already names is green only when the daemon runs with a hub connection (it then ends a drain left
-  behind); otherwise exit 3 (`current_not_running`).
+  behind); otherwise exit 3 (`current_not_running`). From the store clone until it ended green or went back, a switch
+  keeps `SWITCH_PENDING`; while that exists every switch is exit 3 (`switch_unfinished`).
 - `images`: `agent-runner image build` and `agent-runner workvm image build` (`IMAGES`) with the new release, only when
   `images/`, `src/agent_guest/` or `contracts/` changed since the previous release (`--previous`, else the link
-  `previous`; neither: built). The daemon serves with the ready golden meanwhile; a failed build keeps it (exit 4).
+  `previous`; neither: built), only for the commit `current` names (`not_switched`). The daemon serves with the ready
+  golden meanwhile; a failed build keeps it (exit 4).
 - `cleanup`: release directories other than `current`, `previous`, `--previous` and `--commit` go.
 
 One run at a time on a device (`LOCK_PATH`): another run while one goes on is red `busy` (exit 1) and changes nothing.
 Exit codes: 0 green, 1 red before the switch (nothing changed), 2 red after the switch (previous release runs again),
 3 the way back failed or the state is not known (look at the device; also any unexpected fault during a switch), 4 an
-image build failed (new runner runs on the previous golden), 64 usage.
+image build failed (new runner runs on the previous golden), or in `all` a step after a green switch failed (the new
+runner runs), 64 usage.
 Run as a program it ignores SIGHUP and writes every line to `/var/log/agent-runner-release.log` as well: when the SSH
 connection of the release command drops, the step runs to its end and the log says how it ended.
 """
@@ -72,6 +75,10 @@ IMAGE_COMMANDS = {"golden": ("image", "build"), "workvm": ("workvm", "image", "b
 MARKER = ".release-prepared"
 IMAGES_MARKER = ".release-images"
 STORE_CLONE = "pg.before-release"
+SWITCH_PENDING = ".switch-pending"
+"""Below the base: a switch moved (or was about to move) `current` and has not ended green or gone back. While it
+exists every switch is red `switch_unfinished` (exit 3): the store may still carry the old daemon's hub connection, so
+no health check can tell whether the new runner ever connected (runbook, faults)."""
 MIN_FREE_GIB = 5
 MAX_DRAIN_S = 1200
 """How long a drain marker holds (`agent_runner/operations/drain.py` `MAX_DRAIN_S`; this script runs before the
@@ -495,6 +502,9 @@ def switch(device: Device, sha: str) -> None:
     started = device.system.clock()
     if not (device.release(sha) / MARKER).is_file():
         raise Red("not_prepared")
+    pending = device.conf.base / SWITCH_PENDING
+    if pending.exists():
+        raise Red("switch_unfinished", EXIT_BROKEN)
     previous = active(device)
     if previous == sha:
         # a run after one that ended with exit 3 may find the link switched but the daemon stopped, unhealthy or
@@ -521,6 +531,7 @@ def switch(device: Device, sha: str) -> None:
         stop_store(device)
         device.must(device.as_user(["/bin/rm", "-rf", str(clone)]), "store_clone")
         device.must(device.as_user(["/bin/cp", "-cpR", str(device.store), str(clone)]), "store_clone")
+        device.must(device.as_user(["/usr/bin/touch", str(pending)]), "switch_record")
     except Red as red:
         keep_old(device, old, drained, red)
     reason = "unhealthy"
@@ -534,12 +545,15 @@ def switch(device: Device, sha: str) -> None:
         resume(device, device.release(sha), drained)  # only now: nothing ran twice if the way back had come
         device.system.run(device.as_user(["/bin/rm", "-rf", str(clone)]))
         link(device, previous, "previous")  # kept by `cleanup`; a failure here costs only that
+        # a record left behind makes the next switch red `switch_unfinished` (runbook): never a wrong green
+        device.system.run(device.as_user(["/bin/rm", "-f", str(pending)]))
         device.facts["previous"] = previous
         device.say("switch", started, commit=sha[:12], previous=previous[:12], drain=drained, state="running")
         return
     device.system.out(f"release.switch commit={sha[:12]} state={reason} way_back={previous[:12]}")
     rollback(device, previous, clone, before)
     resume(device, old, drained)
+    device.system.run(device.as_user(["/bin/rm", "-f", str(pending)]))  # the way back is complete
     raise Red(reason, EXIT_ROLLED_BACK)
 
 
@@ -581,6 +595,8 @@ def images(device: Device, sha: str, previous: str | None) -> None:
     """Build the images of `sha` unless they are built (`IMAGES_MARKER`) or their inputs did not change since
     `previous`; the marker makes a repeated run of the same release build nothing twice."""
     started = device.system.clock()
+    if active(device) != sha:
+        raise Red("not_switched")  # a build now would go into the store the old runner serves from
     marker = device.release(sha) / IMAGES_MARKER
     if marker.is_file():
         device.say("images", started, commit=sha[:12], state="ready")
@@ -596,7 +612,7 @@ def images(device: Device, sha: str, previous: str | None) -> None:
         state = "built"
     else:
         state = "unchanged"
-    device.must(device.as_user(["/usr/bin/touch", str(marker)]), "marker")
+    device.must(device.as_user(["/usr/bin/touch", str(marker)]), "marker", EXIT_IMAGES)
     device.say("images", started, commit=sha[:12], state=state)
 
 
@@ -639,7 +655,7 @@ def main(argv: Sequence[str], system: System | None = None) -> int:
     except SystemExit:
         return EXIT_USAGE
     started = system.clock()
-    switching = False
+    switching = switched = False
     try:
         conf = load_conf(Path(args.conf))
         system.lock()
@@ -653,7 +669,7 @@ def main(argv: Sequence[str], system: System | None = None) -> int:
         if args.phase in ("switch", "all"):
             switching = True
             switch(device, sha)
-            switching = False
+            switching, switched = False, True
             previous = device.facts.get("previous", previous)
         if args.phase in ("images", "all"):
             images(device, sha, previous)
@@ -661,10 +677,12 @@ def main(argv: Sequence[str], system: System | None = None) -> int:
             keep = (sha, active(device), recorded_previous(device), previous)
             cleanup(device, [name for name in keep if name])
     except Red as red:
-        system.out(f"release.red phase={args.phase} reason={red.reason} exit={red.code}")
-        return red.code
+        # after a green switch (`all`) the new release runs: never exit 1, which says nothing changed
+        code = EXIT_IMAGES if switched and red.code == EXIT_RED else red.code
+        system.out(f"release.red phase={args.phase} reason={red.reason} exit={code}")
+        return code
     except Exception as exc:  # a fault of the script or the device: during a switch the state is not known
-        code = EXIT_BROKEN if switching else EXIT_RED
+        code = EXIT_BROKEN if switching else EXIT_IMAGES if switched else EXIT_RED
         system.out(f"release.red phase={args.phase} reason=unexpected_{type(exc).__name__} exit={code}")
         return code
     system.out(f"release.green phase={args.phase} seconds={int(system.clock() - started)}")

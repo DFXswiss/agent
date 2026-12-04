@@ -29,7 +29,8 @@ the cause is fixed.
 `all`; exit 0 green, 1 red before the switch (the old release runs on, started again if the stop got that far), 2 red
 after the switch (the previous release runs again), 3 the daemon did not stop, could not be started again, the way
 back failed or a fault left the switch's state unknown, 4 an image build failed (the new runner runs with the previous
-golden), 64 usage. One run at a time per device (`/var/run/agent-runner-release.lock`): a run started while another
+golden) or, in `all`, a step after a green switch failed (the new runner runs), 64 usage. `images` builds only for the
+commit `current` names (`not_switched` otherwise). One run at a time per device (`/var/run/agent-runner-release.lock`): a run started while another
 still goes on - after a dropped SSH connection - is red `busy` and changes nothing. A switch to the commit `current`
 already names is green only when the daemon runs with a hub connection, and then ends a drain left behind. Every line is
 `release.<phase> … seconds=<n>`, the last `release.green …` or `release.red phase=… reason=… exit=…`; the same lines go
@@ -94,6 +95,7 @@ switch (a physical copy with `pg_basebackup`, its time follows the disks). The d
 | `release.red phase=preflight reason=not_switched_over` | the plist does not start `current` | §2.1 |
 | `reason=busy` (exit 1) | another run on the device still goes on | wait for its end in `/var/log/agent-runner-release.log`, then release again |
 | `reason=current_not_prepared` | the running release has no `.release-prepared` | `touch` it as the runner account (§2.1 step 1) |
+| `reason=switch_unfinished` (exit 3) | `<base>/.switch-pending`: an earlier switch moved `current` and neither ended green nor went back; the store may still show the old daemon's hub connection | look at the device as for exit 3; once the runner of `current` is known to run with the hub (`agent-runner status` after its start), `operations resume`, point `previous` at the release before, remove `pg.before-release` and `.switch-pending` |
 | `reason=current_not_running` (exit 3) | `current` names the commit, but the daemon does not run or has no hub connection | as exit 3 below |
 | `reason=unexpected_<error>` | a fault of the script or the device | exit 1: nothing switched; exit 3 (during a switch): as exit 3 below |
 | `reason=doctor_failed` (with `doctor_fail=<checks>`) | a `doctor` check fails on the device | fix it as in [runner-installation.md §4](runner-installation.md#4-agent-runner-doctor) |
