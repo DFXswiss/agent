@@ -8,29 +8,56 @@ the command fetches from the release commit itself.
 
 ## 1. What one release does
 
+A release touches only the components whose files it changes (§1.1): publishing a commit does not mean the runners need
+a change. Each phase below runs only for what the plan names.
+
 | Phase | Hub | Runner devices |
 |---|---|---|
-| check | the infrastructure checkout is clean and merged; the device script of the commit loads | - |
-| stack | the hub stack files of that checkout go to the hub host | - |
-| preflight | database and hub healthy | `current`, free space ≥ 5 GiB, a hub connection, `doctor` without `fail` |
-| prepare | source and image of the commit, built beside the running hub | `releases/<commit>/` with its `.venv`, beside the running runner |
+| check | the infrastructure checkout is clean and merged; the scripts of the commit load | - |
+| plan | the hub's running commit against the release: hub, web, model catalog, migrations; the stack files against the running stack | each device decides for itself: the runner against `current`, each image against the commit it was built from |
+| stack | only when the hub or its stack changes: the stack files of that checkout go to the hub host | - |
+| preflight | database and hub healthy | devices that change: `current`, free space ≥ 5 GiB, a hub connection, `doctor` without `fail` |
+| prepare | only when the hub changes: source and image of the commit, built beside the running hub (a stack change alone reuses the running image) | `releases/<commit>/` with its `.venv`, beside the running runner, only when the runner or an image changes |
 | hub | migration plan; a restore point only with a pending migration; switch; checks; red: way back | - |
-| runners | - | the first device of the list alone, then the others in parallel: drain, stop the daemon and its PostgreSQL, store clone, switch, start, new hub connection, end of the drain; red: way back |
-| images | - | golden and work image, only when `images/`, `src/agent_guest/` or `contracts/` changed or the previous release did not finish its images; the runner serves meanwhile |
+| runners | - | only devices whose runner changes - the first of them alone, then the others in parallel: drain, stop the daemon and its PostgreSQL, store clone, switch, start, new hub connection, end of the drain; red: way back. A device whose runner does not change is not drained and not restarted |
+| images | - | golden and work image, each only when its bundle changes since it was built; the runner serves meanwhile |
 
-Every phase logs its duration; the last line names all of them. Red stops the release: before the hub switch nothing
-changed, after it the hub or the device that turned red took its way back and no further device is switched. A device
-that stays on the old release is fine for the hub (it admits the runners of the release before it); release again once
-the cause is fixed.
+Every phase logs its duration; the last line names all of them, and one line per component names the decision.
+Red stops the release: before the hub switch nothing changed, after it the hub or the device that turned red took its
+way back and no further device is switched. A device that stays on the old release is fine for the hub (it admits the
+runners of the release before it); release again once the cause is fixed.
+
+### 1.1 Which components a release changes
+
+`scripts/release/components.py` of the release commit decides, from the files that differ between the commit a
+component runs (its base) and the release commit; its docstring names exactly what each component is made of:
+
+| Component | Base | Changed by |
+|---|---|---|
+| hub (with web, model catalog, migrations) | the hub's `RELEASE_COMMIT` | `src/agent_hub/`, `src/agent_core/`, `web/` without its tests, the `hub` extra and build metadata of `pyproject.toml`, `contracts/model-catalog.example.json` |
+| hub stack | the running stack commit | the stack files of the infrastructure repository |
+| runner | the device's `current` | every module the daemon can import (all of `agent_runner` and what it imports, transitively), their packages' data, the runner's dependencies |
+| golden | the commit the ready golden was built from | its bundle: `images/`, `src/agent_guest/`, the JSON contracts the guest validates, and the orchestrator tool's sources (`src/agent_runner/`, `src/agent_platform/`) - a runner change is a golden change too |
+| work image | the commit the ready work image was built from | `images/` |
+| operator CLI, own-device package | the hub's commit | reported only: they are not delivered by a release |
+
+Everything else - documentation, tests, CI, tools - changes nothing: a release of such a commit touches no component.
+An unknown base (an image without a record) changes the component. The release output shows every decision with the
+first changed path: `component <name> <change|keep> base=<sha12> paths=<n> first=<path>` for the hub,
+`release.component …` and `release.plan runner=<switch|keep> golden=<build|keep> workvm=<build|keep>` per device.
 
 ## 2. A runner device's side
 
-`runner_update.py <phase> --commit <sha>` as root, phases `preflight`, `prepare`, `switch`, `images`, `cleanup` or
-`all`; exit 0 green, 1 red before the switch (the old release runs on, started again if the stop got that far), 2 red
+`runner_update.py <phase> --commit <sha>` as root, phases `plan`, `preflight`, `prepare`, `switch`, `images`, `cleanup`
+or `all`. `plan` fetches the commit into `<base>/repo.git` and runs its `components.py` as the runner account; the
+other phases act on that plan: `prepare` is `not_needed` when nothing changes, `switch` is `unchanged` (no drain, no
+restart) when the runner does not change, `images` builds only the images whose bundle changed and records each in
+`<base>/components.json` (`{"golden": <sha>, "workvm": <sha>}`; a failed build records nothing, so the next release
+builds it again). Exit 0 green, 1 red before the switch (the old release runs on, started again if the stop got that far), 2 red
 after the switch (the previous release runs again), 3 the daemon did not stop, could not be started again, the way
 back failed or a fault left the switch's state unknown, 4 an image build failed (the new runner runs with the previous
-golden) or, in `all`, a step after a green switch failed (the new runner runs), 64 usage. `images` builds only for the
-commit `current` names (`not_switched` otherwise). One run at a time per device (`/var/run/agent-runner-release.lock`): a run started while another
+golden) or, in `all`, a step after a green switch failed (the new runner runs), 64 usage. `images` builds only once the
+release's runner runs, or when the release does not change the runner (`not_switched` otherwise). One run at a time per device (`/var/run/agent-runner-release.lock`): a run started while another
 still goes on - after a dropped SSH connection - is red `busy` and changes nothing. A switch to the commit `current`
 already names is green only when the daemon runs with a hub connection, and then ends a drain left behind. Every line is
 `release.<phase> … seconds=<n>`, the last `release.green …` or `release.red phase=… reason=… exit=…`; the same lines go
@@ -54,9 +81,9 @@ come from the installed LaunchDaemon.
    `git -C <base>/repo.git worktree add --detach <base>/releases/<sha> <sha>`,
    `python3.12 -m venv <base>/releases/<sha>/.venv`,
    `<base>/releases/<sha>/.venv/bin/python -m pip install -e "<base>/releases/<sha>[platform,login]"`,
-   `touch <base>/releases/<sha>/.release-prepared <base>/releases/<sha>/.release-images` (its images are the ready
-   golden and work image; without the second marker the first release builds them once),
-   `ln -s <base>/releases/<sha> <base>/current`.
+   `touch <base>/releases/<sha>/.release-prepared`, `ln -s <base>/releases/<sha> <base>/current`, and - when the ready
+   golden and work image were built from that commit - `echo '{"golden": "<sha>", "workvm": "<sha>"}' >
+   <base>/components.json` (without it the first release builds both once).
 2. As an administrator, install the service again from the link, with the runner's settings as in
    [runner-installation.md §3](runner-installation.md#3-install), but with the interpreter path through `current`:
    `sudo env -i PATH=… AGENT_RUNNER_…=… <base>/current/.venv/bin/python -m agent_runner service install --profile platform --user <runner account>`.
@@ -97,6 +124,7 @@ switch (a physical copy with `pg_basebackup`, its time follows the disks). The d
 | Line | Meaning | Action |
 |---|---|---|
 | `release.red phase=preflight reason=not_switched_over` | the plist does not start `current` | §2.1 |
+| `reason=plan_failed` (exit 1) | `components.py` of the release gave no decision | nothing changed; run `git -C <base>/repo.git show <sha>:scripts/release/components.py \| <python3.12> - --repo <base>/repo.git --to <sha> --base runner=<current>` as the runner account for the error |
 | `reason=busy` (exit 1) | another run on the device still goes on | wait for its end in `/var/log/agent-runner-release.log`, then release again |
 | `reason=current_not_prepared` | the running release has no `.release-prepared` | `touch` it as the runner account (§2.1 step 1) |
 | `reason=switch_unfinished` (exit 3) | `<base>/.switch-pending`: an earlier switch moved `current` and neither ended green nor went back; the store may still show the old daemon's hub connection | look at the device as for exit 3; once the runner of `current` is known to run with the hub (`agent-runner status` after its start), `operations resume`, point `previous` at the release before, remove `pg.before-release` and `.switch-pending` |

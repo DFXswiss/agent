@@ -1,0 +1,353 @@
+"""`scripts/release/components.py`: which deployed components a release changes.
+
+Each case is a real git repository with a base commit shaped like this repository and one change on top; the decision
+for every component is compared in full. The rules are pinned to the builders they describe (the golden and work image
+bundles, the own-device package) and the runner's import closure is checked on this tree.
+
+| Change | Changes |
+|---|---|
+| documentation, tests, CI | nothing |
+| `src/agent_hub/` | hub |
+| `src/agent_hub/db/migrations/` | hub, hub migrations |
+| `web/src/` (`web/tests/` nothing) | hub, web |
+| `src/agent_runner/` | runner, golden (the orchestrator tool), own-device package |
+| `src/agent_guest/` module the runner does not import | golden, own-device package |
+| `src/agent_guest/` module the runner imports, or data of its package | runner as well |
+| `src/agent_cli/` module the runner does not import | operator CLI, own-device package |
+| `src/agent_cli/` module the runner imports (also relatively) | runner as well |
+| JSON contract the guest validates (not `tools/`, `changes/`, fixtures) | golden, own-device package |
+| model catalog | hub, model catalog, golden (a JSON contract), own-device package |
+| `images/workvm/` | work image, golden (the bundle has all of `images/`), own-device package |
+| hidden files and caches | nothing |
+| `pyproject.toml` `hub` extra | hub |
+| `pyproject.toml` `platform` or `login` extra | runner, own-device package |
+| `pyproject.toml` base dependencies | runner, operator CLI, own-device package |
+| `pyproject.toml` `tool.ruff` | nothing |
+| unknown base | the component, base unknown |
+"""
+
+from __future__ import annotations
+
+import importlib.util
+import json
+import re
+import runpy
+import subprocess
+import sys
+from collections.abc import Mapping
+from pathlib import Path
+from types import ModuleType
+
+import pytest
+
+ROOT = Path(__file__).resolve().parents[3]
+SCRIPT = ROOT / "scripts" / "release" / "components.py"
+
+
+def load() -> ModuleType:
+    spec = importlib.util.spec_from_file_location("release_components", SCRIPT)
+    assert spec is not None
+    assert spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    sys.modules["release_components"] = module
+    spec.loader.exec_module(module)
+    return module
+
+
+comp = load()
+
+PYPROJECT = """\
+[build-system]
+requires = ["setuptools"]
+
+[project]
+name = "dfx-agent"
+requires-python = ">=3.11"
+dependencies = ["httpx"]
+
+[project.optional-dependencies]
+platform = ["psycopg"]
+login = ["playwright"]
+hub = ["fastapi"]
+
+[tool.ruff]
+line-length = 120
+"""
+
+BASE_FILES = {
+    "README.md": "readme\n",
+    "pyproject.toml": PYPROJECT,
+    "docs/platform/x.md": "doc\n",
+    "tests/platform/test_x.py": "def test_x():\n    pass\n",
+    "web/src/app.ts": "export const app = 1;\n",
+    "web/tests/app.test.ts": "test\n",
+    "web/.nvmrc": "24\n",
+    "src/agent_hub/__init__.py": "",
+    "src/agent_hub/server.py": "import agent_core.config\n",
+    "src/agent_hub/db/__init__.py": "",
+    "src/agent_hub/db/migrations/0001_hub.sql": "create table x();\n",
+    "src/agent_core/__init__.py": "",
+    "src/agent_core/config.py": "X = 1\n",
+    "src/agent_runner/__init__.py": "",
+    "src/agent_runner/cli.py": "from agent_guest import attach\nfrom agent_cli.keys import load\nfrom . import vm\n",
+    "src/agent_runner/vm/__init__.py": "from .golden import build\n",
+    "src/agent_runner/vm/golden.py": "from agent_guest.contract_version import version\ndef build(): pass\n",
+    "src/agent_runner/store/migrations/0001_runner.sql": "create table y();\n",
+    "src/agent_guest/__init__.py": "",
+    "src/agent_guest/attach.py": "from .sandbox import run\n",
+    "src/agent_guest/sandbox.py": "def run(): pass\n",
+    "src/agent_guest/contract_version.py": "def version(): pass\n",
+    "src/agent_guest/contract_changes/A.json": "{}\n",
+    "src/agent_guest/control.py": "import json\n",
+    "src/agent_guest/control_routes/__init__.py": "",
+    "src/agent_guest/control_routes/notes.txt": "routes\n",
+    "src/agent_cli/__init__.py": "",
+    "src/agent_cli/keys.py": "def load(): pass\n",
+    "src/agent_cli/runner_cmd.py": "import os\n",
+    "src/agent_platform/__init__.py": "",
+    "contracts/api/objects.json": "{}\n",
+    "contracts/api/README.md": "api\n",
+    "contracts/tools/schema.json": "{}\n",
+    "contracts/vectors/v.json": "{}\n",
+    "contracts/model-catalog.example.json": "{}\n",
+    "images/golden.yaml": "golden\n",
+    "images/workvm.yaml": "workvm\n",
+    "images/workvm/provision.sh": "echo\n",
+    "scripts/macos-package/build.sh": "echo\n",
+}
+
+
+def git(repo: Path, *args: str) -> str:
+    return subprocess.run(["git", "-C", str(repo), *args], check=True, capture_output=True, text=True).stdout.strip()
+
+
+def commit(repo: Path, files: Mapping[str, str | None]) -> str:
+    for name, text in files.items():
+        path = repo / name
+        if text is None:
+            path.unlink()
+            continue
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text, encoding="utf-8")
+    git(repo, "add", "-A")
+    git(repo, "-c", "user.name=t", "-c", "user.email=t@invalid", "commit", "-q", "--allow-empty", "-m", "c")
+    return git(repo, "rev-parse", "HEAD")
+
+
+@pytest.fixture
+def repo(tmp_path: Path) -> tuple[Path, str]:
+    path = tmp_path / "repo"
+    path.mkdir()
+    git(path, "init", "-q")
+    return path, commit(path, BASE_FILES)
+
+
+ALL = dict.fromkeys(comp.COMPONENTS, False)
+
+
+def decide(repo: tuple[Path, str], change: dict[str, str | None]) -> dict[str, bool]:
+    path, base = repo
+    to = commit(path, change)
+    bases: dict[str, str | None] = dict.fromkeys(("hub", "runner", "golden", "workvm"), base)
+    found = comp.classify(comp.Repo(str(path)), to, bases, ["platform", "login"])
+    assert set(found) == set(comp.COMPONENTS)
+    assert all(decision.base == base for decision in found.values())
+    return {name: decision.change for name, decision in found.items()}
+
+
+def expect(*names: str) -> dict[str, bool]:
+    return {**ALL, **dict.fromkeys(names, True)}
+
+
+def with_pyproject(old: str, new: str) -> dict[str, str | None]:
+    assert old in PYPROJECT
+    return {"pyproject.toml": PYPROJECT.replace(old, new)}
+
+
+@pytest.mark.parametrize(
+    ("change", "expected"),
+    [
+        ({"docs/platform/x.md": "new\n", "README.md": "new\n", "tests/platform/test_x.py": "x\n"}, expect()),
+        ({".github/workflows/ci.yml": "on: push\n"}, expect()),
+        ({"src/agent_hub/server.py": "import agent_core.config\nY = 2\n"}, expect("hub")),
+        ({"src/agent_core/config.py": "X = 2\n"}, expect("hub")),
+        ({"src/agent_hub/db/migrations/0002_hub.sql": "alter;\n"}, expect("hub", "hub_migrations")),
+        ({"web/src/app.ts": "export const app = 2;\n"}, expect("hub", "web")),
+        ({"web/.nvmrc": "25\n"}, expect("hub", "web")),
+        ({"web/tests/app.test.ts": "other\n"}, expect()),
+        (
+            {"src/agent_runner/cli.py": BASE_FILES["src/agent_runner/cli.py"] + "Z = 1\n"},
+            expect("runner", "golden", "own_device"),
+        ),
+        ({"src/agent_runner/store/migrations/0002_runner.sql": "x;\n"}, expect("runner", "golden", "own_device")),
+        ({"src/agent_runner/vm/golden.py": None}, expect("runner", "golden", "own_device")),
+        ({"src/agent_guest/control.py": "import os\n"}, expect("golden", "own_device")),
+        ({"src/agent_guest/control_routes/notes.txt": "other\n"}, expect("golden", "own_device")),
+        ({"src/agent_guest/sandbox.py": "def run(): return 1\n"}, expect("runner", "golden", "own_device")),
+        ({"src/agent_guest/contract_changes/B.json": "{}\n"}, expect("runner", "golden", "own_device")),
+        ({"src/agent_cli/runner_cmd.py": "import sys\n"}, expect("operator_cli", "own_device")),
+        ({"src/agent_cli/keys.py": "def load(): return 1\n"}, expect("runner", "golden", "operator_cli", "own_device")),
+        ({"contracts/api/objects.json": "[]\n"}, expect("golden", "own_device")),
+        ({"contracts/api/README.md": "new\n"}, expect("own_device")),
+        ({"contracts/tools/schema.json": "[]\n", "contracts/vectors/v.json": "[]\n"}, expect("own_device")),
+        (
+            {"contracts/model-catalog.example.json": "[]\n"},
+            expect("hub", "model_catalog", "golden", "own_device"),
+        ),
+        ({"images/workvm/provision.sh": "echo 2\n"}, expect("golden", "workvm", "own_device")),
+        ({"images/golden.yaml": "golden 2\n"}, expect("golden", "workvm", "own_device")),
+        ({"images/.DS_Store": "x", "src/agent_runner/__pycache__/cli.cpython-312.pyc": "x"}, expect()),
+        ({"scripts/macos-package/build.sh": "echo 2\n"}, expect("own_device")),
+        (with_pyproject('hub = ["fastapi"]', 'hub = ["fastapi>=1"]'), expect("hub")),
+        (with_pyproject('platform = ["psycopg"]', 'platform = ["psycopg>=3"]'), expect("runner", "own_device")),
+        (with_pyproject('login = ["playwright"]', 'login = ["playwright>=1"]'), expect("runner", "own_device")),
+        (
+            with_pyproject('dependencies = ["httpx"]', 'dependencies = ["httpx>=1"]'),
+            expect("runner", "operator_cli", "own_device"),
+        ),
+        (
+            with_pyproject('requires = ["setuptools"]', 'requires = ["setuptools>=70"]'),
+            expect("hub", "runner", "operator_cli", "own_device"),
+        ),
+        (with_pyproject("line-length = 120", "line-length = 100"), expect()),
+        ({"pyproject.toml": "not [toml"}, expect("hub", "runner", "operator_cli", "own_device")),
+        ({"pyproject.toml": None}, expect("hub", "runner", "operator_cli", "own_device")),
+    ],
+)
+def test_a_release_changes_exactly_the_components_its_files_make_up(
+    repo: tuple[Path, str], change: dict[str, str | None], expected: dict[str, bool]
+) -> None:
+    assert decide(repo, change) == expected
+
+
+def test_the_hidden_files_are_left_out_but_the_web_keeps_its_own() -> None:
+    # `.nvmrc` is read by the web build; a hidden file of a bundle is not
+    assert comp.in_web("web/.nvmrc")
+    assert not comp.in_golden("images/.DS_Store")
+    assert not comp.in_golden("src/agent_guest/.pytest_cache/x")
+    assert not comp.in_workvm("images/a/.git/x")
+    assert comp.in_golden("contracts/x.json")
+    assert not comp.in_golden("contracts/tools/x.json")
+    assert comp.in_golden("contracts/tools.json")  # a file named like a skipped directory is no directory
+
+
+def test_an_unknown_base_changes_the_component(repo: tuple[Path, str]) -> None:
+    path, base = repo
+    to = commit(path, {"docs/platform/x.md": "new\n"})
+    found = comp.classify(comp.Repo(str(path)), to, {"runner": None, "golden": "f" * 40, "workvm": base}, [])
+    assert {name: (d.change, d.base) for name, d in found.items()} == {
+        "runner": (True, None),
+        "golden": (True, "f" * 40),  # a commit the repository does not have
+        "workvm": (False, base),
+    }
+
+
+def test_the_command_line(repo: tuple[Path, str], capsys: pytest.CaptureFixture[str]) -> None:
+    path, base = repo
+    to = commit(path, {"src/agent_guest/control.py": "import os\n"})
+    args = ["--repo", str(path), "--to", to, "--base", f"runner={base}", "--base", "golden=unknown"]
+    assert comp.main(args) == 0
+    assert capsys.readouterr().out.splitlines() == [
+        f"component runner keep base={base[:12]} paths=0",
+        "component golden change base=unknown paths=0",
+    ]
+    assert comp.main([*args, "--json"]) == 0
+    assert json.loads(capsys.readouterr().out) == {
+        "golden": {"base": None, "change": True, "paths": []},
+        "runner": {"base": base, "change": False, "paths": []},
+    }
+    assert comp.main(["--repo", str(path), "--to", to, "--base", f"hub={base}"]) == 0
+    hub = capsys.readouterr().out.splitlines()
+    assert hub[0] == f"component hub keep base={base[:12]} paths=0"
+    assert hub[-1].startswith("component own_device change")
+    assert hub[-1].endswith("first=src/agent_guest/control.py")
+    for bad in (["--repo", str(path), "--to", "HEAD"], ["--repo", str(path), "--to", to, "--base", "nope=x"]):
+        assert comp.main(bad) == 64
+    assert comp.main(["--repo", str(path / "missing"), "--to", to, "--base", f"runner={base}"]) == 0  # unknown base
+    assert comp.main(["--help"]) == 0
+    capsys.readouterr()
+    assert comp.main(["--repo", str(path), "--to", "e" * 40, "--base", f"hub={base}"]) == 1  # git diff fails
+    assert "components failed: git diff" in capsys.readouterr().err
+
+
+def test_it_runs_as_a_program(
+    repo: tuple[Path, str], monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    path, base = repo
+    to = commit(path, {"web/src/app.ts": "export const app = 3;\n"})
+    argv = [str(SCRIPT), "--repo", str(path), "--to", to, "--base", f"hub={base}", "--json"]
+    found = subprocess.run([sys.executable, "-I", *argv], check=True, capture_output=True, text=True)
+    assert json.loads(found.stdout)["web"]["paths"] == ["web/src/app.ts"]
+    monkeypatch.setattr(sys, "argv", argv)
+    with pytest.raises(SystemExit) as ended:
+        runpy.run_path(str(SCRIPT), run_name="__main__")
+    assert ended.value.code == 0
+    assert json.loads(capsys.readouterr().out)["hub"]["change"] is True
+    assert comp.Repo(str(path)).read(to, []) == {}
+
+
+def test_imports_resolve_relative_and_from_names() -> None:
+    sources = {
+        "src/agent_runner/__init__.py": "",
+        "src/agent_runner/a/__init__.py": "from .. import b\nfrom ..c import d\n",
+        "src/agent_runner/b.py": "import agent_x.y as z\n",
+        "src/agent_runner/c/__init__.py": "",
+        "src/agent_runner/c/d.py": "from agent_w import *\nfrom . import e\n",
+        "src/agent_runner/c/e.py": "def (\n",  # does not parse: kept, not followed
+        "src/agent_runner/f.py": "from ... import agent_v\n",  # above the top package: the names themselves
+        "src/agent_x/__init__.py": "",
+        "src/agent_x/y.py": "",
+        "src/agent_x/unused.py": "",
+        "src/agent_w/__init__.py": "",
+        "src/agent_v/__init__.py": "",
+        "src/other.txt": "",
+    }
+    assert comp.runner_closure(sources) == set(sources) - {"src/agent_x/unused.py", "src/other.txt"}
+    assert comp.module_of("src/agent_runner/__init__.py") == "agent_runner"
+    assert comp.module_of("src/not-a-module/x.py") is None
+    assert comp.module_of("tests/x.py") is None
+
+
+# -- the rules follow the builders they describe ---------------------------------------------------------------------
+
+
+def test_the_golden_and_work_image_rules_follow_their_bundles() -> None:
+    from agent_runner.install import build  # noqa: PLC0415 - the runner package, for the check
+    from agent_runner.vm import golden  # noqa: PLC0415
+
+    assert (comp.TOOL_PARTS, comp.TOOL_FILES) == (golden.TOOL_PARTS, golden.TOOL_FILES)
+    assert (comp.CONTRACT_SKIP, comp.CONTRACT_TOP_SKIP) == (golden.CONTRACT_SKIP, golden.CONTRACT_TOP_SKIP)
+    assert comp.OWN_DEVICE_PARTS == build.GOLDEN_PARTS
+    source = golden.load_source(root=ROOT)
+    members = [name for name, _ in golden._bundle_members(source)]
+    assert members
+    assert all(comp.in_golden(name) for name in members)
+    tracked = git(ROOT, "ls-files", "images", "src/agent_guest", "contracts", *golden.TOOL_PARTS).splitlines()
+    assert {name for name in tracked if comp.in_golden(name)} <= {*members, *golden.TOOL_FILES}
+
+
+def test_the_web_build_reads_no_contracts() -> None:
+    """The hub's rule leaves `contracts/` out because the web build imports none of it (the web code mirrors what it
+    needs); an import from `contracts/` would make those files part of the hub image."""
+    pattern = re.compile(r"""(?:from|import)\s*\(?\s*['"][^'"]*contracts/""")
+    sources = [
+        path
+        for top in ("src", "build", "scripts")
+        for path in (ROOT / "web" / top).rglob("*")
+        if path.is_file() and path.suffix in (".ts", ".tsx", ".js", ".mjs")
+    ]
+    assert sources
+    found = [str(path) for path in sources if pattern.search(path.read_text(encoding="utf-8", errors="replace"))]
+    assert found == []
+
+
+def test_the_runner_closure_of_this_tree() -> None:
+    sources = {
+        str(path.relative_to(ROOT)): path.read_text(encoding="utf-8")
+        for path in (ROOT / "src").rglob("*.py")
+        if "__pycache__" not in path.parts
+    }
+    closure = comp.runner_closure(sources)
+    assert {"src/agent_guest/attach.py", "src/agent_guest/contract_version.py"} <= closure
+    assert not {"src/agent_hub/__init__.py", "src/agent_core/__init__.py"} & closure
+    assert not {path for path in closure if path.startswith("src/agent_guest/control_routes/")}

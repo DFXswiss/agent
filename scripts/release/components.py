@@ -1,0 +1,432 @@
+"""Which deployed components a release changes (docs/platform/runbooks/platform-release.md section 1.1, ADR-618 §4).
+
+A release touches a component only when the files that make up that component differ between the commit the component
+runs (its base) and the release commit. Standard library only: the device's release script runs it from the release
+commit as the runner account (`runner_update.py plan`), and the operator's release command runs it on the workstation
+against a bare clone. Every rule names what the component is built or loaded from:
+
+- `hub` (base: the hub's `RELEASE_COMMIT`): `src/agent_hub/`, `src/agent_core/` (the hub image copies only these),
+  `web/` without its tests (the web build of the image), the `hub` extra and the build metadata of `pyproject.toml`,
+  the model catalog. The web build reads no `contracts/` (tests/platform/release/test_components.py checks it).
+- `web`, `model_catalog`, `hub_migrations` (base as `hub`): the parts of `hub` named on their own - `web/` without its
+  tests, `contracts/model-catalog.example.json` (copied to the hub's `model-catalog.json`),
+  `src/agent_hub/db/migrations/` (the hub's migration plan counts what is pending).
+- `runner` (base: the device's `current`): every module the daemon can import - all of `agent_runner` and,
+  transitively, the first-party modules it imports (`agent_cli`, `agent_guest`, ...) - the data files of those
+  packages, and what `pyproject.toml` installs for it (base dependencies, the device's extras, scripts, package data).
+- `golden` (base: the commit the device's ready golden was built from): the golden bundle
+  (`agent_runner/vm/golden.py` `_bundle_members`) - `images/`, `src/agent_guest/`, the JSON contracts the guest
+  validates (not below `tools/`, `changes/`, `node_modules`, `fixtures`, `vectors`) and the sources of the
+  orchestrator tool in the guest (`TOOL_PARTS`, `TOOL_FILES`: a runner change is a golden change as well).
+- `workvm` (base: the commit the device's ready work image was built from): its bundle (`agent_runner/workvm/image.py`),
+  `images/`.
+- `operator_cli` (base as `hub`; reported, not delivered: each operator updates their install): `src/agent_cli/` and
+  the base dependencies.
+- `own_device` (base as `hub`; reported, published by its own pipeline): the own-device package
+  (`agent_runner/install/build.py` `GOLDEN_PARTS`, `scripts/macos-package/`).
+
+Hidden files and caches are not part of a bundle and change nothing. An unknown base (none recorded, or a commit the
+repository does not have) changes the component. Everything else (documentation, tests, CI, other tools) changes no
+component: a release of such a commit touches nothing.
+
+    python components.py --repo <git dir> --to <sha> --base runner=<sha> --base golden=<sha> ... [--extras a,b]
+
+prints one line per component, `component <name> <change|keep> base=<sha12|unknown> paths=<n> [first=<path>]`, and with
+`--json` one JSON object `{name: {"change": bool, "base": sha|null, "paths": [...]}}` instead.
+"""
+
+from __future__ import annotations
+
+import argparse
+import ast
+import json
+import re
+import subprocess
+import sys
+import tomllib
+from collections.abc import Callable, Iterable, Sequence
+from dataclasses import dataclass
+from pathlib import PurePosixPath
+from typing import Any
+
+SHA = re.compile(r"^[0-9a-f]{40}$")
+COMPONENTS = (
+    "hub",
+    "web",
+    "model_catalog",
+    "hub_migrations",
+    "runner",
+    "golden",
+    "workvm",
+    "operator_cli",
+    "own_device",
+)
+HUB_BASED = ("hub", "web", "model_catalog", "hub_migrations", "operator_cli", "own_device")
+"""Components whose base is the hub's commit when no base of their own is named (`--base hub=<sha>`)."""
+
+# -- the bundles (pinned to their builders by tests/platform/release/test_components.py) ---------------------------
+GOLDEN_TOPS = ("images", "src/agent_guest")
+TOOL_PARTS = ("src/agent_platform", "src/agent_runner")
+TOOL_FILES = ("src/agent_cli/__init__.py", "src/agent_cli/keys.py")
+CONTRACT_SKIP = frozenset({"node_modules", "fixtures", "vectors"})
+CONTRACT_TOP_SKIP = frozenset({"tools", "changes"})
+OWN_DEVICE_PARTS = ("images", "src/agent_guest", "contracts", "src/agent_platform", "src/agent_runner", "src/agent_cli")
+HUB_PACKAGES = ("src/agent_hub", "src/agent_core")
+WEB_SKIP = ("web/tests", "web/e2e", "web/node_modules")
+MODEL_CATALOG = "contracts/model-catalog.example.json"
+HUB_MIGRATIONS = "src/agent_hub/db/migrations"
+RUNNER_PACKAGE = "agent_runner"
+PYPROJECT = "pyproject.toml"
+
+
+def under(path: str, top: str) -> bool:
+    return path == top or path.startswith(top + "/")
+
+
+def hidden(path: str) -> bool:
+    """A hidden file or directory, or a cache: never part of a bundle (`golden.BUNDLE_SKIP`, names with a `.` first)."""
+    parts = PurePosixPath(path).parts
+    return any(part.startswith(".") or part.endswith("_cache") or part == "__pycache__" for part in parts) or (
+        path.endswith(".pyc")
+    )
+
+
+def in_golden(path: str) -> bool:
+    if hidden(path):
+        return False
+    if any(under(path, top) for top in (*GOLDEN_TOPS, *TOOL_PARTS)) or path in TOOL_FILES:
+        return True
+    if not under(path, "contracts") or not path.endswith(".json"):
+        return False
+    parts = PurePosixPath(path).parts[1:]
+    return not (len(parts) > 1 and parts[0] in CONTRACT_TOP_SKIP) and not CONTRACT_SKIP.intersection(parts[:-1])
+
+
+def in_workvm(path: str) -> bool:
+    return under(path, "images") and not hidden(path)
+
+
+def in_web(path: str) -> bool:
+    return under(path, "web") and not any(under(path, skip) for skip in WEB_SKIP)
+
+
+def in_hub(path: str) -> bool:
+    return any(under(path, top) for top in HUB_PACKAGES) or in_web(path) or path == MODEL_CATALOG
+
+
+def in_operator_cli(path: str) -> bool:
+    return under(path, "src/agent_cli")
+
+
+def in_own_device(path: str) -> bool:
+    return not hidden(path) and (
+        any(under(path, top) for top in OWN_DEVICE_PARTS) or under(path, "scripts/macos-package")
+    )
+
+
+# -- pyproject.toml: only the parts a component installs ------------------------------------------------------------
+
+
+def _pyproject_part(text: str | None, keys: Callable[[dict[str, Any]], object]) -> object:
+    if text is None:
+        return None
+    try:
+        return keys(tomllib.loads(text))
+    except (tomllib.TOMLDecodeError, KeyError, TypeError):
+        return ("unreadable", text)  # compared as text: any change counts
+
+
+def _project(data: dict[str, Any]) -> dict[str, Any]:
+    project = data.get("project", {})
+    return project if isinstance(project, dict) else {}
+
+
+def _common(data: dict[str, Any]) -> tuple[object, ...]:
+    """What every installation of the distribution reads: the build, the packages and their data, the scripts."""
+    project = _project(data)
+    return (
+        data.get("build-system"),
+        data.get("tool", {}).get("setuptools"),
+        project.get("requires-python"),
+        project.get("scripts"),
+    )
+
+
+def runner_dependencies(extras: Sequence[str]) -> Callable[[dict[str, Any]], object]:
+    def keys(data: dict[str, Any]) -> object:
+        project = _project(data)
+        optional = project.get("optional-dependencies", {})
+        return (_common(data), project.get("dependencies"), [optional.get(extra) for extra in extras])
+
+    return keys
+
+
+def hub_dependencies(data: dict[str, Any]) -> object:
+    """The hub image installs the `hub` extra and the distribution without its base dependencies (its Dockerfile)."""
+    return (_common(data), _project(data).get("optional-dependencies", {}).get("hub"))
+
+
+def base_dependencies(data: dict[str, Any]) -> object:
+    return (_common(data), _project(data).get("dependencies"))
+
+
+# -- the runner's import closure ------------------------------------------------------------------------------------
+
+
+def module_of(path: str) -> str | None:
+    """`src/agent_runner/vm/golden.py` -> `agent_runner.vm.golden`; a package's `__init__.py` -> the package."""
+    if not path.startswith("src/") or not path.endswith(".py"):
+        return None
+    parts = list(PurePosixPath(path[len("src/") : -len(".py")]).parts)
+    if parts[-1] == "__init__":
+        parts.pop()
+    return ".".join(parts) if parts and all(part.isidentifier() for part in parts) else None
+
+
+def _imports(tree: ast.AST, module: str, package: bool) -> Iterable[str]:
+    """Every module name an import statement of `module` may load (a `from x import y` may load `x.y`)."""
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            yield from (alias.name for alias in node.names)
+        elif isinstance(node, ast.ImportFrom):
+            if node.level:
+                anchor = module.split(".") if package else module.split(".")[:-1]
+                anchor = anchor[: len(anchor) - node.level + 1] if node.level > 1 else anchor
+                base = ".".join([*anchor, *([node.module] if node.module else [])])
+            else:
+                base = node.module or ""
+            if base:
+                yield base
+            yield from (f"{base}.{alias.name}" if base else alias.name for alias in node.names)
+
+
+def runner_closure(sources: dict[str, str]) -> set[str]:
+    """The paths of every first-party module the daemon can import: all of `agent_runner`, then, transitively, what
+    those modules import (with each module's parent packages). `sources` maps the `.py` paths below `src/` to their
+    text; a module that does not parse is kept but not followed."""
+    modules = {name: path for path in sources if (name := module_of(path)) is not None}
+    todo = [name for name in modules if name == RUNNER_PACKAGE or name.startswith(RUNNER_PACKAGE + ".")]
+    seen: set[str] = set()
+
+    def reach(name: str) -> None:
+        parts = name.split(".")
+        for end in range(1, len(parts) + 1):
+            candidate = ".".join(parts[:end])
+            if candidate in modules and candidate not in seen:
+                todo.append(candidate)
+
+    while todo:
+        name = todo.pop()
+        if name in seen:
+            continue
+        seen.add(name)
+        reach(name)
+        path = modules[name]
+        try:
+            tree = ast.parse(sources[path], filename=path)
+        except (SyntaxError, ValueError):
+            continue
+        for imported in _imports(tree, name, path.endswith("/__init__.py")):
+            reach(imported)
+    return {modules[name] for name in seen}
+
+
+def package_dir(path: str, packages: set[str]) -> str | None:
+    """The nearest directory above `path` that is a Python package (has an `__init__.py` in the release tree)."""
+    for parent in PurePosixPath(path).parents:
+        if str(parent) in packages:
+            return str(parent)
+    return None
+
+
+# -- git ------------------------------------------------------------------------------------------------------------
+
+
+def run_git(argv: Sequence[str], data: bytes | None) -> subprocess.CompletedProcess[bytes]:
+    return subprocess.run(list(argv), input=data, capture_output=True, check=False)
+
+
+@dataclass
+class Repo:
+    """A git repository read with `git -C <path>` (bare or not); `run` is replaceable."""
+
+    path: str
+    run: Callable[[Sequence[str], bytes | None], subprocess.CompletedProcess[bytes]] = run_git
+
+    def git(self, *args: str, data: bytes | None = None) -> subprocess.CompletedProcess[bytes]:
+        found = self.run(["git", "-C", self.path, *args], data)
+        if found.returncode != 0 and args[:2] != ("cat-file", "-e"):
+            raise RuntimeError(f"git {' '.join(args[:2])}: {found.stderr.decode(errors='replace').strip()}")
+        return found
+
+    def has(self, sha: str) -> bool:
+        return self.git("cat-file", "-e", f"{sha}^{{commit}}").returncode == 0
+
+    def names(self, *args: str) -> list[str]:
+        return [line for line in self.git(*args).stdout.decode().splitlines() if line]
+
+    def changed(self, base: str, to: str) -> list[str]:
+        return self.names("diff", "--name-only", "--no-renames", base, to)
+
+    def files(self, sha: str, top: str) -> list[str]:
+        return self.names("ls-tree", "-r", "--name-only", sha, "--", top)
+
+    def read(self, sha: str, paths: Sequence[str]) -> dict[str, str]:
+        """The texts of `paths` at `sha` (one `git cat-file --batch`); a missing path is left out."""
+        if not paths:
+            return {}
+        out = self.git("cat-file", "--batch", data="".join(f"{sha}:{path}\n" for path in paths).encode()).stdout
+        texts: dict[str, str] = {}
+        at = 0
+        for path in paths:
+            end = out.index(b"\n", at)
+            header = out[at:end].decode()
+            at = end + 1
+            if header.endswith(" missing"):
+                continue
+            size = int(header.split()[2])
+            texts[path] = out[at : at + size].decode("utf-8", "replace")
+            at += size + 1  # the content and its newline
+        return texts
+
+    def text(self, sha: str, path: str) -> str | None:
+        return self.read(sha, [path]).get(path)
+
+
+# -- the decision ---------------------------------------------------------------------------------------------------
+
+
+@dataclass
+class Decision:
+    change: bool
+    base: str | None
+    paths: list[str]
+
+
+def classify(repo: Repo, to: str, bases: dict[str, str | None], extras: Sequence[str]) -> dict[str, Decision]:
+    """The decision for every component that has a base (or whose base follows the hub's, `HUB_BASED`)."""
+    wanted = {
+        name: bases[name] if name in bases else bases["hub"]
+        for name in COMPONENTS
+        if name in bases or (name in HUB_BASED and "hub" in bases)
+    }
+    known = {sha for sha in wanted.values() if sha is not None and SHA.fullmatch(sha) and repo.has(sha)}
+    changed = {sha: repo.changed(sha, to) for sha in known}
+    closure: tuple[set[str], set[str], set[str]] | None = None
+    if "runner" in wanted and wanted["runner"] in known:
+        closure = _runner_files(repo, to)
+    decisions: dict[str, Decision] = {}
+    for name, base in wanted.items():
+        if base not in known:
+            decisions[name] = Decision(True, base if base and SHA.fullmatch(base) else None, [])
+            continue
+        assert base is not None
+        paths = changed[base]
+        hits = [path for path in paths if path != PYPROJECT and _belongs(name, path, closure)]
+        if PYPROJECT in paths and _pyproject_changed(repo, name, base, to, extras):
+            hits.append(PYPROJECT)
+        decisions[name] = Decision(bool(hits), base, hits)
+    return decisions
+
+
+def _runner_files(repo: Repo, to: str) -> tuple[set[str], set[str], set[str]]:
+    """The runner's modules at `to`, the package directories they live in, and every package directory of `src/`."""
+    python = [path for path in repo.files(to, "src") if path.endswith(".py")]
+    sources = repo.read(to, python)
+    reached = runner_closure(sources)
+    packages = {str(PurePosixPath(path).parent) for path in python if path.endswith("/__init__.py")}
+    reached_dirs = {str(PurePosixPath(path).parent) for path in reached}
+    return reached, reached_dirs & packages, packages
+
+
+def _belongs(name: str, path: str, closure: tuple[set[str], set[str], set[str]] | None) -> bool:
+    if name == "runner":
+        assert closure is not None
+        modules, reached_packages, packages = closure
+        if path.endswith(".py"):
+            return path in modules or (under(path, "src/" + RUNNER_PACKAGE))
+        # a data file belongs to the runner when its package is one the runner loads (`contract_changes/` of the guest)
+        return not hidden(path) and package_dir(path, packages) in reached_packages
+    rules: dict[str, Callable[[str], bool]] = {
+        "hub": in_hub,
+        "web": in_web,
+        "model_catalog": lambda path: path == MODEL_CATALOG,
+        "hub_migrations": lambda path: under(path, HUB_MIGRATIONS),
+        "golden": in_golden,
+        "workvm": in_workvm,
+        "operator_cli": in_operator_cli,
+        "own_device": in_own_device,
+    }
+    return rules[name](path)
+
+
+def _pyproject_changed(repo: Repo, name: str, base: str, to: str, extras: Sequence[str]) -> bool:
+    keys: Callable[[dict[str, Any]], object] | None = {
+        "runner": runner_dependencies(extras),
+        "hub": hub_dependencies,
+        "operator_cli": base_dependencies,
+        "own_device": runner_dependencies(extras),
+    }.get(name)
+    if keys is None:
+        return False
+    before, after = repo.text(base, PYPROJECT), repo.text(to, PYPROJECT)
+    return _pyproject_part(before, keys) != _pyproject_part(after, keys)
+
+
+# -- command line ---------------------------------------------------------------------------------------------------
+
+
+def lines(decisions: dict[str, Decision]) -> list[str]:
+    found = []
+    for name in COMPONENTS:
+        if name not in decisions:
+            continue
+        decision = decisions[name]
+        text = f"component {name} {'change' if decision.change else 'keep'}"
+        text += f" base={decision.base[:12] if decision.base else 'unknown'} paths={len(decision.paths)}"
+        if decision.paths:
+            text += f" first={decision.paths[0]}"
+        found.append(text)
+    return found
+
+
+def parse(argv: Sequence[str]) -> argparse.Namespace:
+    parser = argparse.ArgumentParser(prog="components.py", description="which components a release changes")
+    parser.add_argument("--repo", required=True, help="a git repository that has the commits")
+    parser.add_argument("--to", required=True, help="the release commit")
+    parser.add_argument("--base", action="append", default=[], help="<component>=<sha|unknown>, repeatable")
+    parser.add_argument("--extras", default="platform,login", help="the runner's extras (pyproject.toml)")
+    parser.add_argument("--json", action="store_true")
+    args = parser.parse_args(argv)
+    if not SHA.fullmatch(args.to):
+        parser.error("--to is 40 lower-case hex digits")
+    bases: dict[str, str | None] = {}
+    for item in args.base:
+        name, sep, sha = item.partition("=")
+        if not sep or name not in COMPONENTS:
+            parser.error(f"--base <component>=<sha>, component one of {', '.join(COMPONENTS)}")
+        bases[name] = sha if SHA.fullmatch(sha) else None
+    args.bases = bases
+    return args
+
+
+def main(argv: Sequence[str]) -> int:
+    try:
+        args = parse(argv)
+    except SystemExit as stop:
+        return 64 if stop.code else 0
+    extras = [extra for extra in args.extras.split(",") if extra]
+    try:
+        decisions = classify(Repo(args.repo), args.to, args.bases, extras)
+    except RuntimeError as failed:
+        print(f"components failed: {failed}", file=sys.stderr)
+        return 1
+    if args.json:
+        print(json.dumps({name: vars(decision) for name, decision in decisions.items()}, sort_keys=True))
+    else:
+        print("\n".join(lines(decisions)))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

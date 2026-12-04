@@ -107,6 +107,15 @@ class FakeDevice:
         """From this `pg_ctl stop` call on (1-based; 0: never) the cluster does not stop."""
         self.busy = False
         """Another run holds the device's release lock."""
+        self.changes = {"runner": True, "golden": True, "workvm": True}
+        """What `components.py` of the release decides (`plan`)."""
+        self.plan_text: str | None = None
+        self.plan_rc = 1
+        self.plans: list[list[str]] = []
+        """The arguments of every `components.py` run."""
+        self.known = {OLD}
+        """The commits the device's bare clone has (`fetch` adds one)."""
+        self.fetch_delivers = True
 
     @property
     def pid(self) -> Path:
@@ -198,8 +207,10 @@ class FakeDevice:
                 Path(argv[-1]).mkdir(parents=True)
             elif sub == "worktree" and argv[4] == "add":
                 Path(argv[-2]).mkdir(parents=True)
-            elif sub == "diff":
-                return ru.Done(self.diff_rc)
+            elif sub == "fetch" and self.fetch_delivers:
+                self.known.add(argv[-1])
+            elif sub == "cat-file":
+                return ru.Done(0 if argv[-1].split("^")[0] in self.known else 128)
             return ru.Done(0)
         if word == "rm":
             path = Path(argv[-1])
@@ -236,10 +247,35 @@ class FakeDevice:
         assert word in ("python", "python3.12"), argv
         if argv[1:3] == ["-m", "venv"]:
             (Path(argv[3]) / "bin").mkdir(parents=True)
+        elif argv[1:3] == ["-c", ru.PLAN_BOOT]:
+            return self.components(argv[3:])
+        elif argv[1] == "-c" and "write" in argv[2]:  # `record_built`
+            Path(argv[3]).write_text(argv[4], encoding="utf-8")
+            os.replace(argv[3], argv[5])
         elif argv[1] == "-c":
             os.symlink(argv[3], argv[4])
             os.replace(argv[4], argv[5])
         return ru.Done(0)
+
+    def components(self, args: list[str]) -> Any:
+        """`components.py` of the release: the decision of `changes` for every component named with `--base`."""
+        repo, sha, script, *rest = args
+        assert (repo, script) == (str(self.base / "repo.git"), ru.COMPONENTS_SCRIPT)
+        assert sha in self.known  # fetched before
+        self.plans.append(rest)
+        if self.plan_text is not None:
+            return ru.Done(self.plan_rc, self.plan_text)
+        bases = dict(rest[i + 1].split("=") for i, arg in enumerate(rest) if arg == "--base")
+        change = {name: base == "unknown" or (self.changes[name] and base != sha) for name, base in bases.items()}
+        answer = {
+            name: {
+                "change": change[name],
+                "base": None if base == "unknown" else base,
+                "paths": [f"src/{name}.py"] if change[name] else [],
+            }
+            for name, base in bases.items()
+        }
+        return ru.Done(0, json.dumps(answer) + "\n")
 
     def runner(self, argv: list[str]) -> Any:  # noqa: PLR0911 - one answer per runner command
         assert f"AGENT_RUNNER_HOME={self.home}" in argv
@@ -285,7 +321,7 @@ def device(tmp_path: Path) -> FakeDevice:
     for sha in (OLD,):
         (base / "releases" / sha / ".venv" / "bin").mkdir(parents=True)
         (base / "releases" / sha / ru.MARKER).touch()
-        (base / "releases" / sha / ru.IMAGES_MARKER).touch()  # the running release has its images
+    (base / ru.BUILT).write_text(json.dumps({"golden": OLD, "workvm": OLD}), encoding="utf-8")  # its images
     (base / "repo.git").mkdir()
     os.symlink(base / "releases" / OLD, base / "current")
     (base / "plist").write_bytes(
@@ -331,7 +367,11 @@ def test_all_updates_the_device_and_drains_before_the_restart(device: FakeDevice
     assert Path(os.readlink(device.base / "previous")).name == OLD
     assert device.started == NEW
     assert (device.base / "releases" / NEW / ru.MARKER).is_file()
-    assert (device.base / "releases" / NEW / ru.IMAGES_MARKER).is_file()
+    assert json.loads((device.base / ru.BUILT).read_text(encoding="utf-8")) == {"golden": NEW, "workvm": NEW}
+    assert device.plans[0] == [
+        "--repo", str(device.base / "repo.git"), "--to", NEW, "--base", f"runner={OLD}", "--extras", "platform,login",
+        "--base", f"golden={OLD}", "--base", f"workvm={OLD}", "--json",
+    ]  # fmt: skip
     assert sorted(path.name for path in (device.base / "releases").iterdir()) == [OLD, NEW]
     assert not (device.home / ru.STORE_CLONE).exists()  # dropped after the new connection
     words = [" ".join(call[5:8]) if call[0] == "sudo" else " ".join(call[:2]) for call in device.calls]
@@ -344,6 +384,10 @@ def test_all_updates_the_device_and_drains_before_the_restart(device: FakeDevice
     assert at("drain") < stopped < at("pg_ctl") < at("-cpR") < words.index("launchctl bootstrap") < at("resume")
     assert (device.pg_stops, device.resumed) == (1, [NEW])
     assert [found.split(" seconds=")[0] for found in device.lines] == [
+        f"release.component runner change base={OLD[:12]} paths=1 first=src/runner.py",
+        f"release.component golden change base={OLD[:12]} paths=1 first=src/golden.py",
+        f"release.component workvm change base={OLD[:12]} paths=1 first=src/workvm.py",
+        f"release.plan commit={NEW[:12]} runner=switch golden=build workvm=build",
         f"release.preflight active={OLD[:12]} doctor_warn=0",
         f"release.prepare commit={NEW[:12]} state=prepared",
         f"release.switch commit={NEW[:12]} previous={OLD[:12]} drain=drained state=running",
@@ -353,13 +397,48 @@ def test_all_updates_the_device_and_drains_before_the_restart(device: FakeDevice
         "release.cleanup removed=1",
         "release.green phase=all",
     ]
+    assert len(device.plans) == 1  # decided once per run
     # the same release again: nothing is prepared, switched or built twice
     device.lines.clear()
     assert main(device, "all", "--commit", NEW) == 0
-    assert f"release.prepare commit={NEW[:12]} state=ready" in [found.split(" seconds=")[0] for found in device.lines]
+    assert f"release.plan commit={NEW[:12]} runner=keep golden=keep workvm=keep" in stripped(device)
+    assert f"release.prepare commit={NEW[:12]} state=not_needed" in stripped(device)
     assert line(device, "release.switch").startswith(f"release.switch commit={NEW[:12]} state=current")
-    assert line(device, "release.images").startswith(f"release.images commit={NEW[:12]} state=ready")
+    assert line(device, "release.images").startswith(f"release.images commit={NEW[:12]} state=unchanged")
     assert device.resumed == [NEW, NEW]  # a drain left behind by an earlier run ends
+
+
+@pytest.mark.parametrize(
+    ("change", "switched", "built"),
+    [
+        ({"runner": False, "golden": False, "workvm": False}, False, []),  # documentation only
+        ({"runner": False, "golden": True, "workvm": False}, False, ["golden"]),  # the guest only
+        ({"runner": True, "golden": True, "workvm": False}, True, ["golden"]),  # the runner (the golden carries it)
+        ({"runner": False, "golden": True, "workvm": True}, False, ["golden", "workvm"]),  # images/
+    ],
+)
+def test_a_release_touches_only_what_it_changes(
+    device: FakeDevice, change: dict[str, bool], switched: bool, built: list[str]
+) -> None:
+    device.changes = change
+    assert main(device, "all", "--commit", NEW) == 0
+    restarted = any(call[:2] == ["launchctl", "bootout"] for call in device.calls)
+    drained = any("drain" in call for call in device.calls)
+    assert (restarted, drained, current(device) == NEW) == (switched, switched, switched)
+    commands = {name: ["agent_runner", *words] for name, words in ru.IMAGE_COMMANDS.items()}
+    builds = [name for name, words in commands.items() if any(call[-len(words) :] == words for call in device.calls)]
+    assert builds == built
+    recorded = json.loads((device.base / ru.BUILT).read_text(encoding="utf-8"))
+    assert recorded == {name: NEW if name in built else OLD for name in ("golden", "workvm")}
+    prepared = (device.base / "releases" / NEW / ru.MARKER).is_file()
+    assert prepared == any(change.values())  # nothing to deliver: not even a worktree
+    if not switched:
+        expected = f"release.switch commit={NEW[:12]} runner={OLD[:12]} state=unchanged"
+        assert line(device, "release.switch").startswith(expected)
+
+
+def stripped(device: FakeDevice) -> list[str]:
+    return [found.split(" seconds=")[0] for found in device.lines]
 
 
 def test_a_switch_to_the_current_commit_needs_a_running_connected_daemon(device: FakeDevice) -> None:
@@ -446,12 +525,12 @@ def test_a_new_release_without_hub_connection_goes_back_to_the_previous_one(devi
     assert device.lines[-1] == "release.red phase=switch reason=unhealthy exit=2"
 
 
-@pytest.mark.parametrize(("word", "reason"), [("-c", "link"), ("bootstrap", "bootstrap")])
+@pytest.mark.parametrize(("word", "reason"), [("current", "link"), ("bootstrap", "bootstrap")])
 def test_a_failed_link_or_start_of_the_new_release_takes_the_way_back(
     device: FakeDevice, word: str, reason: str
 ) -> None:
     assert main(device, "prepare", "--commit", NEW) == 0
-    device.fail[word] = 1
+    device.fail[str(device.base / word) if word == "current" else word] = 1  # the link's target names `current`
     assert main(device, "switch", "--commit", NEW) == 2
     assert (current(device), device.started, device.resumed) == (OLD, OLD, [OLD])
     assert f"release.switch commit={NEW[:12]} state={reason} way_back={OLD[:12]}" in device.lines
@@ -682,21 +761,51 @@ def test_a_refused_doctor_is_a_red_preflight(device: FakeDevice) -> None:
 # -- images -----------------------------------------------------------------------------------------------------
 
 
-def test_images_are_built_only_for_the_running_release(device: FakeDevice) -> None:
+def test_images_are_built_only_by_the_runner_that_serves_them(device: FakeDevice) -> None:
     assert main(device, "prepare", "--commit", NEW) == 0
-    assert main(device, "images", "--commit", NEW) == 1  # before the switch: the old runner serves from that store
+    assert main(device, "images", "--commit", NEW) == 1  # the release changes the runner: not before its switch
     assert device.lines[-1] == "release.red phase=images reason=not_switched exit=1"
     assert not any("build" in call for call in device.calls)
-    assert main(device, "switch", "--commit", NEW) == 0
-    (device.base / "previous").unlink()  # no release before: built without comparing
-    device.fail["touch"] = 1  # the images are built, their marker cannot be written
-    assert main(device, "images", "--commit", NEW) == 4
-    assert [found.split(" seconds=")[0] for found in device.lines[-3:-1]] == [
-        "release.images.golden state=ready",
-        "release.images.workvm state=ready",
-    ]
-    assert not any("diff" in call for call in device.calls)
-    assert device.lines[-1] == "release.red phase=images reason=marker exit=4"
+    device.changes["runner"] = False
+    assert main(device, "images", "--commit", OTHER) == 1  # the runner stays, but the release is not prepared
+    assert device.lines[-1] == "release.red phase=images reason=not_prepared exit=1"
+    assert main(device, "switch", "--commit", NEW) == 0  # runner unchanged now: nothing to switch
+    assert current(device) == OLD
+    device.fail[str(device.base / f".{ru.BUILT}.new")] = 1  # the images are built, their record cannot be written
+    assert main(device, "images", "--commit", NEW) == 4  # built by the running code: the runner did not change
+    assert stripped(device)[-2] == "release.images.golden state=ready"
+    assert device.lines[-1] == "release.red phase=images reason=built_record exit=4"
+    assert json.loads((device.base / ru.BUILT).read_text(encoding="utf-8")) == {"golden": OLD, "workvm": OLD}
+
+
+def test_an_unknown_record_of_the_images_builds_them(device: FakeDevice) -> None:
+    (device.base / ru.BUILT).write_text("{not json", encoding="utf-8")
+    device.changes = {"runner": False, "golden": False, "workvm": False}
+    assert main(device, "plan", "--commit", NEW) == 0
+    assert f"release.plan commit={NEW[:12]} runner=keep golden=build workvm=build" in stripped(device)
+    assert device.plans[0][-5:] == ["--base", "golden=unknown", "--base", "workvm=unknown", "--json"]
+    target = ru.load_device(device.system(), ru.load_conf(device.base.parent / "release.conf"), device.base / "plist")
+    (device.base / ru.BUILT).write_text('["golden"]', encoding="utf-8")
+    assert ru.built_from(target) == {}
+    (device.base / ru.BUILT).write_text(json.dumps({"golden": "HEAD", "workvm": OLD, "x": OLD}), encoding="utf-8")
+    assert ru.built_from(target) == {"workvm": OLD}
+
+
+def test_a_plan_that_gives_no_answer_is_red(device: FakeDevice) -> None:
+    device.plan_text = "Traceback\n"
+    assert main(device, "all", "--commit", NEW) == 1
+    assert device.lines[-1] == "release.red phase=all reason=plan_failed exit=1"
+    assert current(device) == OLD
+    assert not any("bootout" in call for call in device.calls)
+    for text in ("not json\n", '{"runner": {"change": true}}\n', '{"runner": 1}\n'):  # an answer that is not one
+        device.plan_text, device.plan_rc = text, 0
+        assert main(device, "plan", "--commit", NEW) == 1
+        assert device.lines[-1] == "release.red phase=plan reason=plan_failed exit=1"
+    device.plan_text = None
+    device.known = {OLD}  # the release commit not yet in the device's clone
+    device.fail["fetch"] = 1
+    assert main(device, "plan", "--commit", NEW) == 1
+    assert device.lines[-1] == "release.red phase=plan reason=fetch exit=1"
 
 
 def test_a_step_after_a_green_switch_never_says_nothing_changed(
@@ -718,41 +827,25 @@ def test_a_step_after_a_green_switch_never_says_nothing_changed(
     assert device.lines[-1] == "release.red phase=all reason=current_missing exit=4"
 
 
-def test_images_are_built_only_when_their_inputs_changed(device: FakeDevice) -> None:
-    assert main(device, "prepare", "--commit", NEW) == 0
-    assert main(device, "switch", "--commit", NEW) == 0
-    device.diff_rc = 0
-    assert main(device, "images", "--commit", NEW, "--previous", OLD) == 0
-    assert line(device, "release.images").startswith(f"release.images commit={NEW[:12]} state=unchanged")
-    assert not any("image" in call and "build" in call for call in device.calls)
-    assert (device.base / "releases" / NEW / ru.IMAGES_MARKER).is_file()
-
-
 def test_a_failed_image_build_is_built_again_by_the_next_release(device: FakeDevice) -> None:
     assert main(device, "prepare", "--commit", NEW) == 0
     assert main(device, "switch", "--commit", NEW) == 0
     device.image_rc["image"] = 1
     assert main(device, "images", "--commit", NEW) == 4
+    assert "release.images.golden state=failed" in stripped(device)
+    assert not any("workvm" in call for call in device.calls)  # nothing after the failed build
+    assert device.lines[-1] == "release.red phase=images reason=image_golden_failed exit=4"
+    assert json.loads((device.base / ru.BUILT).read_text(encoding="utf-8"))["golden"] == OLD  # not recorded
     device.image_rc["image"] = 0
-    device.diff_rc = 0  # the next release does not touch the inputs of the images
+    # the next release is compared with the commit the golden was really built from (OLD), so the change of NEW still
+    # counts although OTHER itself does not touch the guest; the work image keeps its base too
+    device.changes = {"runner": True, "golden": True, "workvm": False}
     assert main(device, "prepare", "--commit", OTHER) == 0
     assert main(device, "switch", "--commit", OTHER) == 0
-    calls = len(device.calls)
     assert main(device, "images", "--commit", OTHER) == 0
-    built = line(device, f"release.images commit={OTHER[:12]}")
-    assert built.startswith(f"release.images commit={OTHER[:12]} state=built")
-    assert not any("diff" in call for call in device.calls[calls:])  # built without comparing
-
-
-def test_a_failed_image_build_is_exit_4_and_builds_nothing_after_it(device: FakeDevice) -> None:
-    assert main(device, "prepare", "--commit", NEW) == 0
-    assert main(device, "switch", "--commit", NEW) == 0
-    device.image_rc["image"] = 1
-    assert main(device, "images", "--commit", NEW) == 4
-    assert "release.images.golden state=failed" in [found.split(" seconds=")[0] for found in device.lines]
-    assert not any("workvm" in call for call in device.calls)
-    assert not (device.base / "releases" / NEW / ru.IMAGES_MARKER).exists()
-    assert device.lines[-1] == "release.red phase=images reason=image_golden_failed exit=4"
+    assert device.plans[-1][-5:] == ["--base", f"golden={OLD}", "--base", f"workvm={OLD}", "--json"]
+    assert json.loads((device.base / ru.BUILT).read_text(encoding="utf-8")) == {"golden": OTHER, "workvm": OLD}
+    assert "release.images.workvm state=unchanged" in stripped(device)
 
 
 # -- prepare ----------------------------------------------------------------------------------------------------
@@ -775,7 +868,10 @@ def test_prepare_clones_once_redoes_an_unfinished_release_and_installs_without_e
 def test_a_failing_prepare_step_is_red_and_leaves_no_marker(device: FakeDevice, word: str) -> None:
     if word == "rm":
         (device.base / "releases" / NEW).mkdir()
-    device.fail[word] = 1
+    if word == "cat-file":
+        device.fetch_delivers = False  # the fetch ends without error but the commit is not there
+    else:
+        device.fail[word] = 1
     assert main(device, "prepare", "--commit", NEW) == 1
     assert not (device.base / "releases" / NEW / ru.MARKER).exists()
     reason = {"fetch": "fetch", "cat-file": "commit_unknown", "pip": "pip", "rm": "stale_release"}[word]
@@ -922,13 +1018,16 @@ def test_cleanup_keeps_the_release_it_is_given(device: FakeDevice) -> None:
 
 def test_prepare_never_removes_the_running_release(device: FakeDevice) -> None:
     (device.base / "releases" / OLD / ru.MARKER).unlink()  # the switch-over by hand forgot the marker
+    assert main(device, "prepare", "--commit", OLD) == 0  # the running commit: nothing to deliver, nothing touched
+    assert f"release.prepare commit={OLD[:12]} state=not_needed" in stripped(device)
+    (device.base / ru.BUILT).unlink()  # its images unknown: they are to be built with the running release
     assert main(device, "prepare", "--commit", OLD) == 1
     assert device.lines[-1] == "release.red phase=prepare reason=current_not_prepared exit=1"
     assert (device.base / "releases" / OLD / ".venv").is_dir()
-    assert device.calls == []
-    (device.base / "current").unlink()  # no `current` at all: nothing runs from there, the release is prepared
-    assert main(device, "prepare", "--commit", OLD) == 0
-    assert (device.base / "releases" / OLD / ru.MARKER).is_file()
+    assert not any("rm" in Path(call[5]).name for call in device.calls if call[0] == "sudo")
+    (device.base / "current").unlink()  # no `current` at all: no plan, nothing prepared
+    assert main(device, "prepare", "--commit", OLD) == 1
+    assert device.lines[-1] == "release.red phase=prepare reason=current_missing exit=1"
 
 
 @pytest.mark.parametrize(

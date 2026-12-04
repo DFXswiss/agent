@@ -56,9 +56,9 @@ release commit):
    names whose daemon does not run connected, and an unexpected fault during a switch. `DRAIN_WAIT_S` + the stops + `HEALTH_TIMEOUT_S` stay below the 20 minutes of the marker
    (the script refuses other settings), and the health check ends early enough for the way back to stop the new
    daemon before the marker expires, so a held operation never runs on the new runner and again after the way back.
-3. **images**: golden and work image of the new release, only when `images/`, `src/agent_guest/` or `contracts/`
-   changed or the previous release did not finish its images; the runner serves with the ready golden meanwhile
-   (golden-image-release.md), a failed build keeps it and the next release builds again.
+3. **images**: golden and work image of the new release, each only when its bundle changed since it was built (§4);
+   the runner serves with the ready golden meanwhile (golden-image-release.md), a failed build keeps it and the next
+   release builds again.
 
 The one exception: a device whose running release is from before the drain (its first release after this change)
 switches without one - what still executes ends with `timeout` as before, and an operation the new runner executes
@@ -81,12 +81,28 @@ within the same window of 600 s (`HEALTH_TIMEOUT_S`).
 ### 3. One command, every device from a list
 
 The release command of the operator (in the operator's infrastructure repository, beside the hub stack it deploys)
-takes the commit and runs: check, stack, preflight (hub and devices in parallel), prepare (hub image and every device in
-parallel), hub (§1), runners (the first device of the list alone, then the others in parallel), images, then cleanup
-(on a device one after the other, the devices in parallel; one run at a time per device). It ships the hub stack from the reviewed commit of that repository, never from a local copy, and fetches the
-device script from the release commit of this repository. Red stops: before the hub switch nothing changed; after it the
-hub's or the device's way back runs and no further device is switched. The hub stays before the runners
-(hub-operation.md §1).
+takes the commit and runs: check, plan (§4), stack, preflight (hub and devices in parallel), prepare (hub image and
+every device in parallel), hub (§1), runners (the first device of the list alone, then the others in parallel),
+images, then cleanup (on a device one after the other, the devices in parallel; one run at a time per device) - each
+only for what the plan changes. It ships the hub stack from the reviewed commit of that repository, never from a local
+copy, and fetches the device script from the release commit of this repository. Red stops: before the hub switch
+nothing changed; after it the hub's or the device's way back runs and no further device is switched. The hub stays
+before the runners (hub-operation.md §1).
+
+### 4. A release touches only the components it changes
+
+Publishing a commit does not mean every component needs it. `scripts/release/components.py` of the release commit
+decides per component from the files that differ between the commit the component runs and the release commit, with
+rules that name what the component is built or loaded from: the hub image (its packages, the web build, its extra),
+the runner daemon (its import closure, computed from the release tree, and its dependencies), the golden and the work
+image (their bundles, pinned to their builders by tests), and - reported only - the operator CLI and the own-device
+package. A release that does not change the runner restarts no runner, so no operation ends with `timeout`; one that
+does not change a bundle builds no image; one that changes neither the hub nor its stack does not touch the hub. Each
+device decides for itself against its own `current` and the commits its images were built from, so a device that
+missed a release or a failed image build catches up with the next one. The decision is printed per component with the
+first changed path. Two couplings stay by design: the golden carries the orchestrator tool's sources
+(`src/agent_runner/`), so a runner change also builds a golden; and a hub left on an older commit is the same hub as
+the release's, because nothing it is built from differs.
 
 ## Consequences
 
@@ -100,6 +116,8 @@ hub's or the device's way back runs and no further device is switched. The hub s
   store clone fails keeps the old release running; the command says which.
 - Runner devices of one release may run different releases for a while (a red device stays on the old one); the hub
   admits the runners of the release before it.
+- The hub, each runner and each image can run different commits at once: each component runs the newest commit that
+  changed it. `current`, the hub's `RELEASE_COMMIT` and `components.json` of a device say which.
 - Release automation after every merge to `develop` is not part of this decision: `develop` moves many times a day and
   a release still needs the operator's decision which commit to ship.
 - Way back of the runner store stays forward-only beyond the switch (ADR-504 §8): the store clone is the way back only

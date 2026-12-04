@@ -12,12 +12,17 @@ runbook "Switch-over"), so a release is one atomic switch of `current`.
 
 Phases (`all` runs them in this order; each prints `release.<phase> … seconds=<n>`):
 
+- `plan`: which parts of this device the release changes - the runner (everything the daemon loads, against `current`)
+  and each configured image (its bundle, against the commit it was last built from, `BUILT`) - decided by
+  `scripts/release/components.py` of the release commit; one `release.component` line each with the first changed path,
+  then `release.plan runner=<switch|keep> golden=<build|keep> workvm=<build|keep>`. The later phases act on it.
 - `preflight`: configuration, plist, `current`, free space, `agent-runner status` (a hub connection) and `doctor`
   (no `fail`).
-- `prepare`: fetch the commit, worktree, venv, `pip install -e .[<EXTRAS>]`, Chromium of the login extra, `--version`.
-  The running daemon is not touched; a release directory without its marker is removed and prepared again, except the
-  one `current` points to (`current_not_prepared`).
-- `switch`: drain the operations (`agent-runner operations drain`, when the running release has it; a `busy` drain
+- `prepare` (only when the plan changes something): fetch the commit, worktree, venv, `pip install -e .[<EXTRAS>]`,
+  Chromium of the login extra, `--version`. The running daemon is not touched; a release directory without its marker
+  is removed and prepared again, except the one `current` points to (`current_not_prepared`).
+- `switch` (`state=unchanged` and nothing else when the plan keeps the runner: no drain, no restart): drain the
+  operations (`agent-runner operations drain`, when the running release has it; a `busy` drain
   still switches, and what still executes ends with `timeout` as before), stop the daemon and its PostgreSQL, clone
   the store (APFS `cp -c`), switch `current`, start the daemon, wait for a new hub connection (`HEALTH_TIMEOUT_S`, the
   window of `install/update.py`), then end the drain and point `previous` at the old release. The drain lasts across
@@ -28,10 +33,10 @@ Phases (`all` runs them in this order; each prints `release.<phase> … seconds=
   commit `current` already names is green only when the daemon runs with a hub connection (it then ends a drain left
   behind); otherwise exit 3 (`current_not_running`). From the store clone until it ended green or went back, a switch
   keeps `SWITCH_PENDING`; while that exists every switch is exit 3 (`switch_unfinished`).
-- `images`: `agent-runner image build` and `agent-runner workvm image build` (`IMAGES`) with the new release, only when
-  `images/`, `src/agent_guest/` or `contracts/` changed since the previous release (`--previous`, else the link
-  `previous`; neither, or one without its `.release-images`: built), only for the commit `current` names
-  (`not_switched`). The daemon serves with the ready golden meanwhile; a failed build keeps it (exit 4).
+- `images`: `agent-runner image build` and `agent-runner workvm image build` (`IMAGES`) with the release's runner
+  command, each only when the plan builds it, then recorded in `BUILT`; only once the release's runner runs or when the
+  release keeps the runner (`not_switched`). The daemon serves with the ready golden meanwhile; a failed build keeps it
+  and records nothing, so the next release builds it again (exit 4).
 - `cleanup`: release directories other than `current`, `previous`, `--previous` and `--commit` go.
 
 One run at a time on a device (`LOCK_PATH`): another run while one goes on is red `busy` (exit 1) and changes nothing.
@@ -60,7 +65,7 @@ import time
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import NoReturn
+from typing import Any, NoReturn
 
 CONF = "/usr/local/etc/agent-runner-release.conf"
 LOG_PATH = Path("/var/log/agent-runner-release.log")
@@ -70,10 +75,19 @@ red with `busy` instead of switching, cleaning up or restoring beside it."""
 PLIST = "/Library/LaunchDaemons/swiss.dfx.agent-runner.plist"
 LABEL = "swiss.dfx.agent-runner"
 REPO_URL = "https://github.com/DFXswiss/agent.git"
-IMAGE_INPUTS = ("images", "src/agent_guest", "contracts")
 IMAGE_COMMANDS = {"golden": ("image", "build"), "workvm": ("workvm", "image", "build")}
 MARKER = ".release-prepared"
-IMAGES_MARKER = ".release-images"
+BUILT = "components.json"
+"""Below the base: the commit each image was last built from, `{"golden": <sha>, "workvm": <sha>}` (`record_built`).
+An image without an entry has an unknown base and is built by the next release that plans it."""
+COMPONENTS_SCRIPT = "scripts/release/components.py"
+PLAN_BOOT = (
+    "import subprocess, sys; repo, sha = sys.argv[1:3]; "
+    "source = subprocess.run(['git', '-C', repo, 'show', sha + ':' + sys.argv[3]], check=True, capture_output=True)"
+    ".stdout; sys.argv = ['components.py', *sys.argv[4:]]; "
+    "exec(compile(source, 'components.py', 'exec'), {'__name__': '__main__'})"
+)
+"""Runs `components.py` of the release commit (the rules of the release decide) as the runner account."""
 STORE_CLONE = "pg.before-release"
 SWITCH_PENDING = ".switch-pending"
 """Below the base: a switch moved (or was about to move) `current` and has not ended green or gone back. While it
@@ -243,6 +257,7 @@ class Device:
     env: dict[str, str]
     plist: Path
     facts: dict[str, str] = field(default_factory=dict)
+    plans: dict[str, Plan] = field(default_factory=dict)
 
     @property
     def current(self) -> Path:
@@ -359,24 +374,107 @@ def preflight(device: Device) -> None:
     device.say("preflight", started, active=commit[:12], doctor_warn=results.count("warn"))
 
 
-def prepare(device: Device, sha: str) -> None:
-    started = device.system.clock()
-    target = device.release(sha)
-    if (target / MARKER).is_file():
-        device.say("prepare", started, commit=sha[:12], state="ready")
-        return
-    try:
-        running = active(device)
-    except Red:
-        running = None
-    if running == sha:
-        raise Red("current_not_prepared")  # never remove the release the daemon runs from (runbook switch-over)
+def fetch(device: Device, sha: str) -> None:
+    """The release commit in the device's bare clone (cloned once)."""
     git = ["git", "-C", str(device.repo)]
     if not device.repo.is_dir():
         clone = ["git", "clone", "--bare", "--quiet", device.conf.repo_url, str(device.repo)]
         device.must(device.as_user(clone), "clone")
-    device.must(device.as_user([*git, "fetch", "--quiet", "origin", sha]), "fetch")
-    device.must(device.as_user([*git, "cat-file", "-e", f"{sha}^{{commit}}"]), "commit_unknown")
+    if device.system.run(device.as_user([*git, "cat-file", "-e", f"{sha}^{{commit}}"])).returncode != 0:
+        device.must(device.as_user([*git, "fetch", "--quiet", "origin", sha]), "fetch")
+        device.must(device.as_user([*git, "cat-file", "-e", f"{sha}^{{commit}}"]), "commit_unknown")
+
+
+def built_from(device: Device) -> dict[str, str]:
+    """The commit each image was last built from (`BUILT`); unreadable or missing entries are unknown."""
+    try:
+        found = json.loads((device.conf.base / BUILT).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    if not isinstance(found, dict):
+        return {}
+    return {
+        name: sha
+        for name, sha in found.items()
+        if name in IMAGE_COMMANDS and isinstance(sha, str) and SHA.fullmatch(sha)
+    }
+
+
+def record_built(device: Device, name: str, sha: str) -> None:
+    """Note that image `name` is built from `sha` (as the runner account, written beside and renamed)."""
+    built = {**built_from(device), name: sha}
+    script = "import os,sys; open(sys.argv[1],'w').write(sys.argv[2]); os.replace(sys.argv[1],sys.argv[3])"
+    target = device.conf.base / BUILT
+    fresh = str(device.conf.base / f".{BUILT}.new")
+    argv = [device.conf.python, "-c", script, fresh, json.dumps(built, sort_keys=True), str(target)]
+    device.must(device.as_user(argv), "built_record", EXIT_IMAGES)
+
+
+@dataclass
+class Plan:
+    """What the release changes on this device (`components.py` of the release commit)."""
+
+    runner: bool
+    images: dict[str, bool]
+
+    @property
+    def needed(self) -> bool:
+        return self.runner or any(self.images.values())
+
+
+def plan(device: Device, sha: str, *, say: bool = False) -> Plan:
+    """Which of the runner and the configured images the release commit changes, each against the commit it runs or
+    was built from: the runner against `current`, an image against `BUILT`. Nothing else is decided here."""
+    started = device.system.clock()
+    cached = device.plans.get(sha)
+    if cached is None:
+        fetch(device, sha)
+        base = active(device)
+        built = built_from(device)
+        args = ["--repo", str(device.repo), "--to", sha, "--base", f"runner={base}", "--extras", device.conf.extras]
+        for name in device.conf.images:
+            args += ["--base", f"{name}={built.get(name, 'unknown')}"]
+        argv = [device.conf.python, "-c", PLAN_BOOT, str(device.repo), sha, COMPONENTS_SCRIPT, *args, "--json"]
+        done = device.system.run(device.as_user(argv))
+        if done.returncode != 0:
+            raise Red("plan_failed")
+        reasons = []  # why: the first changed path of each component, against its base
+        try:
+            found: dict[str, Any] = json.loads(done.stdout)
+            cached = Plan(
+                runner=bool(found["runner"]["change"]),
+                images={name: bool(found[name]["change"]) for name in device.conf.images},
+            )
+            for name in ("runner", *device.conf.images):
+                paths, base_of = list(found[name]["paths"]), str(found[name]["base"] or "unknown")
+                state = "change" if found[name]["change"] else "keep"
+                first = f" first={paths[0]}" if paths else ""
+                reasons.append(f"release.component {name} {state} base={base_of[:12]} paths={len(paths)}{first}")
+        except (ValueError, TypeError, KeyError):
+            raise Red("plan_failed") from None
+        device.plans[sha] = cached
+        if say:
+            for reason in reasons:
+                device.system.out(reason)
+    if say:
+        fields = {"runner": "switch" if cached.runner else "keep"}
+        fields.update({name: "build" if value else "keep" for name, value in cached.images.items()})
+        device.say("plan", started, commit=sha[:12], **fields)
+    return cached
+
+
+def prepare(device: Device, sha: str) -> None:
+    started = device.system.clock()
+    target = device.release(sha)
+    if not plan(device, sha).needed:
+        device.say("prepare", started, commit=sha[:12], state="not_needed")
+        return
+    if (target / MARKER).is_file():
+        device.say("prepare", started, commit=sha[:12], state="ready")
+        return
+    if active(device) == sha:  # the plan needs it (images to build with the running release)
+        raise Red("current_not_prepared")  # never remove the release the daemon runs from (runbook switch-over)
+    git = ["git", "-C", str(device.repo)]
     # whatever an earlier prepare left (a worktree without its marker) goes; nothing there is no failure
     device.system.run(device.as_user([*git, "worktree", "remove", "--force", str(target)]))
     device.must(device.as_user(["/bin/rm", "-rf", str(target)]), "stale_release")
@@ -500,12 +598,16 @@ def healthy(device: Device, sha: str, before: str, until: float | None = None) -
 
 def switch(device: Device, sha: str) -> None:
     started = device.system.clock()
-    if not (device.release(sha) / MARKER).is_file():
-        raise Red("not_prepared")
     pending = device.conf.base / SWITCH_PENDING
     if pending.exists():
         raise Red("switch_unfinished", EXIT_BROKEN)
     previous = active(device)
+    if previous != sha and not plan(device, sha).runner:
+        # nothing the daemon loads changed: no drain, no restart, running operations go on (`components.py`)
+        device.say("switch", started, commit=sha[:12], runner=previous[:12], state="unchanged")
+        return
+    if not (device.release(sha) / MARKER).is_file():
+        raise Red("not_prepared")
     if previous == sha:
         # a run after one that ended with exit 3 may find the link switched but the daemon stopped, unhealthy or
         # still drained: green only for a running, connected daemon, and the drain is ended
@@ -584,38 +686,32 @@ def rollback(device: Device, previous: str, clone: Path, before: str) -> None:
         raise Red("way_back_unhealthy", EXIT_BROKEN)
 
 
-def changed_inputs(device: Device, previous: str | None, sha: str) -> bool:
-    """Whether `sha` needs its images: no previous release, the previous one did not finish its images (a failed build
-    is built again by the next release), or the inputs changed since it."""
-    if previous is None or not (device.release(previous) / IMAGES_MARKER).is_file():
-        return True
-    diff = ["git", "-C", str(device.repo), "diff", "--quiet", previous, sha, "--", *IMAGE_INPUTS]
-    return device.system.run(device.as_user(diff)).returncode != 0
-
-
-def images(device: Device, sha: str, previous: str | None) -> None:
-    """Build the images of `sha` unless they are built (`IMAGES_MARKER`) or their inputs did not change since
-    `previous`; the marker makes a repeated run of the same release build nothing twice."""
+def images(device: Device, sha: str) -> None:
+    """Build each configured image whose bundle the release changes against the commit it was last built from
+    (`plan`, `BUILT`), with the release's own runner command, and record it; an image the release does not change is
+    not built. A failed build records nothing, so the next release builds it again."""
     started = device.system.clock()
-    if active(device) != sha:
-        raise Red("not_switched")  # a build now would go into the store the old runner serves from
-    marker = device.release(sha) / IMAGES_MARKER
-    if marker.is_file():
-        device.say("images", started, commit=sha[:12], state="ready")
+    wanted = plan(device, sha)
+    if not any(wanted.images.values()):
+        device.say("images", started, commit=sha[:12], state="unchanged")
         return
-    if changed_inputs(device, previous, sha):
-        for name in device.conf.images:
-            step = device.system.clock()
-            done = device.runner(device.release(sha), list(IMAGE_COMMANDS[name]))
-            state = "ready" if done.returncode == 0 else "failed"
-            device.say(f"images.{name}", step, state=state)
-            if done.returncode != 0:
-                raise Red(f"image_{name}_failed", EXIT_IMAGES)
-        state = "built"
-    else:
-        state = "unchanged"
-    device.must(device.as_user(["/usr/bin/touch", str(marker)]), "marker", EXIT_IMAGES)
-    device.say("images", started, commit=sha[:12], state=state)
+    # the build registers the image in the store the daemon serves from: only with the release's runner running, or
+    # when the release does not change the runner (then its code is the running code)
+    if wanted.runner and active(device) != sha:
+        raise Red("not_switched")
+    if not (device.release(sha) / MARKER).is_file():
+        raise Red("not_prepared")
+    for name, build in wanted.images.items():
+        step = device.system.clock()
+        if not build:
+            device.say(f"images.{name}", step, state="unchanged")
+            continue
+        done = device.runner(device.release(sha), list(IMAGE_COMMANDS[name]))
+        device.say(f"images.{name}", step, state="ready" if done.returncode == 0 else "failed")
+        if done.returncode != 0:
+            raise Red(f"image_{name}_failed", EXIT_IMAGES)
+        record_built(device, name, sha)
+    device.say("images", started, commit=sha[:12], state="built")
 
 
 def cleanup(device: Device, keep: Sequence[str]) -> None:
@@ -633,14 +729,14 @@ def cleanup(device: Device, keep: Sequence[str]) -> None:
     device.say("cleanup", started, removed=removed)
 
 
-PHASES = ("preflight", "prepare", "switch", "images", "cleanup", "all")
+PHASES = ("plan", "preflight", "prepare", "switch", "images", "cleanup", "all")
 
 
 def parse(argv: Sequence[str]) -> argparse.Namespace:
     parser = argparse.ArgumentParser(prog="runner_update.py")
     parser.add_argument("phase", choices=PHASES)
     parser.add_argument("--commit", required=True)
-    parser.add_argument("--previous", help="the release before (default: the link `previous`; images, cleanup)")
+    parser.add_argument("--previous", help="a release cleanup keeps as well (default: the link `previous`)")
     parser.add_argument("--conf", default=CONF)
     parser.add_argument("--plist", default=PLIST)
     args = parser.parse_args(argv)
@@ -663,6 +759,8 @@ def main(argv: Sequence[str], system: System | None = None) -> int:
         system.lock()
         device = load_device(system, conf, Path(args.plist))
         sha = args.commit
+        if args.phase in ("plan", "all"):
+            plan(device, sha, say=True)
         if args.phase in ("preflight", "all"):
             preflight(device)
         if args.phase in ("prepare", "all"):
@@ -674,7 +772,7 @@ def main(argv: Sequence[str], system: System | None = None) -> int:
             switching, switched = False, True
             previous = device.facts.get("previous", previous)
         if args.phase in ("images", "all"):
-            images(device, sha, previous)
+            images(device, sha)
         if args.phase in ("cleanup", "all"):
             keep = (sha, active(device), recorded_previous(device), previous)
             cleanup(device, [name for name in keep if name])
