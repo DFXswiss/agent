@@ -6,8 +6,10 @@
   the account (every account has it; no address of the person is needed or stored).
 - `commit_text(...)`: the commit object without signature, the exact bytes a signature covers (`tree`, `parent`s,
   `author`, `committer`, an empty line, the message as sent).
-- `signed_commit_id(text, signature)`: the object ID git and GitHub compute for the commit with the signature in its
-  `gpgsig` header (each further line of the signature indented by one space, before the empty line).
+- `signed_commit_id(text, signature, fmt)`: the object ID git and GitHub compute for the commit with the signature in
+  its signature header - `gpgsig` in a SHA-1 repository, `gpgsig-sha256` in a SHA-256 repository (`fmt`,
+  `gitobj.object_format`) - each further line of the signature indented by one space, before the empty line. The
+  signature itself covers `commit_text`, which is the same in both formats apart from the length of the IDs it names.
 - `new_seed()`, `public_line(seed, comment)`: an Ed25519 signing key and its OpenSSH public key line.
 - `sign(seed, data)`: the armoured SSH signature (`ssh-keygen -Y sign -n git`, PROTOCOL.sshsig: magic `SSHSIG`,
   version 1, namespace `git`, empty reserved field, SHA-512 of the data).
@@ -28,6 +30,8 @@ from datetime import UTC, datetime
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
 
+from agent_runner.github import gitobj
+
 NAMESPACE = b"git"
 HASH = b"sha512"
 KEY_TYPE = b"ssh-ed25519"
@@ -38,6 +42,8 @@ ARMOR_BEGIN = "-----BEGIN SSH SIGNATURE-----"
 ARMOR_END = "-----END SSH SIGNATURE-----"
 LINE = 70
 NOREPLY_DOMAIN = "users.noreply.github.com"
+SIGNATURE_HEADERS = {gitobj.SHA1: "gpgsig", gitobj.SHA256: "gpgsig-sha256"}
+"""The header git writes the signature of a commit into, by the repository's object format."""
 _UNSAFE = re.compile(r"[<>\n\r\x00]")
 
 
@@ -76,22 +82,22 @@ def commit_text(tree: str, parents: list[str], author: Person, committer: Person
     return ("\n".join(lines) + "\n\n" + message).encode()
 
 
-def with_signature(text: bytes, signature: str) -> bytes:
-    """The commit object with `signature` in its `gpgsig` header."""
+def with_signature(text: bytes, signature: str, fmt: str = gitobj.SHA1) -> bytes:
+    """The commit object with `signature` in the signature header of the object format (`SIGNATURE_HEADERS`)."""
     head, separator, message = text.partition(b"\n\n")
     if not separator:
         raise ValueError("commit")
-    header = "gpgsig " + "\n ".join(signature.rstrip("\n").split("\n"))
+    header = f"{SIGNATURE_HEADERS[fmt]} " + "\n ".join(signature.rstrip("\n").split("\n"))
     return head + b"\n" + header.encode() + b"\n\n" + message
 
 
-def object_id(text: bytes) -> str:
-    """The SHA-1 object ID of a commit object."""
-    return hashlib.sha1(b"commit %d\0" % len(text) + text, usedforsecurity=False).hexdigest()
+def object_id(text: bytes, fmt: str = gitobj.SHA1) -> str:
+    """The object ID of a commit object in the object format `fmt`."""
+    return gitobj.object_sha("commit", text, fmt)
 
 
-def signed_commit_id(text: bytes, signature: str) -> str:
-    return object_id(with_signature(text, signature))
+def signed_commit_id(text: bytes, signature: str, fmt: str = gitobj.SHA1) -> str:
+    return object_id(with_signature(text, signature, fmt), fmt)
 
 
 def new_seed() -> bytes:

@@ -278,7 +278,7 @@ both skills; only the facts read and the shape of the output branch:
    `github-accounts.json`, bind the session's account, and require its login to
    equal `expected_gh_user` case-insensitively. Finalize counts only the runner
    login's outputs, so posting as another account could never complete the job.
-4. Resolve the checked-out `HEAD^{commit}` locally and require a 40-character
+4. Resolve the checked-out `HEAD^{commit}` locally and require a 40- or 64-character
    lowercase SHA.
 5. Read the skill's facts through the bound account (never the bare runner).
    * `pr-review`: read the pull request's base branch with

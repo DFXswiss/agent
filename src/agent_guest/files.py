@@ -123,7 +123,8 @@ MAX_EXPORT_REQUEST = 4 * 1024 * 1024
 """Body limit of ``files/export``: room for ``MAX_ENTRIES`` known keys (34 bytes each in JSON)."""
 CHANGES = ".agent-import-changes.json"
 MAX_CHANGES_BYTES = 16 * 1024 * 1024
-_BLOB_RE = re.compile(r"[0-9a-f]{40}")
+_BLOB_RE = re.compile(r"[0-9a-f]{40}|[0-9a-f]{64}")
+"""A blob ID of a SHA-1 (40 hex digits) or a SHA-256 repository (64): `git_blob` hashes in the format of the ID."""
 HEADER_TYPES = frozenset(
     {tarfile.XHDTYPE, tarfile.XGLTYPE, tarfile.SOLARIS_XHDTYPE, tarfile.GNUTYPE_LONGNAME, tarfile.GNUTYPE_LONGLINK}
 )
@@ -550,7 +551,7 @@ def import_changes(
                     )
                     with moving:
                         for name, blob in sorted(expect.items()):
-                            if _current_blob(target, name, owner) != blob:
+                            if _current_blob(target, name, owner, blob) != blob:
                                 raise FilesError("state_conflict")
                         for name in written:
                             _move(tree, target, name, owner)
@@ -602,10 +603,12 @@ def _read_changes(tree: int, done: _Extracted) -> tuple[dict[str, str | None], s
     return expect, deleted
 
 
-def git_blob(fd: int) -> str:
-    """The git blob SHA of the open file (``blob <size>\\0`` and the content, SHA-1)."""
+def git_blob(fd: int, *, sha256: bool = False) -> str:
+    """The git blob SHA of the open file (``blob <size>\\0`` and the content; SHA-1, or SHA-256 for a SHA-256
+    repository)."""
     size = os.fstat(fd).st_size
-    digest = hashlib.sha1(f"blob {size}\0".encode("ascii"), usedforsecurity=False)
+    header = f"blob {size}\0".encode("ascii")
+    digest = hashlib.sha256(header) if sha256 else hashlib.sha1(header, usedforsecurity=False)
     read = 0
     while data := os.read(fd, CHUNK):
         digest.update(data)
@@ -617,9 +620,9 @@ def git_blob(fd: int) -> str:
     return digest.hexdigest()
 
 
-def _current_blob(target: int, name: str, owner: Owner) -> str | None:
-    """The blob of ``name`` below ``target`` now; None when there is no such file (a link, a directory or a file of
-    another owner is ``state_conflict``)."""
+def _current_blob(target: int, name: str, owner: Owner, like: str | None = None) -> str | None:
+    """The blob of ``name`` below ``target`` now, in the object format of the expected blob ``like`` (64 hex digits:
+    SHA-256); None when there is no such file (a link, a directory or a file of another owner is ``state_conflict``)."""
     parts = name.split("/")
     try:
         parent = walk(target, parts[:-1])
@@ -638,7 +641,7 @@ def _current_blob(target: int, name: str, owner: Owner) -> str | None:
             info = os.fstat(fd)
             if not stat.S_ISREG(info.st_mode) or info.st_uid != owner.uid or info.st_size > MAX_EXPORT_BYTES:
                 raise FilesError("state_conflict")  # a file no import writes; a huge one is never read to its end
-            return git_blob(fd)
+            return git_blob(fd, sha256=like is not None and len(like) == 64)
         finally:
             os.close(fd)
     finally:
