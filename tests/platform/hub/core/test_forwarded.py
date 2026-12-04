@@ -12,9 +12,9 @@ import pytest
 from starlette.testclient import TestClient
 from starlette.websockets import WebSocketDisconnect
 
+from agent_hub.auth import recovery
 from agent_hub.config import ConfigError, load_config
 from agent_hub.http.forwarded import client_address
-from agent_hub.auth import recovery
 from agent_hub.http.pipeline import limit_source, source_address
 from tests.platform.hub.conftest import HubHarness, hub_environ
 

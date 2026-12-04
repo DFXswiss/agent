@@ -47,8 +47,8 @@ from starlette.routing import BaseRoute
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from agent_hub.agents.keys import touch
-from agent_hub.agents.store import source_key
 from agent_hub.agents.scope import agent_allowed
+from agent_hub.agents.store import source_key
 from agent_hub.audit.chain import ACTING_AGENT
 from agent_hub.audit.recorder import Recording, recording
 from agent_hub.auth.gate import PendingSignature, SignedHeaders, response_headers, signed_headers, verify_request
