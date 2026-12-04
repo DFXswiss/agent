@@ -303,15 +303,22 @@ def cpu_load_per_core(
     return loadavg()[0] / (cpus() or 1)
 
 
-def cpu_percents(load: float, bound: float) -> dict[str, int]:
+def cpu_percents(load: float, bound: float, *, short: bool | None = None) -> dict[str, int]:
     """The heartbeat's `cpu_load_pct` and `cpu_load_max_pct`: the load per core and the admission's bound for it
-    (`admission.Admission.cpu_within`: over the bound when `load > bound`) in whole percent, so that whoever compares
-    the two whole numbers (the hub's warning, the web's CPU bar) comes to the admission's verdict. Rounding keeps the
-    order, so a load at or under the bound never passes it; a load over the bound that rounds to the bound counts one
-    percent more (at most one percent off, only within half a percent of the bound)."""
+    in whole percent, so that whoever compares the two whole numbers (the hub's warning, the web's CPU bar) comes to
+    the admission's verdict. `short` is that verdict when the admission judges by the idle cores
+    (`admission.Admission.cpu_ok`, Release 44): a load over the bound with idle cores left is shown at the bound, a
+    refusal at least one percent over it. Without `short` the former rule (`admission.Admission.cpu_within`: over
+    the bound when `load > bound`): rounding keeps the order, so a load at or under the bound never passes it; a
+    load over the bound that rounds to the bound counts one percent more (at most one percent off, only within half
+    a percent of the bound)."""
     bound_pct = round(bound * 100)
     load_pct = round(load * 100)
-    return {"cpu_load_pct": max(load_pct, bound_pct + 1) if load > bound else load_pct, "cpu_load_max_pct": bound_pct}
+    over = load > bound if short is None else short
+    return {
+        "cpu_load_pct": max(load_pct, bound_pct + 1) if over else min(load_pct, bound_pct),
+        "cpu_load_max_pct": bound_pct,
+    }
 
 
 @dataclass(frozen=True)

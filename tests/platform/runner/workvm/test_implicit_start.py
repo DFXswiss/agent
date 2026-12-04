@@ -182,6 +182,34 @@ def test_calls_during_the_start_answer_starting_promptly_and_join_it(
     assert states(world) == [("starting", None), ("created", None)]
 
 
+def test_the_starting_answer_names_the_place_among_the_requests_that_still_wait(
+    world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """2026-12-02: the answer names the start's place and an estimate instead of only `starting`. A start ahead that
+    got its slot and boots does not count as waiting (review of 7fe42228); without admissions in the last half hour the
+    answer says that there is no estimate."""
+    monkeypatch.setattr(manager_module, "START_JOIN_SECONDS", 0.05)
+
+    async def body(vms: WorkVms) -> dict[str, Any]:
+        await current_guest_vm(vms)
+        vms.deps.sleep = poll
+        booting, earlier = Waiter("booting", granted=True), Waiter("earlier")
+        vms.queue.extend([booting, earlier])
+        await vms.call(None, session(), "workvm_exec", EXEC)
+        while vms.starting[("task", TASK)].ticket is None:  # the start waits in the queue
+            await asyncio.sleep(0.01)
+        answer = await vms.call(None, session(), "workvm_exec", EXEC)
+        vms.queue.remove(booting)
+        vms.queue.remove(earlier)
+        await settle(vms)
+        return answer
+
+    answer = world.run(body)
+    assert answer["queue_position"] == 3
+    assert answer["message"].startswith(STARTING + " It waits at place 2 of the device's queue; no work VM started")
+    assert answer["message"].endswith("so no estimate.")
+
+
 def test_status_reports_a_start_that_waits_in_the_queue(world: World, monkeypatch: pytest.MonkeyPatch) -> None:
     """Before its row exists (the start waits behind another request) the start is `starting` with its place in the
     queue; it goes on and the status then shows the running VM."""

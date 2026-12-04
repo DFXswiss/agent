@@ -298,6 +298,107 @@ def test_newer_golden_replaces_a_stopped_vm(harness: Harness) -> None:
     assert ("vm.golden_replaced", {"vm_id": stopped.id, "golden_version": "g2"}) in harness.logs
 
 
+def golden_just_ready(harness: Harness) -> tuple[Any, Any]:
+    """Release 44 (2026-12-02 02:02 UTC): a new golden just became ready, the pool is empty, stopped VMs of two
+    workgroups still have the old golden."""
+    harness.add_golden()
+    harness.settings = settings(pool_size=0)
+    first = stop_vm_of(harness)
+    other = stop_vm_of(harness, wg=WG_B)
+    harness.sql("UPDATE runner.golden SET state = 'retired'")
+    harness.add_golden("g2", minute=5)
+    return first, other
+
+
+def busy_cpu(manager: VmManager, busy: int | None) -> list[float]:
+    """The host's 1-minute load is over its bound for the first `busy` checks (None: all of them), as after a golden
+    build; `sleep` records the waits instead of sleeping."""
+    checks = iter(range(10**6))
+    slept: list[float] = []
+
+    async def cpu_ok(kind: str = "session") -> bool:
+        return busy is not None and next(checks) >= busy
+
+    async def cpu_load() -> float:
+        return 1.37
+
+    async def sleep(seconds: float) -> None:
+        slept.append(seconds)
+
+    manager.env.admission.cpu_ok = cpu_ok  # type: ignore[method-assign]
+    manager.env.admission.cpu_load = cpu_load
+    manager.env.sleep = sleep
+    return slept
+
+
+def test_a_start_after_a_golden_build_waits_for_the_passing_cpu_peak(harness: Harness) -> None:
+    """Release 44: in the 30 s after the golden build three starts were refused `capacity_exhausted` (\"Devices fully
+    used\") with two-thirds of the RAM free - the 1-minute load of the build was over its bound. The start replacing a
+    stopped VM of the old golden now checks again for up to `SLOT_WAIT_S`; it starts once the load fell, and every
+    refusal on the way names its numbers."""
+    first, other = golden_just_ready(harness)
+
+    async def body(manager: VmManager) -> Any:
+        slept = busy_cpu(manager, 3)
+        return await manager.ensure_vm(ORG, WG_A), slept
+
+    row, slept = harness.run(body)
+    assert (row.golden_version, slept) == ("g2", [lifecycle.SLOT_WAIT_STEP_S] * 3)
+    states = {r["id"]: r["state"] for r in harness.vms()}
+    assert (states[first.id], states[other.id], states[row.id]) == ("deleted", "stopped", "running")
+    refused = [fields for name, fields in harness.logs if name == "vm.slot_refused"]
+    assert refused == [{"wg_id": WG_A, "reason": "cpu", "load_pct": 137, "max_pct": 100, "source": "load"}] * 3
+    assert [fields["waited_s"] for name, fields in harness.logs if name == "vm.slot_wait"] == [0, 2, 4]
+    failed = [fields["reason"] for name, fields in harness.logs if name == "vm.golden_replace_failed"]
+    assert failed == ["cpu"] * 3  # each check is a new choice outside the lock; the stopped VM is never restarted
+    assert not [fields for name, fields in harness.logs if name == "vm.placement" and "code" in fields]  # no refusal
+
+
+def test_the_wait_for_a_passing_peak_leaves_the_workgroup_lock_free(harness: Harness) -> None:
+    """Review of Release 44: a start waiting for a passing CPU peak must not hold its workgroup's lock - the
+    workgroup's resumes and starts on a VM with room would wait behind it for up to `SLOT_WAIT_S` each."""
+    golden_just_ready(harness)
+
+    async def body(manager: VmManager) -> Any:
+        busy_cpu(manager, 2)
+        locked: list[bool] = []
+
+        async def sleep(seconds: float) -> None:
+            locked.append(manager.lock(WG_A).locked())
+
+        manager.env.sleep = sleep
+        row = await manager.ensure_vm(ORG, WG_A)
+        return row, locked
+
+    row, locked = harness.run(body)
+    assert (row.golden_version, locked) == ("g2", [False, False])
+
+
+def test_a_lasting_cpu_shortage_refuses_the_start_once_with_its_reason(harness: Harness) -> None:
+    """The load stays over its bound past `SLOT_WAIT_S`: the replacement is refused with the reason, the restart of the
+    old golden is not tried against the same refusal (it needs the same slot), the stopped VM stays as it is, and the
+    placement names the reason (`detail=cpu`)."""
+    first, _other = golden_just_ready(harness)
+
+    async def body(manager: VmManager) -> Any:
+        slept = busy_cpu(manager, None)
+        harness.fake.calls.clear()  # the starts of the setup are not the subject
+        with pytest.raises(RunnerError) as caught:
+            await manager.ensure_vm(ORG, WG_A)
+        return caught.value, slept
+
+    error, slept = harness.run(body)
+    assert (error.code, error.name) == ("capacity_exhausted", "cpu")
+    assert sum(slept) == lifecycle.SLOT_WAIT_S
+    assert ("vm.golden_replace_failed", {"vm_id": first.id, "code": "capacity_exhausted", "reason": "cpu"}) in (
+        harness.logs
+    )
+    assert not [argv for argv, _ in harness.fake.calls if argv[0] == "start" and argv[-1] == first.lima_name]
+    placement = [fields for name, fields in harness.logs if name == "vm.placement"][-1]
+    assert (placement["reason"], placement["code"], placement["detail"]) == ("refused", "capacity_exhausted", "cpu")
+    assert {r["id"]: r["golden_version"] for r in harness.vms() if r["state"] == "stopped"}[first.id] == GOLDEN
+
+
 def test_suspended_session_keeps_the_old_golden(harness: Harness) -> None:
     """A stopped VM of an older golden whose session may not move (suspended without a checkpoint) stays for that
     session: a new task gets a VM of the newest golden, the session's own preference restarts the old VM."""

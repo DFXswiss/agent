@@ -14,6 +14,7 @@ from typing import Any
 
 import pytest
 
+from agent_runner.admission import CpuSample
 from agent_runner.errors import RunnerError
 from agent_runner.vm import records
 from agent_runner.vm.capacity import Usage
@@ -195,16 +196,18 @@ def test_preferences_come_first_and_only_vms_of_the_workgroup_count(harness: Har
         await add_row(manager, "vm-00000004", state="assigning")
         harness.session("vm-00000001", WG_A, "working")
         booked = new_session(harness)
-        # a caller that names no bond keeps a full preferred VM (`stay=unbound`), and the session is booked on it
+        # a caller that names no bond is a new session: it leaves a full preferred VM like one (ADR-364 addendum 1),
+        # even with a session working there, and is booked on the VM with room
         chosen = await manager.ensure_vm(ORG, WG_A, session_id=booked, prefer=["vm-00000001"])
         # a VM of another workgroup, an unknown VM and one that is not running or stopped are skipped
         skipped = await manager.ensure_vm(ORG, WG_A, prefer=["vm-00000003", "vm-0000dead", "vm-00000004"])
         return chosen.id, vm_of(harness, booked), skipped.id
 
-    assert harness.run(rows_only(body), reconcile=False) == ("vm-00000001", "vm-00000001", "vm-00000002")
+    assert harness.run(rows_only(body), reconcile=False) == ("vm-00000002", "vm-00000002", "vm-00000002")
     skips = [fields["vm_id"] for name, fields in harness.logs if name == "vm.preference_skipped"]
     assert skips == ["vm-00000003", "vm-0000dead", "vm-00000004"]
-    assert next(fields.get("stay") for name, fields in harness.logs if name == "vm.placement") == "unbound"
+    first = next(fields for name, fields in harness.logs if name == "vm.placement")
+    assert (first["reason"], first["from"], first["via"], first.get("stay")) == ("moved", "vm-00000001", "room", None)
 
 
 def test_a_preferred_stopped_vm_is_restarted_even_with_an_older_golden(harness: Harness) -> None:
@@ -281,6 +284,35 @@ def test_a_busy_cpu_is_reported_with_the_memory_that_is_free(harness: Harness) -
     report = harness.run(rows_only(body), reconcile=False)
     assert (report["vm_slots_free"], report["cpu_load_pct"], report["cpu_load_max_pct"]) == (0, 167, 94)
     assert report["memory_free_mib"] == report["vm_memory_budget_mib"] > 0
+
+
+def test_the_heartbeat_follows_the_idle_cores_not_the_load_average(harness: Harness) -> None:
+    """Release 44 with DEVICE-CPU: the load average over its bound does not make the device short while the
+    admission still finds idle cores for a session (02:18 UTC: load 38.1 on 36 cores, 6.5 idle), so the hub keeps
+    placing there and the warning stays off; with no core idle the device reports no slot and the CPU over its
+    bound."""
+    harness.add_golden()
+    idle = [6.5]
+
+    async def body(manager: VmManager) -> Any:
+        async def load() -> float:
+            return 38.1 / 36
+
+        async def sample() -> CpuSample:
+            return CpuSample(idle[0], 36, "top")
+
+        manager.env.admission.cpu_load = load
+        manager.env.admission.cpu_load_max = 34 / 36
+        manager.env.admission.cpu_sample = sample
+        manager.env.admission.sample = None
+        return await manager.report()
+
+    admits = harness.run(rows_only(body), reconcile=False)
+    assert admits["vm_slots_free"] > 0
+    assert (admits["cpu_load_pct"], admits["cpu_load_max_pct"]) == (94, 94)  # not over: no warning
+    idle[0] = 0.5
+    short = harness.run(rows_only(body), reconcile=False)
+    assert (short["vm_slots_free"], short["cpu_load_pct"], short["cpu_load_max_pct"]) == (0, 106, 94)
 
 
 def test_a_device_without_a_ready_golden_reports_no_room(harness: Harness) -> None:
