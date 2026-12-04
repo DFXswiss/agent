@@ -318,7 +318,9 @@ class Stage:
         self.base = {**self.origin, "db/0002_theirs.sql": mig(b"theirs"), "docs/n.md": mig(b"base\n")}
         self.result = {**self.head, "db/0002_theirs.sql": self.base["db/0002_theirs.sql"]}
 
-    async def tree_files(self, _client: Any, _repo: str, _sha: str) -> dict[str, tuple[str, str]]:
+    async def tree_files(
+        self, _client: Any, _repo: str, _sha: str, _fmt: str | None = None
+    ) -> dict[str, tuple[str, str]]:
         return self.head
 
     async def compute(self, *_args: Any, **_kwargs: Any) -> keeper.Computed:
@@ -491,7 +493,8 @@ def test_a_later_notice_names_the_conversion_from_the_trees(monkeypatch: pytest.
         B: {"db/0001_a.sql": mig(b"a"), "db/20261203101530_theirs.sql": mig(b"theirs")},
     }
 
-    async def tree_files(_client: Any, _repo: str, sha: str) -> dict[str, tuple[str, str]]:
+    async def tree_files(_client: Any, _repo: str, sha: str, fmt: str | None = None) -> dict[str, tuple[str, str]]:
+        assert fmt == "sha1"  # the format of the pull request head's ID (`merge_base.tree_files`)
         return trees[sha]
 
     async def with_ids(*_args: Any) -> tuple[Series, ...]:

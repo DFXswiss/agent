@@ -176,6 +176,15 @@ def test_a_listing_of_another_object_format_is_an_invalid_answer() -> None:
             asyncio.run(merge_base.tree_files(cast(Any, wrong), REPO, head))
         with pytest.raises(GitHubError, match="invalid_response"):
             asyncio.run(commit._parent_files(cast(Any, wrong), REPO, head))
+    # with the repository's format of the operation's anchor: a commit of the other format from a separate answer of
+    # GitHub (a merge base, a replayed commit, a pull request's base) is refused before it is read
+    sha256 = gitobj.SHA256
+    assert asyncio.run(merge_base.tree_files(client, REPO, head, sha256)) == {"a": ("100644", blob)}
+    assert asyncio.run(commit._parent_files(client, REPO, head, sha256)) == (tree, {"a": ("100644", blob)})
+    with pytest.raises(GitHubError, match="invalid_response"):
+        asyncio.run(merge_base.tree_files(client, REPO, "c" * 40, sha256))
+    with pytest.raises(GitHubError, match="invalid_response"):
+        asyncio.run(commit._parent_files(client, REPO, "c" * 40, sha256))
 
 
 class BlobStore:

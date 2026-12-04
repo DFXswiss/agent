@@ -279,18 +279,19 @@ async def rebase(ctx: OperationContext, github: GitHubClient) -> dict[str, Any]:
     reads = _Reads(github, repo)
     labels = merge3.Labels(head=onto, base=branch)
     current, tree = tip, await _commit_tree(github, repo, tip)
-    files = await merge_base.tree_files(github, repo, tip)
+    fmt = gitobj.object_format(head)  # the repository's format: every commit read below must have it
+    files = await merge_base.tree_files(github, repo, tip, fmt)
     written: list[str] = []
     for item in line:
-        ancestor = await merge_base.tree_files(github, repo, item["parent"])
-        theirs = await merge_base.tree_files(github, repo, item["sha"])
-        merged, conflicts = await _merged(reads, labels, ancestor, files, theirs, fmt=gitobj.object_format(head))
+        ancestor = await merge_base.tree_files(github, repo, item["parent"], fmt)
+        theirs = await merge_base.tree_files(github, repo, item["sha"], fmt)
+        merged, conflicts = await _merged(reads, labels, ancestor, files, theirs, fmt=fmt)
         if conflicts:
             raise OperationFailed("conflicts_unresolved", message=_conflict_message(item["sha"], onto, conflicts))
         entries = _entries(files, merged)
         if not entries:
             continue  # its change is on the new base already (as git rebase drops it)
-        expected = gitobj.build_tree(merged, gitobj.object_format(head))
+        expected = gitobj.build_tree(merged, fmt)
         current, tree = await _replay(ctx, github, item, parent=current, tree=tree, entries=entries)
         if tree != expected:
             raise OperationFailed("tree_mismatch", message="GitHub built another tree than the rebase.")

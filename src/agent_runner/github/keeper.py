@@ -396,8 +396,9 @@ async def read(client: GitHubClient, repo: str, number: int) -> Pull | None:
 async def compute(context: Any, client: GitHubClient, repo: str, pull: Pull, head: Files, *, scratch: Path) -> Computed:
     """The merge of the base into the head (module docstring, step 3); contents already in `scratch/blobs` (the
     export of the workspace) are not read again, many missing ones come from the base's kept archive (HOT-52)."""
-    o = await merge_base.tree_files(client, repo, pull.merge_base_sha)
-    b = await merge_base.tree_files(client, repo, pull.base_sha)
+    fmt = gitobj.object_format(pull.head_sha)
+    o = await merge_base.tree_files(client, repo, pull.merge_base_sha, fmt)
+    b = await merge_base.tree_files(client, repo, pull.base_sha, fmt)
     plan = await bulkio.run(merge3.merge_entries, o, head, b)
     store = await bulkio.run(merge_base.Store, scratch / "blobs", set(), gitobj.object_format(pull.head_sha))
     wanted: set[str] = set()
@@ -760,9 +761,10 @@ async def recall(client: GitHubClient, item: Candidate, pull: Pull, row: Row) ->
     notice waits for a later round."""
     if row.merge_sha is not None:
         return await merge_note(client, item.repo, row.merge_sha)
-    o = await merge_base.tree_files(client, item.repo, pull.merge_base_sha)
-    head = await merge_base.tree_files(client, item.repo, pull.head_sha)
-    base = await merge_base.tree_files(client, item.repo, pull.base_sha)
+    fmt = gitobj.object_format(pull.head_sha)
+    o = await merge_base.tree_files(client, item.repo, pull.merge_base_sha, fmt)
+    head = await merge_base.tree_files(client, item.repo, pull.head_sha, fmt)
+    base = await merge_base.tree_files(client, item.repo, pull.base_sha, fmt)
     series = await keeper_migrations.declared(client, item.repo, base)
     try:
         rivals = await keeper_migrations.rivals(

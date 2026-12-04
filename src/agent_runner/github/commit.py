@@ -310,10 +310,15 @@ async def _parent(github: GitHubClient, request: PrecheckRequest, source: str, b
     return found
 
 
-async def _parent_files(github: GitHubClient, repo: str, parent: str) -> tuple[str, dict[str, tuple[str, str]]]:
-    """The parent's tree and its leaf entries; a tree or entry ID of another object format than the parent's is an
-    invalid answer (`upstream_error`)."""
-    fmt = gitobj.object_format(parent)
+async def _parent_files(
+    github: GitHubClient, repo: str, parent: str, fmt: str | None = None
+) -> tuple[str, dict[str, tuple[str, str]]]:
+    """The parent's tree and its leaf entries. `fmt` is the repository's object format (the branch head's); a commit,
+    tree or entry ID of another format is an invalid answer (`upstream_error`)."""
+    if fmt is None:
+        fmt = gitobj.object_format(parent)
+    elif gitobj.object_format(parent) != fmt:
+        raise ops.invalid()
     answer = await github.request("GET", f"/repos/{repo}/git/commits/{parent}")
     tree = ops.text(ops.obj(ops.obj(answer.data).get("tree")).get("sha"), ops.SHA_RE)
     if gitobj.object_format(tree) != fmt:
@@ -619,7 +624,7 @@ async def _check(request: PrecheckRequest, progress: merge_base.Progress) -> Pre
         if prep is not None and parent != prep.head_sha:
             raise CheckFailed("merge_outdated", message=MERGE_OUTDATED)
         parent_tree, base = await _parent_files(github, source, parent)
-        theirs = {} if prep is None else (await _parent_files(github, source, prep.base_sha))[1]
+        theirs = {} if prep is None else (await _parent_files(github, source, prep.base_sha, fmt))[1]
         # the scratch work (remove, make, trim) and the whole-repository walks run in the `bulkio` pool, never in the
         # event loop's thread (HOT-52 point 6, `shutil.py rmtree <- github/snapshot.py`)
         progress.phase("github")

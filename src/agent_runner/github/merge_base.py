@@ -163,10 +163,14 @@ async def _merge_base(github: GitHubClient, repo: str, base: str, head: str) -> 
     return ops.text(ops.obj(ops.obj(answer.data).get("merge_base_commit")).get("sha"), ops.SHA_RE)
 
 
-async def tree_files(github: GitHubClient, repo: str, commit: str) -> Files:
-    """The leaf entries of a commit's tree (`size_exceeded` when GitHub truncates the listing); a tree or entry ID of
-    another object format than the commit's is an invalid answer (`upstream_error`)."""
-    fmt = gitobj.object_format(commit)
+async def tree_files(github: GitHubClient, repo: str, commit: str, fmt: str | None = None) -> Files:
+    """The leaf entries of a commit's tree (`size_exceeded` when GitHub truncates the listing). `fmt` is the
+    repository's object format, taken from the operation's anchor (the pull request's or branch's head); a commit, tree
+    or entry ID of another format - from separate answers of GitHub - is an invalid answer (`upstream_error`)."""
+    if fmt is None:
+        fmt = gitobj.object_format(commit)
+    elif gitobj.object_format(commit) != fmt:
+        raise ops.invalid()
     answer = await github.request("GET", f"/repos/{repo}/git/commits/{commit}")
     tree = ops.text(ops.obj(ops.obj(answer.data).get("tree")).get("sha"), ops.SHA_RE)
     if gitobj.object_format(tree) != fmt:
@@ -740,9 +744,10 @@ async def _compute(ctx: OperationContext, github: GitHubClient, progress: Progre
     written after it (`import_merged`)."""
     params, data = ctx.params, ctx.data
     repo = str(params["repo"])
-    o = await tree_files(github, repo, data["merge_base_sha"])
-    a = await tree_files(github, repo, data["head_sha"])
-    b = await tree_files(github, repo, data["base_sha"])
+    fmt = gitobj.object_format(data["head_sha"])
+    o = await tree_files(github, repo, data["merge_base_sha"], fmt)
+    a = await tree_files(github, repo, data["head_sha"], fmt)
+    b = await tree_files(github, repo, data["base_sha"], fmt)
     plan = await bulkio.run(merge3.merge_entries, o, a, b)
     progress.phase("trees", files=len(a), content=len(plan.content))
     await bulkio.run(snapshot.sweep, ctx.context)
