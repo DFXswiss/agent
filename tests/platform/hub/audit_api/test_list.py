@@ -164,6 +164,17 @@ def test_the_time_window(watch: Watch) -> None:
     assert (seqs(second["rows"]), second["next_before"]) == ([start], None)
     # `from` after `to` matches nothing
     assert rows(watch, watch.admin, action="operation", **{"from": window["to"], "to": window["from"]}) == []
+    # the last millisecond a time can name bounds nothing (its end of millisecond cannot be written)
+    last = "9999-12-31T23:59:59.999Z"
+    assert parse_window(None, last).before is None
+    assert parse_window(None, "9999-12-31T23:59:59.998Z").before is not None
+    assert seqs(rows(watch, watch.admin, action="operation", to=last)) == [late, end, start, early]
+    assert seqs(rows(watch, watch.admin, action="operation", **{"from": window["from"], "to": last})) == [
+        late,
+        end,
+        start,
+    ]
+    assert watch.admin.browser.get("/v1/me/audit", params={"to": last}).status_code == 200
     # a member sees the window of the rows the member may read
     hidden = add(watch, "operation.failed", watch.own, wg=watch.hidden, at=base)
     assert hidden in seqs(rows(watch, watch.admin, action="operation", **window))

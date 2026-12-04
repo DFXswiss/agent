@@ -34,7 +34,7 @@ import json
 import re
 from collections.abc import Mapping
 from dataclasses import dataclass
-from datetime import datetime, timedelta
+from datetime import UTC, datetime, timedelta
 from typing import Any
 from uuid import UUID
 
@@ -68,6 +68,8 @@ COLUMNS = (
 MAX_ACTION = 96
 # A row's `at` is shown to the millisecond (`format_time`): `to` includes every row shown with that millisecond.
 _SHOWN = timedelta(milliseconds=1)
+# The latest `to` whose end of millisecond can still be written (`datetime.max` is 9999-12-31T23:59:59.999999).
+_LAST_SHOWN = datetime.max.replace(tzinfo=UTC) - _SHOWN
 
 
 def encode_before(seq: int) -> str:
@@ -129,10 +131,12 @@ class Window:
 
 
 def parse_window(start: str | None, end: str | None) -> Window:
-    """The time window of `from`/`to` (module docstring; `400 request_invalid` with the pointer of a bad one)."""
+    """The time window of `from`/`to` (module docstring; `400 request_invalid` with the pointer of a bad one). A `to`
+    in the last millisecond a time can name (`9999-12-31T23:59:59.999Z`) has no end that can be written: it bounds
+    nothing, as every row lies before it."""
     times = {"from": start, "to": end}
     to = period.query_time(times, "to")
-    return Window(period.query_time(times, "from"), None if to is None else to + _SHOWN)
+    return Window(period.query_time(times, "from"), None if to is None or to > _LAST_SHOWN else to + _SHOWN)
 
 
 def row(record: tuple[Any, ...]) -> dict[str, Any]:

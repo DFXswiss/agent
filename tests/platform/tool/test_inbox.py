@@ -247,5 +247,10 @@ def test_audit_time_window(tool: Tool, hub: HubFake, account: User, tmp_path: Pa
     # the account audit takes the window without an org
     assert [row["action"] for row in tool.run("audit", "--from", "2026-11-21T12:00:00Z")[1]["rows"]] == ["auth.login"]
     assert tool.run("audit", "--to", "2026-11-21T12:00:00Z")[1]["rows"] == []
-    for bad in ("yesterday", "2026-11-21T12:00:00"):
+    for bad in ("yesterday", "2026-11-21T12:00:00", "0001-01-01T00:00:00+01:00"):
         assert tool.run("audit", "--org", org, "--from", bad)[1]["error"] == "invalid_argument", bad
+    # a time whose UTC form lies outside the years 1-9999 is refused, not an error of the tool
+    refused = tool.run("audit", "--org", org, "--to", "9999-12-31T23:59:59-01:00")[1]
+    assert (refused["error"], refused.get("reason")) == ("invalid_argument", "time_invalid")
+    # the last millisecond a time can name is a valid `to` that bounds nothing
+    assert len(tool.run("audit", "--org", org, "--action", "a", "--to", "9999-12-31T23:59:59.999Z")[1]["rows"]) == 4
