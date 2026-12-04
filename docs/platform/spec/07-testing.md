@@ -428,7 +428,7 @@ not bounded by these limits (ADR-552, Consequences).
 | `platform-guest-linux.yml` | `workflow_call` from `platform-runner.yml`, manual | `guest-linux`: ubuntu-24.04, root via sudo, Landlock/systemd/nftables tests (marker `linux`), uploads `.coverage.linux.*` |
 | `platform-web.yml` | PR to `develop`, push to it | `web`: Node 24, `npm ci`, `npm run build:check`, `npm run lint`, `npm run typecheck`, `npm run test:coverage` (Vitest thresholds), `npm run build` |
 | `platform-web-e2e.yml` | nightly on `develop`, manual on any branch | `e2e`: service `postgres:16` for the real hub, `npm run test:coverage`, `npx playwright install --with-deps chromium`, `npm run test:e2e` (merged monocart gate and volume gate in the global teardown); far longer than ten minutes, so never started by a pull request or a push |
-| `test.yml` | every PR, push to `develop` and `main` | `shard`: two shards of the legacy suite with coverage; `timing`: the tests marked `timing` without coverage; `pytest`: combines the coverage and checks `fail_under` (the check the pull-request lifecycle requires) |
+| `test.yml` | every PR, push to `develop` and `main` | `shard`: four shards of the legacy suite with coverage; `timing`: the tests marked `timing` without coverage; `pytest`: combines the coverage and checks `fail_under` (the check the pull-request lifecycle requires) |
 
 - E2E, ATK, PERF and LIVE are not in GitHub CI (they need macOS with Lima and nested virtualization); they run on
   the work devices and produce a local CI report (A38 style) attached to the PR.
