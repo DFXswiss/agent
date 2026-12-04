@@ -1203,19 +1203,13 @@ def test_stop_during_process_start_keeps_the_recorded_lane(
 
     monkeypatch.setattr(coordinator_lanes, "process_start_time", slow_start)
 
-    main = threading.main_thread().ident
-    assert main is not None
-
     def send_stop() -> None:
         # Keep the signal pending for the masked main thread. A second thread
-        # that accepts SIGTERM would run the handler before the record exists,
-        # so the stop is sent to the main thread alone: a process-directed
-        # signal would reach a thread of the test runner that does not block it
-        # (the execnet threads of a pytest-xdist worker).
+        # that accepts SIGTERM would run the handler before the record exists.
         signal.pthread_sigmask(signal.SIG_BLOCK, {signal.SIGTERM, signal.SIGINT})
         if not started.wait(timeout=5):
             return
-        signal.pthread_kill(main, signal.SIGTERM)
+        os.kill(os.getpid(), signal.SIGTERM)
         release.set()
 
     thread = threading.Thread(target=send_stop)
