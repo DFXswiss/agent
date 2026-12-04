@@ -39,7 +39,7 @@ conclusion, html_url, steps: [{name, conclusion}], log, excerpts: [{line, text}]
    no match). The run's own `pull_requests` list is never trusted (GitHub leaves it empty for a fork, and anybody may
    push a branch of that name elsewhere). Otherwise
    `rights_denied` (`NOT_OWN`). The pre-check data names the run's attempt; the dedupe fields are `repo`, `run_id`,
-   `run_attempt` and `failed_only` (24 h): a repeated request for the same attempt is a duplicate, the re-run of a
+   `run_attempt` and `jobs` (`failed` for `failed_only`, the default, else `all`; 24 h): a repeated request for the same attempt is a duplicate, the re-run of a
    later attempt a new operation.
 
 Executor: the run is read again. An attempt above the pre-check's means that an earlier attempt of this operation
