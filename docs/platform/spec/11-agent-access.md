@@ -283,7 +283,11 @@ attribution too, also for an agent with its own identity (§5.6). Exceptions (on
 the user's authenticator): `POST /v1/passkeys/register/begin`, `POST /v1/passkeys/register/finish` (creating a
 passkey is a WebAuthn `create()` ceremony; the agent tool opens the settings page in the user's browser instead),
 `POST /v1/me/recovery/begin` (starts a WebAuthn assertion; an agent replaces the recovery code with
-`PUT /v1/me/bundles/recovery` and its signed request as the proof). `POST /v1/me/agents` is admitted and decided by
+`PUT /v1/me/bundles/recovery` and its signed request as the proof). The client end of a VNC tunnel
+(`GET /v1/vnc/{request}`) is admitted and decided by its handler: only the user's own identity holds it (a browser
+session, or the agent tool that signs with the user's identity, ADR-106 section 1); an agent with its own identity -
+also the hosted orchestrator's, whose pairing is always of the new form - is closed before anything is relayed (E-39).
+`POST /v1/me/agents` is admitted and decided by
 its handler (KOR-62): an agent of an account with a passkey gets `403 forbidden` (the concept requires the person's
 passkey approval to replace the main orchestrator, idea 34 and ADR-056 §4a; the agent tool's `pair` opens the pairing
 page in the user's browser), the agent of an account without a passkey confirms its successor itself (§5.5 step 5) –
