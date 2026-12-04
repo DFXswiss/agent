@@ -1,8 +1,8 @@
 # seed 49
 # The hub migrations that releases shipped: "<stem> <release>", one per line (ADR-504 sections 4 and 7).
 # Seeded from the release commits 43 (39d38f408), 44 (d2ec3ddf4), 45 (83cd59362), 46 (55b652366),
-# 47 (f7bb5fd45), 48 (b7ecdeb6f) and 49 (1515eac97); 43 means release 43 or an earlier one. Each later release appends its
-# migrations here in a pull request to develop before it is cut; a listed migration is never renamed.
+# 47 (f7bb5fd45), 48 (b7ecdeb6f) and 49 (1515eac97); 43 means release 43 or an earlier one. Each later release
+# appends its migrations here in a pull request to develop before it is cut; a listed migration is never renamed.
 0001_hub 43
 0002_outbox_receipt 43
 0003_credential_notice 43
