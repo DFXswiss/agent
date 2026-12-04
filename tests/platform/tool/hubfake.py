@@ -30,7 +30,7 @@ from urllib.parse import parse_qs, urlsplit
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
 from agent_cli.keys import request_text, response_text
-from agent_hub.attention.derive import OVERVIEW, overview_of
+from agent_hub.attention.derive import OVERVIEW, SITUATIONS, overview_of, situation_of
 from agent_platform.batch import build_batch, make_wrap
 from agent_runner.crypto import agent as agent_crypto
 from agent_runner.crypto import enroll
@@ -1030,6 +1030,10 @@ class HubFake:
             **{
                 f"open_{name}": sum(1 for _t, a in rows if overview_of(a["category"], a["reason"]) == name)
                 for name in OVERVIEW
+            },
+            **{
+                f"open_{name}": sum(1 for _t, a in rows if situation_of(a["category"], a["reason"]) == name)
+                for name in SITUATIONS
             },
         }
 

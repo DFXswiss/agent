@@ -274,6 +274,9 @@ def test_status_overview_counts_every_open_task_once_and_lists_exactly_them(
     assert document["overview"] == {"working": 2, "waiting": 2, "no_agent": 3}
     (org,) = document["orgs"]
     assert (org["org_id"], org["working"], org["waiting"], org["no_agent"]) == (world.org, 2, 2, 3)
+    # the situations of the same tasks (HOT-53): the two asking ones wait for an answer, the failed one is stuck
+    situations = {"answer": 2, "person": 0, "merge": 0, "decision": 0, "stuck": 1, "paused": 0, "result": 2}
+    assert document["situations"] == org["situations"] == {**situations, "todo": 0, "working": 2}
     assert tool.run("status", "--overview", "--org", world.org)[1] == document
     # the same numbers and name as the situation view of the same org
     (situation,) = tool.run("status", "--attention")[1]["attention"]
@@ -314,6 +317,12 @@ def test_status_overview_of_an_older_hub_and_bad_arguments(world: World, hub: Hu
     assert org["overview"] is None
     hub.hooks[summary] = lambda body, request: (200, {**older, "open_working": 1, "open_waiting": "2"})
     assert tool.run("status", "--overview", "--org", world.org)[1]["reason"] == "response_invalid"
+    # a hub with the overview but before the situations: the numbers without them
+    overview_only = {**older, "open_working": 1, "open_waiting": 2, "open_no_agent": 0}
+    hub.hooks[summary] = lambda body, request: (200, overview_only)
+    document = tool.run("status", "--overview")[1]
+    assert (document["overview"], "situations" in document) == ({"working": 1, "waiting": 2, "no_agent": 0}, False)
+    assert "situations" not in document["orgs"][0]
     del hub.hooks[summary]
     assert tool.run("status", "--overview", "--org", uuid7())[1]["error"] == "no_org"
     assert tool.run("status", "--overview", "--org", "x")[1]["error"] == "invalid_argument"
