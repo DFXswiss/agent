@@ -161,3 +161,17 @@ def test_a_meta_event_of_another_task_is_refused(ops: Ops) -> None:
     response = ops.register(body, extensions=NOT_CONTRACT)
     assert response.status_code == 400, response.text
     assert response.json()["detail"]["pointers"] == ["/person_request/meta_event/header/task"]
+
+
+def test_a_request_names_a_new_task_or_one_of_the_sessions_workgroup(ops: Ops) -> None:
+    """The sealed `task.meta` of a request names a task of the session's workgroup: a new one (captured on acceptance)
+    or none of another workgroup, which is `header_invalid` with nothing stored."""
+    _task, session = ops.session()
+    body, _new = _body(ops, session, ops.scene.admin.id)
+    taken = ops.scene.new_task(wg=ops.scene.draft.default_wg)
+    body["person_request"]["task_id"] = taken
+    body["person_request"]["meta_event"] = _meta(ops, taken)
+    response = ops.register(body, extensions=NOT_CONTRACT)
+    assert (response.status_code, response.json()) == (400, {"error": "header_invalid"})
+    assert ops.desk.rows("SELECT count(*) FROM hub.event WHERE task_id = %s", taken) == [(0,)]
+    assert ops.desk.rows("SELECT count(*) FROM hub.operation WHERE id = %s", body["operation_id"]) == [(0,)]

@@ -11,7 +11,9 @@ follow from the hub being the receiver, not a reader:
 - `log_fork` (an `lh` beyond the head) is `header_invalid` at the hub (decision HUB-05, 7);
 - reader cases run with the hub's own checks as well (E5 at receipt, E6, E7); a reader-valid event whose epoch is not
   current, or whose session is not placed on its device, is refused by the hub - the table `READER_VALID_AT_HUB` holds
-  the hub's answer for every reader-valid case.
+  the hub's answer for every reader-valid case;
+- a task-bound event (`prompt`, `task.meta`, `task.agent_name`) names a task of its workgroup at the hub (check 7 of
+  `agent_hub.events.store`), so the valid cases of these kinds are seeded with that task row.
 """
 
 from __future__ import annotations
@@ -30,7 +32,7 @@ from agent_hub.config import load_config
 from agent_hub.crypto.encoding import canonical, parse_time
 from agent_hub.crypto.errors import CryptoError
 from agent_hub.errors import HubError
-from agent_hub.events.store import StoredEvent, append_events
+from agent_hub.events.store import TASK_KINDS, StoredEvent, append_events
 from agent_hub.log import vectors
 from agent_hub.log.entries import entry_hash, sign_platform_entry
 from agent_hub.log.events import check_event_hub
@@ -153,6 +155,21 @@ def _prepare(hub: HubHarness, args: Json) -> datetime:
     return parse_time(args["now"]) if args.get("now") else hub.clock()
 
 
+def _task_of(hub: HubHarness, event: Json) -> None:
+    """The task row of a valid task-bound event in its workgroup (check 7 of `agent_hub.events.store`), unless the
+    case's session row brought it already."""
+    header = event["header"]
+    if header["kind"] not in TASK_KINDS:
+        return
+    now = hub.clock()
+    with hub.pool.connection() as connection, connection.transaction():
+        connection.execute(
+            "INSERT INTO hub.task (id, org_id, wg_id, owner_id, state, created_at, state_at, last_activity_at)"
+            " VALUES (%s, %s, %s, %s, 'working', %s, %s, %s) ON CONFLICT (id) DO NOTHING",
+            (header["task"], header["org"], header["scope_id"], vectors.pid("alice"), now, now, now),
+        )
+
+
 def _append(hub: HubHarness, event: Json, now: datetime) -> list[StoredEvent]:
     with hub.pool.connection() as connection, connection.transaction():
         author = event["header"]["author"] if isinstance(event.get("header"), dict) else vectors.pid("alice")
@@ -169,6 +186,7 @@ INVALID = [case for case in EVENTS["invalid"] if case["op"] != "check_replay"]
 @pytest.mark.parametrize("case", HUB_VALID, ids=[case["name"] for case in HUB_VALID])
 def test_hub_valid_vector_is_stored(vector_hub: HubHarness, case: Json) -> None:
     now = _prepare(vector_hub, case["args"])
+    _task_of(vector_hub, case["args"]["event"])
     [stored] = _append(vector_hub, case["args"]["event"], now)
     assert (stored.scope_seq, stored.replayed) == (1, False)
     assert _append(vector_hub, case["args"]["event"], now)[0].replayed
@@ -219,6 +237,7 @@ def test_reader_valid_vector_at_the_hub(vector_hub: HubHarness, case: Json) -> N
     current or the author lost the right since `lh`)."""
     args = case["args"]
     now = _prepare(vector_hub, args)
+    _task_of(vector_hub, args["event"])
     expected = _reference(args, now)
     if expected is None:
         assert _append(vector_hub, args["event"], now)[0].scope_seq == 1

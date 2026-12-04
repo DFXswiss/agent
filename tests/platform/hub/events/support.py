@@ -3,7 +3,8 @@
 `Scene.build` creates, on the running hub, a public org whose founder `admin` is its admin, a member `writer` with
 write access and a member `reader` with read access to the workgroup `wg`, an org device `device` assigned to `wg`,
 a second org device `other_device` (assigned to `wg` as well) and a `stranger` (a registered user of another org).
-`task`/`session` rows (the tasks area's tables) let device-authored session events pass E7.
+`task`/`session` rows (the tasks area's tables) let device-authored session events pass E7, and a `task` row lets a
+task-bound event (`prompt`, `task.meta`, `task.agent_name`) name its task.
 """
 
 from __future__ import annotations
@@ -76,20 +77,32 @@ class Scene:
         task = self.sessions[session][0] if session in self.sessions else new_id()
         return self.wg_event(device, kind, task=task, session=session, **extra)
 
+    def new_task(self, wg: str | None = None, connection: psycopg.Connection[Any] | None = None) -> str:
+        """A task row of `wg` (default: the scene's workgroup) as the tasks area stores it, without a session; in
+        `connection`'s transaction when given."""
+        task, now = new_id(), self.world.hub.clock()
+        statement = (
+            "INSERT INTO hub.task (id, org_id, wg_id, owner_id, state, created_at, state_at, last_activity_at)"
+            " VALUES (%s, %s, %s, %s, 'working', %s, %s, %s)"
+        )
+        values = (task, self.org, wg or self.wg, self.writer.id, now, now, now)
+        if connection is not None:
+            connection.execute(statement, values)
+            return task
+        with self.world.hub.pool.connection() as own, own.transaction():
+            own.execute(statement, values)
+        return task
+
     def start_session(
         self, device: Actor | None = None, *, wg: str | None = None, placed: bool = True
     ) -> tuple[str, str]:
         """A task and a session on `device` (default: the scene's device; none when not `placed`), as the tasks area
         stores them."""
-        task, session = new_id(), new_id()
         now = self.world.hub.clock()
         target = wg or self.wg
         with self.world.hub.pool.connection() as connection, connection.transaction():
-            connection.execute(
-                "INSERT INTO hub.task (id, org_id, wg_id, owner_id, state, created_at, state_at, last_activity_at)"
-                " VALUES (%s, %s, %s, %s, 'working', %s, %s, %s)",
-                (task, self.org, target, self.writer.id, now, now, now),
-            )
+            task = self.new_task(target, connection)
+            session = new_id()
             connection.execute(
                 "INSERT INTO hub.session (id, task_id, org_id, wg_id, owner_id, device_id, depth, state, created_at)"
                 " VALUES (%s, %s, %s, %s, %s, %s, 0, 'working', %s)",

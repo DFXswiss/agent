@@ -15,7 +15,7 @@ from agent_hub.crypto import event as event_format
 from agent_hub.crypto import signed
 from agent_hub.crypto.encoding import b64u_decode, b64u_encode, canonical, format_time
 from agent_hub.errors import HubError
-from agent_hub.events.store import SESSION_KINDS, append_events
+from agent_hub.events.store import SESSION_KINDS, TASK_KINDS, append_events
 from agent_hub.stream.publish import Audience, MemoryPublisher
 from tests.platform.hub.events.support import Scene
 from tests.platform.hub.orgs.support import new_id
@@ -37,7 +37,7 @@ def _rotate_wg(scene: Scene) -> None:
 
 
 def test_post_stores_every_event_with_its_columns(scene: Scene, published: MemoryPublisher, emitted: list[Any]) -> None:
-    task = new_id()
+    task = scene.new_task()
     profile = scene.org_event(scene.admin)
     prompt = scene.prompt(scene.writer, task)
     entry = new_id()
@@ -215,6 +215,24 @@ def test_e3_kind_matrix_and_header_rules(scene: Scene) -> None:
         scene.post(scene.writer, scene.org_event(scene.writer, "member.profile", ref=scene.writer.id)).status_code
         == 200
     )
+
+
+@pytest.mark.parametrize("kind", sorted(TASK_KINDS))
+def test_a_task_bound_event_names_a_task_of_its_workgroup(scene: Scene, kind: str) -> None:
+    """Check 7: a `prompt`, `task.meta` or `task.agent_name` is stored only for a task of the event's own workgroup; a
+    task of another workgroup and an unknown task are `header_invalid`, on `POST /v1/events` and on every other way into
+    the store, and nothing is stored."""
+    assert TASK_KINDS == {"prompt", "task.meta", "task.agent_name"}
+    elsewhere = scene.new_task(wg=scene.draft.default_wg)
+    for task in (elsewhere, new_id()):
+        event = scene.wg_event(scene.writer, kind, task=task)
+        assert _error(scene.post(scene.writer, event)) == (400, {"error": "header_invalid"})
+        with pytest.raises(HubError) as refused:
+            scene.append(scene.writer, event)
+        assert refused.value.code == "header_invalid"
+    assert scene.rows("SELECT count(*) FROM hub.event WHERE kind = %s", kind) == [(0,)]
+    own = scene.wg_event(scene.writer, kind, task=scene.new_task())
+    assert scene.post(scene.writer, own).status_code == 200
 
 
 def test_e4_signature(scene: Scene) -> None:
