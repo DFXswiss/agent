@@ -1643,8 +1643,8 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   inhaltsfrei sind ([ADR-098](adr/098-working-modes.md) §5, nach dem Vorbild der Pings von [§12 Punkt 5](#k-12-b5)):
   nur für diesen Task, nur an die eigene Adresse des Owners, nur Zahlen, Befunde und Empfehlungen. Der Owner spricht mit ihm wie mit jedem
   Task im Web oder im Terminal ([E-56](#e-56)). Er ändert selbst nichts: Jede Änderung an Produktion, Preisen, Kunden,
-  Geld, öffentlichen Inhalten oder Repositories wird ein gewöhnlicher Task, den der Owner beauftragt (Draft-PR zuerst,
-  beide Reviews, der Owner mergt); Geld gibt er nie ohne den Owner aus. Bisher ist das **nur ein Konzept**
+  Geld, öffentlichen Inhalten oder Repositories wird ein gewöhnlicher Task, den der Owner beauftragt; Geld gibt er nie
+  ohne den Owner aus. Bisher ist das **nur ein Konzept**
   ([ADR-640](adr/640-business-agent.md), Status „Proposed“); gebaut wird erst nach den Entscheiden des Owners dort
   (§10).
 - **Wortlaut:** „Ich brauche einen Agent, der 24/7 in Betrieb ist und der sich ausschließlich um die
