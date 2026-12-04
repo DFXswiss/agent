@@ -427,6 +427,29 @@ def test_create_pull_request_with_a_race_that_left_nothing_open(store_dsn: str) 
     asyncio.run(main())
 
 
+def test_create_pull_request_whose_answer_was_lost_returns_its_own_pull_request(store_dsn: str) -> None:
+    opened = {"number": 9, "html_url": "https://github.com/o/r/pull/9", "id": 90, "draft": True}
+    lists: list[list[Any]] = [[], [opened]]
+
+    def handle(request: httpx.Request) -> httpx.Response:
+        if request.method == "POST":
+            return httpx.Response(502, json={"message": "Bad Gateway"})
+        return httpx.Response(200, json=lists.pop(0))
+
+    async def main() -> None:
+        async with kit_env(store_dsn, github_url="https://api.mock") as env:
+            env.context.github_options = GitHubOptions(transport=httpx.MockTransport(handle))
+            env.hub.records[(ALICE, "github")] = make_record(github_body())
+            await env.add_ck()
+            params = {"repo": "o/r", "head": "h", "base": "main", "title": "T", "draft": True}
+            found = await execute(env, "github.create_pull_request", params)
+            # the POST opened it and only its answer was lost: this request's own pull request, not `existing`
+            assert found == {"number": 9, "url": "https://github.com/o/r/pull/9", "id": 90, "draft": True}
+            assert lists == []
+
+    asyncio.run(main())
+
+
 def test_comment_posts_once_and_unknown_numbers_are_not_found(store_dsn: str, github: GitHub) -> None:
     async def body(env: Env) -> None:
         result = await execute(env, "github.comment", {"repo": REPO, "number": 1, "body": "Done."})

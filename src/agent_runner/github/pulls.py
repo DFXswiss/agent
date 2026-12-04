@@ -20,9 +20,11 @@ then null is passed on (a client shows it as "being checked", never as "no confl
 the same head and base ends the operation with it and `existing:true` (the pipeline answers MCP `duplicate`); otherwise
 `POST /repos/{r}/pulls {title, head, base, body?, draft}` (`draft` defaulted from the workgroup settings by the formal
 checks). A `422` because such a pull request was opened meanwhile is answered the same way; an unknown head or base is
-`not_found`; other refusals are `upstream_error`. An identity that may only read the repository opens the pull request
-from its fork when the fork holds `head` (the pre-check's `fork`, HOT-33): `head` is then `<fork owner>:<head>` and the
-result names the fork (`fork`).
+`not_found`; other refusals are `upstream_error`. A `POST` whose answer was lost (`unreachable`, `server_error`) may
+have opened the pull request: it is looked up once more at once, and an open one found then is this request's own
+(without `existing`; CI counts only such a result, `ci/area.py`); none found keeps the failure. An identity that may
+only read the repository opens the pull request from its fork when the fork holds `head` (the pre-check's `fork`,
+HOT-33): `head` is then `<fork owner>:<head>` and the result names the fork (`fork`).
 """
 
 from __future__ import annotations
@@ -45,6 +47,8 @@ MAX_COMMENTS = 10000
 FILE_STATUSES = frozenset({"added", "removed", "modified", "renamed", "copied", "changed", "unchanged"})
 PATH_RE = re.compile(r"^[^/\x00-\x1f\x7f][^\x00-\x1f\x7f]{0,4095}$")
 EXISTS_TEXT = "a pull request already exists"
+LOST_ANSWER = frozenset({"unreachable", "server_error"})
+"""Failures of the `POST` after which GitHub may have opened the pull request without the answer reaching us."""
 REREAD_DELAYS = (1.0, 2.0)
 """Seconds before the second and the third read of an open pull request whose `mergeable` is still null."""
 MERGEABLE_STATE_RE = re.compile(r"^[a-z_]{1,32}$")
@@ -209,14 +213,17 @@ def _created(data: object, existing: bool) -> dict[str, Any]:
     return found
 
 
-async def _open_pull(client: GitHubClient, repo: str, head: str, base: str) -> dict[str, Any] | None:
-    """The open pull request of `head` (a branch of `repo`, or `<owner>:<branch>` of a fork) into `base`."""
+async def _open_pull(
+    client: GitHubClient, repo: str, head: str, base: str, existing: bool = True
+) -> dict[str, Any] | None:
+    """The open pull request of `head` (a branch of `repo`, or `<owner>:<branch>` of a fork) into `base`; `existing`:
+    it was open before this request (false: this request's own `POST` opened it)."""
     label = head if ":" in head else f"{repo.split('/', 1)[0]}:{head}"
     params = {"head": label, "base": base, "state": "open"}
     answer = await client.request("GET", f"/repos/{repo}/pulls", params=params)
     if not isinstance(answer.data, list):
         raise ops.invalid()
-    return _created(answer.data[0], True) if answer.data else None
+    return _created(answer.data[0], existing) if answer.data else None
 
 
 async def create_pull_request(ctx: OperationContext, client: GitHubClient) -> dict[str, Any]:
@@ -235,6 +242,11 @@ async def create_pull_request(ctx: OperationContext, client: GitHubClient) -> di
     try:
         answer = await client.request("POST", f"/repos/{repo}/pulls", body=body)
     except GitHubError as error:
+        if error.kind in LOST_ANSWER:
+            opened = await _open_pull(client, repo, head, base, existing=False)
+            if opened is None:
+                raise
+            return {**opened, **forked}
         if error.kind != "unprocessable":
             raise
         if EXISTS_TEXT in error.message.lower():

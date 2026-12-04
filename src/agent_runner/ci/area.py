@@ -15,8 +15,9 @@ runner runs itself in a fresh work VM of scope `ci`, like a `test.run` (ADR-080)
 | `browser` | `owner`, `tool`, `arguments` | `url`, `title`, `ok`, `error` of one platform browser action (setup) |
 
 - **pull**: a pull request counts only when a session of this device created it: a succeeded
-  `github.create_pull_request` of `runner.operation` with that repository (case-insensitive) and number. The owner
-  is that operation's task, workgroup and organization, and its session bears the runtime.
+  `github.create_pull_request` of `runner.operation` with that repository (case-insensitive) and number whose result
+  is not `existing` (a request that only found the pull request already open). The owner is that operation's task,
+  workgroup and organization, and its session bears the runtime.
 - **check** answers at once; a check with the same `key` that runs or ran within `KEEP_S` is joined (a restarted
   controller asks again), else the new check runs in its own task of the area:
   1. a fresh VM (`WorkVms.obtain` with scope `ci` and kind `ci`: the warm pool, else the device's queue and admission
