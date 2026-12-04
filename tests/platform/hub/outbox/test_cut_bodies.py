@@ -1,7 +1,7 @@
 """The hub's copies of the bodies a device sends about a cut (ADR-631 sections 3 and 6): `session_release` names
-`prompt_event_id` with `cutting` and only there, and the `stopped`/`device_short` end of a cut session names `cut`
-and `prompt_event_id` together and nowhere else - exactly as `contracts/outbox/objects.json`, checked against its
-fixtures."""
+`prompt_event_id` with `cutting` and only there, and the `stopping` and the `stopped`/`device_short` end of a cut
+session name `cut` and `prompt_event_id` together and nowhere else - exactly as `contracts/outbox/objects.json`,
+checked against its fixtures."""
 
 from __future__ import annotations
 
@@ -23,7 +23,8 @@ CASES: list[tuple[type[BaseModel], str, str]] = [
     (SessionTransitionBody, "session_transition", "valid/stopped-device-short.json"),
     (SessionTransitionBody, "session_transition", "valid/stopped-device-short-cut.json"),
     (SessionTransitionBody, "session_transition", "invalid/cut-without-prompt-event.json"),
-    (SessionTransitionBody, "session_transition", "invalid/cut-on-stopping.json"),
+    (SessionTransitionBody, "session_transition", "valid/stopping-device-short-cut.json"),
+    (SessionTransitionBody, "session_transition", "invalid/cut-on-working.json"),
     (SessionTransitionBody, "session_transition", "invalid/cut-other-reason.json"),
 ]
 

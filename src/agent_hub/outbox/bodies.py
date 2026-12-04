@@ -264,8 +264,8 @@ class SessionTransitionBody(Strict):
     restored_object: Uuid7 | None = None
     """The checkpoint a failed start had restored (`agent_hub.contexts.start_failures`); only with `failed`."""
     cut: Literal[True] | None = None
-    """ADR-631 section 6 step 4: the end of a session whose waiting turn was cut; only with `stopped`/`device_short`
-    and `prompt_event_id`."""
+    """ADR-631 section 6 step 4: the `stopping` and the end of a session whose waiting turn was cut; only with
+    `stopping` or `stopped`, `device_short` and `prompt_event_id`."""
     prompt_event_id: Uuid7 | None = None
     """The queue prompt of the cut turn; only together with `cut`."""
 
@@ -288,8 +288,10 @@ class SessionTransitionBody(Strict):
         )
         if ("cut" in self.model_fields_set) != ("prompt_event_id" in self.model_fields_set):
             raise ValueError("cut and prompt_event_id go together")
-        if "cut" in self.model_fields_set and (self.state, self.reason) != ("stopped", "device_short"):
-            raise ValueError("only the stopped/device_short end of a cut session names the cut")
+        if "cut" in self.model_fields_set and (
+            self.state not in ("stopping", "stopped") or self.reason != "device_short"
+        ):
+            raise ValueError("only the stopping and the end of a cut session (device_short) name the cut")
         if "cut" in self.model_fields_set and {"wait_until", "dfx_choice", "resync"} & self.model_fields_set:
             raise ValueError("the end of a cut session carries no wait, choice or resync")
         if self.state == "failed" and {"wait_until", "dfx_choice"} & self.model_fields_set:

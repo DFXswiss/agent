@@ -69,14 +69,15 @@ def test_device_short_ends_a_released_session(outbox: Outbox) -> None:
 
 
 def test_the_cut_fields_are_taken_only_as_the_contract_says(outbox: Outbox) -> None:
-    """`cutting` without its prompt, a prompt with `busy`, and `cut` on another end than `stopped`/`device_short` are
-    refused; the end of a cut session with `cut` and `prompt_event_id` is taken (its use is the hub's step 3)."""
+    """`cutting` without its prompt, a prompt with `busy`, and `cut` on another transition than the `stopping` and
+    the `stopped` of `device_short` are refused; the `stopping` and the end of a cut session with `cut` and
+    `prompt_event_id` are taken (their use is the hub's step 3)."""
     _task, session = outbox.session()
     cutting = _release(outbox, 1, session, "cutting")
     del cutting["body"]["prompt_event_id"]  # type: ignore[attr-defined]
     busy = _release(outbox, 2, session, "busy")
     busy["body"]["prompt_event_id"] = new_id()  # type: ignore[index]
-    early = outbox.transition(3, session, "stopping", "device_short")
+    early = outbox.transition(3, session, "working", "device_short")
     early["body"].update({"cut": True, "prompt_event_id": new_id()})
     response = outbox.push(cutting, busy, early, extensions=NOT_CONTRACT)
     assert [(r["origin_seq"], r["status"], r.get("error")) for r in response.json()["results"]] == [
@@ -86,7 +87,10 @@ def test_the_cut_fields_are_taken_only_as_the_contract_says(outbox: Outbox) -> N
     ]
     end = outbox.transition(5, session, "stopped", "device_short")
     end["body"].update({"cut": True, "prompt_event_id": new_id()})
-    assert outbox.statuses(outbox.transition(4, session, "stopping", "device_short"), end) == [
+    stopping = outbox.transition(
+        4, session, "stopping", "device_short", cut=True, prompt_event_id=end["body"]["prompt_event_id"]
+    )
+    assert outbox.statuses(stopping, end) == [
         (4, "ok", None),
         (5, "ok", None),
     ]

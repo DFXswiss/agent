@@ -18,7 +18,7 @@
       "additionalProperties": false
     },
     "body_session_transition": {
-      "description": "session state change reported by the runner (03-api.md section 6.1); the third alternative is the end of a session whose turn was cut for a move (ADR-631): stopped with device_short, cut and prompt_event_id",
+      "description": "session state change reported by the runner (03-api.md section 6.1); the third alternative is the stopping and the end of a session whose turn was cut for a move (ADR-631): stopping or stopped with device_short, cut and prompt_event_id",
       "oneOf": [
         {
           "type": "object",
@@ -157,7 +157,10 @@
             },
             "state": {
               "type": "string",
-              "const": "stopped"
+              "enum": [
+                "stopping",
+                "stopped"
+              ]
             },
             "reason": {
               "type": "string",
@@ -184,7 +187,7 @@
             "cut": {
               "type": "boolean",
               "const": true,
-              "description": "ADR-631 section 6 step 4: the end of a session whose waiting turn the device cut for a move; the hub repeats prompt_event_id on the next session with failover_of and cut, also after a late end"
+              "description": "ADR-631 sections 3 step 4 and 6 step 4: the stopping and the end of a session whose waiting turn the device cut for a move; the hub repeats prompt_event_id on the next session with failover_of and cut, also after a late answer or a device failure after the stopping"
             },
             "prompt_event_id": {
               "$ref": "../common.json#/$defs/uuid",

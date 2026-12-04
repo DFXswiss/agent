@@ -228,11 +228,11 @@ def test_an_idle_main_session_is_released_once_and_ends_stopped_with_device_shor
         await r.releaser.settle()
         assert await r.pk.kit.transitions(MAIN) == [("stopping", "device_short"), ("stopped", "device_short")]
         assert ("control", (MAIN, "stop")) in r.guest.calls
-        # a release names no prompt: neither its answer nor its end
+        # a release names no prompt: neither its answer nor its `stopping` nor its end
         assert "prompt_event_id" not in (await r.pk.kit.of_kind(release.ITEM))[0]
-        end = [b for b in await r.pk.kit.of_kind("session_transition") if b["session_id"] == MAIN][-1]
-        assert "cut" not in end
-        assert "prompt_event_id" not in end
+        for moved in [b for b in await r.pk.kit.of_kind("session_transition") if b["session_id"] == MAIN][-2:]:
+            assert "cut" not in moved
+            assert "prompt_event_id" not in moved
         await r.ask()
         assert await r.answers() == [(MAIN, RELEASING)]
         await r.pk.set_state(CHILD, "stopped")
@@ -477,19 +477,27 @@ def test_a_turn_that_waits_for_its_work_vm_is_cut(rig: Rig, tmp_path: Path) -> N
         assert (await r.answers(), r.vms.queue) == ([(MAIN, CUTTING)], [])
         assert ("control", (MAIN, "interrupt")) in r.guest.calls
         assert (await r.pk.kit.transitions(MAIN))[-2:] == [("stopping", "device_short"), ("stopped", "device_short")]
-        # `cutting` and the end name the cut prompt, so the hub repeats it also after a late answer; both pass the
-        # contract-checking hub
+        # the `stopping`, `cutting` and the end name the cut prompt, so the hub repeats it also after a late answer or
+        # a device failure right after the cut; all pass the contract-checking hub
         assert (await r.pk.kit.of_kind(release.ITEM))[0]["prompt_event_id"] == prompt
-        end = [b for b in await r.pk.kit.of_kind("session_transition") if b["session_id"] == MAIN][-1]
-        assert (end["state"], end["reason"], end["cut"], end["prompt_event_id"]) == (
-            "stopped",
-            "device_short",
-            True,
-            prompt,
-        )
+        moved = [b for b in await r.pk.kit.of_kind("session_transition") if b["session_id"] == MAIN][-2:]
+        assert [(b["state"], b["reason"], b["cut"], b["prompt_event_id"]) for b in moved] == [
+            ("stopping", "device_short", True, prompt),
+            ("stopped", "device_short", True, prompt),
+        ]
         await r.env.sync.pusher.drain()
-        pushed = {(item["item_kind"], item["body"].get("prompt_event_id")) for item in r.env.hub.items()}
-        assert {(release.ITEM, prompt), ("session_transition", prompt)} <= pushed
+        pushed = [
+            (item["item_kind"], item["body"].get("state"), item["body"].get("prompt_event_id"))
+            for item in r.env.hub.items()
+            if item["body"].get("prompt_event_id") == prompt
+        ]
+        assert sorted(pushed) == sorted(
+            [
+                (release.ITEM, None, prompt),
+                ("session_transition", "stopping", prompt),
+                ("session_transition", "stopped", prompt),
+            ]
+        )
         assert r.moves.closed(TASK, MAIN)
         assert r.moves.refuses(str(uuid.uuid4()), MAIN)
         assert r.moves.gated == set()

@@ -41,9 +41,10 @@ at}`, in the order of the desired sessions:
   (`WorkVms.withdraw`: an implicit start is cancelled - `_cancel_starts` waits for its end and may delete its VM
   under that VM's lock, which the decision may have held -, a `workvm.request` or `browser.open` ends `failed`
   `device_short`; the slot goes to the others) and interrupts the turn (`Deliverer.control`); the gate of a cut
-  stays closed until the session ended. `cutting` names the cut prompt (`prompt_event_id`), and so does the
-  `stopped`/`device_short` end of the cut session (`cut`, `prompt_event_id`; `Moves.ends`, also when the guest reports
-  the end first), so the hub repeats the turn also after a late answer. The repeat of a cut turn on the next session
+  stays closed until the session ended. The `stopping`/`device_short` transition of the cut session names the cut
+  (`cut`, `prompt_event_id`), `cutting` names its prompt, and so does the `stopped`/`device_short` end (`Moves.ends`,
+  also when the guest reports the end first), so the hub repeats the turn also after a late answer or a device
+  failure right after the cut. The repeat of a cut turn on the next session
   (section 6 step 4) is the hub's
   `failovers` entry with `cut` (`sessions.failover`): the prompt delivery reopens the accepted row of the cut session
   for it, and the restore waits for the cut session's final checkpoint. The session then ends
@@ -477,7 +478,11 @@ class Releaser:
         self.moves.ends[session.id] = dict(ends or {})
         try:
             async with self.env.transaction() as conn:
-                await records.advance(conn, self.env.outbox, session.id, "stopping", at=self.env.at(), reason=REASON)
+                # the `stopping` of a cut session names the cut as well: the first the hub learns of it (a device
+                # failure right after it still repeats the prompt, ADR-631 section 3 step 4)
+                await records.advance(
+                    conn, self.env.outbox, session.id, "stopping", at=self.env.at(), reason=REASON, extra=ends or None
+                )
         except BaseException:
             for leaving in (session, *children):
                 self.moves.leaving.pop(leaving.id, None)
