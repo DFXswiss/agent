@@ -375,7 +375,8 @@ describe('loadSubscriptions', () => {
 
   it('asks the hub again only for the records whose listed version changed (up to 200 per user)', async () => {
     const t = await credWorld();
-    let list: unknown[] = [item(1), item(2)];
+    // a malformed item is left out of the list and of the versions
+    let list: unknown[] = [item(1), item(2), 'x'];
     t.client.on('GET /v1/me/subscriptions', () => ({ subscriptions: list }));
     await serveRecord(t, 1, { ...SUBSCRIPTION, name: 'One' });
     await serveRecord(t, 2, { ...SUBSCRIPTION, name: 'Two' });
