@@ -22,8 +22,9 @@ Every `TICK_S` seconds (`advance`), for every check:
 
 - **queued**: started only while a CI VM of its size would start now (`capacity`, the device's admission): the
   controller takes a check only for capacity it has (spec 16 section 6.6); otherwise it waits
-  (`agent_ci_checks_deferred_total`). Started (`check`, with a key of repository, pull request, head and name, so a
-  restarted controller joins a check that still runs), its status says "running".
+  (`agent_ci_checks_deferred_total`). Started (`check`, with the repository and number the runner resolves the owner
+  from again, and a key of repository, pull request, head and name, so a restarted controller joins a check that
+  still runs), its status says "running".
 - **running**: `result`; once final, the status becomes `success` (`passed`), `failure` (`failed`, `timed_out`) or
   `error` (`cancelled`, `error`) with a short description (state, duration, counts of the summary) and the link of
   the task (`task_url`); the check is audited `ended` with the state, the reason, the size, the duration and the VM.
@@ -436,6 +437,8 @@ class Controller:
         try:
             answer = await self.link.call(
                 "check",
+                repo=head.repository.repo,
+                number=head.number,
                 owner=head.attribution.owner.body(),
                 archive=head.archive.name,
                 key=f"{head.repository.key}#{head.number}@{head.sha}/{check.name}",

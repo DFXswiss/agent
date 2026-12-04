@@ -7,7 +7,7 @@ runner runs itself in a fresh work VM of scope `ci`, like a `test.run` (ADR-080)
 |---|---|---|
 | `pull` | `repo`, `number` | `owner`: task, workgroup, organization and creating session of the pull request |
 | `capacity` | `size` | `fits`: a CI VM of the size would start now (`WorkVms.can_start`, kind `ci`) |
-| `check` | `owner`, `key`, `archive`, `check` (`name`, `command`, `cwd`, `size`, `timeout_seconds`) | `check_id` |
+| `check` | `repo`, `number`, `owner`, `key`, `archive`, `check` (`spec_of`) | `check_id` |
 | `result` | `check_id` | `state`; once final `exit_code`, `duration_ms`, `ready_ms`, `summary`, `log`, `reason`, VM |
 | `cancel` | `check_id`, `reason` | the check ends `cancelled` within one poll |
 | `audit` | `task_id`, `target_id`, `result`, `detail` | an audit row `ci.job` through the outbox |
@@ -17,8 +17,10 @@ runner runs itself in a fresh work VM of scope `ci`, like a `test.run` (ADR-080)
 - **pull**: a pull request counts only when a session of this device created it: a succeeded
   `github.create_pull_request` of `runner.operation` with that repository (case-insensitive) and number. The owner
   is that operation's task, workgroup and organization, and its session bears the runtime.
-- **check** answers at once; a check with the same `key` that runs or ran within `KEEP_S` is joined (a restarted
-  controller asks again), else the new check runs in its own task of the area:
+- **check** runs only for the owner that `pull` answers for its `repo` and `number`: an `owner` that is not that
+  answer (or a pull request without one) is refused (`owner_mismatch`) before a check is joined or started. It
+  answers at once; a check with the same `key` and the same owner that runs or ran within `KEEP_S` is joined (a
+  restarted controller asks again), else the new check runs in its own task of the area:
   1. a fresh VM (`WorkVms.obtain` with scope `ci` and kind `ci`: the warm pool, else the device's queue and admission
      and a cold clone; an organization without credit gets none). Its row names the owner, so its runtime is billed
      along the pull request's chain (decision D-13). The bearer is a stand-in of the owner's session (`bearer`);
@@ -242,6 +244,11 @@ class Area:
     # -- lookups ---------------------------------------------------------------------------------------------------
 
     async def pull(self, body: Mapping[str, Any]) -> Mapping[str, Any]:
+        found = await self._pull_owner(body)
+        return {"owner": None if found is None else found.body()}
+
+    async def _pull_owner(self, body: Mapping[str, Any]) -> Owner | None:
+        """The owner of pull request `number` of `repo` that a session of this device created (module docstring)."""
         repo, number = repo_name(body.get("repo")), body.get("number")
         if repo is None or not isinstance(number, int) or isinstance(number, bool) or not 0 < number <= NUMBER_MAX:
             raise LinkRefused("request_invalid")
@@ -257,8 +264,8 @@ class Area:
             )
             row = await cursor.fetchone()
         if row is None:
-            return {"owner": None}
-        return {"owner": Owner(row["org_id"], row["wg_id"], row["task_id"], row["session_id"]).body()}
+            return None
+        return Owner(row["org_id"], row["wg_id"], row["task_id"], row["session_id"])
 
     async def capacity(self, body: Mapping[str, Any]) -> Mapping[str, Any]:
         size = body.get("size")
@@ -299,8 +306,10 @@ class Area:
             raise LinkRefused("request_invalid")
         if self.spool is None:
             raise LinkRefused("checks_unavailable")
+        if await self._pull_owner(body) != owner:
+            raise LinkRefused("owner_mismatch")
         self._prune()
-        joined = next((found for found in self.checks.values() if found.key == key), None)
+        joined = next((found for found in self.checks.values() if (found.key, found.owner) == (key, owner)), None)
         if joined is not None:  # a restarted controller asks again for a check that runs or ran
             return {"check_id": joined.check_id}
         path = self.spool / archive

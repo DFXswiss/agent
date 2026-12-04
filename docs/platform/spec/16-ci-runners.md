@@ -1354,7 +1354,9 @@ of `agent-runner` behind the local socket. No GitHub Actions, no GitHub runner, 
    runner's account, mode 0640) and deletes it when every check of the head has ended; archives left by a restart go
    after 6 h.
 5. **Run** (`area.py`, op `check`). A check starts only while a CI VM of its size would start now (`capacity`, the
-   device's admission, kind `ci`, §6.6); otherwise it waits in the controller. The area then obtains a fresh work VM of
+   device's admission, kind `ci`, §6.6); otherwise it waits in the controller. The request names the repository and
+   number; the area runs it only for the owner its own lookup of step 2 answers for them (`owner_mismatch`
+   otherwise). The area then obtains a fresh work VM of
    scope `ci` whose row names the pull request's task and creating session (D-13), unpacks the head archive into
    `/workspace` (`sudo -n /bin/sh -c 'tar -xz --strip-components=1 …'`), runs the command as a job of the VM's job
    helper (`bash -lc` as root in `/workspace/<cwd>`) and follows it like a test run
@@ -1362,8 +1364,8 @@ of `agent-runner` behind the local socket. No GitHub Actions, no GitHub runner, 
    organization (`cancelled`, `credit_exhausted`), cancellation by the controller (`superseded`, `closed`), a VM that
    stops answering (`error`, `vm_lost`). Always: the output is kept as an encrypted log of the task (`Capturer`, like a
    test run's log), the counts of the summary line are read (`testrun.summarize`) and the VM is deleted (`ci_ended`).
-   A second `check` with the same key (repository, pull request, head, name) joins the first: a restarted controller
-   does not start a check twice. A restart of the runner ends every check; the controller marks it `error`
+   A second `check` with the same key (repository, pull request, head, name) and owner joins the first: a restarted
+   controller does not start a check twice. A restart of the runner ends every check; the controller marks it `error`
    (`runner_restarted`) and never repeats it silently (D-14 open).
 6. **Report.** Per check a commit status at the head SHA: `pending` "queued", `pending` "running", then `success`
    (passed), `failure` (failed, timed out) or `error` (cancelled, error) with state, duration and counts (e.g. "passed in
