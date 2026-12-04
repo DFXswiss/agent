@@ -182,7 +182,7 @@ identity keys, `created_at`, `phase`, `first_seen`, `transient_start`,
 `worker_session_id`, `worker_login`, and `updated_at`; every other key is
 optional and validated when present. A `phase` must be one this feature
 writes, every sha field must be a
-40-hex string, and timestamps must parse. When one of these files exists but
+40- or 64-hex string, and timestamps must parse. When one of these files exists but
 cannot be read, is not valid JSON, or fails that validation, the tick reports
 `state unreadable: <masked file name> (<reason>)`, where the reason names the
 failed check without printing the value. The reason is one of `not readable`,
@@ -253,7 +253,7 @@ exists on GitHub, without Git, a lane, or a comment.
    Reaction listings require objects with string `user.login` and string
    `content`.
    Branch protection requires a boolean `protected`, and the publication ref
-   read requires a 40-hex `object.sha`. Missing, malformed, or wrongly typed
+   read requires a 40- or 64-hex `object.sha`. Missing, malformed, or wrongly typed
    data in any of these reads is transient; discovery never advances the
    checkpoint past a comment whose response is unreadable. The
    head ref is validated directly after the pull-request read and before any
