@@ -471,7 +471,9 @@ its session paused would be ended by `limactl stop`.
 
 ### Consequences
 - A retired VM is stopped only when no agent of a live session runs in it; the switch may take one pass (60 s) longer.
-- No contract change: `session_active` without `session_id` is allowed by `vm_upgrade_hold`.
+- Contract text only: the description of `vm_upgrade_hold` names the new cases of `session_active`
+  (`contracts/changes/VM-STOP-CHECK.md`); no schema, enum, vector or fixture change, and `session_active` without
+  `session_id` was already allowed.
 - Tests (`tests/platform/runner/vm/test_golden_switch_busy.py`): an agent unit the store shows paused, a VM that
   cannot be asked (held `MAX_UNREAD` passes, then stopped), a VM without live sessions that is not asked, units of a
   failed and of an unknown session, the kept mark of an unhealthy restart, and a resting child that does not hold.
