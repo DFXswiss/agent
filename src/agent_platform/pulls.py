@@ -392,9 +392,12 @@ def pr_show(account: Account, ref: str, wg: str | None, status: bool, seconds: i
         return result
     tasks_found = found["tasks"]
     if tasks_found:
-        task = str(tasks_found[0]["task_id"])
+        # the task that owns the pull request (its link) reads the state, else the task that took part first - never
+        # merely the newest one, which may be a review in another workgroup without access to the repository
+        lead = links[0] if links else min(tasks_found, key=lambda item: str(item["first_at"]))
+        task = str(lead["task_id"])
         _row, first = _task_device(account, task)
-        place: tuple[str, str, str | None] = (str(tasks_found[0]["org_id"]), str(tasks_found[0]["wg_id"]), task)
+        place: tuple[str, str, str | None] = (str(lead["org_id"]), str(lead["wg_id"]), task)
     elif wg is not None:
         place, first = (find_org(account, wg), wg, None), None
     else:

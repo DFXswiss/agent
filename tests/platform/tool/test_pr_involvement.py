@@ -17,7 +17,7 @@ from .fakes.pulls import device_involvement, device_link, index
 from .fakes.sessions import device_event
 from .hubfake import HubFake, User
 from .seeding import assign_device, new_task, reader
-from .test_pulls import answers, script
+from .test_pulls import answers, body_of, requests_of, script
 
 PULL = ("Octo/Repo", 544)
 REF = "https://github.com/Octo/Repo/pull/544"
@@ -148,6 +148,26 @@ def test_a_pull_request_only_a_session_touched_reads_its_state_through_that_task
     shown = tool.run("pr", "show", REF)[1]
     assert (shown["links"], shown["merge_state"]) == ([], "conflict")
     assert [t["task_id"] for t in shown["involved"]["tasks"]] == [task]
+
+
+def test_the_state_is_read_through_the_owning_task_not_the_newest(tool: Tool, hub: HubFake, account: User) -> None:
+    """The task list is newest first, but the state is read through the link's task, else the task that took part
+    first: a later review task may sit in a workgroup whose device cannot read the repository."""
+    _org, wg, _device = assign_device(tool, hub, account)
+    opener, reviewer = new_task(tool, wg), new_task(tool, wg, "Review it")
+    device_involvement(hub, account, opener, PULL, "commented", session=uuid7(), at=at(1))
+    device_involvement(hub, account, reviewer, PULL, "reviewed", session=uuid7(), at=at(5))
+    script(hub, answers())
+    shown = tool.run("pr", "show", REF)[1]
+    assert [t["task_id"] for t in shown["involved"]["tasks"]] == [reviewer, opener]
+    assert body_of(hub, requests_of(hub)[-1])["task_id"] == opener
+    # with a link its task reads, even when it took part after another one
+    linked = new_task(tool, wg, "Owns it")
+    device_link(hub, account, linked, *PULL, session=uuid7())
+    script(hub, answers())
+    shown = tool.run("pr", "show", REF)[1]
+    assert shown["links"][0]["task_id"] == linked
+    assert body_of(hub, requests_of(hub)[-1])["task_id"] == linked
 
 
 def test_rows_that_do_not_verify_are_left_out(tool: Tool, hub: HubFake, account: User) -> None:
