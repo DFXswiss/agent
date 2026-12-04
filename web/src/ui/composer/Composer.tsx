@@ -77,7 +77,8 @@ export function Composer({ org, wg, suggestions = false }: ComposerProps) {
   const directory = useDirectory(org, false);
   const prepared = useRef<PreparedTask | null>(null);
   const { devices, choice, setChoice } = useDeviceChoice(wg);
-  // "Automatic" over a default the hub would apply (`effective_placement`) is named; without one nothing is
+  // "Automatic" over a default the hub would apply (`effective_placement`) is named; without one nothing is named
+  // (the field is left out, the request is the same as before)
   const placement = choice ?? (devices?.effective == null ? null : AUTOMATIC_PLACEMENT);
   const field = useRef<HTMLTextAreaElement>(null);
   // stays above the on-screen keyboard while typing (06-web.md section 12.1)
