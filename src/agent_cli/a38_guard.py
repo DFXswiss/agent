@@ -2132,7 +2132,6 @@ def check_workflows_against_policy(
     base_sha: str,
     policy: Mapping[str, Any],
     allow_changes: bool = False,
-    skip_bytes_paths: Sequence[str] = (),
     merge_base_sha: str | None = None,
 ) -> list[str]:
     """Return maintainer-facing problems for head workflows vs trusted base policy.
@@ -2144,7 +2143,6 @@ def check_workflows_against_policy(
     treat fork 404 as success.
     """
     problems: list[str] = []
-    skip_bytes = frozenset(skip_bytes_paths)
     # Inventory failures are operational errors, including in observe mode.
     # Only an inventory successfully fetched and assessed can be advisory.
     head_map = workflow_blobs_at(api, repo, head_sha)
@@ -2178,7 +2176,7 @@ def check_workflows_against_policy(
         else:
             head_bytes = _workflow_file_bytes(api, repo, path, head_sha, head_map)
             base_bytes = _workflow_file_bytes(api, repo, path, base_sha, base_map)
-        if head_bytes != base_bytes and not allow_changes and path not in skip_bytes:
+        if head_bytes != base_bytes and not allow_changes:
             if merge_base_sha is not None and merge_base_sha != base_sha:
                 if merge_base_map is None:
                     merge_base_map = workflow_blobs_at(api, repo, merge_base_sha)
@@ -3436,15 +3434,12 @@ def assess_pull(
     if trusted.decision == "exclude":
         return _out_of_scope_assessment(snap, trusted, dry_run=dry_run)
     policy, policy_error, approval, policy_repo, policy_sha = _active_policy(api, snap)
-    # One GitHub inventory for skip_bytes and the docs write-ready waivers.
+    # One GitHub inventory for the docs write-ready waivers. A guard-docs change
+    # set waives only the author report: a bytes change of any workflow file,
+    # the guard workflow included, stays a policy migration.
     entries = list_pull_files(api, snap.repo, snap.number)
     paths = None if entries is None else github_file_paths(entries)
     markdown_only, guard_docs_only = markdown_and_guard_docs_only(paths)
-    skip_bytes_paths: tuple[str, ...] = (
-        (GUARD_WORKFLOW_PATH,)
-        if (guard_docs_only and not markdown_only)
-        else ()
-    )
     workflow_problems: list[str] = []
     if policy is not None and policy_error is None:
         workflow_problems = check_workflows_against_policy(
@@ -3454,7 +3449,6 @@ def assess_pull(
             base_sha=snap.base_sha,
             policy=policy,
             allow_changes=bool(approval),
-            skip_bytes_paths=skip_bytes_paths,
         )
     migration_problems = check_pr_guard_config_migration(
         api, snap, allow_changes=bool(approval)
@@ -3479,7 +3473,6 @@ def assess_pull(
                     base_sha=snap.base_sha,
                     policy=policy,
                     allow_changes=bool(approval),
-                    skip_bytes_paths=skip_bytes_paths,
                     merge_base_sha=merge_base_sha,
                 )
             migration_problems = check_pr_guard_config_migration(

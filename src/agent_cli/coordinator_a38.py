@@ -1443,7 +1443,9 @@ def phase_tests(
         return ["PR state temporarily unavailable; retrying"]
     # Policy migration is intentionally not implemented by this coordinator.
     # Never publish evidence against obsolete base policy or workflow controls.
-    # Guard-docs alone has the one standard exception for its integration file.
+    # A guard-docs change set may carry the guard workflow: it publishes no
+    # evidence, only the inventory waiver, and its bytes change stays a policy
+    # migration the guard holds until a maintainer approves the current head.
     unsupported_policy_paths = [
         path
         for path in changed_paths
