@@ -51,7 +51,9 @@ release commit):
    before) -, stop the daemon and its PostgreSQL, clone its store (APFS), switch `current`, start it, wait for a new
    hub connection, end the drain. Red before the clone is done: the old release runs on (started again), its drain
    ended. Red after it (link, start, connection): the way back - stopped cluster, the clone as the store, the old
-   `current`, a start, the drain ended. Exit 3 only when the daemon does not stop or a way back fails.
+   `current`, a start, the drain ended. Exit 3 only when the daemon does not stop, the old daemon cannot be started
+   again or a way back fails. `DRAIN_WAIT_S` + the stop + `HEALTH_TIMEOUT_S` stay below the 20 minutes of the marker
+   (the script refuses other settings), so the marker still holds while the new runner is checked.
 3. **images**: golden and work image of the new release, only when `images/`, `src/agent_guest/` or `contracts/`
    changed; the runner serves with the ready golden meanwhile (golden-image-release.md), a failed build keeps it.
 

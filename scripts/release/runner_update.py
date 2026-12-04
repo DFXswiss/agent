@@ -64,6 +64,16 @@ MARKER = ".release-prepared"
 IMAGES_MARKER = ".release-images"
 STORE_CLONE = "pg.before-release"
 MIN_FREE_GIB = 5
+MAX_DRAIN_S = 1200
+"""How long a drain marker holds (`agent_runner/operations/drain.py` `MAX_DRAIN_S`; this script runs before the
+release's own environment exists and cannot import it)."""
+MAX_DRAIN_WAIT_S = 900
+"""The largest `--wait` of `agent-runner operations drain` (`operations/cli.py` `MAX_WAIT_S`)."""
+STOP_S = 30
+"""How long `stop` waits for the daemon."""
+MARGIN_S = 60
+"""Clone, link and start: `DRAIN_WAIT_S` + `STOP_S` + `HEALTH_TIMEOUT_S` + this stay below `MAX_DRAIN_S`, so the
+marker still holds the operations while the new runner is checked."""
 SHA = re.compile(r"^[0-9a-f]{40}$")
 EXIT_OK, EXIT_RED, EXIT_ROLLED_BACK, EXIT_BROKEN, EXIT_IMAGES, EXIT_USAGE = 0, 1, 2, 3, 4, 64
 DEFAULTS = {
@@ -155,14 +165,17 @@ def load_conf(path: Path) -> Conf:
     numbers = (values["HEALTH_TIMEOUT_S"], values["DRAIN_WAIT_S"])
     if any(name not in IMAGE_COMMANDS for name in images) or not all(n.isdigit() for n in numbers):
         raise Red("conf_invalid")
+    health, wait = int(values["HEALTH_TIMEOUT_S"]), int(values["DRAIN_WAIT_S"])
+    if wait > MAX_DRAIN_WAIT_S or wait + STOP_S + health + MARGIN_S >= MAX_DRAIN_S:
+        raise Red("conf_invalid")  # the marker must still hold while the new runner is checked (`drain.py`)
     return Conf(
         base=Path(values["RELEASE_BASE"]),
         python=values["PYTHON"],
         repo_url=values["REPO_URL"],
         extras=values["EXTRAS"],
         images=images,
-        health_timeout_s=int(values["HEALTH_TIMEOUT_S"]),
-        drain_wait_s=int(values["DRAIN_WAIT_S"]),
+        health_timeout_s=health,
+        drain_wait_s=wait,
     )
 
 
@@ -362,7 +375,7 @@ def recorded_previous(device: Device) -> str | None:
 
 def stop(device: Device) -> None:
     device.system.run(["launchctl", "bootout", f"system/{LABEL}"])
-    for _ in range(30):  # the daemon ends within 10 s of SIGTERM (05-runner.md section 1.1)
+    for _ in range(STOP_S):  # the daemon ends within 10 s of SIGTERM (05-runner.md section 1.1)
         if device.system.run(["launchctl", "print", f"system/{LABEL}"]).returncode != 0:
             return
         device.system.sleep(1)
@@ -384,14 +397,20 @@ def stop_store(device: Device) -> None:
     (a stopped cluster makes `pg_ctl` fail) and `postmaster.pid` decides."""
     data = device.store / "data"
     device.system.run(device.with_env(["pg_ctl", "-D", str(data), "-m", "fast", "-w", "stop"]))
-    if (data / "postmaster.pid").exists():
-        raise Red("store_running")
+    try:
+        (data / "postmaster.pid").stat()
+    except FileNotFoundError:
+        return
+    except OSError:
+        pass  # unreadable: not known to be stopped
+    raise Red("store_running")
 
 
 def resume(device: Device, release: Path, drained: str) -> None:
-    """End the drain with `release` (best effort: an unended drain expires, `operations/drain.py`)."""
-    if drained != "unsupported":
-        device.runner(release, ["operations", "resume"])
+    """End the drain with `release`. A failure is reported and the release goes on: the runner then executes the held
+    operations once the marker expires (`MAX_DRAIN_S` after the drain began)."""
+    if drained != "unsupported" and device.runner(release, ["operations", "resume"]).returncode != 0:
+        device.system.out(f"release.drain resume_failed release={release.name[:12]} expires_s={MAX_DRAIN_S}")
 
 
 def healthy(device: Device, sha: str, before: str) -> bool:

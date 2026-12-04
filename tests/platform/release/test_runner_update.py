@@ -80,6 +80,7 @@ class FakeDevice:
         self.drain_help = 0
         self.drain_state = "drained"
         self.resumed: list[str] = []
+        self.resume_rc = 0
         self.image_rc = {"image": 0, "workvm": 0}
         self.diff_rc = 1
         self.fail: dict[str, int] = {}
@@ -185,7 +186,7 @@ class FakeDevice:
             self.pg_stops += 1
             if self.pg_fail_from and self.pg_stops >= self.pg_fail_from:
                 return ru.Done(1)
-            if not self.pid.exists():
+            if not os.path.exists(self.pid):  # (os.stat: a test may replace `Path.stat`)
                 return ru.Done(3, "", "pg_ctl: PID file does not exist")  # a stopped cluster: ignored
             self.pid.unlink()
             return ru.Done(0)
@@ -218,7 +219,7 @@ class FakeDevice:
             return ru.Done(self.drain_help)
         if args[:2] == ["operations", "resume"]:
             self.resumed.append(release)
-            return ru.Done(0)
+            return ru.Done(self.resume_rc)
         if args[:2] == ["operations", "drain"]:
             if self.drain_text is not None:
                 return ru.Done(1, self.drain_text)
@@ -426,6 +427,39 @@ def test_a_daemon_that_does_not_stop_or_cannot_start_again_is_exit_3(device: Fak
     assert device.lines[-1] == "release.red phase=switch reason=store_clone+bootstrap exit=3"
 
 
+def test_the_limits_follow_the_drain_of_the_runner_and_the_defaults_keep_the_marker(device: FakeDevice) -> None:
+    from agent_runner.operations import cli as operations_cli  # noqa: PLC0415 - the runner package, for the check
+    from agent_runner.operations import drain  # noqa: PLC0415
+
+    assert (ru.MAX_DRAIN_S, ru.MAX_DRAIN_WAIT_S) == (drain.MAX_DRAIN_S, operations_cli.MAX_WAIT_S)
+    defaults = int(ru.DEFAULTS["DRAIN_WAIT_S"]) + ru.STOP_S + int(ru.DEFAULTS["HEALTH_TIMEOUT_S"]) + ru.MARGIN_S
+    assert defaults < ru.MAX_DRAIN_S
+
+
+def test_a_failed_resume_is_reported_and_the_release_stays_green(device: FakeDevice) -> None:
+    assert main(device, "prepare", "--commit", NEW) == 0
+    device.resume_rc = 1
+    assert main(device, "switch", "--commit", NEW) == 0
+    assert f"release.drain resume_failed release={NEW[:12]} expires_s=1200" in device.lines
+    assert device.lines[-1].startswith("release.green phase=switch")
+
+
+def test_an_unreadable_postmaster_pid_counts_as_a_running_cluster(
+    device: FakeDevice, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    assert main(device, "prepare", "--commit", NEW) == 0
+    original = Path.stat
+
+    def stat(self: Path, *args: Any, **kwargs: Any) -> os.stat_result:
+        if self.name == "postmaster.pid":
+            raise PermissionError(13, "denied")
+        return original(self, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "stat", stat)
+    assert main(device, "switch", "--commit", NEW) == 1
+    assert device.lines[-1] == "release.red phase=switch reason=store_running exit=1"
+
+
 def test_switch_needs_a_prepared_release(device: FakeDevice) -> None:
     assert main(device, "switch", "--commit", NEW) == 1
     assert device.lines[-1] == "release.red phase=switch reason=not_prepared exit=1"
@@ -550,6 +584,8 @@ def test_preflight_is_red_before_anything_changed(device: FakeDevice, change: st
         ("RELEASE_BASE=/x\n", "conf_invalid"),
         ("RELEASE_BASE=/x\nPYTHON=p\nIMAGES=golden other\n", "conf_invalid"),
         ("RELEASE_BASE=/x\nPYTHON=p\nDRAIN_WAIT_S=soon\n", "conf_invalid"),
+        ("RELEASE_BASE=/x\nPYTHON=p\nDRAIN_WAIT_S=901\nHEALTH_TIMEOUT_S=10\n", "conf_invalid"),
+        ("RELEASE_BASE=/x\nPYTHON=p\nDRAIN_WAIT_S=900\n", "conf_invalid"),  # 900 + 30 + 600 + 60 >= 1200
     ],
 )
 def test_a_wrong_configuration_is_red(device: FakeDevice, text: str | None, reason: str) -> None:

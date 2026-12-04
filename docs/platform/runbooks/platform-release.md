@@ -35,8 +35,10 @@ to `/var/log/agent-runner-release.log`, and a step goes on to its end when the c
 Settings: `/usr/local/etc/agent-runner-release.conf` (root, 0644), `KEY=VALUE` lines: `RELEASE_BASE` (a directory of
 the runner account) and `PYTHON` (Python 3.12) are required; `EXTRAS` (default `platform,login`), `IMAGES` (default
 `golden workvm`; leave out `workvm` on a device without work VMs), `HEALTH_TIMEOUT_S` (600, the window of the own-device
-updater), `DRAIN_WAIT_S` (300) and `REPO_URL` are optional. The runner account, its home and the daemon's settings
-(its `PATH` finds `pg_ctl`) come from the installed LaunchDaemon.
+updater), `DRAIN_WAIT_S` (300, at most 900) and `REPO_URL` are optional; `DRAIN_WAIT_S` + 30 s for the stop +
+`HEALTH_TIMEOUT_S` + 60 s stay below the 1200 s a drain holds, so the held operations wait until the new runner is
+checked (`conf_invalid` otherwise). The runner account, its home and the daemon's settings (its `PATH` finds `pg_ctl`)
+come from the installed LaunchDaemon.
 
 ### 2.1 Switch-over (once per device)
 
@@ -86,7 +88,8 @@ switch (a physical copy with `pg_basebackup`, its time follows the disks). The d
 | `release.red phase=preflight reason=not_switched_over` | the plist does not start `current` | §2.1 |
 | `reason=doctor_failed` (with `doctor_fail=<checks>`) | a `doctor` check fails on the device | fix it as in [runner-installation.md §4](runner-installation.md#4-agent-runner-doctor) |
 | `reason=hub_never_connected` | the running runner never reached the hub | `agent-runner status`, `doctor hub` |
-| `release.drain busy …` | operations still executed when the drain's wait ended | none: they end with `timeout` as before; a longer `DRAIN_WAIT_S` waits for them |
+| `release.drain busy …` | operations still executed when the drain's wait ended | none: they end with `timeout` as before; a longer `DRAIN_WAIT_S` (within the limit of §2) waits for them |
+| `release.drain resume_failed release=… expires_s=1200` | the drain could not be ended after the switch | the release is green; the runner executes the held operations when the drain expires, or at once after `agent-runner operations resume` by hand (§2.2) |
 | `reason=store_running` (exit 1) | the runner's PostgreSQL did not stop | the old release runs again; look at `pg/pg.log` under the runner home |
 | `release.switch … state=<unhealthy\|link\|bootstrap> way_back=…` | the new release did not link, start or connect within `HEALTH_TIMEOUT_S` | the previous release runs again (exit 2); read `runner.err.log` of the new start |
 | exit 3 | the daemon did not stop, could not be started again, or the way back failed | look at the device: `launchctl print system/swiss.dfx.agent-runner`, the links, the store (`pg.before-release` is the store before the switch), `/var/log/agent-runner-release.log`; a drain left behind ends with `operations resume` or after 20 minutes |
