@@ -929,6 +929,12 @@ def test_control_ops_report_an_unavailable_journal(
             cast(ControlContext, context), {"session_id": session.id, "tool_name": "Bash", "tool_input": {}}
         )
     assert error.value.code == answered
+    # the record of a written file (PostToolUse) the same way
+    with pytest.raises(JournalError) as error:
+        control_hooks.post_tool_use(
+            cast(ControlContext, context), {"session_id": session.id, "body": {"name": "Write"}}
+        )
+    assert error.value.code == answered
 
 
 def test_file_hints_are_bounded_and_unique() -> None:
