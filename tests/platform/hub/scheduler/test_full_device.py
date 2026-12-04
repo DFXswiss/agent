@@ -64,6 +64,20 @@ def test_a_device_with_a_free_slot_or_a_pool_vm_is_not_full() -> None:
     assert candidate(A, free=0, pool=1).fit().level == 1
 
 
+def test_a_refused_device_with_host_room_but_no_slot_is_not_full() -> None:
+    """A runner that reports its free RAM: no free slot alone is no capacity warning, so the device is not full; after
+    a refusal its running VM is still the last resort (HOT-32)."""
+    capacity = Capacity(
+        vm_memory_budget_mib=65536,
+        vm_memory_used_mib=0,
+        vm_slots_total=8,
+        vm_slots_free=0,
+        optional={"memory_free_mib": 32768},
+    )
+    found = Candidate(A, True, capacity, (Vm("vm-0000000a", "running"),), refused=True)
+    assert (found.fit().level, found.fit().full) == (LAST_RESORT, False)
+
+
 def test_a_full_device_that_failed_a_start_takes_nothing() -> None:
     found = candidate(A, free=0, start_failed=True)
     assert found.fit().level == 0
