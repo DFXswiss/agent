@@ -37,10 +37,10 @@ conclusion, html_url, steps: [{name, conclusion}], log, excerpts: [{line, text}]
    (`head_branch`) or its head commit the run's (`head_sha`), so also an earlier run of that branch counts. A side
    without a value never matches (GitHub answers `null` for the repository of a deleted fork; two missing names are
    no match). The run's own `pull_requests` list is never trusted (GitHub leaves it empty for a fork, and anybody may
-   push a branch of that name elsewhere). Otherwise
-   `rights_denied` (`NOT_OWN`). The pre-check data names the run's attempt; the dedupe fields are `repo`, `run_id`,
-   `run_attempt` and `jobs` (`failed` for `failed_only`, the default, else `all`; 24 h): a repeated request for the same attempt is a duplicate, the re-run of a
-   later attempt a new operation.
+   push a branch of that name elsewhere). Otherwise `rights_denied` (`NOT_OWN`). The pre-check data names the run's
+   attempt; the dedupe fields are `repo`, `run_id`, `run_attempt` and `jobs` (`failed` for `failed_only`, the
+   default, else `all`; 24 h): a repeated request for the same attempt is a duplicate, the re-run of a later attempt
+   a new operation.
 
 Executor: the run is read again. An attempt above the pre-check's means that an earlier attempt of this operation
 started the re-run and its answer was lost: success. Otherwise a run that is no longer finished is `rights_denied`
