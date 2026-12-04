@@ -7,6 +7,13 @@ orchestrator on platform hardware (§5.6, §11) in ADR-082 (KOR-57). Extends
 invitation). The user's own AI agent pairs with the account through one passkey gesture and then sets the account
 up with the agent tool `agent-platform` (repository `agent`).
 
+**One account model (ADR-563, rule E-55; built by AUTH-04 and AUTH-07).** This document describes the built state.
+ADR-563 supersedes its distinction between accounts of persons and accounts of an agent alone: the "account of an
+agent alone" (§1, §5.5) becomes an ordinary account whose sign-in method is an access key; every check on whether an
+account has a passkey goes; a pairing is confirmed by a fresh proof of any sign-in method of the account (a passkey
+gesture, a password login or an access-key signature), never by the delegated agent key alone. Delegated agents, their
+keys, their scope (§6) and the one main orchestrator stay. The changes per section are in §13.
+
 ## 1. Terms
 
 | Term | Meaning |
@@ -20,7 +27,7 @@ up with the agent tool `agent-platform` (repository `agent`).
 | Remote pairing | A pairing of an agent on another computer than the confirming browser (server, container, SSH; ADR-067), chosen explicitly (`--remote`, `m=remote`, `remote` at the hub). |
 | Agent code | 10 characters (`XXXXX-XXXXX`) the agent tool shows for a remote pairing and the user types on the page (§3); not a secret. |
 | Return code | 8 characters (`XXXX-XXXX`) the page shows after confirming a remote pairing and the user gives to the agent; derived from `r`, checked by the tool before it claims (§3). |
-| Account of an agent alone | (rule E-27, ADR-071) an account that an agent created through an invitation without a person (§5.5): no passkey, the agent holds the identity like after a pairing. "Account without a passkey" is the state the hub checks (no active `hub.passkey` row); an account of a person never reaches it (its last passkey cannot be removed, `last_passkey`). |
+| Account of an agent alone | (rule E-27, ADR-071) an account that an agent created through an invitation without a person (§5.5): no passkey, the agent holds the identity like after a pairing. "Account without a passkey" is the state the hub checks (no active `hub.passkey` row); an account of a person never reaches it (its last passkey cannot be removed, `last_passkey`). **Superseded by ADR-563 §10 (AUTH-07):** no such state exists any more; the account is an ordinary account with an access key, and no rule depends on whether an account has a passkey. |
 | Proof method | the named way an agent proves possession of its keys at a registration or recovery without WebAuthn (`method`, today only `agent-signature-v1`: Ed25519 signatures over the texts of §3) |
 
 ## 2. Data (hub schema, migrations `0010_agent_access.sql`, `0017_agent_remote_pairing.sql`, `0032_orchestrator_session.sql`)
@@ -166,6 +173,12 @@ browser session (600/min per key). Error codes (new, `03-api.md` §11): `pairing
 ### 5.5 Account of an agent alone (rule E-27, ADR-071)
 No person, no passkey, no browser in any step. The invitation and the limits of a registration apply as for a person.
 
+> **Superseded by ADR-563 (AUTH-04, AUTH-07):** registration, sign-in and recovery of this section become those of the
+> access key (`04-crypto.md` §5.14; `register --key` instead of `register --own-account`, `POST /v1/keys/register`
+> instead of `POST /v1/agent-accounts`); no recovery code is made unless asked for (ADR-563 §9, superseding ADR-071
+> §2); step 5 becomes the general rule that a pairing is confirmed with a fresh proof of a sign-in method of the
+> account – here the access key's signature – for every account alike. Existing accounts convert as ADR-563 §15.3.
+
 1. Agent (`register --own-account`, §8.4): reads the invitation link from stdin or `AGENT_PLATFORM_INVITE`, checks it
    with `POST /v1/invites/lookup`, reads `/v1/config` (hub key to pin; the platform root key unless
    `--platform-root-key` names it). It draws the user ID (UUIDv7), the identity, a recovery code with its recovery
@@ -282,6 +295,12 @@ passkey removal, identity bundles, the recovery code, listing and revoking agent
 
 The orchestrator acts only through these controlled interfaces (the agent tool and the API, signed with its own key,
 checked and audited by the hub); there is no side path around checks and audit (ADR-056 §4).
+
+With ADR-563 §10.5 (AUTH-07) the exceptions read: the WebAuthn ceremonies need an authenticator (a property of the
+passkey method; the tool opens the browser), and `POST /v1/me/agents` needs a fresh proof of a sign-in method of the
+account, which a delegated agent key never is – the same rule for every account, without a check on passkeys. An
+access key (`key.<hex>`) is not a delegated agent: it is the account's own method and has every route of a browser
+session.
 
 ## 7. Audit
 Actions (new): `agent.confirm` (actor user, target agent), `agent.claim` (actor user, `agent_id` set), `agent.revoke`
@@ -692,3 +711,19 @@ web client meets an older hub only during a rollback, where the old hub also ser
 load on. A tab of the new client left open across a rollback is **not** reloaded automatically (the client has no
 build-change check); until the user reloads, it sends `?account=1` on the notification list, which the old hub
 ignores (unknown query parameters are not refused), so it keeps working.
+
+## 13. One account model (ADR-563, rule E-55; specified, built by AUTH-04 and AUTH-07)
+
+What changes in this document when the packages are built; until then the sections above are the built state.
+
+| Section | Change |
+|---|---|
+| §1 | The term "account of an agent alone" and the "proof method" go; "access key" (`04-crypto.md` §4.16) is a sign-in method of any account. "Agent" keeps meaning a delegated access of an account. |
+| §2 | `hub.agent` keeps the delegated agents only; an access key is a method row (`hub.auth_method`, AUTH-03), never an agent row. |
+| §3 | The account text and the recover text of an agent alone stay readable for the conversion (ADR-563 §15.3); new accounts use the key-register text of `04-crypto.md` §4.16. The fingerprint form is shared; the access key has its own label `access-key\0`. |
+| §4 | `POST /v1/agent-accounts` is deprecated for one release (then `410`) in favour of `POST /v1/keys/register`; the `agent` form of `recovery/finish` becomes its `method` form (`04-crypto.md` §5.14.6); `POST /v1/me/agents` admits a request signed by an access key or a session with a fresh proof (`04-crypto.md` §5.14.5) – for every account; `POST /v1/agent/identity` and the refusal of the old form no longer depend on a passkey (the old form is refused for every account). |
+| §5.1–§5.4 | The pairing page asks for the fresh proof of the method the user signs in with (passkey gesture, password or key file), not only a passkey gesture. |
+| §5.5 | Becomes registration, sign-in and recovery with an access key (`register --key`); no recovery code unless asked for (ADR-563 §9); "replacing the main orchestrator without the code" is the general pairing rule. |
+| §6 | Exceptions as ADR-563 §10.5; no handler decides by whether an account has a passkey. |
+| §8.4 | Tool commands for every method: `register --key`, `register --password` (handle on the command line, the password on stdin, the strength check of ADR-563 §8, the plain notice of §9), `login --password` and `login --key`, `methods list|add|remove`, `passphrase set`; the passkey commands open the browser (the `n/a` rows of the parity matrix, ADR-563 §14). `--own-account` stays as an alias of `--key` for one release. |
+| §9 | The threats of an account without a passkey become those of an access key (a stolen key file is a full takeover, as a stolen password with its handle is). |

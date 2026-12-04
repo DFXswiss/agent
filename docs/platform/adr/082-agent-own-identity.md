@@ -5,7 +5,10 @@ the orchestrator on platform hardware) and amends ADR-056 §4a, §5, ADR-067 and
 idea 34 ("eigene kryptografische Session-/Geräteidentität ähnlich SSH-Schlüsseln … Widerruf … Der Orchestrator kann
 auf DFX-Hardware oder lokal laufen"), the open part of idea 30 ("Rechtevererbung, Schlüsselverteilung und Widerruf")
 for the agent, and closes the "later hardening" of interpretation A3. Respects E-03, E-04, E-11, E-19, E-25, E-27.
-Key model: `key-model.md` §11 "KOR-57" (rules KM-28, KM-29, KM-30, KM-37).
+Key model: `key-model.md` §11 "KOR-57" (rules KM-28, KM-29, KM-30, KM-37). §7 and §9.10 superseded by ADR-563
+§10.2 and §15.3 (rule E-55, 2026-12-04; built by AUTH-07): the registering agent of an account alone becomes the holder
+of an access key, a sign-in method of the account, not an agent; the old confirmation form is refused for every
+account, whatever its methods.
 
 - [KONZEPT](../KONZEPT.md): [Idee 30](../KONZEPT.md#k-idee-30), [Idee 34](../KONZEPT.md#k-idee-34), [A3](../KONZEPT.md#a-3), [E-04](../KONZEPT.md#e-04)
 - Deviates from DESIGN.md: no

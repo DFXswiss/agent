@@ -18,7 +18,7 @@ this document for semantics. Both implementations validate inbound messages agai
 | Bytes | b64u (no padding). IDs UUIDv7 text. Times ISO-8601 UTC with milliseconds. |
 | Errors | HTTP status + compact body `{"error":"<code>"}`; optional `"detail"` with non-confidential structured data (e.g. `{"pointers":["/params/repo"]}`, `{"expected_seq":17}`). Codes: §11. Never exception or database text. |
 | Signed requests | `agent-request-v1` exactly as in `agent_core.signing.request_text`: lines `agent-request-v1`, key ID, METHOD, host, target (path + `?query` as sent), time (`YYYY-MM-DDTHH:MM:SSZ`), nonce (b64u 16 B), `sha256_hex(body)`. Headers `Agent-Key`, `Agent-Time`, `Agent-Nonce`, `Agent-Signature`. Window 120 s, nonce replay store 600 s, body ≤ 1 MiB unless stated (event batches ≤ 4 MiB). |
-| Key IDs | browser: `session.<32 hex>` (P-256 raw `r‖s` signature, `agent_core.passkey.encoding.verify_session_signature`); device: `device.<32 hex>` = device UUID without dashes (Ed25519); agent: `agent.<32 hex>` = agent ID without dashes (Ed25519; acts for its user within the scope of `11-agent-access.md` §6). |
+| Key IDs | browser: `session.<32 hex>` (P-256 raw `r‖s` signature, `agent_core.passkey.encoding.verify_session_signature`); device: `device.<32 hex>` = device UUID without dashes (Ed25519); agent: `agent.<32 hex>` = agent ID without dashes (Ed25519; acts for its user within the scope of `11-agent-access.md` §6); access key **(new, ADR-563, AUTH-04)**: `key.<32 hex>` = the access key's ID without dashes (Ed25519; the account itself, with every right of a browser session of the account, `04-crypto.md` §4.16). |
 | Signed responses | Hub signs every non-streaming response to a signed request with `agent-response-v1` (`Agent-Hub-Key`, `Agent-Hub-Time`, `Agent-Hub-Signature`). Runners MUST verify (pinned hub key); browsers SHOULD. Streaming responses (SSE `/v1/stream`, the WebSocket upgrade `/v1/device/ws` and its frames) are **not** response-signed: they carry hints or data that is itself signed (events, log entries, wraps). Long polls are ordinary signed responses. |
 | Root-signed requests | Operator CLI requests (`POST /v1/platform/log`, `GET /v1/platform/enrollments`) use `agent-request-v1` with key ID `platform-root`, signed by the platform root key (Ed25519); the hub verifies against `AGENT_HUB_PLATFORM_ROOT_KEY`. |
 | Idempotency | Every create request carries a client-generated ID (`task_id`, `event.id`, `operation_id`, `request_id`). Repeating a request with identical content returns the original result with `200` and `"replayed":true`; different content with the same ID → `409 id_conflict`. |
@@ -28,8 +28,8 @@ this document for semantics. Both implementations validate inbound messages agai
 | Rights | Every endpoint lists its right (§3). Missing right → `403 forbidden` (never reveals existence of foreign objects: unknown and forbidden IDs both return `404 not_found` for reads, `403 forbidden` for writes on known scopes). |
 | Read log | Every authenticated `GET` appends an `audit` row `read.<resource>` before its answer leaves the hub (a read that cannot be recorded is `503 unavailable`); repeats of the same read key (actor, target, scope IDs, result, query) within 300 s are counted in one `audit.repeat` row at the end of the window; `GET /v1/stream` writes `read.stream` and `read.stream.terminal` per watched session (ADR-063 §3). |
 | Write audit | Every `POST`/`PUT`/`PATCH`/`DELETE` that reached its route leaves a committed audit row: the route's own, else `request.write` (generic routes, unchanged repeats); a refusal without an own refusal row gets `request.refused` in a transaction of its own, after the rollback; refusals before a principal is known and `429` are not audited per request (ADR-063 §1). |
-| Rate limits | Anonymous endpoints: 30/min per source address; recovery as in `04-crypto.md` §5.5; signed endpoints: 600/min per browser session key and 6000/min per device key (runners start an outbox push at most every 100 ms and send a late push once more at most every 2 s; the outbox paces each device on its own, §6.1, ADR-048, ADR-050). `429 rate_limited` with `Retry-After`. |
-| Security headers | `Content-Security-Policy: default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; font-src 'self'; manifest-src 'self'; worker-src 'self'; base-uri 'none'; form-action 'self' http://127.0.0.1:*; frame-ancestors 'none'`, `X-Content-Type-Options: nosniff`, `Referrer-Policy: no-referrer`, `Cross-Origin-Opener-Policy: same-origin`, `Permissions-Policy: publickey-credentials-get=(self), publickey-credentials-create=(self)`. |
+| Rate limits | Anonymous endpoints: 30/min per source address; recovery as in `04-crypto.md` §5.5; password login and passphrase unlock (ADR-563 §3.6) like the recovery: 5 per hour per source and 20 per day per handle or credential, every `begin` counting and a successful `finish` returning its count; signed endpoints: 600/min per browser session key and 6000/min per device key (runners start an outbox push at most every 100 ms and send a late push once more at most every 2 s; the outbox paces each device on its own, §6.1, ADR-048, ADR-050). `429 rate_limited` with `Retry-After`. |
+| Security headers | `Content-Security-Policy: default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; font-src 'self'; manifest-src 'self'; worker-src 'self'; base-uri 'none'; form-action 'self' http://127.0.0.1:*; frame-ancestors 'none'`, `X-Content-Type-Options: nosniff`, `Referrer-Policy: no-referrer`, `Cross-Origin-Opener-Policy: same-origin`, `Permissions-Policy: publickey-credentials-get=(self), publickey-credentials-create=(self)`. **Amended by ADR-563 §11.2 (ADR-019; the header and its test change with AUTH-02):** `script-src 'self' 'wasm-unsafe-eval'` – same-origin WebAssembly (the OPAQUE module) may be compiled; inline script and `eval` stay forbidden; every other directive is unchanged. |
 
 ## 2. Configuration of the hub (`AGENT_HUB_*`, fail-closed like `agent_core.config`)
 
@@ -104,6 +104,41 @@ and send reminders and frames twice (HUB-15, HUB-16; AUD-01 D-03). The hub is op
 | `GET /v1/users/{user}/identity` **(ADR-060)** | user | → `user_identity {user_id,pub,platform_seq,id_sig,account_code}`: the public identity of an active account with its anchor in the platform log; clients verify it (`04-crypto.md` §4.8, §5.13); `404 identity_unproven` for an unknown, disabled or unanchored account |
 | `GET /v1/users/lookup` **(ADR-060)** | user | `?code=` (account code as typed; `400 account_code_invalid`) → `user_identity` of the account with this code, else `404 identity_unproven`; no search by name |
 | `GET /v1/me/invitees` **(ADR-060)** | user | → `{invitees:[{user_id,invite_id,registered_at,identity:user_identity\|null}]}`: accounts registered through the caller's own platform invitations, newest first |
+
+### 4.1a Sign-in methods **(new, ADR-563, rule E-55; names and shapes, the schemas follow with AUTH-03 … AUTH-06)**
+
+Every endpoint below serves the web client and the agent tool alike; `user` includes a session of any method and a
+request signed by an access key (`key.<hex>`). Formats and steps: `04-crypto.md` §4.16–§4.18 and §5.14. "Fresh proof"
+= a login of at most 300 s ago or `proof` of `POST /v1/me/proof/begin` (`04-crypto.md` §5.14.5).
+
+| Endpoint | Right | Request → Response |
+|---|---|---|
+| `POST /v1/password/register/begin` | anon (+invite) | `{invite_id,handle,request}` → `{ceremony_id,user_id,challenge,response}`; invitation as for `passkeys/register/begin`; `handle_invalid` |
+| `POST /v1/password/register/finish` | anon | `{ceremony_id,record,identity,recovery,cred_wrap,inv_sig,method:{id,bundle_ct,method_sig}}` → `{user_id,method_id}`; sends the verification mail; orphan rule of `passkeys/register/finish` |
+| `POST /v1/password/login/begin` | anon (limits of §1) | `{handle,ke1}` → `{ceremony_id,ke2}`; a fake `ke2` for an unknown or unverified handle |
+| `POST /v1/password/login/finish` | anon | `{ceremony_id,ke3,session_pub,bind}` → `{user_id,key_id,expires_at,bundle_ct}`; wrong `ke3` or `bind` → `401 login_failed` |
+| `POST /v1/email/verify` | anon | `{method_id,code}` → `{}`; `409 handle_taken`, `400 code_invalid` (5 wrong codes void it) |
+| `POST /v1/email/resend` | anon | `{method_id}` → `{}` (at most 3 per hour per method) |
+| `POST /v1/keys/register` | anon (+invite) | `{invite_id,user_id,identity,recovery,cred_wrap,key:{id,pub,bundle_ct},proof:{inv_sig,id_sig,key_sig},method_sig}` → `{user_id,method_id}`; replaces `POST /v1/agent-accounts` (`11-agent-access.md` §4; deprecated for one release, then `410 gone`) |
+| `POST /v1/keys/login/begin` | anon | `{key_id}` → `{ceremony_id,challenge}` (also for an unknown key) |
+| `POST /v1/keys/login/finish` | anon | `{ceremony_id,session_pub,sig}` → `{user_id,key_id,expires_at,bundle_ct}`; `401 signature_invalid` |
+| `POST /v1/passphrase/register/begin` / `…/finish` | user (a session of the account, identity unlocked) | `{credential_id,request}` → `{ceremony_id,response}` / `{ceremony_id,record,bundle_ct,method_sig}` → `{}` (fresh proof unless at registration) |
+| `POST /v1/passphrase/unlock/begin` / `…/finish` | user (the session this passkey created) | `{credential_id,ke1}` → `{ceremony_id,ke2}` / `{ceremony_id,ke3}` → `{bundle_ct}`; limits of §1 |
+| `POST /v1/me/proof/begin` | user | `{method_id,ke1?}` → `{ceremony_id,challenge,options?,ke2?}`; generalises `POST /v1/me/recovery/begin` (KOR-01), which stays as its alias for one release |
+| `GET /v1/me/methods` | user | → `{methods:[{method_id,kind,created_at,last_used_at,method_sig,handle?,verified?,prf_seen?,passphrase?,fingerprint?}]}` |
+| `POST /v1/me/methods/password/begin` / `…/finish` | user, fresh proof | `{handle,request}` → `{ceremony_id,response}` / `{ceremony_id,record,method:{id,bundle_ct,method_sig},proof?}` → `{method_id}` (adds a password or changes the handle) |
+| `POST /v1/me/methods/key` | user, fresh proof | `{key:{id,pub,bundle_ct},method_sig,pop,proof?}` → `{method_id}` |
+| `DELETE /v1/me/methods/{method_id}` | user, fresh proof | → `{}`; `409 last_method` for the last sign-in method (generalises `last_passkey`) |
+| `GET /v1/me/bundles/{slot}` | user | → `{bundle_ct}` of an own slot of the calling method or of `recovery` (generalises `GET /v1/me/bundles/recovery`) |
+
+Changed with these packages: `PUT /v1/me/bundles/{slot}` takes every slot of `04-crypto.md` §4.1 and requires
+`method_sig` and a fresh proof (AUTH-03); `POST /v1/recovery/finish` takes an optional `method` (a password or an access
+key instead of a new passkey, `04-crypto.md` §5.14.6); a session row names its method (`method_id`) instead of
+requiring a passkey; `DELETE /v1/me/registration` is no longer used for a passkey without PRF (AUTH-06). New error codes,
+added to §11 and the contracts with their packages: `login_failed`, `handle_invalid`, `handle_taken`, `code_invalid`,
+`last_method`, `fresh_proof_required`, `key_file_invalid` (client only). New audit actions: `auth.method_add`,
+`auth.method_remove`, `auth.email_verify`; `auth.register` and `auth.login` carry the method kind and, for a passkey,
+`decryption: prf|passphrase`.
 
 ### 4.2 Invitations
 

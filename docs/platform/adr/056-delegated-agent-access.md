@@ -1,7 +1,10 @@
 # ADR-056: Delegated agent access – the user's own AI agent sets up the account
 
 Status: Accepted (2026-11-23); amended 2026-11-23 by the owner's decision "Nachtrag 2" (one main orchestrator
-per user, concept idea 34; §4a, §9)
+per user, concept idea 34; §4a, §9); §4a and the confirmation exception of §4 superseded by ADR-563 §10.4 and §10.5
+(rule E-55, 2026-12-04; built by AUTH-07): a new main orchestrator is confirmed by a fresh proof of any sign-in method
+of the account (passkey, password or access key), never by the delegated agent key alone; one main orchestrator per
+user stays.
 
 - [KONZEPT](../KONZEPT.md): §1, §4, §5, §8
 - Deviates from DESIGN.md: no
