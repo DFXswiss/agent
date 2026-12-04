@@ -54,11 +54,15 @@ request, `adr/README.md`.)
   §6).
 - **Central executor.** A principal of the platform that runs on a host the platform operates – the hub host, under its
   own service account and process, or a service VM there – never on a runner device. It is the only holder of the
-  platform key and runs every function of section 2. It is certified by the operator with the platform root like a
-  device today ([04-crypto.md](../spec/04-crypto.md) §4.8), but in a root-signed **central certificate** of its own
-  (`{cert: {principal, kem, sig_key, seq, v: 1}, sig}` under `P‖"central-cert\0"`), an object outside the platform log
-  as the platform-key certificate of ADR-470 §1 is, so that older verifiers do not stop at an unknown entry type. More
-  than one central executor may run; the existing election of the measuring device picks one per owner for the
+  platform key and runs every function of section 2. It is enrolled and certified in the platform log exactly as a
+  platform device today (`device_certify`, [04-crypto.md](../spec/04-crypto.md) §4.8), so every existing verifier and
+  key holder treats it as one (ADR-471 self-join, wraps of §6.3). Its **role** is named in addition by a root-signed
+  **central certificate** (`{cert: {device, seq, v: 1}, sig}` under `P‖"central-cert\0"`, `device` a device the
+  verified platform log certifies at `seq`), an object outside the platform log as the platform-key certificate of
+  ADR-470 §1 is, so that older verifiers do not stop at an unknown entry type. Only new code reads it: the hub routes
+  credential work only to devices named there (P1), and the platform key is wrapped only for them (P5). A runner
+  device is never named in a central certificate, and a central executor runs no VM and reports no VM capacity, so no
+  session is placed on it. More than one central executor may run; the existing election of the measuring device picks one per owner for the
   periodic work, and any of them answers a request.
 - **The hub stays blind.** The central executor shares no key, account or process with the hub application; the hub
   stores what it stores today (ciphertext, wraps, signatures, metadata) and routes work to the central executor by
@@ -116,8 +120,8 @@ request, `adr/README.md`.)
 - **Where the central executor gets the organization keys.** It receives them exactly as a certified platform device
   receives them today: it joins every organization with platform access by itself
   ([ADR-471](471-platform-devices-serve-every-organization.md)) and gets the organization and workgroup keys over the
-  existing wraps of the key holders (04-crypto.md §5.2a, §6.3); no new key path and no new consent rule is added, and
-  the hub stays blind. When P7 is done, the runner devices are no longer recipients of those wraps.
+  existing wraps of the key holders (04-crypto.md §6.3) – possible because it is a device the platform log certifies
+  (section 1); no new key path and no new consent rule is added, and the hub stays blind. When P7 is done, the runner devices are no longer recipients of those wraps.
 - **Devices of an organization** (a customer's own hardware) are outside this section until open decision D-538-1 is
   taken: they keep their own organization keys as today, and the central executor never receives keys of an
   organization only because one of its own devices runs a session.
