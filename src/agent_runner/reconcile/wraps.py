@@ -260,6 +260,17 @@ async def _store(
     return True
 
 
+async def _held(
+    conn: AsyncConnection[Any],
+) -> tuple[set[tuple[str, str, int]], set[tuple[str, str, int]], dict[str, int]]:
+    """The state a run of the step starts from, after deleting a former agent's key above the bound (module
+    docstring, step 3): the held slots, those of a former agent's key (a key of another source replaces it) and
+    the bound."""
+    async with conn.transaction():
+        await drop_former_above(conn)
+    return await held_slots(conn), await held_slots(conn, source=FORMER_AGENT), await newest_held(conn, CRED)
+
+
 @asynccontextmanager
 async def _on(run: Run, held: AsyncConnection[Any] | None) -> AsyncIterator[AsyncConnection[Any]]:
     if held is not None:
@@ -282,11 +293,7 @@ async def sync_wraps(run: Run, *, counting: bool = False, lent: AsyncConnection[
     stored = 0
     refreshed: bool | None = None  # outcome of this run's log refresh (None: not needed yet)
     async with _on(run, lent) as conn:
-        async with conn.transaction():
-            await drop_former_above(conn)  # a former agent's key above the bound (module docstring, step 3)
-        held = await held_slots(conn)
-        provisional = await held_slots(conn, source=FORMER_AGENT)  # replaced by a key of that slot of another source
-        newest = await newest_held(conn, CRED)
+        held, provisional, newest = await _held(conn)
         queue, deferred = list(wraps), set[tuple[object, ...]]()
         for raw in queue:
             wrap = raw if isinstance(raw, dict) else {}
