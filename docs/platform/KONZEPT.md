@@ -1339,7 +1339,8 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   wer in einen Task schreiben darf (Rechte), der signierte Nachweis, wer was über die Plattform geschrieben hat
   (Prompts bleiben signierte Ereignisse, ein getippter Turn handelt für niemanden: keine persönlichen Zugangsdaten),
   die Verschlüsselung gegenüber dem Hub und [E-46](#e-46) (nur Text: nichts von Bildschirm, Terminal oder Video wird
-  aufgezeichnet oder übertragen).
+  aufgezeichnet oder gespeichert; die Live-Übertragung des Fensters von [E-56](#e-56) ist nach der Klarstellung vom
+  2026-12-04 erlaubt).
 - **Wortlaut:** auf die Regel, dass die Plattform kein direktes Tippen ins Terminal einer Plattform-Session erlaubt
   ([§6 Punkt 7](#k-6-b7) und was daraus folgt): „die regel ist dumm und muss vollständig entfernt werden“
 - **Bezug:** **ersetzt [§6 Punkt 7](#k-6-b7)** in seinem Verbot („ausdrücklich read-only“, „Prompts werden nur über die

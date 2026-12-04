@@ -17,13 +17,13 @@ access is `write` when the user may write the task (`task:write`, a support `wri
 else `read`. Both ends learn session and access in their pairing message, `{"type":"paired","session","access"}`; the
 device checks that it names the session of its request and attaches read-only for `read`. Anything else is closed with
 a policy violation before anything is relayed: an unknown or ended request, another user's, another kind, a follow-up,
-a session that is unknown, ended or on another device, or a task the user may not read.
+a session that is unknown, ended, on another device or a subagent's (only the task's main session is the window's), or
+a task the user may not read.
 
 The right is not only checked when the client end joins: every `RECHECK_SECONDS` the hub checks it again, and when the
 user may no longer read the task, or the access is no longer the one granted (a writer who lost `task:write`, a
 support release that ended), or the check itself fails, it closes the client end with a policy violation, which ends
-the tunnel. The window then
-asks again and gets what the user may do now.
+the tunnel. The window then asks again and gets what the user may do now.
 
 Audit (metadata only, `agent_hub.vnc.relay`): `terminal.connect {session_id, access}` and `terminal.close {reason,
 seconds, bytes}`.
