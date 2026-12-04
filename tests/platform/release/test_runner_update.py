@@ -285,6 +285,7 @@ def device(tmp_path: Path) -> FakeDevice:
     for sha in (OLD,):
         (base / "releases" / sha / ".venv" / "bin").mkdir(parents=True)
         (base / "releases" / sha / ru.MARKER).touch()
+        (base / "releases" / sha / ru.IMAGES_MARKER).touch()  # the running release has its images
     (base / "repo.git").mkdir()
     os.symlink(base / "releases" / OLD, base / "current")
     (base / "plist").write_bytes(
@@ -725,6 +726,22 @@ def test_images_are_built_only_when_their_inputs_changed(device: FakeDevice) -> 
     assert line(device, "release.images").startswith(f"release.images commit={NEW[:12]} state=unchanged")
     assert not any("image" in call and "build" in call for call in device.calls)
     assert (device.base / "releases" / NEW / ru.IMAGES_MARKER).is_file()
+
+
+def test_a_failed_image_build_is_built_again_by_the_next_release(device: FakeDevice) -> None:
+    assert main(device, "prepare", "--commit", NEW) == 0
+    assert main(device, "switch", "--commit", NEW) == 0
+    device.image_rc["image"] = 1
+    assert main(device, "images", "--commit", NEW) == 4
+    device.image_rc["image"] = 0
+    device.diff_rc = 0  # the next release does not touch the inputs of the images
+    assert main(device, "prepare", "--commit", OTHER) == 0
+    assert main(device, "switch", "--commit", OTHER) == 0
+    calls = len(device.calls)
+    assert main(device, "images", "--commit", OTHER) == 0
+    built = line(device, f"release.images commit={OTHER[:12]}")
+    assert built.startswith(f"release.images commit={OTHER[:12]} state=built")
+    assert not any("diff" in call for call in device.calls[calls:])  # built without comparing
 
 
 def test_a_failed_image_build_is_exit_4_and_builds_nothing_after_it(device: FakeDevice) -> None:

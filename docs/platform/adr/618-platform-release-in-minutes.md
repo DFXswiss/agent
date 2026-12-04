@@ -52,11 +52,17 @@ release commit):
    hub connection, end the drain. Red before the clone is done: the old release runs on (started again), its drain
    ended. Red after it (link, start, connection): the way back - stopped cluster, the clone as the store, the old
    `current`, a start, the drain ended. Exit 3 only when the daemon does not stop, the old daemon cannot be started
-   again or a way back fails. `DRAIN_WAIT_S` + the stops + `HEALTH_TIMEOUT_S` stay below the 20 minutes of the marker
+   again or a way back fails; also for a switch while an earlier one is unfinished, a switch to the commit `current`
+   names whose daemon does not run connected, and an unexpected fault during a switch. `DRAIN_WAIT_S` + the stops + `HEALTH_TIMEOUT_S` stay below the 20 minutes of the marker
    (the script refuses other settings), and the health check ends early enough for the way back to stop the new
    daemon before the marker expires, so a held operation never runs on the new runner and again after the way back.
 3. **images**: golden and work image of the new release, only when `images/`, `src/agent_guest/` or `contracts/`
-   changed; the runner serves with the ready golden meanwhile (golden-image-release.md), a failed build keeps it.
+   changed or the previous release did not finish its images; the runner serves with the ready golden meanwhile
+   (golden-image-release.md), a failed build keeps it and the next release builds again.
+
+The one exception: a device whose running release is from before the drain (its first release after this change)
+switches without one - what still executes ends with `timeout` as before, and an operation the new runner executes
+before a way back can run once more on the old one.
 
 The drain is a marker in the runner store (`operations/drain.py`) that lasts across the restart: the new daemon
 executes nothing until the release saw it healthy and ended the drain, so an operation the new daemon held is executed

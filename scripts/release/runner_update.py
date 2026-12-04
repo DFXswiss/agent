@@ -30,7 +30,7 @@ Phases (`all` runs them in this order; each prints `release.<phase> … seconds=
   keeps `SWITCH_PENDING`; while that exists every switch is exit 3 (`switch_unfinished`).
 - `images`: `agent-runner image build` and `agent-runner workvm image build` (`IMAGES`) with the new release, only when
   `images/`, `src/agent_guest/` or `contracts/` changed since the previous release (`--previous`, else the link
-  `previous`; neither: built), only for the commit `current` names (`not_switched`). The daemon serves with the ready
+  `previous`; neither, or one without its `.release-images`: built), only for the commit `current` names (`not_switched`). The daemon serves with the ready
   golden meanwhile; a failed build keeps it (exit 4).
 - `cleanup`: release directories other than `current`, `previous`, `--previous` and `--commit` go.
 
@@ -585,7 +585,9 @@ def rollback(device: Device, previous: str, clone: Path, before: str) -> None:
 
 
 def changed_inputs(device: Device, previous: str | None, sha: str) -> bool:
-    if previous is None:
+    """Whether `sha` needs its images: no previous release, the previous one did not finish its images (a failed build
+    is built again by the next release), or the inputs changed since it."""
+    if previous is None or not (device.release(previous) / IMAGES_MARKER).is_file():
         return True
     diff = ["git", "-C", str(device.repo), "diff", "--quiet", previous, sha, "--", *IMAGE_INPUTS]
     return device.system.run(device.as_user(diff)).returncode != 0

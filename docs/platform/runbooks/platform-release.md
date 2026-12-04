@@ -16,7 +16,7 @@ the command fetches from the release commit itself.
 | prepare | source and image of the commit, built beside the running hub | `releases/<commit>/` with its `.venv`, beside the running runner |
 | hub | migration plan; a restore point only with a pending migration; switch; checks; red: way back | - |
 | runners | - | the first device of the list alone, then the others in parallel: drain, stop the daemon and its PostgreSQL, store clone, switch, start, new hub connection, end of the drain; red: way back |
-| images | - | golden and work image, only when `images/`, `src/agent_guest/` or `contracts/` changed; the runner serves meanwhile |
+| images | - | golden and work image, only when `images/`, `src/agent_guest/` or `contracts/` changed or the previous release did not finish its images; the runner serves meanwhile |
 
 Every phase logs its duration; the last line names all of them. Red stops the release: before the hub switch nothing
 changed, after it the hub or the device that turned red took its way back and no further device is switched. A device
@@ -54,7 +54,9 @@ come from the installed LaunchDaemon.
    `git -C <base>/repo.git worktree add --detach <base>/releases/<sha> <sha>`,
    `python3.12 -m venv <base>/releases/<sha>/.venv`,
    `<base>/releases/<sha>/.venv/bin/python -m pip install -e "<base>/releases/<sha>[platform,login]"`,
-   `touch <base>/releases/<sha>/.release-prepared`, `ln -s <base>/releases/<sha> <base>/current`.
+   `touch <base>/releases/<sha>/.release-prepared <base>/releases/<sha>/.release-images` (its images are the ready
+   golden and work image; without the second marker the first release builds them once),
+   `ln -s <base>/releases/<sha> <base>/current`.
 2. As an administrator, install the service again from the link, with the runner's settings as in
    [runner-installation.md §3](runner-installation.md#3-install), but with the interpreter path through `current`:
    `sudo env -i PATH=… AGENT_RUNNER_…=… <base>/current/.venv/bin/python -m agent_runner service install --profile platform --user <runner account>`.
@@ -72,7 +74,9 @@ from starting executors and waits until none executes: `runner.operations.drain 
 executing=<n> types=<…> oldest_s=<n>` (exit 1) when the wait ended first - a restart now ends those with `timeout`.
 The drain lasts across a restart: `agent-runner operations resume` ends it once the restarted runner is healthy (a
 release does that itself); a drain older than 20 minutes holds nothing. While it lasts, accepted operations wait (log
-`runner.operations drain_held`); the hub keeps them 30 minutes.
+`runner.operations drain_held`); the hub keeps them 30 minutes. A device whose running release is from before the
+drain (its first release after the switch-over) switches without one (`drain=unsupported`): what still executes ends
+with `timeout`, and an operation the new runner executes before a way back can run once more on the old one.
 
 ### 2.3 Way back by hand
 
