@@ -244,6 +244,12 @@ OFF = ["-deactivate", "-configure", "-access", "-off"]
             "screen sharing not on loopback only",
             ["/usr/bin/defaults", "kickstart", "/usr/sbin/netstat", "kickstart off"],
         ),
+        # The start itself fails (perhaps after switching Screen Sharing on): switched off again.
+        (
+            {"failing": "/System/Library/CoreServices/RemoteManagement/ARDAgent.app/Contents/Resources/kickstart"},
+            "/System/Library/CoreServices/RemoteManagement/ARDAgent.app/Contents/Resources/kickstart exit 1",
+            ["/usr/bin/defaults", "kickstart", "kickstart off"],
+        ),
         # The check cannot run: switched off again.
         (
             {"failing": "/usr/sbin/netstat"},

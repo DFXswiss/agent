@@ -11,8 +11,8 @@ the controller account `agentctl`. Every answer is one JSON line (the runner che
   agent-mac screen-start       reads a one-time password (8 letters or digits) on stdin, enables Screen Sharing for
                                the allocation's account with that VNC password, on the box's loopback only
                                (`VNCOnlyLocalConnections` of com.apple.RemoteManagement, set before the start);
-                               when `netstat` then shows a listener of it on another address (or cannot run),
-                               switches it off again and fails; {"ok": true}
+                               when the start fails, or `netstat` then shows a listener of it on another address
+                               or cannot run, switches it off again and fails; {"ok": true}
   agent-mac screen-stop        disables Screen Sharing again; {"ok": true}
 
 `generation` is written once by the bootstrap package at the first boot after an erase (`uuidgen`), so a new value
@@ -134,31 +134,32 @@ def cmd_screen_start() -> None:
     with open(ACCOUNT_FILE, encoding="utf-8") as handle:
         name = handle.read().strip()
     run([DEFAULTS, "write", REMOTE_MANAGEMENT, "VNCOnlyLocalConnections", "-bool", "yes"])
-    run(
-        [
-            KICKSTART,
-            "-activate",
-            "-configure",
-            "-access",
-            "-on",
-            "-users",
-            name,
-            "-privs",
-            "-all",
-            "-clientopts",
-            "-setvnclegacy",
-            "-vnclegacy",
-            "yes",
-            "-setvncpw",
-            "-vncpw",
-            password,
-            "-restart",
-            "-agent",
-        ]
-    )
-    # Whatever the setting did: a listener off the loopback, or a check that cannot run, switches the screen off again.
+    # Whatever the setting did: a start that fails, a listener off the loopback, or a check that cannot run switches
+    # the screen off again.
     local = False
     try:
+        run(
+            [
+                KICKSTART,
+                "-activate",
+                "-configure",
+                "-access",
+                "-on",
+                "-users",
+                name,
+                "-privs",
+                "-all",
+                "-clientopts",
+                "-setvnclegacy",
+                "-vnclegacy",
+                "yes",
+                "-setvncpw",
+                "-vncpw",
+                password,
+                "-restart",
+                "-agent",
+            ]
+        )
         local = screen_local()
     finally:
         if not local:
