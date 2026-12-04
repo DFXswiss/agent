@@ -289,7 +289,9 @@ every session platform read reported by a runner). `detail` schemas per action l
 
 ## 4. Runner store (PostgreSQL schema `runner`, local cluster)
 
-Cluster managed like `agent_cli.pg` (`initdb --auth=trust`, loopback only, own port in `$AGENT_RUNNER_HOME/pg/port`).
+Cluster managed like `agent_cli.pg` (loopback only, own port in `$AGENT_RUNNER_HOME/pg/port`), except that it accepts
+only the role `agent` with the cluster's own password (`scram-sha-256`, password file `$AGENT_RUNNER_HOME/pg/pgpass`,
+`05-runner.md` §1.4).
 Identity is kept outside the database in `$AGENT_RUNNER_HOME/device.json` (`device_id`, `kind`, `hub_url`,
 `hub_key`, `enrolled_at`) and `$AGENT_RUNNER_HOME/keys/device.key` (`{"kem","sig","v":1}`, 0600) so a database
 wipe never changes the identity (legacy rule).

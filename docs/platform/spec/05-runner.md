@@ -212,9 +212,14 @@ There is no count of VM slots (ADR-364): admission follows the memory the host r
 ### 1.4 Files and store
 
 - `$AGENT_RUNNER_HOME/device.json` and `keys/device.key` (0600, `O_EXCL`, refuse symlinks; pattern of
-  `agent_cli.keys.create_key`), `pg/` (own PostgreSQL cluster managed like `agent_cli.pg`: `initdb --auth=trust`,
-  `127.0.0.1` only, own port file, `LC_ALL=C`), `golden/` build records, `log/`, `tmp/` (0700; per-operation
-  scratch, wiped at start).
+  `agent_cli.keys.create_key`), `pg/` (own PostgreSQL cluster managed like `agent_cli.pg`: `127.0.0.1` only, own
+  port file, `LC_ALL=C`), `golden/` build records, `log/`, `tmp/` (0700; per-operation scratch, wiped at start).
+- Store authentication: the cluster accepts only the role `agent` with the cluster's own password over `127.0.0.1`
+  (`scram-sha-256`, `pg_hba.conf` holds that one rule and nothing else). The password is random per cluster and kept
+  in `pg/pgpass` (libpq password file, 0600); the store's DSN names that file, never the password. A new cluster is
+  created with it (`initdb --auth=scram-sha-256`); a cluster of an older runner (`--auth=trust`) gets the password and
+  the rule at its next start (a reload, no restart; `store.cluster.ensure_device_cluster`). `doctor` fails
+  `postgresql` with `store_auth` when `pg_hba.conf` holds anything else.
 - Durable commits (HOT-25): a commit may already be on its way to the hub (outbox), so a power cut must not take it.
   On macOS `fsync` does not empty the drive's write cache (only `F_FULLFSYNC`), and PostgreSQL's default
   `wal_sync_method` there loses the last commits in a power cut. Every start of the store checks

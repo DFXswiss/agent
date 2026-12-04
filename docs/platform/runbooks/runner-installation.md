@@ -155,7 +155,7 @@ One line per check, in fixed order, result `ok`, `warn` or `fail` with a closed 
 | `os` | macOS | `unsupported` – other OS |
 | `lima` | `limactl` ≥ 2.3.0 | `lima_missing` / `lima_version` – install or update Lima |
 | `vz` | `vz` VM type available | `vz_unavailable` |
-| `postgresql` | store answers | warn `store_missing` before the first `run`/`enroll`; `store_unavailable` – see the daemon log |
+| `postgresql` | store answers and accepts only the role `agent` with its password (value `auth=scram-sha-256`) | warn `store_missing` before the first `run`/`enroll`; `store_unavailable` – see the daemon log; `store_auth` – `pg/data/pg_hba.conf` holds another rule: restart the daemon, its start sets the store's rule again |
 | `golden` | a `ready` golden | `no_golden` – build one |
 | `landlock` | ABI ≥ 4 in the build record | warn `record_missing`; fail – rebuild the golden |
 | `login_cli` | the login command (`LOGIN_ARGV`, default `claude setup-token`) is found in the daemon's `PATH` (from the installed plist; before the install the caller's) and runs; for the default command `claude --version` equals the golden's pin (value: the version) | `login_cli_missing` – not found, not executable or `--version` fails: install Claude Code (§1) or fix the service `PATH`; warn `version_mismatch` (value: the host's version) – install the pinned version; warn `version_unknown` – no answer within 10 s or no version in the output, check `claude --version` by hand; warn `pin_missing` – `images/versions.json` of the checkout is unreadable. A different `LOGIN_ARGV` (test double) is only checked for being executable: ok `executable` |

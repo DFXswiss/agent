@@ -1,8 +1,19 @@
 """The runner's own PostgreSQL cluster under `$AGENT_RUNNER_HOME/pg` (05-runner.md section 1.4, ADR-022).
 
-Cluster lifecycle is the legacy `agent_cli.pg` imported read-only (00-overview.md section 5): `initdb
---auth=trust`, listening on 127.0.0.1 only, own port file, `LC_ALL=C`. Importing it has no side effects. The
-runner keeps its data in the database `agent_runner` of that cluster.
+Cluster lifecycle reuses the legacy `agent_cli.pg` imported read-only (00-overview.md section 5): listening on
+127.0.0.1 only, own port file, `LC_ALL=C`, start, stop and status through `pg_ctl`. Importing it has no side effects.
+The runner keeps its data in the database `agent_runner` of that cluster.
+
+Authentication (`ensure_device_cluster`, the `ensure` of `device_tools()`): the store accepts exactly one login, the
+role `agent` with the cluster's own password over 127.0.0.1 (`scram-sha-256`; `pg_hba.conf` is `HBA` and nothing
+else). The password is random per cluster and kept in `pg/pgpass` (libpq's password file, 0600, in the 0700 `pg/`);
+the DSN names that file (`passfile`), never the password. A new cluster is created that way (`initdb
+--auth=scram-sha-256` with the password, then `HBA`), so it never runs without the password. A cluster of an older
+runner (created by `agent_cli.pg` with `--auth=trust`) is changed at its next start: the role gets the password (a
+SCRAM verifier computed by the client, so the password itself never reaches the server), then `HBA` replaces
+`pg_hba.conf` (a new file renamed over the old one) and the server reloads it (no restart). Every step can run again:
+a start that stopped half way finishes at the next start with the same password file. The legacy clusters of
+`agent_cli` keep their own lifecycle (`agent_cli.pg.ensure_cluster`, unchanged).
 
 Durability (HOT-25): a commit the runner made may already be on its way to the hub (outbox), so the store must not lose
 it in a power cut. On macOS `fsync()` hands the data to the drive but does not empty the drive's write cache; only
@@ -38,19 +49,34 @@ from __future__ import annotations
 import contextlib
 import fcntl
 import os
+import re
+import secrets
+import subprocess
 import sys
 import time
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass
+from datetime import datetime
 from pathlib import Path
 
 import psycopg
 from psycopg import sql
+from psycopg.conninfo import make_conninfo
 
 from agent_cli import pg
 from agent_runner.errors import RunnerError
+from agent_runner.identity import write_new_file
 
 DATABASE = "agent_runner"
+ROLE = "agent"
+AUTH_METHOD = "scram-sha-256"
+PASSFILE = "pgpass"
+HBA_FILE = "pg_hba.conf"
+HBA = (
+    "# The runner store (agent_runner.store.cluster): only the role agent, with its password, over 127.0.0.1.\n"
+    f"host all {ROLE} 127.0.0.1/32 {AUTH_METHOD}\n"
+)
+_PASSWORD_LINE = re.compile(rf"\*:\*:\*:{ROLE}:([0-9a-f]{{64}})\n?")
 WAL_SYNC_METHOD = "wal_sync_method"
 CONNECTIONS_SETTING = "max_connections"
 DURABLE_WAIT_S = 5.0
@@ -68,9 +94,139 @@ def reload_config(admin: str) -> None:
         conn.execute("SELECT pg_reload_conf()")
 
 
+def _staged(beside: Path, text: str) -> Path:
+    """A new complete file (0600, `identity.write_new_file`) with a random name beside `beside`."""
+    path = beside.with_name(f".{beside.name}.{secrets.token_hex(8)}")
+    write_new_file(path, text.encode())
+    return path
+
+
+def _read_password(path: Path) -> str:
+    """The password of the password file; `PgError` when it is not the file `store_password` writes."""
+    descriptor = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_CLOEXEC)
+    os.fchmod(descriptor, 0o600)  # libpq ignores a password file others may read
+    with os.fdopen(descriptor, encoding="utf-8") as handle:
+        found = _PASSWORD_LINE.fullmatch(handle.read())
+    if found is None:
+        raise pg.PgError("the store's password file is malformed")
+    return found.group(1)
+
+
+def store_password(pg_dir: Path) -> str:
+    """The cluster's password (module docstring): read from `pg/pgpass`, or - before the first one - a new random one
+    written there completely first (`identity.write_new_file`: a concurrent start that wrote it first wins, both read
+    the same one)."""
+    path = pg_dir / PASSFILE
+    try:
+        return _read_password(path)
+    except FileNotFoundError:
+        pass
+    with contextlib.suppress(RunnerError):  # `identity_exists`: written by a concurrent start
+        write_new_file(path, f"*:*:*:{ROLE}:{secrets.token_hex(32)}\n".encode())
+    return _read_password(path)
+
+
+def _create_cluster(pg_dir: Path, password: str) -> None:
+    """A new cluster that needs the password from its first start: `initdb --auth=scram-sha-256` with the password,
+    the settings of `agent_cli.pg.start_cluster` (127.0.0.1, own port file, no Unix socket) and `HBA`."""
+    pgdata = pg_dir / "data"
+    secret = _staged(pg_dir / "initdb-password", password + "\n")
+    try:
+        completed = subprocess.run(
+            [
+                pg._bin("initdb"),
+                "-D",
+                str(pgdata),
+                f"--auth={AUTH_METHOD}",
+                f"--pwfile={secret}",
+                "-U",
+                ROLE,
+                "--encoding=UTF8",
+                "--no-instructions",
+            ],
+            check=False,
+            capture_output=True,
+            text=True,
+            env=pg._pg_process_env(),
+        )
+    finally:
+        secret.unlink()
+    if completed.returncode != 0:
+        raise pg.PgError((completed.stderr or completed.stdout or "initdb failed").strip())
+    port = pg._free_port()
+    conf = pgdata / "postgresql.conf"
+    extra = f"\nlisten_addresses = '127.0.0.1'\nport = {port}\nunix_socket_directories = ''\nlogging_collector = off\n"
+    conf.write_text(conf.read_text(encoding="utf-8") + extra, encoding="utf-8")
+    os.replace(_staged(pgdata / HBA_FILE, HBA), pgdata / HBA_FILE)
+    (pg_dir / "port").write_text(str(port), encoding="utf-8")
+
+
+def _loaded_at(dsn: str) -> datetime:
+    """When the server last loaded its configuration files, as a new backend sees it (`pg_conf_load_time()`)."""
+    with psycopg.connect(dsn) as conn:
+        row = conn.execute("SELECT pg_conf_load_time()").fetchone()
+    assert row is not None
+    loaded: datetime = row[0]
+    return loaded
+
+
+def require_password(
+    pg_dir: Path,
+    dsn: str,
+    password: str,
+    reload: Callable[[str], None] = reload_config,
+    wait_s: float = DURABLE_WAIT_S,
+) -> bool:
+    """Make the running cluster accept only the role with its password (module docstring); whether it changed. The
+    rule holds once a load of the configuration that started after `HBA` was written is done; `PgError` when none is
+    done within `wait_s`."""
+    hba = pg_dir / "data" / HBA_FILE
+    if hba.read_text(encoding="utf-8") == HBA:
+        return False
+    with psycopg.connect(dsn, autocommit=True) as conn:
+        verifier = conn.pgconn.encrypt_password(password.encode(), ROLE.encode(), AUTH_METHOD.encode())
+        conn.execute(
+            sql.SQL("ALTER ROLE {} PASSWORD {}").format(sql.Identifier(ROLE), sql.Literal(verifier.decode()))
+        )
+    os.replace(_staged(hba, HBA), hba)
+    before = _loaded_at(dsn)
+    reload(dsn)
+    deadline = time.monotonic() + wait_s
+    while _loaded_at(dsn) <= before:
+        if time.monotonic() >= deadline:
+            raise pg.PgError("the store did not load its authentication rule")
+        time.sleep(DURABLE_POLL_S)
+    return True
+
+
+def ensure_device_cluster(pg_dir: Path) -> str:
+    """Start (and on first use create) the device's own cluster with its password (module docstring); return the DSN
+    of its database `postgres`, which names the password file."""
+    pg_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
+    os.chmod(pg_dir, 0o700)
+    password = store_password(pg_dir)
+    if not pg.cluster_exists(pg_dir):
+        _create_cluster(pg_dir, password)
+    dsn = make_conninfo(pg.start_cluster(pg_dir), passfile=str(pg_dir / PASSFILE))
+    require_password(pg_dir, dsn, password)
+    pg.wait_ready(dsn)
+    return dsn
+
+
+def store_auth(pg_dir: Path) -> str:
+    """`AUTH_METHOD` when the cluster's `pg_hba.conf` is `HBA`; `other` for any other content, `unreadable` when it
+    cannot be read (`doctor`, check `postgresql`)."""
+    try:
+        text = (pg_dir / "data" / HBA_FILE).read_text(encoding="utf-8")
+    except (OSError, UnicodeError):
+        return "unreadable"
+    return AUTH_METHOD if text == HBA else "other"
+
+
 @dataclass(frozen=True)
 class ClusterTools:
-    """The cluster operations, injectable for tests (defaults: `agent_cli.pg`)."""
+    """The cluster operations, injectable for tests (defaults: `agent_cli.pg`; the device's own cluster:
+    `device_tools()`)."""
 
     ensure: Callable[[Path], str] = pg.ensure_cluster
     stop: Callable[[Path], None] = pg.stop_cluster
@@ -90,8 +246,14 @@ class ClusterTools:
 
 
 def device_tools() -> ClusterTools:
-    """The tools of the device's own cluster: the legacy helpers with the durable `wal_sync_method`, watched."""
-    return ClusterTools(wal_sync_method=durable_wal_sync_method(), own_server=True, running=pg.cluster_running)
+    """The tools of the device's own cluster: started with its password (`ensure_device_cluster`), the legacy helpers
+    for the rest, the durable `wal_sync_method`, watched."""
+    return ClusterTools(
+        ensure=ensure_device_cluster,
+        wal_sync_method=durable_wal_sync_method(),
+        own_server=True,
+        running=pg.cluster_running,
+    )
 
 
 LOCK_NAME = "store.lock"

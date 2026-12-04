@@ -55,6 +55,7 @@ from agent_runner.doctor import checks
 from agent_runner.errors import RunnerError
 from agent_runner.metrics.device import lima_home
 from agent_runner.sessions.records import FINAL
+from agent_runner.store.cluster import store_auth
 from agent_runner.vm import capacity as capacity_module
 from agent_runner.vm import cli as store_cli
 from agent_runner.vm import guest_stand, lima
@@ -377,7 +378,7 @@ def cmd_doctor(args: argparse.Namespace, ctx: Any) -> int:
     except RunnerError:
         facts = checks.StoreFacts()
     found += [
-        checks.check_store(facts),
+        checks.check_store(facts, store_auth(config.pg_dir)),
         checks.check_store_connections(facts),
         checks.check_golden(facts),
         checks.check_guest_stand(facts),

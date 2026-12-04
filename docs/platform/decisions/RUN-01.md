@@ -114,8 +114,9 @@ Small decisions of the runner-core package (05-runner.md §1.1–§1.4, 02-data-
 
 ## Review follow-ups
 27. Accepted as is: the extra root modules and `test_registry.py` (item 1) and the package-data key (item 17) lie
-    outside the package's ownership list but inside its area; no other package owns them. `initdb --auth=trust` on
-    loopback is prescribed by 05 §1.4 and inherited from `agent_cli.pg`; any local account can connect to the
-    cluster, which matters on shared hosts only and is left to `doctor` (RUN-06) to report. A daemon whose tasks
+    outside the package's ownership list but inside its area; no other package owns them. The runner store no longer
+    inherits `initdb --auth=trust` from `agent_cli.pg`: it accepts only the role `agent` with the cluster's own
+    password (`scram-sha-256`, `pg/pgpass`), older clusters get it at their next start, and `doctor` fails
+    `postgresql` with `store_auth` otherwise (05 §1.4, `store.cluster.ensure_device_cluster`). A daemon whose tasks
     have all finished keeps running idle (item 21): tasks are loops by contract, and launchd would restart an
     exiting daemon into the same state.
