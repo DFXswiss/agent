@@ -82,6 +82,11 @@ ALLOWED: dict[tuple[str, str], str] = {
         "a screen that waits for a human (captcha, second factor) is taken over by the person only - the written"
         " exception for checks for humans"
     ),
+    # ADR-465 decision 2: a py-spy capture of a platform process is the operator's own request
+    ("agent_runner/profiling/requests.py", "flow.requester == flow.user"): (
+        "a profile of a guest's or the runner's process is taken only on a request the operator signed itself, so no"
+        " session and no hosted orchestrator can start a capture (ADR-465 decision 2) - no right of a task is decided"
+    ),
 }
 """`(path below src, the comparison as `ast.unparse` writes it)` -> why it is no person check."""
 

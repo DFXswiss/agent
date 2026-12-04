@@ -386,6 +386,8 @@ bearing on keys).
 | [E-50](KONZEPT.md#e-50) | Every person's credentials are usable on every platform device without a step per device: the platform key gives every certified platform device every user's `CK` (KM-42); devices of an organization keep receiving `CK` by W2 and only with consent. | carried | KM-42, [ADR-470](adr/470-platform-key.md) |
 | [E-51](KONZEPT.md#e-51) | The cloud task window: the agent tool reads the task's text log and seals prompts with the keys of the paired agent as `task follow` and `task prompt` do; no new key, no new key holder. | none | – |
 | [E-52](KONZEPT.md#e-52) | Typing into a session's terminal is allowed: a typed turn is no signed event and opens nothing; prompts of the platform stay sealed and signed; no new key. | none | – |
+| [E-53](KONZEPT.md#e-53) | The landing page is built with one model and improved with another: a public page that reads nothing of a user before sign-in; no key. | none | – |
+| [E-54](KONZEPT.md#e-54) | Tests of public repositories run on GitHub Actions: the GitHub checks are the evidence and a work VM refuses such a run; no key of the platform reaches a GitHub runner. | none | – |
 | [A1](KONZEPT.md#a-1) | Subagents have the parent's rights and no keys. | carried | [§1](#1-principals) |
 | [A2](KONZEPT.md#a-2) | Conflict fix by merge commit. | none | – |
 | [A3](KONZEPT.md#a-3) | The hardening is built: the agent has its own identity as a sub-principal and is rotated out on revocation (ADR-082); the rekey of the user's identity for copies made before is a decision of the owner. | decision needed | KM-28, KM-30, KM-39 |

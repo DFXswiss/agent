@@ -36,6 +36,7 @@ Alternatives in a command are written `a\|b` (an escaped bar, as a table cell ne
 |---|---|---|---|
 | connect-agent | screens/connect | `pair` | done |
 | request-message-agent | screens/connect, screens/invite (the agent's personal message on the page of the approval, rule E-28) | `pair --message`, `register --message` (an agent never approves a pairing, 11-agent-access.md §6) | done |
+| landing | screens/landing (the public page at `/` before sign-in, 06-web.md §2.4a: it presents the platform and reads nothing of a user) | (a page for people who have not signed in yet; an agent is paired with `pair` and reads its own state with `status`) | n/a |
 | register | screens/invite | `register` | done |
 | register-own | screens/invite (an account of an agent alone, no passkey, rule E-27, KOR-62) | `register --own-account --display-name` | done |
 | login-unlock | screens/login | (the agent's own key signs every request and its state holds the unlocked identity, also for an account of an agent alone: there is no sign-in step) | n/a |

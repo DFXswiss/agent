@@ -238,7 +238,7 @@ Decision (changes decision 1 as far as it sets the default, and [KONZEPT E-43](.
 6](../KONZEPT.md#k-6-b6), recorded there with the same words and date):
 
 - **The task is the tab "Details".** Its specification calls it "the task itself as a ticket" ([06-web.md](../spec/06-web.md)
-  section 5.2b), and the task lists already link it; no other view of the code or the KONZEPT is the task. It is the
+  section 5.2b), and the task lists already link it; no other view of the code or the [KONZEPT](../KONZEPT.md#e-43) is the task. It is the
   first tab and opens for `/o/:org/t/:task` without `tab` or with an unknown one; "Claude Code" follows it, then
   "Chat".
 - **Every link follows it.** The client resolves every task link, so the default holds wherever a link comes from.

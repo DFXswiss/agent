@@ -9,7 +9,6 @@ ADR-027 §5 and ADR-386, with one amendment that applies to every series from th
 independent of release A and the switch: migrations on develop that no release shipped may be renamed to repair a
 duplicate number (section 7); ADR-027 §5, ADR-386 §1 to §4 and the ADR-497 step 4b paragraph then get the note
 "Amended by ADR-504 §7".
-
 As built (steps 3, 0, 2 and 4 of section 9): `released.txt` was seeded from the release commits 43 to 48 with the
 first line `# seed 48`, since release 48 was cut before step (0) - where sections 4 and 7 say `# seed 47`, read 48.
 The contract keeps a maximum for `version`, the largest 14-digit ID, where section 9 says it loses its maximum. In an
