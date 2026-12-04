@@ -1,6 +1,6 @@
-// The task tab "Details" (06-web.md section 5.2b) in jsdom against the core task world: its registration right after
-// "Claude Code" (still the default), `?tab=details` on the task page with every field of the summary, the fields panel
-// shown once (not again below the header), the linked pull requests, the charges total (shown, left out when the hub
+// The task tab "Details" (06-web.md section 5.2b) in jsdom against the core task world: its registration as the first
+// tab and the default (ADR-105 addendum of 2026-12-02), `?tab=details` on the task page with every field of the
+// summary, the fields panel shown once (not again below the header), the linked pull requests, the charges total (shown, left out when the hub
 // refuses it, a failure), the state of the agent from the task's attention record and its live frames, writers with
 // "Edit" against readers without, the link of the task list, German, and the guards (no row yet, unknown names). The
 // Playwright specs (`e2e/devices/tickets.spec.ts`, `e2e/volume/task-tabs.spec.ts`) run it against the hub.
@@ -130,13 +130,13 @@ async function detailsPage(options: Options = {}) {
 const field = (id: string) => screen.getByTestId(`task.details.${id}`);
 
 describe('registration', () => {
-  it('registers "Details" after "Claude Code" (the default) and "Chat" (the second tab, E-43)', () => {
+  it('registers "Details" first, the default of the plain link, before "Claude Code" and "Chat" (ADR-105 addendum)', () => {
     expect(tab).toMatchObject({ id: 'details', labelKey: 'task.tab.details', Component: DetailsTab });
     expect(
       taskTabs()
         .map((entry) => entry.id)
         .slice(0, 4),
-    ).toEqual(['terminal', 'chat', 'details', 'sessions']);
+    ).toEqual(['details', 'terminal', 'chat', 'sessions']);
   });
 });
 
@@ -363,12 +363,13 @@ describe('the tab Details', () => {
     expect(screen.queryByTestId('task.details')).toBeNull();
     fireEvent.click(screen.getByTestId('task.tabs.details'));
     await screen.findByTestId('task.details');
-    expect(router.state.location.search).toBe('?tab=details');
+    // "Details" is the first tab: its link is the plain link of the task (ADR-105 addendum of 2026-12-02)
+    expect(router.state.location.search).toBe('');
     expect(screen.getAllByTestId('task.fields')).toHaveLength(1);
-    // "Claude Code" stays the default and one click away
+    // "Claude Code" is one click away
     fireEvent.click(screen.getByTestId('task.tabs.terminal'));
     await waitFor(() => expect(screen.getByTestId('task.screen')).toHaveAttribute('data-layout', 'terminal'));
-    expect(router.state.location.search).toBe('');
+    expect(router.state.location.search).toBe('?tab=terminal');
   });
 
   it('names the state of the agent from the record, its frames and the task row', async () => {

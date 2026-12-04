@@ -108,7 +108,7 @@ document differ, this document wins; §4.6 lists the spike defects that MUST NOT
 | `agent-runner enroll --hub URL (--code CODE \| --code-file PATH) [--platform]` | §2.1; `--code-file` reads the code from a file (at most 4 KiB), so it never appears in an argv (§16) |
 | `agent-runner run` | foreground daemon (development, tests, launchd target) |
 | `agent-runner status [--json]` | identity, hub connection, outbox backlog, VMs (per VM `cordoned=no|cordon|replace|cordon,replace`: closed for new sessions, §3.3), sessions, pool, capacity; per golden version `runner.status.golden` (guest version, state, VMs, `supported` against the runner's minimum guest stand, role `current`/`previous`/`unused`/`kept`, bytes of its instance) and the sum `runner.status.goldens` (count, bytes, unused, unused bytes, `min_guest`, `vms_unsupported`; HOT-38, §3.9) |
-| `agent-runner doctor` | checks: Lima ≥ 2.3, vz available, golden ready, Landlock ABI in golden (from build record), PostgreSQL, the daemon's store connections (`store_connections`: ok `free`, warn `saturated` when every connection of its pool is busy, warn `outbox_lock_waits` when 4 or more wait for the outbox lock - its key only, no other advisory lock; value `busy=<n>/<size>,lock_waits=<n>`; HOT-40), login command on the host (`login_cli`: `LOGIN_ARGV[0]` resolved like §11.2; for the default command its `--version`, with a time limit and the login's allow-list env, equals the golden's Claude Code pin, else warn `version_mismatch`; missing or not executable: fail `login_cli_missing`; details in `runbooks/runner-installation.md` §4), hub reachability and pinned key, textfile dir writable, the operator's subscriptions (`operator_subscriptions`: ok `off`/`usable` with the count of usable token files, warn `files_ignored`/`none_usable`/`dir_unusable`; no file name or organization; ADR-052), clock skew < 5 s against hub time, the operator's GitHub token file (`operator_github`: ok `off`/`usable`, warn with the reason; §11.4), the volume of the work VM slot homes (`workvm_volume`: ok `off`/`self`/`mounted`, fail `not_mounted`, warn `fstab_missing`; `13-work-vm.md` §6.1, HOT-25), the launchd limits of the service (`service_throttle`: ok `interactive` or `no_service`, warn `throttled` with the `ProcessType` or `default` while the installed plist lacks `ProcessType=Interactive`; §1.1, HOT-61), the open files of the daemon (`open_files`: ok `enough`, fail `too_small` when the soft limit of its last start is below its need, warn `unknown`; value `limit=<n>,need=<n>`; §1.1, HOT-61), the guest stand of the VMs (`guest_stand`: ok `supported` with the VM count, warn `guest_unsupported` with the VMs below the minimum while the current golden reaches it) and the disk of the goldens (`golden_disk`: ok `measured` with the MiB of all golden instances, warn `unused` with the goldens the clean-up removes; HOT-38, §3.9) |
+| `agent-runner doctor` | checks: Lima ≥ 2.3, vz available, golden ready, Landlock ABI in golden (from build record), PostgreSQL, the daemon's store connections (`store_connections`: ok `free`, warn `saturated` when every connection of its pool is busy, warn `outbox_lock_waits` when 4 or more wait for the outbox lock - its key only, no other advisory lock; value `busy=<n>/<size>,lock_waits=<n>`; HOT-40), login command on the host (`login_cli`: `LOGIN_ARGV[0]` resolved like §11.2; for the default command its `--version`, with a time limit and the login's allow-list env, equals the golden's Claude Code pin, else warn `version_mismatch`; missing or not executable: fail `login_cli_missing`; details in `runbooks/runner-installation.md` §4), hub reachability and pinned key, textfile dir writable, the operator's subscriptions (`operator_subscriptions`: ok `off`/`usable` with the count of usable token files, warn `files_ignored`/`none_usable`/`dir_unusable`; no file name or organization; ADR-052), clock skew < 5 s against hub time, the operator's GitHub token file (`operator_github`: ok `off`/`usable`, warn with the reason; §11.4), the volume of the work VM slot homes (`workvm_volume`: ok `off`/`self`/`mounted`, fail `not_mounted`, warn `fstab_missing`; `13-work-vm.md` §6.1, HOT-25), the launchd limits of the service (`service_throttle`: ok `interactive` or `no_service`, warn `throttled` with the `ProcessType` or `default` while the installed plist lacks `ProcessType=Interactive`; §1.1, HOT-61), the open files of the daemon (`open_files`: ok `enough`, fail `too_small` when the soft limit of its last start is below its need, warn `unknown`; value `limit=<n>,need=<n>`; §1.1, HOT-61), the work VM start queue (`workvm_queue`: ok `empty`/`moving`, fail `stuck` while a work VM request has waited longer than 60 s, warn `unknown`; value `waiting=<n>,oldest_s=<s>`; the release's operational check, `13-work-vm.md` §7), the guest stand of the VMs (`guest_stand`: ok `supported` with the VM count, warn `guest_unsupported` with the VMs below the minimum while the current golden reaches it) and the disk of the goldens (`golden_disk`: ok `measured` with the MiB of all golden instances, warn `unused` with the goldens the clean-up removes; HOT-38, §3.9) |
 | `agent-runner image build [--claude-version V]` / `image list` / `image retire VERSION` | §3.1 |
 | `agent-runner pool status` | pool VMs and refill state |
 | `agent-runner vm replace VM_ID` | replace one workgroup VM on purpose: stores a request (`runner.vm_replace_request`) that the daemon carries out with the steps of §3.6 (idle sessions paused, final checkpoints, stop, a fresh VM of the newest golden) – never while a session on it works; answers `working`/`paused`; refused `vm_not_replaceable` for an unknown, deleted, pool or task VM (HOT-38, §3.5); from the request until it is carried out or ends the VM is closed for new sessions like `vm cordon` |
@@ -138,7 +138,7 @@ CPU and disk.
 | `POOL_SIZE` | retired | no longer read: the warm pool is fixed at 1 on every device (§3.2, ADR-009 addendum of 2026-11-26); a set value is no `config_invalid`, the daemon reports it once at start (`runner.config_ignored name=POOL_SIZE pool_size=1`) and uses 1 |
 | `MEMORY_RESERVE_MIB` | empty = the host's base need, 4 GiB | the host's own need excluded from the VM budget; the same on every device, platform and own; each VM adds its host share when it is admitted (§1.3.1); a number replaces the base need |
 | `VM_LOAD_MAX_PERCENT` | 85 | a running workgroup VM takes one more session only while its own free resources last, measured before every placement: its 1-minute load per vCPU is at most this (10–100) and its free RAM is enough (§3.3.1, `vm.room`) |
-| `CPU_LOAD_MAX_PERCENT` | empty = about 1–2 cores stay free | the device admission (§3.8) starts a new VM of any kind only while the host's 1-minute load per core is at most this; no fixed CPU reserve: empty leaves an eighth of the cores, at least 1, at most 2, for macOS, the runner and the VMs' input and output (`vm.capacity.host_cpu_ratio`, at least half the cores admitted); a number (10–100) replaces the rule |
+| `CPU_LOAD_MAX_PERCENT` | empty = about 1–2 cores stay free | the device admission (§3.8) starts a new VM of any kind only while the host's 1-minute load per core is at most this - a work VM waiting in the queue only while another start boots (§3.7: the starts go one after the other at the host's pace); no fixed CPU reserve: empty leaves an eighth of the cores, at least 1, at most 2, for macOS, the runner and the VMs' input and output (`vm.capacity.host_cpu_ratio`, at least half the cores admitted); a number (10–100) replaces the rule |
 | `SESSION_IDLE_SECONDS` / `VM_IDLE_SECONDS` | 1800 / 1800 | |
 | `TEXTFILE_DIR` | empty = textfile sink off | node_exporter textfile directory (08 §3) |
 | `MODEL_CATALOG` | packaged `model-catalog.json` | §10.5 |
@@ -270,7 +270,8 @@ Triggers: every WebSocket hint, every 30 s, after reconnect. Steps (each idempot
 4. Assignments: compute added/removed workgroups → VM actions (§3.5).
 5. Sessions: for every desired session not running locally in the desired state → act (§6); for local sessions
    not in the desired set → stop.
-6. Prompts: deliver `pending_prompts` (§6.2) after verifying the prompt event (E1–E6, author `wg:write` at `lh`).
+6. Prompts: deliver `pending_prompts` (§6.2) after verifying the prompt event (E1–E6, author `wg:write` at `lh`);
+   carry out each `interrupt_at` of a working session once (§6.3, CONTROL-DELIVERY).
 7. Requests, pings, credential changes, rotation hints (devices never rotate; they only re-wrap per W2).
 8. Catch-up (§2.5).
 
@@ -722,7 +723,9 @@ The capacity report also carries (all optional for the hub, ADR-075): `cpus` and
 `work_vms_running` (VMs of other runner areas, e.g. work VMs; areas report them through
 `<area>/capacity.py:USAGE`, which returns their VM count and the memory they hold, both counted against the
 budget), and both inputs of the capacity warning (`contracts/changes/DEVICE-CPU.md`): `memory_free_mib` (the room
-as far as the memory goes, whatever the CPU, at most the RAM above the reserve) and `cpu_load_pct` with `cpu_load_max_pct` (the 1-minute load per core
+as far as the memory goes, whatever the CPU, at most the RAM above the reserve, less the RAM of the work and CI VMs
+waiting in this device's queue - `Admission.queued_mib`, never below 0 - so the hub places new sessions on another
+device while this one has a queue; owner, 2026-12-03) and `cpu_load_pct` with `cpu_load_max_pct` (the 1-minute load per core
 and the admission's bound for it in whole percent, the load rounded to the side of the admission's verdict,
 `vm.capacity.cpu_percents`). The former settings `sessions_per_vm` and `vms_max` are no longer reported (the hub
 treats their absence as no limit). The enrollment body keeps the five base counters. The
@@ -777,7 +780,8 @@ Otherwise it is *held*; each cause is reported with `since` (persisted, `runner.
 child on the VM that has not ended: it has its own workspace and no checkpoint; it ends with its turn,
 `subagent.stop`, its parent's end, the task's close or the runtime setting - and since ADR-075 addendum 9 no new
 subagent is placed on a VM of an older golden while another VM can be had, also when its parent works there, so the
-VM drains), `checkpoint_due`, `checkpoint_missing`,
+VM drains. A *resting* child - `suspended`, its parent `suspended`, ending or ended, or `idle` on this VM - holds only
+until the switch ends it, see below; ADR-093 addendum PR-540), `checkpoint_due`, `checkpoint_missing`,
 `workspace_incomplete` (above `CONTEXT_WORKSPACE_MIB` or 100 000 entries, or entries left out),
 `checkpoint_impossible` (HOT-24: the guest refused the export `not_found` – also a guest without the export route –
 or `size_exceeded`; stored as `impossible` with `impossible_reason` and the accepted prompts at that moment; no request
@@ -787,9 +791,33 @@ makes the session due again until it worked again; with `checkpoint_at`, the sav
 Task `vm-pool` runs the switch after every refill (60 s and after every assignment), requested VMs first, each under
 its workgroup's lock (a session start waits meanwhile and then chooses the new VM):
 
+0. *Resting children* (ADR-093 addendum PR-540): a `suspended` child whose parent is `suspended`, ending or ended, or
+   idle on this VM (paused first, above), *rests* unless the subagents area keeps it (retire hook `rests`,
+   `Turns.rests`): its lock is held (an instruction is being handed over), its newest instruction's turn has not
+   ended, or its parent waits for a prompt (the exception of the idle suspend) or for the continuation of a turn the
+   platform interrupted (an open, `interrupted` credit or model-quota pause, or a continuation after a retryable model
+   error that is still due, `runner.turn_retry`), or an ancestor above its parent does not rest the same way (every
+   ancestor must be known, not kept for these reasons and `suspended`, ending or ended: a working grandparent may
+   instruct the parent, which may instruct the child). A resting child does not keep the VM
+   through steps 1 to 3. As the last step, once the VM is stopped and nothing else keeps it, the switch ends the
+   resting children (retire hook `release`, `Turns.release`: the same check again under the child's lock, never
+   waited for; then the end of `subagent.stop` and of a parent's end, `stopped` at once on the stopped VM, which is
+   not started for it; `vm.golden_released`), judges again and then makes the new VM (step 4). The parent learns it
+   at its next prompt: a `subagent.finished` notice of its own for this end (a ping ID distinct from those of the
+   child's turns), `get_subagent_result` answers `stopped` with the last turn's `final_text` and `instruction_id`,
+   `subagent.instruct` and a further `subagent.stop` answer as for any ended child (`not_found`, `{state:
+   stopped}`). Lost is what only the child's own workspace held and its conversation - as at a parent's end; its
+   result and everything it pushed stay. A child that works or is `idle`, a kept one and a child whose parent works
+   (or is idle on another VM) still hold. **Bound:** the subagent holds of a resting task end in the pass (≤ 60 s)
+   after its sessions rest, nested children included: a child rests `AGENT_RUNNER_SESSION_IDLE_SECONDS` after its
+   last turn and its parent the same time after its own (or at once when the parent is idle on this VM). The VM then
+   moves in that pass unless one of the other holds and steps of this section keeps it (checkpoints, `capacity`,
+   `switch_failed`, with their own bounds and backoff); when making the new VM fails after the end, the children
+   stay ended and the VM moves at the next attempt;
 1. a hold by a session, an incomplete workspace or `checkpoint_impossible`: nothing happens – the VM is neither started
    nor stopped for the switch. On a VM whose guest is below the minimum (§3.9) the switch covers
-   `checkpoint_impossible` by itself when no session there works (all paused, idle ones paused first, no child) and
+   `checkpoint_impossible` by itself when no session there works (all paused, idle ones paused first, resting children
+   ended first, no other child) and
    each such session has a checkpoint of itself or its task to continue from (`vm.guest_outgrown`, HOT-38); a session
    without any checkpoint still needs a request by hand;
 2. a stopped VM held only by due or missing checkpoints is started to take them (when a slot is free without
@@ -820,17 +848,24 @@ Work VMs (13-work-vm.md) run in slots, one macOS account with its own Lima home 
 The slot assignment of `agent_runner/workvm/manager.py` is the only mechanism that hands out and frees slots; a slot
 counts only while its VM is needed, and **the free resources, not a fixed number, decide how many run**:
 
-- **Slot accounts** (`workvm.accounts.slot_count`): as many as the RAM above `MEMORY_RESERVE_MIB` could ever hold
-  standard work VMs (`(RAM - reserve) / 8192`, at least 1, at most 100 - the port range of the accounts) - isolation
-  units, not a number of what may run: they never limit before the resources do. `agent-runner workvm install` creates
+- **Slot accounts** (`workvm.accounts.slot_count`): as many standard work VMs as the device's admission could ever admit
+  (`(RAM - reserve) x MEMORY_OVERCOMMIT / (8192 + host share)`, at least 1, at most 250 - the port range of the
+  accounts and the store's checks, migration `0067_workvm_slot_range`) - isolation units, not a number of what may run:
+  they never limit before the resources do; when every account is held while the host has room, a ready pool entry or
+  the least recently used idle VM gives its account back at once (`_free_a_slot`, stopped `idle`, disk kept; owner,
+  2026-12-03). `agent-runner workvm install` creates
   them (again after more RAM: it adds the missing ones); the daemon offers work VMs once the first slot account exists
   (checked at the first use, once per daemon). The former `WORKVM_SLOTS` and `WORKVM_MAX_PER_TASK`/`_OWNER`/`_ORG` are
   gone (§1.3).
 - **Admission** (`WorkVms._fits`, for every new or restarted work VM, browser VM, test run VM and the work VM pool): the
   device admission (§3.8) as kind `work`: the VM's RAM fits into the RAM above the reserve that the workgroup VMs
   (also those being started) and the work VMs leave, less what waiting requests of a kind with fewer active instances
-  (or of the same count and older) need, the host's 1-minute load per core is at most `CPU_LOAD_MAX_PERCENT`, the disk
-  quota `WORKVM_DISK_QUOTA_GIB` holds, and a slot account is free. Otherwise the request waits in the queue (below).
+  (or of the same count and older) need, the host's 1-minute load per core is at most `CPU_LOAD_MAX_PERCENT` - for a
+  request waiting in the queue only while another start boots (`Demand.booting`: on a busy host the starts go one
+  after the other at its pace; the pool refill, a look and a CI VM keep the hard bound) -, the disk quota
+  `WORKVM_DISK_QUOTA_GIB` holds, and a slot account is free or an idle VM gives one back. Otherwise the request waits in
+  the queue (below). A workgroup VM reserves its slot under the device's lock and gives room back (Lima stops, pool
+  deletions, idle work VMs) outside it, under its own `room_lock`: no work VM start waits for another VM's stop.
 - **Idle and speculative VMs give way**: the running task and session work VMs and the work VM pool are reported as yielding
   (`Usage.yielding_vms`/`yielding_mib`, `workvm/capacity.py:USAGE`): they take no workgroup slot (`vm_slots_free` of
   the capacity report is not reduced by them; `work_vms_running` still counts them). A workgroup VM start (§3.4
@@ -928,7 +963,8 @@ use it up to 100 %.
   workgroup VMs being started or filled into the pool counts while they start (`Admission.pending`); the warm pool of
   workgroup VMs fills only room no waiting request needs.
 - **Checks** (`Admission.judge`, reasons `cpu`, `memory`, `disk`, `macos`, `turn`): the host's 1-minute load per core
-  leaves about 1–2 cores free (or `CPU_LOAD_MAX_PERCENT`, §1.3); the VM's RAM plus its host share fits into the room
+  leaves about 1–2 cores free (or `CPU_LOAD_MAX_PERCENT`, §1.3) - for a work VM waiting in its queue only while another
+  start of that queue boots (`Demand.booting`, §3.7); the VM's RAM plus its host share fits into the room
   of §3.4 - the memory the host really has free beyond its base need, and the bounded promise of the VMs of every kind
   (ADR-364); the disk it needs is free; at most **2 macOS VMs per Mac** (`MACOS_VMS_MAX`, Apple's
   licence, 16 §8.4) - the only fixed number; then the turn (above).
@@ -1383,6 +1419,11 @@ the pool whose binding ended, and for any other access. Deltas of different subs
 
 - Interrupt: `tmux send-keys Escape`. Stop: `systemctl stop agent-session-<id>` (SIGTERM, 10 s, SIGKILL), close
   window → `stopped`.
+- Controls arrive without the hint too (CONTROL-DELIVERY): a stop lists the session `stopping` in the device state,
+  which step 5 of every reconcile stops; an interrupt of a working session stays in the device state (`interrupt_at`)
+  while its turn lasts, and step 6 carries it out once - never again after the hint did, never into a turn whose
+  prompt the guest accepted since. Hints are handled one after the other while the socket is read on; beyond 256
+  waiting hints they become one `reconcile`, as at the hub (`agent_runner.sync.ws`).
 - Idle: `idle` for `SESSION_IDLE_SECONDS` → `suspend`: stop the unit, keep directories and transcript →
   `suspended`. Next prompt → `resuming` → start with `--resume <claude_session_id>` → deliver. When the workgroup's
   VM is no longer the session's VM (deleted, replaced, another VM), the session moves to it and is restored from its
@@ -2443,8 +2484,10 @@ A new need of sessions is checked against this rule before a VM tool is offered 
   the acting user of the instruction it accepted (`credentials.acting.stamp`; before its first acceptance the one of
   the `subagent.request`): it decides the child's reads, its operations' `triggered_by` and its personal connections.
 - **End.** `subagent.stop {session_id}` (same pre-check) stops the child; it also ends when its parent ended
-  (stopped by the runner), when the task is closed, and when `subagent_max_runtime_seconds` (> 0) is reached since its
-  creation (`failed` `runtime_exceeded`). The end pings the parent with the ID of the newest instruction.
+  (stopped by the runner), when the task is closed, when `subagent_max_runtime_seconds` (> 0) is reached since its
+  creation (`failed` `runtime_exceeded`), and when its VM moves to the newest golden or is replaced by hand while the
+  child is `suspended` and its parent rests (§3.6 step 0, ADR-093 addendum PR-540). The end pings the parent
+  with the ID of the newest instruction.
 - **Result.** `get_subagent_result {session_id, wait_seconds?}` answers the newest instruction: `working` (or a start
   state) with `instruction_id` while it waits or its turn runs; `idle`/`suspended` with `final_text`, `finished_at`
   and `instruction_id` once that turn ended; `stopped` with the last turn's `final_text`; `failed`. `wait_seconds`

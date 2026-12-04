@@ -81,6 +81,10 @@ export interface SessionRow {
   readonly agent_path?: string | null;
   /** The GitHub identity the session acts with (ADR-078); absent from an older hub. */
   readonly github_identity?: string | null;
+  /** The model, its access and the version of Claude Code (the header of the tab "Claude Code"); absent from an older hub. */
+  readonly model_id?: string | null;
+  readonly model_access?: string | null;
+  readonly agent_version?: string | null;
 }
 
 /** `session_transition`: `at` is the device clock, `received_at` the hub clock. */

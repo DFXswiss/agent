@@ -1,0 +1,16 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/api/personal-rules-put.response.json",
+  "title": "PUT /v1/personal-rules/{id} response",
+  "description": "The version now stored.",
+  "type": "object",
+  "properties": {
+    "version": {
+      "$ref": "../common.json#/$defs/positive"
+    }
+  },
+  "required": [
+    "version"
+  ],
+  "additionalProperties": false
+}

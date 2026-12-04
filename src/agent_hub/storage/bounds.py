@@ -155,6 +155,7 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
         "dfx_issuer": ("entity", "one per issuing device"),
         "dfx_key": ("entity", "one per DFX key of an org"),
         "mailbox_use": ("entity", "one per released mailbox"),
+        "personal_rules_use": ("entity", "one per personal rules record of a workgroup"),
         "pr_link": ("entity", "one per pull request of a task"),
         "attachment_object": ("entity", "one per attachment of a prompt, within AGENT_HUB_ATTACHMENT_ORG_BYTES"),
         "attachment_chunk": ("entity", "the chunks of attachment_object (cascade)"),

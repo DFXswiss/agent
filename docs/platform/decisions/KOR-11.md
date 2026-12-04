@@ -35,7 +35,8 @@ NA-05, NA-08, NA-12, NB-10, NB-15).
    `carry_over` cannot take it. A follow-up whose hub time was read before such a new session belongs to the ended
    session and is carried to the new one - delivered once, in order; only a replay of that request answers the ended
    session's ID (documented in `tasks.service._prompt_time`). A user's "Stop" is read from the audit row
-   `session.control` (the hub keeps no other record of it; audit rows are append-only and kept); a "Stop" the device
+   `session.control` (audit rows are append-only and kept; since CONTROL-DELIVERY the stop also moves the session to
+   `stopping` at once, a transition the hub reports itself, but only the audit row tells a user's stop); a "Stop" the device
    never received still means the user wanted the session to end, so no session is started. The ID of the new session
    is made like `tasks.service.new_session_id` (that module imports this one). `agent_hub.usage.binding` is the
    existing process-wide holder of the online window for code that gets no hub configuration (also the outbox's
@@ -44,8 +45,9 @@ NA-05, NA-08, NA-12, NB-10, NB-15).
 7a. **Web spec `e2e/devices/chat.spec.ts` (gates of the NA-05 merge).** The spec let the device double report
    `stopping`/`stopped` as soon as the browser had *sent* "End session", so the stop could reach the hub after the
    session ended - with a queued follow-up the hub then (correctly, item 3) started the next main session and the
-   session menu stayed. A real runner stops a session only after the hub's `session.control` hint, i.e. after the hub
-   stored the stop; the spec now waits for the hub's answer to the stop before the double reports the end.
+   session menu stayed. A real runner stops a session only after the hub stored the stop - on the hub's
+   `session.control` hint or, since CONTROL-DELIVERY, on the `stopping` its reconcile reads; the spec now waits for the
+   hub's answer to the stop before the double reports the end.
 
 ## NA-08: projection rebuild with missing `hub.wg` rows
 

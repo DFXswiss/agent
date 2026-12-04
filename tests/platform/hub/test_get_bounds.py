@@ -55,6 +55,7 @@ BOUNDS: dict[str, str] = {
     "/v1/device/subscriptions": "capped:40",
     "/v1/device/subscriptions/{id}": ONE,
     "/v1/device/mailboxes": "capped:200",  # KOR-74, ADR-099 section 2
+    "/v1/device/personal-rules/{owner}": ONE,  # ADR-478 section 3: the owner's record of one workgroup
     "/v1/device/logs": "paged",
     "/v1/device/platform-log": "paged",
     "/v1/device/pull": "paged",
@@ -76,6 +77,7 @@ BOUNDS: dict[str, str] = {
     "/v1/github-identities/{id}": ONE,
     "/v1/subscriptions/{id}": ONE,
     "/v1/mailboxes/{id}": ONE,
+    "/v1/personal-rules/{id}": ONE,
     "/v1/modes": "structural: the catalogue of working modes, fixed by the contract (at most 64 entries, ADR-098)",
     "/v1/workgroups/{wg}/agent-profiles": (
         "structural: the built-in roles and the own profiles of one organization and workgroup, each created by an"
@@ -105,6 +107,7 @@ BOUNDS: dict[str, str] = {
         " steps plus the newest sample before the span (SUB-HISTORY)"
     ),
     "/v1/me/mailboxes": "capped:100",
+    "/v1/me/personal-rules": "capped:200",  # agent_hub.credentials.records.MAX_PERSONAL_RULES (ADR-478)
     "/v1/me/push-subscriptions": "capped:20",  # agent_hub.push.store.PER_USER (ADR-456)
     "/v1/push/key": ONE,
     "/v1/me/orchestrator": "structural: the user's one hosted orchestrator (ADR-320)",

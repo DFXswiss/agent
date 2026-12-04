@@ -111,7 +111,7 @@ test('a workgroup released to support: nothing before, read, write, the organiza
 
   // the organization sees support: in the chat, in the audit, in the notifications
   await navigateInApp(page, `/o/${ada.org}/t/${task}`);
-  await openChat(page); // the chat is the second tab (KONZEPT E-43)
+  await openChat(page); // the plain link opens "Details" (ADR-105 addendum of 2026-12-02); the prompts are in the chat
   await expect(page.getByTestId('chat.prompt.author').last()).toHaveText(`Support ${SUPPORT_NAME}`, {
     timeout: 30_000,
   });

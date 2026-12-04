@@ -1,0 +1,53 @@
+{
+  "description": "Endpoints of ADR-478 section 3 (the personal rules of a user per workgroup): the caller's personal rules records with their workgroup mirror, one record of a workgroup, and the device's read of the owner's record of a workgroup.",
+  "rights": [
+    "user",
+    "device_eligible"
+  ],
+  "auth": [
+    "browser",
+    "device"
+  ],
+  "endpoints": [
+    {
+      "method": "GET",
+      "path": "/v1/me/personal-rules",
+      "rights": [
+        "user"
+      ],
+      "section": "4.8"
+    },
+    {
+      "method": "GET",
+      "path": "/v1/personal-rules/{id}",
+      "rights": [
+        "user"
+      ],
+      "section": "4.8"
+    },
+    {
+      "method": "PUT",
+      "path": "/v1/personal-rules/{id}",
+      "rights": [
+        "user"
+      ],
+      "section": "4.8"
+    },
+    {
+      "method": "DELETE",
+      "path": "/v1/personal-rules/{id}",
+      "rights": [
+        "user"
+      ],
+      "section": "4.8"
+    },
+    {
+      "method": "GET",
+      "path": "/v1/device/personal-rules/{owner}",
+      "rights": [
+        "device_eligible"
+      ],
+      "section": "6.1"
+    }
+  ]
+}
