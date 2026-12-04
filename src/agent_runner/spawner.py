@@ -39,8 +39,6 @@ import subprocess
 from collections.abc import Mapping, Sequence
 from typing import Any
 
-from agent_runner.errors import RunnerError
-
 FD_DIR = "/dev/fd"
 """The open descriptors of the calling process (macOS; on Linux a link to `/proc/self/fd`)."""
 STREAMS = ("stdin", "stdout", "stderr")
@@ -48,13 +46,17 @@ RUN_OPTIONS = frozenset({"input", "capture_output", "timeout", "check", "text", 
 START_OPTIONS = frozenset({"env", "limit", *STREAMS})
 
 
-class SpawnRefused(RunnerError, OSError):
-    """A start that `posix_spawn` cannot honour; `name` is the option or the reason (module docstring). It is also an
-    `OSError`, like a start `subprocess` could not make, so a caller that turns a failure to run into a failed command
-    (or an unknown reading) does the same with a refusal."""
+class SpawnRefused(OSError):
+    """A start that `posix_spawn` cannot honour; `code` is `spawn_refused`, `name` the option or the reason (module
+    docstring). It is an `OSError` and no `RunnerError`, exactly like a start `subprocess` could not make: a caller
+    that turns a failure to run into a failed command does the same with a refusal, and a handler of `RunnerError`
+    (such as one that reads an error as an absent instance) never takes it for one of its own."""
+
+    code = "spawn_refused"
 
     def __init__(self, reason: str) -> None:
-        super().__init__("spawn_refused", reason)
+        super().__init__(f"{self.code} {reason}")
+        self.name = reason
 
 
 def executable(program: str, env: Mapping[str, str] | None = None) -> str:
