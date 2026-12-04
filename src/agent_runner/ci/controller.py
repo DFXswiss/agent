@@ -17,7 +17,8 @@ Every `poll_seconds` (`poll`), per repository of the configuration:
    (conditional requests): when the base changed it, the head's unfinished checks end (`superseded`, their statuses
    `error` "superseded by a changed .agent/ci.json on the base") and the head is checked again as a new one. The key
    of each check carries a digest of the definition (`Head.version`), so the runner never joins a check of an
-   earlier definition. Statuses an earlier definition left on the head stay until its next head.
+   earlier definition. Statuses an earlier definition left on the head stay until its next head; the merge gate does
+   not count them.
 4. **Archive**: the head's tarball into the spool (`<spool>/<random>.tar.gz`, `AppGitHub.archive`), deleted when every
    check of the head has ended. Each check gets the status `pending` ("queued") and the head is audited `accepted`.
 5. **Migration numbers** (HOT-54, `migrations.MigrationGate`): every open pull request of a base that declares
@@ -36,8 +37,9 @@ Every `TICK_S` seconds (`advance`), for every check:
   The output stays in the encrypted log of the task; GitHub gets no line of it. A check the runner no longer knows
   (`not_found`: the runner restarted) ends `error` (`runner_restarted`) and is never repeated silently.
 
-Every status of a check starts with the digest of the definition it belongs to (`[<digest>] queued`,
-`definition.stamped`): the merge gate counts a check's `success` only under the digest of the base's current file. A
+Every status of a check, and the `error` on `agent/ci`, starts with the digest of the definition it belongs to
+(`[<digest>] queued`, `definition.stamped`): the merge gate counts a check's `success` only under the digest of the
+base's current file, and leaves out the statuses of an earlier definition. A
 status that GitHub did not take is posted again on the next tick (the migration status on the next poll). Statuses
 are only ever written by the app on the commit of the head: the app has no other write right.
 
@@ -414,7 +416,7 @@ class Controller:
             checks = parse(raw, repository.size)
         except DefinitionError as error:
             self.metrics.invalid += 1
-            head.extra.append((DEFINITION_CONTEXT, "error", str(error)))
+            head.extra.append((DEFINITION_CONTEXT, "error", stamped(head.version, str(error))))
             self.heads[(repository.key, pull.number)] = head
             self.log(f"ci.definition_invalid number={pull.number} pointer={error.pointer or '/'}")
             await self._post(head)

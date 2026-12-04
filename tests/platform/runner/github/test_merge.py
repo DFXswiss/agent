@@ -235,6 +235,51 @@ def test_the_merge_gate_of_agent_ci_needs_the_checks_of_the_base_green_per_repos
     run10(store_dsn, github, tmp_path, body)
 
 
+def test_the_merge_gate_leaves_out_what_an_earlier_definition_of_the_base_left_on_the_head(
+    store_dsn: str, start_github: Any, tmp_path: Path
+) -> None:
+    """Spec 16 section 18.1 steps 3 and 7: a check the base no longer defines and an `agent/ci` error of a file the base
+    has fixed stay on the head until its next head; the gate does not count them. A status without a digest, or of
+    another account, still counts; a required check whose newest status belongs to an earlier definition is missing."""
+    github = start_github(world=with_base_checks(BASE_CHECKS))
+    head = feature(github)
+    statuses = repo(github).statuses
+    earlier = version_of(b'{"checks": []}')
+
+    def post(context: str, state: str, creator: str | None = BOT, version: str | None = VERSION) -> None:
+        text = "x" if version is None else stamped(version, "x")
+        statuses.append(CommitStatus(900 + len(statuses), head, context, state, creator, text))
+
+    post("agent/unit", "success")
+    post("agent/lint", "success")
+    post("agent/dropped", "error", version=earlier)
+    post("agent/ci", "error", version=earlier)
+    post("agent/migrations", "failure", version=None)
+
+    async def body(r: R10) -> None:
+        sid = await gated_on(r, tmp_path)
+        unstamped = await r.run(sid, "github.merge", merge(head))
+        assert refused(unstamped) == "rights_denied"
+        assert "they are failure" in message(unstamped)
+        post("agent/migrations", "success", version=None)
+        post("agent/extra", "failure", creator="octo-user", version=earlier)
+        foreign = await r.run(sid, "github.merge", merge(head), key="foreign")
+        assert "they are failure" in message(foreign)
+        post("agent/extra", "error", creator=None, version=earlier)  # a deleted account
+        deleted = await r.run(sid, "github.merge", merge(head), key="deleted")
+        assert "they are failure" in message(deleted)
+        post("agent/extra", "error", version=earlier)
+        post("agent/lint", "failure", version=earlier)
+        required = await r.run(sid, "github.merge", merge(head), key="required")
+        assert refused(required) == "rights_denied"
+        assert "they are missing agent/lint" in message(required)
+        post("agent/lint", "success")
+        op = await r.run(sid, "github.merge", merge(head), key="green")
+        assert op.state == "succeeded", op.answer
+
+    run10(store_dsn, github, tmp_path, body)
+
+
 def test_the_merge_gate_refuses_while_the_device_names_no_checks_app(
     store_dsn: str, start_github: Any, tmp_path: Path
 ) -> None:

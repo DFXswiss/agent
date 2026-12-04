@@ -315,10 +315,14 @@ def test_a_head_without_checks_gets_no_status(tmp_path: Path) -> None:
 
 def test_an_invalid_definition_is_an_error_status_until_github_takes_it(tmp_path: Path) -> None:
     control, link, github, _clock, logs = _controller(tmp_path)
-    github.files["develop"] = b'{"checks": [{"name": "Bad", "command": "x"}]}'
+    bad = b'{"checks": [{"name": "Bad", "command": "x"}]}'
+    github.files["develop"] = bad
     github.fail["status"] = ["server_error"]
     _tick(control)
-    assert _statuses(github, "agent/ci") == [("error", ".agent/ci.json invalid at /checks/0/name")]
+    digest = hashlib.sha256(bad).hexdigest()[:12]  # the file's digest, so the gate leaves it out once the base fixed it
+    assert [(state, text) for _sha, context, state, text, _url in github.statuses if context == "agent/ci"] == [
+        ("error", f"[{digest}] .agent/ci.json invalid at /checks/0/name")
+    ]
     _tick(control)
     assert len(github.statuses) == 1
     assert control.metrics.invalid == 1

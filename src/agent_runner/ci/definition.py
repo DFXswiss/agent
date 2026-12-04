@@ -85,8 +85,17 @@ def version_of(raw: bytes | None) -> str:
 
 
 def stamped(version: str, description: str) -> str:
-    """A check's status description under the definition of `version`."""
+    """A status description of a check, or of `agent/ci`, under the definition of `version`."""
     return f"[{version}] {description}"
+
+
+STAMP = re.compile(r"\[([0-9a-f]{12})\] ")
+
+
+def version_in(description: str) -> str | None:
+    """The digest in front of a status description (`stamped`), None without one."""
+    found = STAMP.match(description)
+    return None if found is None else found.group(1)
 
 
 def parse(raw: bytes, default_size: str = "standard") -> tuple[Check, ...]:

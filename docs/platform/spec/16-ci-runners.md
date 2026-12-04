@@ -1342,7 +1342,8 @@ of `agent-runner` behind the local socket. No GitHub Actions, no GitHub runner, 
    change of the file in a pull request takes effect after its merge. The file is read again on every poll for each
    followed head (conditional requests); when the base changed it, the head's unfinished checks end (`superseded`,
    status `error` "superseded by a changed .agent/ci.json on the base") and the head is checked again with the new
-   definition. Statuses an earlier definition left on the head stay until its next head:
+   definition. Statuses an earlier definition left on the head stay until its next head; the merge gate does not
+   count them (step 7):
 
    ```json
    {"checks": [{"name": "unit", "command": "pip install -e . && pytest", "size": "standard",
@@ -1353,7 +1354,7 @@ of `agent-runner` behind the local socket. No GitHub Actions, no GitHub runner, 
    characters, `size` `standard`/`large`/`xlarge` (default: the repository's size), `timeout_seconds` 60–21600 (default
    3600), `cwd` a relative path without `..`. JSON, not YAML: the runner has no YAML parser and needs none. Without the
    file nothing runs and no status is written; a file that does not fit gets the status `error` on `agent/ci` with the
-   JSON pointer of the first problem.
+   JSON pointer of the first problem, behind the digest of that file (step 6).
 4. **Archive.** The controller fetches the head's tarball through the app (`GET /repos/{repo}/tarball/{sha}`, one
    redirect to codeload without the token) into its spool (`spool` of the configuration, group-readable by the
    runner's account, mode 0640) and deletes it when every check of the head has ended; archives left by a restart go
@@ -1378,7 +1379,10 @@ of `agent-runner` behind the local socket. No GitHub Actions, no GitHub runner, 
    (10 s).
 7. **Merge gate** (`github/merge.py`, `ci/tasks.py`): per repository in `<HOME>/ci/area.json`, key `merge_gate` (list
    of repositories, default empty), and key `checks_app` (the slug of the app "agent CI"). For a gated repository
-   `github.merge` needs the checks of `head_sha` `success` and, for every check that `.agent/ci.json` on the base
+   `github.merge` needs the checks of `head_sha` `success` - leaving out every context whose newest status the app's
+   account created under the digest of an earlier definition (`merge.earlier_of`), so a check the base no longer
+   defines or an `agent/ci` error of a file the base has fixed blocks no merge - and, for every check that
+   `.agent/ci.json` on the base
    branch of the pull request defines (read at the merge, `merge.required_checks`), the newest status on
    `agent/<name>` that the app's account `<checks_app>[bot]` created `success` under the digest of that file (step 6;
    `merge.green_of`, from `GET /repos/{repo}/commits/{sha}/statuses`, which names each status's creator). A status

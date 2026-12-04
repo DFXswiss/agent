@@ -16,7 +16,8 @@
   `rejected` or a failed check that arrived while the operation waited is not missed), then `PUT …/pulls/{n}/merge`
   with `sha` = `head_sha` and the method (default `merge`): GitHub merges only exactly that head. A repository named
   in the merge gate of agent CI on this device (`ci.tasks.gated`, off by default, spec 16 section 18.5) also needs
-  the checks of `head_sha` `success` and, for every check that `.agent/ci.json` on the base branch defines
+  the checks of `head_sha` `success` - leaving out what the app posted under an earlier definition of the base
+  (`earlier_of`) - and, for every check that `.agent/ci.json` on the base branch defines
   (`required_checks`; none defined is a refusal), the newest status on `agent/<name>` that the app "agent CI" created
   `success` under the digest of that file (`green_of`; statuses of any other account or of an earlier definition do
   not count, and a device that names no app refuses),
@@ -238,9 +239,12 @@ async def _decide(
         required, version = await required_checks(github, repo, pull["base_ref"])
         if not required:
             raise failure("rights_denied", message=GATE_UNDEFINED)
-        if state != "success":
-            raise failure("rights_denied", message=GATE.format(state=state))
-        missing = sorted(required - await green_of(github, repo, head, gate.login, version))
+        found = await statuses_of(github, repo, head)
+        earlier = earlier_of(found, gate.login, version)
+        current = checks_state(checks["check_runs"], [s for s in checks["statuses"] if s["context"] not in earlier])
+        if current != "success":
+            raise failure("rights_denied", message=GATE.format(state=current))
+        missing = sorted(required - green_of(found, gate.login, version))
         if missing:
             raise failure("rights_denied", message=GATE.format(state=f"missing {', '.join(missing)}"))
     return str(pull["base_ref"])
@@ -263,24 +267,66 @@ async def required_checks(github: GitHubClient, repo: str, base_ref: str) -> tup
         return frozenset(), version
 
 
-async def green_of(github: GitHubClient, repo: str, sha: str, login: str, version: str) -> frozenset[str]:
-    """The contexts whose newest status that `login` created on `sha` is `success` under the definition `version`
-    (`definition.stamped` in front of its description): `GET …/commits/{sha}/statuses` (newest first, with the creator;
-    the combined status of `checks_of` names none). A status of another account never counts, also when it is newer;
-    a `success` of an earlier definition does not count either."""
-    from agent_runner.ci.definition import stamped  # noqa: PLC0415 - see gate_of
+@dataclass(frozen=True)
+class Status:
+    """One commit status with its creator (None: GitHub named none)."""
 
-    newest: dict[str, tuple[str, str]] = {}
+    context: str
+    state: str
+    description: str
+    creator: str | None
+
+
+async def statuses_of(github: GitHubClient, repo: str, sha: str) -> tuple[Status, ...]:
+    """Every status of `sha`, newest first, with its creator: `GET …/commits/{sha}/statuses` (the combined status of
+    `checks_of` names no creator)."""
+    found: list[Status] = []
     for item in await github.items(f"/repos/{repo}/commits/{sha}/statuses"):
         data = ops.obj(item)
         creator = data.get("creator")
-        if isinstance(creator, dict) and creator.get("login") == login:
-            newest.setdefault(str(data.get("context")), (str(data.get("state")), str(data.get("description") or "")))
-    prefix = stamped(version, "")
+        login = creator.get("login") if isinstance(creator, dict) else None
+        found.append(
+            Status(
+                str(data.get("context")),
+                str(data.get("state")),
+                str(data.get("description") or ""),
+                login if isinstance(login, str) else None,
+            )
+        )
+    return tuple(found)
+
+
+def green_of(statuses: tuple[Status, ...], login: str, version: str) -> frozenset[str]:
+    """The contexts whose newest status that `login` created is `success` under the definition `version`
+    (`definition.stamped` in front of its description). A status of another account never counts, also when it is
+    newer; a `success` of an earlier definition does not count either."""
+    from agent_runner.ci.definition import version_in  # noqa: PLC0415 - see gate_of
+
+    newest: dict[str, Status] = {}
+    for status in statuses:
+        if status.creator == login:
+            newest.setdefault(status.context, status)
     return frozenset(
         context
-        for context, (state, description) in newest.items()
-        if state == "success" and description.startswith(prefix)
+        for context, status in newest.items()
+        if status.state == "success" and version_in(status.description) == version
+    )
+
+
+def earlier_of(statuses: tuple[Status, ...], login: str, version: str) -> frozenset[str]:
+    """The contexts whose newest status `login` created under another definition than `version`: what a check or
+    `agent/ci` of an earlier definition of the base left on the head (spec 16 section 18.1 step 3). The gate leaves
+    them out of the state of the head's checks; a status without a digest (`agent/migrations`) or of another account
+    stays in."""
+    from agent_runner.ci.definition import version_in  # noqa: PLC0415 - see gate_of
+
+    newest: dict[str, Status] = {}
+    for status in statuses:
+        newest.setdefault(status.context, status)
+    return frozenset(
+        context
+        for context, status in newest.items()
+        if status.creator == login and version_in(status.description) not in (None, version)
     )
 
 
