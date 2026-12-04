@@ -2399,7 +2399,7 @@ def cmd_status(_: list[str]) -> None:
 
 
 def cmd_cli_bridge(args: list[str]) -> None:
-    from .cli_bridge import DEFAULT_HOST, DEFAULT_PORT, serve
+    from .cli_bridge import DEFAULT_HOST, DEFAULT_PORT, load_or_create_token, serve
 
     port = DEFAULT_PORT
     if args:
@@ -2411,7 +2411,11 @@ def cmd_cli_bridge(args: list[str]) -> None:
         die("AGENT_CLI_BRIDGE_BIND is set but empty")
     if host not in ("127.0.0.1", "::1"):
         die("cli-bridge bind must be 127.0.0.1 or ::1")
-    serve(host=host, port=port)
+    try:
+        token = load_or_create_token(home())
+    except (OSError, StoreError) as exc:
+        die(str(exc))
+    serve(host=host, port=port, token=token)
 
 
 def _sync_once(store: Store) -> None:

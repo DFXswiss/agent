@@ -1,19 +1,52 @@
-"""Loopback allowlist for remote argv. Store and spine only; never git/gh/control."""
+"""Loopback allowlist for remote argv. Store and spine only; never git/gh/control.
+
+Only a request that carries the bridge token of ``$AGENT_HOME/cli-bridge.token`` (mode 0600, owned by the
+device owner) runs; other processes on the host cannot read the file.
+"""
 
 from __future__ import annotations
 
+import hmac
 import json
+import os
+import re
+import secrets
 import socket
+import stat
 from collections.abc import Callable
+from pathlib import Path
 from typing import Any
 
 from .daemon import agent_argv
+from .keys import _ensure_home, _write_new_file
 from .runtime import Completed, run_argv as _default_run_argv
 from .store import StoreError
+from .stub import TOKEN_FILE_NAME
 
 DEFAULT_HOST = "127.0.0.1"
 DEFAULT_PORT = 7846
 MAX_REQUEST_BYTES = 1_048_576
+_TOKEN_SHAPE = re.compile(r"[0-9a-f]{64}")
+
+
+def load_or_create_token(agent_home: Path) -> str:
+    """The bridge token of ``agent_home``; created with mode 0600 when the file does not exist.
+
+    An existing file must be a regular file of the current user that only this user can read or write.
+    """
+    _ensure_home(agent_home)
+    path = agent_home / TOKEN_FILE_NAME
+    try:
+        _write_new_file(path, secrets.token_hex(32).encode("ascii"))
+    except FileExistsError:
+        pass
+    info = path.lstat()
+    if not stat.S_ISREG(info.st_mode) or info.st_uid != os.geteuid() or info.st_mode & 0o077:
+        raise StoreError(f"cli-bridge token {path} must be a regular file of this user with mode 0600")
+    token = path.read_text(encoding="ascii", errors="replace").strip()
+    if not _TOKEN_SHAPE.fullmatch(token):
+        raise StoreError(f"cli-bridge token {path} is malformed; remove it and restart the bridge")
+    return token
 
 _STORE_COMMANDS = frozenset(
     {
@@ -53,9 +86,10 @@ def allowed(argv: list[str]) -> bool:
 def handle_request(
     raw: bytes,
     *,
+    token: str,
     runner: Callable[[list[str]], Completed] | None = None,
 ) -> dict[str, Any]:
-    """Parse one JSON request, run an allowlisted command, return a JSON-ready dict."""
+    """Parse one JSON request, check its token, run an allowlisted command, return a JSON-ready dict."""
     run = runner or _default_run_argv
     try:
         body = json.loads(raw.decode("utf-8"))
@@ -63,6 +97,11 @@ def handle_request(
         return {"exit_code": 2, "stdout": "", "stderr": "cli-bridge: invalid JSON"}
     if not isinstance(body, dict):
         return {"exit_code": 2, "stdout": "", "stderr": "cli-bridge: request must be an object"}
+    supplied = body.get("token")
+    if not isinstance(supplied, str) or not hmac.compare_digest(
+        supplied.encode("utf-8"), token.encode("utf-8")
+    ):
+        return {"exit_code": 2, "stdout": "", "stderr": "cli-bridge: token missing or wrong"}
     argv = body.get("argv")
     if not isinstance(argv, list) or not all(isinstance(item, str) and item != "" for item in argv):
         return {"exit_code": 2, "stdout": "", "stderr": "cli-bridge: argv must be an array of strings"}
@@ -80,13 +119,16 @@ def serve(
     *,
     host: str = DEFAULT_HOST,
     port: int = DEFAULT_PORT,
+    token: str,
     runner: Callable[[list[str]], Completed] | None = None,
     bind: Callable[..., socket.socket] | None = None,
 ) -> None:
-    """Listen on loopback and serve one request per connection. Does not return."""
+    """Listen on loopback and serve one request per connection that carries ``token``. Does not return."""
     opener = bind or socket.socket
     if host not in ("127.0.0.1", "::1"):
         raise StoreError("cli-bridge bind must be 127.0.0.1 or ::1")
+    if token == "":
+        raise StoreError("cli-bridge token is empty")
     family = socket.AF_INET6 if host == "::1" else socket.AF_INET
     sock = opener(family, socket.SOCK_STREAM)
     sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
@@ -101,7 +143,7 @@ def serve(
             conn.settimeout(30)
             del addr
             raw = _read_request(conn)
-            payload = handle_request(raw, runner=runner)
+            payload = handle_request(raw, token=token, runner=runner)
             conn.sendall((json.dumps(payload) + "\n").encode("utf-8"))
         except OSError:
             continue

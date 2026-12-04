@@ -6,10 +6,35 @@ import json
 import os
 import socket
 import sys
+from pathlib import Path
 
 DEFAULT_HOST = "127.0.0.1"
 DEFAULT_PORT = 7846
 MAX_REQUEST_BYTES = 1_048_576
+TOKEN_FILE_NAME = "cli-bridge.token"
+TOKEN_ENV = "AGENT_CLI_BRIDGE_TOKEN"
+
+
+def token_path() -> Path:
+    """The bridge token file of this user's ``$AGENT_HOME`` (default ``~/.local/share/agent``)."""
+    override = os.environ.get("AGENT_HOME", "")
+    agent_home = Path(override).expanduser() if override else Path.home() / ".local" / "share" / "agent"
+    return agent_home / TOKEN_FILE_NAME
+
+
+def read_token() -> str:
+    """The bridge token from ``AGENT_CLI_BRIDGE_TOKEN``, else from the token file."""
+    configured = os.environ.get(TOKEN_ENV, "").strip()
+    if configured:
+        return configured
+    path = token_path()
+    try:
+        text = path.read_text(encoding="utf-8").strip()
+    except (OSError, UnicodeDecodeError) as exc:
+        raise SystemExit(f"cli-bridge: cannot read the bridge token {path}; set {TOKEN_ENV}") from exc
+    if text == "":
+        raise SystemExit(f"cli-bridge: the bridge token {path} is empty; set {TOKEN_ENV}")
+    return text
 
 
 def parse_endpoint(raw: str) -> tuple[str, int]:
@@ -36,10 +61,11 @@ def call(argv: list[str], *, endpoint: str | None = None) -> int:
         host, port = DEFAULT_HOST, DEFAULT_PORT
     else:
         host, port = parse_endpoint(raw)
+    token = read_token()
     sock = None
     try:
         sock = socket.create_connection((host, port), timeout=30)
-        sock.sendall((json.dumps({"argv": argv}) + "\n").encode("utf-8"))
+        sock.sendall((json.dumps({"token": token, "argv": argv}) + "\n").encode("utf-8"))
         chunks: list[bytes] = []
         total = 0
         while True:
