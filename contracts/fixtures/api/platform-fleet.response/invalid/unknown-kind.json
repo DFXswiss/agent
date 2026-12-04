@@ -14,7 +14,7 @@
       "session_id": null,
       "latest": null,
       "stale": true,
-      "group": "mac"
+      "group": "agent"
     }
   ],
   "orgs": [],

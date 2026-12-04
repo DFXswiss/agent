@@ -233,6 +233,8 @@ class OrgView:
     """The number of sessions shown without the cap."""
     sessions_unassigned: int = 0
     """The sessions without a listed VM (no VM, or one the member does not see), counted without the cap."""
+    workvms_alarmed: int = 0
+    """The work VMs of every visible session whose fresh memory sample raised an alarm, counted without the cap."""
     devices_truncated: bool = False
     """The device list's cap cut the devices."""
     workvms: list[tuple[str, str, str]] = field(default_factory=list)
@@ -245,6 +247,14 @@ def readable_wgs(connection: Connection, org: UUID, user: UUID) -> list[str]:
     if scopes is None:
         raise HubError("not_found")
     return sorted(str(scope) for scope in scopes if scope != org)
+
+
+_VISIBLE_SESSION = (
+    "s.org_id = %(org)s AND s.wg_id = ANY(%(wgs)s::uuid[]) AND (s.ended_at IS NULL OR s.ended_at > %(grace)s"
+    " OR s.id IN (SELECT session_id FROM hub.metric_sample WHERE entity_kind = 'workvm' AND ts > %(grace)s"
+    " AND state IN ('starting', 'running')))"
+)
+"""The sessions the member sees (module docstring, `s` the session row; `org`, `wgs`, `grace`)."""
 
 
 def org_view(connection: Connection, org: UUID, user: UUID, now: datetime, online_seconds: int) -> OrgView:
@@ -260,16 +270,26 @@ def org_view(connection: Connection, org: UUID, user: UUID, now: datetime, onlin
     # an ended session stays while a work VM it requested still runs (the task VM other sessions use); a stopped work
     # VM, which a runner keeps reporting with its sizes for the platform overview, keeps nothing
     # a session without a listed VM: none, or one that is deleted or of a workgroup the member does not read
+    params = {"org": org, "wgs": wgs, "grace": now - SESSION_GRACE, "fresh": now - timedelta(seconds=STALE_SECONDS)}
     sessions = connection.execute(
         "SELECT s.id, s.task_id, s.wg_id, s.state, s.vm_id, count(*) OVER (), count(*) FILTER (WHERE NOT EXISTS"
-        " (SELECT 1 FROM hub.vm v WHERE v.id = s.vm_id AND v.wg_id = ANY(%s::uuid[]) AND v.state <> 'deleted')) OVER ()"
-        " FROM hub.session s WHERE s.org_id = %s"
-        " AND s.wg_id = ANY(%s::uuid[]) AND (s.ended_at IS NULL OR s.ended_at > %s OR s.id IN (SELECT session_id"
-        " FROM hub.metric_sample WHERE entity_kind = 'workvm' AND ts > %s AND state IN ('starting', 'running')))"
+        " (SELECT 1 FROM hub.vm v WHERE v.id = s.vm_id AND v.wg_id = ANY(%(wgs)s::uuid[]) AND v.state <> 'deleted'))"
+        f" OVER () FROM hub.session s WHERE {_VISIBLE_SESSION}"
         " ORDER BY COALESCE((SELECT t.received_at FROM hub.session_transition t WHERE t.session_id = s.id"
-        " ORDER BY t.seq DESC LIMIT 1), s.created_at) DESC, s.id DESC LIMIT %s",
-        (wgs, org, wgs, now - SESSION_GRACE, now - SESSION_GRACE, SESSIONS_MAX),
+        " ORDER BY t.seq DESC LIMIT 1), s.created_at) DESC, s.id DESC LIMIT %(limit)s",
+        {**params, "limit": SESSIONS_MAX},
     ).fetchall()
+    # the work VMs of every visible session (not only the listed ones) whose newest sample is fresh and raised an alarm
+    alarms = connection.execute(
+        "SELECT count(*) FROM (SELECT DISTINCT entity_id FROM hub.metric_sample WHERE entity_kind = 'workvm'"
+        f" AND ts > %(grace)s AND session_id IN (SELECT s.id FROM hub.session s WHERE {_VISIBLE_SESSION})) w"
+        " WHERE EXISTS (SELECT 1 FROM (SELECT m.ts, m.mem_alarms FROM hub.metric_sample m"
+        " WHERE m.entity_kind = 'workvm' AND m.entity_id = w.entity_id ORDER BY m.ts DESC LIMIT 1) n"
+        " WHERE n.ts >= %(fresh)s AND cardinality(n.mem_alarms) > 0)",
+        params,
+    ).fetchone()
+    # an aggregate always answers one row
+    assert alarms is not None
     workvms = connection.execute(
         "SELECT entity_id, device_id, session_id FROM (SELECT DISTINCT ON (entity_id) entity_id, device_id, session_id,"
         " ts FROM hub.metric_sample WHERE entity_kind = 'workvm' AND session_id = ANY(%s::uuid[]) AND ts > %s"
@@ -286,6 +306,7 @@ def org_view(connection: Connection, org: UUID, user: UUID, now: datetime, onlin
         workvms=[(str(row[0]), str(row[1]), str(row[2])) for row in workvms],
         sessions_total=int(sessions[0][5]) if sessions else 0,
         sessions_unassigned=int(sessions[0][6]) if sessions else 0,
+        workvms_alarmed=int(alarms[0]),
         devices_truncated=listed.get("truncated", False),
     )
 
@@ -384,7 +405,8 @@ def overview(connection: Connection, org: UUID, user: UUID, now: datetime, onlin
         "devices_truncated": view.devices_truncated,
         "summary": {
             "capacity_low": sum(1 for device in devices if device["capacity_low"]),
-            "memory_alarms": memory_alarmed([*vms, *workvms]),
+            # the VMs are not capped; the work VMs are counted in the database over every visible session
+            "memory_alarms": memory_alarmed(vms) + view.workvms_alarmed,
             "unassigned": sum(1 for vm in vms if vm["device_id"] not in listed) + view.sessions_unassigned,
         },
     }

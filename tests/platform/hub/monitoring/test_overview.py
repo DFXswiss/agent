@@ -214,6 +214,27 @@ def test_the_unassigned_sessions_are_counted_before_the_cap(watch: Watch, monkey
     assert body["summary"]["unassigned"] == 3
 
 
+def test_the_work_vm_memory_alarms_are_counted_before_the_cap(watch: Watch, monkeypatch: pytest.MonkeyPatch) -> None:
+    """M6: `summary.memory_alarms` counts the work VMs with a fresh alarm of every session the member sees, also of the
+    sessions beyond `SESSIONS_MAX`; a stale alarm, a work VM without an alarm and one of a workgroup the member does not
+    read count no more."""
+    wg = watch.mine.default_wg
+    sessions = [watch.session(watch.own, wg)[1] for _ in range(3)]
+    for number, session in enumerate(sessions[:2]):
+        watch.sample("workvm", f"wvm-0b00000{number}", watch.own, age=5, session=session, memory=MEMORY)
+    watch.sample("workvm", "wvm-0b000002", watch.own, age=120, session=sessions[2], memory=MEMORY)
+    watch.sample("workvm", "wvm-0b000003", watch.own, age=5, session=sessions[2])
+    _, hidden = watch.session(watch.own, watch.hidden)
+    watch.sample("workvm", "wvm-0b000004", watch.own, age=5, session=hidden, memory=MEMORY)
+    assert overview(watch, watch.member)["summary"]["memory_alarms"] == 2
+    monkeypatch.setattr(read, "SESSIONS_MAX", 1)
+    body = overview(watch, watch.member)
+    assert (len(body["sessions"]), body["sessions_total"]) == (1, 3)
+    # the listed session (the newest) has only the work VMs without a fresh alarm; the two alarms are of the others
+    assert {item["workvm_id"] for item in body["workvms"]} == {"wvm-0b000002", "wvm-0b000003"}
+    assert body["summary"]["memory_alarms"] == 2
+
+
 def test_a_sample_carries_the_network_rates_since_the_sample_before(watch: Watch) -> None:
     """M6: the rates are computed when a sample is read (`read.net_rates`): none for the first sample, bytes per second
     since the sample before, none after a counter reset or without the counter."""

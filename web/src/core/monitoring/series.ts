@@ -3,9 +3,9 @@
 // range – its step, its start and end, and whether it read the raw samples or the 5-minute rollups – with the points. A
 // chart shows one or two metrics of one entity: the first metric is read by the range, every further one with the
 // window the hub answered for the first (`from`/`to`/`step`), so all metrics of a chart share its buckets
-// (`chartRequests`). The network chart reads the hub's rate metrics (`net_rx_rate`, `net_tx_rate`: bytes per second
-// between buckets). The client knows a range only by its ID (`RANGES`, the buttons of the range switch); its length,
-// step and source are the hub's (`agent_hub.monitoring.read.RANGES`).
+// (`loadChart` of `core/store/slices/monitoring.ts`). The network chart reads the hub's rate metrics (`net_rx_rate`,
+// `net_tx_rate`: bytes per second between buckets). The client knows a range only by its ID (`RANGES`, the buttons of
+// the range switch); its length, step and source are the hub's (`agent_hub.monitoring.read.RANGES`).
 import { formatTime } from '../encoding/time';
 import { HubError } from '../net/signedFetch';
 import { isRecord } from '../registry';
