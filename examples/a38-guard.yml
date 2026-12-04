@@ -42,9 +42,12 @@ jobs:
   guard:
     # The guard's own comments all carry a <!-- PR-GUARD: marker and must not start a run.
     # A skipped job never enters job-level concurrency; human User comments are never skipped.
-    if: ${{ !(github.event_name == 'issue_comment' && github.event.comment.user.type == 'Bot' && contains(github.event.comment.body, '<!-- PR-GUARD:')) }}
+    # A completed CI run of a push belongs to no pull request; the sweep covers pull requests whose base moved.
+    if: ${{ !(github.event_name == 'issue_comment' && github.event.comment.user.type == 'Bot' && contains(github.event.comment.body, '<!-- PR-GUARD:')) && !(github.event_name == 'workflow_run' && github.event.workflow_run.event == 'push') }}
+    # One group per pull request, whatever started the run: one run works and at most one waits, and GitHub replaces
+    # the waiting run by the newest one. A completed run of a fork's pull request names no number; its head keys it.
     concurrency:
-      group: ${{ (github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.all_open)) && format('a38-pr-guard-sweep-{0}', github.repository) || format('a38-pr-guard-event-{0}-{1}', github.repository, github.event.workflow_run.head_sha || github.event.pull_request.head.sha || github.event.issue.number || github.event.inputs.pr || github.run_id) }}
+      group: ${{ (github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.all_open)) && format('a38-pr-guard-sweep-{0}', github.repository) || format('a38-pr-guard-pr-{0}-{1}', github.repository, github.event.pull_request.number || github.event.issue.number || github.event.workflow_run.pull_requests[0].number || github.event.inputs.pr || github.event.workflow_run.head_sha || github.run_id) }}
       cancel-in-progress: false
     runs-on: ubuntu-latest
     timeout-minutes: ${{ (github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.all_open)) && 45 || 10 }}

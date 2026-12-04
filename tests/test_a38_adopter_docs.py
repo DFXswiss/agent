@@ -67,3 +67,21 @@ def test_example_guard_skips_own_comments_before_job_concurrency() -> None:
     condition = guard["if"]
     assert "github.event.comment.user.type == 'Bot'" in condition
     assert "<!-- PR-GUARD:" in condition
+
+
+@pytest.mark.parametrize("relative", ["examples/a38-guard.yml", ".github/workflows/a38-guard.yml"])
+def test_the_guard_keeps_one_group_per_pull_request(relative: str) -> None:
+    path = Path(__file__).resolve().parents[1] / relative
+    guard = yaml.safe_load(path.read_text(encoding="utf-8"))["jobs"]["guard"]
+    group = guard["concurrency"]["group"]
+    # every event of one pull request lands in one group, so at most one run waits per pull request
+    assert "a38-pr-guard-pr-" in group
+    keys = group.split("format('a38-pr-guard-pr-{0}-{1}', github.repository, ", 1)[1]
+    assert keys.startswith(
+        "github.event.pull_request.number || github.event.issue.number"
+        " || github.event.workflow_run.pull_requests[0].number || github.event.inputs.pr"
+    )
+    assert "head.sha" not in group
+    assert guard["concurrency"]["cancel-in-progress"] is False
+    # a completed CI run of a push belongs to no pull request and starts no guard run
+    assert "!(github.event_name == 'workflow_run' && github.event.workflow_run.event == 'push')" in guard["if"]
