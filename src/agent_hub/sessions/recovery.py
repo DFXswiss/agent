@@ -20,11 +20,12 @@ decides; `start(...)` creates the attempt after the failure is stored:
   undelivered prompts in event order and, when its turn was running (`working`, not interrupted by a user), its last
   accepted prompt again first - also when the platform had cut that turn off before the failure (`cut_by_platform`:
   the runner found the session's VM stopped or gone and paused it, reason `device_restart` or `vm_lost`; the failure
-  then comes from its resume or from the guest's report of its ended agent, 2026-12-04) - stored once as `redeliver_event_id` of the failed session, and the attempt is marked
-  `failover_of` that session with the newest checkpoint of the task pinned (`restore_object`), so the runner hands that
-  prompt over once more and does not wait for a final checkpoint of a session whose VM may be gone. Nothing to take
-  (no instruction is unanswered): no attempt - a session without an instruction would only wait; the next follow-up
-  starts a session that restores the context, as before.
+  then comes from its resume or from the guest's report of its ended agent, 2026-12-04) - stored once as
+  `redeliver_event_id` of the failed session, and the attempt is marked `failover_of` that session with the newest
+  checkpoint of the task pinned (`restore_object`), so the runner hands that prompt over once more and does not wait
+  for a final checkpoint of a session whose VM may be gone. Nothing to take (no instruction is unanswered): no
+  attempt - a session without an instruction would only wait; the next follow-up starts a session that restores the
+  context, as before.
 - **Limit against loops** (count and spacing). The attempts in a row since the last session a person caused (a
   session whose first transition `requested` has no reason) are counted; the hub's other attempts in between
   (capacity, model access, device failure) do not count but do not break the row either. Attempt `n` (1-based) waits
@@ -144,9 +145,9 @@ def _applies(connection: Connection, task: TaskRow, session_id: UUID, cause: str
 
 def cut_by_platform(connection: Connection, session_id: UUID) -> bool:
     """Whether the newest turn of the session did not end but was cut off by the platform: the transition right after
-    its newest `working` is `idle` with a reason of `CUT_REASONS` (the runner found its VM stopped or gone and paused it,
-    `agent_runner.sessions.service`). Such a session fails later (its resume, or the guest's report of its ended agent)
-    in a state that is not `working`, and its interrupted instruction is still unanswered (module docstring)."""
+    its newest `working` is `idle` with a reason of `CUT_REASONS` (the runner found its VM stopped or gone and paused
+    it, `agent_runner.sessions.service`). Such a session fails later (its resume, or the guest's report of its ended
+    agent) in a state that is not `working`, and its interrupted instruction is still unanswered (module docstring)."""
     row = connection.execute(
         "SELECT n.state, n.reason FROM hub.session_transition w JOIN hub.session_transition n"
         " ON n.session_id = w.session_id AND n.seq = w.seq + 1"

@@ -32,8 +32,8 @@ class Waking(Checkpoints):
 
 def units(*session_ids: str) -> tuple[int, str, str]:
     """The answer of `systemctl list-units agent-session-*` with these sessions' agent units active."""
-    listed = "".join(f"agent-session-{sid}.service loaded active running /usr/bin/agent-launch\n" for sid in session_ids)
-    return 0, listed, ""
+    line = "agent-session-{}.service loaded active running /usr/bin/agent-launch\n"
+    return 0, "".join(line.format(sid) for sid in session_ids), ""
 
 
 def stops(harness: Harness) -> list[str]:
