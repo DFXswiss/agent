@@ -54,7 +54,9 @@ release commit):
    new daemon left (the clone as the store only when the new daemon never started), a start, the drain ended. A
    release that changes the runner store's migrations (`runner_migrations`, §4) has no automatic way back once its
    daemon started: that daemon migrated the store and the old one refuses it, so the switch ends with exit 3 and the
-   new release stays, drained, for a fix forward or a restore of the clone by hand. Exit 3 only when the daemon does
+   new release stays `current`, stopped while its drain still holds (so it executes nothing once the marker expires
+   and a restore of the clone runs no held operation twice), for a fix forward or that restore by hand. Exit 3 only
+   when the daemon does
    not stop, the old daemon cannot be started again, a way back fails or is not possible; also for `plan`,
    `prepare`, `switch`, `images` and `cleanup` while an earlier switch is unfinished (`switch_unfinished`), a switch to the commit
    `current` names whose daemon does not run connected, a switch the plan keeps (`unchanged`) while the daemon of
@@ -103,7 +105,7 @@ Publishing a commit does not mean every component needs it. `scripts/release/com
 decides per component from the files that differ between the commit the component runs and the release commit, with
 rules that name what the component is built or loaded from: the hub image (its packages, the web build and the guide it
 serves, its extra), the runner daemon (its import closure, computed from the release tree, the files of its tree it
-reads while it runs, and its dependencies) and its store migrations (they decide the way back, §2), the golden and the work image (their bundles and the work image's builder,
+reads while it runs, and its dependencies) and its store migrations (they decide the way back, §2), the golden and the work image (their bundles and the work image's builder with the modules it imports,
 pinned to their builders by tests), and - reported only - the operator CLI and the own-device
 package. A release that does not change the runner restarts no runner, so no operation ends with `timeout`; one that
 does not change a bundle builds no image; one that changes neither the hub nor its stack does not touch the hub. Each

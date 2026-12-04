@@ -404,8 +404,9 @@ when the platform names a duplicate ID or a requirement. In every other series t
   - Way back to the previous release, when A ships no numbered migration the previous release lacks: a plain
     redeploy. The old loaders read a `bigint` version like an `integer`, the rows are unchanged, and an export of A
     restores into the previous release (same header, same row format).
-  - When A does ship such a migration: the way back of every release with a migration, below (export restore for the
-    hub, fix-forward for the runner).
+  - When A does ship such a migration: the way back of every release with a migration, below (for the hub the
+    restore point of [ADR-618](618-platform-release-in-minutes.md) §1 instead of the export restore, fix-forward for
+    the runner).
 - **Release B** and later: the first ID migrations.
   - Way back from B to A, or from any release to an older one: not a redeploy - the older loader refuses an applied
     ID it has no file for (runner `migration_unknown`, hub set rule), exactly as it refuses an unknown number today.
