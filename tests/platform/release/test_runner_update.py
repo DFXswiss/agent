@@ -509,6 +509,7 @@ def test_a_finished_switch_leaves_no_record(device: FakeDevice) -> None:
     assert main(device, "switch", "--commit", OTHER) == 1
     assert (current(device), device.lines[-1]) == (NEW, "release.red phase=switch reason=switch_record exit=1")
 
+
 @pytest.mark.parametrize(("trouble", "reason"), [("cp", "store_clone"), ("pg", "store_running")])
 def test_red_before_the_clone_is_done_starts_the_old_release_again(
     device: FakeDevice, trouble: str, reason: str
@@ -686,8 +687,14 @@ def test_images_are_built_only_for_the_running_release(device: FakeDevice) -> No
     assert device.lines[-1] == "release.red phase=images reason=not_switched exit=1"
     assert not any("build" in call for call in device.calls)
     assert main(device, "switch", "--commit", NEW) == 0
+    (device.base / "previous").unlink()  # no release before: built without comparing
     device.fail["touch"] = 1  # the images are built, their marker cannot be written
     assert main(device, "images", "--commit", NEW) == 4
+    assert [found.split(" seconds=")[0] for found in device.lines[-3:-1]] == [
+        "release.images.golden state=ready",
+        "release.images.workvm state=ready",
+    ]
+    assert not any("diff" in call for call in device.calls)
     assert device.lines[-1] == "release.red phase=images reason=marker exit=4"
 
 
