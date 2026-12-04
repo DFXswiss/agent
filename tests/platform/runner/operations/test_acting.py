@@ -329,8 +329,8 @@ def test_a_continuation_of_the_platform_acts_for_the_person_of_the_turn_it_conti
 
 def test_a_repeated_hand_over_for_nobody_clears_the_person_of_a_continuation_not_yet_accepted(rig: Rig) -> None:
     """A continuation stored for a person and handed over again after the person was dropped (`still_acting`) acts
-    for nobody; a hand-over for a person never changes the stored one, an accepted row and a row of another session
-    stay as they are."""
+    for nobody, and for that person again once a later hand-over checked them again; a person never replaces another
+    one, an accepted row and a row of another session stay as they are."""
 
     async def body(env: Any) -> None:
         kit = await setup(env)
@@ -358,6 +358,11 @@ def test_a_repeated_hand_over_for_nobody_clears_the_person_of_a_continuation_not
         assert await stored(first) == [(turns.sid, BOB)]  # a hand-over for another session changes nothing
         await hand_over(first, None)
         assert await stored(first) == [(turns.sid, None)]  # bob was dropped meanwhile: nobody
+        await hand_over(first, BOB)
+        assert await stored(first) == [(turns.sid, BOB)]  # bob writes again: the row names him again
+        await hand_over(first, None)
+        await hand_over(first, ALICE, other)
+        assert await stored(first) == [(turns.sid, None)]  # a hand-over for another session fills nothing
         await turns.accepted(first)
         assert await turns.turn() == (None, True)
         await turns.idle()

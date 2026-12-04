@@ -195,6 +195,10 @@ def test_a_mode_whose_chooser_no_longer_writes_in_the_workgroup_is_held(
         assert [sent for _sid, sent, _text in env.prompts] == [stable_ping_id("mode.wake", op_id)]
         assert deliverer.resumed == [MAIN]
         assert await rig.rows(stored, stable_ping_id("mode.wake", op_id)) == [(CHOOSER,)]
+        # the wake held before goes out once the chooser writes again, and its row names the chooser again
+        assert await drivers.wake(rig.context, MAIN, ref, CHOOSER)
+        assert await rig.rows(stored, held) == [(CHOOSER,)]
+        assert [sent for _sid, sent, _text in env.prompts][-1] == held
 
     _run(store_dsn, body)
 

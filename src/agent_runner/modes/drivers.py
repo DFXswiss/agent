@@ -210,7 +210,8 @@ async def wake(context: Any, session_id: str, ref: str, actor: str | None = None
     no longer writes in the session's workgroup the wake is held (module docstring, step 1). The person is checked in
     the transaction that stores the wake, under the session's lock, before the session is resumed for it; a hold
     stores the wake for nobody (`acting.continuation` clears the person of a wake an earlier pass stored but could not
-    hand over), leaves the session as it is and hands nothing over."""
+    hand over, and stores the chooser again once they write again), leaves the session as it is and hands nothing
+    over."""
     deliverer = deliverer_for(context)
     if deliverer is None:
         return False
