@@ -302,7 +302,24 @@ def test_the_commits_a_rebase_wrote_belong_to_its_session(
         again = await r.run(writer, "review.verdict", {**verdict(head), "number": pull.number}, key="stored")
         assert refused(again) == "rights_denied"
 
+        # an entry of `written` without a sha names no commit
+        async with store_session(r.ok.env.pool) as conn:
+            await conn.execute(
+                "UPDATE runner.operation SET result = result || %s WHERE id = %s",
+                (Jsonb({"written": [{"verification": {"verified": True}}]}), rebased.id),
+            )
+            assert "none" not in await store.session_commits(conn, writer)
+            assert await store.committers(conn, WG, {head}) == {writer}
+
     run10(store_dsn, github, tmp_path, body, allowed=(REPO, FORK), token=FORK_TOKEN)
+
+
+def test_every_head_changing_type_names_its_commits() -> None:
+    """The committer query reads every head-changing type of `contracts/ops/classes.json` (ADR-094 section 6)."""
+    classes = json.loads((Path(__file__).parents[4] / "contracts" / "ops" / "classes.json").read_text())
+    assert classes["head_changing"]
+    for op_type in classes["head_changing"]:
+        assert f"type = '{op_type}'" in store._COMMITS
 
 
 def test_a_rejection_blocks_and_github_refuses_a_conflict(
