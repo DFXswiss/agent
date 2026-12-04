@@ -12,6 +12,7 @@ import psycopg
 import pytest
 
 from agent_runner.crypto.ids import uuid7
+from agent_runner.crypto.log import vectors
 from agent_runner.operations import journal, records, results, settings
 from agent_runner.operations.settings import DEFAULTS, UNREADABLE, SettingsInvalid, WorkgroupSettings
 from agent_runner.operations.stored import open_stored
@@ -183,6 +184,7 @@ STRICT = {
     "unsigned_commits": False,
     "merge_criteria": {"passed_verdicts": 1},
 }
+SIG = vectors.sig_pk("alice")
 STRICT_SETTINGS = WorkgroupSettings(
     frozenset({REPO}), ("main",), True, merge_criteria=settings.MergeCriteria(passed_verdicts=1)
 )
@@ -228,6 +230,29 @@ def test_an_earlier_settings_event_served_again_after_a_restart_changes_nothing(
         found, rows = await stored_settings(env)
         assert found == STRICT_SETTINGS
         assert rows == [(later["header"]["id"], 2)]
+
+    run(rig, body)
+
+
+def test_a_row_kept_by_the_scope_order_gives_way_to_the_next_later_signed_event(rig: Rig) -> None:
+    async def body(env: Any) -> None:
+        await setup(env)
+        # kept before the signed order: the event at the highest position, signed before one handled earlier
+        kept = settings_event(env, "kept", "2026-11-21T12:20:00.000Z", OPEN)
+        async with env.pool.connection() as conn:
+            stored = await settings.keep(
+                conn, org_id=ORG, wg_id=WG, event_id=kept["header"]["id"], scope_seq=7, author_sig=SIG, sealed=kept
+            )
+        assert stored is True
+        env.world.add_event(WG, 1, settings_event(env, "before", "2026-11-21T12:10:00.000Z", STRICT))
+        await pull(env)
+        found, rows = await stored_settings(env)
+        assert found.repositories == frozenset() and rows == [(kept["header"]["id"], 7)]
+        later = settings_event(env, "after", "2026-11-21T12:20:00.001Z", STRICT)
+        env.world.add_event(WG, 2, later)
+        await pull(env)
+        found, rows = await stored_settings(env)
+        assert found == STRICT_SETTINGS and rows == [(later["header"]["id"], 2)]
 
     run(rig, body)
 

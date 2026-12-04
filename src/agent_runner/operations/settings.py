@@ -9,7 +9,10 @@ event is refused (`settings_invalid`). The latest event per workgroup wins by it
 event ID), never by the hub's scope order (`scope_seq`) or the arrival order, so an older event served again never
 replaces a newer one (ADR-039); it is kept as received with the author's verified signing key
 (`runner.workgroup_settings`) and opened again only into memory (`load`). The signed `ts` is read from the stored
-header, so rows kept before this rule are ordered the same way.
+header, so a row kept before this rule needs no migration. Such a row holds the event at the highest scope position;
+when that event was signed before another one the device had already handled (a writer whose clock was behind), the
+row keeps it, while the web client and the tool show the later-signed one, until an event signed after the row's
+arrives - which every writer's next save is, since it signs after the newest event it shows.
 
 Without any verified event a workgroup has the defaults: no repository list, no protected branch (ADR-079 section 3,
 A17: GitHub's own branch protection applies; a workgroup may set its own list), pull requests as drafts.
