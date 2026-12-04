@@ -597,8 +597,9 @@ def register(
 
 def redirect_path(home: Home, kind: str) -> Path:
     """Where `write_redirect` puts the page of one wait: a random name, so the browser's argument names nothing of the
-    link (neither the pairing nor the invitation)."""
-    return home.path / f"{kind}-{secrets.token_hex(16)}.html"
+    link (neither the pairing nor the invitation); absolute, so it has a `file://` URI also for a relative
+    `AGENT_PLATFORM_HOME`."""
+    return (home.path / f"{kind}-{secrets.token_hex(16)}.html").absolute()
 
 
 def write_redirect(home: Home, path: Path, url: str) -> None:

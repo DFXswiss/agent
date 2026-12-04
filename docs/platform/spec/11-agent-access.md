@@ -117,7 +117,7 @@ browser session (600/min per key). Error codes (new, `03-api.md` §11): `pairing
    `<origin>/connect#p=<id>&f=<fp>&c=<port>&a=<name>&h=<host>[&t=<message>]` in the user's default browser (`t`: the
    optional request message of `pair --message`, §3). The link is never a program argument: the browser opens a
    redirect file (`0600`, a random name in the state directory, removed when the wait ends) whose only content forwards
-   to the link, as for `register` (§5.2).
+   to the link (`register` opens its link the same way, §5.2).
 2. Browser `/connect`: read and remove the fragment; `GET /v1/agent-pairings/{id}`; refuse unless state `open` and
    `fp` matches the returned keys (`pairing_mismatch`, "This link is not valid"). Show, as text the link supplied, the
    agent's name and computer, the agent's request message when the link has one (a quote marked as the agent's words,
@@ -148,7 +148,8 @@ browser session (600/min per key). Error codes (new, `03-api.md` §11): `pairing
 1. Agent (`register`, §8.4): reads the invitation link from stdin or `AGENT_PLATFORM_INVITE` (never the command line),
    checks it with `POST /v1/invites/lookup` (`invite_registered` → `hub_refused`), creates the pairing as in §5.1
    step 1 and opens `<origin>/invite#<code>&p=…&f=…&c=…&a=…&h=…[&t=…]&u=<display name>` (the code stays the first part; the
-   parameters follow after `&`). The link carries the invitation code and is never printed.
+   parameters follow after `&`) through a redirect file as in §5.1 step 1. The link carries the invitation code and is
+   never printed.
 2. Browser `/invite`: the parameters after the code must be exactly a pairing link (§5.1) and at most one `u` of 1–80
    characters after trimming; anything else, a fingerprint that does not match, or a pairing that is not open ends in
    the invalid state before anything is created ("This link is not valid" / "Connection request expired"). Without

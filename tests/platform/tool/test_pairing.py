@@ -413,6 +413,20 @@ def test_a_pairing_with_a_reason_remembers_the_agent_stored_when_it_started(tmp_
     assert pairing.Pairing(home, "http://127.0.0.1:1", "n", "h", reason="new key").replacing == "a1"
 
 
+def test_redirect_path_is_random_and_absolute(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The redirect file of one wait: a fresh random name in the state directory, with a `file://` URI also for a
+    relative state directory."""
+    monkeypatch.chdir(tmp_path)
+    home = Home(Path("relative-home"), "/nonexistent", False)
+    first, second = pairing.redirect_path(home, "pair"), pairing.redirect_path(home, "pair")
+    assert first.is_absolute()
+    assert first.parent == tmp_path / "relative-home"
+    assert first.name.startswith("pair-")
+    assert first.suffix == ".html"
+    assert first != second
+    assert first.as_uri() == f"file://{tmp_path}/relative-home/{first.name}"
+
+
 def test_listener_binds_loopback_only(tmp_path: Path) -> None:
     home = Home(tmp_path / "h", "/nonexistent", False)
     pair = pairing.Pairing(home, "http://127.0.0.1:1", "n", "h")
