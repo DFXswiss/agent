@@ -17,7 +17,7 @@ and 2.8, `04-crypto.md` section 7.
   detail).
 - Fixtures: `fixtures/api/org-cost-warning*.{request,response}/`, `fixtures/audit/org.cost_warning/`,
   `fixtures/audit/read.org.cost_warning/`.
-- Hub storage: migration `0075_task_cost_warning` (`hub.org_cost_warning`, exported with the organization; the
+- Hub storage: migration `0079_task_cost_warning` (`hub.org_cost_warning`, exported with the organization; the
   notification kind `task.cost`; the index `usage_counter_updated`).
 
 Rollout: hub first (migration, then the code). An older web client shows a `task.cost` row with its neutral text of an

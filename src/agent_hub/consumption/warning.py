@@ -1,8 +1,8 @@
 """A warning to the task owner when a task gets expensive (03-api.md section 4.11b; the notification `task.cost` of
 `agent_hub.notifications.rules`).
 
-- **Thresholds** per organization (`hub.org_cost_warning`, migration 0075): `usd_micro`, the task's USD equivalent
-  (ADR-477 section 7: the tokens' comparison value plus the reservations at market prices,
+- **Thresholds** per organization (`hub.org_cost_warning`, migration `0079_task_cost_warning`): `usd_micro`, the
+  task's USD equivalent (ADR-477 section 7: the tokens' comparison value plus the reservations at market prices,
   `consumption.read.task_totals`), and `requests`, the model requests of all its sessions. NULL or no row: the
   platform's defaults `DEFAULT_USD_MICRO` (150 USD) and `DEFAULT_REQUESTS` (2,000). `limits` reads them, `set_limits`
   stores an admin's choice (`PUT /v1/orgs/{org}/cost-warning`).

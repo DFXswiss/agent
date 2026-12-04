@@ -1,4 +1,4 @@
--- 0075_task_cost_warning: a warning to the task owner when a task gets expensive (03-api.md section 4.11b,
+-- 0079_task_cost_warning: a warning to the task owner when a task gets expensive (03-api.md section 4.11b,
 -- 02-data-model.md sections 2.6 and 2.8).
 --
 -- Additive: a new table, a new notification kind and an index; an older hub ignores them.

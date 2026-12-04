@@ -675,7 +675,7 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         ("thinking_tokens", BI),
         ("cost_micro_usd", BI),
     ],
-    # the cost warning thresholds of an organization (migration 0075_task_cost_warning)
+    # the cost warning thresholds of an organization (migration 0079_task_cost_warning)
     "org_cost_warning": [
         ("org_id", U),
         ("usd_micro", BI),
@@ -1254,7 +1254,7 @@ def test_unique_constraints(owner: psycopg.Connection[Any], table: str, columns:
         ("task", "(wg_id, status, last_activity_at DESC, id DESC)"),  # KOR-77, migration 0044 (ADR-107)
         ("task", "(wg_id, assignee_id, last_activity_at DESC, id DESC) WHERE (assignee_id IS NOT NULL)"),
         ("task", "(wg_id, topic_id, last_activity_at DESC, id DESC) WHERE (topic_id IS NOT NULL)"),
-        ("usage_counter", "(updated_at)"),  # migration 0075_task_cost_warning
+        ("usage_counter", "(updated_at)"),  # migration 0079_task_cost_warning
     ],
 )
 def test_named_indexes(owner: psycopg.Connection[Any], table: str, definition: str) -> None:
@@ -1348,7 +1348,7 @@ def _check_values(connection: psycopg.Connection[Any], table: str, column: str) 
                 "support.people",
                 "subscription.attention",
                 "task.reply",  # ADR-351
-                "task.cost",  # migration 0075_task_cost_warning
+                "task.cost",  # migration 0079_task_cost_warning
             ],
         ),
         (
