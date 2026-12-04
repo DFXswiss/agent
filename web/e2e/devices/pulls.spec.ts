@@ -137,7 +137,7 @@ test('a linked pull request in conflict is fixed by the task and reported as fix
     { state: 'succeeded', result: { branch: 'release-notes', sha: MERGE, url: `https://github.com/${REF.repo}` } },
   );
   await entry.getByTestId('attention.open').click();
-  await openChat(page); // the chat is the second tab (KONZEPT E-43)
+  await openChat(page); // the chat is the third tab (ADR-105)
   await expect(page.getByTestId('chat.prompt.text').last()).toHaveText(fixConflictsInstruction(REF));
   await page.getByTestId('task.tabs.pulls').click();
   const panel = page.getByTestId('task.pulls');

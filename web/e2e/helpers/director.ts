@@ -70,8 +70,8 @@ export async function walk(
   });
 }
 
-/** The task ID of a task page URL. */
-export const TASK_PATH = /\/o\/[0-9a-f-]{36}\/t\/([0-9a-f-]{36})$/;
+/** The task ID of a task page URL (with or without a `tab`, e.g. `?tab=terminal` after the composer sent). */
+export const TASK_PATH = /\/o\/[0-9a-f-]{36}\/t\/([0-9a-f-]{36})(?:\?tab=[a-z]+)?$/;
 
 export interface HubAnswer {
   readonly status: number;
