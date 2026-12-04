@@ -188,12 +188,10 @@ def test_a_stop_that_does_not_end_is_ended(desk: Desk, published: MemoryPublishe
 
 
 def test_what_is_not_watched(desk: Desk) -> None:
-    """A working session, a session waiting for a device (not placed), a local session, an interrupted session and a
-    session whose device is offline: the watchdog leaves them alone."""
+    """A working session, a session waiting for a device (not placed), an interrupted session and a session whose
+    device is offline: the watchdog leaves them alone."""
     working_task, working = desk.started()
     desk.walk(working, "vm_assigning", "prompt_delivering", "working")
-    _local_task, local = desk.started()
-    desk.execute("UPDATE hub.session SET local_session = true WHERE id = %s", local)
     _interrupted_task, interrupted = desk.started()
     desk.execute("UPDATE hub.session SET interrupted_at = created_at WHERE id = %s", interrupted)
     _waiting_task, waiting = desk.started()
@@ -207,7 +205,7 @@ def test_what_is_not_watched(desk: Desk) -> None:
     desk.hub.clock.advance(max(watchdog.MAX_SECONDS.values()) + 1)
     assert run(desk) == 0
     assert desk.task(working_task)["state"] == "working"
-    assert all(desk.session(item)["state"] != "failed" for item in (local, interrupted, waiting, gone))
+    assert all(desk.session(item)["state"] != "failed" for item in (interrupted, waiting, gone))
 
 
 def test_a_session_another_writer_holds_or_that_moved_on_is_left(desk: Desk) -> None:

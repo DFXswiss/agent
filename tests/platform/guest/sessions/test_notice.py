@@ -18,7 +18,7 @@ from typing import Any
 
 import pytest
 
-from agent_guest import harness, sessions
+from agent_guest import delivery, harness, sessions
 from agent_guest.apisock import ApiClient, ApiSockError
 from agent_guest.control import ControlContext
 from agent_guest.driver import ClaudeCodeDriver
@@ -307,7 +307,9 @@ def test_the_first_decorated_hook_answer_carries_the_notice_once_before_a_ping(
     text = f"{harness.NOTICE_PREFIX}{NOTE}\n\n{harness.FACTS_HEADING}\n- Session ID: `{SESSION}`"
     # Stop never carries it and a blocked prompt consumes nothing
     assert hooks.post("Stop", hook_body("Stop", stop_hook_active=False)).json() == {}
-    blocked = hooks.post("UserPromptSubmit", hook_body("UserPromptSubmit", prompt="typed")).json()
+    with pytest.MonkeyPatch.context() as patched:
+        patched.setattr(delivery, "delivering", lambda *_args: True)  # a delivery writes: typed text is refused
+        blocked = hooks.post("UserPromptSubmit", hook_body("UserPromptSubmit", prompt="typed")).json()
     assert blocked["decision"] == "block"
     assert manager._meta(SESSION)["notice"] == pending
     ping = ControlClient(context.config.control_socket).request("POST", f"/v1/sessions/{SESSION}/pings", PING)

@@ -31,6 +31,9 @@ MAX_ONE_REVIEW_AUTHORS = 64
 # Company GitHub accounts (ADR-113 of the platform): a commit whose author or
 # committer is one of these logins must name at least one human co-author.
 COMPANY_ACCOUNTS_KEY = "company_accounts"
+# ADR-552 of the platform: a public target's GitHub checks replace the author
+# local-CI report (tests of a public repository never run in a work VM).
+PUBLIC_CI_KEY = "public_ci_on_github"
 # GitHub login: 1–39 characters, letters, digits, and hyphens that are not
 # leading, trailing, or doubled.
 _LOGIN_RE = re.compile(r"^[A-Za-z0-9](?:[A-Za-z0-9]|-(?=[A-Za-z0-9])){0,38}$")
@@ -195,6 +198,7 @@ def load_pr_guard_config(text: str) -> dict[str, Any]:
                 "lifecycle",
                 ONE_REVIEW_AUTHORS_KEY,
                 COMPANY_ACCOUNTS_KEY,
+                PUBLIC_CI_KEY,
             }
         },
         TOP_KEYS,
@@ -343,7 +347,30 @@ def load_pr_guard_config(text: str) -> dict[str, Any]:
         normalized[COMPANY_ACCOUNTS_KEY] = _parse_login_list(
             payload[COMPANY_ACCOUNTS_KEY], COMPANY_ACCOUNTS_KEY
         )
+    if PUBLIC_CI_KEY in payload:
+        if type(payload[PUBLIC_CI_KEY]) is not bool:
+            raise PrGuardConfigError(f"{PUBLIC_CI_KEY} must be boolean")
+        normalized[PUBLIC_CI_KEY] = payload[PUBLIC_CI_KEY]
     return normalized
+
+
+def public_ci_on_github(config: Mapping[str, Any] | None) -> bool:
+    """True when the trusted config sets ``public_ci_on_github`` (ADR-552).
+
+    A public target then needs no author local-CI report: its GitHub checks
+    are the evidence and stay required. The key counts only together with an
+    enabled lifecycle that names required workflows, so the waiver never
+    passes without a required check. A missing file or key keeps the report
+    gate. Only the trusted default-branch file counts.
+    """
+    if not isinstance(config, Mapping) or config.get(PUBLIC_CI_KEY) is not True:
+        return False
+    lifecycle = config.get("lifecycle")
+    return (
+        isinstance(lifecycle, Mapping)
+        and lifecycle.get("enabled") is True
+        and bool(lifecycle.get("required_workflows"))
+    )
 
 
 def evaluate_a38_scope(

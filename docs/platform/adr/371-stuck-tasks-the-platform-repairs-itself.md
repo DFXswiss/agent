@@ -1,6 +1,7 @@
 # ADR-371: Stuck tasks – the platform starts its own failures again and bounds every transitional state
 
 Status: Accepted (2026-12-01)
+Changed 2026-12-02 by [ADR-484](484-cloud-task-window.md): the local session of ADR-308 is removed, so neither the automatic attempt nor the watchdog excludes it any more.
 
 - [KONZEPT](../KONZEPT.md): [E-19](../KONZEPT.md#e-19), [E-05](../KONZEPT.md#e-05), [E-02](../KONZEPT.md#e-02)
 - Deviates from DESIGN.md: no
@@ -78,7 +79,7 @@ What existed (and is reused, not duplicated):
   organization decides or must change (`prompt_refused`, `runtime_exceeded`, `budget_exceeded`, `credit_exhausted`,
   `unassigned`, `model_quota_exhausted`), what has its own attempt (`capacity_exhausted`, `device_failed`, the
   interrupted session of ADR-087 §3.7) and `oom` (the session's own work).
-- **When**: the failed session is the newest main session of an open task, not a local session (ADR-308), no user
+- **When**: the failed session is the newest main session of an open task, no user
   stopped it and it was not `stopping`. Decided in the transaction that stores the failure, before it is stored, like
   the capacity attempt; the task never shows `failed` in between.
 - **What it takes**: the undelivered prompts in order, and when the turn was running (`working`, not interrupted by a
@@ -110,7 +111,7 @@ What existed (and is reused, not duplicated):
   well above a slow but working start (fourteen starts at once took 5 to 8 minutes on 2026-12-01, HOT-42), far below
   the hours a lost one stayed. (The owner's list says `starting`: that is the task state of the start chain and
   `resuming`; the watch is on the session states behind it.)
-- Not watched: a local session, a session marked interrupted and a session whose device is not online – a device that
+- Not watched: a session marked interrupted and a session whose device is not online – a device that
   is away is the device failure's (ADR-087), which moves or keeps its sessions.
 - A start, resume or delivery beyond its maximum: the hub ends the session `failed` with the new reason **`stalled`**
   (actor the hub), sends its device the hint `reconcile` (the runner no longer finds the session in its desired state

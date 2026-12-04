@@ -2,7 +2,9 @@
 // company accounts of the workgroup's organization that an admin enabled for this workgroup, chosen by its admins and
 // the writers of the workgroup; "none" lets the organization's default apply where it is enabled, else each person's
 // own account. Readers see the current choice. A `409 peer_outdated` names the devices to update. In a private
-// organization there is no choice: a line says that every GitHub action uses the person's own account.
+// organization there is no choice: a line says that every GitHub action uses the person's own account. A company
+// account whose newest version a replaced or disconnected agent wrote is not offered; when it is the current default
+// it stays shown with "Not verifiable (author_not_writer)", which says that an admin connects it again (ADR-082 section 9.14).
 import { useId, useState } from 'react';
 import { type CompanyIdentity, isEnabled, loadIdentities, setGithubDefault } from '../../../core/github/identities';
 import { useI18n } from '../../i18n';
@@ -39,6 +41,8 @@ export function GithubDefault({
       item.status === 'company' && item.ownerId === org && isEnabled(state.enablement, item.id, wg),
   );
   const current = state.defaults.find((item) => item.scope === 'wg' && item.scopeId === wg)?.identityId ?? NONE;
+  // an account a replaced or disconnected agent wrote is not offered; the current default stays shown and says so
+  const offered = accounts.filter((item) => item.revokedAuthor !== true || item.id === current);
   const change = async (value: string) => {
     setBusy(true);
     setFailed(null);
@@ -80,7 +84,7 @@ export function GithubDefault({
             data-testid="wg-settings.github.select"
           >
             <option value={NONE}>{t('identities.wg-default.none')}</option>
-            {accounts.map((item) => (
+            {offered.map((item) => (
               <option key={item.id} value={item.id}>
                 {text(item)}
               </option>
@@ -89,6 +93,11 @@ export function GithubDefault({
         </>
       ) : (
         <p data-testid="wg-settings.github.view">{shown}</p>
+      )}
+      {!log.private && chosen?.revokedAuthor === true && (
+        <p className="text-sm font-semibold text-red-800" role="alert" data-testid="wg-settings.github.unverifiable">
+          {t('identities.company.unverifiable')}
+        </p>
       )}
       {failed !== null && <ChangeFailed org={org} error={failed} testId="wg-settings.github.failed" />}
     </section>

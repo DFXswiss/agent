@@ -35,11 +35,16 @@ everything else (an answer outside the contract, `5xx`, rate limits, network err
 request. The answer is `{step:"done", pulls}`; a failure `{step:"failed", code}` (both final). Log lines name the
 request, the count, the way the identity was chosen and the codes - never a repository or a number.
 
-**Migration numbers** (HOT-54, ADR-386 section 2): an open pull request whose base declares `.agent/migrations.json`
-gets `migrations` (`migration_numbers.body_of`): `blocked` when merging it would leave the base with a migration number
-twice, a gap or a changed migration, with the findings and the number each file has to take, its new migrations, and
-the other pull requests of this request on the same base that take one of its numbers (a hint). The reads use the same
-identity and its response cache; a read that fails leaves `migrations` out for that pull request (never the request).
+**Migration numbers** (HOT-54, ADR-386 section 2, ADR-504 section 6): an open pull request whose base declares
+`.agent/migrations.json` gets `migrations` (`migration_numbers.body_of`): `blocked` when merging it would leave the base
+with a migration number twice, a gap, an ID that is not unique, a requirement on a missing or newer migration or a
+changed migration, with the findings and the number or suggested ID each file has to take, its new migrations (a late
+ID with the ID it applies after), and the other pull requests of this request on the same base that take one of its
+numbers or IDs (a hint; of those that share an ID the one with the lowest number keeps it, `migration_numbers.settle`).
+The tie-break here sees only the pull requests of this request whose reads succeeded; the status `agent/migrations`
+(`agent_runner.ci.migrations`) compares with every open pull request of the base and is what blocks the merge. The reads
+use the same identity and its response cache; a read that fails leaves `migrations` out for that pull request (never the
+request).
 """
 
 from __future__ import annotations
@@ -250,16 +255,20 @@ async def _pull_state(client: GitHubClient, allowed: WorkgroupSettings, repo: st
 async def _migrations(client: GitHubClient, states: list[Any]) -> None:
     """Adds `migrations` to the open pull requests whose base declares migration series (module docstring)."""
     reader = migration_numbers.Reader(client)
-    checked: list[tuple[dict[str, Any], migration_numbers.Assessment]] = []
+    read: list[dict[str, Any]] = []
+    groups: dict[tuple[str, str], dict[int, migration_numbers.Inputs | None]] = {}
     for item in states:
         if not item["found"] or item["state"] != "open":
             continue
         try:
-            assessment = await reader.check(item["repo"], item["number"], item["base_ref"])
+            found = await reader.inputs(item["repo"], item["number"], item["base_ref"])
         except (GitHubError, migration_numbers.SeriesError):
             continue
-        if assessment is not None:
-            checked.append((item, assessment))
+        if found is not False:
+            groups.setdefault((item["repo"].lower(), item["base_ref"]), {})[item["number"]] = found
+            read.append(item)
+    settled = {key: migration_numbers.settle(group) for key, group in groups.items()}
+    checked = [(item, settled[(item["repo"].lower(), item["base_ref"])][item["number"]]) for item in read]
     for item, assessment in checked:
         others = [
             (other["number"], found)

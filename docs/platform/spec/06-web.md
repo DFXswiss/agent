@@ -30,7 +30,7 @@ plaintext of confidential content to the hub.
 | Build/dev | Vite | output §10 |
 | UI | React 18, React Router 6 (data router) | |
 | Styling | Tailwind 3 (compiled, no runtime CSS-in-JS) | DFX Work theme in `tailwind.config.ts` (DFX colour scales under the Tailwind names `gray`/`blue`, Inter and Source Code Pro self-hosted under OFL in `src/assets/fonts/`) |
-| Terminal | `@xterm/xterm` + `@xterm/addon-fit` + `@xterm/addon-webgl` (fallback `@xterm/addon-canvas`) | read-only, §5.5 |
+| Terminal | `@xterm/xterm` + `@xterm/addon-fit` + `@xterm/addon-webgl` (fallback `@xterm/addon-canvas`) | §5.5 (no read-only rule since KONZEPT E-52) |
 | Markdown | `react-markdown` + `remark-gfm` (ADR-104: bare URLs and tables; no `rehype-raw`, `skipHtml: true`, links `rel="noopener noreferrer nofollow"` in a new tab, only `http(s):`/`mailto:` URLs; tables scroll in a focusable box of their own like code blocks) | chat outputs and whiteboards; plain texts (prompts, fallbacks, operation cards) link their bare URLs under the same rules |
 | Charts | `uplot` | monitoring, §9 |
 | Tests | Vitest, `@vitest/coverage-v8`, Playwright, `monocart-coverage-reports`, Testing Library | dev only |
@@ -373,7 +373,10 @@ overview with the list of its chosen tile, the composer, the subscriptions.
      of N" and, when one waits for a known one, the next release ("next release 14:05 (in 1 h 30 min)"). A
      subscription only to look at (`viewOnly`: no own sessions, no pool, no organization) counts in none of these: not
      in the net free, not in X or N, not among the unreadable ones, not in the next release; the line names them apart
-     ("2 view only"), and a provider with only such subscriptions shows no "usable now". This line is the ONE count of
+     ("2 view only"), and a provider with only such subscriptions shows no "usable now". A subscription whose record
+     does not verify (`unverifiable`, ADR-082 §9.14) counts in none of these either – it has no hub state and no need
+     in the browser – and the line names them apart ("1 not verifiable"); one the browser only cannot load now (the hub
+     or the own keys do not answer, or a log is missing) keeps its reading and the hub's need but counts as usable nowhere (ADR-091 §1). This line is the ONE count of
      the subscriptions on the platform (ADR-091 §3b): the counter "Subscriptions: n available · m used up" that stood
      right above it counted only the own subscription and the token files (`summary` of `GET /v1/orgs/{org}/quotas`)
      and is gone, with that `summary`;
@@ -382,7 +385,9 @@ overview with the list of its chosen tile, the composer, the subscriptions.
      as time of day and "in x h y min", a bar and "net x% free" – the product of the shares left of the counted windows
      (5 hours × week; a week per model does not count, ADR-081 §2; 50 % × 50 % = 25 %), 0 % while it is not usable. A
      subscription only to look at carries the mark "view only" in place of "usable" or "not usable", with what is left
-     and when it resets ("resets 14:05 (in 1 h 30 min)"), and is never marked red;
+     and when it resets ("resets 14:05 (in 1 h 30 min)"), and is never marked red. One that does not verify is named
+     "Subscription (not verifiable)" (never its sealed name), with "not verifiable (code)", that it is never usable and
+     offered to no session, and the error catalog's text of the code (§2.5);
   3. a click on a subscription opens its details: the counted windows one by one (5 hours and week; a token file its
      binding one), each with share left, a thinner bar and its reset as time of day and "in x h y min", and the source
      and age of its reading.
@@ -420,7 +425,10 @@ overview with the list of its chosen tile, the composer, the subscriptions.
   (`factors`), the windows that do not count, or the hub's used-up state with its release; a window's share as 100 %
   less the used share (free again after its reset); a total as the mean of the figures it counts, with each figure,
   the sum, the count and the subscriptions left out and why (`headlineParts`). The lines open and close with a button
-  (`aria-expanded`). The card, the page and their texts load lazily. The settings link the page.
+  (`aria-expanded`). A subscription whose record does not verify (`unverifiable`, ADR-082 §9.14) has no use, so
+  it is listed in "DFX Workspace" as "Subscription (not verifiable)" with its code, why and the error catalog's text
+  (§2.5), and counts in none of its figures (named apart, "1 not verifiable"; its (i) names it among the ones left
+  out). The card, the page and their texts load lazily. The settings link the page.
   **"Net free" over time** (SUB-HISTORY, ADR-091 §3c, 2026-12-02): at the very top of the page, above the switches and
   the categories, a line chart of the course of "net x% free" (`FreeChart`): one line per category and provider – the
   total its line in the category shows ("DFX Workspace · Claude", "View only · Claude") –, y the share left (0–100 %),
@@ -531,7 +539,7 @@ overview with the list of its chosen tile, the composer, the subscriptions.
   `approval` shows the question with "Approve" / "Decline" and an optional comment (a prompt starting with
   `Approved.` / `Declined.`, ADR-076 §8); `connection_missing` starts the GitHub connection (§8.1);
   `device_missing` leads admins to assigning a computer (§7.3), others see who can do it; `model_access_missing`
-  opens the model settings (§8.2); `credit_empty` says that the operator sets the balance and offers "Continue";
+  opens the model settings (§8.2); `credit_empty` says that DFX sets the balance and offers "Continue";
   `session_failed`, `guest_error`, `device_unreachable`, `no_capacity` offer "Try again" (a follow-up prompt starts a
   new main session); `device_failed` ("Interrupted – the computer failed" / "Unterbrochen – der Rechner ist
   ausgefallen", `blocked`, ADR-087) offers "Choose a computer automatically" (`PUT /v1/tasks/{task}/placement` with
@@ -654,8 +662,8 @@ workgroup uploads nothing again and re-sends the identical prompt.
   starts when one of them has room"); **waiting for a device** – `device_offline` ("The execution device is offline
   – the task starts as soon as it is back"), `no_device` ("No execution device is assigned to this workgroup" with
   the button "Assign a device" for admins, which assigns the first candidate as in §4.3 step 1, else "An admin of the
-  organization can assign one"), `platform_access_required` ("This organization has no execution device yet – the
-  operator has been notified"). A chosen device that is busy or offline says so with its name. **Interrupted**
+  organization can assign one"), `platform_access_required` ("This organization has no execution device yet – DFX
+  has been notified"). A chosen device that is busy or offline says so with its name. **Interrupted**
   (category `interrupted`, ADR-087) – `device_failed` ("Interrupted: the device failed – the task continues once the
   device is back or another suitable device can take it over"); "Choose automatically" only while the task is
   pinned to the failed device.
@@ -776,8 +784,8 @@ error code).
 
 Below the resume notice the task page shows the newest switch of the model access of one of its sessions (audit row
 `session.model_switched`, read from `GET /v1/orgs/{org}/audit?action=session.model_switched&task=`): "Model switched:
-Claude subscription → DFX access over OpenRouter (model) · used up until 14:05" (cause `exhausted` with or without
-the time, `unusable`, `released`; an operator subscription is named "operator subscription"). A session the platform continued after its access was renewed (cause `renewed`, HOT-26, ADR-092 §5) shows the quiet line "Access renewed – continuing (Claude subscription)" / "Zugang erneuert – weiter (Claude-Abo)" instead; a session that waits because no subscription covers its model (cause `model_unavailable`, ADR-081 §4 point 8) shows "Waiting: no subscription with access to <model> free" / "Wartet: kein Abo mit Zugang zu <Modell> frei". It is read when the page opens, when the task or its main session changes state and
+own subscription → DFX access over OpenRouter (model) · used up until 14:05" (cause `exhausted` with or without
+the time, `unusable`, `released`; the owner's own subscription is named "own subscription" / "eigenes Abo", the operator's pool "organization's subscription" / "Abo der Organisation"; no customer text says "operator" / "Betreiber"). A session the platform continued after its access was renewed (cause `renewed`, HOT-26, ADR-092 §5) shows the quiet line "Access renewed – continuing (own subscription)" / "Zugang erneuert – weiter (eigenes Abo)" instead; a session that waits because no subscription covers its model (cause `model_unavailable`, ADR-081 §4 point 8) shows "Waiting: no subscription with access to <model> free" / "Wartet: kein Abo mit Zugang zu <Modell> frei". It is read when the page opens, when the task or its main session changes state and
 after a reconnect; without a switch, or when the audit cannot be read, nothing is shown.
 
 ### 5.2a Claude Code (`/o/:org/t/:task?tab=terminal`, [E-43](../KONZEPT.md#e-43), [ADR-105](../adr/105-claude-code-view-as-task-default.md))
@@ -844,8 +852,8 @@ the look of Claude Code started locally.
 - **One input:** `ClaudeInput` docked at the bottom (`terminal.input`). Enter sends the same signed `prompt` as the
   chat; Shift+Enter and Alt+Enter start a line; Enter while an IME composes is the IME's; Esc anywhere interrupts the
   turn (`interrupt`). A refused send or control and "offline" are lines above the input (`⎿ …`, failures as alert).
-  Below it the status line (`claude.status`): the permission mode the platform runs Claude Code in ("⏵⏵ don't ask on",
-  not for a local session) and "esc to interrupt" while the session works, for writers; "ctrl+o to expand" for
+  Below it the status line (`claude.status`): the permission mode the platform runs Claude Code in ("⏵⏵ don't ask on")
+  and "esc to interrupt" while the session works, for writers; "ctrl+o to expand" for
   everyone. The spinner's time counts from the start of the running turn (`turnSince`: a waiting or withdrawn prompt
   does not restart it). The lines between the conversation and the input (start, spinner, model access, queued
   messages) take at most 40 % of the height and scroll on their own (`claude.above-input`), a labelled region a
@@ -858,21 +866,11 @@ the look of Claude Code started locally.
   (`claude.spinner`).
 - Readers see the protocol, no input, a quiet "You have read access" and the status line with "ctrl+o to expand".
 
-**Local sessions ([E-47](../KONZEPT.md#e-47), [ADR-308](../adr/308-local-agent-desktop-launcher.md) §8).** When the
-main session row says `local_session: true`, the session runs on its starter's own computer, which is no device (ADR-308
-second revision): the Sessions tab shows no device for it (`task.sessions.device.none`). The tab shows its text
-protocol like every other. While the session has not ended it takes no prompts; its starter writes text messages in
-the same input (`useComposer`: one `session.input` event per message, `core/sessions/input.ts`,
-`POST /v1/sessions/{id}/input`, at most 4096 characters, which the starter's agent - `agent-platform local bridge` -
-writes into the session with Enter) and sees
-`task.terminal.local-session.reopen` (`agent-platform local open <session>` reopens it locally); every other reader
-sees `task.terminal.local-session.read-only` and no input. The chat (§5.2) does the same with its composer
-(`chat.composer` with `data-local`, placeholder `task.chat.local-session.placeholder`, no files); every other reader
-sees `chat.local-session` instead of the composer. A local session that was not taken over is never silent: its
-`session.status` `failed` with `details {local: "not_adopted", cause}` is the chat row `task.chat.status.local_not_adopted`
-(Claude Code may still run in the terminal of the computer; the row names the cause and says to end it there and start
-a new session), and one whose starter's agent was silent for 10 minutes fails with `local_unreachable`. After the
-session ended the tabs are as for every task (a prompt starts a platform session).
+**Local sessions ([E-47](../KONZEPT.md#e-47), removed by [ADR-484](../adr/484-cloud-task-window.md)).** The web has no
+input of its own for a local session any more: an ended local session shows its text protocol like every other
+session (a stored `session.input` reads as a prompt, a stored `session.status` that was not taken over reads as its
+failure reason), and writers have the prompt input, whose prompt starts the task on the platform. The reasons
+`local_session_removed` and `local_unreachable` are said in words from the error catalog.
 
 ### 5.2b Details (`/o/:org/t/:task`, default and first tab, also `?tab=details`)
 
@@ -1090,9 +1088,11 @@ of its VM and **"Watch live"**, which opens the session's **Browser** tab. The o
 - the note that the free browser of the work VM (`workvm_browse` and scripts) is neither recorded nor live (E-09).
 
 
-- Tabs: **Terminal**, **Chat** (outputs of this session only), **Children**, **Browser** (§5.4b, KOR-44).
-- Terminal: `@xterm/xterm` with `disableStdin: true`, cursor hidden, no `onData`/`onKey`/`attachCustomKeyEventHandler`
-  handlers, no clipboard paste; selection + copy allowed. Size from the asciicast header (`cols`/`rows`, 160 × 48 by
+- Tabs: **Terminal**, **Chat** (outputs of this session only), **Children**, **Browser** (§5.4b, KOR-44). The Terminal
+  tab of a recorded terminal is gone with [E-46](../KONZEPT.md#e-46) (the session view shows the text log); the
+  description below is kept as it was built, and its read-only rules (no input, the label) are removed by
+  [E-52](../KONZEPT.md#e-52) (changed 2026-12-02): nothing forbids typing into a session's terminal any more.
+- Terminal: `@xterm/xterm`, cursor hidden; selection + copy allowed. Size from the asciicast header (`cols`/`rows`, 160 × 48 by
   default); `addon-fit` scales the font to the container width; on narrow screens the terminal scrolls horizontally
   instead of reflowing (no resize is ever sent).
 - Data: on open the newest page of `GET /v1/scopes/{wg}/events?session=…&kinds=session.terminal&before=…` (newest
@@ -1105,7 +1105,6 @@ of its VM and **"Watch live"**, which opens the session's **Browser** tab. The o
   output, at most 16 MiB: "Load earlier output" reads the previous page newest first; a time slider replays up to the
   chosen offset – at most 2 MiB from a chunk boundary – into an off-screen terminal, then shows it; playback
   1×/4×/16×).
-- An explicit label "Read-only view – prompts are entered in the chat" is always visible.
 - Main orchestrator on DFX hardware (KOR-57, `11-agent-access.md` §11, ADR-082 §6): for the task owner of a running
   (`working`, `idle`) main session the header asks `GET /v1/sessions/{id}/orchestrator` and offers "Make this session
   my main orchestrator" / "Diese Session als Hauptorchestrator" only when the hub says `available` (the owner's private
@@ -1194,9 +1193,9 @@ of its VM and **"Watch live"**, which opens the session's **Browser** tab. The o
   from `ref`, KOR-39; `device.needed` to admins: "Workgroup X in Y needs a computer – assign one", to the devices
   screen; `operator.request` to operators, account level: "Organization <id> has used up its credit and requests
   more" / "… waits for access to the platform's computers", ADR-079; `model.switched` to the task's owner: "Task Y:
-  model switched: Claude subscription → DFX access over OpenRouter because Claude subscription is used up until
-  14:05" from `ref` = `<from>:<to>:<until or empty>` (access values `subscription`, `operator` – "operator
-  subscription" –, `api_key`, `platform`; a malformed ref: "Task Y: model switched"), to the task, ADR-081 §5); click
+  model switched: own subscription → DFX access over OpenRouter (own subscription used up until 14:05)" from `ref` =
+  `<from>:<to>:<until or empty>` (access values `subscription` – "own subscription" / "eigenes Abo" –, `operator` –
+  "organization's subscription" / "Abo der Organisation" –, `api_key`, `platform`; a malformed ref: "Task Y: model switched"), to the task, ADR-081 §5); click
   marks read and navigates
   (`task.attention`: to the situation view entry); "Mark all read".
   The rows are a windowed list (ADR-086 §1): 100 rows at first, 50 more per "show older" or loaded page, at most 200
@@ -1353,7 +1352,7 @@ list open/used/revoked/expired (windowed, newest first, paged with "Load more", 
 
 Header control listing all orgs from `GET /v1/me` with decrypted names; switching changes the SSE `org` parameter and
 reconnects the stream. "Create organization" (non-private genesis with a new default workgroup) is available to
-every user; such an org cannot use platform devices until the operator grants platform access (ADR-026); the device
+every user; such an org cannot use platform devices until DFX grants platform access (ADR-026); the device
 screen says so. Private organizations are only created from a platform invitation.
 
 ### 7.6 Platform devices and VMs (`/platform/fleet`, `platform:admin`)
@@ -1438,7 +1437,11 @@ signing key" (`signing_key:true`, outcome shown). The screen **GitHub** of an or
 its company accounts by metadata only – no browser opens them (key model KM-35): "Company account of <org> ·
 connected <date>". Admins connect one (`github.connect` with `org_id` to a device of the organization; the browser
 seals the answered body under a fresh epoch of the organization's credential key for its devices and stores it with
-`PUT /v1/github-identities/{id}`), reconnect, remove it and set or clear the organization's default. The workgroup
+`PUT /v1/github-identities/{id}`), reconnect, remove it and set or clear the organization's default. One whose newest
+version a revoked agent wrote (its header's author, ADR-082 §9.14) stays listed and says "not verifiable
+(author_not_writer)": the devices refuse it, so no task, workgroup default or organization default offers it (a
+default it already is can be cleared, and the workgroup settings and the task's GitHub account say the same), until an
+admin reconnects it. The workgroup
 settings offer the workgroup's default (company accounts of its organization; admins and writers). The composer offers
 "GitHub account" (Automatic, own accounts, company accounts of the task's organization; `github_identity` of
 `POST /v1/tasks`); the task header shows the task's account and lets a writer change or clear it. The operations tab
@@ -1464,15 +1467,15 @@ English.
 - Preference (`auto`, `subscription`, `api_key`, `platform`) and model choice (`PUT /v1/me/settings`). Allowed model
   IDs per access kind come only from `GET /v1/config` (`models`); there is no build-time list. `platform` explains it is available only on DFX devices.
 - **Fallback** (KOR-50, [ADR-081](../adr/081-model-access-fallback-and-dfx-access-on-own-hardware.md) §1), saved with the same button: "Use DFX access when my own subscription is used
-  up" (`fallback.own_to_dfx`, default off; charged) and "Use DFX access over OpenRouter when the operator's
+  up" (`fallback.own_to_dfx`, default off; charged) and "Use DFX access over OpenRouter when the organization's
   subscriptions are used up" (`fallback.operator_to_platform`, default on). Not shown for a hub whose settings carry
   no `fallback` (an older release).
 - **Model access of the organization** (section `model-quotas`, ADR-081 §6; titled "Model access and quotas" before
   KOR-68): `GET /v1/orgs/{org}/quotas` of the
   active organization, named and chosen in place (below) – first the card "My subscriptions" of the home page, whose
   provider line is the one count of the subscriptions (ADR-091 §3b; the answer has no count of its own), the user's own
-  subscription (its windows, or "Not readable" honestly, with the last observed limit time), the operator's
-  subscriptions when the organization may use them (label, state, what is left of the binding window or "quota not
+  subscription (its windows, or "Not readable" honestly, with the last observed limit time), "The organization's
+  subscriptions" (the operator's pool) when the organization may use them (label, state, what is left of the binding window or "quota not
   readable", release or "used up until", last observed limit) and whether DFX access over OpenRouter is available.
   Shares here and in the section "My own subscription" are what is left, as on the page "My subscriptions"
   (`freePercent`, ADR-091 §3).
@@ -1502,10 +1505,12 @@ English.
 with status, address and note; "Add a subscription" (name, note, optionally "sign in through my mailbox" with an
 address) and "Log in now"/"Log in again" start `claude.login` with the subscription's ID on an online device that
 announced `subscriptions` – no device choice – and continue as the relay of the credentials section (link in a new
-tab, paste the code); "Name and note", "Use" (only measure, for sessions of the user's organizations, the operator
-pool for the role `operator`; an organization or the pool already chosen stays visible to be switched off), "Log out"
+tab, paste the code); "Name and note", "Use" (only measure, for sessions of the user's organizations, "The shared
+pool of DFX" for the role `operator`; an organization or the pool already chosen stays visible to be switched off), "Log out"
 (with the place to revoke the token at the provider) and "Remove" (with a confirmation; also for a record that does
-not open). The page "My subscriptions" (KOR-68) opens the same dialogs at "Add subscription" and at "Log in now" of a
+not verify). A record that does not verify says "Nicht prüfbar" with its code and the error catalog's text of it and
+offers only "Remove"; one whose author the logs do not name while a log of the user's organizations, or the platform
+log one of them needs, is missing is "Noch nicht geprüft" and offers nothing until it is checked (ADR-091 §1, ADR-082 §9.14). The page "My subscriptions" (KOR-68) opens the same dialogs at "Add subscription" and at "Log in now" of a
 further subscription that is not logged in or not readable. A login is started once per attempt; closing the dialog while it starts
 sends nothing more.
 
@@ -1918,7 +1923,6 @@ after the configuration check (`ui/app/boot.tsx`).
   Playwright (monocart), gate details in `07-testing.md`.
 - Playwright coverage per screen (web-level specs; full-chain scenarios in `07-testing.md`): invitation (user/platform,
   PRF/no PRF, cancel variants), login/unlock, recovery, passkey add/remove, first task countdown (on time, delayed,
-  offline), chat and controls, read-only rights, terminal follow/history and no-input assertion (keystrokes produce
-  no request), whiteboards and notify, notifications, members/rotation batch, workgroups, devices, GitHub connect,
+  offline), chat and controls, read-only rights, terminal follow/history, whiteboards and notify, notifications, members/rotation batch, workgroups, devices, GitHub connect,
   model settings, monitoring, audit, platform invites, security page, CSP-violation listener on every page, mobile
   viewports.

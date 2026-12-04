@@ -53,6 +53,7 @@ def approve_environment_deployments(
 ) -> list[dict[str, Any]]:
     """Approve allowlisted pending deployments after a fresh enforce pass."""
     from .a38_guard import (
+        PUBLIC_WAIVER,
         GuardError,
         _report_fingerprint,
         assess_pull,
@@ -70,6 +71,9 @@ def approve_environment_deployments(
         or not assessment.ok
         or assessment.status != "pass"
         or assessment.mode != "enforce"
+        # an environment may hold secrets: the public-repository waiver (no
+        # author report at all) never releases one (ADR-552)
+        or getattr(assessment, "write_ready_reason", "") == PUBLIC_WAIVER
     ):
         return []
 

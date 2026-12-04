@@ -80,7 +80,9 @@ async def check(request: PrecheckRequest) -> PrecheckResult:
             raise
         sha = ops.text(ops.obj(answer.data).get("sha"), ops.SHA_RE)
     modes = await keeps_modes(request)
-    return PrecheckResult(dedupe={"ref": sha}, data={"commit_sha": sha, "modes": modes})
+    # whether the repository is public: its tests run on GitHub Actions, never in a work VM (ADR-552)
+    public = info.get("private") is False
+    return PrecheckResult(dedupe={"ref": sha}, data={"commit_sha": sha, "modes": modes, "public": public})
 
 
 async def keeps_modes(request: PrecheckRequest) -> bool:

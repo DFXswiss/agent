@@ -584,6 +584,8 @@ class FileChange:
     additions: int
     deletions: int
     patch: str | None
+    previous: str | None = None
+    """The old path of a ``renamed`` file (GitHub's ``previous_filename``)."""
 
 
 NO_NEWLINE = "\\ No newline at end of file"
@@ -618,13 +620,31 @@ def unified_patch(old: list[str], new: list[str]) -> tuple[str | None, int, int]
 
 def diff_trees(objects: ObjectStore, old_tree: str, new_tree: str) -> list[FileChange]:
     """The changed files from `old_tree` to `new_tree`, by path (``added``, ``removed``, ``modified`` or ``changed``
-    for a mode change); binary files have no patch and count no lines."""
+    for a mode change); binary files have no patch and count no lines. A removed and an added file with the same
+    content are one ``renamed`` file with its ``previous`` path and no changed line, as GitHub reports an exact
+    rename (each removed path in path order takes the first added path with its blob); a rename that also changes the
+    content stays a removed and an added file here."""
     old = objects.files(old_tree)
     new = objects.files(new_tree)
     changes: list[FileChange] = []
+    renamed: dict[str, str] = {}
+    for gone in sorted(path for path in old if path not in new):
+        target = next(
+            (
+                path
+                for path in sorted(new)
+                if path not in old and path not in renamed and new[path].sha == old[gone].sha
+            ),
+            None,
+        )
+        if target is not None:
+            renamed[target] = gone
     for path in sorted(set(old) | set(new)):
         before, after = old.get(path), new.get(path)
-        if before == after:
+        if before == after or path in renamed.values():
+            continue
+        if path in renamed:
+            changes.append(FileChange(path, "renamed", new[path].sha, 0, 0, None, renamed[path]))
             continue
         if before is None:
             status = "added"

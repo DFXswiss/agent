@@ -221,7 +221,6 @@ def test_undelivered_control_of_a_session_without_one() -> None:
     now = datetime(2026, 12, 3, 17, 0, tzinfo=UTC)
     rows: list[Json] = [
         {},
-        {"session_id": "x", "local_session": True, "state": "stopping"},
         {"session_id": "x", "state": "idle"},
     ]
     for row in rows:

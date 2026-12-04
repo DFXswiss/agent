@@ -46,6 +46,7 @@ from .pr_guard_config import (
     evaluate_a38_scope,
     load_pr_guard_config,
     one_review_for,
+    public_ci_on_github,
 )
 from .readme_only import (
     GUARD_WORKFLOW_PATH,
@@ -2242,6 +2243,18 @@ def _docs_report_waiver(reason: str) -> bool:
     return reason in {"markdown-only change set", "guard-docs change set"}
 
 
+PUBLIC_WAIVER = "public repository"
+"""Author-report waiver of a public target whose trusted pr-guard.json sets `public_ci_on_github` (ADR-552): its tests
+and checks run on GitHub Actions, which stay required; an A38 local CI report would repeat them in a work VM. Like the
+docs waivers it never holds Ready through red CI, and it never releases a deployment environment."""
+
+
+def still_waived(reason: str, pull: PullSnapshot) -> bool:
+    """True when a waiver that does not depend on the author's rights still holds for the re-fetched `pull`: a public
+    target for `PUBLIC_WAIVER`. The docs waivers re-read the file inventory themselves."""
+    return reason == PUBLIC_WAIVER and pull.private is False
+
+
 def _draft_docs_waiver_pass(assessment: Assessment) -> bool:
     """True when a draft independently confirmed docs-report waiver pass (markdown-only and guard-docs)."""
     return (
@@ -2471,6 +2484,16 @@ def build_comment_body(assessment: Assessment) -> str:
                 "Autor-Local-CI-Report nicht erforderlich, weil der Diff nur "
                 "Markdown und/oder .github/workflows/a38-guard.yml ist."
             )
+        elif assessment.write_ready_reason == PUBLIC_WAIVER:
+            en_tail = (
+                "author local-CI report not required because the repository is "
+                "public; its GitHub checks are the evidence and stay required."
+            )
+            de_tail = (
+                "Autor-Local-CI-Report nicht erforderlich, weil das Repository "
+                "öffentlich ist; seine GitHub-Prüfungen sind der Nachweis und "
+                "bleiben Pflicht."
+            )
         else:
             en_tail = (
                 "author local-CI report not required because a write "
@@ -2518,6 +2541,10 @@ def build_comment_body(assessment: Assessment) -> str:
                 "- Publish: an author local-CI report is optional for this guard-docs waiver; "
                 "if posted, use the PR author's account and preserve the report block.\n"
                 if assessment.write_ready_reason == "guard-docs change set"
+                else
+                "- Publish: no author local-CI report for a public repository; its tests run on "
+                "GitHub Actions and those checks must pass on this head.\n"
+                if assessment.write_ready_reason == PUBLIC_WAIVER
                 else
                 "- Publish: an author local-CI report is optional for this write-collaborator waiver; "
                 "if posted, use the PR author's account and preserve the report block.\n"
@@ -2605,6 +2632,10 @@ def _status_bits(assessment: Assessment) -> None:
             elif _docs_report_waiver(assessment.write_ready_reason):
                 assessment.description = truncate_desc(
                     f"pass: {assessment.write_ready_reason}; A38 report not required"
+                )
+            elif assessment.write_ready_reason == PUBLIC_WAIVER:
+                assessment.description = truncate_desc(
+                    "pass: public repository; GitHub checks are the evidence"
                 )
             else:
                 assessment.description = truncate_desc(
@@ -3471,6 +3502,13 @@ def assess_pull(
     elif not write_ready and guard_docs_only:
         write_ready = True
         write_ready_reason = "guard-docs change set"
+    elif (
+        not write_ready
+        and snap.private is False
+        and public_ci_on_github(trusted.config)
+    ):
+        write_ready = True
+        write_ready_reason = PUBLIC_WAIVER
     assessment = assess_from_parts(
         pull=snap,
         policy=policy,
@@ -3798,7 +3836,10 @@ def publish_assessment(
                 ) and pull_is_guard_docs_only(
                     api, latest_pull.repo, latest_pull.number
                 )
-                if not still_ready and not docs_waiver:
+                public_waiver = still_waived(
+                    assessment.write_ready_reason, latest_pull
+                )
+                if not still_ready and not docs_waiver and not public_waiver:
                     raise GuardError(
                         "write-ready waiver changed before publish; retry assessment"
                     )

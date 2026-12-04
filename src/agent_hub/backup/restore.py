@@ -390,7 +390,9 @@ def read_file(connection: Connection, source: Source, file_index: int, tables: M
                     raise _file_invalid("row")
                 table = tables[value["table"]]
                 row = value["row"]
-                if not isinstance(row, dict) or tuple(row) != table.names:
+                # by name, not by position (ADR-504 section 4): two databases with the same migrations can hold the
+                # columns of a table in another order, and the file keeps the order of the exporting database
+                if not isinstance(row, dict) or set(row) != set(table.names):
                     raise _file_invalid("row")
                 index = order[table.name]
                 if index < position:
