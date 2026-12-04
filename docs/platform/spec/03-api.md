@@ -1192,7 +1192,7 @@ Result delivery: the runner writes `operation.result` (encrypted) via the outbox
 `operation_transition`, then answers the pending MCP call. For `duplicate` the runner returns the original
 operation's result (decrypted from its `operation.result` event) with `status:"duplicate"`. An original counts only
 when it belongs to the same workgroup and carries the duplicate's own dedupe tag (its local row's tag, or `dedupe_tag`
-of its `operation.result` event); any other original the hub names is never answered. If the original is not yet final, the MCP call waits for it within its wait time; otherwise it returns `status:"pending"` with `duplicate_of`, and `get_operation` on the original yields the result later.
+of its `operation.result` event); any other original the hub names is never answered. If the original is not yet final, the MCP call waits for it within its wait time; otherwise it returns `status:"pending"` with `duplicate_of`, and `get_operation` on the original yields the result later when the original ran on this device. A result without `dedupe_tag` (written by a runner before this rule) is no original: its duplicates stay `pending` with `duplicate_of` as long as the hub holds the dedupe slot.
 
 ## 10. Event bodies (inside the ciphertext)
 

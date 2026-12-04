@@ -7,6 +7,10 @@ audit per such result) and does not keep it. Until it is updated, on that runner
 - a commit a task created on an updated device is not among the task's commits (`results.task_commits`), so the formal
   check of a `github.push` or `github.rebase` of that commit, after the session moved to the older device, refuses it.
 
+On an updated runner, a result without the field (written before the update, or by an older runner) is no original:
+a duplicate of an operation that ran on another device with such a result stays `pending` with `duplicate_of` as long
+as the hub holds the dedupe slot (`get_operation` there does not know the original).
+
 Roll-out: update every runner of a workgroup.
 
 - `events/objects.json` `body_operation_result`: optional `dedupe_tag` (`common.json#/$defs/b64u_32`) in both
