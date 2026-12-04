@@ -5,9 +5,12 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
+
+import pytest
 
 from agent_platform import sessions
+from agent_platform.errors import PlatformError
 from agent_runner.crypto.ids import uuid7
 
 from .conftest import Tool
@@ -170,8 +173,9 @@ def test_task_overview(tool: Tool, hub: HubFake, account: User) -> None:
 
 
 def test_task_overview_counts_over_organizations_are_the_hubs(tool: Tool, hub: HubFake, account: User) -> None:
-    """HOME-TOTALS: over several organizations the tool shows the hub's counters (`GET /v1/me/tasks/counts`) and adds
-    nothing up; one organization keeps its own route."""
+    """HOME-TOTALS: over several organizations the tool shows the hub's counters of exactly the listed organizations
+    (`GET /v1/me/tasks/counts?org=…&org=…`) and adds nothing up; one organization keeps its own route; without an
+    organization nothing is listed and nothing counted."""
     org, wg, _device = assign_device(tool, hub, account)
     new_task(tool, wg)
     second = str(tool.run("org", "create", "--name", "Acme")[1]["org_id"])
@@ -179,8 +183,25 @@ def test_task_overview_counts_over_organizations_are_the_hubs(tool: Tool, hub: H
     assert sorted(counted["organizations"]) == sorted([org, second])
     assert counted["counts"]["total"] == 1
     assert counted["counts"]["by_overview"] == {"working": 0, "waiting": 0, "no_agent": 0}
-    asked = [request.path for request in hub.requests if request.path.endswith("/tasks/counts")]
-    assert asked[-1] == "/v1/me/tasks/counts"
+    asked = [request for request in hub.requests if request.path.endswith("/tasks/counts")]
+    assert asked[-1].path == "/v1/me/tasks/counts"
+    assert asked[-1].lists["org"] == counted["organizations"]
+    # an organization of the user that the tool does not list (here: left out of `GET /v1/me`) counts nowhere
+    third = str(tool.run("org", "create", "--name", "Beta")[1]["org_id"])
+    hidden = uuid7()
+    row = hub.tasks[next(iter(hub.tasks))]["task"]
+    hub.tasks[hidden] = {"task": {**row, "task_id": hidden, "wg_id": hub.orgs[third].log.state.default_wg}}
+
+    def without_third(body: Any, request: Any) -> tuple[int, Any]:
+        me = hub.r_me(request, body)[1]
+        return 200, {**me, "orgs": [item for item in me["orgs"] if item["org_id"] != third]}
+
+    hub.hooks[("GET", "/v1/me")] = without_third
+    assert tool.run("task", "overview")[1]["counts"]["total"] == 1
+    asked = [request for request in hub.requests if request.path.endswith("/tasks/counts")]
+    assert sorted(asked[-1].lists["org"]) == sorted([org, second])
+    del hub.hooks[("GET", "/v1/me")]
+    assert tool.run("task", "overview")[1]["counts"]["total"] == 2
     hub.hooks[("GET", "/v1/me/tasks/counts")] = lambda body, request: (
         200,
         {**hub.r_me_task_counts(request, body)[1], "by_overview": {"working": 1}, "total": 7},
@@ -194,14 +215,16 @@ def test_task_overview_counts_over_organizations_are_the_hubs(tool: Tool, hub: H
     assert [request.path for request in hub.requests if request.path.endswith("/tasks/counts")][-1] == (
         f"/v1/orgs/{org}/tasks/counts"
     )
-    # an answer of `GET /v1/me` without organizations: the counters are still the hub's, over its memberships
+    # without an organization nothing is listed and nothing counted, and the hub is not asked
+    before = len([request for request in hub.requests if request.path.endswith("/tasks/counts")])
     hub.hooks[("GET", "/v1/me")] = lambda body, request: (200, {**hub.r_me(request, body)[1], "orgs": []})
     alone = tool.run("task", "overview")[1]
-    assert (alone["organizations"], alone["counts"]["total"]) == ([], 1)
-    assert tool.run("task", "overview", "--state", "asleep")[1]["error"] == "invalid_argument"
-    assert [request.path for request in hub.requests if request.path.endswith("/tasks/counts")][-1] == (
-        "/v1/me/tasks/counts"
-    )
+    assert (alone["organizations"], alone["tasks"], alone["counts"]["total"]) == ([], [], 0)
+    assert alone["counts"]["by_status"] == {"todo": 0, "inProgress": 0, "completed": 0}
+    assert len([request for request in hub.requests if request.path.endswith("/tasks/counts")]) == before
+    for query in (sessions.Dashboard(state="asleep"), sessions.Dashboard(order="loudest")):
+        with pytest.raises(PlatformError, match="invalid_argument"):
+            sessions.task_overview(cast(Any, None), query)
 
 
 def test_search_text() -> None:

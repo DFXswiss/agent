@@ -1,7 +1,7 @@
 // The counters of the task dashboard (ADR-108 section 1): the open tasks in the start page's tiles (the situations,
 // HOT-53), and per status and per urgency the number of tasks of the shown
-// organizations under the hub filters of the list (`core/tasks/counts.ts`; over several organizations summed by the
-// hub, HOME-TOTALS). A click on a counter sets that filter, a
+// organizations under the hub filters of the list (`core/tasks/counts.ts`; over several shown organizations counted by
+// the hub, HOME-TOTALS). A click on a counter sets that filter, a
 // click on the chosen one clears it. They load again when a filter changes, when a row of the shown workgroups appears
 // or changes its state, status or urgency (a live row frame), and after a reconnect (KOR-11).
 import { useEffect, useMemo, useState } from 'react';
@@ -19,8 +19,8 @@ interface Loaded {
   readonly failed: boolean;
 }
 
-/** The counters of `orgs` for the list key `filter` (one workgroup: `wg`): of one org its own, of several the hub's sum
- *  over every org of the user, of none zero; null until the first answer. */
+/** The counters of the shown `orgs` for the list key `filter` (one workgroup: `wg`): of one org its own, of several the
+ *  hub's count over exactly these, of none zero; null until the first answer. */
 export function useTaskCounts(
   orgs: readonly string[],
   filter: string | null,
@@ -38,10 +38,7 @@ export function useTaskCounts(
   useEffect(() => {
     let current = true;
     const orgs = key === '' ? [] : key.split(',');
-    const load =
-      orgs.length === 0
-        ? Promise.resolve(NO_COUNTS)
-        : loadCounts(app.tasks, orgs.length === 1 ? orgs[0]! : null, filter, wg);
+    const load = orgs.length === 0 ? Promise.resolve(NO_COUNTS) : loadCounts(app.tasks, orgs, filter, wg);
     load.then(
       (counts) => {
         if (current) setLoaded({ counts, failed: false });

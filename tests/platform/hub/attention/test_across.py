@@ -18,6 +18,7 @@ import pytest
 from agent_hub.attention import read
 from tests.platform.contracts.harness import CONTRACTS
 from tests.platform.hub.attention.support import Situation
+from tests.platform.hub.orgs.support import new_id
 
 SHARED = CONTRACTS / "fixtures/api/me-attention-summary.response/valid/two-orgs.json"
 NO_ORG = CONTRACTS / "fixtures/api/me-attention-summary.response/valid/no-org.json"
@@ -83,7 +84,7 @@ def test_a_malformed_since_of_the_summary_across_orgs_is_refused(situation: Situ
     assert response.json() == {"error": "request_invalid", "detail": {"pointers": ["/since"]}}
 
 
-def _counts(actor: Any, path: str, **params: str) -> dict[str, Any]:
+def _counts(actor: Any, path: str, **params: Any) -> dict[str, Any]:
     response = actor.browser.get(path, params=params)
     assert response.status_code == 200, response.text
     return dict(response.json())
@@ -103,12 +104,30 @@ def test_the_dashboard_counts_across_orgs_are_the_sum_of_each_org(situation: Sit
     assert _counts(situation.scene.world.user(), "/v1/me/tasks/counts")["total"] == 0
 
 
+def test_the_dashboard_counts_across_orgs_cover_only_the_named_orgs(situation: Situation) -> None:
+    """The client names the orgs it shows (`org`, repeated): the hub counts those of the caller's memberships; an org
+    the caller is no member of counts nowhere."""
+    newer = _scene(situation)
+    writer = situation.scene.writer
+    desk = _counts(writer, f"/v1/orgs/{situation.desk.org}/tasks/counts", status="todo")
+    assert _counts(writer, "/v1/me/tasks/counts", org=[situation.desk.org], status="todo") == desk
+    assert _counts(writer, "/v1/me/tasks/counts", org=[newer, new_id()])["total"] == 4
+    assert _counts(writer, "/v1/me/tasks/counts", org=[newer, situation.desk.org])["total"] == 6
+    assert _counts(situation.scene.reader, "/v1/me/tasks/counts", org=[newer])["total"] == 0
+
+
 @pytest.mark.parametrize(
     ("params", "pointer"),
-    [({"state": "asleep"}, "/state"), ({"situation": "closed"}, "/situation"), ({"assignee": "x"}, "/assignee")],
+    [
+        ({"state": "asleep"}, "/state"),
+        ({"situation": "closed"}, "/situation"),
+        ({"assignee": "x"}, "/assignee"),
+        ({"org": ["x"]}, "/org"),
+        ({"org": [new_id() for _ in range(101)]}, "/org"),
+    ],
 )
 def test_malformed_dashboard_counts_across_orgs_are_refused(
-    situation: Situation, params: dict[str, str], pointer: str
+    situation: Situation, params: dict[str, Any], pointer: str
 ) -> None:
     response = situation.scene.reader.browser.get("/v1/me/tasks/counts", params=params, extensions=NOT_CONTRACT)
     assert response.status_code == 400, response.text

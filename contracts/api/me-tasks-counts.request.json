@@ -5,6 +5,15 @@
   "description": "query parameters: the filters of the task dashboard (ADR-108 section 1) as in GET /v1/orgs/{org}/tasks/counts; one workgroup is a question to that org's route (HOME-TOTALS)",
   "type": "object",
   "properties": {
+    "org": {
+      "type": "array",
+      "description": "repeated: only these organizations among the caller's active memberships (the ones a client shows); an organization the caller is no member of counts nowhere; absent: every organization of the caller",
+      "items": {
+        "$ref": "../common.json#/$defs/uuid"
+      },
+      "minItems": 1,
+      "maxItems": 100
+    },
     "state": {
       "$ref": "../common.json#/$defs/task_state"
     },

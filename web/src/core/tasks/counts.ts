@@ -1,8 +1,8 @@
 // The counters of the task dashboard (ADR-108 section 1): per status, per urgency and per situation of the open tasks
 // (the start page's tiles, HOT-53: the same numbers there, here and in `task overview`) the number of tasks of the
 // readable
-// workgroups: of one organization from `GET /v1/orgs/{org}/tasks/counts`, of several from `GET /v1/me/tasks/counts`,
-// which the hub sums over every organization of the user (HOME-TOTALS, rule E-57). The hub filters of the list
+// workgroups: of one organization from `GET /v1/orgs/{org}/tasks/counts`, of several from `GET /v1/me/tasks/counts`
+// with the shown organizations (`org` repeated), which the hub counts (HOME-TOTALS, rule E-57). The hub filters of the list
 // apply (state, person, topic; one workgroup); each group of counters ignores its own filter, so a click on a counter
 // gives that many rows. The sealed filters (title search, "only mine", GitHub organisation and repository) narrow only
 // the list, never the counters.
@@ -34,26 +34,28 @@ const countsOf = (value: unknown, names: readonly string[]): Record<string, numb
     ? Object.fromEntries(names.map((name) => [name, value[name] as number]))
     : null;
 
-/** The request target of one organization's counters for the list key `filter` (and one workgroup, `wg`), or with
- *  `org` null of the counters over every organization of the user (`wg` null then). */
-export function countsTarget(org: string | null, filter: string | null, wg: string | null): string {
+/** The request target of the counters of the shown organizations `orgs` (at least one) for the list key `filter` (and
+ *  one workgroup, `wg`, of a single organization): one organization's route, or for several the hub's count over
+ *  exactly these (`org` repeated). */
+export function countsTarget(orgs: readonly string[], filter: string | null, wg: string | null): string {
   const params = new URLSearchParams();
+  if (orgs.length > 1) for (const org of orgs) params.append('org', org);
   filterParams(filter, params, false);
   if (wg !== null) params.set('wg', wg);
-  const target = org === null ? '/v1/me/tasks/counts' : `/v1/orgs/${encodeURIComponent(org)}/tasks/counts`;
+  const target = orgs.length > 1 ? '/v1/me/tasks/counts' : `/v1/orgs/${encodeURIComponent(orgs[0]!)}/tasks/counts`;
   const query = params.toString();
   return query === '' ? target : `${target}?${query}`;
 }
 
-/** One organization's counters, or with `org` null those over every organization of the user as the hub counts them
- *  (HOME-TOTALS); `unavailable` for an answer of another form. */
+/** The counters of the shown organizations as the hub counts them (HOME-TOTALS: the client adds nothing up);
+ *  `unavailable` for an answer of another form. */
 export async function loadCounts(
   context: Pick<TasksContext, 'client'>,
-  org: string | null,
+  orgs: readonly string[],
   filter: string | null,
   wg: string | null,
 ): Promise<TaskCounts> {
-  const body = await context.client.request('GET', countsTarget(org, filter, wg));
+  const body = await context.client.request('GET', countsTarget(orgs, filter, wg));
   if (!isRecord(body) || !isCount(body.total)) throw new HubError('unavailable', 200);
   const byStatus = countsOf(body.by_status, STATUSES);
   const byUrgency = countsOf(body.by_urgency, URGENCIES);

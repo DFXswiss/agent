@@ -113,6 +113,8 @@ class Request:
     user: str | None
     agent: str | None
     raw: bytes
+    lists: dict[str, list[str]] = field(default_factory=dict)
+    """Every value of each query parameter (`query` keeps the first; a repeated parameter such as `org`)."""
 
 
 class HubFake:
@@ -469,7 +471,7 @@ class HubFake:
                 if row.state == "confirmed" and (method, parts.path) not in CONFIRMED_ROUTES:
                     return 403, {"error": "forbidden"}, signed
             body = json.loads(raw) if raw else None
-            request = Request(method, parts.path, query, user, agent, raw)
+            request = Request(method, parts.path, query, user, agent, raw, parse_qs(parts.query))
             self.requests.append(request)
             hook = self.hooks.get((method, parts.path))
             if hook is not None:
@@ -978,12 +980,13 @@ class HubFake:
         return 200, {"by_status": by_status, "by_urgency": by_urgency, "total": len(rows)}
 
     def r_me_task_counts(self, request: Request, body: Any) -> tuple[int, Any]:
-        """`GET /v1/me/tasks/counts` (HOME-TOTALS): the dashboard counters over every org of the user, as the hub
-        counts them."""
+        """`GET /v1/me/tasks/counts` (HOME-TOTALS): the dashboard counters over every org of the user, or of the orgs
+        `org` names among them, as the hub counts them."""
+        named = request.lists.get("org")
         each = [
             self.r_task_counts(request, body, org.id)[1]
             for org in self.orgs.values()
-            if org.log.state.member(cast(str, request.user)) is not None
+            if org.log.state.member(cast(str, request.user)) is not None and (named is None or org.id in named)
         ]
         groups = {"by_status": ("todo", "inProgress", "completed"), "by_urgency": ("low", "normal", "high", "urgent")}
         return 200, {

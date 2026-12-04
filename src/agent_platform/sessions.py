@@ -22,8 +22,8 @@
   account; the hub's `owner_id` is ignored) and the ticket fields of ADR-107. Status, urgency, person and topic filter
   at the hub; `--mine` (the owner or the person of the owning agent account), `--search`, GitHub organisation and
   repository here because they are sealed. `counts` are the hub's counters per status and urgency
-  (`GET /v1/orgs/{org}/tasks/counts` of one organization; over several `GET /v1/me/tasks/counts`, summed by the hub,
-  HOME-TOTALS).
+  (`GET /v1/orgs/{org}/tasks/counts` of one organization; over several `GET /v1/me/tasks/counts` with exactly the
+  listed organizations, counted by the hub, HOME-TOTALS; without an organization none).
 """
 
 from __future__ import annotations
@@ -305,16 +305,24 @@ def _org_rows(account: Account, org: str, wgs: list[str], query: Dashboard) -> l
 
 
 def _counts(account: Account, orgs: list[str], query: Dashboard) -> dict[str, Any]:
-    """The hub's counters for the hub filters: of one organization `GET /v1/orgs/{org}/tasks/counts`, of several (or
-    none) `GET /v1/me/tasks/counts`, which the hub counts over every organization of the user (HOME-TOTALS, rule E-57:
-    the tool adds nothing up)."""
-    query_text = tickets.list_query(account, orgs[0], query.filters) if orgs else ""
-    params = dict(parse_qsl(query_text.lstrip("&")))
+    """The hub's counters of the listed organizations `orgs` for the hub filters: of one
+    `GET /v1/orgs/{org}/tasks/counts`, of several `GET /v1/me/tasks/counts` with exactly these (`org` repeated), which
+    the hub counts (HOME-TOTALS, rule E-57: the tool adds nothing up); none lists no task and counts none."""
+    if not orgs:
+        return {
+            "by_status": dict.fromkeys(tickets.STATUSES, 0),
+            "by_urgency": dict.fromkeys(tickets.URGENCIES, 0),
+            "by_overview": dict.fromkeys(OVERVIEW_KEYS, 0),
+            "total": 0,
+        }
+    pairs = [("org", org) for org in orgs] if len(orgs) > 1 else []
+    params = dict(parse_qsl(tickets.list_query(account, orgs[0], query.filters).lstrip("&")))
     state = None if query.state == OPEN else query.state  # the counters cover every task state but closed alike
     params.update({**({"state": state} if state else {}), **({"wg": query.wg} if query.wg else {})})
     path = f"/v1/orgs/{segment(orgs[0])}/tasks/counts" if len(orgs) == 1 else "/v1/me/tasks/counts"
+    pairs += list(params.items())
     # no bare "?" without parameters: the signed target must be the path alone then
-    answer = account.call("GET", path + (f"?{urlencode(params)}" if params else ""))
+    answer = account.call("GET", path + (f"?{urlencode(pairs)}" if pairs else ""))
     if not all(isinstance(answer.get(name), dict) for name in ("by_status", "by_urgency")):
         raise unverified("response_invalid")
     # the open tasks per overview of the start page (an older hub answers none: zero)

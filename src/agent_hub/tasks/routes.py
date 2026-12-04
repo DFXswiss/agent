@@ -12,8 +12,8 @@ captures a task without an agent, `PUT /v1/tasks/{task}/fields` changes status, 
 (`agent_hub.tasks.fields`), and the task list filters by them. `POST /v1/device/pr-outcomes` (`device:session`,
 HOT-53): the device reports what became of the pull requests its sessions opened, and the system books a task whose
 pull requests all ended as completed (`agent_hub.tasks.completion`). The counters of the task dashboard (ADR-108
-section 1) come per org (`GET /v1/orgs/{org}/tasks/counts`) and over every org of the caller
-(`GET /v1/me/tasks/counts`, rule E-57: counted once by the hub).
+section 1) come per org (`GET /v1/orgs/{org}/tasks/counts`) and over every org of the caller or the orgs it names
+(`GET /v1/me/tasks/counts?org=…&org=…`, rule E-57: counted once by the hub).
 """
 
 from __future__ import annotations
@@ -25,6 +25,7 @@ from datetime import datetime
 from typing import Annotated, Any, Literal, cast
 from uuid import UUID
 
+from fastapi import Query
 from pydantic import BaseModel, ConfigDict, Field, StrictBool, StringConstraints
 
 from agent_hub.agents.identity import actor
@@ -326,9 +327,26 @@ async def task_counts(
     return await asyncio.to_thread(work, context, user, path_id(org))
 
 
-def _counts_across(context: HubContext, user: UUID, *, state: str | None, ticket: read.TicketFilter) -> dict[str, Any]:
+ORGS_MAX = 100
+"""The organizations one `GET /v1/me/tasks/counts` names at most (`org`, repeated)."""
+
+
+def _org_filter(org: list[str] | None) -> set[UUID] | None:
+    """The organizations of the repeated `org` (None without one; `request_invalid` at `/org` for a malformed ID or
+    more than `ORGS_MAX`)."""
+    if org is None:
+        return None
+    if len(org) > ORGS_MAX:
+        raise HubError("request_invalid", detail={"pointers": ["/org"]})
+    return {body_id(value, "/org") for value in org}
+
+
+def _counts_across(
+    context: HubContext, user: UUID, *, orgs: set[UUID] | None, state: str | None, ticket: read.TicketFilter
+) -> dict[str, Any]:
     with context.pool.connection() as connection:
-        readable = [wg for org in member_orgs(connection, user) for wg in readable_workgroups(connection, org.id, user)]
+        members = [found.id for found in member_orgs(connection, user) if orgs is None or found.id in orgs]
+        readable = [wg for org in members for wg in readable_workgroups(connection, org, user)]
         return read.count_tasks(connection, readable, state=state, ticket=ticket)
 
 
@@ -337,6 +355,7 @@ async def task_counts_across(
     context: Context,
     principal: CurrentPrincipal,
     *,
+    org: Annotated[list[str] | None, Query()] = None,
     state: str | None = None,
     status: str | None = None,
     urgency: str | None = None,
@@ -345,13 +364,15 @@ async def task_counts_across(
     overview: str | None = None,
     situation: str | None = None,
 ) -> dict[str, Any]:
-    """The counters of the task dashboard over the readable workgroups of every org of the caller (E-57: the hub
-    counts them once instead of each client summing one answer per org)."""
+    """The counters of the task dashboard over the readable workgroups of every org of the caller, or of the orgs
+    `org` names among them (the orgs a client shows; others count nowhere) - E-57: the hub counts them once instead of
+    each client summing one answer per org."""
+    orgs = _org_filter(org)
     if state is not None and state not in TASK_STATES:
         raise HubError("request_invalid", detail={"pointers": ["/state"]})
     ticket = _ticket_filter(status, urgency, assignee, topic, overview=overview, situation=situation)
     user = cast(UUID, principal.principal_id)
-    work = functools.partial(_counts_across, state=state, ticket=ticket)
+    work = functools.partial(_counts_across, orgs=orgs, state=state, ticket=ticket)
     return await asyncio.to_thread(work, context, user)
 
 

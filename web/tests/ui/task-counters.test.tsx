@@ -1,6 +1,7 @@
 // U-WEB-ui-tasks (dashboard counters, ADR-108 section 1, HOME-TOTALS): `useTaskCounts` asks one organization's route
-// for one organization and the hub's counters over every organization (`GET /v1/me/tasks/counts`) for several – it adds
-// nothing up –, shows zero without an organization, and drops an answer that arrives after the organizations changed.
+// for one organization and the hub's counters over exactly the shown organizations (`GET /v1/me/tasks/counts?org=…`)
+// for several – it adds nothing up –, shows zero without an organization, and drops an answer that arrives after the
+// organizations changed.
 import { renderHook, waitFor } from '@testing-library/react';
 import type { ReactNode } from 'react';
 import { describe, expect, it } from 'vitest';
@@ -57,7 +58,7 @@ describe('useTaskCounts', () => {
     expect(counted(t).map((call) => call.target)).toEqual([
       '/v1/orgs/a/tasks/counts',
       '/v1/orgs/b/tasks/counts',
-      '/v1/me/tasks/counts',
+      '/v1/me/tasks/counts?org=a&org=b',
     ]);
     // the late answers of the single organizations change nothing, neither a success nor a failure
     pending[0]!.resolve({ ...ANSWER, total: 1 });
