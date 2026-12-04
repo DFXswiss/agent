@@ -188,9 +188,11 @@ A move therefore uses a request of its own:
      (`prompts.py:295`), and the prompt of a cut turn is not pending but in the separate list `route` keeps for it
      (`prompts.py:172-173`). For an end with `cut`, `redeliver_event_id` is set to `prompt_event_id` before routing,
      so a plain cut with nothing else pending creates exactly one next session. The hub takes `cut` and
-     `prompt_event_id` from the device's own answer, not from its mark: the device names both in
-     `session.release {outcome: "cutting"}` and in its `stopped`/`device_short` end of a cut session, so a cut whose
-     answer arrives after the timeout of step 5 is repeated as well. The session is created after the last carried
+     `prompt_event_id` from the device's own answer, not from its mark: the device names both in the
+     `stopping`/`device_short` transition of a cut session (the first thing the hub learns of the cut), in
+     `session.release {outcome: "cutting"}` and in its `stopped`/`device_short` end, so a cut whose answer arrives
+     after the timeout of step 5, and a cut whose device fails after the `stopping` transition reached the hub, are
+     repeated as well. The session is created after the last carried
      prompt, and `triggered_by` is the author of the first carried one (today both are taken from the pending prompts,
      `prompts.py:298` and `:316`);
    - its two guards stay as they are: none for a task that was closed meanwhile (`prompts.py:275`) or after a
@@ -485,8 +487,9 @@ switch `AGENT_HUB_CAPACITY_MOVE` stays off until 5 is merged (decided 2026-12-04
 and test runs can go elsewhere as well.
 
 1. Contracts (hub first): the release request with `cut` and `prompt_event_id`, the item `session.release` with the
-   outcomes `releasing`, `cutting` (with `prompt_event_id`) and `busy`, the transition reason `device_short` (the end
-   of a cut session names `cut` and `prompt_event_id`), `cut` on the session row and on the `failovers` entry of the
+   outcomes `releasing`, `cutting` (with `prompt_event_id`) and `busy`, the transition reason `device_short` (the
+   `stopping` transition and the end of a cut session name `cut` and `prompt_event_id`), `cut` on the session row and on
+   the `failovers` entry of the
    device state, the listing of a child for another
    device and the routed child prompt with its acceptance, the handover of a test run with its workspace copy and of a
    CI check (`ci.handover`), the audit row `task.moved`.
@@ -530,7 +533,8 @@ and test runs can go elsewhere as well.
    class), and an operation that arrives while the mark is set fails its registration and is not counted; a task
    with a child on another device that works, has a running job or has an instruction not yet accepted is neither
    released nor cut; a plain cut with no other prompt pending creates exactly one next session, on the target; a late
-   `cutting` and its end after the timeout still repeat `prompt_event_id` exactly once, with `failover_of` and `cut`; a
+   `cutting` and its end after the timeout still repeat `prompt_event_id` exactly once, with `failover_of` and `cut`,
+   and so does a device failure after only the `stopping` transition of a cut reached the hub; a
    next attempt of a refused start keeps `cut`; the hub's check is a pre-filter and a lagging outbox does not let an
    operation of the turn pass (the device refuses the cut); a
    turn that cannot be cut, also after `busy`, moves right after its end without cooldown; no cooldown after `busy`
