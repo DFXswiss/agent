@@ -126,7 +126,7 @@ const SITUATION_HINT: Readonly<Record<string, Hint>> = {
   paused: () => ({ category: 'blocked', reason: 'quota_wait' }),
   result: () => ({ category: 'done', reason: 'idle' }),
   todo: () => ({ category: 'done', reason: 'unstarted' }),
-  working: (row) => ({ category: 'working', reason: WORKING_PHASE[row.state] ?? '' }),
+  // the situation `working` is the overview `working`, which `overviewHint` answers before this table
 };
 
 /** The phase of `working` a task row tells by itself (the start before the agent works). */
