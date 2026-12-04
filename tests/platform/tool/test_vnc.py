@@ -2,9 +2,9 @@
 identity takes a screen over, the tunnel is listened for on the loopback only, the viewer is started by the tool with
 the port only (Screen Sharing on macOS, `vncviewer`; port and password on stderr), only the local connection that
 answers the one-time password in the tool's RFB handshake is joined and the tool authenticates to the device's server,
-the device's records are opened with the key of the `vnc` step, `needs_human` opens the connection by itself and the
-login is followed again afterwards; the responses of `vnc.open` and the new login step are checked like every
-response."""
+the tunnel is read (and the hub's pings answered) while the person types, the device's records are opened with the
+key of the `vnc` step, `needs_human` opens the connection by itself and the login is followed again afterwards; the
+responses of `vnc.open` and the new login step are checked like every response."""
 
 from __future__ import annotations
 
@@ -18,11 +18,14 @@ from types import SimpleNamespace
 from typing import Any, cast
 
 import pytest
+from websockets.asyncio.server import ServerConnection, serve
+from websockets.exceptions import ConnectionClosed
 
 from agent_platform import devicereq, subscriptions, vnc
 from agent_platform.errors import PlatformError
 from agent_platform.hub import AgentClient
 from agent_platform.vnc import vnc_response
+from agent_platform.wsclient import connect as websocket_connect
 from agent_runner.crypto.encoding import b64u_encode
 from agent_runner.crypto.ids import uuid7
 from agent_runner.vnc.tunnel import DEVICE, SocketClosed, Tunnel, new_key
@@ -558,6 +561,54 @@ def test_a_device_server_that_refuses_the_tools_handshake_is_refused_to_the_view
     if device is not None:
         assert len(device.received) == sent
         assert not device.authenticated
+
+
+def test_the_tunnel_is_read_while_the_person_types_so_the_hubs_pings_are_answered() -> None:
+    """A hub that pings every 0.1 s and closes a connection whose pong is 0.1 s late, reached with the tool's own
+    WebSocket client; the person answers the password after 0.6 s and is joined."""
+    device = Device()
+    request = uuid7()
+    seen: list[bytes] = []
+
+    async def hub(connection: ServerConnection) -> None:
+        async with device.connect("ws://hub.test/v1/vnc/" + request, {}) as end:
+
+            async def down() -> None:
+                with contextlib.suppress(ConnectionClosed):
+                    while True:
+                        await connection.send(await end.recv())
+
+            downstream = asyncio.ensure_future(down())
+            try:
+                async for record in connection:
+                    await end.send(record)
+            finally:
+                downstream.cancel()
+
+    def typing(port: int) -> str:
+        async def view() -> None:
+            await asyncio.sleep(0.6)
+            reader, writer = await asyncio.open_connection(vnc.HOST, port)
+            try:
+                seen.append(await rfb_viewer(reader, writer, PASSWORD))
+            finally:
+                writer.close()
+
+        VIEWS.append(asyncio.ensure_future(view()))
+        return "viewer-double"
+
+    async def main() -> str:
+        VIEWS.clear()
+        async with serve(hub, vnc.HOST, 0, ping_interval=0.1, ping_timeout=0.1) as server:
+            port = next(iter(server.sockets)).getsockname()[1]
+            url = f"ws://{vnc.HOST}:{port}/v1/vnc/{request}"
+            result = await vnc.bridge(url, {}, KEY, request, PASSWORD, opener=typing, connect=websocket_connect)
+            await asyncio.gather(*VIEWS)
+            return result
+
+    assert asyncio.run(main()) == "peer_closed"
+    assert seen == [OK + b"hello"]
+    assert device.authenticated
 
 
 def test_the_client_upgrade_is_signed_and_needs_a_direct_hub(monkeypatch: pytest.MonkeyPatch) -> None:

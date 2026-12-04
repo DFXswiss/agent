@@ -18,10 +18,10 @@ will keinen link, ich will dass du alles erledigst und wenn ich eingreifen muss 
    with a fresh challenge of the tool); a connection that does not answer the one-time password is refused and
    closed, and the listener waits on. The tool opens the hub's tunnel at once (`GET /v1/vnc/{request}`, signed; the
    records are encrypted with the key of step 3, `agent_runner.vnc.tunnel`), so the device is paired while the person
-   types the password. The first connection that answers it is joined with the tunnel: the tool authenticates to the
-   device's VNC server with the same password (`authenticate`) and only then tells the viewer that it was accepted;
-   no further local connection is accepted. The command returns when the connection
-   ends: the check passed (`ended`), idle, closed by the viewer, or the request's time ran out; the result names the
+   types the password; the tool reads the tunnel meanwhile, so its socket answers the hub's pings. The first
+   connection that answers the password is joined with the tunnel: the tool authenticates to the device's VNC server
+   with the same password (`authenticate`) and only then tells the viewer that it was accepted; no further local
+   connection is accepted. The command returns when the connection ends: the check passed (`ended`), idle, closed by the viewer, or the request's time ran out; the result names the
    device's reason.
 
 `take_over` is the same for a login the tool follows itself (`subscriptions add|login --vnc`): when the device answers
@@ -128,22 +128,60 @@ def refuse(writer: asyncio.StreamWriter) -> None:
 
 
 class DeviceStream:
-    """The device's RFB stream inside the tunnel while the tool authenticates to it; `splice` takes over afterwards
-    with the same `tunnel` (its record numbers go on)."""
+    """The device's RFB stream inside the tunnel while the person types the password (`hold`) and while the tool
+    authenticates to it (`read`, `send`); `splice` takes over afterwards with the same `tunnel` (its record numbers go
+    on). The socket is read all the time, so it answers the hub's pings (inside `recv`)."""
 
     def __init__(self, socket: Socket, tunnel: Tunnel) -> None:
         self.socket = socket
         self.tunnel = tunnel
         self.buffer = b""
+        self.receiving: asyncio.Future[bytes | str] | None = None
+        self.failure: Exception | None = None
+
+    def _receiving(self) -> asyncio.Future[bytes | str]:
+        """The socket's next message; a receive that `hold` began is finished, never begun twice."""
+        if self.receiving is None:
+            self.receiving = asyncio.ensure_future(self.socket.recv())
+        return self.receiving
+
+    async def _next(self) -> None:
+        try:
+            chunk = self.tunnel.open(await self._receiving())
+        finally:
+            self.receiving = None
+        if not chunk:
+            raise Refused("closed")
+        self.buffer += chunk
+
+    async def hold(
+        self, chosen: asyncio.Future[tuple[asyncio.StreamReader, asyncio.StreamWriter]]
+    ) -> tuple[asyncio.StreamReader, asyncio.StreamWriter]:
+        """Read the stream until a connection is `chosen`. The server says only its version before the tool answers
+        it; a stream that ends, does not open or says more stops the reading, and `read` raises that reason."""
+        while self.failure is None and not chosen.done():
+            await asyncio.wait((self._receiving(), chosen), return_when=asyncio.FIRST_COMPLETED)
+            if self._receiving().done():
+                try:
+                    await self._next()
+                    if len(self.buffer) > len(RFB_VERSION):
+                        raise Refused("version")
+                except (Refused, SocketClosed, TunnelBroken) as failure:
+                    self.failure = failure
+        return await chosen
 
     async def read(self, size: int) -> bytes:
         while len(self.buffer) < size:
-            chunk = self.tunnel.open(await self.socket.recv())
-            if not chunk:
-                raise Refused("closed")
-            self.buffer += chunk
+            if self.failure is not None:
+                raise self.failure
+            await self._next()
         data, self.buffer = self.buffer[:size], self.buffer[size:]
         return data
+
+    def stop(self) -> None:
+        """End a receive that is still open (the bridge ended before it was needed)."""
+        if self.receiving is not None:
+            self.receiving.cancel()
 
     async def send(self, data: bytes) -> None:
         await self.socket.send(self.tunnel.seal(data))
@@ -208,7 +246,7 @@ async def bridge(
     types the password) and join the connection that answers the one-time password with it (module docstring point
     5); why it ended locally: `unpaired` (the device did not join), `not_opened` (no connection answered the password
     in time), `refused` (the device's VNC server did not accept the tool's handshake, or its stream ended or did not
-    open during it), or the end of `splice`."""
+    open before or during it), or the end of `splice`."""
     chosen: asyncio.Future[tuple[asyncio.StreamReader, asyncio.StreamWriter]] = (
         asyncio.get_running_loop().create_future()
     )
@@ -245,20 +283,23 @@ async def bridge(
                 return "unpaired"
             if paired != PAIRED:
                 return "unpaired"
-            try:
-                reader, writer = await asyncio.wait_for(chosen, accept_seconds)
-            except TimeoutError:
-                return "not_opened"
-            finally:
-                stop_listening()
             device = DeviceStream(socket, Tunnel(key, request_id, CLIENT))
             try:
-                await asyncio.wait_for(authenticate(device, password), pair_seconds)
-            except (Refused, SocketClosed, TunnelBroken, TimeoutError):
-                refuse(writer)
-                return "refused"
-            writer.write(ACCEPTED + device.buffer)
-            return await splice(reader, writer, socket, device.tunnel)
+                try:
+                    reader, writer = await asyncio.wait_for(device.hold(chosen), accept_seconds)
+                except TimeoutError:
+                    return "not_opened"
+                finally:
+                    stop_listening()
+                try:
+                    await asyncio.wait_for(authenticate(device, password), pair_seconds)
+                except (Refused, SocketClosed, TunnelBroken, TimeoutError):
+                    refuse(writer)
+                    return "refused"
+                writer.write(ACCEPTED + device.buffer)
+                return await splice(reader, writer, socket, device.tunnel)
+            finally:
+                device.stop()
     finally:
         stop_listening()
         if not chosen.cancelled():
