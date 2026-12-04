@@ -2,8 +2,8 @@
 (03-api.md section 4.1, 04-crypto.md section 5.6).
 
 A signed-in user adds a passkey (ceremony of kind `add_passkey`, finished by HUB-03's `register/finish`), logs in with
-it and uploads its slot; a passkey is removed with its slot, its sessions and their open streams; the last one is refused
-(`last_passkey`); foreign, unknown and removed passkeys are `not_found`. Audit `auth.passkey_add|remove`.
+it and uploads its slot; a passkey is removed with its slot, its sessions and their open streams; the last one is
+refused (`last_passkey`); foreign, unknown and removed passkeys are `not_found`. Audit `auth.passkey_add|remove`.
 """
 
 from __future__ import annotations
@@ -152,13 +152,15 @@ def test_removing_a_passkey_ends_the_open_streams_of_its_sessions(
             " 'member', 0)",
             (org.id, account.user_id),
         )
-    assert client.key is not None and other.key is not None
+    assert client.key is not None
+    assert other.key is not None
     with live_hub(hub, free_port(LIVE_PORT_OFFSET)) as live:
         removed = live.stream(client.key, org=org.id, account="1")
         kept = live.stream(other.key, org=org.id, account="1")
         for stream in (removed, kept):
             hello = stream.frame()
-            assert hello is not None and hello.event == "hello"
+            assert hello is not None
+            assert hello.event == "hello"
         response = other.delete(f"/v1/passkeys/{b64url_encode(account.credential_id)}")
         assert (response.status_code, response.json()) == (200, {})
         # the stream of the removed passkey's session ends at once; the other session's stream stays open
