@@ -195,7 +195,7 @@ class FakeDevice:
             self.resumed.append(release)
             return ru.Done(0)
         if args[:2] == ["operations", "drain"]:
-            fact = {"fact": "runner.operations.drain", "state": self.drain_state}
+            fact: dict[str, Any] = {"fact": "runner.operations.drain", "state": self.drain_state}
             if self.drain_state == "busy":
                 fact.update(executing=1, types="test.run")
             return ru.Done(1 if self.drain_state == "busy" else 0, document(True, fact))

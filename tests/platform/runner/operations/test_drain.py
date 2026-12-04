@@ -139,8 +139,11 @@ def test_drain_with_nothing_executing_is_drained_at_once_and_resume_ends_it(comm
 
 def test_drain_waits_until_the_executing_operation_ended(command: Any, store_dsn: str, rig: Rig) -> None:
     op_id = executing_operation(rig)
-    clock = FakeTime()
-    clock.hook = lambda: sql(store_dsn, "UPDATE runner.operation SET state = 'succeeded' WHERE id = %s", op_id) and None
+
+    def ended() -> None:
+        sql(store_dsn, "UPDATE runner.operation SET state = 'succeeded' WHERE id = %s", op_id)
+
+    clock = FakeTime(ended)
     code, out, _ = command("drain", "--wait", "60", dsn=store_dsn, clock=clock)
     assert code == 0
     assert out == "runner.operations.drain state=drained executing=0 waited_s=2\n"

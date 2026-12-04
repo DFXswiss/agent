@@ -1,0 +1,88 @@
+# Runbook: platform release (hub and every runner device, one command)
+
+Scope: shipping a commit of `develop` to the hub and every platform runner device
+([ADR-618](../adr/618-platform-release-in-minutes.md)). The hub comes first ([hub-operation.md §1](hub-operation.md#1-operating-rules)).
+The release command lives with the hub stack in the operator's infrastructure repository and runs from a clean checkout
+of it on the operator's workstation; this repository holds the device side, `scripts/release/runner_update.py`, which
+the command fetches from the release commit itself.
+
+## 1. What one release does
+
+| Phase | Hub | Runner devices |
+|---|---|---|
+| check | the infrastructure checkout is clean and merged; the device script of the commit loads | - |
+| stack | the hub stack files of that checkout go to the hub host | - |
+| preflight | database and hub healthy | `current`, free space ≥ 5 GiB, a hub connection, `doctor` without `fail` |
+| prepare | source and image of the commit, built beside the running hub | `releases/<commit>/` with its `.venv`, beside the running runner |
+| hub | migration plan; a restore point only with a pending migration; switch; checks; red: way back | - |
+| runners | - | the first device of the list alone, then the others in parallel: drain, stop, store clone, switch, start, new hub connection; red: way back |
+| images | - | golden and work image, only when `images/`, `src/agent_guest/` or `contracts/` changed; the runner serves meanwhile |
+
+Every phase logs its duration; the last line names all of them. Red stops the release: before the hub switch nothing
+changed, after it the hub or the device that turned red took its way back and no further device is switched. A device
+that stays on the old release is fine for the hub (it admits the runners of the release before it); release again once
+the cause is fixed.
+
+## 2. A runner device's side
+
+`runner_update.py <phase> --commit <sha>` as root, phases `preflight`, `prepare`, `switch`, `images`, `cleanup` or
+`all`; exit 0 green, 1 red before the switch (nothing changed), 2 red after the switch (the previous release runs
+again), 3 the way back failed, 4 an image build failed (the new runner runs with the previous golden), 64 usage. Every
+line is `release.<phase> … seconds=<n>`, the last `release.green …` or `release.red phase=… reason=… exit=…`.
+
+Settings: `/usr/local/etc/agent-runner-release.conf` (root, 0644), `KEY=VALUE` lines: `RELEASE_BASE` (a directory of
+the runner account) and `PYTHON` (Python 3.12) are required; `EXTRAS` (default `platform,login`), `IMAGES` (default
+`golden workvm`; leave out `workvm` on a device without work VMs), `HEALTH_TIMEOUT_S` (180), `DRAIN_WAIT_S` (300) and
+`REPO_URL` are optional. The runner account, its home and the daemon's settings come from the installed LaunchDaemon.
+
+### 2.1 Switch-over (once per device)
+
+1. As the runner account: `mkdir -p <base>/releases`, then prepare the running commit there by hand:
+   `git clone --bare https://github.com/DFXswiss/agent.git <base>/repo.git`,
+   `git -C <base>/repo.git worktree add --detach <base>/releases/<sha> <sha>`,
+   `python3.12 -m venv <base>/releases/<sha>/.venv`,
+   `<base>/releases/<sha>/.venv/bin/python -m pip install -e "<base>/releases/<sha>[platform,login]"`,
+   `touch <base>/releases/<sha>/.release-prepared`, `ln -s <base>/releases/<sha> <base>/current`.
+2. As an administrator, install the service again from the link, with the runner's settings as in
+   [runner-installation.md §3](runner-installation.md#3-install), but with the interpreter path through `current`:
+   `sudo env -i PATH=… AGENT_RUNNER_…=… <base>/current/.venv/bin/python -m agent_runner service install --profile platform --user <runner account>`.
+   The plist then starts `<base>/current/.venv/bin/python -m agent_runner run`; `runner_update.py` refuses a device
+   whose plist starts anything else (`not_switched_over`).
+3. Write `/usr/local/etc/agent-runner-release.conf` and check: `sudo <python3.12> runner_update.py preflight --commit
+   <sha>` prints `release.green`.
+4. The release command reaches the device over SSH as an administrator with `sudo` without a password; add the device
+   to its device list.
+
+### 2.2 Drain by hand
+
+`agent-runner operations drain [--wait <seconds>]` (runner account, daemon settings) stops the pipeline from starting
+executors and waits until none executes: `runner.operations.drain state=drained`, or `state=busy executing=<n>
+types=<…> oldest_s=<n>` (exit 1) when the wait ended first - a restart now ends those with `timeout`. The next daemon
+start ends the drain; `agent-runner operations resume` ends it without a restart. While it lasts, accepted operations
+wait (log `runner.operations drain_held`); the hub keeps them 30 minutes.
+
+### 2.3 Way back by hand
+
+The link `previous` names the release before `current`. Switch back: `ln -sfn <base>/releases/<previous> <base>/current`
+as the runner account, then `sudo launchctl kickstart -k system/swiss.dfx.agent-runner`. Its store stays the new one: the
+runner store is forward-only ([ADR-504 §8](../adr/504-migration-ids-instead-of-numbers.md)); a release whose runner
+migration the previous release does not know needs a fix-forward release instead.
+
+## 3. The hub's side
+
+The hub's way back follows the risk ([ADR-618 §1](../adr/618-platform-release-in-minutes.md)): no pending migration -
+the previous image on the same database; a pending migration - the restore point the release took right before the
+switch (a physical copy with `pg_basebackup`, its time follows the disks). The daily backup and the organization exports
+([export-restore.md §2](export-restore.md#2-export-regularly-and-before-every-risky-change)) are not part of a release.
+
+## 4. Faults
+
+| Line | Meaning | Action |
+|---|---|---|
+| `release.red phase=preflight reason=not_switched_over` | the plist does not start `current` | §2.1 |
+| `reason=doctor_failed` (with `doctor_fail=<checks>`) | a `doctor` check fails on the device | fix it as in [runner-installation.md §4](runner-installation.md#4-agent-runner-doctor) |
+| `reason=hub_never_connected` | the running runner never reached the hub | `agent-runner status`, `doctor hub` |
+| `release.drain busy …` | operations still executed when the drain's wait ended | none: they end with `timeout` as before; a longer `DRAIN_WAIT_S` waits for them |
+| `release.switch … state=unhealthy way_back=…` | the new runner did not connect within `HEALTH_TIMEOUT_S` | the previous release runs again (exit 2); read `runner.err.log` of the new start |
+| exit 3 | the way back itself failed | look at the device: `launchctl print system/swiss.dfx.agent-runner`, the links, the store (`pg.before-release` is the store before the switch) |
+| `reason=image_golden_failed` / `image_workvm_failed` | a build failed | the runner keeps the ready golden; `image.log`, [golden-image-release.md](golden-image-release.md) |

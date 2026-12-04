@@ -14,6 +14,9 @@ Inputs live in the agent repository: `images/golden.yaml`, `images/versions.json
 
 ## Build (on each runner device, as the runner account)
 
+A release runs these steps on every platform device by itself, after the switch and only when the inputs changed
+([platform-release.md](platform-release.md), phase images); the steps below are the way by hand.
+
 1. Update the agent checkout of the runner installation to the release commit; `agent-runner doctor` must be green
    except `golden` (Lima ≥ 2.3, `vz`, store, hub).
 2. `agent-runner image build` (optionally `--claude-version <V>`: must equal the pin, else the build refuses). The

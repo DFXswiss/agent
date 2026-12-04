@@ -410,6 +410,8 @@ when the platform names a duplicate ID or a requirement. In every other series t
   - Hub: the release runbook takes an export right before `agent-hub migrate` of each release. The way back restores
     that export into an empty database migrated by the older release (its header lists the older release's
     checksums, so `_check_schema` accepts it); events after the export are lost as with every restore today.
+    (Replaced by [ADR-618](618-platform-release-in-minutes.md) §1: a physical restore point, taken only when the
+    release has a pending migration.)
   - Runner: the store is forward-only as today; the way back is a fix-forward release (a new migration that undoes the
     change) or, for a device store, a new store (runbook of the runner).
 - Merging ID migrations to develop is allowed once step 2 of section 7 is done. A runner device that skips releases

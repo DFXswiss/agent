@@ -21,8 +21,8 @@ Phases (`all` runs them in this order; each prints `release.<phase> … seconds=
   `previous` at the old release. Red before the stop: the drain is resumed; after it: the way back (store clone,
   previous `current`, start) and exit 2; a failed way back exits 3.
 - `images`: `agent-runner image build` and `agent-runner workvm image build` (`IMAGES`) with the new release, only when
-  `images/`, `src/agent_guest/` or `contracts/` changed since the previous release. The daemon serves with the ready
-  golden meanwhile; a failed build keeps it (exit 4).
+  `images/`, `src/agent_guest/` or `contracts/` changed since the previous release (`--previous`, else the link
+  `previous`; neither: built). The daemon serves with the ready golden meanwhile; a failed build keeps it (exit 4).
 - `cleanup`: release directories other than `current` and `previous` (and `--previous`) go.
 
 Exit codes: 0 green, 1 red before the switch (nothing changed), 2 red after the switch (previous release runs again),
@@ -268,7 +268,8 @@ def prepare(device: Device, sha: str) -> None:
         return
     git = ["git", "-C", str(device.repo)]
     if not device.repo.is_dir():
-        device.must(device.as_user(["git", "clone", "--bare", "--quiet", device.conf.repo_url, str(device.repo)]), "clone")
+        clone = ["git", "clone", "--bare", "--quiet", device.conf.repo_url, str(device.repo)]
+        device.must(device.as_user(clone), "clone")
     device.must(device.as_user([*git, "fetch", "--quiet", "origin", sha]), "fetch")
     device.must(device.as_user([*git, "cat-file", "-e", f"{sha}^{{commit}}"]), "commit_unknown")
     if target.exists():  # an earlier prepare that did not finish
@@ -459,7 +460,7 @@ def parse(argv: Sequence[str]) -> argparse.Namespace:
     parser = argparse.ArgumentParser(prog="runner_update.py")
     parser.add_argument("phase", choices=PHASES)
     parser.add_argument("--commit", required=True)
-    parser.add_argument("--previous", help="the commit the images were built from (images, cleanup)")
+    parser.add_argument("--previous", help="the release before (default: the link `previous`; images, cleanup)")
     parser.add_argument("--conf", default=CONF)
     parser.add_argument("--plist", default=PLIST)
     args = parser.parse_args(argv)
@@ -483,7 +484,7 @@ def main(argv: Sequence[str], system: System | None = None) -> int:
             preflight(device)
         if args.phase in ("prepare", "all"):
             prepare(device, sha)
-        previous = args.previous
+        previous = args.previous or recorded_previous(device)
         if args.phase in ("switch", "all"):
             switch(device, sha)
             previous = device.facts.get("previous", previous)

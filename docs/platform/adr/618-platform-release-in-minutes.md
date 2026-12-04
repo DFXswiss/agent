@@ -1,0 +1,82 @@
+# ADR-618: A platform release in minutes, with one command
+
+Status: Accepted (2026-12-04)
+
+- [KONZEPT](../KONZEPT.md): [E-50](../KONZEPT.md#e-50), [E-19](../KONZEPT.md#e-19)
+- Deviates from DESIGN.md: no
+- Summary: A routine release of the hub and every runner device is one command of the operator. The hub's way back is a restore point taken only when the release has a pending migration, as a physical copy instead of a dump and exports; the runner devices are prepared in parallel while they serve, switch one after the other's canary in parallel, drain their operations before the restart instead of ending them with `timeout`, and build their images only when the inputs changed. The device tooling lives in this repository (`scripts/release/runner_update.py`) and works for any number of devices.
+
+The owner, 2026-12-04: "das geht so nicht, updates müssen schnell und unkompliziert sein, diese arbeitsweise ist
+absolut untragbar" (on a release whose 24 minutes on the hub were 23 minutes of backup, followed by every runner device
+driven by hand). (Numbered after its pull request, `adr/README.md`.)
+
+## Context
+
+A release of the operator on 2026-12-04, measured: building the hub image took 30 s and its preflight 1 s; the backup
+before the switch took 21 minutes for a `pg_dump -Fc` of a 39 GB database on one core (1248 s, 31 GB, the checkpoint
+archives of `hub.context_chunk`, 25 of the 39 GB, are compressed already and were compressed again), followed by an
+export of every organization (the same data again). Then each runner device was updated in turn by hand with scripts
+of the operator's own machine, a third device with another variant of them: preflight, update, restart, golden build,
+work image, tools, smoke test, agent check. Every restart ended the operations the daemon was executing with `timeout`
+(10 to 30 per device and release), because the next daemon never executes an operation it finds `executing` again
+(`operations/pipeline.py`). There were 50 releases in 11 days, and 77 hub migrations in the same time: most releases
+carry one.
+
+## Decision
+
+### 1. The hub's way back follows the risk of the release
+
+- **No pending migration** (`agent-hub migrate --plan` prints `plan <applied> 0`): the release changes code only; the
+  way back is the previous image on the same database. No backup is taken; the daily backup and its exports stay as
+  they are.
+- **A pending migration**: before the switch the release takes a **restore point**, a physical copy of the running
+  database (`pg_basebackup` in tar format with its WAL, no compression). Its time follows the disks, not one core;
+  the way back restores it and starts the previous image, which accepts the schema it built. Writes between the
+  restore point and the way back are lost, as with the export it replaces (ADR-504 §8). One restore point is kept, on
+  the backup volume, and the release does not start without one.
+- A refused plan (an applied migration the image does not have, a changed checksum) stops the release before any
+  change, as hub-operation.md §3 requires.
+- The daily backup (dump and exports) is not part of a release any more. Its speed is a matter of its own.
+
+### 2. Runner devices: prepared while they serve, switched without ending operations
+
+Every platform runner device runs its release from a directory of its own: `releases/<commit>/` with a worktree of the
+commit and its own virtual environment, and a link `current` that the LaunchDaemon starts from (installed once from
+that path). A release of a device (`scripts/release/runner_update.py`, run as root on the device with the file of the
+release commit):
+
+1. **prepare** while the old runner serves: fetch, worktree, `pip install -e`, Chromium of the login extra.
+2. **switch**: `agent-runner operations drain` - the pipeline starts no executor any more and the command waits until
+   none is `executing` (at most 300 s; accepted operations stay `accepted` and the next daemon executes them; the hub
+   keeps them 30 minutes) -, stop the daemon, clone its store (APFS), switch `current`, start it, wait for a new hub
+   connection. Red: the store clone, the old `current` and a start take the way back on their own.
+3. **images**: golden and work image of the new release, only when `images/`, `src/agent_guest/` or `contracts/`
+   changed; the runner serves with the ready golden meanwhile (golden-image-release.md), a failed build keeps it.
+
+The drain is a marker in the runner store (`operations/drain.py`); every daemon start removes it, so it never outlives
+the restart it prepared, and `agent-runner operations resume` ends a drain whose restart does not come.
+
+### 3. One command, every device from a list
+
+The release command of the operator (in the operator's infrastructure repository, beside the hub stack it deploys)
+takes the commit and runs: check, stack, preflight (hub and devices in parallel), prepare (hub image and every device in
+parallel), hub (§1), runners (the first device of the list alone, then the others in parallel), images and cleanup (in
+parallel). It ships the hub stack from the reviewed commit of that repository, never from a local copy, and fetches the
+device script from the release commit of this repository. Red stops: before the hub switch nothing changed; after it the
+hub's or the device's way back runs and no further device is switched. The hub stays before the runners
+(hub-operation.md §1).
+
+## Consequences
+
+- A release without migration spends no time on a backup; a release with one spends the time of a physical copy
+  (measured in the pull request of this ADR) instead of a dump with recompression and exports.
+- Operations no longer end with `timeout` at a release; only an operation that executes longer than the drain's wait
+  (a long test run) still does, and the drain names it.
+- A device switch costs the daemon's stop and start plus its first hub connection; image builds no longer hold the
+  release. A device that cannot drain, stop or connect goes back on its own and the command says which.
+- Runner devices of one release may run different releases for a while (a red device stays on the old one); the hub
+  admits the runners of the release before it.
+- Release automation after every merge to `develop` is not part of this decision: `develop` moves many times a day and
+  a release still needs the operator's decision which commit to ship.
+- Way back of the runner store stays forward-only beyond the switch (ADR-504 §8): the store clone is the way back only
+  until the new daemon connected; it is dropped then.
