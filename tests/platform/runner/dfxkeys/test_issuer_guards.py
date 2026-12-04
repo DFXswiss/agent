@@ -144,6 +144,12 @@ def granted_rows(issuing: Issuing) -> Any:
     return issuing.env.rows("SELECT value FROM runner.sync_state WHERE key = 'dfx_key_granted'")
 
 
+def limit_of(issuing: Issuing, key_ref: str) -> float | None:
+    key = issuing.double.keys.get(key_ref)
+    assert key is not None
+    return key.limit
+
+
 def test_the_room_of_a_day_bounds_every_limit(store_dsn: str, tmp_path: Path) -> None:
     """The cap bounds one poll; the room of the day bounds the sum of the new limits and raises of all keys, across a
     restart of the daemon, and starts again on the next UTC day."""
@@ -160,8 +166,10 @@ def test_the_room_of_a_day_bounds_every_limit(store_dsn: str, tmp_path: Path) ->
                 rounds = []
                 for i in range(1, 5):
                     key = started.keys.get(ref)
-                    assert key is not None and key.limit is not None
-                    started.keys.charge(key, key.limit - key.usage)  # the whole room is spent
+                    limit = limit_of(issuing, ref)
+                    assert key is not None
+                    assert limit is not None
+                    started.keys.charge(key, limit - key.usage)  # the whole room is spent
                     await found.observe(issuer_state([], [entry]))
                     await found.tick(NOW + 61 * i)
                     key = started.keys.get(ref)
@@ -187,14 +195,12 @@ def test_the_room_of_a_day_bounds_every_limit(store_dsn: str, tmp_path: Path) ->
                 tomorrow = NOW + 86_400
                 await again.tick(tomorrow)
                 assert len(await issued_refs(issuing)) == 2
-                key = started.keys.get(ref)
-                assert key is not None and key.limit == 17.0
+                assert limit_of(issuing, ref) == 17.0
                 assert await granted_rows(issuing) == [(f"{time_text(tomorrow)[:10]} 6000000",)]
                 # a lower limit takes no room
                 await again.observe(issuer_state([], [key_entry(ref, headroom=1.0)]))
                 await again.tick(tomorrow + 61)
-                key = started.keys.get(ref)
-                assert key is not None and key.limit == 13.0
+                assert limit_of(issuing, ref) == 13.0
                 assert await granted_rows(issuing) == [(f"{time_text(tomorrow)[:10]} 6000000",)]
 
     asyncio.run(main())
@@ -211,8 +217,7 @@ def test_an_unreadable_record_of_the_day_grants_no_room(store_dsn: str, tmp_path
                 await found.observe(issuer_state([request_entry()], [key_entry(unlimited.hash)]))
                 await found.tick(NOW)
                 assert await issued_refs(issuing) == []
-                key = started.keys.get(unlimited.hash)
-                assert key is not None and key.limit == 0.0  # a key without a limit gets no room above its spend
+                assert limit_of(issuing, unlimited.hash) == 0.0  # a key without a limit gets no room above its spend
                 log = issuing.env.log()
                 assert log.count(f"request_refused request_id={REQUEST} reason=day_limit") == 1
                 assert log.count(f"day_limit day={time_text(NOW)[:10]}") == 1
@@ -221,8 +226,7 @@ def test_an_unreadable_record_of_the_day_grants_no_room(store_dsn: str, tmp_path
                     await set_state(conn, "dfx_key_granted", "2000-01-01 999000000")
                 await found.tick(NOW + 61)
                 assert len(await issued_refs(issuing)) == 1
-                key = started.keys.get(unlimited.hash)
-                assert key is not None and key.limit == 1.0
+                assert limit_of(issuing, unlimited.hash) == 1.0
                 assert await granted_rows(issuing) == [(f"{time_text(NOW)[:10]} 1250000",)]
 
     asyncio.run(main())
