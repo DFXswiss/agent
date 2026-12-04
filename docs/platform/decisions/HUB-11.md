@@ -85,7 +85,8 @@ Decisions taken where `03-api.md` sections 4.1–4.3, 11, 12, `04-crypto.md` sec
 17a. **Review findings kept (low).** A proof ceremony could in theory be finished by `register/finish` if its ID were
     known (HUB-03's `take_ceremony` does not look at `hub_value`); the ID is a UUIDv7 that is never sent, and closing it
     needs a change in `auth/register.py` (HUB-03), listed in the report. The per-source limit is per process and per
-    exact address (IPv6 /64 grouping not done); the per-recovery-ID limit holds across processes. Limit refusals are
+    exact address (IPv6 /64 grouping not done; superseded on 2026-12-04: an IPv6 source counts by its /64 network,
+    `http.pipeline.limit_source`); the per-recovery-ID limit holds across processes. Limit refusals are
     not audited (a refusal rolls back the begin transaction; bounded by the limits themselves).
 
 ## Passkeys (`auth/passkeys_manage.py`)

@@ -49,7 +49,8 @@ A-12, A-13, A-15).
 10. **Accepted limits (review).** Parsing is lenient where only a trusted proxy writes the entry (a bad port is
     dropped, an IPv6 zone ID is kept, quoted commas in `Forwarded` are not special): entries left of the first
     untrusted address are never used. IPv6 sources are counted per address as before ("per source address",
-    `03-api.md` section 1); grouping by /64 would be a spec change.
+    `03-api.md` section 1); grouping by /64 would be a spec change. (Superseded on 2026-12-04: the per-source limits
+    count an IPv6 source by its /64 network, `03-api.md` section 1 and `http.pipeline.limit_source`.)
 
 ## A-12: budget hook before the configuration binding
 

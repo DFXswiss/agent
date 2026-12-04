@@ -1,10 +1,12 @@
 """Rate limits of the hub API (03-api.md section 1).
 
-Anonymous requests: 30 per minute per source address; signed requests: 600 per minute per browser session key, 6000
-per minute per device key (the platform root and agents share the browser limit, ADR-056). Each bucket is a token
-bucket with the capacity of one minute and a steady refill, so a client may burst up to the per-minute limit. A refused
-request gets `429 rate_limited` with `Retry-After` in whole seconds until the next token. The limiter is per hub process
-and keeps at most `max_buckets` buckets (least recently used are dropped first).
+Anonymous requests: 30 per minute per source (an IPv4 address or an IPv6 /64 network, `pipeline.limit_source`);
+signed requests: 600 per minute per browser session key, 6000 per minute per device key (the platform root and agents
+share the browser limit, ADR-056). Each bucket is a token bucket with the capacity of one minute and a steady refill,
+so a client may burst up to the per-minute limit. A refused request gets `429 rate_limited` with `Retry-After` in whole
+seconds until the next token. The limiter is per hub process and keeps at most `max_buckets` buckets per class (least
+recently used are dropped first), so buckets of one class never displace those of another: new sources cannot reset
+the bucket of a key.
 """
 
 from __future__ import annotations
@@ -43,29 +45,30 @@ class _Bucket:
 
 
 class RateLimiter:
-    """Token buckets keyed by `(class, identity)`; the time comes from the injected clock."""
+    """Token buckets keyed by identity, one bounded store per class; the time comes from the injected clock."""
 
     def __init__(self, clock: Clock, *, max_buckets: int = MAX_BUCKETS) -> None:
         self._clock = clock
         self._max_buckets = max_buckets
-        self._buckets: OrderedDict[tuple[str, str], _Bucket] = OrderedDict()
+        self._buckets: dict[str, OrderedDict[str, _Bucket]] = {kind: OrderedDict() for kind in PER_MINUTE}
         self._lock = threading.Lock()
 
     def _bucket(self, kind: str, identity: str) -> tuple[_Bucket, float]:
-        """The refilled bucket (moved to the most recently used end) and its refill rate; holds no lock."""
+        """The refilled bucket (moved to the most recently used end of its class) and its refill rate; holds no
+        lock."""
         limit = PER_MINUTE[kind]
         rate = limit / SECONDS_PER_MINUTE
         now = self._clock().timestamp()
-        key = (kind, identity)
-        bucket = self._buckets.pop(key, None)
+        buckets = self._buckets[kind]
+        bucket = buckets.pop(identity, None)
         if bucket is None:
             bucket = _Bucket(tokens=float(limit), at=now)
         else:
             bucket.tokens = min(float(limit), bucket.tokens + max(0.0, now - bucket.at) * rate)
             bucket.at = now
-        self._buckets[key] = bucket
-        while len(self._buckets) > self._max_buckets:
-            self._buckets.popitem(last=False)
+        buckets[identity] = bucket
+        while len(buckets) > self._max_buckets:
+            buckets.popitem(last=False)
         return bucket, rate
 
     def hit(self, kind: str, identity: str) -> int | None:
@@ -84,4 +87,4 @@ class RateLimiter:
             return None if bucket.tokens >= 1.0 else max(1, math.ceil((1.0 - bucket.tokens) / rate))
 
     def __len__(self) -> int:
-        return len(self._buckets)
+        return sum(len(buckets) for buckets in self._buckets.values())

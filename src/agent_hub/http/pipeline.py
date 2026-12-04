@@ -47,6 +47,7 @@ from starlette.routing import BaseRoute
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from agent_hub.agents.keys import touch
+from agent_hub.agents.store import source_key
 from agent_hub.agents.scope import agent_allowed
 from agent_hub.audit.chain import ACTING_AGENT
 from agent_hub.audit.recorder import Recording, recording
@@ -217,6 +218,12 @@ def source_address(scope: Scope) -> str:
     return str(scope.get(SOURCE_KEY) or peer_address(scope))
 
 
+def limit_source(scope: Scope) -> str:
+    """The identity of the per-source limits (anonymous, failed signatures, recovery begin): the source address,
+    an IPv6 source by its /64 network (`agents.store.source_key`, as the per-source limit of pairings)."""
+    return source_key(source_address(scope))
+
+
 def contains(error: BaseException, kind: type[BaseException]) -> bool:
     """Whether `error` is a `kind`, was raised from one or groups one (Starlette re-raises an exception of a route as
     another one `from` it, or inside an exception group); an exception merely raised while one was handled is not."""
@@ -261,7 +268,7 @@ class HubPipeline:
         requests), the failed-signature limit of the source (a source whose signatures failed 30 times in a minute
         gets no further gate work) and the authentication class of an unsigned request."""
         if scope["path"].startswith(API_PREFIX):
-            source = source_address(scope)
+            source = limit_source(scope)
             if signed is None or spec.auth == "device_enroll":
                 self._limit(context, "anonymous", source)
             else:
@@ -296,7 +303,7 @@ class HubPipeline:
                     # it counts against the key's own limit (its holder gets no more answers than before)
                     self._limit(context, key_kind(key_id), key_id)
                 else:
-                    self._limit(context, "failed", source_address(scope))
+                    self._limit(context, "failed", limit_source(scope))
             raise
         scope[SIGNED_KEY] = signed
         self._limit(context, principal.kind, str(principal.key_id))

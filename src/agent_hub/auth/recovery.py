@@ -4,7 +4,8 @@
    it is (`404 not_found` otherwise) and answers `{user_id, bundle_ct, challenge}` - the recovery slot of the identity
    bundle and a fresh 32-byte challenge. The challenge is stored as a `recovery` ceremony that carries the challenge
    also as `hub_value` (the mark of a proof ceremony; 300 s like every ceremony). Rate limits: 5 begins per hour and
-   source address (every attempt counts, also unknown IDs; per hub process, like the limits of
+   source (an IPv4 address or an IPv6 /64 network, `http.pipeline.limit_source`; every attempt counts, also unknown
+   IDs; per hub process, like the limits of
    `agent_hub.http.limits`) and 20 per day and recovery ID (counted from the proof ceremonies of the user in the
    database, which ceremonies keep for one day); beyond, `429 rate_limited` with `Retry-After`. Audit
    `auth.recovery {step: "begin"}`.
@@ -98,8 +99,8 @@ class RecoveryFinish(Strict):
 
 
 class SourceLimit:
-    """At most `limit` begins per `window` seconds and source address (sliding window, per hub process; the least
-    recently used sources are dropped beyond `max_sources`)."""
+    """At most `limit` begins per `window` seconds and source (`http.pipeline.limit_source`; sliding window, per hub
+    process; the least recently used sources are dropped beyond `max_sources`)."""
 
     def __init__(
         self, limit: int = PER_SOURCE, window: float = SOURCE_WINDOW_SECONDS, max_sources: int = MAX_SOURCES
