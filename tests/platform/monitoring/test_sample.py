@@ -34,10 +34,11 @@ def test_writes_every_metric_like_the_runner(tmp_path: Path) -> None:
     # + whether the boundary of the work VMs holds (HOT-57) + the workgroup VMs closed for new sessions (`vm cordon`)
     # + the idle rounds after a moved target branch + the threads of the runner daemon (2026-12-02) + the failed
     # steps of the work VM passes and the refused checks of the runner process and its restarts when it can no longer
-    # start threads or open files
-    assert len(names) == 94
+    # start threads or open files + the outdated work image (HOT-60)
+    assert len(names) == 95
     assert values(text, "agent_runner_process_threads") == [180]
     assert values(text, "agent_runner_workvm_unresponsive") == [0]
+    assert values(text, "agent_runner_workvm_image_outdated") == [0]
     assert values(text, "agent_runner_workvm_boundary_ok") == [1]
     assert 'agent_runner_vm_placements_total{reason="new_vm"} 2' in text
     assert 'agent_runner_vm_room_checks_total{result="full"} 1' in text

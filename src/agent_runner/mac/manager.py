@@ -843,7 +843,8 @@ class Macs:
             files, size = len(plan.changed), 0
             if plan.changed or plan.deleted:
                 packed = Path(scratch) / "push.tar"
-                files, size = sync.write_push_tar(exported, plan, packed, "" if root == "." else root)
+                # names relative to ROOT: the helper applies below /workspace/ROOT (HOT-60, no doubled `path`)
+                files, size = sync.write_push_tar(exported, plan, packed, "")
                 applied = await self.deps.shell_for(box)(
                     ["sudo", "-n", jobs.HELPER, "apply", root], stdin=packed, timeout=SYNC_TIMEOUT, limit=4096
                 )

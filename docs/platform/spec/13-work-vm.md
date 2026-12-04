@@ -45,7 +45,11 @@ time, lifetime, capacity, monitoring; (c) browser and web search; (d) web views,
 - Capacity (§7): when the VM does not fit now the executor waits in a FIFO queue up to
   `WORKVM_QUEUE_SECONDS` (default 900 s; the MCP call answers `pending` after 20 s, the `operation.finished` ping
   follows); then `timeout` (`retryable:true`).
-- `workvm.release` deletes the VM (`limactl delete -f`), its jobs and its mirror.
+- `workvm.release` deletes the VM (`limactl delete -f`), its jobs and its mirror. Its scope defaults to `task` for
+  the main session and to `session` for a subagent. The task VM is shared (HOT-60): a subagent's release of scope
+  `task` is refused (`rights_denied`, "A subagent may not release the work VM of its task ..."), and the main
+  session's while another session uses the VM - a tool call in progress, a running job the main session did not start,
+  or jobs that cannot be read (`rights_denied`, "The work VM of the task is in use ...").
 - Audit: the operation record itself (`op.registered`, transitions) – request, release; the runner adds the hub
   transition reason `workvm.deleted` when it deletes a VM on its own (task closed, orphan).
 
@@ -204,6 +208,13 @@ transcript (input and result) and in the read-only terminal (Claude Code's own r
   reserve for its answer (`workvm_exec`: `wait_seconds` + 5 s, at most 33 s, minus 3 s; `workvm_browse`: 33 s minus
   8 s). A guest before 0.11.0 does not know this answer (nor `started_at` and `queue_position`, which it does not get):
   it gets the tool error `unavailable` "The work VM is starting or being removed. Try again shortly.".
+- The mirror of `workvm_exec` (`sync: to_vm`) is waited for within the same budget (HOT-60). When it takes longer, the
+  call answers the tool error `unavailable` ("... the command was not started. Call workvm_exec again ...") and starts
+  nothing; the mirror goes on. A repetition - the same command of the same session - joins it or takes its result
+  (ended at most 120 s before) and runs on the workspace as it was at the first call; any other command gets a mirror
+  of its own. A call the runner does not answer at all
+  is the guest's `timeout`, whose sentence tells the session not to repeat at once but to look with `workvm_status`
+  whether the command started.
 - `workvm_sync`: `to_vm` mirrors the workspace (or `path` below it) into `/workspace`: changed files only (SHA-256
   manifest of the last mirror of this session), deletions applied, files the VM created and the workspace never had
   are kept (build outputs, `node_modules`). Only changed files cross the link from the session's VM to the runner
@@ -246,7 +257,20 @@ transcript (input and result) and in the read-only terminal (Claude Code's own r
   port 22 (`sshd-vsock.socket`), `build-essential git curl wget ca-certificates unzip zip jq python3 python3-venv
   python3-pip pipx docker.io docker-compose-v2 sqlite3 ripgrep fd-find tmux htop`, Node LTS from the pinned tarball,
   Playwright with Chromium and its system dependencies (stage c), the helper `/usr/local/sbin/workvm-job` (§5),
-  `/workspace` (root 0755). Nothing is restricted for root.
+  `/workspace` (root 0755). Nothing is restricted for root. No automatic package update (HOT-60): `apt-daily*` and
+  `unattended-upgrades.service` masked, `APT::Periodic` 0, `unattended-upgrades` and `needrestart` removed (a
+  `needrestart` the session installs leaves jobs, the control channel and the platform browser alone).
+- Source tag (HOT-60): the first 12 hex digits of SHA-256 over the files the image is made of (`images/workvm.yaml`,
+  `images/workvm/`, `images/no-auto-updates-check.sh`) and the pins of `images/versions.json` its provisioning reads
+  (`workvm.image.source_tag`), carried in the image's name. When the newest `ready` image does not carry the tag of
+  the runner's own sources, the daemon logs `runner.alert workvm_image_outdated` (at its start and once per image) and
+  sets `agent_runner_workvm_image_outdated`, `doctor` warns (`workvm_image outdated`), `workvm image list` prints
+  `runner.workvm.image.source ... state=outdated`, and the root maintenance builds a new image (like the golden) on a
+  device with work VMs. The VMs keep using the old image until the new one is `ready`. After each build only the two
+  newest `ready` images stay (`workvm.image.retire_superseded`): every older one loses its instance, its exported disk
+  and its clone template and becomes `retired`; one that cannot be removed stays `ready` until the next build. The
+  daemon's orphan pass deletes each slot's clone base of a `retired` image, unless a live VM or pool entry still names
+  that image.
 - Disks without flush requests (HOT-61, ADR-059 addendum 6): the udev rule
   `/etc/udev/rules.d/60-workvm-write-through.rules` sets `queue/write_cache` of every virtio disk (`vd*`, at boot and
   for every disk attached later) to `write through`, so the guest sends no flush requests. With `vmType: vz` every
@@ -264,8 +288,9 @@ transcript (input and result) and in the read-only terminal (Claude Code's own r
 - Build: `agent-runner workvm image build` (work account) → `limactl create` + `start` → provision → reboot (stop +
   start, so the smoke test sees what a clone's boot leaves) → smoke (`docker run --rm hello-world` skipped offline,
   `python3 --version`, `node --version`, every virtio disk in `write through` (`image.WRITE_THROUGH_CHECK`),
-  `workvm-job selftest`) → stop →
-  rename `<prefix>wimg-<yyyymmdd>-<6 hex>`; record `runner.workvm_image` `ready`. Clones are APFS clones.
+  `workvm-job selftest`, `workvm-job version` = the runner's `HELPER_VERSION` and `workvm-job list` = `[]`,
+  `images/no-auto-updates-check.sh`) → stop → rename `<prefix>wimg-<yyyymmdd>-<source tag>`; record
+  `runner.workvm_image` `ready`. Clones are APFS clones.
 
 ## 5. Jobs inside the VM (`workvm-job`)
 The runner runs every command over Lima's SSH (vsock) as `sudo /usr/local/sbin/workvm-job …`:
@@ -274,10 +299,16 @@ The runner runs every command over Lima's SSH (vsock) as `sudo /usr/local/sbin/w
   group, writes `/var/lib/workvm/jobs/ID/{output,state.json}`.
 - `wait ID OFFSET LIMIT WAIT` → one JSON line `{state, exit_code, output_bytes, output_start, duration_ms}` followed by
   the raw output bytes (blocks until new output, the end of the job or `WAIT`).
-- `kill ID SIGNAL`, `list`.
+- `kill ID SIGNAL`, `list`, `version`.
 - `apply ROOT` (a push tar on stdin; files get the member's mode) and `pack ROOT` (a pack tar of `/workspace/ROOT`
   on stdout, its listing `{files, excluded, executable}`, files `0755` when their owner execute bit is set, else
   `0644`; HOT-62): the mirror of `workvm_sync` (§3, formats in `agent_runner.workvm.sync`).
+Lifetime (HOT-60): a job is a system unit of its own, independent of the runner's SSH connection, the slot account's
+login session and its user manager. Its unit refuses a manual stop and restart (`RefuseManualStop`), and `_run` runs a
+job once. The answers decide from the state file and the supervisor's PID with its start time (recorded in the state
+file), never from one `systemctl` call; a supervisor gone without a final state is recorded `killed` once. An end that
+is not the job's own (`kill`, `timeout`, `stopped`, `out_of_memory`, `signal`, `supervisor_lost`, `not_started`) is
+`reason` in the state file and the last line of the output, `[workvm-job] <sentence>`.
 The VM is untrusted: the runner caps every answer it reads (header line ≤ 4 KiB, body ≤ `LIMIT`), validates the header
 against a closed schema and treats any other answer as `unavailable`.
 

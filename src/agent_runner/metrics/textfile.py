@@ -44,6 +44,7 @@ The work VM slots (ADR-059 addendum 4; only on a device with work VMs, `Snapshot
 `agent_runner_workvm_cpu_load_ratio`, `agent_runner_workvm_disk_used_bytes`; the device's admission (05-runner.md
 section 3.8): `agent_runner_admission_active{kind}` and `agent_runner_admission_waiting{kind}` (`session`, `work`,
 `ci`); the alarm of running work VMs that have not answered for 2 minutes, `agent_runner_workvm_unresponsive` (HOT-45);
+`agent_runner_workvm_image_outdated` (1: the ready work image was built from other sources than the runner's, HOT-60);
 whether the network boundary of the work VMs holds, `agent_runner_workvm_boundary_ok` (1/0, HOT-57).
 
 Memory inside the VMs (08-monitoring.md section 1.1; workgroup VMs `kind="agent"`, work VMs `kind="work"`, only
@@ -256,12 +257,17 @@ def _workvm_slots(snapshot: Snapshot) -> list[Metric]:
         "agent_runner_workvm_unresponsive", "Running work VMs that have not answered for more than 2 minutes."
     )
     unresponsive.add((), slots.unresponsive)
+    outdated = _gauge(
+        "agent_runner_workvm_image_outdated",
+        "1 when the ready work image was built from other sources than the runner's (rebuild the work image).",
+    )
+    outdated.add((), slots.image_outdated)
     boundary = _gauge(
         "agent_runner_workvm_boundary_ok",
         "1 while the network boundary of the work VMs holds (filter and its watcher), 0 otherwise.",
     )
     boundary.add((), 1 if slots.boundary_ok else 0)
-    return [held, waiting, stopped, memory, cpu, disk, active, queued, unresponsive, boundary]
+    return [held, waiting, stopped, memory, cpu, disk, active, queued, unresponsive, outdated, boundary]
 
 
 def _store(snapshot: Snapshot) -> list[Metric]:

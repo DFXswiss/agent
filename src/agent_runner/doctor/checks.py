@@ -53,6 +53,10 @@ and an optional value (versions, counts, seconds; never a secret). The order is 
   under `/Volumes`) or `unreadable` (diskutil's answer); warn `fstab_missing` (an installation before HOT-25: the
   next restart would move it) or `fstab_unreadable`. Remedy: run `workvm install` again as root; it mounts the volume
   back and writes the entry.
+- `workvm_image` (HOT-60): ok `off` without work VM slots, ok `current` (value: the image) when the newest `ready` work
+  image carries the source tag of the runner's own `images/` (`workvm.image.source_tag`); warn `outdated` (value
+  `<image>:source=<tag>`), `no_image` (value: the tag) or `source_unreadable`. Remedy: `agent-runner workvm image
+  build` (the root maintenance does it by itself).
 - `workvm_boundary` (HOT-57): ok `off` / `self` as `workvm_volume`; fail `watcher_down` when the watcher of the
   boundary does not run (its state file is missing or older than `firewall.STATE_FRESH_SECONDS`), `watcher_unhooked` /
   `watcher_unordered` / `watcher_state` for its own findings, `unreadable`, or the first problem of the boundary check
@@ -114,6 +118,7 @@ from agent_runner.vm import golden as golden_module
 from agent_runner.vm import guest_stand
 from agent_runner.vm import lima as lima_module
 from agent_runner.workvm import firewall, volume
+from agent_runner.workvm import image as workvm_image
 from agent_runner.workvm.accounts import HOME_ROOT, VOLUME_NAME
 
 OK = "ok"
@@ -190,6 +195,8 @@ class StoreFacts:
     """`application_name` -> (connections not idle, connections waiting for the outbox lock) of the running daemon."""
     goldens: list[guest_stand.GoldenUse] = field(default_factory=list)
     """Every golden version with its VMs and disk space (`vm.guest_stand.golden_uses`, HOT-38)."""
+    work_image: str | None = None
+    """The newest `ready` work image (`runner.workvm_image`, HOT-60)."""
 
 
 def check_os(platform: str) -> Check:
@@ -245,6 +252,14 @@ def read_store(dsn: str | None, lima_home: Path | None = None) -> StoreFacts:
                 )
             }
             goldens = [] if lima_home is None else guest_stand.golden_uses(conn, lima_home)
+            table = conn.execute("SELECT to_regclass('runner.workvm_image')").fetchone()
+            work = (
+                conn.execute(
+                    "SELECT name FROM runner.workvm_image WHERE state = 'ready' ORDER BY built_at DESC LIMIT 1"
+                ).fetchone()
+                if table is not None and table[0] is not None
+                else None
+            )
     except psycopg.Error:
         return StoreFacts()
     return StoreFacts(
@@ -253,6 +268,7 @@ def read_store(dsn: str | None, lima_home: Path | None = None) -> StoreFacts:
         state=state,
         connections=connections,
         goldens=goldens,
+        work_image=None if work is None else str(work[0]),
     )
 
 
@@ -506,6 +522,20 @@ def _volume_in_place(found: volume.Volume, fstab: Callable[[], str | None]) -> C
     if volume.with_entry(text, found.uuid) is not None:
         return Check("workvm_volume", WARN, "fstab_missing", HOME_ROOT)
     return Check("workvm_volume", OK, "mounted", HOME_ROOT)
+
+
+def check_workvm_image(facts: StoreFacts, slots: int, tag: str | None) -> Check:
+    """The `ready` work image against the runner's own sources (`workvm.image.freshness`, HOT-60)."""
+    if slots == 0:
+        return Check("workvm_image", OK, "off")
+    if tag is None:
+        return Check("workvm_image", WARN, "source_unreadable")
+    found = workvm_image.freshness(tag, facts.work_image)
+    if found == workvm_image.MISSING:
+        return Check("workvm_image", WARN, "no_image", tag)
+    if found == workvm_image.OUTDATED:
+        return Check("workvm_image", WARN, "outdated", f"{facts.work_image}:source={tag}")
+    return Check("workvm_image", OK, "current", facts.work_image)
 
 
 def check_workvm_boundary(
