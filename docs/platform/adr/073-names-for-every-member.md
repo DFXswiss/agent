@@ -84,8 +84,10 @@ name; the ciphertext size reveals the name's length as for `member.profile`.
 - **Hub.** It cannot forge a name (signature, E5, `subject` at `lh`). It can withhold events (the list then says "Name
   not known yet" or shows an older provisional name of a current admin – a denial or a stale name, never an invented
   one), and it can withhold the member's own profile so that opening the org writes the own name again (copied from
-  another org). `registered_user` is the hub's word: a lying hub can make the admitting client revoke another open
-  invitation (a denial it can cause anyway) or show a false "settled" line; it cannot admit anyone.
+  another org). Clients trust the hub's `status` and `accepted_by` only within a membership check: a `settled` row is
+  shown only when `accepted_by` is an active user member of their verified log. A lying hub can still name the wrong
+  member for an invitation – make the admitting client revoke another open invitation (a denial it can cause anyway)
+  or show a "settled" line naming another real member – but never a non-member; it cannot admit anyone.
 
 ## Consequences
 - Contracts: kind `member.name` (matrix, body schema, header check `subject`), audit detail kind, optional

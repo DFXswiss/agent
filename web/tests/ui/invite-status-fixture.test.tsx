@@ -34,7 +34,8 @@ const ACCEPTED_BY = '0193000c-0000-7000-8000-00000000000c';
 
 /**
  * The verified log that goes with the hub's rows (as the tool test builds it): every invitation at its `log_seq`, an
- * accept (seq 100 + log_seq) that admitted `used_by`, an `invite_revoke` (seq 200 + log_seq), the settled account.
+ * accept (seq 100 + log_seq) that admitted `used_by`, an `invite_revoke` (seq 200 + log_seq), the settled account as
+ * an active user member.
  */
 function logOf(rows: readonly (InviteRow & Record<string, unknown>)[]): OrgState {
   const invites = new Map<string, Invite>();
@@ -55,9 +56,15 @@ function logOf(rows: readonly (InviteRow & Record<string, unknown>)[]): OrgState
     });
     if (used !== null) principals.set(used, { id: used, joinedSeq: 100 + seq } as Principal);
     if (row.status === 'settled')
-      principals.set(row.accepted_by!, { id: row.accepted_by!, joinedSeq: 300 } as Principal);
+      principals.set(row.accepted_by!, {
+        id: row.accepted_by!,
+        kind: 'user',
+        joinedSeq: 300,
+        removedSeq: null,
+      } as Principal);
   }
-  return { invites, principals } as unknown as OrgState;
+  const member = (id: string) => principals.get(id) ?? null;
+  return { invites, principals, member } as unknown as OrgState;
 }
 
 describe('the shared invitation-status fixture in the browser', () => {

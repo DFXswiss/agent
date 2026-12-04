@@ -44,7 +44,8 @@ field, then "Join"; nothing said "not joined yet". Nothing in the cryptography o
    (`open_invites` unchanged); non-admins get no `invites` key (the hub list needs `org:admin`). Changed 2026-12-04
    (`contracts/changes/INVITE-STATUS.md`): the hub computes the state (`status`, `accepted_by` of the list); the browser
    and the agent tool show it and only check it against their verified log (an accepted state needs the log's
-   `accept`).
+   `accept`, an open one an invitation the log has neither revoked nor accepted, a settled one an `accepted_by` that is
+   an active user member of the log).
 8. **Test IDs.** `invite.sign-in`, `invite.back` and the separate `ready` form are gone; `invite.join` is the one main
    button of `existing_account`; new: `invite.not-joined`, `invite.one-account`, `invite.rename`, `invite.need-name`,
    `invite.other-account`, `invite.new-account`, `invite.missing`, `invite.has-account`, `invite.to-account`,

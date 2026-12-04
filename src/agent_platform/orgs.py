@@ -213,8 +213,9 @@ def log_confirms(state: OrgState, row: Mapping[str, Any]) -> bool:
     """The zero-trust check of a hub row against the verified log (the one thing the client still checks itself; the
     status is the hub's): the log knows the invitation with the row's kind; `accepted` only with the log's `accept`
     and, where the log still names the principal it admitted, that principal as `accepted_by`; an open status only
-    while the log has neither revoked nor accepted it. A row the log does not confirm is not shown (a hub ahead of the
-    read log, or a lie)."""
+    while the log has neither revoked nor accepted it, and `settled` only with an `accepted_by` that is an active user
+    member of the log (the hub's status and `accepted_by` are trusted only within this membership check). A row the
+    log does not confirm is not shown (a hub ahead of the read log, or a lie)."""
     inv = state.invites.get(str(row.get("invite_id")))
     if inv is None or inv.kind != row.get("kind"):
         return False
@@ -223,7 +224,13 @@ def log_confirms(state: OrgState, row: Mapping[str, Any]) -> bool:
             return False
         joined = next((p.id for p in state.principals.values() if p.joined_seq == inv.accepted_seq), None)
         return joined is None or joined == row.get("accepted_by")
-    return inv.revoked_seq is None and inv.accepted_seq is None
+    if inv.revoked_seq is not None or inv.accepted_seq is not None:
+        return False
+    if row.get("status") != "settled":
+        return True
+    by = row.get("accepted_by")
+    member = state.member(by) if isinstance(by, str) else None
+    return member is not None and member.kind == "user"
 
 
 def invite_states(account: Account, org: str, state: OrgState, names: Names | None = None) -> list[dict[str, Any]]:

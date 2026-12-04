@@ -217,7 +217,8 @@ const isInviteRow = (value: unknown): value is InviteRow =>
  * status is the hub's): the log's invitation when it confirms the row, else null and the row is not shown (a hub
  * ahead of the read log, or a lie). The log must know the invitation with the row's kind; `accepted` needs the log's
  * accept and, where the log still names the principal that accept admitted, that principal as `accepted_by`; an open
- * status needs an invitation the log has neither revoked nor accepted.
+ * status needs an invitation the log has neither revoked nor accepted, and `settled` also an `accepted_by` that is an
+ * active user member of the log (the hub's status and `accepted_by` are trusted only within this membership check).
  */
 function confirmed(state: OrgState, row: InviteRow): Invite | null {
   const known = state.invites.get(row.invite_id);
@@ -227,7 +228,10 @@ function confirmed(state: OrgState, row: InviteRow): Invite | null {
     const joined = [...state.principals.values()].find((p) => p.joinedSeq === known.acceptedSeq)?.id;
     return joined === undefined || joined === row.accepted_by ? known : null;
   }
-  return known.revokedSeq === null && known.acceptedSeq === null ? known : null;
+  if (known.revokedSeq !== null || known.acceptedSeq !== null) return null;
+  if (row.status !== 'settled') return known;
+  const member = row.accepted_by === null ? null : state.member(row.accepted_by);
+  return member?.kind === USER ? known : null;
 }
 
 /** An open invitation as the list shows it: the hub's row with the expiry and the seq of the signed entry. */

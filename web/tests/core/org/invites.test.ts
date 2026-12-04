@@ -337,6 +337,22 @@ describe('open invitations and revocation', () => {
     expect(inviteStatuses(rejoined, [{ ...acceptedRow, accepted_by: a.cy!.id } as InviteRow])).toHaveLength(1);
     // an open status of an invitation the log has accepted (or revoked) is not shown either
     expect(inviteStatuses(state, [{ ...acceptedRow, status: 'open' } as InviteRow])).toEqual([]);
+    // `settled` only by an active user member of the log: not by a stranger, nobody, a device or a removed member
+    const settled = (by: string | null) => ({ ...row(newest), status: 'settled', accepted_by: by }) as InviteRow;
+    expect(inviteStatuses(state, [settled(a.bob!.id)]).map((r) => [r.status, r.acceptedBy])).toEqual([
+      ['settled', a.bob!.id],
+    ]);
+    const bob = state.principals.get(a.bob!.id)!;
+    const others = state.with({
+      principals: new Map([
+        ...state.principals,
+        ['device-1', { ...bob, id: 'device-1', kind: 'device' }],
+        [bob.id, { ...bob, removedSeq: 99 }],
+      ]),
+    });
+    for (const by of ['not-a-member', null, 'device-1']) expect(inviteStatuses(state, [settled(by)])).toEqual([]);
+    expect(inviteStatuses(others, [settled('device-1')])).toEqual([]);
+    expect(inviteStatuses(others, [settled(a.bob!.id)])).toEqual([]);
     // the pages are read with `before`/`limit` and checked
     w.client.on(`GET /v1/orgs/${w.org}/invites`, (_body, target) =>
       String(target).includes('before=')

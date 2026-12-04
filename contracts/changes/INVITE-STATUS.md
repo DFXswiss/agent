@@ -12,7 +12,8 @@ member now) > `registered` > `opened` > `open`; and `accepted_by`, the member wh
 is served by the same hub and reads them; the agent tool leaves a row without a known status out (an older hub). The
 browser and the tool keep one check of their own, against their verified log: they show a row only when the log knows
 it with the row's kind, `accepted` only with the log's `accept` (and the principal it admitted, where the log names it),
-an open status only while the log has neither revoked nor accepted it. New fixture
+an open status only while the log has neither revoked nor accepted it, and `settled` only when `accepted_by` is an
+active user member of the log; any other row is left out. New fixture
 `fixtures/api/org-invites-list.response/valid/statuses.json` (one row per status; the hub test checks it against
 `status_of`, the web test renders it, the tool test prints it); new invalid fixtures `missing-status.json` (the old
 form) and `unknown-status.json`.

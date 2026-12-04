@@ -61,7 +61,17 @@ def log_of(rows: list[dict[str, Any]]) -> OrgState:
             principals[used] = Principal(used, "user", "member", "k", "s", joined_seq=100 + seq)
         if row["status"] == "settled":
             principals[row["accepted_by"]] = Principal(row["accepted_by"], "user", "member", "k", "s", joined_seq=300)
-    return cast(OrgState, SimpleNamespace(invites=invites, principals=principals))
+    return stub(invites, principals)
+
+
+def stub(invites: dict[str, Invite], principals: dict[str, Principal]) -> OrgState:
+    """A verified log state with these invitations and principals (`member` as `OrgState.member`: active only)."""
+
+    def member(principal: str) -> Principal | None:
+        found = principals.get(principal)
+        return found if found is not None and found.active else None
+
+    return cast(OrgState, SimpleNamespace(invites=invites, principals=principals, member=member))
 
 
 def states(tool: Tool, hub: HubFake, served: dict[str, Any], state: OrgState) -> list[dict[str, Any]]:
@@ -98,9 +108,18 @@ def test_rows_the_verified_log_does_not_confirm_are_left_out(tool: Tool, hub: Hu
     wrong_member = {**copy.deepcopy(rows[4]), "accepted_by": SETTLED_BY}
     # an open status of an invitation the log has revoked
     revoked_open = {**copy.deepcopy(rows[5]), "status": "open"}
-    for row in (forged, device, other_kind, no_status, not_accepted, wrong_member, revoked_open, "x"):
-        assert states(tool, hub, {"invites": [row]}, state) == [], row
+    # `settled` by an account that is no member of the log, by nobody, by a device or by a removed member
+    device_id, removed_id = uuid7(), uuid7()
+    principals = {
+        **state.principals,
+        device_id: Principal(device_id, "device", "device", "k", "s", joined_seq=301),
+        removed_id: Principal(removed_id, "user", "member", "k", "s", joined_seq=302, removed_seq=303),
+    }
+    with_others = stub(dict(state.invites), principals)
+    settled = [{**copy.deepcopy(rows[3]), "accepted_by": by} for by in (uuid7(), None, device_id, removed_id)]
+    for row in (forged, device, other_kind, no_status, not_accepted, wrong_member, revoked_open, "x", *settled):
+        assert states(tool, hub, {"invites": [row]}, with_others) == [], row
     # the principal of the accept left and joined again: the log no longer names it at the accept's seq
     principals = {**state.principals, ACCEPTED_BY: Principal(ACCEPTED_BY, "user", "member", "k", "s", joined_seq=999)}
-    rejoined = cast(OrgState, SimpleNamespace(invites=state.invites, principals=principals))
+    rejoined = stub(dict(state.invites), principals)
     assert [row["status"] for row in states(tool, hub, {"invites": [rows[4]]}, rejoined)] == ["accepted"]

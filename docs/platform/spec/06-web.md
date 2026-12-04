@@ -1287,7 +1287,8 @@ of its VM and **"Watch live"**, which opens the session's **Browser** tab. The o
     (`03-api.md` §4.2, KOR-36), the browser computes none of its own. Its one own check is zero trust against the
     verified log: a row is shown only when the log knows the invitation with that kind, "accepted" only with the log's
     `accept` (and the member that accept admitted, where the log names it), an open state only while the log has
-    neither revoked nor accepted it; any other row is left out.
+    neither revoked nor accepted it, "settled" only when `accepted_by` is an active user member of the log; any other
+    row is left out.
   - **Add an existing account (ADR-060):** the account code the person sees in its settings (or one of the accounts
     registered through the admin's own platform invitations), role, workgroups, one button. The identity is checked
     against the platform log before the button is enabled (`core/org/admit.ts`); the person does nothing and finds the
