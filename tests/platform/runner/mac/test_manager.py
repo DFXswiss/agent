@@ -17,7 +17,18 @@ import pytest
 from agent_runner.errors import RunnerError
 from agent_runner.github import snapshot
 from agent_runner.mac import records
-from agent_runner.mac.manager import NO_MAC, NO_STOCK, PREPARE_FAILED, RELEASING, TIMEOUT, UNREADY, Macs, Settings
+from agent_runner.mac.box import CONTROL_USER, SshControl, fingerprint
+from agent_runner.mac.manager import (
+    CONFIRM_HOST_KEY,
+    NO_MAC,
+    NO_STOCK,
+    PREPARE_FAILED,
+    RELEASING,
+    TIMEOUT,
+    UNREADY,
+    Macs,
+    Settings,
+)
 from agent_runner.operations.extensions import OperationFailed
 from agent_runner.store.migrate import migrate
 from agent_runner.workvm.jobs import ShellResult
@@ -25,6 +36,7 @@ from agent_runner.workvm.manager import NO_CREDIT, CallFailed
 
 from ..workvm.kit import CHILD, ORG, OWNER, SESSION, TASK, TASK_B, Job, pack_tar, session
 from .kit import KEY_A, MacWorld
+from .test_box import FakeProcess
 
 PURPOSE = {"purpose": "Build the iOS app with Xcode"}
 
@@ -43,6 +55,11 @@ def world(runner_dsn: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> M
 
 async def ask(macs: Macs, params: dict[str, Any] | None = None, local: Any = None) -> dict[str, Any]:
     return await macs.request(local or session(), {**PURPOSE, **(params or {})}, triggered_by=ORG)
+
+
+def on_the_box(world: MacWorld, name: str) -> str:
+    """The fingerprint the operator reads on the box itself (`ssh-keygen -lf` of its host key)."""
+    return fingerprint(world.boxes[name].host_key)
 
 
 # -- request -----------------------------------------------------------------------------------------------------
@@ -153,6 +170,7 @@ def test_the_request_waits_when_no_mac_is_free_and_announces_its_place(world: Ma
             if len(frees) == 2:
                 await macs.release(session(), {})
                 await macs.erase_pass()
+                await macs.ready("mini-01", on_the_box(world, "mini-01"))
 
         world.on_sleep = release_later
         waiting = await ask(macs, local=session(task_id=TASK_B, session_id=CHILD))
@@ -246,14 +264,20 @@ def test_release_erases_and_verifies_before_the_box_is_free_again(world: MacWorl
         nothing = await macs.release(session(), {})
         before = world.box_rows()["mini-01"]["state"]
         freed = await macs.erase_pass()
+        waiting = world.box_rows()["mini-01"]
+        ready = await macs.ready("mini-01", on_the_box(world, "mini-01"))
         second = await ask(macs, local=session(task_id=TASK_B, session_id=CHILD))
-        return first, released, nothing, before, freed, second
+        return first, released, nothing, before, freed, waiting, ready.state, second
 
-    first, released, nothing, before, freed, second = world.run(body)
+    first, released, nothing, before, freed, waiting, ready, second = world.run(body)
     assert released == {"released": True, "mac_id": first["mac_id"]}
     assert nothing == {"released": False}
     assert before == "erasing"
-    assert freed == ["mini-01"]
+    problem = CONFIRM_HOST_KEY.format(name="mini-01")
+    assert (freed, waiting["state"], waiting["problem"], waiting["host_key"]) == ([], "setup", problem, KEY_A)
+    assert world.offers == [("mini-01", problem)]
+    assert "runner.mac host_key_unconfirmed box=mini-01" in world.logs
+    assert ready == "free"
     assert second["box"] == "mini-01"
     assert second["account"] != first["account"]
     assert world.erasers["mdm"].started == ["mini-01"]
@@ -296,6 +320,9 @@ def test_a_box_that_was_not_erased_is_never_handed_out(world: MacWorld, change: 
 
             world.erasers["mdm"].status = status  # type: ignore[method-assign]
         assert await macs.erase_pass() == []
+        if "erase_really" not in change:  # a new host key: the operator confirms it, then the rest is checked
+            assert world.box_rows()["mini-01"]["state"] == "setup"
+            assert (await macs.ready("mini-01", on_the_box(world, "mini-01"))).state == "failed"
         with pytest.raises(OperationFailed) as caught:
             await ask(macs, local=session(task_id=TASK_B, session_id=CHILD))
         assert caught.value.code == "timeout"
@@ -312,6 +339,58 @@ def test_an_unreachable_box_after_the_erase_fails(world: MacWorld) -> None:
     world.boxes["mini-01"].reachable = False
     assert world.run(lambda macs: macs.erase_pass()) == []
     assert world.box_rows()["mini-01"]["problem"] == "not reachable after the erase (mac_unreachable)"
+
+
+def test_a_host_key_is_pinned_only_from_the_fingerprint_the_operator_confirmed(world: MacWorld, tmp_path: Path) -> None:
+    # The real `SshControl`; only `ssh-keyscan` and `ssh` are doubles at the process boundary.
+    box = world.add("mini-01")  # free, KEY_A pinned
+    real = "ssh-ed25519 " + "C" * 68  # the key the erased box shows on its own screen
+    answered = ["ssh-ed25519 " + "D" * 68]  # what answers `ssh-keyscan` on the box's address
+    spawned: list[str] = []
+    spawn_error: list[Exception] = []
+
+    async def run(argv: Any, timeout: float) -> tuple[int, str]:
+        assert argv[0] == "ssh-keyscan"
+        return 0, f"{box.host} {answered[0]}\n"
+
+    async def spawn(argv: Any) -> Any:
+        if spawn_error:
+            raise spawn_error.pop()
+        known = next(arg.split("=", 1)[1] for arg in argv if arg.startswith("UserKnownHostsFile="))
+        spawned.append(Path(known).read_text())
+        probe = {"generation": "0000bbbb-0000-0000-0000-000000000002", "accounts": [CONTROL_USER]}
+        return FakeProcess(json.dumps({**probe, "workspace": False, "helper": True}).encode())
+
+    control = SshControl(tmp_path / "mac", run, spawn)
+    known_hosts = control.known_hosts(box)
+
+    async def body(macs: Macs) -> list[tuple[str, str | None, str | None]]:
+        macs.deps.control = control
+        await macs.erase("mini-01")
+        assert await macs.erase_pass() == []  # the erase is done, the new key is not confirmed
+        seen = [_row(world)]
+        assert not known_hosts.exists()
+        seen.append(((await macs.ready("mini-01", fingerprint(real))).state, *_row(world)[1:]))
+        answered[0] = real
+        spawn_error.append(OSError("link down"))
+        seen.append(((await macs.ready("mini-01", fingerprint(real))).state, *_row(world)[1:]))
+        seen.append(((await macs.ready("mini-01", fingerprint(real))).state, *_row(world)[1:]))
+        return seen
+
+    seen = world.run(body)
+    assert seen == [
+        ("setup", CONFIRM_HOST_KEY.format(name="mini-01"), KEY_A),
+        ("failed", "host key does not match the confirmed fingerprint", KEY_A),
+        ("failed", "not reachable after the erase (OSError)", KEY_A),
+        ("free", None, real),
+    ]
+    assert spawned == [f"{box.host} {real}\n"]  # nothing went to the box before its key was the confirmed one
+    assert known_hosts.read_text() == f"{box.host} {real}\n"
+
+
+def _row(world: MacWorld) -> tuple[str, str | None, str | None]:
+    row = world.box_rows()["mini-01"]
+    return row["state"], row["problem"], row["host_key"]
 
 
 def test_erase_states_running_failed_setup_and_broken_status(world: MacWorld) -> None:
@@ -411,10 +490,12 @@ def test_a_failed_mdm_erase_of_a_cabled_box_falls_back_to_the_dfu_restore(world:
         world.erasers["mdm"].script = {"mini-02": ["failed"], "mini-03": ["failed"]}
         await macs.erase("mini-02")
         await macs.erase("mini-03")
-        assert await macs.erase_pass() == ["mini-01"]  # the restore of mini-01 is done; mini-02 falls back now
-        return await macs.erase_pass()
+        assert await macs.erase_pass() == []  # the restore of mini-01 is done; mini-02 falls back now
+        assert world.box_rows()["mini-01"]["state"] == "setup"
+        assert await macs.erase_pass() == []
+        return [(await macs.ready(name, on_the_box(world, name))).state for name in ("mini-01", "mini-02")]
 
-    assert world.run(body) == ["mini-02"]
+    assert world.run(body) == ["free", "free"]
     rows = world.box_rows()
     assert (rows["mini-03"]["state"], rows["mini-03"]["problem"]) == ("failed", "MDM refused")  # not cabled
     assert world.erasers["restore"].started == ["mini-01", "mini-02"]
@@ -453,7 +534,9 @@ def test_restore_by_the_operator_or_the_device_request(world: MacWorld) -> None:
         await macs.erase("mini-05")
         world.erasers["restore"].fail_start = True
         assert (await macs.restore("mini-05")).state == "failed"
-        assert sorted(await macs.erase_pass()) == ["mini-01", "mini-02"]
+        assert await macs.erase_pass() == []
+        rows = world.box_rows()
+        assert (rows["mini-01"]["state"], rows["mini-02"]["state"]) == ("setup", "setup")  # new host keys to confirm
 
     world.run(body)
     assert world.erasers["restore"].started == ["mini-01", "mini-02", "mini-05"]
@@ -513,17 +596,16 @@ def test_ready_erase_and_retire_by_the_operator(world: MacWorld) -> None:
     world.add("mini-02")
 
     async def body(macs: Macs) -> None:
-        assert (await macs.ready("mini-01")).state == "free"
-        for call, code in (
-            (macs.ready, "mac_box_busy"),
-            (macs.erase, "mac_box_unknown"),
-            (macs.retire, "mac_box_unknown"),
-        ):
-            with pytest.raises(RunnerError) as caught:
-                await call("mini-01" if code == "mac_box_busy" else "nope")
-            assert caught.value.code == code
+        assert (await macs.ready("mini-01", on_the_box(world, "mini-01"))).state == "free"
         with pytest.raises(RunnerError) as caught:
-            await macs.ready("nope")
+            await macs.ready("mini-01", on_the_box(world, "mini-01"))
+        assert caught.value.code == "mac_box_busy"
+        for call in (macs.erase, macs.retire):
+            with pytest.raises(RunnerError) as caught:
+                await call("nope")
+            assert caught.value.code == "mac_box_unknown"
+        with pytest.raises(RunnerError) as caught:
+            await macs.ready("nope", on_the_box(world, "mini-01"))
         assert caught.value.code == "mac_box_unknown"
         assert (await macs.erase("mini-02")).state == "erasing"
         with pytest.raises(RunnerError) as caught:

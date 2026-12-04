@@ -200,8 +200,12 @@ of what it should remove).
 The box becomes `free` only when all of these hold, else it stays `failed` with the reason for the operator:
 - the erase was confirmed by its source: the MDM's command status `Acknowledged` and a new enrollment after it (way 1),
   or the runner's own restore exit status (way 2);
-- the box's SSH host key differs from the one before the erase (an erase creates new host keys; the runner pins the
-  new key);
+- the box's SSH host key differs from the one before the erase (an erase creates new host keys), and the operator
+  confirmed the new key: the runner pins it only when its fingerprint matches the one the operator read on the box
+  itself (`agent-runner mac ready <box> --host-key SHA256:...`, from `ssh-keygen -lf
+  /etc/ssh/ssh_host_ed25519_key.pub` on the box's screen). The answer of `ssh-keyscan` on the box's address alone is
+  never pinned; until the confirmation the box waits in `setup` with its screen offered, and a key that does not
+  match the confirmed fingerprint leaves the box `failed`;
 - the box's **generation** (`/var/db/agent-mac/generation`, a random value the bootstrap package writes once at the
   first boot) is new;
 - no account but `agentctl` and Apple's own exists, `/workspace` does not exist, and the helper answers its
@@ -242,6 +246,8 @@ Web (operation cards, chat items, device overview), `agent-platform` (`session m
 - Real Apple hardware for a session without a credential in the session and without a device key on the box.
 - Every allocation costs one erase cycle (15–30 minutes with MDM); a stock of `n` boxes serves at most `n` tasks at
   once, more wait.
+- Every erase also needs one operator step: the confirmation of the box's new host key read on the box itself (§7),
+  through its screen (KVM) or locally; until then the box waits in `setup`.
 - Hardware and Apple services needed for production (also in the specification §10): the Mac minis, cabling to the
   controller (a free Thunderbolt/USB-C port per box, plus a DFU cable for way 2), Apple Business Manager with the
   boxes assigned, an MDM server (self-hosted open source such as NanoMDM with an APNs MDM certificate from Apple, or a

@@ -4,7 +4,7 @@
 |---|---|
 | `mac key` | create the runner's SSH key `<home>/mac/id_ed25519` once and print its public half |
 | `mac add --name --host --serial --model --chip --cpus --memory-gib --disk-gib --erase [--port]` | add a box |
-| `mac ready NAME` | verify a box in `setup` or `failed`; free when the check of ADR-325 section 7 holds |
+| `mac ready NAME --host-key SHA256:...` | verify a box in `setup` or `failed` with the fingerprint of its host key read on the box; free when the check of ADR-325 section 7 holds |
 | `mac erase NAME` | erase a box that is not assigned |
 | `mac retire NAME` | take a box that is not assigned out of the stock |
 | `mac restore NAME` | the emergency path: DFU restore of a box from this controller (the daemon runs it) |
@@ -33,7 +33,7 @@ from agent_runner.config import Config
 from agent_runner.errors import RunnerError
 from agent_runner.identity import ensure_private_dir
 from agent_runner.mac import records
-from agent_runner.mac.box import SshControl
+from agent_runner.mac.box import FINGERPRINT_RE, SshControl
 from agent_runner.mac.erase import Eraser
 from agent_runner.mac.manager import Deps, Macs, Settings
 from agent_runner.mac.mdm import CommandMdm, MdmEraser, StoreState, device_facts
@@ -148,7 +148,7 @@ def _box_fact(ctx: Any, box: Box) -> None:
 
 
 def cmd_ready(args: argparse.Namespace, ctx: Any) -> int:
-    box = _run(ctx.config(require=frozenset()), ctx, lambda macs: macs.ready(args.name))
+    box = _run(ctx.config(require=frozenset()), ctx, lambda macs: macs.ready(args.name, args.host_key))
     _box_fact(ctx, box)
     return EXIT_OK if box.state == "free" else 1
 
@@ -245,8 +245,16 @@ def register(subparsers: Any) -> None:
     add.add_argument("--erase", choices=("mdm", "restore"), required=True)
     add.add_argument("--ecid", type=_ecid, help="ECID of the box when it is cabled for a DFU restore (0x...)")
     add.set_defaults(handler=cmd_add)
+    ready = actions.add_parser("ready", help="verify a box after its set-up; free it when the check holds")
+    ready.add_argument("name")
+    ready.add_argument(
+        "--host-key",
+        type=_fingerprint,
+        required=True,
+        help="fingerprint of the box's host key read on the box (ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub)",
+    )
+    ready.set_defaults(handler=cmd_ready)
     for name, handler, text in (
-        ("ready", cmd_ready, "verify a box after its set-up; free it when the check holds"),
         ("erase", cmd_erase, "erase a box that no task holds"),
         ("retire", cmd_retire, "take a box that no task holds out of the stock"),
         ("restore", cmd_restore, "DFU restore of a box from this controller (the emergency path)"),
@@ -258,6 +266,13 @@ def register(subparsers: Any) -> None:
     listing.set_defaults(handler=cmd_list)
     devices = actions.add_parser("devices", help="the devices of the MDM and their status")
     devices.set_defaults(handler=cmd_devices)
+
+
+def _fingerprint(value: str) -> str:
+    """A host-key fingerprint as `ssh-keygen -lf` prints it (`SHA256:` and 43 base64 characters)."""
+    if FINGERPRINT_RE.fullmatch(value) is None:
+        raise argparse.ArgumentTypeError("a host-key fingerprint is SHA256: and 43 base64 characters")
+    return value
 
 
 def _ecid(value: str) -> str:
