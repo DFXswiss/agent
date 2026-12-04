@@ -54,9 +54,9 @@ member in stream mode (`tarfile` `r|`, extended headers capped by `tarsafe.Cappe
   entries + listed files missing from the archive; a file whose execute bit alone changed counts in `files`. The result
   obeys the guest import's limits (`MAX_ENTRIES` members, `MAX_BYTES`).
 * `merge_from_vm(..., only=name)` merges the pack of one requested file (`workvm-job packfile`, a browser download or
-  screenshot): the pack must hold exactly the regular file `name` and nothing else - no other file, no directory, no
-  excluded or skipped entry, the listed file present - or it is refused (`manifest_invalid`) before anything is
-  written.
+  screenshot): the pack must hold exactly the regular file `name` and nothing else - no other file, no directory (also
+  no member `.` or `./`), no excluded or skipped entry, the listed file present - or it is refused (`manifest_invalid`)
+  before anything is written.
 
 Errors are `RunnerError` with the closed codes of `ERROR_CODES`: `workvm_sync_invalid` (name `archive_invalid`,
 `path_invalid`, `manifest_invalid`, `content_mismatch`, `prefix_invalid`) and `workvm_sync_too_large` (name
@@ -519,6 +519,8 @@ class _Pack:
     skipped: int = 0
     executable: set[str] | None = None
     """The listed files the helper packed as executable; None from a helper before HOT-62 (no modes)."""
+    root: int = 0
+    """Members named `.` or `./` after the manifest (of any type); the merge ignores them, `only` refuses them."""
 
 
 def _executable(data: dict[str, Any], listed: set[str]) -> set[str] | None:
@@ -573,6 +575,7 @@ def _scan_pack(path: Path | str) -> _Pack:
                 pack.excluded = set(listed_excluded)
                 continue
             if member.path is None:
+                pack.root += 1
                 continue
             refused = member.kind == "other" or tarsafe.protected(member.path)
             if refused or (member.kind == "file" and member.path not in listed):
@@ -618,9 +621,11 @@ def _vm_executable(path: str, pack: _Pack, workspace: Export) -> bool:
 
 
 def _check_only(pack: _Pack, only: str | None) -> None:
-    """With `only`, the pack must hold exactly that one file: no other file, no directory, no excluded or skipped
-    entry, the listed file present (module docstring)."""
-    if only is not None and (set(pack.files) != {only} or pack.dirs or pack.excluded or pack.excluded_dirs):
+    """With `only`, the pack must hold exactly that one file: no other file, no directory (also not the root), no
+    excluded or skipped entry, the listed file present (module docstring)."""
+    if only is None:
+        return
+    if set(pack.files) != {only} or pack.dirs or pack.root or pack.excluded or pack.excluded_dirs:
         raise _invalid("manifest_invalid")
 
 

@@ -726,6 +726,8 @@ def test_merge_of_one_requested_file_takes_that_file(tmp_path: Path) -> None:
         lambda p: write_pack(p, {"logo.png": b"1", "sub/run.sh": b"2"}),
         lambda p: write_pack(p, {"logo.png": b"1", "keep.txt/x": b"2"}),
         lambda p: write_pack(p, {"logo.png": b"1"}, extra=lambda a: add_dir(a, "sub")),
+        lambda p: write_pack(p, {"logo.png": b"1"}, extra=lambda a: add_dir(a, "./")),
+        lambda p: write_pack(p, {"logo.png": b"1"}, extra=lambda a: add_special(a, ".", tarfile.SYMTYPE, "x")),
         lambda p: write_pack(p, {"logo.png": b"1"}, extra=lambda a: add_file(a, "unlisted", b"2")),
         lambda p: write_pack(p, {"logo.png": b"1"}, extra=lambda a: add_special(a, "sym", tarfile.SYMTYPE, "x")),
         lambda p: write_pack(p, {"logo.png": b"1"}, excluded=["keep.txt"]),
