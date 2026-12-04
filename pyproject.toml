@@ -15,7 +15,7 @@ dependencies = [
   "websockets>=13",
   "psycopg[binary]>=3.2.0",
   "PyYAML>=6.0.2,<7",
-  "cryptography>=42.0.0",
+  "cryptography>=43.0.0",
   # Legacy hub agent_core (former agent-core repository): its Dockerfile installs this distribution with `pip install .`.
   "fastapi>=0.115.0",
   "uvicorn[standard]>=0.32.0",
