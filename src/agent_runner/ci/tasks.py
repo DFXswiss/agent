@@ -78,11 +78,8 @@ def settings(home: Path) -> AreaSettings | None:
         return None
     if spool is not None and (not isinstance(spool, str) or not spool.startswith("/") or "\x00" in spool):
         return None
-    gate = _gate(data.get("merge_gate"))
-    if gate is None:
-        return None
-    app = data.get("checks_app")
-    if app is not None and (not isinstance(app, str) or SLUG.fullmatch(app) is None):
+    gate, app = _gate(data.get("merge_gate")), data.get("checks_app")
+    if gate is None or (app is not None and (not isinstance(app, str) or SLUG.fullmatch(app) is None)):
         return None
     return AreaSettings(Path(socket), gid, None if spool is None else Path(spool), gate, app)
 

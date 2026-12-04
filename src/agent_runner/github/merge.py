@@ -19,9 +19,9 @@
   the checks of `head_sha` `success` and, for every check that `.agent/ci.json` on the base branch defines
   (`required_checks`; none defined is a refusal), the newest status on `agent/<name>` that the app "agent CI" created
   `success` (`green_of`; statuses of any other account do not count, and a device that names no app refuses),
-  `rights_denied` otherwise, whatever the workgroup's criteria say. GitHub's refusals are passed on: `405` (not mergeable by GitHub's
-  own rules - protection, required reviews or checks, conflicts) is `rights_denied` with GitHub's message, `409` (the
-  head moved) `merge_outdated`.
+  `rights_denied` otherwise, whatever the workgroup's criteria say. GitHub's refusals are passed on: `405` (not
+  mergeable by GitHub's own rules - protection, required reviews or checks, conflicts) is `rights_denied` with GitHub's
+  message, `409` (the head moved) `merge_outdated`.
 - `github.push` (`guarded_push`): with any merge rule of the workgroup a push onto the repository's default branch is
   refused (`branch_protected`): the default branch changes only through `github.merge`, so the rules cannot be bypassed.
 """
