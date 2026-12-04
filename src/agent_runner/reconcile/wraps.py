@@ -116,7 +116,7 @@ def former_agent(
 ) -> bool:
     """A `cred` wrap a former agent of the owner made to this device while the device reads the owner's `CK`, for an
     epoch not above `newest`, the newest epoch of the owner the device holds from any other source (module docstring);
-    `AboveBound` for an epoch above it, `wrap_unauthorized` for a forged signature."""
+    `AboveBound` for an epoch above it, `signature_invalid` for a forged signature."""
     owner = str(item["scope_id"])
     states = [log.state for log in logs]
     agent = next((p for s in states if (p := s.principals.get(wrapped_by)) is not None and p.kind == AGENT), None)
