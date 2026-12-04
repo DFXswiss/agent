@@ -263,3 +263,7 @@ def test_the_summary_is_the_callers_own_and_needs_the_role_for_token_files(keys:
     )
     assert refused.status_code == 400
     assert refused.json()["error"] == "request_invalid"
+    # the route of the raw samples is gone: the summary gives the course (with a query, the pipeline refuses its
+    # parameters first: no route declares them)
+    gone = writer.browser.get("/v1/me/subscriptions/history", extensions={"contract": False})
+    assert gone.status_code == 404, gone.text

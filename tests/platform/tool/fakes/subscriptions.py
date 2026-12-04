@@ -10,8 +10,9 @@ section 4.8):
 - `DELETE /v1/subscriptions/{id}`: an own record (also the primary one), else `404`;
 - `GET /v1/me/subscriptions/usage`: the answer in `usage` as it is (ADR-103), the queries in `usage_queries`;
 - `GET /v1/me/subscriptions/summary`: the answer in `summary` as it is (SUB-SUMMARY: an answer of the real hub, e.g.
-  the shared fixture `contracts/fixtures/api/subscriptions-summary.response/valid/fixed-readings.json`), the queries in `summary_queries`;
-  without one the answer of a hub without any subscription (`EMPTY_SUMMARY`, the course only with a span);
+  the shared fixture `contracts/fixtures/api/subscriptions-summary.response/valid/fixed-readings.json`), the queries
+  in `summary_queries`; without one the answer of a hub without any subscription (`empty_variant`, the course only
+  with a span);
 - `GET /v1/me/devices` lists `features` once `announce` is on: `subscriptions` for every device but those in
   `outdated`, and `subscriptions.parallel` (KOR-73) for the devices in `parallel`.
 """
