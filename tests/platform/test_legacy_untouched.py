@@ -8,7 +8,9 @@ unchanged against its own base. The files both origins had are united: `pyprojec
 new keys in the extras, scripts and package-data tables, new dependencies after the existing ones; agent-core side:
 every dependency, script, package-data entry and test extra entry kept), `.gitignore` (agent lines first and
 unchanged, every agent-core line kept) and the files of `MERGED_FILES`, which carry the content of both and were
-reviewed with the unification; they may change but not disappear.
+reviewed with the unification; they may change but not disappear. The four files of the A38 guard installation
+(`GUARD_INSTALLATION_FILES`) may change as well, by the owner's order of 4 December to keep at most one waiting guard
+run per pull request.
 """
 
 from __future__ import annotations
