@@ -26,6 +26,8 @@ export const REQUEST_KINDS = [
   'github.pull_status',
   'vnc.open',
   'mac.restore',
+  'process.profile',
+  'terminal.attach',
 ] as const;
 export type RequestKind = (typeof REQUEST_KINDS)[number];
 
@@ -47,6 +49,7 @@ export const FAILURE_CODES = [
   'github_not_connected',
   'forbidden',
   'no_screen',
+  'no_terminal',
 ] as const;
 export type FailureCode = (typeof FAILURE_CODES)[number];
 /** Client code of a request the hub failed (device no longer eligible, or replaced by a newer one of its kind). */

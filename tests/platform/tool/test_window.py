@@ -472,7 +472,7 @@ def test_the_window_connects_again_after_a_break_and_waits_for_the_next_session(
     task = uuid7()
     working = answer_of(task, "working")
     person = Person(
-        [working] * 8,
+        [working] * 12,
         [255, terminal.GONE, KeyboardInterrupt(), 0],
     )
     person.install(monkeypatch)
@@ -491,6 +491,39 @@ def test_the_window_connects_again_after_a_break_and_waits_for_the_next_session(
     assert "agent.dfx.swiss refused it: no_device (device_not_assigned)." in text  # the device does not serve
     assert window.INTERRUPTED in text
     assert len({slot for _session, slot, _target, _ssh in person.attached}) == 1  # the same window, the same slot
+
+
+def test_a_refused_attach_reads_the_task_again_and_attaches_to_its_next_session(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The device refuses the old session (`no_terminal`, its pane ended) while the hub still lists it: the window
+    reads the task again and attaches to the next main session instead of asking for the old one for ever."""
+    task = uuid7()
+    old = answer_of(task, "working")
+    new = answer_of(task, "working")
+    new["sessions"][0]["session"]["session_id"] = "0193a000-0000-7000-8000-0000000000e2"
+    new["task"]["main_session_id"] = "0193a000-0000-7000-8000-0000000000e2"
+    answers: list[Any] = [old, PlatformError("hub_unreachable"), new]
+
+    def answer(_account: Any, _task: str) -> dict[str, Any]:
+        found = answers.pop(0)
+        if isinstance(found, BaseException):
+            raise found
+        return dict(found)
+
+    refused = PlatformError("device_request_failed", failure="no_terminal")
+    person = Person([], [refused, refused, 0])
+    person.install(monkeypatch)
+    monkeypatch.setattr(tasks, "task_answer", answer)
+    mac = Mac(tmp_path, present={SSH})
+    local = mac.make()
+    local.attach = person.attach
+    assert window.window_open(signed_in_stub(), local, task)["opened"] == "attached"
+    assert [session for session, _slot, _target, _ssh in person.attached] == [
+        "0193a000-0000-7000-8000-0000000000e1",
+        "0193a000-0000-7000-8000-0000000000e1",
+        "0193a000-0000-7000-8000-0000000000e2",
+    ]
 
 
 def test_a_task_whose_session_ended_says_its_situation_and_the_hub_away_is_said(

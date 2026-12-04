@@ -152,40 +152,6 @@ def test_a_session_that_started_without_a_prompt_waits_at_its_terminal(desk: Des
     assert not watchdog.at_terminal("agent_starting", 0, None)
 
 
-def test_a_terminal_nobody_types_into_is_stopped_after_its_limit(desk: Desk) -> None:
-    """A main session started without a first prompt that gets no first turn for `AT_TERMINAL_SECONDS` is ended
-    `stopped`/`stalled` (a window closed at once, a double click by mistake): it does not hold its VM share for ever,
-    and nothing is started again, because no conversation exists that an attempt could continue."""
-    writer = desk.scene.writer
-    task = new_id()
-    meta = desk.scene.wg_event(writer, "task.meta", task=task, scope_id=desk.wg, wg=desk.wg)
-    body = {"task_id": task, "wg_id": desk.wg, "events": [meta], "start": True}
-    response = writer.browser.post("/v1/tasks", json=body)
-    assert response.status_code == 200, response.text
-    session = response.json()["session"]["session_id"]
-    placed = desk.session(session)["device_id"]
-    device = desk.scene.device if placed == desk.scene.device.id else desk.scene.other_device
-    desk.walk(
-        session, "vm_assigning", "vm_ready", "sandbox_ready", "agent_starting", "prompt_delivering", device=device
-    )
-    desk.hub.clock.advance(watchdog.AT_TERMINAL_SECONDS - 1)
-    keep_online(desk)
-    assert run(desk) == 0
-    with desk.hub.pool.connection() as connection, connection.transaction():
-        assert not watchdog.handle(connection, UUID(task), UUID(session), desk.hub.clock(), Effects())
-    desk.hub.clock.advance(2)
-    keep_online(desk)
-    assert run(desk) == 1
-    assert mains(desk, task) == [(session, "stopped", "stalled", None)]
-
-
-def test_unattended() -> None:
-    now = datetime(2026, 12, 4, 12, 0, tzinfo=UTC)
-    limit = timedelta(seconds=watchdog.AT_TERMINAL_SECONDS)
-    assert watchdog.unattended(now - limit, now)
-    assert not watchdog.unattended(now - limit + timedelta(seconds=1), now)
-
-
 def test_lost_prompt() -> None:
     now = datetime(2026, 12, 1, 19, 0, tzinfo=UTC)
     limit = timedelta(seconds=watchdog.PROMPT_SECONDS)

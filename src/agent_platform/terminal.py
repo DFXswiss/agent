@@ -44,7 +44,6 @@ from agent_platform.errors import PlatformError
 from agent_platform.eventio import rows_of
 from agent_platform.hub import segment
 from agent_platform.vnc import ACCEPT_SECONDS, HOST, PAIR_SECONDS, join
-from agent_platform.vnc import DEFAULT_WAIT_S as WAIT_S
 from agent_platform.wsclient import HandshakeFailed
 from agent_platform.wsclient import connect as websocket_connect
 from agent_runner.crypto.encoding import b64u_decode
@@ -56,6 +55,10 @@ ENDED = frozenset({"done", "failed"})
 ALIAS = "session.agent.dfx.swiss"
 """The name `ssh` knows the VM by (its host key is filed under it)."""
 END_WAIT_S = 10
+WAIT_S = 240
+"""How long the tool waits for the device's `terminal` step: longer than the device may need to wake a suspended
+session (`agent_runner.terminal.requests.WAKE_SECONDS`) and read the VM's host key (`HOST_KEY_SECONDS`), so a slow
+wake is never cut off and asked for again."""
 """How long the window waits for the device's final answer after a connection ended, before it goes on."""
 GONE = 3
 """The exit status of the forced command when the session's pane is not there (any more) (`agent_guest.attach`)."""

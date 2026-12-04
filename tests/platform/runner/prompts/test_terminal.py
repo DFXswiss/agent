@@ -59,6 +59,26 @@ def test_a_session_with_an_attached_terminal_is_not_suspended(rig: Rig) -> None:
     run(rig, body)
 
 
+def test_a_session_waiting_in_its_terminal_is_suspended_like_an_idle_one(rig: Rig) -> None:
+    """KONZEPT E-56: a main session that started (or was woken) without a prompt waits in `prompt_delivering`; with no
+    open prompt and no terminal attached it is suspended after the idle time, so it holds no VM share for ever, and a
+    window opened later wakes it again."""
+
+    async def body(env: Any) -> None:
+        pk = await setup(env, idle_seconds=60)
+        sid = await pk.add_session(state="prompt_delivering")
+        await pk.deliverer.suspend_idle()
+        env.clock.now += 3600
+        with attached.held(sid):
+            await pk.deliverer.suspend_idle()
+        assert (await pk.session(sid)).state == "prompt_delivering"
+        await pk.deliverer.suspend_idle()
+        assert ("control", (sid, "suspend")) in pk.guest.calls
+        assert (await pk.session(sid)).state == "suspended"
+
+    run(rig, body)
+
+
 def test_a_suspended_main_session_is_woken_for_a_terminal(rig: Rig, monkeypatch: Any) -> None:
     async def body(env: Any) -> None:
         pk = await setup(env)

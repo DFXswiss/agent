@@ -109,7 +109,8 @@ async def ready(flow: Flow, session: str, opts: TerminalOptions) -> str | None:
     found = await opts.locate(flow.context, session)
     if found is not None and found[0] in RESUMABLE:
         _line(flow, "waking")
-        await opts.wake(flow.context, session)
+        # shielded: a flow cancelled by a newer request of the same window never cuts a resume off halfway
+        await asyncio.shield(asyncio.ensure_future(opts.wake(flow.context, session)))
         waited = 0.0
         while found is not None and found[0] not in PANE_STATES and found[0] not in records.FINAL:
             if waited >= opts.wake_wait:

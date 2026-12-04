@@ -246,8 +246,9 @@ name the same values. Task rows carry `status` (`todo`, `inProgress`, `completed
 session, and every prompt that starts a new main session moves `todo` to `inProgress`. **Started without a prompt
 (ADR-544, KONZEPT E-56):** `events:[task.meta]` with `start: true` creates the main session and its scheduler decision
 as for a prompt (state `scheduling`/`starting`, `inProgress`, no `captured` in the audit); Claude Code starts without a
-first prompt and waits in `prompt_delivering` for the person of the window, which the watchdog never takes for a
-stalled delivery while no prompt of the queue is routed to it; `start` with a prompt, an analysis or for the hosted
+first prompt and waits in `prompt_delivering` for the person of the window, which the watchdog does not take for a
+stalled delivery while no prompt of the queue is routed to it (without a terminal on it the runner suspends it
+after the idle time, ADR-544); `start` with a prompt, an analysis or for the hosted
 orchestrator is `400 request_invalid` at `/start`; a repetition with `start` of a task without a main session (a
 captured one) is `409 id_conflict`. `GET /v1/workgroups/{wg}/tasks`
 filters by `status`, `urgency`, `assignee` and `topic` (an ID or `none`). Title, description, GitHub organisation and

@@ -60,7 +60,8 @@
   `state_conflict`; so a repeat never types or accepts a prompt twice. A row `typed` whose session is ready again
   without a result after `TYPED_RETRY_S` (the guest's in-memory queue was lost with a restart of its control
   process) is sent again the same way.
-- **Idle -> suspend** (`suspend_idle`): a main session `idle` for `SESSION_IDLE_SECONDS` without open prompts gets the
+- **Idle -> suspend** (`suspend_idle`): a main session `idle` (or `prompt_delivering` without an open prompt: it
+  started or was woken without a prompt and waits in its terminal, KONZEPT E-56) for `SESSION_IDLE_SECONDS` gets the
   guest control action `suspend` (unit stopped, directories and transcript kept) and becomes `suspended`. Idle times
   are kept in memory; after a daemon restart a session counts as idle from the first time it is seen. `pause` does
   the same at once for the idle sessions of a VM that moves to the newest golden (HOT-38, `prompts/vm_retire.py`).
@@ -69,7 +70,7 @@
   (`terminal.attach`): it is resumed without a prompt, as for a prompt but with nothing to deliver; the person's
   terminal attaches once its pane is there.
 - **Controls** (`control`, from the hint `session.control`): `interrupt` -> guest `interrupt` (`Escape`); `stop` ->
-  the session area's stop. Nothing else reaches a pane (ADR-016). The hint may be lost (2026-12-03), so neither depends
+  the session area's stop. Nothing else of the runner reaches a pane (ADR-016); a person's terminal does (E-56). The hint may be lost (2026-12-03), so neither depends
   on it: a stop the hub accepted lists the session `stopping`, which the session area's reconcile stops, and an
   interrupt that has not taken effect is named in the device state (`interrupt_at`, `interrupts`) and carried out once.
 """
@@ -126,6 +127,9 @@ WORKING = "working"
 """A main session in a turn: its next prompt is handed to the guest at once, which holds it until the turn ends and
 tells the agent in its tool answers that an instruction waits (module docstring)."""
 RESUMABLE = frozenset({"suspended", "resuming"})
+SUSPENDABLE = frozenset({"idle", "prompt_delivering"})
+"""States of a main session without an open prompt that `suspend_idle` suspends after the idle time (module
+docstring)."""
 ENDED = frozenset({"stopping", "stopped", "failed"})
 CONTROL_ACTIONS = frozenset({"interrupt", "stop"})
 _UUID_RE = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$")
@@ -696,7 +700,7 @@ class Deliverer:
             # the main orchestrator's session stays: a suspend would end its keys in the VM (05-runner.md section 17.6)
             busy |= await orchestrator_store.session_ids(conn)
         busy |= attached.sessions()  # a person's terminal is on its pane (KONZEPT E-56): nobody suspends it
-        idle = {session.id: session for session in local if session.state == "idle"}
+        idle = {session.id: session for session in local if session.state in SUSPENDABLE}
         for session_id in list(self.idle_since):
             if session_id not in idle:
                 del self.idle_since[session_id]
@@ -711,7 +715,7 @@ class Deliverer:
         async with self.lock(session.id):
             async with env.transaction() as conn:
                 current = await records.get(conn, session.id)
-            if current is None or current.state != "idle":
+            if current is None or current.state not in SUSPENDABLE:
                 return
             row = await vm_running(env, current)
             if row is None:

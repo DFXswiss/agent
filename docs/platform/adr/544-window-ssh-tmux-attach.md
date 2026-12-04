@@ -60,7 +60,8 @@ Decision for [E-56](../KONZEPT.md#e-56). (Numbered after its pull request, `adr/
    main session is created and placed as for a prompt and starts Claude Code without an initial prompt (the runner
    already supports that: `prompts.first`), so `window new` asks nothing. Such a session waits in `prompt_delivering`
    for the person; the hub's watchdog leaves a main session in `prompt_delivering` alone while it holds no prompt of
-   the queue (`failover.watchdog.at_terminal`): its start is done, nothing stalls.
+   the queue (`failover.watchdog.at_terminal`): its start is done and it is no stalled delivery; without a terminal on it the runner
+   suspends it after the idle time (section "A window nobody types into").
 6. **Typed turns do not consume prompts.** A turn started by typed text is reported `working` with the reason
    `typed_prompt` (`agent_runner.sessions.journal.turn_reason`: an accepted prompt that the runner never delivered), and
    the hub does not count such a turn as a delivered prompt (`agent_hub.sessions.prompts`). Before, the first typed
@@ -100,10 +101,10 @@ Decision for [E-56](../KONZEPT.md#e-56). (Numbered after its pull request, `adr/
 - **The Lima user's new sudo rule** allows exactly `/usr/local/sbin/agent-guest-attach.sh`, which takes only the closed
   forms of `agent_guest.attach` (UUID, `read`/`write`, an Ed25519 public line) and refuses everything else.
 
-- **A window nobody types into:** a main session started without a first prompt waits in its terminal; when it gets
-  no first turn for an hour (`AT_TERMINAL_SECONDS` of `agent_hub.failover.watchdog`; a window closed at once, a double
-  click by mistake), the hub ends it `stopped` with the reason `stalled` and starts nothing again. No conversation
-  exists yet, so nothing is lost, and the session does not hold its VM share and its cost for ever.
+- **A window nobody types into:** a main session started (or woken) without a prompt waits in `prompt_delivering`;
+  with no open prompt and no terminal attached, the runner suspends it after `SESSION_IDLE_SECONDS` like an idle one
+  (`agent_runner.prompts.deliver.SUSPENDABLE`, the guest's `suspend` takes `prompt_delivering` too), so it holds no VM
+  share and cost for ever; opening the window again wakes it. Nothing is stopped, as E-56 says.
 
 ## What this changes in earlier decisions
 - **[E-51](../KONZEPT.md#e-51) / ADR-484**: the window is no longer a text log with an input line but Claude Code's own

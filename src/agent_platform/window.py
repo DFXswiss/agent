@@ -408,6 +408,9 @@ class Window:
             except PlatformError as error:
                 self.say(f"{problem(error)} Claude Code goes on there; this window tries again.\n")
                 self.local.sleep(RETRY_S)
+                # read the task again: the refused session may have ended and the task have a next one
+                with contextlib.suppress(PlatformError):
+                    answer = tasks.task_answer(self.account, self.task)
             except KeyboardInterrupt:
                 self.local.say(INTERRUPTED)
 
