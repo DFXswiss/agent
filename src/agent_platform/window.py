@@ -266,7 +266,7 @@ LOST = "The connection to Claude Code broke ({why}); it keeps running there. Con
 GONE = "Claude Code of this task ended there. This window attaches to the next session of the task.\n"
 AGAIN = "This window attaches as soon as a session of the task runs again."
 NO_TERMINAL = (
-    "Claude Code of this session has no terminal there yet (its VM may run an older image, or it is still starting);"
+    "This session has no terminal for you there (yet): it may still be starting, or its VM runs an older image;"
     " this window tries again. `agent-platform window log {task}` shows the task's text log meanwhile.\n"
 )
 OUTDATED = (
@@ -338,14 +338,20 @@ def window_new(account: Account, local: Local, wg: str | None) -> dict[str, Any]
 
 def _create(account: Account, local: Local, wg: str, title: str) -> dict[str, Any]:
     """`task_create` under one task ID chosen here: after a lost answer (`hub_unreachable`) the window looks the task
-    up before it sends it again, and sends it again only when the hub answers that it does not have it (`not_found`):
-    a retry never starts a second task with a second session, and never meets the first one as a conflict (ADR-484)."""
+    up before it sends it again, and sends it again only when the hub answers that it does not have it (`not_found`);
+    a send that was still in flight then and makes the hub answer `id_conflict` is looked up instead: a retry never
+    starts a second task with a second session, and the person never sees the first one as a conflict (ADR-484)."""
     task = uuid7()
     told = False
     while True:
         try:
             return tasks.task_create(account, wg, None, title=title, task=task)
         except PlatformError as error:
+            if told and error.fields.get("hub_error") == "id_conflict":
+                # an earlier send was still in flight when the lookup answered `not_found`: the task is there
+                if _stored(account, local, task):
+                    return {"task_id": task}
+                raise
             if error.code != "hub_unreachable":
                 raise
             if not told:

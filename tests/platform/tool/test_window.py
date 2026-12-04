@@ -364,18 +364,6 @@ def test_new_looks_a_lost_task_up_before_it_sends_it_again(
     again = window.window_new(signed_in(tool), Mac(tmp_path, tty=False, present=set()).make(), wg)
     assert len(set(sent)) == 1
     assert again["task_id"] == sent[0]
-    # stored, and the hub away at the first lookup: looked up again, never sent again (no conflict with itself)
-    plan[:] = ["lost"]
-    sent.clear()
-    lookups = iter([PlatformError("hub_unreachable"), None])
-    stored = window.window_new(signed_in(tool), Mac(tmp_path, tty=False, present=set()).make(), wg)
-    assert sent == [stored["task_id"]]
-    # a lookup the hub refuses for another reason is the person's to see
-    plan[:] = ["away"]
-    lookups = iter([PlatformError("hub_refused")])
-    with pytest.raises(PlatformError) as looked:
-        window.window_new(signed_in(tool), Mac(tmp_path, tty=False, present=set()).make(), wg)
-    assert looked.value.code == "hub_refused"
 
     # any other refusal is the person's to see
     def refuse(*_args: Any, **_options: Any) -> dict[str, Any]:
@@ -385,6 +373,93 @@ def test_new_looks_a_lost_task_up_before_it_sends_it_again(
     with pytest.raises(PlatformError) as refused:
         window.window_new(signed_in(tool), Mac(tmp_path, tty=False, present=set()).make(), wg)
     assert refused.value.code == "hub_refused"
+
+
+def test_new_looks_again_while_the_hub_is_away_and_takes_a_conflict_for_a_lost_send(
+    tool: Tool, hub: HubFake, account: User, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """ADR-484: a lookup that meets the hub away is asked again (never taken as "not there"), and a send that was still
+    in flight when the lookup answered `not_found` makes the next one `id_conflict`, which is looked up, not shown."""
+    wg = hub.orgs[next(iter(hub.orgs))].log.state.default_wg
+    real = tasks.task_create
+    sent: list[str] = []
+    plan: list[str] = []
+
+    def create(account_: Any, wg_: str, text: Any, **options: Any) -> dict[str, Any]:
+        sent.append(options["task"])
+        step = plan.pop(0)
+        if step == "send":
+            return real(account_, wg_, text, **options)
+        if step == "lost":
+            real(account_, wg_, text, **options)
+        raise PlatformError("hub_unreachable")
+
+    monkeypatch.setattr(tasks, "task_create", create)
+    lookups: Any = iter([])
+    real_answer = tasks.task_answer
+
+    def answer(account_: Any, task: str) -> dict[str, Any]:
+        found = next(lookups, None)
+        if isinstance(found, BaseException):
+            raise found
+        return real_answer(account_, task)
+
+    monkeypatch.setattr(tasks, "task_answer", answer)
+    # stored, and the hub away at the first lookup: looked up again, never sent again (no conflict with itself)
+    plan[:] = ["lost"]
+    sent.clear()
+    lookups = iter([PlatformError("hub_unreachable"), None])
+    stored = window.window_new(signed_in(tool), Mac(tmp_path, tty=False, present=set()).make(), wg)
+    assert sent == [stored["task_id"]]
+    # a send still in flight when the lookup answered not_found: the hub answers the next one id_conflict, and the
+    # window looks the task up instead of showing a conflict
+    plan[:] = ["away", "conflict"]
+    lookups = iter([PlatformError("hub_refused", hub_error="not_found"), None])
+
+    def conflicting(account_: Any, wg_: str, text: Any, **options: Any) -> dict[str, Any]:
+        sent.append(options["task"])
+        step = plan.pop(0)
+        if step == "conflict":
+            real(account_, wg_, text, **options)  # the first send arrived meanwhile
+            raise PlatformError("hub_refused", hub_error="id_conflict")
+        raise PlatformError("hub_unreachable")
+
+    monkeypatch.setattr(tasks, "task_create", conflicting)
+    sent.clear()
+    found = window.window_new(signed_in(tool), Mac(tmp_path, tty=False, present=set()).make(), wg)
+    assert found["task_id"] == sent[0] == sent[1]
+    # a conflict that the lookup does not confirm is the person's to see
+    plan[:] = ["away", "conflict"]
+    missing = PlatformError("hub_refused", hub_error="not_found")
+    lookups = iter([missing, missing])
+
+    def phantom(account_: Any, wg_: str, text: Any, **options: Any) -> dict[str, Any]:
+        if plan.pop(0) == "conflict":
+            raise PlatformError("hub_refused", hub_error="id_conflict")
+        raise PlatformError("hub_unreachable")
+
+    monkeypatch.setattr(tasks, "task_create", phantom)
+    with pytest.raises(PlatformError) as unconfirmed:
+        window.window_new(signed_in(tool), Mac(tmp_path, tty=False, present=set()).make(), wg)
+    assert unconfirmed.value.fields.get("hub_error") == "id_conflict"
+
+
+def test_new_shows_a_lookup_the_hub_refuses_for_another_reason(
+    tool: Tool, hub: HubFake, account: User, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    wg = hub.orgs[next(iter(hub.orgs))].log.state.default_wg
+
+    def away(*_args: Any, **_options: Any) -> dict[str, Any]:
+        raise PlatformError("hub_unreachable")
+
+    def refused(*_args: Any, **_options: Any) -> dict[str, Any]:
+        raise PlatformError("hub_refused")
+
+    monkeypatch.setattr(tasks, "task_create", away)
+    monkeypatch.setattr(tasks, "task_answer", refused)
+    with pytest.raises(PlatformError) as looked:
+        window.window_new(signed_in(tool), Mac(tmp_path, tty=False, present=set()).make(), wg)
+    assert looked.value.code == "hub_refused"
 
 
 # --- a new task ---
@@ -503,6 +578,19 @@ def test_the_window_connects_again_after_a_break_and_waits_for_the_next_session(
     assert "agent.dfx.swiss refused it: no_device (device_not_assigned)." in text  # the device does not serve
     assert window.INTERRUPTED in text
     assert len({slot for _session, slot, _target, _ssh in person.attached}) == 1  # the same window, the same slot
+
+
+def test_a_tmux_client_that_failed_in_the_vm_connects_again(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """`agent_guest.attach.FAILED` (4): the tmux client failed while the pane is there - not a detach, the window
+    connects again."""
+    task = uuid7()
+    person = Person([answer_of(task, "working")] * 4, [4, 0])
+    person.install(monkeypatch)
+    mac = Mac(tmp_path, present={SSH})
+    local = mac.make()
+    local.attach = person.attach
+    assert window.window_open(signed_in_stub(), local, task)["connections"] == 2
+    assert "The connection to Claude Code broke (local_closed)" in mac.text()
 
 
 def test_a_refused_attach_reads_the_task_again_and_attaches_to_its_next_session(

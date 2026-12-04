@@ -129,13 +129,16 @@ def test_an_older_guest_keeps_a_session_waiting_in_its_terminal(rig: Rig) -> Non
     run(rig, body)
 
 
-def test_a_pause_takes_a_session_waiting_in_its_terminal(rig: Rig) -> None:
+def test_a_pause_leaves_a_session_waiting_in_its_terminal_to_the_idle_time(rig: Rig) -> None:
+    """The VM switch pauses `idle` sessions only (`vm/golden_switch.py` passes no other); a session waiting in its
+    terminal is suspended by the idle time instead."""
+
     async def body(env: Any) -> None:
         pk = await setup(env)
         sid = await pk.add_session(state="prompt_delivering")
         await takes_a_waiting_terminal(env)
-        assert await pk.deliverer.pause([sid]) == {sid: True}
-        assert (await pk.session(sid)).state == "suspended"
+        assert await pk.deliverer.pause([sid]) == {sid: False}
+        assert (await pk.session(sid)).state == "prompt_delivering"
 
     run(rig, body)
 

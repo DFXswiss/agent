@@ -106,7 +106,7 @@ def test_an_unreadable_host_key_is_an_error_and_never_replaced(tmp_path: Path, m
         calls.append(argv)
         return done(argv)
 
-    monkeypatch.setattr(attach.os, "stat", stat)
+    monkeypatch.setattr(os, "stat", stat)
     with pytest.raises(PermissionError):
         attach.host_key(run, str(tmp_path / "key"))
     assert calls == []  # no ssh-keygen over a key that exists but cannot be read
@@ -243,6 +243,7 @@ def test_main_dispatches_the_three_forms_with_the_modules_paths(
     monkeypatch.setattr(attach, "RUN_DIR", "/r")
     monkeypatch.setattr(attach, "WRAPPER", "/w")
     monkeypatch.setattr(attach, "SOCKET", "/sock")
+    monkeypatch.setattr(attach, "PRIVSEP_DIR", "/p")
 
     def host_key(path: str) -> str:
         calls.append(("hostkey", path))
@@ -266,7 +267,11 @@ def test_main_dispatches_the_three_forms_with_the_modules_paths(
     assert attach.main(["run", SESSION, "write"]) == 3
     assert calls == [
         ("hostkey", "/h"),
-        ("sshd", (SESSION, "read", KEY), {"run_dir": "/r", "host": "/h", "sshd": attach.SSHD, "wrapper": "/w"}),
+        (
+            "sshd",
+            (SESSION, "read", KEY),
+            {"run_dir": "/r", "host": "/h", "sshd": attach.SSHD, "wrapper": "/w", "privsep": "/p"},
+        ),
         ("run", SESSION, "write", "/sock"),
     ]
 

@@ -16,7 +16,8 @@ E-56, ADR-544). The window (`agent_platform.window`) uses it; nothing of the ter
    read-only for `read`. No further local connection is accepted.
 4. `ssh` draws on this terminal and takes every key, the resizes and the mouse itself: it is a real tmux client over
    SSH. The result is its exit status: 0 after a detach (`Ctrl-b d`), `GONE` when the session's pane ended, anything
-   else (255) when the connection broke; and why the local side ended.
+   else when the connection broke (255) or the tmux client in the VM failed (`agent_guest.attach.FAILED`, 4) - the
+   window then connects again; and why the local side ended.
 
 The hub and the device only pass on SSH's encrypted bytes; the screen and the keys exist only in the person's terminal
 and in the VM.

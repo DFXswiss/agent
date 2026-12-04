@@ -264,7 +264,16 @@ def main(argv: Sequence[str] | None = None) -> int:
             print(host_key(path=HOST_KEY))
             return 0
         if len(args) == 4 and args[0] == "sshd":
-            return serve(args[1], args[2], args[3], run_dir=RUN_DIR, host=HOST_KEY, sshd=SSHD, wrapper=WRAPPER)
+            return serve(
+                args[1],
+                args[2],
+                args[3],
+                run_dir=RUN_DIR,
+                host=HOST_KEY,
+                sshd=SSHD,
+                wrapper=WRAPPER,
+                privsep=PRIVSEP_DIR,
+            )
         if len(args) == 3 and args[0] == "run":
             return attach(args[1], args[2], server=tmux.Tmux(SOCKET))
     except AttachError as error:

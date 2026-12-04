@@ -48,9 +48,9 @@ Decision for [E-56](../KONZEPT.md#e-56). (Numbered after its pull request, `adr/
    runs on the request's device and has not ended, and a person who may read its task (`task:read`, a support release
    included at the hub; the device checks the read right in the verified org log before it wakes the session);
    `write` when the person may write it (`task:write`, a support `write` release included, as for prompts), else
-   `read`. Both ends get `{"type":"paired", "session", "access"}`; the device refuses a pairing that names another session than its request and starts
-   `sshd` with that access. A person who may not read the task is refused before anything is relayed; a device that
-   does not serve the person never gets the request (`device_not_assigned`).
+   `read`. Both ends get `{"type":"paired", "session", "access"}`; the device refuses a pairing that names another
+   session than its request and starts `sshd` with that access. A person who may not read the task is refused before
+   anything is relayed; a device that does not serve the person never gets the request (`device_not_assigned`).
 4. **Keys and credentials ([E-50](../KONZEPT.md#e-50)).** The tool makes a fresh Ed25519 key for every connection and
    keeps it in a private temporary directory only while the connection lasts; the VM accepts it only for that one
    `sshd`. The host key lives in the VM (`/var/lib/agent-guest/attach`) and reaches the tool only inside the sealed
@@ -72,8 +72,7 @@ Decision for [E-56](../KONZEPT.md#e-56). (Numbered after its pull request, `adr/
 7. **The session stays while a person is on it.** The runner does not suspend an idle main session while a terminal
    is attached to it (`agent_runner.terminal.attached`), and its idle time counts from when the last terminal left,
    also for an attach between two of its rounds (`attached.touched`); a session that was suspended meanwhile is woken
-   without a
-   prompt when a window opens (`Deliverer.wake_session`), and the window attaches once its pane is there.
+   without a prompt when a window opens (`Deliverer.wake_session`), and the window attaches once its pane is there.
 8. **Lifetime.** A `terminal.attach` request lives 12 hours (hub `TTL_BY_KIND`, runner `EXPIRY_BY_KIND`); then the
    window connects again by itself, as after sleep or a lost network. `Ctrl-b d` detaches and ends the window; when
    the session's pane ends, the window waits for the task's next session.
@@ -123,8 +122,10 @@ Decision for [E-56](../KONZEPT.md#e-56). (Numbered after its pull request, `adr/
 
 - **A window nobody types into:** a main session started (or woken) without a prompt waits in `prompt_delivering`;
   with no open prompt and no terminal attached, the runner suspends it after `SESSION_IDLE_SECONDS` like an idle one
-  (`agent_runner.prompts.deliver.SUSPENDABLE`, the guest's `suspend` takes `prompt_delivering` too), so it holds no VM
-  share and cost for ever; opening the window again wakes it. Nothing is stopped, as E-56 says.
+  (`agent_runner.prompts.deliver.SUSPENDABLE`; on a guest with the change `ADR-544`, whose `suspend` takes
+  `prompt_delivering` too - an older guest's waiting session is not asked and keeps its VM until it moves), so it
+  holds no VM share and cost for ever; opening the window again wakes it. Nothing is stopped, as E-56 says. The VM
+  switch still pauses `idle` sessions only.
 
 ## What this changes in earlier decisions
 - **[E-51](../KONZEPT.md#e-51) / ADR-484**: the window is no longer a text log with an input line but Claude Code's own
@@ -142,15 +143,16 @@ Decision for [E-56](../KONZEPT.md#e-56). (Numbered after its pull request, `adr/
 | attach, keys, screen, resize, detach, reattach, reader, refusal over the real path | real `ssh`, the tool's bridge, the hub on uvicorn, the runner's device end, `sshd -i`, tmux, a curses program | `tests/platform/hub/stream/test_terminal_e2e.py` (root, Linux) |
 | latency from a key to its echo | measured through the same path | `test_terminal_e2e.py` writes `terminal-latency.json` |
 
-The end-to-end test needs root, `sshd`, `ssh` and tmux on Linux, so the ordinary CI run skips it. It was run as root
-in an Ubuntu 24.04 container on 2026-12-04: it passed (key to echo: median 15.9 ms, 95th percentile 26.3 ms, the
-highest 27.9 ms) once the helper made sshd's privilege separation directory, which it does now; without it every
-connection ended before the key exchange.
 | the hub's rights and pairing, audit without content | `agent_hub.terminal.routes` | `tests/platform/hub/stream/test_terminal_tunnel.py` |
 | the guest helper | `agent_guest.attach` | `tests/platform/guest/test_attach.py` |
 | the device end | `agent_runner.terminal` | `tests/platform/runner/terminal/test_requests.py` |
 | the window and the tool's bridge | `agent_platform.window`, `agent_platform.terminal` | `tests/platform/tool/test_window.py`, `tests/platform/tool/test_terminal.py` |
 | a session without a first prompt; typed turns; no suspension while attached | `start`, watchdog, `turn_reason`, `attached` | the hub's tasks, failover and sessions suites, the runner's prompts and sessions suites |
+
+The end-to-end test needs root, `sshd`, `ssh` and tmux on Linux, so the ordinary CI run skips it. It was run as root
+in an Ubuntu 24.04 container on 2026-12-04: it passed (key to echo: median 15.9 ms, 95th percentile 26.3 ms, the
+highest 27.9 ms) once the helper made sshd's privilege separation directory, which it does now; without it every
+connection ended before the key exchange.
 
 ## Rollout
 Hub first (migration `0077_terminal_attach`: the request kind; the routes; `start`; the counting of typed turns and
