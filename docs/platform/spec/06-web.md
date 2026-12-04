@@ -503,18 +503,22 @@ overview with the list of its chosen tile, the composer, the subscriptions.
   navigation entry "Subscriptions" ("Abos") for every signed-in user, right below Orchestrator in the sidebar and the
   navigation row, on phones under "More" (`screens/subscriptions/nav.ts`), marked as the current page also on its
   sub-page "Who used how much" (`nested`); the settings keep their link to it.
-  **Preview of the next 7 days** (ADR-091 §3d, 2026-12-02): the chart "Net free over time" at the top of the page
-  (ADR-091 §3c) has next to its range switch the switch "Preview next 7 days", on by default. On, the chart continues
-  right of a line "now" over the next 168 hours on the same linear time axis, on a light background with the caption
+  **Preview** (ADR-091 §3d, 2026-12-02, "now" in the middle since 2026-12-04): the chart "Net free over time" at the
+  top of the page (ADR-091 §3c) has next to its range switch the switch "Preview as long as the range" ("Vorschau
+  gleich lang wie der Zeitraum"), on by default. On, the time axis is exactly `[now − R, now + R]` for the chosen range
+  R – the course of the last R left of a line "now" in the middle, the preview over the next R right of it (also beyond
+  7 days for 30 and 90 days), moving with the page's clock and with ticks that never overlap –, on a light background with the caption
   "Preview · without further use": each line dashed and as steps (one step at each reset of a counted window and each
   release of an exhausted subscription), a dot where it reaches 100 % – the page's own total (`sections`) at each later
   time if nothing more is used, following "Fable" and the categories as the list does; its value at "now" is the
   figure the list shows. One sentence above the chart explains it; below the chart, per line, when it reaches 50 %,
-  75 % and 100 % free ("from 14:05 (in 1 h 30 min)" as a release is written, "already now", "not within 7 days"). The
+  75 % and 100 % free within the next 7 days, whatever the range ("from 14:05 (in 1 h 30 min)" as a release is
+  written, "already now", "not within 7 days"). The
   tooltip, the legend and the data table mark the foreseen values ("· preview", now "· now"); a phone's sparkline draws
   the preview the same way, labelled with each line's value at "now" (the figure the list shows) and the caption. Off,
-  the chart is the course alone. Computed in the browser (`core/subscriptions/preview.ts`), no route of its own; the
-  agent tool's `subscriptions history --preview` gives the same.
+  the chart is the course alone, "now" at its right end. Computed in the browser (`core/subscriptions/preview.ts`), no
+  route of its own; the agent tool's `subscriptions history --preview` gives the same rule over the 7 days of the
+  milestones.
 - **Who used how much** (KOR-75, [ADR-103](../adr/103-subscription-usage-per-person.md)): the sub-page
   `/subscriptions/usage` of the page `/subscriptions` (2026-12-02: the section below the categories made the page too
   long), linked below the page's heading ("Who used how much"); a link "Back to My subscriptions" leads back. The same
