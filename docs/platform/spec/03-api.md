@@ -367,7 +367,7 @@ follow-up's, without a new prompt; after a user's "Stop" or on a closed task the
 #### 4.6.4 Shared sessions: sender, triggered by, queue (KOR-46, ADR-083)
 
 - **Sender.** Every prompt reaches the session with the sender line of its verified author (signature and
-  `wg:write` at `lh`; name from the author's own `member.profile`), composed by the runner and attached by the
+  `wg:write` at `lh` and, when the runner received it, in its verified head; name from the author's own `member.profile`), composed by the runner and attached by the
   guest to the accepted `UserPromptSubmit` as hook context after the text (05-runner.md §5.4, §6.2). Prompt text is
   never a sender. `via_agent`: the hub received the prompt from the author's agent (audit `event.append` with
   `agent_id`) - the hub's report, shown as a qualifier.

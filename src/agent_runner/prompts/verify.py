@@ -3,11 +3,12 @@
 
 A prompt is delivered only when **all** of these hold:
 
-1. E1-E5 with the author's right at `lh`: the inbox (`inbox/pull.py`) checks the exact header, `alg`/`v`, the kind
-   for scope and author kind (a `prompt` is authored by a user in a workgroup scope), the author's signature and the
-   right `wg:write` of the author at `lh` in the verified membership log (refreshed for an `lh` beyond the verified
-   head, L10). E6 for readers: the event opens with a scope key of its epoch that the device holds (`open_text`).
-   Only events that passed are handed to the consumer of this area and stored (`queue.keep`).
+1. E1-E5 with the author's right at `lh` and in the verified head: the inbox (`inbox/pull.py`) checks the exact
+   header, `alg`/`v`, the kind for scope and author kind (a `prompt` is authored by a user in a workgroup scope), the
+   author's signature and the right `wg:write` of the author at `lh` in the verified membership log (refreshed for an
+   `lh` beyond the verified head, L10) and again in that log's verified head when it receives the prompt
+   (`check_right_at_head`). E6 for readers: the event opens with a scope key of its epoch that the device holds
+   (`open_text`). Only events that passed are handed to the consumer of this area and stored (`queue.keep`).
 2. Task and session relation (`check_route`): the prompt addresses a task (`session`, `ref` empty; checked by the
    consumer) and the hub routes it to a **main** session of this device of exactly that task, workgroup and org,
    with the event ID at the `scope_seq` the hub names. The hub only routes: it cannot make a session of another task

@@ -28,8 +28,8 @@ An agent (ADR-082) writes with its user's rights: E3 treats it as a user, E5 res
 Support (ADR-096): an author that is no principal of the org but a person of the `support` roster passed in (readers:
 `PlatformState.support_authors`, the hub: `support_roster`) has the author kind `support`; E3 treats it as a user for
 the workgroup kinds of `SUPPORT_KINDS` only (`prompt`, workgroup whiteboard; `kind_not_allowed` otherwise), E5 needs
-a `write` release of the workgroup at `lh` (and at the hub at receipt). A member of the org that is also a support
-person writes if either its member right or the release allows it (the org log first, then the roster).
+a `write` release of the workgroup at `lh` (and again in the verified head, step 7). A member of the org that is also
+a support person writes if either its member right or the release allows it (the org log first, then the roster).
 `support.info` (the names a support person needs, sealed under the workgroup key) is written by a principal that may
 release the workgroup (`wg_release`).
 

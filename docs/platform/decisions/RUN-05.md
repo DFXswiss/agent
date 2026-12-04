@@ -14,7 +14,8 @@ Small decisions of the package (05-runner.md §2.2 step 6, §2.4, §6.1 step 5, 
    registered through `session_prompt.py:FIRST_PROMPT` (ADR-032) with its implementation in `first.py`.
 
 ## Verification
-3. E1–E5 with the author's right at `lh` are the inbox's checks (RUN-03); only events that passed reach the consumer
+3. E1–E5 with the author's right at `lh` and, for a prompt, again in the verified head are the inbox's checks
+   (RUN-03); only events that passed reach the consumer
    and are stored. "E6" for a reader is "holds the scope key of the epoch" (04 §6.4): the text is opened with the
    stored key of the header's epoch; failing that is `prompt_unreadable`.
 4. A prompt must address its task (`session` and `ref` empty); the consumer refuses others (`prompt_misrouted`). The
