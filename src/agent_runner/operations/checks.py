@@ -6,7 +6,7 @@ booleans; the guest's `local_check:"passed"` is only a hint) and adds the rules 
 
 1. type known (`unknown_type`), parameters (`params_invalid` with every JSON pointer, at most 32): required and
    unknown keys, types, lengths in code points, `repo`, branch rules (`refs/heads/` removed first), `ref` (branch or
-   tag name or 7-40 hex SHA), full SHAs, PR numbers, single-line title, model ID syntax, label names, pages, the
+   tag name or 7-64 hex SHA), full SHAs, PR numbers, single-line title, model ID syntax, label names, pages, the
    question of `human.question` / `human.approval` (1-4000 characters); `github_identity`, `author`, `committer` and
    `co_authors` are identity and user IDs (canonical UUIDs, never free text); `github.commit`: a message without a
    trailer-like line `co-authored-by:`, `signed-off-by:` or `committed-by:` (any case, leading spaces allowed) and

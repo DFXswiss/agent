@@ -1,0 +1,29 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/ws/terminal/record.json",
+  "title": "terminal tunnel messages",
+  "description": "Messages of a terminal tunnel (ADR-544): the hub sends each end one text message {\"type\": \"paired\", \"session\", \"access\"} when both ends joined - the session the client end named and the person's access to its task (write or read); then every binary message of one end (an AES-256-GCM record of at most 16400 bytes, agent_runner.vnc.tunnel, carrying the bytes of one SSH connection) reaches the other end unchanged. A text message or a larger record from an end closes the tunnel.",
+  "type": "object",
+  "properties": {
+    "type": {
+      "type": "string",
+      "const": "paired"
+    },
+    "session": {
+      "$ref": "../../common.json#/$defs/uuid"
+    },
+    "access": {
+      "type": "string",
+      "enum": [
+        "read",
+        "write"
+      ]
+    }
+  },
+  "required": [
+    "type",
+    "session",
+    "access"
+  ],
+  "additionalProperties": false
+}

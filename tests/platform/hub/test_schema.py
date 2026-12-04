@@ -1357,6 +1357,7 @@ def _check_values(connection: psycopg.Connection[Any], table: str, column: str) 
                 "vnc.open",
                 "mac.restore",
                 "process.profile",
+                "terminal.attach",
             ],
         ),
         ("device_request", "state", ["pending", "delivered", "answered", "failed", "expired"]),

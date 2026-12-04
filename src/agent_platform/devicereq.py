@@ -63,6 +63,7 @@ FAILURE_CODES = frozenset(
         "github_not_connected",
         "forbidden",
         "no_screen",
+        "no_terminal",
     }
 )
 REQUEST_FAILED = "request_failed"
@@ -106,6 +107,10 @@ VNC_PASSWORD_RE = re.compile(r"[A-Za-z0-9]{8}")
 VNC_IDLE_MAX = 900
 VNC_REASONS = frozenset({"ended", "idle", "closed", "unpaired", "timeout", "broken", "unreachable"})
 """Why a VNC connection ended (`vnc.open` `done.reason`, ADR-106)."""
+TERMINAL_KIND = "terminal.attach"
+SSH_KEY_RE = re.compile(r"ssh-ed25519 [A-Za-z0-9+/]{68}")
+TERMINAL_REASONS = frozenset({"closed", "refused", "unpaired", "timeout", "broken", "unreachable"})
+"""Why the person's terminal on a session's pane ended (`terminal.attach` `done.reason`, ADR-544)."""
 
 Keys = tuple[bytes, bytes]
 
@@ -198,6 +203,17 @@ def _vnc(body: dict[str, Any]) -> bool:
     return body.get("step") == "done" and _keys(body, {"step", "reason"}) and body.get("reason") in VNC_REASONS
 
 
+def _terminal(body: dict[str, Any]) -> bool:
+    """A response to `terminal.attach` (ADR-544): the tunnel key and the VM's SSH host key, or why it ended."""
+    if body.get("step") == "terminal":
+        return (
+            _keys(body, {"step", "key", "host_key"})
+            and _match(body.get("key"), VNC_KEY_RE)
+            and _match(body.get("host_key"), SSH_KEY_RE)
+        )
+    return body.get("step") == "done" and _keys(body, {"step", "reason"}) and body.get("reason") in TERMINAL_REASONS
+
+
 def _mac_restore(body: dict[str, Any]) -> bool:
     """`contracts/requests/mac.restore.response.json` (`done`; `failed` is checked for every kind)."""
     problem = body.get("problem")
@@ -254,6 +270,7 @@ CHECKS: dict[str, Callable[[dict[str, Any]], bool]] = {
     "vnc.open": _vnc,
     "mac.restore": _mac_restore,
     PROFILE_KIND: _profile,
+    TERMINAL_KIND: _terminal,
 }
 
 

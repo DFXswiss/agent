@@ -21,7 +21,16 @@ coalesced:
    CPU or disk bound steps - sealing, reading cached chunks, removing the scratch directory and evicted objects - in
    the threads of `bulkio` (review no. 8, HOT-49) - and its `context.json` must name this session and
    task; an archive whose transcript and workspace are unchanged (`Context.content_sha256`, review no. 11) ends
-   here (`identical`);
+   here (`identical`). Before that, a `working` session whose conversation ends with a final answer
+   (`Context.turn_ended`) and did not change since its export before (`Context.conversation_sha256`, the conversation
+   file alone; `_watch_turn`) may wait for input while it counts as working - the end of its turn never arrived. The
+   runner asks its guest to end that turn (`_missed_end`, control action `end_turn`, only a guest that has it): the
+   guest checks it under the pane's lock - the session is `working` there, its conversation ends with a final answer
+   and was quiet for a minute, the pane shows an input box and no running turn - and only then reports `idle`
+   itself, without a key into the pane. That `idle` reaches the runner through the journal like every end of a turn,
+   so the instructions that wait for the session are delivered. Only this shape of a missed end is noticed: a turn
+   whose conversation ends with a prompt or a tool result is left to the watchdogs, and subagents are not
+   checkpointed;
 4. only what git does not hold (HOT-37, ADR-111 section 1): for the repository directories whose pushed commit the
    runner knows (`gittree.bases`) `gitpart.reduce` leaves out the files of that commit and the untracked
    rebuildable directories (`gitpart.REBUILDABLE`) and names both in `git.json`; the committed content left out is
@@ -34,6 +43,12 @@ coalesced:
 Export failures: a guest refusal (`not_found`: no such session - or a guest without the export route, which answers
 the same, HOT-24; `state_conflict`: no conversation yet; `size_exceeded`: transcript over its limit) drops this request
 with a log line; an unreachable guest or a missing epoch key postpones it with backoff, at most `MAX_ATTEMPTS` times.
+Every refusal names the guest's cause (`cause=`, the error's `detail.cause`; `unknown` from an older guest, which
+answered every failure of its export `unavailable` without one - on 2026-12-03 eight such attempts were dropped and
+nothing told why -, or for an error the guest does not name). A dropped request does not let a VM go without the
+checkpoint: the switch to a new golden and a requested `vm replace` hold the VM while a session that worked has none
+(`store.checkpoint_holds`: `checkpoint_due`, `checkpoint_missing`) and make it due again
+(`vm.golden_switch.REFRESHABLE`).
 A refused archive (`ArchiveInvalid`) is dropped - among them `context_incomplete`, a conversation without a complete
 turn: nothing to save yet (the guest's export waits for a quiet transcript and refuses such a conversation itself,
 `state_conflict`; this check also holds against an older guest). A guest refusal `unavailable` (a passing fault of
@@ -84,13 +99,18 @@ from agent_runner.crypto import context as crypto
 from agent_runner.crypto.encoding import b64u_encode
 from agent_runner.crypto.ids import uuid7
 from agent_runner.crypto.kdf import SALT_BYTES
+from agent_runner.errors import RunnerError
 from agent_runner.guestlink.errors import GuestError, GuestRefused
 from agent_runner.orgs.keys import load_scope_key
 from agent_runner.sessions import records
+from agent_runner.subagents import guest_features
 from agent_runner.sync.http import HubRefusal, HubTransportError
 from agent_runner.vm import records as vm_records
 
 MAX_ATTEMPTS = 8
+WORKING = "working"
+END_TURN = "end_turn"
+"""The guest's control action that ends a turn whose end never arrived (`_missed_end`, `guest_features.END_TURN`)."""
 BACKOFF_BASE_S = 5.0
 BACKOFF_CAP_S = 3600.0
 EXPORTS_AT_ONCE = 4
@@ -227,6 +247,7 @@ class Checkpointer:
                 raise _ended(invalid.code, why, nothing=NOTHING_ARCHIVES, first=first) from None
             if found.session_id != sid or found.task_id != session.task_id:
                 raise _Stop("archive_invalid code=context_invalid")
+            await self._watch_turn(session, vm, found)
             if found.content_sha256 == due.archive_sha256:
                 async with env.sessions.transaction() as conn:
                     await store.taken(
@@ -276,6 +297,44 @@ class Checkpointer:
         )
         return stored
 
+    async def _watch_turn(self, session: records.LocalSession, vm: Any, found: archive.Context) -> None:
+        """A `working` session whose conversation ends with a final answer and did not change since its export before
+        (`ContextEnv.conversations`: the conversation file alone, so a workspace that changes does not hide it) may
+        wait for input while it counts as working: its guest is asked (`_missed_end`). A session that does not work
+        is forgotten here; after a restart of the daemon the first export only records the hash."""
+        conversations = self.env.conversations
+        if session.state != WORKING:
+            conversations.pop(session.id, None)
+            return
+        before = conversations.get(session.id)
+        conversations[session.id] = found.conversation_sha256
+        if found.turn_ended and before == found.conversation_sha256:
+            await self._missed_end(session.id, vm)
+
+    async def _missed_end(self, sid: str, vm: Any) -> None:
+        """The session counts as `working`, but its conversation ended with a final answer and has not changed since
+        its export before: the end of its turn may never have arrived (2026-12-03: three resumed sessions stood
+        `working` for hours, their agents idle at the input, their instructions waiting). The guest decides
+        (`end_turn`, module docstring): it ends the turn and journals `idle` only when the session waits for input
+        there; `state_conflict` means it does not (`turn_end_refused`). A guest without the action (an older golden,
+        `guest_features.END_TURN`) is not asked. Nothing changes here: the guest's `idle` comes through the journal
+        with every observer of an end of a turn."""
+        env = self.env
+        async with env.sessions.transaction() as conn:
+            if not await guest_features.current_guest(conn, vm.id, guest_features.END_TURN):
+                return
+        try:
+            async with await env.sessions.client(vm) as guest:
+                await guest.control(sid, END_TURN)
+        except GuestRefused as refused:
+            outcome = "refused" if refused.error == "state_conflict" else "failed"
+            env.line(f"turn_end_{outcome} session_id={sid} error={refused.error}")
+            return
+        except (GuestError, RunnerError) as exc:
+            env.line(f"turn_end_failed session_id={sid} code={exc.code}")
+            return
+        env.line(f"turn_end_missed session_id={sid}")
+
     async def _export(self, due: DueSession, vm: Any, tar: Path) -> None:
         """Stream the guest's archive of the session into `tar`; `_Stop` when the guest refuses or fails."""
         env = self.env
@@ -288,7 +347,7 @@ class Checkpointer:
                     transcript_max_bytes=env.transcript_bytes,
                 )
         except GuestRefused as refused:
-            why = f"export_refused error={refused.error}"
+            why = f"export_refused error={refused.error} cause={refused.cause or 'unknown'}"
             if refused.error in RETRY_REFUSALS:
                 raise _Stop(why, postpone=True) from None
             first = await self._first(due)

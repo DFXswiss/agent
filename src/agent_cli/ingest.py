@@ -38,6 +38,7 @@ from .jobs import Verdict, admits, job_id, safe_job_id
 from .queue import retry_payload
 from .runtime import Completed
 from .store import Store, StoreConnectionError, utcnow
+from . import object_ids
 
 # A mention inside a markdown quote is a citation, not an address. Someone
 # quoting an earlier request must not trigger a second run of it.
@@ -57,7 +58,7 @@ _HANDLE = re.compile(r"@[a-z0-9-]+")
 # A pull request's head is a full lower-case object id, and nothing else counts
 # as a known head. A short, upper-case or empty answer would make a `done` row
 # look changed (or unchanged) on a guess.
-_HEAD_SHA = re.compile(r"^[0-9a-f]{40}$")
+_HEAD_SHA = object_ids.FULL_RE
 
 
 @dataclass(frozen=True)

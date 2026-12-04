@@ -3,7 +3,9 @@
 Status: Accepted (2026-11-24, KOR-42; revised after the design review with fresh context, findings in
 `decisions/KOR-42.md`). Extends ADR-056 (§3 "Pairing: three bindings") and `11-agent-access.md` (§3, §4, §5, §8,
 §9). Implements rule E-04 of `KONZEPT.md` ("an AI agent that connects only with SSH must be able to do everything a
-person with a passkey can do – mandatory").
+person with a passkey can do – mandatory"). Amended by ADR-563 §10.4 (rule E-55, 2026-12-04; built by AUTH-07): the
+pairing is confirmed by the fresh proof of any sign-in method of the account (a passkey gesture, a password login or
+an access-key signature), not only by a passkey gesture.
 
 - [KONZEPT](../KONZEPT.md): [§5](../KONZEPT.md#k-5), [§8](../KONZEPT.md#k-8), [E-03](../KONZEPT.md#e-03), [E-04](../KONZEPT.md#e-04)
 - Deviates from DESIGN.md: no
