@@ -30,8 +30,9 @@ Output `exported <rows>`. Exit codes: 0 ok, 1 refused, 2 configuration error, 3 
 Export every organization (one file each) and keep a database dump of the whole `agent_hub` database beside it
 (the dump is the primary backup; the export is the verified, per-org portable form). The files of one restore must
 come from one state of the hub: export every organization while the hub is stopped. A restore is refused
-(`failed conflict`) when a row that several files hold (hub-wide rows, rows of a user or device of several
-organizations) is missing from a newer file, because the row was deleted between the exports and would come back.
+(`failed conflict`) when the files name different platform-log or audit heads, or when a row that several files hold
+(hub-wide rows, rows of a user or device of several organizations) is missing from a newer file, because a row
+deleted between the exports would come back.
 
 Export right before every `agent-hub migrate` of a release ([ADR-504](../adr/504-migration-ids-instead-of-numbers.md)
 §8): the way back from a release with a migration is not a redeploy, since the older release refuses an applied

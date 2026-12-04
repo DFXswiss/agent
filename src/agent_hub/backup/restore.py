@@ -18,12 +18,12 @@ section 5.6) in a single transaction, and only into an empty, migrated database.
 5. `signature`: the trailer is signed by the configured hub key (`hub_key_id` equal to `AGENT_HUB_HUB_KEY_ID`);
 6. `not_empty`: every hub table except `schema_version` and the tables a migration seeds (`TableRule.seeded`: the
    rollup cursor and the market prices of ADR-477) is empty; the seeded rows are replaced by the exported ones;
-7. `conflict`: no org appears twice (`file:duplicate_org`); the files show one state of the hub - every file holds
-   each row its export selects (its rule with the file's selection) that an older file or one of the same moment holds,
-   since a row deleted between two exports is missing only from the newer file and the merge would bring it back
-   (decision DR-01 5); the rows of all files are merged by primary key - identical rows are one row; for an
-   append-only table two different rows with one key refuse the restore; for any other table the row of the newest
-   export (`exported_at`) wins;
+7. `conflict`: no org appears twice (`file:duplicate_org`); several files show one state of the hub (decision DR-01
+   5) - all name the same platform-log and audit heads, and every file holds each row its export selects (its rule
+   with the file's selection) that an older file or one of the same moment holds, since a row deleted between two
+   exports is missing only from the newer file and the merge would bring it back; the rows of all files are merged by
+   primary key - identical rows are one row; for an append-only table two different rows with one key refuse the
+   restore; for any other table the row of the newest export (`exported_at`) wins;
 8. `verify`: the merged rows are checked before anything is inserted - the platform log (chain, signatures, P1-P4
    against the configured root key, stored hashes), every membership log (L1-L8 against the founder's registered
    key, stored hashes, the org's head), every event (canonical header, the extracted columns, the author's
@@ -55,6 +55,7 @@ import hashlib
 import io
 import json
 import os
+import re
 from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
@@ -456,18 +457,32 @@ def _conflict_sql(table: Table, *, append_only: bool) -> str:
     )
 
 
+SELECTIONS = "pg_temp.restore_selection"
+"""One row per file: its position, its `exported_at` and the ID sets of its selection (`restore_<parameter>`)."""
+_PARAMETER = re.compile(r"%\((\w+)\)s")
+_HUB_TABLE = re.compile(r"\bhub\.(\w+)")
+
+
+def _selected_by(rule: TableRule) -> str:
+    """The rule's condition for the file of the selection row `f`: its parameters are that file's ID sets, its
+    subqueries read the staged rows."""
+    where = _HUB_TABLE.sub(lambda found: staging_name(found.group(1)), rule.where)
+    return _PARAMETER.sub(lambda found: f"f.restore_{found.group(1)}", where)
+
+
 def _missing_sql(table: Table, rule: TableRule) -> str:
-    """A query that returns a row when file `%(file)s` lacks a row its export would hold: a staged row of another file,
-    not newer than this one (`%(stamp)s`), that the table's rule selects with this file's selection, but whose key this
-    file does not hold. The rule's subqueries read the staged rows of all files."""
+    """A query that returns a row when a file lacks a row its export would hold: per key the row of the oldest file
+    that holds it (`exported_at`), a file not older than that one whose selection the rule selects it with, and no
+    row of that key in that file. One pass over the keys of the table for all files."""
     staging = staging_name(table.name)
-    where = rule.where.replace("hub.", "pg_temp.restore_")
+    keys = ", ".join(_key_expressions(table))
     # `=`, so the database can hash the anti-join (as `_conflict_sql`)
-    same_key = " AND ".join(f"h.{_quoted(name)} = s.{_quoted(name)}" for name in table.key)
+    same_key = " AND ".join(f"h.{_quoted(name)} = k.{_quoted(name)}" for name in table.key)
     return (
-        f"SELECT 1 FROM {staging} s WHERE s.{STAGING_FILE} <> %(file)s"
-        f' AND s.{STAGING_STAMP} COLLATE "C" <= %(stamp)s AND ({where})'
-        f" AND NOT EXISTS (SELECT 1 FROM {staging} h WHERE h.{STAGING_FILE} = %(file)s AND {same_key}) LIMIT 1"
+        f'WITH k AS (SELECT DISTINCT ON ({keys}) * FROM {staging} ORDER BY {keys}, {STAGING_STAMP} COLLATE "C")'
+        f' SELECT 1 FROM k JOIN {SELECTIONS} f ON f.restore_stamp COLLATE "C" >= k.{STAGING_STAMP} COLLATE "C"'
+        f" WHERE ({_selected_by(rule)})"
+        f" AND NOT EXISTS (SELECT 1 FROM {staging} h WHERE h.{STAGING_FILE} = f.restore_file AND {same_key}) LIMIT 1"
     )
 
 
@@ -481,22 +496,49 @@ def _file_selection(connection: Connection, parsed: ExportFile, index: int) -> S
     return select(connection, UUID(parsed.header["org_id"]), relation)
 
 
+def _store_selections(connection: Connection, files: Sequence[ExportFile]) -> None:
+    """Fill `SELECTIONS`, once per file."""
+    connection.execute(
+        "CREATE TEMPORARY TABLE restore_selection (restore_file integer, restore_stamp text, restore_org uuid,"
+        " restore_wgs uuid[], restore_users uuid[], restore_devices uuid[], restore_principals uuid[]) ON COMMIT DROP"
+    )
+    for index, parsed in enumerate(files):
+        params = _file_selection(connection, parsed, index).params()
+        connection.execute(
+            f"INSERT INTO {SELECTIONS} VALUES (%s, %s, %s, %s::uuid[], %s::uuid[], %s::uuid[], %s::uuid[])",
+            (
+                index,
+                parsed.header["exported_at"],
+                params["org"],
+                params["wgs"],
+                params["users"],
+                params["devices"],
+                params["principals"],
+            ),
+        )
+    connection.execute(f"ANALYZE {SELECTIONS}")
+
+
 def _check_one_state(connection: Connection, files: Sequence[ExportFile], tables: Mapping[str, Table]) -> None:
-    """The files show one state of the hub for every row more than one of them would hold (hub-wide rows, rows of a
-    principal of several orgs): a row a file selects but lacks while an older file (or one of the same moment) holds
-    it was deleted between the exports, and the merge would bring it back - `conflict`. A row only newer files hold
-    was added after the older export and stays."""
+    """The files show one state of the hub (decision DR-01 5), else `conflict`:
+
+    - equal platform-log and audit heads: every audited change (a revoked role, a deleted record, also of a row only
+      one file holds) moves the audit head, so files around such a change disagree;
+    - the rows more than one file would hold (hub-wide rows, rows of a principal of several orgs): a row a file
+      selects but lacks while an older file (or one of the same moment) holds it was deleted between the exports
+      without an audit row (an ended nonce, a removed push subscription), and the merge would bring it back. A row only
+      newer files hold was added after the older export and stays."""
     if len(files) < 2:
         return  # one file is one state
-    for index, parsed in enumerate(files):
-        params = {
-            **_file_selection(connection, parsed, index).params(),
-            "file": index,
-            "stamp": parsed.header["exported_at"],
-        }
-        for rule in RULES:
-            if connection.execute(_missing_sql(tables[rule.table], rule), params).fetchone() is not None:
-                raise RestoreFailed("conflict")
+    heads = {json.dumps([parsed.header["platform_head"], parsed.header["audit_head"]]) for parsed in files}
+    if len(heads) > 1:
+        raise RestoreFailed("conflict")
+    _store_selections(connection, files)
+    for rule in RULES:
+        table = tables[rule.table]
+        connection.execute(f"ANALYZE {staging_name(table.name)}")  # temporary tables get no automatic statistics
+        if connection.execute(_missing_sql(table, rule)).fetchone() is not None:
+            raise RestoreFailed("conflict")
 
 
 def merge(connection: Connection, files: Sequence[ExportFile], tables: Mapping[str, Table]) -> None:
