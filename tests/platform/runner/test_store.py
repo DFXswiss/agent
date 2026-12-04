@@ -1173,6 +1173,15 @@ def test_a_new_store_accepts_only_its_role_with_the_password(tmp_path: Path) -> 
         stop_store(pg_dir)
         assert start_store(pg_dir) == dsn
         assert _logs_in(pg_dir) is False
+        # a lost password file is never replaced by a new password the role does not know
+        (pg_dir / PASSFILE).unlink()
+        with pytest.raises(PgError, match="missing"):
+            ensure_device_cluster(pg_dir)
+        with pytest.raises(RunnerError) as caught:
+            start_store(pg_dir)
+        assert caught.value.code == "store_unavailable"
+        assert not (pg_dir / PASSFILE).exists()
+        assert _logs_in(pg_dir) is False
     finally:
         stop_store(pg_dir)
 
@@ -1205,15 +1214,18 @@ def test_a_store_of_an_older_runner_needs_the_password_after_its_next_start(tmp_
         stop_store(pg_dir)
 
 
-def test_a_rule_the_server_does_not_load_fails_the_start(tmp_path: Path) -> None:
+def test_a_rule_the_server_does_not_load_fails_the_start_and_the_next_start_loads_it(tmp_path: Path) -> None:
     """When the server does not load the new rule (here: a reload that does nothing), the start fails instead of going
-    on while the old rule still admits every login."""
+    on while the old rule still admits every login; the file already holds the new rule, so the next start decides by
+    what the server admits and loads it (`doctor` then reports the store as it really is)."""
     pg_dir = tmp_path / "pg"
     admin = pg.ensure_cluster(pg_dir)
     try:
         with pytest.raises(PgError, match="did not load"):
             require_password(pg_dir, admin, store_password(pg_dir), reload=lambda _dsn: None, wait_s=0.2)
-        assert _logs_in(pg_dir) is True
+        assert (_logs_in(pg_dir), store_auth(pg_dir)) == (True, AUTH_METHOD)
+        start_store(pg_dir)
+        assert _logs_in(pg_dir) is False
     finally:
         pg.stop_cluster(pg_dir)
 

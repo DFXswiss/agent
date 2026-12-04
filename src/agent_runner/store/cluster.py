@@ -11,9 +11,14 @@ the DSN names that file (`passfile`), never the password. A new cluster is creat
 --auth=scram-sha-256` with the password, then `HBA`), so it never runs without the password. A cluster of an older
 runner (created by `agent_cli.pg` with `--auth=trust`) is changed at its next start: the role gets the password (a
 SCRAM verifier computed by the client, so the password itself never reaches the server), then `HBA` replaces
-`pg_hba.conf` (a new file renamed over the old one) and the server reloads it (no restart). Every step can run again:
-a start that stopped half way finishes at the next start with the same password file. The legacy clusters of
-`agent_cli` keep their own lifecycle (`agent_cli.pg.ensure_cluster`, unchanged).
+`pg_hba.conf` (a new file renamed over the old one) and the server reloads it (no restart). Whether there is work is
+decided by the running server, not only by the file: a start does nothing only when `pg_hba.conf` is `HBA` and the
+server refuses a login without the password (`admits_without_password`), and a change holds once it does. Every step
+can run again: a start that stopped half way (also after writing the rule but before the reload) finishes at the next
+start with the same password file. A new password is made only for a new cluster or one that does not need its
+password yet; a cluster that does and has lost its password file is `store_unavailable` (it is never given a password
+its role does not know). The legacy clusters of `agent_cli` keep their own lifecycle (`agent_cli.pg.ensure_cluster`,
+unchanged).
 
 Durability (HOT-25): a commit the runner made may already be on its way to the hub (outbox), so the store must not lose
 it in a power cut. On macOS `fsync()` hands the data to the drive but does not empty the drive's write cache; only
@@ -56,7 +61,6 @@ import sys
 import time
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass
-from datetime import datetime
 from pathlib import Path
 
 import psycopg
@@ -112,15 +116,17 @@ def _read_password(path: Path) -> str:
     return found.group(1)
 
 
-def store_password(pg_dir: Path) -> str:
-    """The cluster's password (module docstring): read from `pg/pgpass`, or - before the first one - a new random one
-    written there completely first (`identity.write_new_file`: a concurrent start that wrote it first wins, both read
-    the same one)."""
+def store_password(pg_dir: Path, *, create: bool = True) -> str:
+    """The cluster's password (module docstring): read from `pg/pgpass`, or - before the first one, and only when
+    `create` - a new random one written there completely first (`identity.write_new_file`: a concurrent start that
+    wrote it first wins, both read the same one). Without `create` a missing file is `PgError`: the role of a cluster
+    that already needs its password holds that password's verifier, which a new one would not match."""
     path = pg_dir / PASSFILE
     try:
         return _read_password(path)
     except FileNotFoundError:
-        pass
+        if not create:
+            raise pg.PgError("the store's password file is missing") from None
     with contextlib.suppress(RunnerError):  # `identity_exists`: written by a concurrent start
         write_new_file(path, f"*:*:*:{ROLE}:{secrets.token_hex(32)}\n".encode())
     return _read_password(path)
@@ -161,13 +167,14 @@ def _create_cluster(pg_dir: Path, password: str) -> None:
     (pg_dir / "port").write_text(str(port), encoding="utf-8")
 
 
-def _loaded_at(dsn: str) -> datetime:
-    """When the server last loaded its configuration files, as a new backend sees it (`pg_conf_load_time()`)."""
-    with psycopg.connect(dsn) as conn:
-        row = conn.execute("SELECT pg_conf_load_time()").fetchone()
-    assert row is not None
-    loaded: datetime = row[0]
-    return loaded
+def admits_without_password(pg_dir: Path, dsn: str) -> bool:
+    """Whether the running server lets the role in without any password (the rules it has loaded, not the file): a
+    login over `dsn` with a password file that does not exist. A server that cannot be reached admits nothing."""
+    try:
+        with psycopg.connect(make_conninfo(dsn, passfile=str(pg_dir / f"{PASSFILE}.none"))):
+            return True
+    except psycopg.OperationalError:
+        return False
 
 
 def require_password(
@@ -177,20 +184,20 @@ def require_password(
     reload: Callable[[str], None] = reload_config,
     wait_s: float = DURABLE_WAIT_S,
 ) -> bool:
-    """Make the running cluster accept only the role with its password (module docstring); whether it changed. The
-    rule holds once a load of the configuration that started after `HBA` was written is done; `PgError` when none is
-    done within `wait_s`."""
+    """Make the running cluster accept only the role with its password (module docstring); whether it changed. Nothing
+    to do only when `pg_hba.conf` is `HBA` and the server already refuses a login without the password - a rule
+    written but not loaded (a start that ended before the reload) is loaded now. The change holds once the server
+    refuses such a login; `PgError` when it still admits one after `wait_s`."""
     hba = pg_dir / "data" / HBA_FILE
-    if hba.read_text(encoding="utf-8") == HBA:
+    if hba.read_text(encoding="utf-8") == HBA and not admits_without_password(pg_dir, dsn):
         return False
     with psycopg.connect(dsn, autocommit=True) as conn:
         verifier = conn.pgconn.encrypt_password(password.encode(), ROLE.encode(), AUTH_METHOD.encode())
         conn.execute(sql.SQL("ALTER ROLE {} PASSWORD {}").format(sql.Identifier(ROLE), sql.Literal(verifier.decode())))
     os.replace(_staged(hba, HBA), hba)
-    before = _loaded_at(dsn)
     reload(dsn)
     deadline = time.monotonic() + wait_s
-    while _loaded_at(dsn) <= before:
+    while admits_without_password(pg_dir, dsn):
         if time.monotonic() >= deadline:
             raise pg.PgError("the store did not load its authentication rule")
         time.sleep(DURABLE_POLL_S)
@@ -202,8 +209,10 @@ def ensure_device_cluster(pg_dir: Path) -> str:
     of its database `postgres`, which names the password file."""
     pg_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
     os.chmod(pg_dir, 0o700)
-    password = store_password(pg_dir)
-    if not pg.cluster_exists(pg_dir):
+    exists = pg.cluster_exists(pg_dir)
+    # a new password only for a new cluster or one that does not need a password yet (`store_password`)
+    password = store_password(pg_dir, create=not exists or store_auth(pg_dir) != AUTH_METHOD)
+    if not exists:
         _create_cluster(pg_dir, password)
     dsn = make_conninfo(pg.start_cluster(pg_dir), passfile=str(pg_dir / PASSFILE))
     require_password(pg_dir, dsn, password)
@@ -213,7 +222,8 @@ def ensure_device_cluster(pg_dir: Path) -> str:
 
 def store_auth(pg_dir: Path) -> str:
     """`AUTH_METHOD` when the cluster's `pg_hba.conf` is `HBA`; `other` for any other content, `unreadable` when it
-    cannot be read (`doctor`, check `postgresql`)."""
+    cannot be read. `doctor` (check `postgresql`) reads it after opening the store through `start_store`, whose
+    `require_password` made the running server refuse a login without the password or failed."""
     try:
         text = (pg_dir / "data" / HBA_FILE).read_text(encoding="utf-8")
     except (OSError, UnicodeError):
