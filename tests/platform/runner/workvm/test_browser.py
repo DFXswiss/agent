@@ -24,7 +24,7 @@ from agent_runner.guestlink.errors import GuestRefused, GuestUnreachable
 from agent_runner.operations.extensions import OperationContext, OperationFailed
 from agent_runner.store.migrate import migrate
 from agent_runner.vm.lima import EXIT_TIMEOUT
-from agent_runner.workvm import browser, sync
+from agent_runner.workvm import browser, manager, sync
 from agent_runner.workvm import browser_records as rows
 from agent_runner.workvm.browser import Browsers, BrowserSettings, describe, picture
 from agent_runner.workvm.browser_helper import Answer, Image
@@ -376,6 +376,31 @@ def test_an_implicit_open_that_fails_is_the_tool_error_unavailable(world: World)
         call(world, "browser_snapshot", {})
     assert caught.value.error == "unavailable"
     assert caught.value.message.startswith("No browser could be opened: The organization's credit is used up")
+
+
+def test_an_implicit_open_does_not_wait_for_the_volume(world: World) -> None:
+    """Opened inside a tool call, a browser does not wait for the volume of the slot homes (the guest waits less than
+    `VOLUME_WAIT`): the call gets the volume's sentence at once."""
+    world.volume = False
+    with pytest.raises(CallFailed) as caught:
+        call(world, "browser_snapshot", {})
+    assert (caught.value.error, caught.value.message) == (
+        "unavailable",
+        f"No browser could be opened: {manager.NO_VOLUME}",
+    )
+    assert world.sleeps == []
+
+
+def test_a_restart_inside_a_call_does_not_wait_for_the_volume(world: World) -> None:
+    async def lose(vms: WorkVms, _browsers: Browsers) -> None:
+        await vms.reconcile()
+        world.volume = False
+
+    with pytest.raises(CallFailed) as caught:
+        run_calls(world, [("browser_snapshot", {}), ("hook", {"run": lose}), ("browser_snapshot", {})])
+    assert caught.value.error == "unavailable"
+    assert caught.value.message.endswith(manager.NO_VOLUME)
+    assert world.sleeps == []
 
 
 def test_a_query_needs_the_search_switch(world: World) -> None:

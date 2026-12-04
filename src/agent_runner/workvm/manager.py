@@ -882,10 +882,12 @@ class WorkVms:
         workvm_id: str | None = None,
         triggered_by: str | None = None,
         kind: str = WORK,
+        wait: bool = True,
     ) -> WorkVm:
         """A new running VM of the scope (formal checks, warm pool, else the FIFO queue and a cold clone), admitted as
-        `kind` by the device's admission."""
-        image = await self.check_new(session, size=size)
+        `kind` by the device's admission. `wait` False: no wait for the volume of the slot homes (inside a tool call,
+        `_ready_image`)."""
+        image = await self.check_new(session, size=size, wait=wait)
         return await self._obtain(
             session,
             image,
