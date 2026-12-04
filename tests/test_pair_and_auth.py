@@ -13,6 +13,10 @@ from agent_core.github import FakeGitHub
 from agent_core.tokens import issue
 from tests.conftest import idle_record, pair_device, sign_in
 
+INSERT_PENDING = (
+    "INSERT INTO pending_pair (challenge, device_id, device_name, created_at, pair_code) VALUES (?, ?, ?, ?, ?)"
+)
+
 
 def test_me_requires_login(hub: TestClient) -> None:
     assert hub.get("/auth/me").status_code == 401
@@ -131,6 +135,83 @@ def test_pair_confirm_refuses_a_challenge_prepared_without_a_code(hub: TestClien
 
     assert response.status_code == 403
     assert response.json() == {"detail": "pairing code does not match"}
+
+
+@pytest.mark.parametrize(
+    ("device_id", "challenge", "name", "detail"),
+    [
+        ("bbbbbbbb-0001", "too-short", "laptop", "challenge length is invalid"),
+        ("bbbbbbbb-0002", "c" * 129, "laptop", "challenge length is invalid"),
+        ("bbbbbbbb-0003", "challenge-name-too-long", "n" * 129, "device fields are too long"),
+        ("d" * 81, "challenge-id-too-long-01", "laptop", "device fields are too long"),
+    ],
+)
+def test_pair_prepare_refuses_fields_out_of_bounds(
+    hub: TestClient, device_id: str, challenge: str, name: str, detail: str
+) -> None:
+    response = hub.post("/pair/prepare", json={"device_id": device_id, "challenge": challenge, "device_name": name})
+    assert response.status_code == 400
+    assert response.json() == {"detail": detail}
+
+
+def test_pair_prepare_refuses_a_paired_device(hub: TestClient) -> None:
+    device_id = "bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbb05"
+    pair_device(hub, "code-alice", device_id)
+    response = hub.post(
+        "/pair/prepare",
+        json={"device_id": device_id, "challenge": "challenge-paired-again-01", "device_name": "laptop"},
+    )
+    assert response.status_code == 409
+    assert response.json() == {"detail": "device is already paired"}
+
+
+def test_pair_prepare_drops_expired_challenges_and_caps_pending_ones(hub: TestClient) -> None:
+    store = hub.app.state.hub.store
+    store.execute(
+        INSERT_PENDING,
+        ("challenge-long-expired-01", "old-device", "old", "2020-01-01T00:00:00Z", "ABCDEFGH"),
+    )
+    for index in range(200):
+        store.execute(
+            INSERT_PENDING,
+            (f"challenge-cap-{index:04d}-xx", f"cap-device-{index}", "cap", utcnow(), "ABCDEFGH"),
+        )
+    response = hub.post(
+        "/pair/prepare",
+        json={"device_id": "cap-device-new", "challenge": "challenge-over-the-cap", "device_name": "new"},
+    )
+    assert response.status_code == 429
+    assert response.json() == {"detail": "too many pending pairing challenges"}
+    expired = store.query_one("SELECT challenge FROM pending_pair WHERE challenge = ?", ("challenge-long-expired-01",))
+    assert expired is None
+
+
+def test_pair_confirm_refuses_unknown_paired_and_expired_challenges(hub: TestClient) -> None:
+    store = hub.app.state.hub.store
+    sign_in(hub, "code-alice")
+    unknown = hub.post("/pair/confirm", json={"challenge": "challenge-never-prepared", "pair_code": "ABCD-EFGH"})
+    assert unknown.status_code == 404
+    assert unknown.json() == {"detail": "unknown pairing challenge"}
+
+    challenge = "challenge-confirm-twice-1"
+    prepared = hub.post(
+        "/pair/prepare",
+        json={"device_id": "bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbb06", "challenge": challenge, "device_name": "laptop"},
+    )
+    code = prepared.json()["pair_code"]
+    assert hub.post("/pair/confirm", json={"challenge": challenge, "pair_code": code}).status_code == 200
+    twice = hub.post("/pair/confirm", json={"challenge": challenge, "pair_code": code})
+    assert twice.status_code == 409
+    assert twice.json() == {"detail": "challenge is already paired"}
+
+    store.execute(
+        INSERT_PENDING,
+        ("challenge-expired-confirm", "bbbbbbbb-0007", "old", "2020-01-01T00:00:00Z", "ABCD1234"),
+    )
+    expired = hub.post("/pair/confirm", json={"challenge": "challenge-expired-confirm", "pair_code": "ABCD-EFGH"})
+    assert expired.status_code == 410
+    assert expired.json() == {"detail": "pairing challenge expired"}
+    assert store.query_one("SELECT id FROM device WHERE id = ?", ("bbbbbbbb-0007",)) is None
 
 
 def test_pair_prepare_keeps_a_pending_challenge_bound_to_its_device(hub: TestClient) -> None:

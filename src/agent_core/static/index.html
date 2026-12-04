@@ -344,6 +344,24 @@
       return payload;
     }
 
+    async function confirmPair() {
+      const payload = pairConfirmPayload(
+        challenge,
+        document.getElementById("pair-code").value,
+        document.getElementById("pair-as").value,
+        window.__login,
+      );
+      const res = await fetch("/pair/confirm", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload),
+      });
+      const body = await res.json();
+      document.getElementById("pair-msg").textContent = res.ok
+        ? "Paired as " + body.login
+        : (body.detail || "pair failed");
+    }
+
     function clearError() {
       const err = document.getElementById("err");
       err.hidden = true;
@@ -1094,23 +1112,7 @@
       await fetch("/auth/logout", { method: "POST" });
       location.href = "/";
     };
-    document.getElementById("confirm-pair").onclick = async () => {
-      const payload = pairConfirmPayload(
-        challenge,
-        document.getElementById("pair-code").value,
-        document.getElementById("pair-as").value,
-        window.__login,
-      );
-      const res = await fetch("/pair/confirm", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(payload),
-      });
-      const body = await res.json();
-      document.getElementById("pair-msg").textContent = res.ok
-        ? "Paired as " + body.login
-        : (body.detail || "pair failed");
-    };
+    document.getElementById("confirm-pair").onclick = confirmPair;
     document.getElementById("ping-form").onsubmit = async (ev) => {
       ev.preventDefault();
       const fd = new FormData(ev.target);

@@ -592,29 +592,31 @@ def create_app(
             if not hub.roster.owns_agent(login, as_login):
                 raise HTTPException(status_code=403, detail="not an owner of that agent")
             paired_login = as_login
-        pending = hub.store.query_one("SELECT * FROM pending_pair WHERE challenge = ?", (challenge,))
-        if pending is None:
-            raise HTTPException(status_code=404, detail="unknown pairing challenge")
-        _reject_reserved_device_id(pending["device_id"])
-        if pending["token"] is not None:
-            raise HTTPException(status_code=409, detail="challenge is already paired")
-        created = pending["created_at"]
-        if _age_seconds(created) > PAIR_TTL_SECONDS:
-            raise HTTPException(status_code=410, detail="pairing challenge expired")
-        expected = pending["pair_code"]
-        if not isinstance(expected, str) or not secrets.compare_digest(entered.encode(), expected.encode()):
-            raise HTTPException(status_code=403, detail="pairing code does not match")
-        token_id = str(uuid.uuid4())
-        token = issue(cfg.session_secret, paired_login, pending["device_id"], token_id)
-        hub.store.execute(
-            "INSERT INTO device (id, github_login, name, token_id, created_at, revoked_at, confirmed_by) "
-            "VALUES (?, ?, ?, ?, ?, NULL, ?)",
-            (pending["device_id"], paired_login, pending["device_name"], token_id, utcnow(), login),
-        )
-        hub.store.execute(
-            "UPDATE pending_pair SET token = ?, github_login = ? WHERE challenge = ?",
-            (token, paired_login, challenge),
-        )
+        # One transaction from the read to the token write: a concurrent prepare cannot replace the checked row.
+        with hub.store.transaction() as conn:
+            pending = conn.execute("SELECT * FROM pending_pair WHERE challenge = ?", (challenge,)).fetchone()
+            if pending is None:
+                raise HTTPException(status_code=404, detail="unknown pairing challenge")
+            _reject_reserved_device_id(pending["device_id"])
+            if pending["token"] is not None:
+                raise HTTPException(status_code=409, detail="challenge is already paired")
+            created = pending["created_at"]
+            if _age_seconds(created) > PAIR_TTL_SECONDS:
+                raise HTTPException(status_code=410, detail="pairing challenge expired")
+            expected = pending["pair_code"]
+            if not isinstance(expected, str) or not secrets.compare_digest(entered.encode(), expected.encode()):
+                raise HTTPException(status_code=403, detail="pairing code does not match")
+            token_id = str(uuid.uuid4())
+            token = issue(cfg.session_secret, paired_login, pending["device_id"], token_id)
+            conn.execute(
+                "INSERT INTO device (id, github_login, name, token_id, created_at, revoked_at, confirmed_by) "
+                "VALUES (?, ?, ?, ?, ?, NULL, ?)",
+                (pending["device_id"], paired_login, pending["device_name"], token_id, utcnow(), login),
+            )
+            conn.execute(
+                "UPDATE pending_pair SET token = ?, github_login = ? WHERE challenge = ?",
+                (token, paired_login, challenge),
+            )
         return {"status": "paired", "login": paired_login, "device_id": pending["device_id"]}
 
     def _dashboard_html() -> HTMLResponse:

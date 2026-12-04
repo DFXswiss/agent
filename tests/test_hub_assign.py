@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 import json
+import time
+from types import SimpleNamespace
 
 import httpx
 import pytest
@@ -469,25 +471,90 @@ def test_pair_sends_a_new_challenge_instead_of_the_stored_one(monkeypatch, capsy
     client.close()
 
 
+class _PairStore:
+    def __init__(self, **values: str) -> None:
+        self.values = {"device_id": "device-1", **values}
+
+    def meta(self, key: str):
+        return self.values.get(key)
+
+    def set_meta(self, key: str, value: str) -> None:
+        self.values[key] = value
+
+    def device_id(self) -> str:
+        return self.values["device_id"]
+
+    def close(self) -> None:
+        return None
+
+
+def _pair_hub(monkeypatch, store: _PairStore, waits: list[dict]) -> tuple[httpx.Client, list[float]]:
+    """`agent pair` against a mocked hub: prepare answers with a code, each wait with the next entry of `waits`."""
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/pair/prepare":
+            return httpx.Response(
+                200, json={"pair_url": "https://hub.example/pair?challenge=x", "pair_code": "ABCD-EFGH"}
+            )
+        assert request.url.path == "/pair/wait"
+        return httpx.Response(200, json=waits.pop(0))
+
+    slept: list[float] = []
+    client = httpx.Client(transport=httpx.MockTransport(handler))
+    monkeypatch.setattr("agent_cli.main.open_store", lambda: store)
+    monkeypatch.setattr("agent_cli.main.Hub", lambda url: Hub(url, client=client))
+    monkeypatch.setattr("agent_cli.main.webbrowser.open", lambda _url: True)
+    monkeypatch.setattr("agent_cli.main.time", SimpleNamespace(time=time.time, sleep=slept.append))
+    return client, slept
+
+
+def test_pair_polls_until_paired(monkeypatch, capsys):
+    store = _PairStore()
+    client, slept = _pair_hub(
+        monkeypatch, store, [{"status": "pending"}, {"status": "paired", "token": "tok", "login": "alice"}]
+    )
+    main(["pair", "--hub", "https://hub.example", "--timeout", "30"])
+    assert slept == [1]
+    assert store.values["device_token"] == "tok"
+    assert capsys.readouterr().out.endswith("paired as alice device=device-1\n")
+    client.close()
+
+
+@pytest.mark.parametrize(
+    "paired", [{"status": "paired", "login": "alice"}, {"status": "paired", "token": "tok", "login": 7}]
+)
+def test_pair_stops_when_the_paired_answer_lacks_token_or_login(monkeypatch, paired):
+    store = _PairStore()
+    client, _slept = _pair_hub(monkeypatch, store, [paired])
+    with pytest.raises(SystemExit, match="pair response missing token or login"):
+        main(["pair", "--hub", "https://hub.example", "--timeout", "30"])
+    assert "device_token" not in store.values
+    client.close()
+
+
+def test_pair_times_out(monkeypatch):
+    store = _PairStore()
+    client, _slept = _pair_hub(monkeypatch, store, [])
+    with pytest.raises(SystemExit, match="pairing timed out"):
+        main(["pair", "--hub", "https://hub.example", "--timeout", "0"])
+    client.close()
+
+
+def test_pair_refuses_bad_arguments_and_a_paired_device(monkeypatch):
+    monkeypatch.delenv("AGENT_HUB", raising=False)
+    with pytest.raises(SystemExit, match="pair needs --hub or AGENT_HUB"):
+        main(["pair"])
+    with pytest.raises(SystemExit, match="--timeout must be an integer"):
+        main(["pair", "--hub", "https://hub.example", "--timeout", "soon"])
+    store = _PairStore(device_token="already")
+    monkeypatch.setattr("agent_cli.main.open_store", lambda: store)
+    with pytest.raises(SystemExit, match="this device is already paired"):
+        main(["pair", "--hub", "https://hub.example"])
+
+
 @pytest.mark.parametrize("answer", [{}, {"pair_code": ""}, {"pair_code": 7}])
 def test_pair_stops_when_the_hub_returns_no_pair_code(monkeypatch, answer):
-    class PairStore:
-        def __init__(self) -> None:
-            self.values = {"device_id": "device-1"}
-
-        def meta(self, key: str):
-            return self.values.get(key)
-
-        def set_meta(self, key: str, value: str) -> None:
-            self.values[key] = value
-
-        def device_id(self) -> str:
-            return self.values["device_id"]
-
-        def close(self) -> None:
-            return None
-
-    store = PairStore()
+    store = _PairStore()
     opened: list[str] = []
 
     def handler(request: httpx.Request) -> httpx.Response:
