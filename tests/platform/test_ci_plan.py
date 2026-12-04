@@ -32,7 +32,6 @@ FULL: dict[str, Any] = {
     "shards": 12,
     "cover": [],
     "guest_linux": True,
-    "legacy": "all",
     "web": True,
 }
 
@@ -48,7 +47,6 @@ def test_everything_runs_outside_a_pull_request(tmp_path: Path) -> None:
         "cover": "",
         "guest_linux": "true",
     }
-    assert PLAN.outputs("legacy", FULL, True, tmp_path) == {"mode": "all", "targets": "", "shard_list": "[1, 2]"}
     assert PLAN.outputs("web", FULL, True, tmp_path) == {"run": "true"}
 
 
@@ -60,7 +58,6 @@ def test_a_pull_request_gets_its_selection(tmp_path: Path) -> None:
         "shards": 2,
         "cover": ["src/agent_guest/attach.py", "src/agent_guest/gone.py"],
         "guest_linux": False,
-        "legacy": ["tests/test_a.py", "tests/test_b.py"],
         "web": False,
     }
     assert PLAN.outputs("platform", plan, False, tmp_path) == {
@@ -70,15 +67,9 @@ def test_a_pull_request_gets_its_selection(tmp_path: Path) -> None:
         "cover": "*/src/agent_guest/attach.py",  # a deleted module has nothing to gate
         "guest_linux": "false",
     }
-    assert PLAN.outputs("legacy", plan, False, tmp_path) == {
-        "mode": "some",
-        "targets": "tests/test_a.py tests/test_b.py",
-        "shard_list": "[1]",
-    }
     assert PLAN.outputs("web", plan, False, tmp_path) == {"run": "false"}
-    nothing = {**plan, "cover": [], "legacy": []}
+    nothing = {**plan, "cover": []}
     assert PLAN.outputs("platform", nothing, False, tmp_path)["cover"] == "none"
-    assert PLAN.outputs("legacy", nothing, False, tmp_path) == {"mode": "none", "targets": "", "shard_list": "[]"}
     with pytest.raises(ValueError, match="unknown suite"):
         PLAN.outputs("other", plan, False, tmp_path)
 
@@ -105,8 +96,6 @@ def test_the_command_reads_the_change_against_the_target_branch(
     assert PLAN.changed_paths(env, root) == ["web/x.ts"]
     assert PLAN.main(["web"], env, root) == 0
     assert capsys.readouterr().out == "run=true\n"
-    assert PLAN.main(["legacy"], env, root) == 0
-    assert capsys.readouterr().out.splitlines() == ["mode=none", "targets=", "shard_list=[]"]
     assert PLAN.main(["platform"], {"EVENT": "push"}, root) == 0
     assert "targets=tests/platform\n" in capsys.readouterr().out
     assert PLAN.main(["nonsense"], env, root) == 2

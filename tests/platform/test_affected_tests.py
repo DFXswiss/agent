@@ -162,18 +162,14 @@ def test_the_plan_of_a_pull_request(tmp_path: Path) -> None:
         "shards": 1,
         "cover": ["src/agent_guest/attach.py"],
         "guest_linux": True,
-        "legacy": ["tests/test_legacy.py"],
         "web": False,
     }
     docs = SCRIPT.plan(["docs/platform/x.md"], root)
-    assert (docs["targets"], docs["legacy"], docs["guest_linux"], docs["web"]) == (
-        ["tests/platform/test_hygiene.py"], [], False, False,
-    )  # fmt: skip
+    assert (docs["targets"], docs["guest_linux"], docs["web"]) == (["tests/platform/test_hygiene.py"], False, False)
     assert SCRIPT.plan(["web/src/x.ts"], root)["web"] is True
-    assert SCRIPT.plan(["src/agent_cli/cli.py"], root)["legacy"] == "all"
     everything = SCRIPT.plan(["pyproject.toml"], root)
-    assert (everything["targets"], everything["shards"], everything["guest_linux"], everything["legacy"]) == (
-        ["tests/platform"], SCRIPT.SHARDS, True, "all",
+    assert (everything["targets"], everything["shards"], everything["guest_linux"]) == (
+        ["tests/platform"], SCRIPT.SHARDS, True,
     )  # fmt: skip
     unknown = SCRIPT.plan(None, root)
     assert (unknown["targets"], unknown["shards"], unknown["web"]) == (["tests/platform"], SCRIPT.SHARDS, True)

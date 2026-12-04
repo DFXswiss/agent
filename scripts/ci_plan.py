@@ -1,4 +1,4 @@
-"""The outputs of a CI workflow's `plan` job (`.github/workflows/test.yml`, `platform-runner.yml`, `platform-web.yml`):
+"""The outputs of a CI workflow's `plan` job (`.github/workflows/platform-runner.yml`, `platform-web.yml`):
 what this run tests, as `name=value` lines for `$GITHUB_OUTPUT`.
 
 A pull request (`EVENT=pull_request`) tests what its change touches: `affected_tests.plan` of the files that differ
@@ -8,7 +8,6 @@ push to develop, a manual run) tests everything. One suite per call:
 - `platform`: `targets` (space-separated pytest targets), `shards` and `shard_list` (the matrix), `cover` (the changed
   platform modules whose coverage is gated, as `--include` patterns; empty: the whole gate; `none`: nothing to gate)
   and `guest_linux` (`true`/`false`);
-- `legacy`: `mode` (`all`, `some` or `none`), `targets` (the affected legacy test files for `some`) and `shard_list`;
 - `web`: `run` (`true`/`false`).
 """
 
@@ -25,8 +24,6 @@ from typing import cast
 import affected_tests
 
 REPO_ROOT = affected_tests.REPO_ROOT
-LEGACY_SHARDS = 2
-"""The shards of the whole legacy suite (`test.yml`)."""
 
 
 def changed_paths(env: Mapping[str, str], root: Path = REPO_ROOT) -> list[str] | None:
@@ -53,13 +50,6 @@ def outputs(suite: str, plan: Mapping[str, object], full: bool, root: Path = REP
             "cover": cover,
             "guest_linux": "true" if plan["guest_linux"] else "false",
         }
-    if suite == "legacy":
-        legacy = plan["legacy"]
-        if legacy == "all":
-            return {"mode": "all", "targets": "", "shard_list": json.dumps(list(range(1, LEGACY_SHARDS + 1)))}
-        if legacy:
-            return {"mode": "some", "targets": " ".join(cast(list[str], legacy)), "shard_list": "[1]"}
-        return {"mode": "none", "targets": "", "shard_list": "[]"}
     if suite == "web":
         return {"run": "true" if plan["web"] else "false"}
     raise ValueError(f"unknown suite {suite!r}")
@@ -67,8 +57,8 @@ def outputs(suite: str, plan: Mapping[str, object], full: bool, root: Path = REP
 
 def main(argv: Sequence[str] | None = None, env: Mapping[str, str] | None = None, root: Path = REPO_ROOT) -> int:
     args = list(sys.argv[1:] if argv is None else argv)
-    if len(args) != 1 or args[0] not in ("platform", "legacy", "web"):
-        sys.stderr.write("usage: ci_plan.py platform|legacy|web\n")
+    if len(args) != 1 or args[0] not in ("platform", "web"):
+        sys.stderr.write("usage: ci_plan.py platform|web\n")
         return 2
     paths = changed_paths(os.environ if env is None else env, root)
     plan = affected_tests.plan(paths, root)

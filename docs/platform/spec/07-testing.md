@@ -421,6 +421,15 @@ most 7 minutes and that job at most 2, and a newer head of a pull request cancel
 starts about 20 jobs at once; waiting for runners beyond the organization's concurrent-job limit of its GitHub plan is
 not bounded by these limits (ADR-552, Consequences).
 
+A pull request runs only the platform tests its change touches (job `plan` of `platform-runner.yml` and
+`platform-web.yml`, `scripts/ci_plan.py` over `scripts/affected_tests.py --ci`): the tests of the changed areas, every
+test that uses a changed module directly or through other modules (read from the `import` statements), the top-level
+tests always, in as few shards as they need; the 100 % gate covers the platform modules it changed; the Linux guest
+tests run when the guest, the images or what uses them changed; the web client when what its tests read changed
+(`web/`, `contracts/`, `tests/vectors/`, the agent guide). Anything the selection does not know (build files,
+configuration, workflows) runs everything. A push to `develop` runs every suite in full, and `test.yml`, a legacy file
+(ADR-001), runs in full on every pull request.
+
 | Workflow | Trigger | Jobs |
 |---|---|---|
 | `platform-static.yml` | PR to `develop`, push to it | `static`: ubuntu-latest, Python 3.12, `pip install -q -e ".[platform,platform-test,login]"`, `make PYTHON=python3 platform-lint platform-types`; the required A38 job `platform-static` of `.github/a38.json` runs the same commands |

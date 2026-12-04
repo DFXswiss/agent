@@ -30,8 +30,8 @@ unknown revision the selection is the whole of `tests/platform`.
 
 `python scripts/affected_tests.py --ci BASE` prints, as one JSON object, what a pull request's CI runs (`plan`): the
 platform targets and how many shards they need, the changed platform modules whose coverage is gated, whether the
-Linux guest tests run, the legacy suite (`all`, its affected test files, or nothing) and whether the web client is
-tested. A push to `develop` does not use it: there every suite runs in full.
+Linux guest tests run and whether the web client is tested. A push to `develop` does not use it: there every suite runs
+in full. The legacy suite (`test.yml`) is a legacy file (ADR-001) and runs in full on every pull request.
 """
 
 from __future__ import annotations
@@ -74,9 +74,6 @@ PLATFORM_SOURCES = (
     "src/agent_platform/",
 )
 """The sources of `.coveragerc-platform` that a pull request can change; their coverage is gated per changed file."""
-PLATFORM_ONLY = (*PLATFORM_SOURCES, "tests/platform/", "contracts/", "images/", "docs/", "web/", "e2e/", "deploy/")
-"""Prefixes outside the legacy suite (`test.yml`): a change only below them runs the legacy tests that use it."""
-LEGACY_TESTS = "tests/"
 WEB = ("web/", "contracts/", "tests/vectors/", "src/agent_platform/guide.md", ".github/workflows/platform-web.yml")
 """What the web client's tests read (`web/tests`): the client, the contracts, the test vectors and the guide."""
 GUEST_LINUX = (
@@ -251,23 +248,14 @@ def _count(root: Path, targets: list[str]) -> int:
     return files
 
 
-def _legacy_test(path: str) -> bool:
-    name = path.rpartition("/")[2]
-    return path.startswith(LEGACY_TESTS) and not path.startswith(TESTS + "/") and name.startswith("test_")
-
-
 def plan(paths: list[str] | None, root: Path = REPO_ROOT) -> dict[str, object]:
     """What a pull request's CI runs (module docstring); everything when the changed paths are unknown."""
     if paths is None:
-        return {"targets": [TESTS], "shards": SHARDS, "cover": [], "guest_linux": True, "legacy": "all", "web": True}
+        return {"targets": [TESTS], "shards": SHARDS, "cover": [], "guest_linux": True, "web": True}
     targets = affected(paths, root)
     shards = SHARDS if targets == [TESTS] else min(SHARDS, max(1, math.ceil(_count(root, targets) / FILES_PER_SHARD)))
     cover = sorted(path for path in paths if path.startswith(PLATFORM_SOURCES) and path.endswith(".py"))
     used = dependents(paths, root)
-    if any(not path.startswith(PLATFORM_ONLY) for path in paths):
-        legacy: object = "all"
-    else:
-        legacy = sorted(path for path in used if _legacy_test(path))
     guest_linux = targets == [TESTS] or any(path.startswith(GUEST_LINUX) for path in [*paths, *used])
     web = any(path.startswith(WEB) for path in paths)
     return {
@@ -275,7 +263,6 @@ def plan(paths: list[str] | None, root: Path = REPO_ROOT) -> dict[str, object]:
         "shards": shards,
         "cover": cover,
         "guest_linux": guest_linux,
-        "legacy": legacy,
         "web": web,
     }
 
