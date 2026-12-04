@@ -467,9 +467,7 @@ def append_events(
             results.append((False, index))
         registry.lock({_org_of(header) for _index, _event, header, _flag in pending})
         checked = {
-            index: _check(
-                connection, index, event, header, registry, now=now, notify=flag, created=created_tasks or {}
-            )
+            index: _check(connection, index, event, header, registry, now=now, notify=flag, created=created_tasks or {})
             for index, event, header, flag in pending
         }
         if checked:

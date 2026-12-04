@@ -222,7 +222,7 @@ def test_a_task_bound_event_names_a_task_of_its_workgroup(scene: Scene, kind: st
     """Check 7: a `prompt`, `task.meta` or `task.agent_name` is stored only for a task of the event's own workgroup; a
     task of another workgroup and an unknown task are `header_invalid`, on `POST /v1/events` and on every other way into
     the store, and nothing is stored."""
-    assert TASK_KINDS == {"prompt", "task.meta", "task.agent_name"}
+    assert {"prompt", "task.meta", "task.agent_name"} == TASK_KINDS
     elsewhere = scene.new_task(wg=scene.draft.default_wg)
     for task in (elsewhere, new_id()):
         event = scene.wg_event(scene.writer, kind, task=task)
