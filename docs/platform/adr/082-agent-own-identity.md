@@ -437,12 +437,15 @@ ADR-071 §3; the recovering agent then holds the identity again.
       `beyond`). The tool takes the split once per rotation (`cred_split`). An agent revoked in a verified log it holds
       is a former agent; it judges the bound only while it holds the verified log of every org of the user, else every
       epoch above the bound is `unjudged` (a missing log may name an active agent whose newer epoch raises the bound):
-      it opens nothing and a record under it blocks the tool's rotation instead of being deleted. The key of an epoch within the bound comes from its most trusted wrap: the user's or the actor's (the
-      web: the user's or its active agent's), else an active agent's, else a former agent's. An epoch only a former
-      agent wrapped is never the current one and makes no rotation owed by itself (the tool's trigger "the newest
-      epoch only another agent wrapped" now covers only an active agent's epoch within the bound; the web takes its
-      current epoch only from `keys`). Once the user's own rotation created a later epoch, the former agent's epoch
-      opens again for what is still sealed under it.
+      it opens nothing and a record under it blocks the tool's rotation instead of being deleted. The key of an epoch
+      within the bound comes from its most trusted wrap: the user's or the actor's (the web: the user's or its active
+      agent's), else an active agent's, else a former agent's. An epoch only a former agent wrapped is never the
+      current one and makes no rotation owed by itself (the tool's trigger "the newest epoch only another agent
+      wrapped" now covers only an active agent's epoch within the bound; the web takes its current epoch only from
+      `keys`). The tool keeps an epoch its own rotation found above the bound in `state.json` (`beyond_epochs`): it
+      stays above the bound after that rotation's new epoch, so neither the rotation's further steps nor a later
+      `follow_replacements` re-sign a further record under it. An epoch the tool never found above the bound (another
+      client rotated first) opens again, once a later own epoch exists, for what is still sealed under it.
     - **The rotation.** It re-signs, as §9.5 decided, the records of a former agent under an epoch within the bound. A
       record under an epoch above the bound opens for no reader: the rotation deletes it, like the record of a device
       that lost eligibility (the hub takes a rotation only with every primary record), and names it under `dropped`

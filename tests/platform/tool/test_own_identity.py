@@ -559,11 +559,24 @@ def test_a_record_under_an_epoch_only_a_former_agent_wrapped_is_dropped_and_neve
         v.identity("bot6").kem, scope="cred", scope_id=ALICE, epoch=8, recipient=v.pid("bot6"), wrap=mine["wrap"]
     )
     assert parse_json(open_credential(key, record, v.identity("bot6").sig_public())) == {"key": "dummy-key"}
-    # a record without a header is no record under that epoch: it blocks the rotation as before
+    # the rotation keeps epoch 7 above the bound, also once its own epoch 8 raised the bound
+    assert account.state["beyond_epochs"] == [7]
+    account.call("GET", "/v1/wraps")["wraps"].append({**cred_wrap("bot6", 8), "created_at": "2026-12-04T10:00:00.000Z"})
+    account.refresh_wraps()
+    split = account.cred_split()
+    assert (set(split.kept), split.beyond) == ({1, 8}, {7})
+    assert set(account.cred_keys()) == {1, 8}
+    # a record without a header, or with an epoch that is no number, is no record under that epoch: it blocks
     records["github"] = {"header": "not a header"}
-    assert credkey.rotate_credentials(account, force=True) == {"status": "blocked", "kinds": ["github"]}
+    records["mailbox"] = {"header": {"epoch": [7]}}
+    assert credkey.rotate_credentials(account, force=True) == {"status": "blocked", "kinds": ["github", "mailbox"]}
     assert deleted == ["personal_rules"]
     assert len(posted) == 1
+    # without that memory the rotation's own later epoch would open epoch 7 again
+    account.state["beyond_epochs"] = ["7", True]
+    assert set(account.cred_split().kept) == {1, 7, 8}
+    account.state["beyond_epochs"] = None
+    assert account.beyond_epochs() == set()
 
 
 def test_a_record_under_an_unjudged_epoch_blocks_the_rotation() -> None:

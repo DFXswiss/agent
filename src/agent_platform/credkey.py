@@ -30,7 +30,9 @@ withholds a rotation the logs owe, as it can by refusing the rotation request; i
 new key reach a device the verified logs do not entitle. A loss is handled once: like the browser per sign-in, the tool
 keeps the keys of the losses a rotation handled with its pairing (`handled_losses` in `state.json`, the newest
 `HANDLED_MAX`), so the checks around every writing command (`upkeep`) do not rotate again for the same loss. `--force`
-rotates without a loss.
+rotates without a loss. An epoch a rotation found above the bound is kept in `state.json` (`beyond_epochs`,
+`Account.remember_beyond`): the rotation's own new epoch raises the bound, and that epoch stays above it, so neither
+the further steps nor `follow_replacements` re-sign a record under it (ADR-082 section 9.15).
 
 The rotation: a fresh `CK_{e+1}`, wrapped for the user, the user's active agents and every device entitled now; every
 record re-encrypted by the actor under it (same ID and kind, `version + 1`; a record of an agent of the user, also of
@@ -382,6 +384,9 @@ def _attempt(account: Account, force: bool, former: Sequence[VerifiedLog]) -> di
         )
         records.append(seal_credential(key, fields, body_json(body), account.signer.sig))
     account.call("POST", "/v1/me/credentials/rotate", {"epoch": epoch, "wraps": wraps, "records": records})
+    if split.beyond:
+        # the new epoch raises the bound: these epochs stay above it, so no further step re-signs under them
+        account.remember_beyond(split.beyond)
     account.refresh_wraps()
     remember_handled(account, _every(groups))
     return {
@@ -413,7 +418,9 @@ def _open_records(
             continue
         header = record.get("header")
         fields = header if isinstance(header, dict) else {}
-        if fields.get("epoch") in split.beyond:
+        epoch = fields.get("epoch")
+        # a header epoch that is no number never matches (it blocks below, like any record that does not open)
+        if isinstance(epoch, int) and not isinstance(epoch, bool) and epoch in split.beyond:
             dropped.append(kind)
             continue
         try:

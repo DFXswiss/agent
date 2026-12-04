@@ -3,8 +3,9 @@
 Readers accept a record whose author is the owner, the owner's active, not revoked agent or a device the verified logs
 entitle to the owner's `CK` - nothing else (ADR-082 section 9.5). When a new pairing replaces the user's agent, the
 records the old agent wrote stop verifying; the user's client re-signs them with the rotation of `CK` that the
-replacement owes. The primary records follow the rotation's own rule of section 9.5 (`credkey._author_key`, unchanged:
-the records of every former agent of the user are re-signed, those of a device that lost eligibility dropped). The
+replacement owes. The primary records follow the rotation's own rule of section 9.5 (`credkey._author_key`: the
+records of every former agent of the user are re-signed, those of a device that lost eligibility dropped, and so are
+those under an epoch only a former agent wrapped above the bound of section 9.15, `Account.cred_split`). The
 further records - which section 9.5 did not reach - follow right after it (`identities.rewrap_own`,
 `subscriptions.resign_replaced`, `mailboxes.resign_replaced`), and only under this narrower rule, so that nothing is
 widened for an agent the person revoked (section 9.14). A record already affected before this was built is repaired by
