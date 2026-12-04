@@ -5,8 +5,8 @@ Whoever holds a code derives `invite_id` and asks the hub what it belongs to. A 
 `package_ct`, the current membership-log head `log_head` and the whole membership log up to that head (`log`), so that
 the invitee can verify the log before it is a member (04-crypto.md sections 4.6 and 5.2). An unknown, used, revoked or
 expired invitation, and an org invitation whose package is gone, all answer `404 invite_unknown` (one code, no
-oracle). The route is anonymous and rate-limited by the request pipeline (30 per minute and source, an IPv4 address or an
-IPv6 /64 network). Every answered lookup is audited as `invite.lookup` (metadata only).
+oracle). The route is anonymous and rate-limited by the request pipeline (30 per minute and source, an IPv4 address
+or an IPv6 /64 network). Every answered lookup is audited as `invite.lookup` (metadata only).
 """
 
 from __future__ import annotations

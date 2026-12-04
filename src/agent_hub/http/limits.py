@@ -22,8 +22,8 @@ ANONYMOUS_PER_MINUTE = 30
 SESSION_PER_MINUTE = 600
 DEVICE_PER_MINUTE = 6000
 ROOT_PER_MINUTE = 600
-# Failed signature checks per source (an IPv4 address or an IPv6 /64 network) and minute; beyond, signed requests of that source are refused before
-# the gate reads their body or looks up their key.
+# Failed signature checks per source (an IPv4 address or an IPv6 /64 network) and minute; beyond, signed requests of
+# that source are refused before the gate reads their body or looks up their key.
 FAILED_PER_MINUTE = 30
 MAX_BUCKETS = 100_000
 SECONDS_PER_MINUTE = 60.0
