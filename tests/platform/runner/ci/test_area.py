@@ -8,6 +8,7 @@ import asyncio
 import io
 import tarfile
 from collections.abc import Awaitable, Callable, Mapping
+from datetime import timedelta
 from pathlib import Path
 from typing import Any
 
@@ -109,16 +110,18 @@ async def _pull_operation(
     n: int = 1,
     owner: Owner = PR_OWNER,
     existing: bool = False,
+    minute: int = 0,
 ) -> None:
     """A `github.create_pull_request` row as the pipeline stores it; `existing`: the executor found the pull request
-    already open (`github/pulls.py`) and opened nothing."""
+    already open (`github/pulls.py`) and opened nothing; `minute`: when the row was created and last updated."""
     result: dict[str, Any] = {"number": number, "url": "https://github.test/pr", "id": 1, "draft": True}
     if existing:
         result["existing"] = True
     async with area.db.connection() as conn:
         await conn.execute(
-            "INSERT INTO runner.operation (id, session_id, task_id, wg_id, org_id, type, state, params, result)"
-            " VALUES (%s, %s, %s, %s, %s, 'github.create_pull_request', %s, %s, %s)",
+            "INSERT INTO runner.operation"
+            " (id, session_id, task_id, wg_id, org_id, type, state, params, result, created_at, updated_at)"
+            " VALUES (%s, %s, %s, %s, %s, 'github.create_pull_request', %s, %s, %s, %s, %s)",
             (
                 f"0193000c-0000-7000-8000-{n:012d}",
                 owner.session_id,
@@ -128,6 +131,8 @@ async def _pull_operation(
                 state,
                 Jsonb({"repo": repo, "head": "feature", "base": "develop", "title": "t"}),
                 Jsonb(result),
+                START + timedelta(minutes=minute),
+                START + timedelta(minutes=minute),
             ),
         )
 
@@ -161,9 +166,13 @@ def test_a_request_that_found_the_pull_request_open_neither_counts_nor_takes_it_
         await _pull_operation(area, REPO, 7, owner=OTHER_OWNER, existing=True)
         # pull request 11 was opened by a session; a later request of another task found it open
         await _pull_operation(area, REPO, 11, n=3)
-        await _pull_operation(area, REPO, 11, n=2, owner=OTHER_OWNER, existing=True)
+        await _pull_operation(area, REPO, 11, n=2, owner=OTHER_OWNER, existing=True, minute=1)
+        # pull request 12: two results without `existing`; the earlier operation keeps it
+        await _pull_operation(area, REPO, 12, n=5)
+        await _pull_operation(area, REPO, 12, n=4, owner=OTHER_OWNER, minute=1)
         assert (await area.handle("pull", {"repo": REPO, "number": 7}))["owner"] is None
         assert (await area.handle("pull", {"repo": REPO, "number": 11}))["owner"] == OWNER
+        assert (await area.handle("pull", {"repo": REPO, "number": 12}))["owner"] == OWNER
 
     _run(world, body)
 

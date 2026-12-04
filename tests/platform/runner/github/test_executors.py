@@ -427,14 +427,17 @@ def test_create_pull_request_with_a_race_that_left_nothing_open(store_dsn: str) 
     asyncio.run(main())
 
 
-def test_create_pull_request_whose_answer_was_lost_returns_its_own_pull_request(store_dsn: str) -> None:
-    opened = {"number": 9, "html_url": "https://github.com/o/r/pull/9", "id": 90, "draft": True}
-    lists: list[list[Any]] = [[], [opened]]
+def test_create_pull_request_on_a_retry_keeps_the_pull_request_its_own_account_opened(store_dsn: str) -> None:
+    pull = {"number": 9, "html_url": "https://github.com/o/r/pull/9", "id": 90, "draft": True}
+    authors: list[Any] = [{"id": 42}, {"id": 43}, None]
+    paths: list[str] = []
 
     def handle(request: httpx.Request) -> httpx.Response:
-        if request.method == "POST":
-            return httpx.Response(502, json={"message": "Bad Gateway"})
-        return httpx.Response(200, json=lists.pop(0))
+        paths.append(f"{request.method} {request.url.path}")
+        if request.url.path == "/user":
+            return httpx.Response(200, json={"login": "octo", "id": 42})
+        author = authors.pop(0)
+        return httpx.Response(200, json=[pull if author is None else {**pull, "user": author}])
 
     async def main() -> None:
         async with kit_env(store_dsn, github_url="https://api.mock") as env:
@@ -442,10 +445,13 @@ def test_create_pull_request_whose_answer_was_lost_returns_its_own_pull_request(
             env.hub.records[(ALICE, "github")] = make_record(github_body())
             await env.add_ck()
             params = {"repo": "o/r", "head": "h", "base": "main", "title": "T", "draft": True}
-            found = await execute(env, "github.create_pull_request", params)
-            # the POST opened it and only its answer was lost: this request's own pull request, not `existing`
-            assert found == {"number": 9, "url": "https://github.com/o/r/pull/9", "id": 90, "draft": True}
-            assert lists == []
+            mine = {"number": 9, "url": "https://github.com/o/r/pull/9", "id": 90, "draft": True}
+            # the identity's own account opened it: the earlier attempt's POST, whose answer was lost
+            assert await execute(env, "github.create_pull_request", params, attempt=2) == mine
+            # another account opened it, or GitHub names no author: found open, not this request's
+            assert await execute(env, "github.create_pull_request", params, attempt=2) == {**mine, "existing": True}
+            assert await execute(env, "github.create_pull_request", params, attempt=2) == {**mine, "existing": True}
+            assert paths == ["GET /repos/o/r/pulls", "GET /user"] * 3
 
     asyncio.run(main())
 
