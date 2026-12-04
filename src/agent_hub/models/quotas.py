@@ -225,6 +225,9 @@ def org_quotas(
     granted = platform is not None and platform.operator_subscribed(str(org))
     return {
         "own": _own(connection, user),
-        "operator": {"granted": granted, "subscriptions": operator_subscriptions(connection, org, now) if granted else []},
+        "operator": {
+            "granted": granted,
+            "subscriptions": operator_subscriptions(connection, org, now) if granted else [],
+        },
         "platform": {"available": _platform(connection, org, now, window)},
     }
