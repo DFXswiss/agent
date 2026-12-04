@@ -11,6 +11,8 @@ The guest journals `stopping`/`stopped` as well; `records.advance` makes each on
 
 from __future__ import annotations
 
+from collections.abc import Mapping
+
 from agent_runner.errors import RunnerError
 from agent_runner.guestlink.errors import GuestError, GuestRefused
 from agent_runner.sessions import records
@@ -48,17 +50,25 @@ async def stop_guest(env: SessionEnv, session_id: str, vm_id: str | None = None)
     return outcome
 
 
-async def _stopped(env: SessionEnv, session_id: str, reason: str | None = None) -> None:
+async def _stopped(
+    env: SessionEnv, session_id: str, reason: str | None = None, extra: Mapping[str, object] | None = None
+) -> None:
     async with env.transaction() as conn:
-        await records.advance(conn, env.outbox, session_id, "stopped", at=env.at(), reason=reason)
+        await records.advance(conn, env.outbox, session_id, "stopped", at=env.at(), reason=reason, extra=extra)
 
 
 async def stop_session(
-    env: SessionEnv, session_id: str, reason: str | None = None, *, ended: str | None = None
+    env: SessionEnv,
+    session_id: str,
+    reason: str | None = None,
+    *,
+    ended: str | None = None,
+    extra: Mapping[str, object] | None = None,
 ) -> bool:
     """Stop the session; True when it ended `stopped`, False when it is unknown, already ended or still `stopping`.
     `ended` is the reason of the `stopped` transition (`device_short` of a session released for a move, ADR-631
-    section 3 step 3); without it `stopped` carries none."""
+    section 3 step 3); without it `stopped` carries none. `extra` are further fields of that transition (`cut` and
+    `prompt_event_id` of a session whose turn was cut, section 6 step 4)."""
     async with env.transaction() as conn:
         await records.advance(conn, env.outbox, session_id, "stopping", at=env.at(), reason=reason)
         session = await records.get(conn, session_id)
@@ -71,6 +81,6 @@ async def stop_session(
     if outcome == "pending":
         env.line(f"stop_pending session_id={session_id} code={code}")
         return False
-    await _stopped(env, session_id, ended)
+    await _stopped(env, session_id, ended, extra)
     env.line(f"stopped session_id={session_id}" + (" guest=absent" if outcome == "absent" else ""))
     return True

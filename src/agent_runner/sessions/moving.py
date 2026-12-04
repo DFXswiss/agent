@@ -69,6 +69,14 @@ class Moves:
     """Task ID -> Unix time of the newest call with an effect outside the platform."""
     refused: set[str] = field(default_factory=set)
     """Operation IDs refused by the gate or the leaving mark."""
+    ends: dict[str, dict[str, object]] = field(default_factory=dict)
+    """Main session ID -> the further fields of its `stopped` transition after a release (none) or a cut (`cut`,
+    `prompt_event_id`, ADR-631 section 6 step 4); its reason is `device_short` (`stopped`)."""
+
+    def stopped(self, session_id: str) -> dict[str, object] | None:
+        """The further fields of the `stopped` transition of a released or cut main session (whoever reports the end:
+        the device's stop or the guest's journal), None for any other session."""
+        return self.ends.get(session_id)
 
     def closed(self, task_id: str, session_id: str) -> bool:
         """Whether a new call or operation of the session is refused (`MOVING`)."""
@@ -95,6 +103,7 @@ class Moves:
         for session_id in session_ids:
             self.leaving.pop(session_id, None)
             self.turns.pop(session_id, None)
+            self.ends.pop(session_id, None)
 
 
 _REACHED: ContextVar[list[bool] | None] = ContextVar("moving_reached", default=None)

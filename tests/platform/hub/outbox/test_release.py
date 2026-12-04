@@ -15,7 +15,10 @@ from tests.platform.hub.outbox.support import NOT_CONTRACT, Outbox, item
 
 
 def _release(outbox: Outbox, origin_seq: int, session: str, outcome: str) -> dict[str, object]:
-    return item(origin_seq, "session_release", {"session_id": session, "outcome": outcome, "at": outbox.now(-0.04)})
+    body: dict[str, object] = {"session_id": session, "outcome": outcome, "at": outbox.now(-0.04)}
+    if outcome == "cutting":
+        body["prompt_event_id"] = new_id()  # `cutting` names the cut prompt (implementation step 2)
+    return item(origin_seq, "session_release", body)
 
 
 @pytest.mark.parametrize("outcome", ["releasing", "cutting", "busy"])
@@ -63,3 +66,27 @@ def test_device_short_ends_a_released_session(outbox: Outbox) -> None:
     ) == [(1, "ok", None), (2, "ok", None)]
     row = outbox.desk.session(session)
     assert (row["state"], row["state_reason"]) == ("stopped", "device_short")
+
+
+def test_the_cut_fields_are_taken_only_as_the_contract_says(outbox: Outbox) -> None:
+    """`cutting` without its prompt, a prompt with `busy`, and `cut` on another end than `stopped`/`device_short` are
+    refused; the end of a cut session with `cut` and `prompt_event_id` is taken (its use is the hub's step 3)."""
+    _task, session = outbox.session()
+    cutting = _release(outbox, 1, session, "cutting")
+    del cutting["body"]["prompt_event_id"]  # type: ignore[attr-defined]
+    busy = _release(outbox, 2, session, "busy")
+    busy["body"]["prompt_event_id"] = new_id()  # type: ignore[index]
+    early = outbox.transition(3, session, "stopping", "device_short")
+    early["body"].update({"cut": True, "prompt_event_id": new_id()})
+    response = outbox.push(cutting, busy, early, extensions=NOT_CONTRACT)
+    assert [(r["origin_seq"], r["status"], r.get("error")) for r in response.json()["results"]] == [
+        (1, "rejected", "request_invalid"),
+        (2, "rejected", "request_invalid"),
+        (3, "rejected", "request_invalid"),
+    ]
+    end = outbox.transition(5, session, "stopped", "device_short")
+    end["body"].update({"cut": True, "prompt_event_id": new_id()})
+    assert outbox.statuses(outbox.transition(4, session, "stopping", "device_short"), end) == [
+        (4, "ok", None),
+        (5, "ok", None),
+    ]

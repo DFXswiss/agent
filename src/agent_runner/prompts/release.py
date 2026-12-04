@@ -41,7 +41,10 @@ at}`, in the order of the desired sessions:
   (`WorkVms.withdraw`: an implicit start is cancelled - `_cancel_starts` waits for its end and may delete its VM
   under that VM's lock, which the decision may have held -, a `workvm.request` or `browser.open` ends `failed`
   `device_short`; the slot goes to the others) and interrupts the turn (`Deliverer.control`); the gate of a cut
-  stays closed until the session ended. The repeat of a cut turn on the next session (section 6 step 4) is the hub's
+  stays closed until the session ended. `cutting` names the cut prompt (`prompt_event_id`), and so does the
+  `stopped`/`device_short` end of the cut session (`cut`, `prompt_event_id`; `Moves.ends`, also when the guest reports
+  the end first), so the hub repeats the turn also after a late answer. The repeat of a cut turn on the next session
+  (section 6 step 4) is the hub's
   `failovers` entry with `cut` (`sessions.failover`): the prompt delivery reopens the accepted row of the cut session
   for it, and the restore waits for the cut session's final checkpoint. The session then ends
   `stopped` with `device_short` (`sessions.stop.stop_session`, in the background), its subagents with it (the
@@ -209,7 +212,8 @@ class Releaser:
         self.env.log(f"runner.prompts {text}")
 
     async def _stop(self, session_id: str) -> bool:
-        return await stop_session(self.env, session_id, REASON, ended=REASON)
+        """`stopping` and `stopped` with `device_short`; the end of a cut session names `cut` and `prompt_event_id`."""
+        return await stop_session(self.env, session_id, REASON, ended=REASON, extra=self.moves.stopped(session_id))
 
     # -- the step ------------------------------------------------------------------------------------------------
 
@@ -308,10 +312,13 @@ class Releaser:
                 why = await self._cuttable(session, request, seen, children, vms)
                 if why is not None:
                     return await self._answer(session, BUSY, why)
-                # under the locks only `stopping` and `cutting`: the start is withdrawn after they are let go
-                await self._leave(session, children)
+                # under the locks only `stopping` and `cutting`: the start is withdrawn after they are let go; the
+                # answer and the end name the cut prompt, so the hub repeats it also after a late answer
+                assert request.prompt_event_id is not None  # `parse_requests`: a cut always names it
+                ends = {"cut": True, "prompt_event_id": request.prompt_event_id}
+                await self._leave(session, children, ends)
                 cut = True
-                return await self._answer(session, CUTTING)
+                return await self._answer(session, CUTTING, prompt_event_id=request.prompt_event_id)
             finally:
                 for lock in reversed(locks):
                     lock.release()
@@ -459,21 +466,31 @@ class Releaser:
             return True
         return False
 
-    async def _leave(self, session: LocalSession, children: list[LocalSession]) -> None:
-        """The leaving mark on the task's sessions here, then the main session `stopping` with `device_short`."""
+    async def _leave(
+        self, session: LocalSession, children: list[LocalSession], ends: dict[str, object] | None = None
+    ) -> None:
+        """The leaving mark on the task's sessions here and the fields of the main session's end (`Moves.ends`: none
+        after a release, `cut` and `prompt_event_id` after a cut), then the main session `stopping` with
+        `device_short`."""
         for leaving in (session, *children):
             self.moves.leaving[leaving.id] = leaving.task_id
+        self.moves.ends[session.id] = dict(ends or {})
         try:
             async with self.env.transaction() as conn:
                 await records.advance(conn, self.env.outbox, session.id, "stopping", at=self.env.at(), reason=REASON)
         except BaseException:
             for leaving in (session, *children):
                 self.moves.leaving.pop(leaving.id, None)
+            self.moves.ends.pop(session.id, None)
             raise
 
-    async def _answer(self, session: LocalSession, outcome: str, why: str | None = None) -> str:
-        """The item `session_release` (once per request) and its log line."""
+    async def _answer(
+        self, session: LocalSession, outcome: str, why: str | None = None, *, prompt_event_id: str | None = None
+    ) -> str:
+        """The item `session_release` (once per request; `cutting` names the cut prompt) and its log line."""
         body = {"session_id": session.id, "outcome": outcome, "at": self.env.at()}
+        if prompt_event_id is not None:
+            body["prompt_event_id"] = prompt_event_id
         async with self.env.transaction() as conn:
             await self.env.outbox.enqueue(conn, ITEM, body)
         self.line(f"release session_id={session.id} outcome={outcome}" + ("" if why is None else f" why={why}"))

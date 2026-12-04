@@ -13,7 +13,9 @@ the host, 00-overview.md section 3 B4: a guest never speaks for another VM's ses
   transitions as delivered prompts of a person, so neither a notice nor typed text takes the place of an instruction;
   a repeated state with a new
   `claude_session_id` only updates the ID, decisions/GST-05.md item 8); the accepted prompt of a main session is
-  remembered as its running turn with that reason (`sessions.moving`, the cut of ADR-631 section 6);
+  remembered as its running turn with that reason (`sessions.moving`, the cut of ADR-631 section 6); the `stopped`
+  report of a main session released or cut for a move carries `device_short` and, after a cut, `cut` and
+  `prompt_event_id` (`Moves.ends`), as the device's own end does;
   `failed` (only with a reason a guest can know, `GUEST_FAILURES`) also writes a `session.status` event
   (`events.fail`); `prompt_refused` writes the audit `session.prompt_refused`; then the observers of
   `session_state.py:OBSERVERS`.
@@ -247,6 +249,11 @@ async def _turn_began(
     moves_of(journal.env.context).turn_began(session.id, prompt_id, kind, float(row[0]))
 
 
+MOVED_END = "device_short"
+"""The reason of the `stopped` transition of a main session released or cut for a move (ADR-631 sections 3 and 6),
+also when the guest's report of the end comes before the device's own (`sessions.moving.Moves.ends`)."""
+
+
 UNREADABLE = "guest_unreachable"
 """The failure reason of a session whose guest report could not be read or applied: the guest did not answer in a
 form the runner understands (`15-prerequisites.md`)."""
@@ -278,7 +285,14 @@ async def _apply_state(journal: Any, conn: AsyncConnection[Any], session: LocalS
             report = reports_restore(journal.env)
             moved = await fail(conn, outbox, session.id, reason, at=at, fields=fields, report_restore=report)
         else:
-            moved = await records.advance(conn, outbox, session.id, target, at=at, reason=reason, fields=fields)
+            extra = None
+            ending = moves_of(journal.env.context).stopped(session.id) if target == "stopped" else None
+            if ending is not None:
+                # a session released or cut for a move ends with `device_short` (and the cut), whoever reports it first
+                reason, extra = MOVED_END, ending
+            moved = await records.advance(
+                conn, outbox, session.id, target, at=at, reason=reason, fields=fields, extra=extra
+            )
         if moved is not None:
             journal.reached(session.id, target)
 

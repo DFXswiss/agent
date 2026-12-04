@@ -228,6 +228,11 @@ def test_an_idle_main_session_is_released_once_and_ends_stopped_with_device_shor
         await r.releaser.settle()
         assert await r.pk.kit.transitions(MAIN) == [("stopping", "device_short"), ("stopped", "device_short")]
         assert ("control", (MAIN, "stop")) in r.guest.calls
+        # a release names no prompt: neither its answer nor its end
+        assert "prompt_event_id" not in (await r.pk.kit.of_kind(release.ITEM))[0]
+        end = [b for b in await r.pk.kit.of_kind("session_transition") if b["session_id"] == MAIN][-1]
+        assert "cut" not in end
+        assert "prompt_event_id" not in end
         await r.ask()
         assert await r.answers() == [(MAIN, RELEASING)]
         await r.pk.set_state(CHILD, "stopped")
@@ -449,7 +454,7 @@ def test_a_turn_that_waits_for_its_work_vm_is_cut(rig: Rig, tmp_path: Path) -> N
         waiting = await r.waiting_request()
         answer, seen = r.releaser._answer, []  # the moment `cutting` is written, under the locks
 
-        async def snapshot(session: Any, outcome: str, why: str | None = None) -> str:
+        async def snapshot(session: Any, outcome: str, why: str | None = None, **named: Any) -> str:
             seen.append(
                 (
                     (await r.local()).state,
@@ -459,7 +464,7 @@ def test_a_turn_that_waits_for_its_work_vm_is_cut(rig: Rig, tmp_path: Path) -> N
                     r.pk.deliverer.lock(MAIN).locked(),
                 )
             )
-            return await answer(session, outcome, why)
+            return await answer(session, outcome, why, **named)
 
         r.releaser._answer = snapshot  # type: ignore[method-assign]
         await r.ask(cut=True, prompt=prompt)
@@ -472,6 +477,19 @@ def test_a_turn_that_waits_for_its_work_vm_is_cut(rig: Rig, tmp_path: Path) -> N
         assert (await r.answers(), r.vms.queue) == ([(MAIN, CUTTING)], [])
         assert ("control", (MAIN, "interrupt")) in r.guest.calls
         assert (await r.pk.kit.transitions(MAIN))[-2:] == [("stopping", "device_short"), ("stopped", "device_short")]
+        # `cutting` and the end name the cut prompt, so the hub repeats it also after a late answer; both pass the
+        # contract-checking hub
+        assert (await r.pk.kit.of_kind(release.ITEM))[0]["prompt_event_id"] == prompt
+        end = [b for b in await r.pk.kit.of_kind("session_transition") if b["session_id"] == MAIN][-1]
+        assert (end["state"], end["reason"], end["cut"], end["prompt_event_id"]) == (
+            "stopped",
+            "device_short",
+            True,
+            prompt,
+        )
+        await r.env.sync.pusher.drain()
+        pushed = {(item["item_kind"], item["body"].get("prompt_event_id")) for item in r.env.hub.items()}
+        assert {(release.ITEM, prompt), ("session_transition", prompt)} <= pushed
         assert r.moves.closed(TASK, MAIN)
         assert r.moves.refuses(str(uuid.uuid4()), MAIN)
         assert r.moves.gated == set()
@@ -723,8 +741,8 @@ def test_a_start_that_left_the_queue_before_the_withdrawal_is_cancelled_without_
         await asyncio.wait_for(call, 5)
         answer = r.releaser._answer  # the moment between `cutting` and the let-go of the locks
 
-        async def answer_then_free(session: Any, outcome: str, why: str | None = None) -> str:
-            written = await answer(session, outcome, why)
+        async def answer_then_free(session: Any, outcome: str, why: str | None = None, **named: Any) -> str:
+            written = await answer(session, outcome, why, **named)
             if outcome == CUTTING:
                 other = await vm_records.for_scope(r.vms.deps.db, task_id=OTHER_TASK, session_id=None)
                 assert other is not None
@@ -843,6 +861,33 @@ def test_a_call_and_an_operation_that_begin_during_the_decision_are_refused_by_t
         assert not r.moves.closed(TASK, MAIN)
         waiting.cancel()
         await asyncio.gather(waiting, return_exceptions=True)
+
+    go(rig, tmp_path, body)
+
+
+@pytest.mark.parametrize("cut", [True, False])
+def test_the_guests_report_of_the_end_names_the_move_when_it_comes_first(rig: Rig, tmp_path: Path, cut: bool) -> None:
+    """The guest journals `stopped` of a session released or cut here before the device's own stop records it: the
+    transition still carries `device_short` and, after a cut, `cut` and `prompt_event_id`; the device's later stop is
+    no second transition. Any other session's `stopped` report stays as it was."""
+
+    async def body(r: R) -> None:
+        prompt = await r.turn()
+        ends: dict[str, object] = {"cut": True, "prompt_event_id": prompt} if cut else {}
+        await r.releaser._leave(await r.local(), [], ends)
+        await r.pk.journal(MAIN, state="stopped")
+        await r.child(state="idle")
+        await r.pk.journal(CHILD, state="stopped")
+        assert await r.releaser.end(MAIN) is False  # stopped already: no second end
+        mine = [b for b in await r.pk.kit.of_kind("session_transition") if b["session_id"] == MAIN]
+        assert [(b["state"], b["reason"]) for b in mine][-2:] == [
+            ("stopping", "device_short"),
+            ("stopped", "device_short"),
+        ]
+        assert {key: mine[-1][key] for key in ("cut", "prompt_event_id") if key in mine[-1]} == ends
+        assert await r.pk.kit.transitions(CHILD) == [("stopped", None)]
+        await r.releaser.prune()
+        assert r.moves.stopped(MAIN) is None
 
     go(rig, tmp_path, body)
 
