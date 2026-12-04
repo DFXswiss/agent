@@ -646,17 +646,26 @@ def test_deliver_skips_an_assignment_of_another_device(tmp_path: Path) -> None:
 
 
 def test_deliver_does_not_type_a_wake_another_knock_claimed_first(tmp_path: Path) -> None:
-    class Racing(Store):
-        def wake_delivered(self, activity_id: str) -> bool:
-            # The other knock claims the wake between this check and the claim.
+    store = Store(tmp_path)
+    _attached_mail(store)
+    calls: list[list[str]] = []
+
+    class OtherKnockClaimsDuringProbe(Runtime):
+        def exists(self, session_id: str, *, target: str | None = None) -> bool:
+            return True
+
+        def is_busy(self, session_id: str) -> bool:
+            # The other knock claims the wake after this knock checked it and before it claims it.
+            assert store.claim_wake(MAIL_1) is True
             return False
 
-    store = Racing(tmp_path)
-    _attached_mail(store)
-    assert store.claim_wake(MAIL_1) is True
-    calls: list[list[str]] = []
-    assert deliver(store, _runtime(calls), MAIL_1) == "sent"
+        def _run(self, argv: list[str]) -> Completed:
+            calls.append(list(argv))
+            return Completed(0, "", "")
+
+    assert deliver(store, OtherKnockClaimsDuringProbe(), MAIL_1) == "sent"
     assert not any(c[:2] == ["tmux", "send-keys"] for c in calls)
+    assert store.wake_delivered(MAIL_1) is True
 
 
 def test_deliver_releases_the_claim_when_typing_fails(tmp_path: Path) -> None:
