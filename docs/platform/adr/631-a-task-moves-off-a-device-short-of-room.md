@@ -84,11 +84,14 @@ Both are derived from the current inputs of the hub only (no history; every hub 
   its bound **and** its `memory_free_mib` covers the task's work VMs at their sizes (the newest `mem_limit_bytes`
   samples of the task's work VMs) plus everything already booked on it.
 - **Booked** on a device is, across all workgroups, every open `release_requested` mark whose target it is (section
-  3) and every main session a move created there that has no VM yet. The job and the prompt path read the bookings
-  and write their own mark under the global audit lock, taken first: the job then takes the task and session rows
-  `FOR UPDATE SKIP LOCKED` as `failover.sweep` does; the prompt path (`agent_hub/tasks/service.py` `add_prompt`,
-  which locks the task row at `service.py:513`) takes the audit lock before `lock_task` and waits instead of skipping.
-  So no round and no hub process counts the same room twice.
+  3) and every main session a move created there that has no VM yet. Both writers compute the candidates and their
+  room first, without a lock, and then, under the global audit lock (`AUDIT_LOCK`, `agent_hub/audit/chain.py:47`),
+  only re-read the bookings and write their mark, so no round and no hub process counts the same room twice:
+  - the job takes the audit lock first and the task and session rows `FOR UPDATE SKIP LOCKED`, as `failover.sweep`
+    does (it never waits on a row);
+  - the prompt path (`agent_hub/tasks/service.py` `add_prompt`) keeps the lock order of the tasks area
+    (`agent_hub/sessions/taskstate.py:9-12`: events, the task row, its session rows, then audit): it holds the task
+    row (`lock_task`, `service.py:513`) and takes the audit lock after it.
 
 ### 2. What may move
 
@@ -249,7 +252,8 @@ These still wait while another device has room, and the owner is asked about eac
    and `stopped` yields exactly one next session, on the target, with `resume_from`; the watchdog's `stalled` end and
    a device failure while `stopping` each clear the mark and create the next session; a late `releasing` and a late
    end after the timeout still create it, with the prompts handed back meanwhile; at most one next session per
-   release; two hub processes never book the same room; the next session is placed on the target and waits for the
+   release; two hub processes never book the same room; a prompt path and a concurrent transition of the same task
+   do not deadlock (task row before audit lock); the room is computed outside the audit lock; the next session is placed on the target and waits for the
    final checkpoint; a task moves at most once in 30 minutes.
 3. Docs: 02-data-model.md (the mark, the reason), 03-api.md sections 4.6.2, 4.6.3 (held-back prompts, carry-over)
    and 4.6.5, 05-runner.md (delivery and the release), 06-web (the note on the task page), 13-work-vm.md, the runbook
