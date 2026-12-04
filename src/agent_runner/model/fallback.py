@@ -309,8 +309,7 @@ async def _continue(deliverer: Any, session_id: str, pause: pauses.Pause) -> boo
                 return True
             _line(
                 env,
-                f"model_continued session_id={session_id} from={pause.from_access} to={target}"
-                f" acting={actor or '-'}",
+                f"model_continued session_id={session_id} from={pause.from_access} to={target} acting={actor or '-'}",
             )
             audit = acting.continued(
                 task_id=current.task_id, session_id=session_id, prompt_id=continued, actor_id=actor, cause=CAUSE
