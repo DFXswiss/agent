@@ -25,8 +25,12 @@ caller's audit rows (lock order of `agent_hub.sessions.taskstate`). It
    same transaction - a suspend of a hosted orchestrator's main session does not (ADR-320 section 4) -
    and ends the streams of its key after the commit (`agent_hub.agents.orchestrator.end_session`, ADR-082 section
    6.6);
-6. after a `stopped`: lets `agent_hub.sessions.prompts.carry_over` start the next main session for the prompts the
-   ended one did not deliver (KOR-11); for a `failed` with `capacity_exhausted` (the device had no free VM slot):
+6. after a `stopped` or `failed` of a session released for a move (ADR-631): `agent_hub.capacity.marks.ended` clears
+   its mark and creates the next main session on the device with room, unless one of the attempts below was created;
+   after a `stopped`: lets `agent_hub.sessions.prompts.carry_over` start the next main session for the prompts the
+   ended one did not deliver (KOR-11), unless `ended` created it; after an `idle` of a task whose turn could not be
+   cut: `agent_hub.capacity.rebalance.after_turn` asks for its release at once; for a `failed` with
+   `capacity_exhausted` (the device had no free VM slot):
    `agent_hub.sessions.retry` decides before step 4 whether the hub re-schedules, and then step 4 stores the refusal
    without deriving the task and the next attempt is created and placed, which derives it (KOR-14); a `failed`
    with `model_access_unavailable` gets the same attempt when a model credential of the owner arrived while the start
@@ -52,6 +56,7 @@ import psycopg
 
 from agent_hub.agents import hosted, orchestrator
 from agent_hub.agents.keys import key_id_of
+from agent_hub.capacity import marks, rebalance
 from agent_hub.contexts import start_failures
 from agent_hub.errors import HubError
 from agent_hub.scheduler import load
@@ -60,6 +65,7 @@ from agent_hub.sessions.derive import (
     ALLOWED,
     FAILED,
     FINAL,
+    IDLE,
     REFUSED,
     SAME,
     STATES,
@@ -354,11 +360,31 @@ def apply(
         _continue(connection, task, session, author, now=received_at, effects=applied.effects)
     if plan is not None:
         recovery.start(connection, task, session.id, plan, now=received_at, effects=applied.effects)
-    if state == STOPPED:
-        prompts.carry_over(
-            connection, cast(TaskRow, lock_task(connection, task.id)), session.id, received_at, applied.effects
-        )
+    _follow(connection, task, session, state, received_at, effects=applied.effects, created=attempt or lost or plan)
     return applied
+
+
+def _follow(
+    connection: Connection,
+    task: TaskRow,
+    session: SessionRow,
+    state: str,
+    now: datetime,
+    *,
+    effects: Effects,
+    created: object,
+) -> None:
+    """What follows a stored transition besides the attempts of `_next` (module docstring, step 6): the end of a
+    session released for a move (`created`: an attempt of `_next` was created, so the move creates none), the
+    carry-over after a `stopped`, and the release a task with `move_after_turn` asks for when its turn ended."""
+    if state in FINAL:
+        # a session released for a move (ADR-631): its end clears the mark and creates the next session, at most one
+        current = cast(TaskRow, lock_task(connection, task.id))
+        moves = marks.ended(connection, current, session.id, now, effects, create=not created)
+        if state == STOPPED and moves is None:
+            prompts.carry_over(connection, cast(TaskRow, lock_task(connection, task.id)), session.id, now, effects)
+    if state == IDLE:
+        rebalance.after_turn(connection, task, session, now, effects)
 
 
 def _next(

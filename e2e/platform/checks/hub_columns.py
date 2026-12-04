@@ -231,6 +231,8 @@ session: tasks | id:uuid task_id:uuid org_id:uuid wg_id:uuid owner_id:uuid devic
   local_session:flag
   recovery_of:uuid recovery_cause:code recovery_attempt:number placed_at:time
   local_seen_at:time local_control:code draft_missing_since:time@contexts
+  release_requested_at:time release_closed_at:time release_target:uuid release_cut:flag
+  release_event_id:uuid release_outcome:code moved_from:uuid
 session_ping: notifications | id:uuid session_id:uuid kind:code level:code ref:code created_at:time
   delivered_at:time
 session_transition: tasks | session_id:uuid seq:number state:code reason:code at:time received_at:time
@@ -239,7 +241,7 @@ task: tasks | id:uuid org_id:uuid wg_id:uuid owner_id:uuid state:code state_reas
   state_at:time last_activity_at:time closed_at:time placement_device_id:uuid placement_vm_id:code
   github_identity:uuid model_consent:flag agent_profile:json@profiles analysis:json
   number:number@mainagents status:code urgency:code assignee_id:uuid topic_id:uuid request_operation_id:uuid
-  completed_by:code
+  completed_by:code move_requested_at:time move_after_turn:time
 task_mode: modes | task_id:uuid mode:code version:number state:code chosen_by:uuid way:code op_id:uuid
   origin_task:uuid changed_at:time changed_by:uuid reason:code driver_state:json settings_sealed:json@ciphertext
 task_attention: attention | task_id:uuid org_id:uuid wg_id:uuid owner_id:uuid category:code reason:code

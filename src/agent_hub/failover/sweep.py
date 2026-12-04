@@ -38,6 +38,7 @@ from uuid import UUID
 import psycopg
 
 from agent_hub.audit.chain import AUDIT_LOCK
+from agent_hub.capacity import marks
 from agent_hub.crypto.encoding import format_time
 from agent_hub.db.pool import transaction
 from agent_hub.operations import dedupe
@@ -205,23 +206,14 @@ def target(
 ) -> Placement | None:
     """The device the task moves to, None while there is none (ADR-087 section 3, points 1-2): the scheduler's
     candidates for the task without the failed device, only devices of the same organization when the failed one is
-    an organization's own, decided by `choose`."""
-    found = load.inputs(
-        connection, task.wg_id, now, online_seconds, pin=load.task_pin(connection, task.id), owner=task.owner_id
+    an organization's own (`load.elsewhere`), decided by `choose`."""
+    source = load.Source(failed.device_id, failed.kind, failed.owner_org)
+    found = load.elsewhere(
+        connection, task.wg_id, source, now, task_id=task.id, owner=task.owner_id, online_seconds=online_seconds
     )
-    others = [item for item in found.candidates if item.device_id != failed.device_id]
-    if failed.kind == "org" and others:
-        own = {
-            str(row[0])
-            for row in connection.execute(
-                "SELECT id FROM hub.device WHERE id = ANY(%s::uuid[]) AND kind = 'org' AND owner_org = %s",
-                ([item.device_id for item in others], failed.owner_org),
-            )
-        }
-        others = [item for item in others if item.device_id in own]
-    if not others:
+    if not found.candidates:
         return None
-    decision = choose(others, pinned=found.pinned)
+    decision = choose(found.candidates, pinned=found.pinned)
     return decision if isinstance(decision, Placement) else None
 
 
@@ -240,7 +232,7 @@ def move(
     for session in lost:
         end(connection, task, session, now, effects)
     end_operations(connection, [session.id for session in lost], now, effects)
-    return failover.successor(
+    found = failover.successor(
         connection,
         task,
         main.id,
@@ -250,6 +242,10 @@ def move(
         now=now,
         effects=effects,
     )
+    # a session released for a move (ADR-631 section 3 step 4): its end clears the mark and, when the successor was not
+    # due (it is `stopping`), creates the next session on the device with room
+    moved = marks.ended(connection, task, main.id, now, effects, create=found is None)
+    return found or moved
 
 
 def handle(connection: Connection, task_id: UUID, now: datetime, settings: tuple[int, int], effects: Effects) -> bool:
@@ -277,6 +273,7 @@ def handle(connection: Connection, task_id: UUID, now: datetime, settings: tuple
         ended = lost
         for session in lost:
             end(connection, task, session, now, effects)
+            marks.ended(connection, task, session.id, now, effects, create=False)
         end_operations(connection, [session.id for session in lost], now, effects)
     else:
         placement = target(connection, task, failed[str(main.device_id)], now, online)

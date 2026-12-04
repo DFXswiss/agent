@@ -29,8 +29,12 @@
 - per session, only when set: `interrupt_at`, the hub time of the newest interrupt accepted during the current turn of
   a `working` session, while that turn lasts (`agent_hub.sessions.controls`): the runner carries it out even when the
   hint `session.control` was lost. A stop needs no field: the session is listed `stopping`.
+- per main session, only behind the gate `AGENT_HUB_CAPACITY_MOVE` and while its mark `release_requested` is open
+  and unanswered: `release {reason, within_s, cut, prompt_event_id?}`, the request to release it so that its task
+  moves to a device with room (ADR-631 section 3, `agent_hub.capacity.marks.listing`).
 - `pending_prompts` / `delivered_prompt_event_ids`: the prompt routing of `agent_hub.sessions.prompts` for the main
-  sessions in `sessions` (pending only while the session is not `stopping`).
+  sessions in `sessions` (pending only while the session is not `stopping` and the hub does not hold its prompts back
+  for a move, `agent_hub.capacity.marks.held`).
 - `prompt_queue` (KOR-46, ADR-083 sections 1 and 3), always sent: among `pending_prompts`, `via_agent` the prompts the
   hub received from their author's agent (the runner's sender line names it) and `withdrawn` those whose author asked
   to withdraw them and whose withdrawal the device has not confirmed yet (the runner withdraws a prompt that has not
@@ -45,6 +49,7 @@ from __future__ import annotations
 from collections.abc import Mapping
 from typing import Any
 
+from agent_hub.capacity import marks
 from agent_hub.contexts import start_failures
 from agent_hub.crypto.encoding import format_time
 from agent_hub.device.state import Section, StateRequest
@@ -72,6 +77,17 @@ def _interrupts(request: StateRequest, sessions: list[dict[str, Any]]) -> None:
     for item in sessions:
         if item["session_id"] in found:
             item["interrupt_at"] = format_time(found[item["session_id"]])
+
+
+def _moves(request: StateRequest, mains: list[dict[str, Any]]) -> set[str]:
+    """`release` of each main session the hub asks to release (behind the gate), and the main sessions whose prompts
+    the hub holds back for a move (module docstring)."""
+    ids = [item["session_id"] for item in mains]
+    releases = marks.listing(request.connection, ids) if request.config.capacity_move else {}
+    for item in mains:
+        if item["session_id"] in releases:
+            item["release"] = releases[item["session_id"]]
+    return marks.held(request.connection, ids)
 
 
 def provide(request: StateRequest) -> Mapping[str, Any]:
@@ -131,13 +147,14 @@ def provide(request: StateRequest) -> Mapping[str, Any]:
         sessions.append(item)
     _interrupts(request, sessions)
     mains = [item for item in sessions if item["depth"] == 0]
+    held = _moves(request, mains)
     routed = prompts.routing(request.connection, sorted({item["task_id"] for item in mains}))
     pending: list[dict[str, Any]] = []
     delivered: dict[str, list[str]] = {}
     for item in mains:
         found = routed[item["session_id"]]
         delivered[item["session_id"]] = [p.event_id for p in found.delivered[-prompts.DELIVERED_KEEP :]]
-        if item["state"] == STOPPING:
+        if item["state"] == STOPPING or item["session_id"] in held:
             continue
         pending.extend(
             {

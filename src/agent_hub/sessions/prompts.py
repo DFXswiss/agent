@@ -83,6 +83,11 @@ TYPED_TURN = "typed_prompt"
 """The reason of a `working` transition that text typed straight into the session's pane started (KONZEPT E-52, the
 person's window of E-56, `agent_runner.sessions.journal`): no prompt of the queue was delivered with it."""
 UNCOUNTED_TURNS = (PLATFORM_TURN, TYPED_TURN)
+MOVE_REASON = "device_short"
+"""The reason with which a device ends a session it released so that its task moves (ADR-631 section 3)."""
+HELD_FOR_MOVE = "(release_requested_at IS NOT NULL AND release_closed_at IS NULL)"
+"""SQL over a `hub.session` row that has not begun to end: its mark `release_requested` is open, so the hub holds its
+prompts back (`agent_hub.capacity.marks`, ADR-631 section 3 step 1)."""
 RETRY_REASONS = (RETRY_REASON, MODEL_RETRY_REASON, DEVICE_FAILED, RECOVERY_REASON)
 """First-transition reasons of a main session that takes over the undelivered prompts of the one before it, also when
 that one `failed`: the hub's attempts and the successor after a device failure (ADR-087 section 3)."""
@@ -230,10 +235,11 @@ def first_author(connection: Connection, pending: Sequence[Prompt]) -> UUID:
 
 def device_pending(connection: Connection, device_id: UUID | str) -> list[str]:
     """The event IDs of the prompts pending at a device: those of its main sessions that are neither `stopping` nor
-    ended, in session and event order (as `pending_prompts` of `GET /v1/device/state` lists them)."""
+    ended nor held back for a move (`HELD_FOR_MOVE`), in session and event order (as `pending_prompts` of
+    `GET /v1/device/state` lists them)."""
     sessions = connection.execute(
         "SELECT id, task_id FROM hub.session WHERE device_id = %s AND depth = 0"
-        " AND state NOT IN ('stopping', 'stopped', 'failed') ORDER BY created_at, id",
+        f" AND state NOT IN ('stopping', 'stopped', 'failed') AND NOT {HELD_FOR_MOVE} ORDER BY created_at, id",
         (device_id,),
     ).fetchall()
     found = routing(connection, sorted({str(row[1]) for row in sessions}))
@@ -242,11 +248,11 @@ def device_pending(connection: Connection, device_id: UUID | str) -> list[str]:
 
 def device_holder(connection: Connection, device_id: UUID | str, task_id: UUID | str, event_id: str) -> str | None:
     """The main session of the device that holds the prompt undelivered now (it is pending there and the session is
-    neither `stopping` nor ended: exactly when `GET /v1/device/state` lists it in that device's `pending_prompts`),
-    None otherwise."""
+    neither `stopping` nor ended nor held back for a move: exactly when `GET /v1/device/state` lists it in that
+    device's `pending_prompts`), None otherwise."""
     sessions = connection.execute(
         "SELECT id FROM hub.session WHERE device_id = %s AND task_id = %s AND depth = 0"
-        " AND state NOT IN ('stopping', 'stopped', 'failed') ORDER BY created_at, id",
+        f" AND state NOT IN ('stopping', 'stopped', 'failed') AND NOT {HELD_FOR_MOVE} ORDER BY created_at, id",
         (device_id, task_id),
     ).fetchall()
     found = routing(connection, [task_id])
@@ -268,7 +274,9 @@ def session_of(connection: Connection, task_id: UUID | str, received_at: datetim
 
 def carry_over(connection: Connection, task: TaskRow, session_id: UUID | str, now: datetime, effects: Effects) -> None:
     """After the device ended main session `session_id` of the locked task `stopped`: the next main session when the
-    ended one is the newest, the task is open, no user asked to stop it, it delivered a prompt (it ran; a
+    ended one is the newest, the task is open, no user asked to stop it, the device did not end it for a move (a
+    transition with `device_short`: that end creates the next session itself, `agent_hub.capacity.marks.ended`, so
+    there is never a second one), it delivered a prompt (it ran; a
     session the device ends during its start, e.g. after an unassignment, never restarts itself, so a device that keeps
     refusing a workgroup cannot cause a chain of sessions) and prompts are pending there (module docstring, "Next
     session"); the session is placed by the scheduler like a follow-up's."""
@@ -285,8 +293,9 @@ def carry_over(connection: Connection, task: TaskRow, session_id: UUID | str, no
         tuple[bool],
         connection.execute(
             "SELECT EXISTS (SELECT 1 FROM hub.audit WHERE session_id = %s AND action = 'session.control'"
-            " AND detail->>'action' = 'stop')",
-            (session_id,),
+            " AND detail->>'action' = 'stop') OR EXISTS (SELECT 1 FROM hub.session_transition WHERE session_id = %s"
+            " AND reason = %s)",
+            (session_id, session_id, MOVE_REASON),
         ).fetchone(),
     )[0]
     if str(newest[0]) != str(session_id) or held:

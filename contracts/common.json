@@ -340,12 +340,32 @@
         },
         "cut": {
           "type": "boolean"
+        },
+        "prompt_event_id": {
+          "$ref": "#/$defs/uuid",
+          "description": "only with cut true (ADR-631 section 6 step 3): the queue prompt the hub saw start the turn it asks to cut and delivers again to the next main session; the device cuts only a turn this prompt started. Absent: the device cuts no turn"
         }
       },
       "required": [
         "reason",
         "within_s",
         "cut"
+      ],
+      "anyOf": [
+        {
+          "properties": {
+            "cut": {
+              "const": true
+            }
+          }
+        },
+        {
+          "not": {
+            "required": [
+              "prompt_event_id"
+            ]
+          }
+        }
       ],
       "additionalProperties": false
     },
@@ -869,9 +889,10 @@
                 "not_platform",
                 "not_running",
                 "not_requested",
-                "orchestrator"
+                "orchestrator",
+                "device_short"
               ],
-              "description": "orchestrator_unavailable: why the session cannot become the main orchestrator (ADR-082 section 9.6, 11-agent-access.md section 11; `analysis`: a session of an analysis task, ADR-097 section 2); forbidden with `analysis`: the profile of an analysis task is only narrowed (ADR-097 section 2); forbidden with `orchestrator`: the profile of the hosted orchestrator's task never changes (ADR-320 section 3)"
+              "description": "orchestrator_unavailable: why the session cannot become the main orchestrator (ADR-082 section 9.6, 11-agent-access.md section 11; `analysis`: a session of an analysis task, ADR-097 section 2); forbidden with `analysis`: the profile of an analysis task is only narrowed (ADR-097 section 2); forbidden with `orchestrator`: the profile of the hosted orchestrator's task never changes (ADR-320 section 3); unavailable with `device_short`: the registration of an operation while its task moves to a device with room (ADR-631 section 3 step 1), retried after Retry-After"
             }
           },
           "additionalProperties": false

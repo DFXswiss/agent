@@ -16,8 +16,11 @@ registration runs in one transaction:
    device). An operation ID that exists already is a repetition: with the same content (session, task, workgroup,
    type, `requested_at`, dedupe slot, params event, local check and its error code) the original decision is
    answered again with `"replayed": true`, otherwise `409 id_conflict`.
-4. The task row is locked (lock order of `agent_hub.sessions.taskstate`), then the checks run in the order of 03-api.md
-   section 8.3; the first that fails decides:
+4. The task row is locked (lock order of `agent_hub.sessions.taskstate`). While the task moves off a device short of
+   room (ADR-631: a release mark of one of its sessions is open, or its main session is `stopping` with
+   `device_short`), the registration is refused with `503 unavailable` (`detail.reason` `device_short`, `Retry-After`)
+   and nothing is stored: the runner registers it again (`agent_hub.capacity.marks.refuse_operation`). Then the checks
+   run in the order of 03-api.md section 8.3; the first that fails decides:
    - H1 the session has not ended (`stopped`/`failed`) and its task is not closed - else `denied` (`rights_denied`);
    - `local_check: "rejected"` - `rejected` with the runner's error code, without H2-H6;
    - H2 the task owner (the actor) has `wg:write` on the workgroup now - else `denied` (`rights_denied`);
@@ -75,6 +78,7 @@ from agent_hub.audit.agents import agent_kind
 from agent_hub.audit.chain import AUDIT_LOCK
 from agent_hub.audit.recorder import unchanged
 from agent_hub.auth.fields import B64u32, Strict, Uuid7
+from agent_hub.capacity import marks
 from agent_hub.config import DEFAULT_SUBAGENT_LIMITS, SubagentLimits
 from agent_hub.errors import HubError
 from agent_hub.events.store import StoredEvent, append_events
@@ -480,6 +484,8 @@ def register(
         return _replay(connection, request, stored.id)
     add_transition(connection, operation, "received", None, at=requested_at, by_id=device)
     task = cast(TaskRow, lock_task(connection, session.task_id))
+    # ADR-631: the mark is read again under AUDIT_LOCK and the task lock, so no operation slips past a release request
+    marks.refuse_operation(connection, task.id)
     state_row = cast(
         tuple[str],
         connection.execute("SELECT state FROM hub.session WHERE id = %s", (request.session_id,)).fetchone(),
