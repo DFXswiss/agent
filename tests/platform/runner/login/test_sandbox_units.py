@@ -875,6 +875,17 @@ def test_the_sender_domain_is_compared_without_case_and_only_once() -> None:
     assert newest(Imap({"INBOX": [twice]})) is None
 
 
+@pytest.mark.parametrize(
+    "header",
+    [b"someone@example.invalid)<no-reply@mail.anthropic.com>", b"no-reply @mail.anthropic.com"],
+)
+def test_the_address_counts_only_as_written_once_in_the_header(header: bytes) -> None:
+    genuine = mail("Your login code is 111111.")
+    other = genuine.replace(b"Claude <no-reply-4b1e@mail.anthropic.com>", header, 1).replace(b"111111", b"222222")
+    assert b"From: " + header + b"\n" in other
+    assert newest(Imap({"INBOX": [genuine, other]})) == "111111"
+
+
 def test_the_link_of_the_newest_sign_in_mail() -> None:
     link = "https://claude.example/magic-link#t0k3n"
     imap = Imap({"INBOX": [mail(f"Sign in: {link}"), mail("Sign in: https://claude.example/other")]})

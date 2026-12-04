@@ -4,8 +4,8 @@ when the provider's page asks for the code from the mail and the mail carries no
 `newest_sign_in` reads the mailbox (reusing the helpers of the legacy `agent_cli.account_login`, which stays
 untouched): IMAPS with certificate verification, INBOX only and read-only (never the spam folder), at most
 `MAX_MESSAGES` newest messages that the server finds for the sender domain, of at most `MAX_MESSAGE_BYTES`. A mail
-counts only when the address of its single `From` header - never its display name - is at exactly the sender domain
-`mail_from`, and only when the mail server received it (its `INTERNALDATE`, never the sender's `Date` header) after
+counts only when its single `From` header holds one `@` and one address, written in the header as it is, and that
+address - never the display name - is at exactly the sender domain `mail_from`, and only when the mail server received it (its `INTERNALDATE`, never the sender's `Date` header) after
 `since` minus `DATE_SLACK_SECONDS` (the legacy poll's slack for the mail server's clock); a mail received earlier and a
 mail without a receive time are skipped. The messages are read from the highest sequence number down. A link is the
 first `https://` match of the pattern (`newest_link`); a code is six digits within 40 characters after the word "code"
@@ -78,12 +78,16 @@ def arrival(fetched: list[Any]) -> datetime | None:
 
 
 def sender_domain(message: Message) -> str | None:
-    """The domain (lower case) of the one address of the one `From` header; None for several headers or addresses."""
+    """The domain (lower case) of the one address of the one `From` header; None for several headers or addresses.
+
+    The header must hold exactly one `@` and the address must stand in it as it is: then the address does not depend
+    on how the interpreter's address parser treats comments and quotes."""
     headers = message.get_all("From") or []
     if len(headers) != 1:
         return None
-    found = getaddresses([str(headers[0])])
-    if len(found) != 1 or not _EMAIL.fullmatch(found[0][1]):
+    header = str(headers[0])
+    found = getaddresses([header])
+    if header.count("@") != 1 or len(found) != 1 or not _EMAIL.fullmatch(found[0][1]) or found[0][1] not in header:
         return None
     return found[0][1].rsplit("@", 1)[1].casefold()
 

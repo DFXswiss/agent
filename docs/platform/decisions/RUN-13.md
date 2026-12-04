@@ -121,4 +121,4 @@ there is no ADR.
     of the double (11: the automation is hermetic by rule and falls back on real pages); the keychain isolation of the
     real CLI relies on `CLAUDE_CONFIG_DIR` and the fresh `HOME` — the runner never touches the keychain itself and
     the LIVE tests never run a login (ADR-011); the substring sender filter is the legacy behaviour, bounded by the
-    origin-bound link pattern; `PATH` holds system directories (5), which is required to start any program.
+    origin-bound link pattern (later replaced by the exact sender domain of decision 12); `PATH` holds system directories (5), which is required to start any program.

@@ -2094,8 +2094,9 @@ KOR-73, ADR-100. Same PTY start; instead of step 3 the runner drives the provide
   runner waits `page_timeout` for another page (`unknown_page` otherwise). Once the address was sent, a check widget
   left in the page that is invisible or solved by its own answer blocks nothing: the page is `check_email`; a
   challenge title, stage or heading and any visible unsolved widget stay `challenge`.
-- **Mail:** INBOX only (never the spam folder); a mail counts only when the address of its single `From` header (never
-  the display name) is at exactly the provider's sender domain (`mail.anthropic.com`) and the mail server received it
+- **Mail:** INBOX only (never the spam folder); a mail counts only when its single `From` header holds one `@` and
+  one address (never the display name), written in the header as it is, at exactly the provider's sender domain
+  (`mail.anthropic.com`), and the mail server received it
   after the address was sent (its `INTERNALDATE`, never the `Date` header; at most `DATE_SLACK_SECONDS` = 5 s earlier
   counts as after, the tolerance for the mail server's clock against the device's, as the legacy poll allows); ≤ 1 MiB,
   newest first, poll 5 s, ≤ 10 min;
