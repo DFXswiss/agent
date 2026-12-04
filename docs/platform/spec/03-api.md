@@ -28,7 +28,7 @@ this document for semantics. Both implementations validate inbound messages agai
 | Rights | Every endpoint lists its right (§3). Missing right → `403 forbidden` (never reveals existence of foreign objects: unknown and forbidden IDs both return `404 not_found` for reads, `403 forbidden` for writes on known scopes). |
 | Read log | Every authenticated `GET` appends an `audit` row `read.<resource>` before its answer leaves the hub (a read that cannot be recorded is `503 unavailable`); repeats of the same read key (actor, target, scope IDs, result, query) within 300 s are counted in one `audit.repeat` row at the end of the window; `GET /v1/stream` writes `read.stream` and `read.stream.terminal` per watched session (ADR-063 §3). |
 | Write audit | Every `POST`/`PUT`/`PATCH`/`DELETE` that reached its route leaves a committed audit row: the route's own, else `request.write` (generic routes, unchanged repeats); a refusal without an own refusal row gets `request.refused` in a transaction of its own, after the rollback; refusals before a principal is known and `429` are not audited per request (ADR-063 §1). |
-| Rate limits | Anonymous endpoints: 30/min per source address; recovery as in `04-crypto.md` §5.5; password login, passphrase unlock and a proof ceremony with `ke1` (ADR-563 §3.6) like the recovery: 5 per hour per source and 20 per day per handle or credential, every `begin` counting and a successful `finish` returning its count (an OPAQUE registration `begin` evaluates a fresh record's OPRF key, never an existing one's, and is no guessing oracle, `04-crypto.md` §4.17); signed endpoints: 600/min per browser session key and 6000/min per device key (runners start an outbox push at most every 100 ms and send a late push once more at most every 2 s; the outbox paces each device on its own, §6.1, ADR-048, ADR-050). `429 rate_limited` with `Retry-After`. |
+| Rate limits | Anonymous endpoints: 30/min per source address; recovery as in `04-crypto.md` §5.5; password login, passphrase unlock and a proof ceremony with `ke1` (ADR-563 §3.6) like the recovery: 5 per hour per source and 20 per day per handle or credential, every `begin` counting and a successful `finish` returning its count (an OPAQUE registration `begin` evaluates a fresh record's OPRF key, never an existing one's, and is no guessing oracle, `04-crypto.md` §4.17); signed endpoints: 600/min per browser session key and 6000/min per device key (runners start an outbox push at most every 100 ms and send a late push once more at most every 2 s; the outbox paces each device on its own, §6.1, ADR-048, ADR-050); open browser live streams (§5): at most 8 per user and hub process, counted over every key of the user. `429 rate_limited` with `Retry-After`. |
 | Security headers | `Content-Security-Policy: default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; font-src 'self'; manifest-src 'self'; worker-src 'self'; base-uri 'none'; form-action 'self' http://127.0.0.1:*; frame-ancestors 'none'`, `X-Content-Type-Options: nosniff`, `Referrer-Policy: no-referrer`, `Cross-Origin-Opener-Policy: same-origin`, `Permissions-Policy: publickey-credentials-get=(self), publickey-credentials-create=(self)`. **Amended by ADR-563 §11.2 (ADR-019; the header and its test change with AUTH-02):** `script-src 'self' 'wasm-unsafe-eval'` – the same-origin scripts may compile WebAssembly (the OPAQUE module, which travels inside an SRI-covered chunk of the build); inline script and `eval` stay forbidden; every other directive is unchanged. |
 
 ## 2. Configuration of the hub (`AGENT_HUB_*`, fail-closed like `agent_core.config`)
@@ -700,7 +700,10 @@ requests and `GET /v1/me/devices` keep the eligibility of §4.10.
 
 `GET /v1/stream` (signed, read with `fetch` streaming; `Accept: text/event-stream`). Query: `org=<id>` (one
 active org), optional `terminal=<session_id>` (repeatable, max 3), `browser=<session_id>` (repeatable, max 3, with `browser_kbps=100…10000`, default 1000; KOR-44, `13-work-vm.md` §13.6), `cursors=<scope_id>:<seq>,…`, `monitoring=1` (adds `metrics` frames). Response frames
-`event: <type>\ndata: <json>\n\n`; heartbeat comment every 15 s.
+`event: <type>\ndata: <json>\n\n`; heartbeat comment every 15 s. A user holds at most 8 open streams in one hub
+process (over all their keys); a further one is refused with `429 rate_limited` and `Retry-After: 15` (a stream whose
+client closed its connection ends by its next heartbeat; one whose connection was lost without a close keeps its place
+until the transport gives the connection up, and the client's backoff covers that time).
 
 | Frame | Data |
 |---|---|
@@ -1230,6 +1233,7 @@ ADR-078); `conflict_markers`, `conflicts_unresolved`, `merge_outdated`, `merge_p
 | Device request expiry | 15 min |
 | Event ciphertext | ≤ 256 KiB; terminal ≤ 64 KiB |
 | SSE heartbeat / WS heartbeat | 15 s / 15 s; device online window 30 s |
+| Open browser live streams | 8 per user and hub process (`429 rate_limited`, `Retry-After: 15`) |
 | MCP `request_operation` wait | 20 s; `get_operation` ≤ 30 s |
 | MCP reads per session (guest) | token bucket: burst 120, 2/s (`rate_limited`); journaled refusals per session: the same bucket |
 | MCP request body | ≤ 1 MiB, checked after the authentication (`413 size_exceeded`, journaled) |
