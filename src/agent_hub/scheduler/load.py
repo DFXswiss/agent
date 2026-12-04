@@ -94,7 +94,8 @@ START_FAILURES = (
     "agent_start_failed",
     "vm_set_aside",
 )
-"""Failure reasons of a start that the platform caused (a subset of `agent_hub.sessions.recovery.CAUSES`): with
+"""Failure reasons of a start that the platform caused (a subset of `agent_hub.sessions.recovery.CAUSES`, kept so by a
+test; not imported from there, which would close an import cycle through `agent_hub.sessions.prompts`): with
 `first_working_at` unset they make a full device count as `Candidate.start_failed`."""
 START_FAILED_SECONDS = 600
 """How long a start failure keeps a full device from the workgroup's sessions (module docstring)."""

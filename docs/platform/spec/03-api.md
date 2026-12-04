@@ -375,8 +375,8 @@ VM's own level. A full device on which a session of the workgroup failed during 
 ever worked) within the last 600 s, with no session of the workgroup working there since, takes no session of the
 workgroup: it goes elsewhere or waits `scheduling` (`capacity_exhausted`; `placement_full` for a chosen device).
 **Moving a waiting session** (job `scheduler.move`, every 15 s): the newest main session of an open task that is still
-`requested` on a full device (no VM, never worked, not interrupted, holding an undelivered prompt) for 180 s or more,
-whose task has no chosen device, no other live session and no work VM sample in the last 300 s, is ended by the hub
+`requested` on its device (no VM, never worked, not interrupted, holding an undelivered prompt), placed there 180 s or
+more ago, whose device is full now, whose task has no chosen device, no other live session and no work VM sample in the last 300 s, is ended by the hub
 `failed` with `capacity_exhausted` when another device of the workgroup takes it at levels 1-3; the refusal attempt
 above carries its prompts there and the device gets the hint `reconcile`. Without such a device it stays in its
 device's queue and the hub logs `placement_waiting` with the device.

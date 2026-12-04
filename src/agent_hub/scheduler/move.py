@@ -23,9 +23,10 @@ watchdog ended them after 20 minutes (`agent_hub.failover.watchdog`). `run(conte
 Then the hub ends the session `failed` with `capacity_exhausted` on the device's behalf (actor the hub; the audit row
 `session.failed` names the device), the same step as the runner's refusal of a start (`agent_hub.sessions.retry`): the
 next attempt takes the session's undelivered prompts and the scheduler places it, while the device that gave it up
-counts as full until its next heartbeat (`agent_hub.scheduler.load`). Like a refusal of the runner, the move counts
-towards `AGENT_HUB_CAPACITY_REFUSALS`: a session that keeps being given up waits `AGENT_HUB_REFUSAL_HOLD_SECONDS`
-before its next attempt (`agent_hub.sessions.retry`). The device gets the hint `reconcile`, so its runner drops the
+counts as full until its next heartbeat (`agent_hub.scheduler.load`) - for every workgroup, as after a refusal of the
+runner, so another workgroup may miss that device's last slot for up to one heartbeat. Like such a refusal, the move
+counts towards `AGENT_HUB_CAPACITY_REFUSALS`: a session that keeps being given up waits
+`AGENT_HUB_REFUSAL_HOLD_SECONDS` before its next attempt (`agent_hub.sessions.retry`). The device gets the hint `reconcile`, so its runner drops the
 session. Without such a device the session stays where it waits (it keeps its place in that device's queue) and the
 hub logs which device holds it and why (`placement_waiting ... reason=device_full`) in the run in which its wait passes
 `MOVE_SECONDS` (one line per hub process as a rule; a run that starts late may skip it).
@@ -49,6 +50,7 @@ import psycopg
 
 from agent_hub.audit.chain import AUDIT_LOCK
 from agent_hub.db.pool import transaction
+from agent_hub.failover import watchdog
 from agent_hub.scheduler import load
 from agent_hub.scheduler.core import CAPACITY_EXHAUSTED, LAST_RESORT, Candidate, ranked
 from agent_hub.sessions import prompts
@@ -68,7 +70,7 @@ minutes of `SESSION_GRACE` (`agent_hub.monitoring.read`), which keeps an ended s
 a short liveness window is wanted, after which a work VM that stopped reporting no longer ties the session."""
 INTERVAL_SECONDS = 15.0
 """The interval of the job `scheduler.move` (`agent_hub.scheduler.jobs`): also the window of the log line."""
-RECONCILE_HINT = "reconcile"
+RECONCILE_HINT = watchdog.RECONCILE_HINT
 WAITING_SQL = (
     "SELECT s.id, s.task_id, s.device_id, COALESCE(s.placed_at, s.created_at), t.wg_id, t.owner_id FROM hub.session s"
     " JOIN hub.task t ON t.id = s.task_id"

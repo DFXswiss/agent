@@ -315,7 +315,8 @@ counts as "no limit" (the behaviour before this ADR).
 >   waits `scheduling` with `capacity_exhausted` (`placement_full` for a chosen device). The window bounds it: a device
 >   whose VMs drain without a slot freeing up is asked again.
 > - **Moving a waiting session** (`agent_hub.scheduler.move`, job `scheduler.move`): a newest main session still
->   `requested` on a full device for `MOVE_SECONDS` (180 s), with no VM, never worked, holding a prompt, whose task has
+>   `requested` on its device, placed there `MOVE_SECONDS` (180 s) or more ago, whose device is full now, with no VM,
+>   never worked, holding a prompt, whose task has
 >   no chosen device, no other live session and no work VM that reported within 300 s, is ended by the hub `failed`
 >   with `capacity_exhausted` when another device takes it at levels 1-3; the refusal attempt of §7 carries its
 >   prompts there. A session in `vm_assigning` or later is never moved (its VM may be starting; the watchdog bounds

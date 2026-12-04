@@ -14,6 +14,7 @@ import pytest
 
 from agent_hub.scheduler import jobs, load, move
 from agent_hub.scheduler.core import LAST_RESORT, Candidate, Capacity, NoPlacement, Placement, Vm, choose
+from agent_hub.sessions import recovery
 from agent_hub.stream.publish import MemoryPublisher
 from tests.platform.hub.orgs.support import Actor, new_id
 from tests.platform.hub.tasks.support import CAPACITY, Desk, audit_rows
@@ -165,6 +166,11 @@ def test_start_failed_holds_behind_a_newer_waiting_session_and_ends_with_a_worki
     desk.hub.clock.advance(1)
     desk.walk(waiting, "vm_assigning", "prompt_delivering", "working", device=device)
     assert _inputs(desk)[device.id].start_failed is False
+
+
+def test_start_failures_are_causes_of_the_platform() -> None:
+    assert set(load.START_FAILURES) <= recovery.CAUSES
+    assert recovery.STALLED in load.START_FAILURES
 
 
 def test_start_failed_ends_after_its_window(desk: Desk) -> None:
