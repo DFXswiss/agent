@@ -1629,6 +1629,32 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   des Hubs (das Relais der VNC-Tunnel von [ADR-106](adr/106-vnc-when-a-human-is-needed.md)), je Verbindung ein
   `sshd -i` in der VM mit erzwungenem `tmux attach`, `window new` mit einer Hauptsession ohne ersten Prompt.
 
+<a id="e-57"></a>
+
+### E-57 – Fachliche Berechnungen gehören in den Hub, nicht in den Client
+
+- **Datum:** 2026-12-04
+- **Regel:** Jede fachliche Grösse, jeder fachliche Zustand und jede fachliche Regel (Kontingente und Abos, Guthaben,
+  Preise und Verbrauch, Zustände von Tasks und Sessions mit ihrem Wortlaut, Platzierung, was eine Person tun darf,
+  Überwachungszahlen, Zustände von Pull Requests, Grenzen) wird einmal berechnet, vom Hub, und auf einer Route
+  ausgeliefert. Der Web-Client zeigt den Wert des Hubs, das Agentenwerkzeug gibt dasselbe Feld aus; keiner der beiden
+  berechnet ihn ein zweites Mal. Im Client bleiben nur Ende-zu-Ende versiegelte Inhalte, die der Hub nicht lesen kann,
+  die vom Hub unabhängige Prüfung des verifizierten Logs (Zero Trust) und reine Darstellung (Layout, Formatierung
+  eines Werts des Hubs, Sprache).
+- **Wortlaut:** Nachdem sich zeigte, dass die Seite „Abos“ „netto frei“ selbst aus Rohwerten berechnet:
+  > wenn nettofrei allein die Web-App aus den Rohwerten berechnet, dann denke ich, ist es ein Fehler. Das gehört doch
+  > in die API. Das gehört doch nicht ins Frontend.
+
+  und
+  > Schau bitte, ob es noch vergleichbare andere falsche Designentscheidungen gibt. Untersuch das in der gesamten
+  > Applikation und bring es in der gesamten Applikation auf den richtigen professionellen Stand. Kann nicht sein,
+  > dass irgendwas im Frontend berechnet wird, was ins Backend gehört.
+- **Bezug:** ergänzt [E-26](#e-26) und [E-49](#e-49) (ein KI-Agent mit dem Agentenwerkzeug sieht dieselben Zahlen
+  wie eine Person im Web, ohne sie selbst auszurechnen) und [E-50](#e-50) (alles liegt zentral). Die Ausnahmen folgen
+  dem Zero-Trust-Grundsatz des Konzepts: was versiegelt ist oder gegen den Hub geprüft wird, bleibt im Client.
+- **Umsetzung:** offen – Bestandsaufnahme und Plan in
+  [frontend-logic-inventory.md](frontend-logic-inventory.md), ein Pull Request je Bereich.
+
 ## Teil C – Auslegungen, bis der Auftraggeber anders entscheidet
 
 **Dies sind Auslegungen, keine Entscheide des Auftraggebers.** Sie lösen Widersprüche zwischen Konzept und Regeln und
@@ -1801,4 +1827,5 @@ Stand 2026-12-04. Was hier steht, widerspricht dem gebauten Stand noch und wird 
 | [E-50](#e-50) Kopplung und Schlüssel eines lokalen Agenten | Die Kopplung und die privaten Schlüssel eines Agenten liegen nur auf seinem Rechner (`~/.agent-platform` oder Schlüsselbund, [spec/11-agent-access.md](spec/11-agent-access.md) §8.1). Ein anderer Rechner oder ein neuer Agent beginnt ohne sie und muss neu gekoppelt werden; bei einem Widerruf löscht das Werkzeug sie | Entscheid des Owners (eigener Schlüssel je Agent oder zentral), dann Paket |
 | [E-50](#e-50) Konten der Organisation hängen am eintragenden Agenten | Ein Firmen-Datensatz (GitHub-Konto mit Signierschlüssel) gilt nur, solange sein Verfasser ein aktiver Admin oder dessen nicht widerrufener Agent ist ([spec/04-crypto.md](spec/04-crypto.md) §4.4, [ADR-078](adr/078-github-identities.md), `src/agent_runner/credentials/identities.py` `_author_key`). Ersetzt eine neue Kopplung den Agenten ([ADR-082](adr/082-agent-own-identity.md) §3, [ADR-320](adr/320-hosted-orchestrator.md) §1), werden alle diese Konten auf jedem Gerät ungültig (so am 2026-12-02) | Paket in Arbeit (beliebig viele Orchestratoren je Person, nichts ersetzt einen anderen Agenten) |
 | [E-55](#e-55) Ein Kontomodell | Nur der Passkey meldet im Browser an, ein Passkey ohne PRF wird abgewiesen ([E-12](#e-12)); es gibt weder E-Mail noch Passwort; ein Schlüssel meldet nur über das Agenten-Werkzeug an; ob ein Konto einen aktiven Passkey hat, unterscheidet heute Konten von Menschen und Konten eines Agenten allein (Wiederherstellung zu einem neuen Agenten, Ersetzen des Hauptorchestrators, alte Bestätigungsform; [ADR-071](adr/071-agent-own-account.md) §4, [ADR-082](adr/082-agent-own-identity.md) §9.10) | AUTH-02 … AUTH-08 ([ADR-563](adr/563-one-account-model.md) §16) |
+| [E-57](#e-57) Berechnungen im Client | Der Web-Client und das Agentenwerkzeug berechnen noch fachliche Grössen, Zustände und Regeln selbst aus Rohwerten des Hubs (Liste mit Stellen und Zielfeldern in [frontend-logic-inventory.md](frontend-logic-inventory.md)); Spezifikationstexte, die eine solche Berechnung im Browser beschreiben (etwa [spec/03-api.md](spec/03-api.md) und [spec/06-web.md](spec/06-web.md) zu „netto frei“, [ADR-091](adr/091-subscriptions-at-a-glance.md) §3b/§3c), gelten bis zu ihrem Umzug | Die Pull Requests je Bereich in frontend-logic-inventory.md |
 | Ideen 27–47, §16 | Stand je Idee in [spec/01-requirements.md](spec/01-requirements.md) Block R-16 | dort genannt |
