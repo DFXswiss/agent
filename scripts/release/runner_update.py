@@ -15,7 +15,8 @@ Phases (`all` runs them in this order; each prints `release.<phase> … seconds=
 - `preflight`: configuration, plist, `current`, free space, `agent-runner status` (a hub connection) and `doctor`
   (no `fail`).
 - `prepare`: fetch the commit, worktree, venv, `pip install -e .[<EXTRAS>]`, Chromium of the login extra, `--version`.
-  The running daemon is not touched; a release directory without its marker is removed and prepared again.
+  The running daemon is not touched; a release directory without its marker is removed and prepared again, except the
+  one `current` points to (`current_not_prepared`).
 - `switch`: drain the operations (`agent-runner operations drain`, when the running release has it; a `busy` drain
   still switches, and what still executes ends with `timeout` as before), stop the daemon and its PostgreSQL, clone
   the store (APFS `cp -c`), switch `current`, start the daemon, wait for a new hub connection (`HEALTH_TIMEOUT_S`, the
@@ -23,14 +24,18 @@ Phases (`all` runs them in this order; each prints `release.<phase> … seconds=
   the restart: the new daemon executes nothing before it is healthy.
   Red before the clone is done (drain, stop, store): the old release runs on, started again if needed, its drain ended;
   exit 1 (3 when the daemon did not stop or cannot be started again). Red after it (link, start, health): the way back
-  - old store, old `current`, start, health, drain ended - and exit 2; a failed way back exits 3.
+  - old store, old `current`, start, health, drain ended - and exit 2; a failed way back exits 3. A switch to the
+  commit `current` already names is green only when the daemon runs with a hub connection (it then ends a drain left
+  behind); otherwise exit 3 (`current_not_running`).
 - `images`: `agent-runner image build` and `agent-runner workvm image build` (`IMAGES`) with the new release, only when
   `images/`, `src/agent_guest/` or `contracts/` changed since the previous release (`--previous`, else the link
   `previous`; neither: built). The daemon serves with the ready golden meanwhile; a failed build keeps it (exit 4).
-- `cleanup`: release directories other than `current` and `previous` (and `--previous`) go.
+- `cleanup`: release directories other than `current`, `previous`, `--previous` and `--commit` go.
 
+One run at a time on a device (`LOCK_PATH`): another run while one goes on is red `busy` (exit 1) and changes nothing.
 Exit codes: 0 green, 1 red before the switch (nothing changed), 2 red after the switch (previous release runs again),
-3 the way back failed (look at the device), 4 an image build failed (new runner runs on the previous golden), 64 usage.
+3 the way back failed or the state is not known (look at the device; also any unexpected fault during a switch), 4 an
+image build failed (new runner runs on the previous golden), 64 usage.
 Run as a program it ignores SIGHUP and writes every line to `/var/log/agent-runner-release.log` as well: when the SSH
 connection of the release command drops, the step runs to its end and the log says how it ended.
 """
@@ -39,6 +44,7 @@ from __future__ import annotations
 
 import argparse
 import contextlib
+import fcntl
 import json
 import os
 import plistlib
@@ -55,6 +61,9 @@ from typing import NoReturn
 
 CONF = "/usr/local/etc/agent-runner-release.conf"
 LOG_PATH = Path("/var/log/agent-runner-release.log")
+LOCK_PATH = Path("/var/run/agent-runner-release.lock")
+"""One run at a time on a device (`lock`): a run started while one still goes on (after a dropped SSH connection) is
+red with `busy` instead of switching, cleaning up or restoring beside it."""
 PLIST = "/Library/LaunchDaemons/swiss.dfx.agent-runner.plist"
 LABEL = "swiss.dfx.agent-runner"
 REPO_URL = "https://github.com/DFXswiss/agent.git"
@@ -119,6 +128,24 @@ def _out(line: str) -> None:
         print(line, flush=True)
 
 
+_HELD: list[int] = []
+"""The descriptor of the lock this run holds: the lock lasts until the process ends."""
+
+
+def lock() -> None:
+    """Take `LOCK_PATH` exclusively for this run; held by another run: red `busy`."""
+    try:
+        handle = os.open(LOCK_PATH, os.O_RDWR | os.O_CREAT, 0o600)
+    except OSError:
+        raise Red("lock_failed") from None
+    try:
+        fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except OSError:
+        os.close(handle)
+        raise Red("busy") from None
+    _HELD.append(handle)
+
+
 def detach() -> None:
     """Run on when the caller's session ends: a switch stopped between `bootout` and `bootstrap` would leave the device
     without a runner."""
@@ -134,6 +161,7 @@ class System:
     sleep: Callable[[float], None] = time.sleep
     free_gib: Callable[[Path], float] = lambda path: shutil.disk_usage(path).free / 1024**3
     out: Callable[[str], None] = _out
+    lock: Callable[[], None] = lock
 
 
 @dataclass
@@ -147,10 +175,12 @@ class Conf:
     drain_wait_s: int
 
 
-CONF_LINE = re.compile(r"""([A-Z_][A-Z0-9_]*)=(?:"([^"$`\\]*)"|([^\s"'$`\\;&|<>()]*))""")
+CONF_LINE = re.compile(r"""([A-Z_][A-Z0-9_]*)=(?:"([^"$`\\]*)"|([^\s"'$`\\;&|<>()~]*))""")
 """A settings line: the subset of `KEY=VALUE` a POSIX shell reads the same way (no space around `=`, a value with
-spaces in double quotes, no expansion or quoting characters), so the file means the same here and to a shell that
-sources it."""
+spaces in double quotes, no expansion, tilde or quoting characters), so the file means the same here and to a shell
+that sources it. Lines end at `\\n` only, and a control character anywhere is refused (`CONTROL`)."""
+CONTROL = re.compile(r"[\x00-\x08\x0b-\x1f\x7f]")
+NUMBER = re.compile(r"[0-9]+")
 
 
 def load_conf(path: Path) -> Conf:
@@ -161,8 +191,10 @@ def load_conf(path: Path) -> Conf:
     except OSError:
         raise Red("conf_missing") from None
     values = dict(DEFAULTS)
-    for raw in text.splitlines():
-        line = raw.strip()
+    for raw in text.split("\n"):
+        if CONTROL.search(raw):
+            raise Red("conf_invalid")  # a CR of a CRLF file would end up in the value of a shell
+        line = raw.strip(" \t")
         if not line or line.startswith("#"):
             continue
         found = CONF_LINE.fullmatch(line)
@@ -175,7 +207,7 @@ def load_conf(path: Path) -> Conf:
             raise Red("conf_invalid")
     images = values["IMAGES"].split()
     numbers = (values["HEALTH_TIMEOUT_S"], values["DRAIN_WAIT_S"])
-    if any(name not in IMAGE_COMMANDS for name in images) or not all(n.isdigit() for n in numbers):
+    if any(name not in IMAGE_COMMANDS for name in images) or not all(NUMBER.fullmatch(n) for n in numbers):
         raise Red("conf_invalid")
     health, wait = int(values["HEALTH_TIMEOUT_S"]), int(values["DRAIN_WAIT_S"])
     if wait > MAX_DRAIN_WAIT_S or wait + STOP_S + PG_STOP_S + health + MARGIN_S >= MAX_DRAIN_S:
@@ -323,6 +355,12 @@ def prepare(device: Device, sha: str) -> None:
     if (target / MARKER).is_file():
         device.say("prepare", started, commit=sha[:12], state="ready")
         return
+    try:
+        running = active(device)
+    except Red:
+        running = None
+    if running == sha:
+        raise Red("current_not_prepared")  # never remove the release the daemon runs from (runbook switch-over)
     git = ["git", "-C", str(device.repo)]
     if not device.repo.is_dir():
         clone = ["git", "clone", "--bare", "--quiet", device.conf.repo_url, str(device.repo)]
@@ -456,6 +494,11 @@ def switch(device: Device, sha: str) -> None:
         raise Red("not_prepared")
     previous = active(device)
     if previous == sha:
+        # a run after one that ended with exit 3 may find the link switched but the daemon stopped, unhealthy or
+        # still drained: green only for a running, connected daemon, and the drain is ended
+        if not loaded(device) or not healthy(device, sha, "never"):
+            raise Red("current_not_running", EXIT_BROKEN)
+        resume(device, device.release(sha), "unknown")
         device.say("switch", started, commit=sha[:12], state="current")
         return
     old = device.release(previous)
@@ -593,8 +636,11 @@ def main(argv: Sequence[str], system: System | None = None) -> int:
     except SystemExit:
         return EXIT_USAGE
     started = system.clock()
+    switching = False
     try:
-        device = load_device(system, load_conf(Path(args.conf)), Path(args.plist))
+        conf = load_conf(Path(args.conf))
+        system.lock()
+        device = load_device(system, conf, Path(args.plist))
         sha = args.commit
         if args.phase in ("preflight", "all"):
             preflight(device)
@@ -602,15 +648,22 @@ def main(argv: Sequence[str], system: System | None = None) -> int:
             prepare(device, sha)
         previous = args.previous or recorded_previous(device)
         if args.phase in ("switch", "all"):
+            switching = True
             switch(device, sha)
+            switching = False
             previous = device.facts.get("previous", previous)
         if args.phase in ("images", "all"):
             images(device, sha, previous)
         if args.phase in ("cleanup", "all"):
-            cleanup(device, [name for name in (active(device), recorded_previous(device), previous) if name])
+            keep = (sha, active(device), recorded_previous(device), previous)
+            cleanup(device, [name for name in keep if name])
     except Red as red:
         system.out(f"release.red phase={args.phase} reason={red.reason} exit={red.code}")
         return red.code
+    except Exception as exc:  # noqa: BLE001 - a fault of script or device; during a switch the state is unknown
+        code = EXIT_BROKEN if switching else EXIT_RED
+        system.out(f"release.red phase={args.phase} reason=unexpected_{type(exc).__name__} exit={code}")
+        return code
     system.out(f"release.green phase={args.phase} seconds={int(system.clock() - started)}")
     return EXIT_OK
 

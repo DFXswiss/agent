@@ -76,8 +76,8 @@ within the same window of 600 s (`HEALTH_TIMEOUT_S`).
 
 The release command of the operator (in the operator's infrastructure repository, beside the hub stack it deploys)
 takes the commit and runs: check, stack, preflight (hub and devices in parallel), prepare (hub image and every device in
-parallel), hub (§1), runners (the first device of the list alone, then the others in parallel), images and cleanup (in
-parallel). It ships the hub stack from the reviewed commit of that repository, never from a local copy, and fetches the
+parallel), hub (§1), runners (the first device of the list alone, then the others in parallel), images, then cleanup
+(on a device one after the other, the devices in parallel; one run at a time per device). It ships the hub stack from the reviewed commit of that repository, never from a local copy, and fetches the
 device script from the release commit of this repository. Red stops: before the hub switch nothing changed; after it the
 hub's or the device's way back runs and no further device is switched. The hub stays before the runners
 (hub-operation.md §1).

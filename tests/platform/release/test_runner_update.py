@@ -17,6 +17,10 @@ answers of `agent-runner` per release. Every command the script runs goes throug
 | image build fails | exit 4, the new runner keeps running |
 | inputs of the images unchanged / built already | no build |
 | configuration, plist, `current`, doctor, disk, hub connection wrong | red before anything changed, exit 1 |
+| another run holds the device's lock | `busy`, nothing changed, exit 1 |
+| switch to the commit already `current` | green only with a running, connected daemon (drain ended), else exit 3 |
+| prepare of the running commit without its marker | `current_not_prepared`, nothing removed |
+| an unexpected fault | exit 3 during a switch, else 1 |
 | usage | exit 64 |
 """
 
@@ -99,6 +103,8 @@ class FakeDevice:
         self.pg_stops = 0
         self.pg_fail_from = 0
         """From this `pg_ctl stop` call on (1-based; 0: never) the cluster does not stop."""
+        self.busy = False
+        """Another run holds the device's release lock."""
 
     @property
     def pid(self) -> Path:
@@ -119,7 +125,13 @@ class FakeDevice:
     # -- System ---------------------------------------------------------------------------------------------------
 
     def system(self) -> Any:
-        return ru.System(run=self.run, clock=self.clock, sleep=self.sleep, free_gib=lambda _p: self.free, out=self.out)
+        return ru.System(
+            run=self.run, clock=self.clock, sleep=self.sleep, free_gib=lambda _p: self.free, out=self.out, lock=self.lock
+        )
+
+    def lock(self) -> None:
+        if self.busy:
+            raise ru.Red("busy")
 
     def clock(self) -> float:
         return self.now
@@ -339,6 +351,61 @@ def test_all_updates_the_device_and_drains_before_the_restart(device: FakeDevice
     assert f"release.prepare commit={NEW[:12]} state=ready" in [found.split(" seconds=")[0] for found in device.lines]
     assert line(device, "release.switch").startswith(f"release.switch commit={NEW[:12]} state=current")
     assert line(device, "release.images").startswith(f"release.images commit={NEW[:12]} state=ready")
+    assert device.resumed == [NEW, NEW]  # a drain left behind by an earlier run ends
+
+
+def test_a_switch_to_the_current_commit_needs_a_running_connected_daemon(device: FakeDevice) -> None:
+    assert main(device, "prepare", "--commit", NEW) == 0
+    assert main(device, "switch", "--commit", NEW) == 0
+    resumed = list(device.resumed)
+    device.loaded = False  # an earlier run ended with exit 3 after the link was switched
+    assert main(device, "switch", "--commit", NEW) == 3
+    assert device.lines[-1] == "release.red phase=switch reason=current_not_running exit=3"
+    device.loaded, device.started = True, None  # loaded but not running
+    assert main(device, "switch", "--commit", NEW) == 3
+    assert device.lines[-1] == "release.red phase=switch reason=current_not_running exit=3"
+    assert device.resumed == resumed  # a drain stays until the runner is known to run
+
+
+def test_one_run_at_a_time(device: FakeDevice) -> None:
+    device.busy = True
+    assert main(device, "switch", "--commit", NEW) == 1
+    assert device.lines == ["release.red phase=switch reason=busy exit=1"]
+    assert device.calls == []
+    assert current(device) == OLD
+
+
+def test_the_lock_of_a_run(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(ru, "LOCK_PATH", tmp_path / "release.lock")
+    held = len(ru._HELD)
+    try:
+        ru.lock()
+        with pytest.raises(ru.Red) as busy:
+            ru.lock()  # a second open of the file: another run
+        assert (busy.value.reason, len(ru._HELD)) == ("busy", held + 1)
+    finally:
+        while len(ru._HELD) > held:
+            os.close(ru._HELD.pop())
+    monkeypatch.setattr(ru, "LOCK_PATH", tmp_path / "missing" / "release.lock")
+    with pytest.raises(ru.Red) as failed:
+        ru.lock()
+    assert failed.value.reason == "lock_failed"
+
+
+@pytest.mark.parametrize(("phase", "code"), [("switch", 3), ("all", 3), ("preflight", 1), ("images", 1)])
+def test_an_unexpected_fault_is_red_and_unknown_during_a_switch(
+    device: FakeDevice, monkeypatch: pytest.MonkeyPatch, phase: str, code: int
+) -> None:
+    def crash(*_args: object) -> None:
+        raise KeyError("x")
+
+    for name in ("stop", "preflight", "images"):
+        monkeypatch.setattr(ru, name, crash)
+    if phase == "all":
+        monkeypatch.setattr(ru, "preflight", lambda _device: None)
+    assert main(device, "prepare", "--commit", NEW) == 0
+    assert main(device, phase, "--commit", NEW) == code
+    assert device.lines[-1] == f"release.red phase={phase} reason=unexpected_KeyError exit={code}"
 
 
 def test_a_release_before_the_drain_command_and_busy_operations_do_not_stop_the_switch(device: FakeDevice) -> None:
@@ -695,6 +762,10 @@ def test_preflight_is_red_before_anything_changed(device: FakeDevice, change: st
         ("RELEASE_BASE=/x # base\nPYTHON=p\n", "conf_invalid"),
         ("RELEASE_BASE=/x;y\nPYTHON=p\n", "conf_invalid"),
         ("RELEASE_BASE=/x\nPYTHON=\n", "conf_invalid"),
+        ("RELEASE_BASE=~/x\nPYTHON=p\n", "conf_invalid"),
+        ("RELEASE_BASE=/x\r\nPYTHON=p\r\n", "conf_invalid"),
+        ("RELEASE_BASE=/x\x0cPYTHON=p\n", "conf_invalid"),
+        ("RELEASE_BASE=/x\nPYTHON=p\nHEALTH_TIMEOUT_S=²\n", "conf_invalid"),
     ],
 )
 def test_a_wrong_configuration_is_red(device: FakeDevice, text: str | None, reason: str) -> None:
@@ -752,6 +823,23 @@ def test_cleanup_keeps_current_and_previous_and_needs_no_release_directory(devic
     device.lines.clear()
     assert main(device, "cleanup", "--commit", OLD) == 0
     assert line(device, "release.cleanup").startswith("release.cleanup removed=0")
+
+
+def test_cleanup_keeps_the_release_it_is_given(device: FakeDevice) -> None:
+    assert main(device, "prepare", "--commit", NEW) == 0  # prepared, not yet switched
+    assert main(device, "cleanup", "--commit", NEW) == 0
+    assert sorted(path.name for path in (device.base / "releases").iterdir()) == [OLD, NEW]
+
+
+def test_prepare_never_removes_the_running_release(device: FakeDevice) -> None:
+    (device.base / "releases" / OLD / ru.MARKER).unlink()  # the switch-over by hand forgot the marker
+    assert main(device, "prepare", "--commit", OLD) == 1
+    assert device.lines[-1] == "release.red phase=prepare reason=current_not_prepared exit=1"
+    assert (device.base / "releases" / OLD / ".venv").is_dir()
+    assert device.calls == []
+    (device.base / "current").unlink()  # no `current` at all: nothing runs from there, the release is prepared
+    assert main(device, "prepare", "--commit", OLD) == 0
+    assert (device.base / "releases" / OLD / ru.MARKER).is_file()
 
 
 @pytest.mark.parametrize(
