@@ -433,10 +433,11 @@ ADR-071 §3; the recovering agent then holds the identity again.
     - **The bound.** The agent tool (`Account.cred_epochs`) and the web client (`listOwnKeys`, which `credentialKey`
       reuses) take a former agent's wrap only for an epoch not above the newest epoch that, among the wraps each of
       them reads, the user, the actor or an active agent of the user (the tool: wraps to the actor) or the user or its
-      active agent (the web: the user's self-wraps) wrapped; an epoch above it opens nothing (`cred_epochs_beyond`,
-      `beyond`). Whether an agent is active the tool judges only while it holds the verified log of every org of the
-      user (`all_user_logs`); otherwise no agent counts, and a record under an epoch above the bound then blocks the
-      tool's rotation instead of being deleted. Such an epoch is never the current one and makes no rotation
+      active agent (the web: the user's self-wraps) wrapped; an epoch above it opens nothing (`CredEpochs.beyond`,
+      `beyond`). The tool takes the split once per rotation (`cred_split`). An agent revoked in a verified log it holds
+      is a former agent; whether any other agent of the user is active it judges only while it holds the verified log
+      of every org of the user, else that agent's epoch above the bound is `unjudged`: it opens nothing and a record
+      under it blocks the tool's rotation instead of being deleted. Such an epoch is never the current one and makes no rotation
       owed by itself (the tool's trigger "the newest epoch only another agent wrapped" now covers only an active
       agent's epoch within the bound; the web takes its current epoch only from `keys`). Once the user's own rotation
       created a later epoch, the former agent's epoch opens again for what is still sealed under it.

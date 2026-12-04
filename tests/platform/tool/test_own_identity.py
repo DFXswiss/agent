@@ -387,7 +387,7 @@ def test_a_ck_wrap_of_a_former_agent_opens_only_up_to_the_newest_own_epoch() -> 
     assert account.cred_keys() == {1: v.scope_key("cred", ALICE, 1), 2: v.scope_key("cred", ALICE, 2)}
     assert account.cred_epochs()[1][1] is False
     assert account.cred_key() == (2, v.scope_key("cred", ALICE, 2))
-    assert account.cred_epochs_beyond() == {3}
+    assert account.cred_split().beyond == {3}
     with pytest.raises(CryptoError):
         account.author_key(v.pid("bob"))
     # the epoch the former agent wrapped owes no rotation by itself
@@ -397,11 +397,11 @@ def test_a_ck_wrap_of_a_former_agent_opens_only_up_to_the_newest_own_epoch() -> 
     # a later wrap of epoch 3 by the user makes it the user's
     account._wraps.append(cred_wrap("alice", 3))
     assert account.cred_epochs()[3][1] is True
-    assert account.cred_epochs_beyond() == set()
+    assert account.cred_split().beyond == set()
     # without an epoch of the user or the actor a former agent's wrap opens nothing
     account._wraps = [cred_wrap("bot", 1)]
     assert account.cred_keys() == {}
-    assert account.cred_epochs_beyond() == {1}
+    assert account.cred_split().beyond == {1}
 
 
 def test_a_ck_wrap_of_the_active_agent_raises_the_bound_in_user_mode() -> None:
@@ -423,21 +423,29 @@ def test_a_ck_wrap_of_the_active_agent_raises_the_bound_in_user_mode() -> None:
     assert account.mode == "user"
     assert account.cred_keys() == {1: v.scope_key("cred", ALICE, 1), 2: v.scope_key("cred", ALICE, 2)}
     assert account.cred_epochs()[2][1] is False
-    assert account.cred_epochs_beyond() == set()
+    assert account.cred_split().beyond == set()
     # nothing new is sealed under the active agent's newest epoch: the rotation is owed
     latest = credkey.own_keys(account)[0]
     assert (latest.epoch, latest.sealable) == (2, False)
     assert credkey._owed(account, latest, [], datetime.now(UTC)) is True
-    # while the log of one of the user's orgs is missing, no agent counts as active
-    account.me = lambda: {"orgs": [{"org_id": v.ORG}, {}]}  # type: ignore[method-assign]
-    assert account.cred_epochs_beyond() == {2}
+    # while the log of one of the user's orgs is missing, `bot` is not judged: its epoch 2 opens nothing, is not beyond
+    def missing() -> Json:
+        return {"orgs": [{"org_id": v.ORG}, {}]}
+
+    account.me = missing  # type: ignore[method-assign]
+    split = account.cred_split()
+    assert (set(split.kept), split.beyond, split.unjudged) == ({1}, set(), {2})
     account.me = lambda: {"orgs": [{"org_id": v.ORG}]}  # type: ignore[method-assign]
     # once a newer agent superseded it, `bot` is a former agent and its epoch 2 opens nothing
     log.agent_add("alice", "bot6", "alice", 2)
     account._logs = {v.ORG: verified(log)}
     account._former = None
     assert account.cred_keys() == {1: v.scope_key("cred", ALICE, 1)}
-    assert account.cred_epochs_beyond() == {2}
+    assert account.cred_split().beyond == {2}
+    # a revocation in a log at hand stands also while another log is missing
+    account.me = missing  # type: ignore[method-assign]
+    split = account.cred_split()
+    assert (split.beyond, split.unjudged) == ({2}, set())
 
 
 def former_record(kind: str, body: Json, epoch: int, version: int) -> Json:
@@ -502,7 +510,7 @@ def test_a_rotation_without_an_epoch_of_a_former_agent_follows_the_newest_own_ep
     posted: list[Json] = []
     deleted: list[str] = []
     account = rotating_account(records, posted, deleted, former_epoch=None)
-    assert account.cred_epochs_beyond() == set()
+    assert account.cred_split().beyond == set()
     result = credkey.rotate_credentials(account, force=True)
     assert {key: result[key] for key in ("status", "epoch", "records", "dropped")} == {
         "status": "rotated",
@@ -527,18 +535,6 @@ def test_a_record_under_an_epoch_only_a_former_agent_wrapped_is_dropped_and_neve
     assert credkey.rotate_if_owed(account)["status"] == "not_owed"
     assert posted == []
     assert deleted == []
-
-    # while the log of another org of the user does not verify, the record under epoch 7 blocks: nothing is deleted
-    def org_log(org: str) -> VerifiedLog:
-        if org != v.ORG:
-            raise LogUnverifiable("hub_refused", reason="log_chain")
-        return superseded_log()
-
-    account.me = lambda: {"orgs": [{"org_id": v.ORG}, {"org_id": v.ORG_B}]}  # type: ignore[method-assign]
-    account.org_log = org_log  # type: ignore[method-assign]
-    assert credkey.rotate_credentials(account, force=True) == {"status": "blocked", "kinds": ["personal_rules"]}
-    assert (posted, deleted) == ([], [])
-    del account.me, account.org_log
     # a rotation drops the record under epoch 7 and re-signs the former agent's record under the user's epoch 1
     result = credkey.rotate_credentials(account, force=True)
     assert {key: result[key] for key in ("status", "epoch", "records", "dropped")} == {
@@ -567,6 +563,30 @@ def test_a_record_under_an_epoch_only_a_former_agent_wrapped_is_dropped_and_neve
     assert credkey.rotate_credentials(account, force=True) == {"status": "blocked", "kinds": ["github"]}
     assert deleted == ["personal_rules"]
     assert len(posted) == 1
+
+
+def test_a_record_under_an_unjudged_epoch_blocks_the_rotation() -> None:
+    records = {"personal_rules": former_record("personal_rules", {"text": "dummy rules"}, 7, 900)}
+    posted: list[Json] = []
+    deleted: list[str] = []
+    account = rotating_account(records, posted, deleted)
+    # no log at hand revokes `bot`, and the log of the user's second org does not verify
+    held = v.LogBuilder()
+    held.genesis()
+    held.agent_add("alice", "bot", "alice", 1)
+
+    def org_log(org: str) -> VerifiedLog:
+        if org != v.ORG:
+            raise LogUnverifiable("hub_refused", reason="log_chain")
+        return verified(held)
+
+    account.me = lambda: {"orgs": [{"org_id": v.ORG}, {"org_id": v.ORG_B}]}  # type: ignore[method-assign]
+    account.org_log = org_log  # type: ignore[method-assign]
+    split = account.cred_split()
+    assert (set(split.kept), split.beyond, split.unjudged) == ({1}, set(), {7})
+    # the record under epoch 7 does not open: it blocks, nothing is deleted or re-signed
+    assert credkey.rotate_credentials(account, force=True) == {"status": "blocked", "kinds": ["personal_rules"]}
+    assert (posted, deleted) == ([], [])
 
 
 def test_former_agents_are_read_once_from_the_verified_logs() -> None:

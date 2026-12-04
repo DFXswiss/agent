@@ -76,6 +76,20 @@ class LogUnverifiable(PlatformError):
     refusal or an unreachable hub, which says nothing about the log."""
 
 
+@dataclass(frozen=True)
+class CredEpochs:
+    """The user's `CK` epochs the actor reads, split at the bound (`Account.cred_split`, ADR-082 section 9.15)."""
+
+    kept: dict[int, tuple[bytes, bool]]
+    """Epoch -> (key, sealable) of every epoch that opens."""
+    beyond: set[int]
+    """Epochs above the bound only former agents of the user wrapped: they open nothing, a record under one is
+    deleted by the rotation."""
+    unjudged: set[int]
+    """Epochs above the bound of an agent of the user that a missing log might revoke: they open nothing, a record
+    under one blocks the rotation."""
+
+
 def _entries(page: Mapping[str, Any]) -> list[object]:
     items = page.get("entries")
     if not isinstance(items, list) or not all(isinstance(item, dict) and "entry" in item for item in items):
@@ -467,31 +481,33 @@ class Account:
 
     def cred_epochs(self) -> dict[int, tuple[bytes, bool]]:
         """Epoch -> (key, sealable): sealable when the user or the actor made a wrap of it (W1), not only another agent;
-        an epoch only a former agent wrapped above the bound is left out (`cred_epochs_beyond`)."""
-        return self._cred_split()[0]
+        an epoch above the bound is left out (`cred_split`)."""
+        return self.cred_split().kept
 
-    def cred_epochs_beyond(self) -> set[int]:
-        """The epochs only a former agent of the user wrapped above the newest one the user, the actor or an active
-        agent of the user wrapped: they open nothing (ADR-082 section 9.15)."""
-        return self._cred_split()[1]
-
-    def _cred_split(self) -> tuple[dict[int, tuple[bytes, bool]], set[int]]:
+    def cred_split(self) -> CredEpochs:
+        """The user's `CK` epochs from the wraps to the actor, split at the bound in one read (ADR-082 section 9.15):
+        the newest epoch the user, the actor or an active agent of the user wrapped. An agent is active when no
+        verified log of the user's orgs revokes it; an agent no log at hand revokes is judged only while every log of
+        the user's orgs is at hand, else its epoch above the bound is `unjudged`."""
         wraps = self._cred_wraps()
         own = (self.user_id, self.actor)
         bound = max((epoch for epoch, _key, wrapper in wraps if wrapper in own), default=0)
+        unjudged: set[int] = set()
         if any(epoch > bound for epoch, _key, _wrapper in wraps):
-            # an agent of the user that no verified log of the user's orgs revokes is active: its epoch is no former
-            # agent's; while a log is missing a revocation in it could change that verdict, so no agent counts
-            logs = self.all_user_logs()
-            active: set[str] = set()
-            if logs is not None:
-                active = set(self.former_agents()) - revoked_agents([log.state for log in logs])
-            bound = max([bound, *(epoch for epoch, _key, wrapper in wraps if wrapper in active)])
+            logs, complete = self._user_logs()
+            # more logs can only add revocations: an agent revoked in a log at hand stays revoked
+            agents = set(self.former_agents()) - revoked_agents([log.state for log in logs])
+            above = [epoch for epoch, _key, wrapper in wraps if wrapper in agents and epoch > bound]
+            if complete:
+                bound = max([bound, *above])
+            else:
+                unjudged = set(above)
         kept: dict[int, tuple[bytes, bool]] = {}
         for epoch, key, wrapper in wraps:
             if epoch <= bound:
                 kept[epoch] = (key, wrapper in own or kept.get(epoch, (key, False))[1])
-        return kept, {epoch for epoch, _key, _wrapper in wraps if epoch > bound}
+        above_bound = {epoch for epoch, _key, _wrapper in wraps if epoch > bound}
+        return CredEpochs(kept, above_bound - unjudged, unjudged)
 
     def _cred_wraps(self) -> list[tuple[int, bytes, str]]:
         """(epoch, key, wrapper) of every wrap to the actor that verifies under the user, the actor or another agent of

@@ -39,7 +39,8 @@ the newest one the tool knows (also one only a former agent wrapped above that b
 that lost eligibility is deleted first (re-signing it would launder what that device wrote), and so is a record under
 an epoch only a former agent wrapped above that bound (it opens for no reader; the result names it under `dropped`,
 the person enters that credential again, ADR-082 section 9.15; while the log of one of the user's orgs is missing or
-does not verify, no agent counts as active and such a record blocks instead); any other record
+does not verify, a record under the epoch of an agent no log at hand revokes is unjudged and blocks instead,
+`Account.cred_split`); any other record
 that cannot be opened (signature, epoch, body as `contracts/credentials/<kind>.json` allows) blocks the rotation and
 nothing is deleted. A `409 version_conflict` is retried once from the start. The primary `github` record is one of
 these records; the user's further GitHub identities (ADR-078 section 1) are re-sealed right after the rotation
@@ -67,7 +68,7 @@ from datetime import UTC, datetime
 from typing import Any, cast
 
 from agent_platform import identities, mailboxes, subscriptions
-from agent_platform.account import Account, LogUnverifiable, unverified
+from agent_platform.account import Account, CredEpochs, LogUnverifiable, unverified
 from agent_platform.batch import make_wrap
 from agent_platform.commands import Context, Tree
 from agent_platform.credentials import KINDS, valid_body
@@ -190,9 +191,10 @@ def remember_handled(account: Account, losses: Iterable[Loss]) -> None:
     account.home.save(account.state)
 
 
-def own_keys(account: Account) -> list[OwnKey]:
-    """The user's verified `CK` epochs, newest first, with the hub's `created_at` of the wrap to the actor."""
-    epochs = account.cred_epochs()
+def own_keys(account: Account, epochs: Mapping[int, tuple[bytes, bool]] | None = None) -> list[OwnKey]:
+    """The user's verified `CK` epochs (`epochs`, else `Account.cred_epochs`), newest first, with the hub's
+    `created_at` of the wrap to the actor."""
+    epochs = account.cred_epochs() if epochs is None else epochs
     keys = {epoch: key for epoch, (key, _sealable) in epochs.items()}
     created: dict[int, datetime | None] = {}
     for item in account.wraps():
@@ -344,7 +346,9 @@ def _attempt(account: Account, force: bool, former: Sequence[VerifiedLog]) -> di
     ]
     holders = [] if view.holders is None else view.holders[1]
     from_holders = holder_losses(view.states, view.platform, holders, user, now)
-    keys = own_keys(account)
+    # one split of the wraps for the whole attempt: the epochs that open, those above the bound and those unjudged
+    split = account.cred_split()
+    keys = own_keys(account, split.kept)
     if not keys:
         if force:
             raise unverified("cred_key_missing")
@@ -355,15 +359,12 @@ def _attempt(account: Account, force: bool, former: Sequence[VerifiedLog]) -> di
     groups = [*from_logs, lost_holders]
     if not force and not _owed(account, latest, groups, now):
         return {"status": "not_owed", "lost_devices": _devices(groups)}
-    beyond = account.cred_epochs_beyond()
-    # without every log of the user's orgs no agent counted as active: a record under such an epoch blocks, never drops
-    judged = not beyond or account.all_user_logs() is not None
-    opened, dropped, blocked = _open_records(account, view, keys, lost_holders, beyond, judged)
+    opened, dropped, blocked = _open_records(account, view, keys, lost_holders, split)
     if blocked:
         return {"status": "blocked", "kinds": blocked}
     for kind in dropped:
         _delete(account, kind)
-    epoch = max([latest.epoch, *beyond]) + 1
+    epoch = max([latest.epoch, *split.beyond, *split.unjudged]) + 1
     key = secrets.token_bytes(32)
     excluded = _excluded(view.platform, view.states)
     recipients = sorted(cred_readers(view.states, user, excluded))
@@ -399,12 +400,11 @@ def _open_records(
     view: _View,
     keys: Sequence[OwnKey],
     lost_holders: Mapping[str, Loss],
-    beyond: Collection[int],
-    judged: bool,
+    split: CredEpochs,
 ) -> tuple[list[tuple[dict[str, Any], object]], list[str], list[str]]:
     """Every primary record of the user: opened (header and body), dropped (written by a device that lost eligibility,
-    or under an epoch only a former agent wrapped above the own ones, `beyond`: it opens for no reader; only when
-    `judged`, every log of the user's orgs at hand, else it blocks) or blocking (module docstring)."""
+    or under an epoch only former agents wrapped above the bound, `split.beyond`: it opens for no reader) or blocking
+    (module docstring; a record under an `unjudged` epoch does not open, so it blocks)."""
     opened: list[tuple[dict[str, Any], object]] = []
     dropped: list[str] = []
     blocked: list[str] = []
@@ -414,8 +414,8 @@ def _open_records(
             continue
         header = record.get("header")
         fields = header if isinstance(header, dict) else {}
-        if fields.get("epoch") in beyond:
-            (dropped if judged else blocked).append(kind)
+        if fields.get("epoch") in split.beyond:
+            dropped.append(kind)
             continue
         try:
             sig_key = _author_key(account, view, fields.get("author"), lost_holders)
