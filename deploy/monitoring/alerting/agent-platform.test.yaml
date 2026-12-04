@@ -643,16 +643,16 @@ tests:
         exp_alerts:
           - exp_labels: { severity: critical, component: agent-platform, server: test-device }
 
-  # Resident memory of the runner daemon (2026-12-04): test-device grows from 400 MB by 0.6 MB/s (the incident's rate),
+  # Memory of the runner daemon (2026-12-04): test-device grows from 400 MB by 0.6 MB/s (the incident's rate),
   # passes 2 GiB at minute 48.6 and fires after the 15 minutes of `for`; burst-device holds 3 GB for 10 minutes
   # (shorter than `for`) and ok-device stays at 500 MB: neither fires.
   - interval: 15s
     input_series:
-      - series: 'agent_runner_process_resident_bytes{server="test-device"}'
+      - series: 'agent_runner_process_memory_bytes{server="test-device"}'
         values: '400000000+9000000x400'
-      - series: 'agent_runner_process_resident_bytes{server="burst-device"}'
+      - series: 'agent_runner_process_memory_bytes{server="burst-device"}'
         values: '500000000x40 3000000000x40 500000000x320'
-      - series: 'agent_runner_process_resident_bytes{server="ok-device"}'
+      - series: 'agent_runner_process_memory_bytes{server="ok-device"}'
         values: '500000000x400'
     alert_rule_test:
       - eval_time: 63m

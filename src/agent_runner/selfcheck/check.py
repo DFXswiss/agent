@@ -28,8 +28,8 @@ may catch, and the series must not end on it. The task `files-watch` (`files.Wat
 the probe here sees the refusal itself, which decides a restart, and also one of the system's file table that no count
 of the process's own descriptors shows.
 
-A round whose probes all passed also reads the process's resident memory now (`resident.resident_bytes`): above
-`RESTART_RESIDENT_BYTES` it counts as refused for `memory` (2026-12-04: a runner that had grown to 5.8 GiB stalled its
+A round whose probes all passed also reads the memory the process costs now (`procmem.memory_bytes`): above
+`RESTART_MEMORY_BYTES` it counts as refused for `memory` (2026-12-04: a runner that had grown to 5.8 GiB stalled its
 event loop on every `fork` and every full collection for 1.5 to 2.2 s, and GitHub operations of sessions stayed pending
 for a quarter of an hour until a person restarted it; the new process held 382 MiB). A memory that is not read never
 counts.
@@ -63,7 +63,7 @@ import threading
 from collections.abc import Callable, Sequence
 from typing import Any
 
-from agent_runner import files, resident, threads
+from agent_runner import files, procmem, threads
 from agent_runner.failplace import PassAlarm
 
 PROBE_S = 15.0
@@ -83,9 +83,9 @@ OWN_SHARE = 0.9
 LIMIT_COMMAND = ("/usr/sbin/sysctl", "-n", "kern.num_taskthreads")
 REASONS = ("threads", "threads_in_system", "open_files", "open_files_in_system", "processes", "memory")
 RESTART_REASONS = ("threads", "open_files", "memory")
-RESTART_RESIDENT_BYTES = 4 * 1024**3
-"""Resident memory of the process above which a round counts as refused for `memory` (module docstring): ten times a
-fresh daemon (about 400 MiB), twice the alert `agent-runner-memory-high`."""
+RESTART_MEMORY_BYTES = 4 * 1024**3
+"""Memory of the process above which a round counts as refused for `memory` (module docstring): ten times a fresh
+daemon (about 400 MiB), twice the alert `agent-runner-memory-high`."""
 ATTRIBUTE = "self_check"
 """The context attribute that holds the running `SelfCheck` (for its counters in the metrics)."""
 STATE_KEY = "self_restarts"
@@ -190,8 +190,8 @@ class SelfCheck:
         recent: Sequence[float] = (),
         thread_limit: int | None = None,
         count_threads: Callable[[], int] = threads.count,
-        resident_bytes: Callable[[], int | None] = resident.resident_bytes,
-        resident_limit: int = RESTART_RESIDENT_BYTES,
+        memory_bytes: Callable[[], int | None] = procmem.memory_bytes,
+        memory_limit: int = RESTART_MEMORY_BYTES,
     ) -> None:
         self.log = log
         self.clock = clock
@@ -201,9 +201,9 @@ class SelfCheck:
         self.thread_limit = thread_limit
         """The limit of threads per process (`task_thread_limit`), None when it is not known."""
         self.count_threads = count_threads
-        self.resident_bytes = resident_bytes
-        self.resident_limit = resident_limit
-        """Resident memory above which a round counts as `memory` (`RESTART_RESIDENT_BYTES`)."""
+        self.memory_bytes = memory_bytes
+        self.memory_limit = memory_limit
+        """Memory of the process above which a round counts as `memory` (`RESTART_MEMORY_BYTES`)."""
         self.failures = dict.fromkeys(REASONS, 0)
         """Refused probes per reason since the daemon started (`agent_runner_device_self_check_failures_total`)."""
         self.restarts = {reason: (restarts or {}).get(reason, 0) for reason in REASONS}
@@ -239,8 +239,8 @@ class SelfCheck:
         if reason == "threads":
             reason = self._threads()
         if reason is None:
-            held = self.resident_bytes()
-            if held is not None and held > self.resident_limit:
+            held = self.memory_bytes()
+            if held is not None and held > self.memory_limit:
                 reason = "memory"
         now = self.clock()
         if reason is None:

@@ -57,8 +57,8 @@ class DeviceEntry:
     """Workgroup VMs set aside after a failed restart, kept for the analysis (HOT-34, `runner.vm_broken`)."""
     threads: int | None = None
     """Threads of the daemon process (`threads.count`); None when not measured."""
-    resident_bytes: int | None = None
-    """Resident memory of the daemon process now (`resident.resident_bytes`); None when not measured."""
+    memory_bytes: int | None = None
+    """Memory the daemon process costs its device now (`procmem.memory_bytes`); None when not measured."""
 
 
 @dataclass(frozen=True)

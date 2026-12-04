@@ -98,7 +98,7 @@ def snapshot(wall: float, step: int = 0, capacity_low: bool = False) -> Snapshot
             },
         },
         threads=180 + step,
-        resident_bytes=(400 + step) * 1024**2,
+        memory_bytes=(400 + step) * 1024**2,
     )
     running = VmEntry(
         vm_id=RUNNING_VM,

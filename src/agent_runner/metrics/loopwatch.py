@@ -173,8 +173,8 @@ class LoopWatch:
 
 
 def stalls(context: Any, _dropped: int = 0) -> int:
-    """The `loop_stalled` alerts of this daemon so far, over every run of the task (`agent_runner_device_loop_stalls_
-    total`, `metrics.counters`); 0 before the first."""
+    """The `loop_stalled` alerts of this daemon so far, over every run of the task; 0 before the first. Exported as
+    `agent_runner_device_loop_stalls_total` (`metrics.counters`)."""
     return int(vars(context).get(ATTRIBUTE, 0))
 
 

@@ -26,12 +26,14 @@
   collection frees nothing). The pool hands out its idle connections in turn, so over hours every connection carries
   the largest messages of the device: on 2026-12-04 a runner of a device of 512 GiB (a pool of about 550 connections)
   held 5.8 GiB after 2 h 38 min, and every `fork` and the event loop stalled with it. Every connection of the pool
-  therefore counts what one statement carried (`SizedConnection`): the text and byte values of its parameters and the
-  JSON it sent, the text and byte values of the rows it fetched and the JSON it read (`SizedCursor`,
-  `SizedServerCursor`, the JSON adapters of `configure`). A connection on which one of them carried more than
-  `LARGE_MESSAGE_BYTES` is retired when it comes back (`StorePool.putconn`): the pool closes it like an expired one
-  and opens a fresh one in its place, so what the pool holds stays bounded by its size times that bound. The count of
-  retired connections is `PoolStats.retired` (metric `agent_runner_store_connections_retired_total`).
+  therefore knows the largest message it carried (`SizedConnection`): one way the parameters of a statement, which go
+  out as one message (their text and byte values and the JSON written), the other way each row it fetched, which
+  comes in as one message (its text and byte values), and each JSON value it read (`SizedCursor`,
+  `SizedServerCursor`, the JSON adapters of `configure`). Text counts in UTF-8 bytes. A connection that carried a
+  message of more than `LARGE_MESSAGE_BYTES` is retired when it comes back (`StorePool.putconn`): the pool closes it
+  like an expired one and opens a fresh one in its place, so what the pool holds stays bounded by its size times
+  that bound. The count of retired connections is `PoolStats.retired` (metric
+  `agent_runner_store_connections_retired_total`).
 
 `stats(pool)` names the connections in use, idle and waiting per pool (metrics `agent_runner_store_connections`,
 `runner doctor` check `store_connections`); connections carry the pool's name as `application_name`.
@@ -85,10 +87,11 @@ NAME = "agent-runner"
 READ_NAME = "agent-runner-read"
 SIZE_KEY = "store_connections"
 """`runner.sync_state` key with the daemon's pool sizes (`<write> <read>`), read by `runner doctor`."""
-LARGE_MESSAGE_BYTES = 1024 * 1024
-"""What one statement may carry one way before its connection is retired (module docstring): libpq then holds about
-twice that in its buffers, so a pool of 550 connections stays near 1 GiB at the very worst; a statement above it is
-rare (an event is at most 256 KiB), and a fresh connection to the device's own cluster takes milliseconds."""
+LARGE_MESSAGE_BYTES = 512 * 1024
+"""The largest message a connection may carry and stay in the pool (module docstring): libpq doubles its two buffers
+from 16 KiB up to a message, so a connection that stays holds at most about 1 MiB in each, and even a pool of 550
+connections that all carried such a message stays near 1.1 GiB. A larger message is rare (an event is at most
+256 KiB), and a fresh connection to the device's own cluster takes milliseconds."""
 
 
 @dataclass(frozen=True)
@@ -103,18 +106,21 @@ class PoolStats:
     timeouts: int
     """Requests that got no connection since the start (`PoolTimeout`)."""
     retired: int = 0
-    """Connections retired since the start because a statement carried more than `LARGE_MESSAGE_BYTES`."""
+    """Connections retired since the start because they carried a message above `LARGE_MESSAGE_BYTES`."""
 
 
 def carried(values: Any) -> int:
-    """The text and byte values of a statement's parameters or of a fetched row, and those of an array among them;
-    JSON is counted where it is written or read (`count_json`), other values are small."""
+    """The bytes of the text and byte values of a statement's parameters or of a fetched row, and of those of an array
+    among them (text in UTF-8); JSON counts where its adapter writes or reads it (`configure`), other values are small.
+    """
     found = values.values() if isinstance(values, dict) else values
     if not isinstance(found, Iterable) or isinstance(found, str | bytes | bytearray | memoryview):
         return 0
     total = 0
     for value in found:
-        if isinstance(value, str | bytes | bytearray):
+        if isinstance(value, str):
+            total += len(value) if value.isascii() else len(value.encode("utf-8", "surrogatepass"))
+        elif isinstance(value, bytes | bytearray):
             total += len(value)
         elif isinstance(value, memoryview):
             total += value.nbytes
@@ -124,68 +130,81 @@ def carried(values: Any) -> int:
 
 
 class SizedConnection(psycopg.AsyncConnection[Any]):
-    """A connection of the pool that knows the most one of its statements carried one way (module docstring)."""
+    """A connection of the pool that knows the largest message it carried (module docstring)."""
 
     largest: int = 0
-    """The most one statement carried one way since the connection was opened."""
+    """The largest message the connection carried either way since it was opened."""
     current: int = 0
-    """What the statement under way carried so far one way (`note`, ended with `settle`)."""
+    """The statement being sent so far (`note`; it counts once it is sent, `settle`)."""
 
     def note(self, size: int) -> None:
+        """Part of the statement being sent (its parameters go out as one message)."""
         self.current += size
 
     def settle(self) -> None:
-        """End one way of a statement: its amount counts towards `largest`."""
+        """The statement is sent: its message counts towards `largest`."""
         self.largest = max(self.largest, self.current)
         self.current = 0
 
+    def saw(self, size: int) -> None:
+        """One message that came in: a row, or a JSON value of one."""
+        self.largest = max(self.largest, size)
 
-def _note(cursor: Any, size: int, settle: bool) -> None:
+
+def _sending(cursor: Any, size: int, sent: bool) -> None:
     connection = cursor.connection
     if isinstance(connection, SizedConnection):
         connection.note(size)
-        if settle:
+        if sent:
             connection.settle()
 
 
+def _received(cursor: Any, rows: Iterable[Any]) -> None:
+    connection = cursor.connection
+    if isinstance(connection, SizedConnection):
+        connection.saw(max((carried(row) for row in rows), default=0))
+
+
 class _Sized:
-    """What a cursor of the pool counts: the parameters it sends (with the JSON among them) and the rows it fetches
-    (with the JSON in them)."""
+    """What a cursor of the pool counts: the parameters it sends (with the JSON among them) as one message, and each
+    row it fetches as one. A row read by `async for` counts through `__anext__`, which psycopg calls from 3.3 on (the
+    version the runner's package pins, `scripts/macos-package/requirements.lock`); no code of the daemon iterates a
+    cursor."""
 
     async def execute(self, query: Any, params: Any = None, **options: Any) -> Any:
-        _note(self, 0, settle=True)  # what an earlier statement left uncounted
-        _note(self, carried(params or ()), settle=False)
+        _sending(self, 0, sent=True)  # what an earlier statement left uncounted
+        _sending(self, carried(params or ()), sent=False)
         try:
             return await super().execute(query, params, **options)  # type: ignore[misc]
         finally:
-            _note(self, 0, settle=True)
+            _sending(self, 0, sent=True)
 
     async def executemany(self, query: Any, params_seq: Iterable[Any], **options: Any) -> None:
         rows = list(params_seq)  # sent at once in a pipeline: the output buffer holds them all
-        _note(self, sum(carried(row) for row in rows), settle=False)
+        _sending(self, sum(carried(row) for row in rows), sent=False)
         try:
             await super().executemany(query, rows, **options)  # type: ignore[misc]
         finally:
-            _note(self, 0, settle=True)
+            _sending(self, 0, sent=True)
 
     async def fetchone(self) -> Any:
         row = await super().fetchone()  # type: ignore[misc]
-        _note(self, 0 if row is None else carried(row), settle=True)
+        _received(self, () if row is None else (row,))
         return row
 
     async def fetchmany(self, size: int = 0) -> list[Any]:
         rows = await super().fetchmany(size)  # type: ignore[misc]
-        _note(self, sum(carried(row) for row in rows), settle=True)
+        _received(self, rows)
         return rows  # type: ignore[no-any-return]
 
     async def fetchall(self) -> list[Any]:
         rows = await super().fetchall()  # type: ignore[misc]
-        _note(self, sum(carried(row) for row in rows), settle=True)
+        _received(self, rows)
         return rows  # type: ignore[no-any-return]
 
     async def __anext__(self) -> Any:
         row = await super().__anext__()  # type: ignore[misc]
-        _note(self, carried(row), settle=True)
+        _received(self, (row,))
         return row
 
 
@@ -197,9 +216,13 @@ class SizedServerCursor(_Sized, AsyncServerCursor[Any]):
     """The named (server-side) cursor of the pool's connections."""
 
 
-def _counted(connection: Any, data: Any) -> None:
+def _counted(connection: Any, data: Any, sent: bool) -> None:
+    """The bytes of one JSON value written into the statement being sent, or read from a row."""
     if isinstance(connection, SizedConnection) and data is not None:
-        connection.note(len(data))
+        if sent:
+            connection.note(len(data))
+        else:
+            connection.saw(len(data))
 
 
 class _SizedDump:
@@ -207,7 +230,7 @@ class _SizedDump:
 
     def dump(self, obj: Any) -> Any:
         data = super().dump(obj)  # type: ignore[misc]
-        _counted(self.connection, data)  # type: ignore[attr-defined]
+        _counted(self.connection, data, sent=True)  # type: ignore[attr-defined]
         return data
 
 
@@ -215,7 +238,7 @@ class _SizedLoad:
     """A JSON loader that counts the text it reads on its connection."""
 
     def load(self, data: Any) -> Any:
-        _counted(self.connection, data)  # type: ignore[attr-defined]
+        _counted(self.connection, data, sent=False)  # type: ignore[attr-defined]
         return super().load(data)  # type: ignore[misc]
 
 
@@ -282,7 +305,7 @@ class StorePool(AsyncConnectionPool):
 
     reads: AsyncConnectionPool | None = None
     retired = 0
-    """Connections retired because a statement carried more than `LARGE_MESSAGE_BYTES` (`putconn`)."""
+    """Connections retired because they carried a message above `LARGE_MESSAGE_BYTES` (`putconn`)."""
 
     async def putconn(self, conn: Any) -> None:
         """Take a connection back; one that carried a large message (module docstring) is taken back as expired, so the

@@ -16,8 +16,8 @@ The total of the VM slots is `agent_runner_device_vm_slots`, not the `agent_runn
 it (decisions/RUN-15.md).
 
 The threads of the daemon process (`threads.count`, 2026-12-02): `agent_runner_process_threads`, left out when not
-measured; the alert `agent-runner-threads-high` fires above 2048 for 5 minutes. Its resident memory now
-(`resident.resident_bytes`, 2026-12-04): `agent_runner_process_resident_bytes`, left out when not measured; the alert
+measured; the alert `agent-runner-threads-high` fires above 2048 for 5 minutes. The memory it costs now
+(`procmem.memory_bytes`, 2026-12-04): `agent_runner_process_memory_bytes`, left out when not measured; the alert
 `agent-runner-memory-high` fires above 2 GiB for 15 minutes. The stalls of its event loop above one second:
 `agent_runner_device_loop_stalls_total` (`metrics.counters`); the alert `agent-runner-loop-stalls` fires at more than
 25 within 5 minutes.
@@ -223,11 +223,12 @@ def _device(snapshot: Snapshot, spend: Mapping[str, float] | None) -> list[Metri
             "Threads of the runner daemon process (alert above 2048; macOS refuses more than 16384).",
             device.threads,
         )
-    if device.resident_bytes is not None:
+    if device.memory_bytes is not None:
         single(
-            "agent_runner_process_resident_bytes",
-            "Resident memory of the runner daemon process now (alert above 2 GiB; it restarts itself above 4 GiB).",
-            device.resident_bytes,
+            "agent_runner_process_memory_bytes",
+            "Memory the runner daemon process costs now: physical footprint on macOS, resident size on Linux (alert"
+            " above 2 GiB; it restarts itself above 4 GiB).",
+            device.memory_bytes,
         )
     for counter in DEVICE_COUNTERS:
         metric = Metric(counter.name, "counter", counter.help)
@@ -291,7 +292,7 @@ def _store(snapshot: Snapshot) -> list[Metric]:
     retired = Metric(
         "agent_runner_store_connections_retired_total",
         "counter",
-        "Store connections closed and replaced after a statement carried more than 1 MiB one way.",
+        "Store connections closed and replaced after they carried a message above 512 KiB.",
     )
     for found in snapshot.store:
         pool: Labels = (("pool", found.name),)

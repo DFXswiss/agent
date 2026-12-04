@@ -178,15 +178,15 @@ def test_the_threads_of_the_daemon_are_exported_when_measured() -> None:
     assert "\n# TYPE agent_runner_process_threads gauge\nagent_runner_process_threads 16365\n" in text
 
 
-def test_the_resident_memory_of_the_daemon_is_exported_when_measured() -> None:
+def test_the_memory_of_the_daemon_is_exported_when_measured() -> None:
     """2026-12-04: the alert `agent-runner-memory-high` watches this gauge; without a reading it is left out, never
     reported as 0."""
     found = snapshot()
-    assert found.device.resident_bytes is None
-    assert "agent_runner_process_resident_bytes" not in textfile.render(textfile.metrics_of(found))
-    found = replace(found, device=replace(found.device, resident_bytes=6227702579))
+    assert found.device.memory_bytes is None
+    assert "agent_runner_process_memory_bytes" not in textfile.render(textfile.metrics_of(found))
+    found = replace(found, device=replace(found.device, memory_bytes=6227702579))
     text = textfile.render(textfile.metrics_of(found))
-    gauge = "\n# TYPE agent_runner_process_resident_bytes gauge\nagent_runner_process_resident_bytes 6227702579\n"
+    gauge = "\n# TYPE agent_runner_process_memory_bytes gauge\nagent_runner_process_memory_bytes 6227702579\n"
     assert gauge in text
 
 

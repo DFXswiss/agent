@@ -17,7 +17,7 @@ import pytest
 from psycopg.types.json import Json, Jsonb
 from psycopg_pool import AsyncConnectionPool, PoolTimeout
 
-from agent_runner import resident
+from agent_runner import procmem
 from agent_runner.doctor import checks
 from agent_runner.errors import RunnerError
 from agent_runner.metrics import textfile
@@ -198,6 +198,7 @@ def test_what_a_statement_carries_is_its_text_and_byte_values() -> None:
     assert carried(("ab", b"cde", bytearray(b"f"), memoryview(b"ghij"), 7, None)) == 2 + 3 + 1 + 4
     assert carried({"a": "xyz", "b": [b"12", "3", 4, {"nested": "json counts where it is read"}]}) == 3 + 2 + 1
     assert carried((["ab", ("cd",)],)) == 4  # an array of arrays
+    assert carried(("äb€",)) == 2 + 1 + 3  # text in UTF-8 bytes, not characters
     assert carried(None) == 0
     assert carried(5) == 0
     assert carried("a statement's parameters are never one string") == 0
@@ -230,6 +231,11 @@ async def text_out(conn: Any) -> None:
     await (await conn.execute("SELECT length(%s::text)", ["z" * LARGE])).fetchall()
 
 
+async def utf8_text_out(conn: Any) -> None:
+    """Fewer characters than the bound, more bytes: what libpq buffers is bytes."""
+    await (await conn.execute("SELECT length(%s::text)", ["é" * (LARGE // 2 + 1)])).fetchall()
+
+
 async def json_out(conn: Any) -> None:
     await (await conn.execute("SELECT %s::jsonb IS NULL", (Jsonb({"a": "j" * LARGE}),))).fetchall()
 
@@ -249,8 +255,10 @@ async def json_binary_in(conn: Any) -> None:
 
 
 async def rows_in_parts(conn: Any) -> None:
-    cur = await conn.execute("SELECT repeat('x', %s) FROM generate_series(1, 4)", (LARGE // 2,))
-    assert len(await cur.fetchmany(3)) == 3
+    cur = await conn.execute(
+        "SELECT repeat('x', CASE WHEN n = 2 THEN %s ELSE 10 END) FROM generate_series(1, 4) AS n", (LARGE,)
+    )
+    assert len(await cur.fetchmany(3)) == 3  # one of the three rows is a large message
 
 
 async def rows_one_by_one(conn: Any) -> None:
@@ -270,8 +278,8 @@ async def many_out(conn: Any) -> None:
         await cur.executemany("SELECT length(%s::text)", [("m" * (LARGE // 2),), ("n" * (LARGE // 2 + 1),)])
 
 
-WAYS = (row_in, bytes_out, text_out, json_out, json_text_out, json_in, json_binary_in, rows_in_parts, rows_one_by_one,
-        named_cursor, many_out)  # fmt: skip
+WAYS = (row_in, bytes_out, text_out, utf8_text_out, json_out, json_text_out, json_in, json_binary_in, rows_in_parts,
+        rows_one_by_one, named_cursor, many_out)  # fmt: skip
 
 
 def test_a_connection_that_carried_a_large_message_is_retired_and_replaced(store_dsn: str) -> None:
@@ -307,11 +315,21 @@ def test_a_statement_below_the_bound_and_a_foreign_connection_keep_their_connect
                 await (await conn.execute("SELECT %s::bytea", (b"x" * (LARGE - 2),))).fetchone()
                 assert isinstance(conn, SizedConnection)
                 assert conn.largest == LARGE - 2
-                store_pool._counted(conn, None)  # SQL NULL: nothing carried
+                store_pool._counted(conn, None, sent=False)  # SQL NULL: nothing carried
+                # many rows below the bound are many messages, however large together (fetched at once and in parts)
+                many = "SELECT repeat('x', %s) FROM generate_series(1, 4)"
+                await (await conn.execute(many, (LARGE // 2,))).fetchall()
+                await (await conn.execute(many, (LARGE // 2,))).fetchmany(3)
+                two = "SELECT jsonb_build_array(repeat('x', %s), repeat('y', %s))"
+                cur = await conn.execute(two, (LARGE // 4,) * 2)
+                row = await cur.fetchone()
+                assert row is not None
+                assert len(row[0]) == 2  # a JSON value below the bound
+                assert conn.largest < LARGE
                 await (await conn.execute("SELECT pg_backend_pid()")).fetchone()
             async with pool.connection() as conn:
                 assert isinstance(conn, SizedConnection)
-                assert conn.largest == LARGE - 2  # the same connection
+                assert LARGE - 2 <= conn.largest < LARGE  # the same connection
         finally:
             await pool.close()
         plain = await psycopg.AsyncConnection.connect(store_dsn, cursor_factory=SizedCursor)
@@ -319,7 +337,7 @@ def test_a_statement_below_the_bound_and_a_foreign_connection_keep_their_connect
             await store_pool.configure(plain)  # not one of the pool's: nothing to set
             assert plain.server_cursor_factory is not SizedServerCursor
             await (await plain.execute("SELECT %s::jsonb", (Jsonb({"a": "b" * LARGE}),))).fetchall()
-            store_pool._counted(plain, b"ignored")
+            store_pool._counted(plain, b"ignored", sent=True)
         finally:
             await plain.close()
         return pool.retired, LARGE
@@ -336,7 +354,7 @@ def test_large_rows_leave_no_memory_behind_in_the_pool(store_dsn: str) -> None:
     async def grown(pool: Any) -> float:
         await pool.wait()
         gc.collect()
-        before = resident.resident_bytes() or 0
+        before = procmem.memory_bytes() or 0
 
         async def one() -> None:
             async with pool.connection() as conn:
@@ -346,7 +364,7 @@ def test_large_rows_leave_no_memory_behind_in_the_pool(store_dsn: str) -> None:
         await asyncio.gather(*(one() for _ in range(connections)))
         await asyncio.sleep(1.0)  # the replacements open
         gc.collect()
-        after = resident.resident_bytes() or 0
+        after = procmem.memory_bytes() or 0
         await pool.close()
         return (after - before) / (1024 * 1024)
 

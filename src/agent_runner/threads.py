@@ -71,9 +71,8 @@ def system_library() -> Any:
     return ctypes.CDLL(ctypes.util.find_library("c"))
 
 
-def task_info(library: Callable[[], Any] = system_library) -> TaskInfo | None:
-    """`struct proc_taskinfo` of this process from `proc_pidinfo`; None where the system has no such call or it fails.
-    It also carries the process's current resident memory (`resident.resident_bytes`)."""
+def libproc_threads(library: Callable[[], Any] = system_library) -> int | None:
+    """`pti_threadnum` of this process from `proc_pidinfo`; None where the system has no such call or it fails."""
     try:
         call = library().proc_pidinfo
     except (OSError, AttributeError):  # not macOS: no libproc in the C library
@@ -85,13 +84,7 @@ def task_info(library: Callable[[], Any] = system_library) -> TaskInfo | None:
     size = call(os.getpid(), PROC_PIDTASKINFO, 0, ctypes.byref(info), ctypes.sizeof(info))
     if size != ctypes.sizeof(info):
         return None
-    return info
-
-
-def libproc_threads(library: Callable[[], Any] = system_library) -> int | None:
-    """`pti_threadnum` of this process from `proc_pidinfo`; None where the system has no such call or it fails."""
-    info = task_info(library)
-    return None if info is None else int(info.pti_threadnum)
+    return int(info.pti_threadnum)
 
 
 def count(task_dir: str = TASK_DIR, library: Callable[[], Any] = system_library) -> int:
