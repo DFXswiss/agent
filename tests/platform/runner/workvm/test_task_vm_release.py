@@ -150,6 +150,26 @@ def test_a_job_from_before_a_restart_holds_the_task_vm_while_another_session_liv
     assert released == {"released": True, "workvm_id": task_vm["workvm_id"]}
 
 
+def test_a_live_subagent_does_not_hold_a_job_from_before_a_restart(world: World) -> None:
+    """A subagent never works in the task VM: after a restart, a job the daemon does not know is held only for another
+    live main session of the task."""
+    with psycopg.connect(world.dsn, autocommit=True) as conn:
+        conn.execute(
+            "INSERT INTO runner.session (id, task_id, org_id, wg_id, state, depth, parent_id, created_at)"
+            " VALUES (%s, %s, %s, %s, 'working', 1, %s, %s)",
+            (CHILD, TASK, ORG, WG, SESSION, START),
+        )
+
+    async def body(vms: WorkVms) -> Any:
+        task_vm = await vms.request(session(), {})
+        await job(vms, session())
+        vms.runs.clear()  # the restart
+        return task_vm, await vms.release(session(), {})
+
+    task_vm, released = world.run(body)
+    assert released == {"released": True, "workvm_id": task_vm["workvm_id"]}
+
+
 def test_a_stopped_task_vm_is_released_without_a_look_at_jobs(world: World) -> None:
     live_session(world, OTHER)
 
@@ -346,8 +366,8 @@ def test_the_slot_pass_changes_nothing_while_the_volume_is_away(world: World) ->
 
 
 def test_a_start_waits_for_the_volume_to_be_mounted_back(world: World) -> None:
-    """Bug of 2026-12-04 on dfx256: while the volume was away every start failed at once (1410 `workvm_unavailable`).
-    Now a start waits while the daemon mounts it back (`VolumeCheck`) and then gets its VM."""
+    """Bug of 2026-12-04 on a runner device: while the volume was away every start failed at once (1410
+    `workvm_unavailable`). Now a start waits while the daemon mounts it back (`VolumeCheck`) and then gets its VM."""
     world.volume = False
 
     def mounted_back(world: World) -> None:

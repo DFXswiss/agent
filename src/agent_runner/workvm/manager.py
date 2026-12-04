@@ -33,7 +33,8 @@
   gives its slot back at once (`_free_a_slot`, stopped `idle`, disk kept) - a request never waits for a slot an idle VM
   holds (owner, 2026-12-03). A VM taken up after a restart keeps its real last use (`_adopt`).
 - **release** (`workvm.release` executor) and `delete`: `limactl delete -f`, row `deleted`. A subagent releases only
-  its own session VM; the task VM stays while another session of the task has a job running in it. A job that was
+  its own session VM; the task VM stays while another session holds it (`_held_by`: a job of another live session, a
+  tool call in progress, a job from before a restart while another live main session exists). A job that was
   still running when its VM was deleted or stopped keeps why (`lost_jobs`): its `workvm_output` / `workvm_kill` names
   the VM, the reason and the releasing session, and the log has `runner.workvm job_lost`.
 - **calls** of the five tools (`journal.py`): the VM is always resolved from the session of the journal that carried
@@ -1474,8 +1475,10 @@ class WorkVms:
         """`workvm.release`: the VM of the scope goes. A subagent works only in its own session VM (`_vm_of`,
         `request`), so its release only ever reaches that one, whatever `scope` it names - before, a subagent's
         release without `scope` (`task` by default) deleted the task VM of its main session in the middle of its jobs.
-        The task VM stays while another session of the task has a job running in it (`_held_by`): the answer is
-        `released: false` with `in_use`; a running job of another session is never ended by a release. The check runs
+        The task VM stays while another session holds it (`_held_by`: a job of another live session, a tool call in
+        progress, a job from before a restart while another live main session exists): the answer is `released: false`
+        with `in_use` (log `release_refused ... holders=<n>`); a running job of another session is never ended by a
+        release. The check runs
         under the VM's lock in `_delete` (`keep`), so a job or call that begins between the check and the deletion is
         seen."""
         own = session.id if session.parent_id is not None or params.get("scope", "task") == "session" else None
@@ -1506,7 +1509,8 @@ class WorkVms:
     async def _held_by(self, vm: WorkVm, session: LocalSession) -> set[str]:
         """What holds the VM for another session now (called under the VM's lock): a tool call in progress (`call`),
         and every job running in the VM's job list that belongs to another live session (its run) or that this daemon
-        did not start - a job from before a restart - while another live session of the task exists (`job:<id>`). A
+        did not start - a job from before a restart - while another live main session of the task exists (`job:<id>`;
+        a subagent never works in the task VM). A
         list that cannot be read keeps every run of another session: nothing is ended on a guess."""
         holders = {"call"} if self.calls[vm.id] else set()
         if vm.state != "running":
@@ -1519,7 +1523,7 @@ class WorkVms:
         for job_id in sorted(running):
             owner = known.get(job_id)
             if owner is None:
-                if await records.active_sessions(self.deps.db, vm.task_id, except_id=session.id):
+                if await records.live_main_sessions(self.deps.db, vm.task_id, except_id=session.id):
                     holders.add(f"job:{job_id}")
             elif owner != session.id and await records.session_live(self.deps.db, owner):
                 holders.add(owner)

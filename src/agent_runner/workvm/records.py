@@ -375,6 +375,18 @@ async def working_sessions(db: Any, task_id: str, *, session_id: str | None = No
     return int(rows[0]["n"])
 
 
+async def live_main_sessions(db: Any, task_id: str, *, except_id: str) -> int:
+    """Main sessions (no parent) of the task on this device, other than `except_id`, that are not final: only they can
+    work in the task VM (a subagent works in its own session VM)."""
+    rows = await _rows(
+        db,
+        "SELECT count(*) AS n FROM runner.session WHERE task_id = %s AND parent_id IS NULL"
+        " AND state NOT IN ('stopped', 'failed') AND id <> %s",
+        (task_id, except_id),
+    )
+    return int(rows[0]["n"])
+
+
 async def active_sessions(db: Any, task_id: str, *, except_id: str | None = None) -> int:
     """Sessions of the task on this device that are not final (`stopped`, `failed`)."""
     rows = await _rows(

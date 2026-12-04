@@ -47,8 +47,10 @@ time, lifetime, capacity, monitoring; (c) browser and web search; (d) web views,
   follows); then `timeout` (`retryable:true`).
 - `workvm.release` deletes the VM (`limactl delete -f`), its jobs and its mirror. A subagent's release reaches only
   its own `session` VM, whatever `scope` it names (it never works in the task VM). The task VM stays while another
-  session of the task has a job running in it: the answer is `{released: false, workvm_id, in_use: true}` (log
-  `runner.workvm release_refused ... cause=in_use`). A job still running when its VM is deleted or stopped ends
+  session holds it - a job of another live session, a tool call in progress, or a job the runner did not start
+  (one from before its restart) while another live main session of the task exists; checked under the VM's lock -
+  and the answer is `{released: false, workvm_id, in_use: true}` (log `runner.workvm release_refused ...
+  cause=in_use holders=<n>`). A job still running when its VM is deleted or stopped ends
   `lost`; its `workvm_output` / `workvm_kill` answer `not_found` naming the VM, the reason and, for a release, the
   releasing session (log `runner.workvm job_lost job_id= workvm_id= action= reason= [by=]`).
 - Audit: the operation record itself (`op.registered`, transitions) – request, release; the runner adds the hub
