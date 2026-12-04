@@ -150,6 +150,7 @@ FEATURES = (
     "github.identities",
     "subscriptions",
     "subscriptions.parallel",
+    "task.model",
 )
 
 
