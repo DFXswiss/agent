@@ -58,7 +58,14 @@ from agent_runner.crypto.wrap import unwrap_key, verify_wrap
 from agent_runner.orgs import audit
 from agent_runner.orgs.book import OrgBook
 from agent_runner.orgs.db import session
-from agent_runner.orgs.keys import FORMER_AGENT, drop_former_above, held_slots, newest_held, store_scope_key
+from agent_runner.orgs.keys import (
+    FORMER_AGENT,
+    drop_former_above,
+    held_slots,
+    newest_held,
+    store_scope_key,
+    within_bound,
+)
 from agent_runner.reconcile import logs, wire
 from agent_runner.reconcile.engine import Run
 
@@ -247,12 +254,15 @@ async def _store(
     newest: dict[str, int],
 ) -> bool:
     """Store a checked key; False for a former agent's key of a slot held already (remembered, not checked again in
-    this daemon). A key of another source replaces a former agent's key of its slot (`provisional`)."""
+    this daemon) and for one whose bound dropped since the run read it (`within_bound`, judged again in the next
+    run). A key of another source replaces a former agent's key of its slot (`provisional`)."""
     slot, key, source = checked
     if source == FORMER_AGENT and slot in held:
         run.book.remember_refusal(("kept", *fingerprint))
         return False
     async with conn.transaction():
+        if source == FORMER_AGENT and not await within_bound(conn, slot):
+            return False
         await store_scope_key(conn, run.sync.storage_key, slot, key, source=source)
     held.add(slot)
     (provisional.add if source == FORMER_AGENT else provisional.discard)(slot)

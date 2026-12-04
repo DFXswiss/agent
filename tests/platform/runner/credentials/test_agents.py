@@ -19,6 +19,7 @@ from agent_runner.crypto.log import vectors as v
 from agent_runner.orgs.book import book_for
 from agent_runner.orgs.db import session
 from agent_runner.orgs.keys import FORMER_AGENT, held_slots, store_scope_key
+from agent_runner.reconcile import wraps
 
 from ..reconcile.rig import World, wrap_for
 from .kit import ALICE, Env, github_body, kit_env, make_record, pid, world_with_users
@@ -180,5 +181,34 @@ def test_a_former_agents_key_above_the_readers_epochs_is_deleted_before_it_is_wr
             assert await held(env) == [(2, "former_agent"), (3, "wrap")]
             async with session(env.pool) as conn:
                 assert plan._cred_owners(run.book, await held_slots(conn))[ALICE] == [3]
+
+    asyncio.run(main())
+
+
+def test_a_former_agents_key_is_stored_only_within_the_bound_read_at_the_store(store_dsn: str) -> None:
+    """The bound a run read at its start may have dropped before a former agent's key is stored (another step dropped
+    the key that raised it): the store reads it again and keeps no key above it; the wrap is judged in the next run."""
+    world = agent_world(lambda log: log.add("remove", "alice", subject=pid("bot")))
+    world.wraps.append(wrap_for("alice", "cred", ALICE, 3))
+
+    async def main() -> None:
+        async with kit_env(store_dsn, world) as env:
+            run = await env.verify_logs()
+            stale = {ALICE: 6}  # what the run read before the key of epoch 6 went
+            async with session(env.pool) as conn:
+                stored = [
+                    await wraps._store(
+                        run,
+                        conn,
+                        (("cred", ALICE, epoch), bytes(32), FORMER_AGENT),
+                        fingerprint=("wrap", epoch),
+                        held=set(),
+                        provisional=set(),
+                        newest=stale,
+                    )
+                    for epoch in (5, 2)
+                ]
+            assert stored == [False, True]
+            assert await held(env) == [(2, "former_agent"), (3, "wrap")]
 
     asyncio.run(main())

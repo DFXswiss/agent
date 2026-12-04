@@ -16,6 +16,7 @@ from agent_runner.orgs.keys import (
     held_slots,
     load_scope_key,
     store_scope_key,
+    within_bound,
 )
 
 from ..reconcile.rig import Rig, pid
@@ -81,5 +82,21 @@ def test_a_former_agents_key_above_the_newest_epoch_of_another_source_is_dropped
             # dropping carol's key from the platform key lowers her bound: her former agent's key goes with it
             await drop_platform_creds(conn, [("cred", carol, 5)])
             assert await held_slots(conn) == {("cred", alice, 2), ("cred", alice, 3)}
+
+    asyncio.run(body())
+
+
+def test_the_bound_of_a_former_agents_key_is_read_where_it_is_stored(rig: Rig) -> None:
+    async def body() -> None:
+        async with rig.env() as env, session(env.pool) as conn:
+            alice, bob, sk = pid("alice"), pid("bob"), env.sync.storage_key
+            assert await within_bound(conn, ("cred", alice, 1)) is False  # no key of another source
+            await store_scope_key(conn, sk, ("cred", alice, 3), bytes(32), source=PLATFORM)
+            await store_scope_key(conn, sk, ("cred", bob, 9), bytes(32), source="wrap")
+            await store_scope_key(conn, sk, ("cred", alice, 7), bytes(32), source=FORMER_AGENT)
+            bounds = [await within_bound(conn, ("cred", alice, epoch)) for epoch in (2, 3, 4)]
+            assert bounds == [True, True, False]  # neither bob's key nor a former agent's key raises alice's bound
+            await drop_platform_creds(conn, [("cred", alice, 3)])
+            assert await within_bound(conn, ("cred", alice, 2)) is False
 
     asyncio.run(body())

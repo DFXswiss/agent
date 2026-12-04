@@ -7,7 +7,8 @@ scope or epoch does not open. Keys are opened only into memory, for the duration
 `source` is `wrap` (an unwrapped key wrap, reconcile step 3), `former_agent` (a `CK` wrap a former agent of the owner
 made, kept only for an epoch not above the newest one the device holds from any other source, `newest_held`; a key
 above it, stored before this bound applied or after the bound dropped, is deleted, `drop_former_above`: it opens
-records, nothing new is sealed under it, ADR-082 section 9.5), `package` (an invitation package, org
+records, nothing new is sealed under it, ADR-082 section 9.5; the bound is read again where such a key is stored,
+`within_bound`), `package` (an invitation package, org
 devices, RUN-06) or `platform` (ADR-470: the platform key itself, scope `platform` with the nil scope ID, or a user's
 `CK` that came sealed for the platform key; platform devices only). Such a `CK` keeps the platform device that sealed
 it and the `seq` of that device's certification (`wrapped_by`, `wrapper_seq`), so the device can drop it once that
@@ -107,6 +108,20 @@ async def load_scope_key(
     if row is None:
         return None
     return open_local(storage_key, "scope_key", scope_key_context(scope, scope_id, epoch), bytes(row[0]))
+
+
+async def within_bound(conn: AsyncConnection[Any], slot: Slot) -> bool:
+    """Whether a key of source `FORMER_AGENT` for `slot` is within its bound now: the device holds a key of the same
+    scope ID from another source at an epoch not below it. The key found is locked (`FOR SHARE`) until the transaction
+    ends, so `drop_platform_creds` in another transaction either waits for the key stored in this one (and its
+    `drop_former_above` sees it) or has lowered the bound before this reads it."""
+    scope, scope_id, epoch = slot
+    cur = await conn.execute(
+        "SELECT 1 FROM runner.scope_key WHERE scope = %s AND scope_id = %s AND source <> %s AND epoch >= %s"
+        " LIMIT 1 FOR SHARE",
+        (scope, scope_id, FORMER_AGENT, epoch),
+    )
+    return await cur.fetchone() is not None
 
 
 async def newest_held(conn: AsyncConnection[Any], scope: str) -> dict[str, int]:
