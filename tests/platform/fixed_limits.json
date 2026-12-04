@@ -410,7 +410,8 @@
    "MAX_POINTER_LENGTH": "size"
   },
   "src/agent_hub/http/limits.py": {
-   "MAX_BUCKETS": "rate"
+   "MAX_BUCKETS": "rate",
+   "MAX_STREAMS_PER_USER": "rate"
   },
   "src/agent_hub/http/readlog.py": {
    "MAX_KEYS": "answer"

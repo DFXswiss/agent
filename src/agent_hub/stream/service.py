@@ -45,7 +45,7 @@ from agent_hub.errors import HubError
 from agent_hub.events import watched as watched_kinds
 from agent_hub.events.notify import Appended
 from agent_hub.http.context import HubContext
-from agent_hub.http.limits import STREAMS_PER_USER
+from agent_hub.http.limits import MAX_STREAMS_PER_USER
 from agent_hub.stream import browser, presence
 from agent_hub.stream.bus import Bus, BusMessage, Connect, encode
 from agent_hub.stream.publish import BROWSER_LIVE_REF, CLOSE_KEYS, LIVE, Audience, Published, hint
@@ -350,9 +350,9 @@ class StreamService:
             await self._sync(set(self.browser_watchers), sweep=True)
 
     async def open_browser(self, user_id: UUID, query: StreamQuery, key_id: str | None = None) -> BrowserStream:
-        """Check the rights and the number of the user's open streams (`agent_hub.http.limits.STREAMS_PER_USER`),
-        register the stream and queue its opening frames (`HubError` before streaming); `key_id` is the key that signed
-        the request (its revocation ends the stream)."""
+        """Check the rights and the number of the user's open streams
+        (`agent_hub.http.limits.MAX_STREAMS_PER_USER`), register the stream and queue its opening frames (`HubError`
+        before streaming); `key_id` is the key that signed the request (its revocation ends the stream)."""
         if self.closing:
             raise HubError("unavailable")
         scopes, watched = await asyncio.to_thread(self._transaction, self._rights, query.org, user_id, query.sessions)
@@ -360,8 +360,8 @@ class StreamService:
             raise HubError("not_found")
         if self.is_closing():  # the hub began to shut down during the read: never register after `close_all`
             raise HubError("unavailable")
-        if len(self.by_user.get(user_id, ())) >= STREAMS_PER_USER:  # counted here, with no await before `_add`
-            # a stream whose client is gone ends at its next heartbeat at the latest
+        if len(self.by_user.get(user_id, ())) >= MAX_STREAMS_PER_USER:
+            # counted with no await before `_add`; a stream whose client is gone ends at its next heartbeat at the latest
             raise HubError("rate_limited", headers={"Retry-After": str(max(1, math.ceil(self.heartbeat_seconds)))})
         stream = BrowserStream(user_id, query, scopes, buffer=self.buffer, key_id=key_id, browsers=query.browsers)
         self._add(stream)

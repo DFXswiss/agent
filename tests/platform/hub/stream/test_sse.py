@@ -11,7 +11,7 @@ from typing import Any
 import httpx
 import pytest
 
-from agent_hub.http.limits import STREAMS_PER_USER
+from agent_hub.http.limits import MAX_STREAMS_PER_USER
 from agent_hub.stream import sse
 from agent_hub.stream.publish import Audience, Published, publish
 from tests.platform.hub.conftest import HubHarness
@@ -384,13 +384,14 @@ def test_a_closing_hub_refuses_new_streams(scene: Scene, live: LiveHub) -> None:
 def test_the_open_streams_of_one_user_are_bounded(scene: Scene, live: LiveHub) -> None:
     key = _key(scene.reader)
     user = uuid.UUID(scene.reader.id)
-    streams = [live.stream(key, org=scene.org) for _ in range(STREAMS_PER_USER)]
-    assert [stream.frame().event for stream in streams] == ["hello"] * STREAMS_PER_USER  # type: ignore[union-attr]
+    bound = MAX_STREAMS_PER_USER
+    streams = [live.stream(key, org=scene.org) for _ in range(bound)]
+    assert [stream.frame().event for stream in streams] == ["hello"] * bound  # type: ignore[union-attr]
     with pytest.raises(Refused) as refused:
         live.stream(key, org=scene.org)
     assert (refused.value.status, refused.value.body) == (429, {"error": "rate_limited"})
     assert refused.value.headers["retry-after"] == "15"  # the heartbeat period (sse.HEARTBEAT_SECONDS)
-    assert len(live.service.by_user[user]) == STREAMS_PER_USER
+    assert len(live.service.by_user[user]) == bound
     live.service.heartbeat_seconds = 0.2  # a fraction of a second still waits one whole second
     with pytest.raises(Refused) as again:
         live.stream(key, org=scene.org)
@@ -398,12 +399,12 @@ def test_the_open_streams_of_one_user_are_bounded(scene: Scene, live: LiveHub) -
     other = live.stream(_key(scene.writer), org=scene.org)  # another member of the org keeps opening streams
     assert other.frame().event == "hello"  # type: ignore[union-attr]
     streams[0].close()  # an ended stream frees its place
-    assert wait_for(lambda: len(live.service.by_user.get(user, ())) < STREAMS_PER_USER)
+    assert wait_for(lambda: len(live.service.by_user.get(user, ())) < bound)
     reopened = live.stream(key, org=scene.org)
     assert reopened.frame().event == "hello"  # type: ignore[union-attr]
     _post_wg(scene)
     held = [*streams[1:], reopened]
-    assert [stream.frame().event for stream in held] == ["event"] * STREAMS_PER_USER  # type: ignore[union-attr]
+    assert [stream.frame().event for stream in held] == ["event"] * bound  # type: ignore[union-attr]
 
 
 def test_query_parser() -> None:
