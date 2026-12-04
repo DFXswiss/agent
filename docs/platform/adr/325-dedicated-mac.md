@@ -205,7 +205,8 @@ The box becomes `free` only when all of these hold, else it stays `failed` with 
 - the box's **generation** (`/var/db/agent-mac/generation`, a random value the bootstrap package writes once at the
   first boot) is new;
 - no account but `agentctl` and Apple's own exists, `/workspace` does not exist, and the helper answers its
-  `selftest`.
+  `selftest`;
+- no listener of Screen Sharing (port 5900) is bound to an address other than the box's loopback.
 
 ### 8. Network of a box
 Like a work VM, a box reaches the internet only through the controller's Cloudflare tunnel, never with the site's

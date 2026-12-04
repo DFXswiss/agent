@@ -52,7 +52,7 @@ class FakeControl:
         return KEY
 
     async def probe(self, box: Any, host_key: str) -> Probe:
-        return Probe("0000aaaa-0000-0000-0000-000000000001", tuple(FakeControl.extra), False, True)
+        return Probe("0000aaaa-0000-0000-0000-000000000001", tuple(FakeControl.extra), False, True, True)
 
     def shell(self, box: Any) -> Any:
         return None

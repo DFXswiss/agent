@@ -9,9 +9,9 @@ verification). Strict host-key checking, no agent, no forwarding, batch mode.
   unchanged): `workvm-job` of the box's bootstrap package speaks the protocol of the work VM's helper and runs every
   command as the allocation's account (`/var/db/agent-mac/account`).
 - `SshControl` uses the box helper `/usr/local/sbin/agent-mac`: `probe` (one JSON line: `generation`, `accounts`,
-  `workspace`, `helper`), `account-add NAME` (`{"ok":true}`: a fresh administrator, `/workspace` owned by it), and reads
-  the host key with `ssh-keyscan`. Every answer is untrusted: bounded, one closed JSON object, anything else is
-  `mac_answer_invalid`.
+  `workspace`, `helper`, `screen_local`), `account-add NAME` (`{"ok":true}`: a fresh administrator, `/workspace`
+  owned by it), and reads the host key with `ssh-keyscan`. Every answer is untrusted: bounded, one closed JSON
+  object, anything else is `mac_answer_invalid`.
 """
 
 from __future__ import annotations
@@ -56,6 +56,8 @@ class Probe:
     accounts: tuple[str, ...]
     workspace: bool
     helper: bool
+    screen_local: bool
+    """No listener of Screen Sharing on an address other than the box's loopback."""
 
 
 def ssh_argv(box: Box, key: Path, known_hosts: Path, argv: Sequence[str]) -> list[str]:
@@ -192,7 +194,7 @@ def _json_object(result: ShellResult) -> dict[str, Any]:
 def parse_probe(result: ShellResult) -> Probe:
     """The `agent-mac probe` answer, checked against its closed shape."""
     found = _json_object(result)
-    if set(found) != {"generation", "accounts", "workspace", "helper"}:
+    if set(found) != {"generation", "accounts", "workspace", "helper", "screen_local"}:
         raise MacError("mac_answer_invalid")
     generation, accounts = found["generation"], found["accounts"]
     if not isinstance(generation, str) or GENERATION_RE.fullmatch(generation) is None:
@@ -201,9 +203,9 @@ def parse_probe(result: ShellResult) -> Probe:
         raise MacError("mac_answer_invalid")
     if not all(isinstance(name, str) and ACCOUNT_RE.fullmatch(name) for name in accounts):
         raise MacError("mac_answer_invalid")
-    if not isinstance(found["workspace"], bool) or not isinstance(found["helper"], bool):
+    if not all(isinstance(found[key], bool) for key in ("workspace", "helper", "screen_local")):
         raise MacError("mac_answer_invalid")
-    return Probe(generation, tuple(sorted(accounts)), found["workspace"], found["helper"])
+    return Probe(generation, tuple(sorted(accounts)), found["workspace"], found["helper"], found["screen_local"])
 
 
 def parse_host_key(text: str) -> str:
