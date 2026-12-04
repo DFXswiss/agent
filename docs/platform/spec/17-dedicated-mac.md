@@ -142,7 +142,9 @@ physical Mac mini of a stock of boxes the operator released for it. This chapter
   of the running erase, whatever its state. The MDM erase confirms once `EraseDevice` is acknowledged and the box
   enrolled again after it (also while the package is pending or when it fails); the DFU restore confirms when
   `cfgutil restore` ended with exit 0 (whatever the MDM follow-up answers). An MDM erase that waits on a Setup Assistant
-  pane is not confirmed yet: `agent-runner mac ready` of a box in `setup` asks the MDM again after the click. `ready`
+  pane is not confirmed yet: `agent-runner mac ready` of a box in `setup` asks the MDM again after the click; when the
+  MDM confirms the erase but the set-up is not finished (the agent package), the box goes back to `erasing`
+  (`runner.mac erase_continued`) and the erase pass finishes and verifies it. `ready`
   verifies a box in `setup` or `failed` only when every allocation of the box was followed by an erase with
   `confirmed_at` that started at or after its release (a box never assigned needs none); otherwise the box keeps its
   state with the problem "no erase confirmed by its source since the last task: run agent-runner mac erase <box>" and

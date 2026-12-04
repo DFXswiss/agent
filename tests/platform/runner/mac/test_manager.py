@@ -588,6 +588,29 @@ def test_ready_frees_a_used_box_only_after_an_erase_confirmed_by_its_source(worl
     assert sum(line.startswith("runner.mac erased box=mini-01") for line in world.logs) == 1
 
 
+def test_ready_hands_a_confirmed_erase_with_a_pending_package_to_the_erase_pass(world: MacWorld) -> None:
+    world.add("mini-01")
+    original = world.erasers["mdm"].status
+
+    async def pending(box: Any) -> Status:
+        return Status("running", "installing the agent package", confirmed=True)
+
+    async def body(macs: Macs) -> tuple[str, list[str]]:
+        await ask(macs)
+        world.erasers["mdm"].script = {"mini-01": ["setup"]}
+        await macs.release(session(), {})
+        assert await macs.erase_pass() == []
+        world.erasers["mdm"].status = pending  # type: ignore[method-assign]
+        state = (await macs.ready("mini-01")).state  # enrolled again after the click, the package not yet there
+        world.erasers["mdm"].status = original  # type: ignore[method-assign]
+        world.erasers["mdm"].script = {"mini-01": ["done"]}
+        return state, await macs.erase_pass()
+
+    assert world.run(body) == ("erasing", ["mini-01"])
+    assert confirmed(world) == [("erased", True)]
+    assert "runner.mac erase_continued box=mini-01" in world.logs
+
+
 def test_ready_after_a_restore_does_not_ask_again(world: MacWorld) -> None:
     world.add("mini-01", method="restore")
 

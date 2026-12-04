@@ -6,6 +6,8 @@
 -- suffice. NULL: not confirmed (an erase that never started, failed or still runs).
 --
 -- Rows written before this column stay NULL: whether their source confirmed them was not recorded. A used box that
--- waits in `setup` or `failed` at the upgrade is therefore erased again (`mac erase` or `mac restore`) before
--- `mac ready` frees it; a box that was never assigned and every box the erase pass frees are not affected.
+-- waits in `failed` at the upgrade, or in `setup` after a DFU restore, is therefore erased again (`mac erase` or
+-- `mac restore`) before `mac ready` frees it. A used box that waits in `setup` on an MDM erase keeps its open erase,
+-- and `mac ready` asks the MDM for the confirmation; a box that was never assigned and every box the erase pass frees
+-- are not affected.
 ALTER TABLE runner.mac_erase ADD COLUMN confirmed_at timestamptz;

@@ -474,19 +474,29 @@ class Macs:
         self.deps.log(f"runner.mac erased box={box.name} seconds={'-' if seconds is None else seconds}")
         return True
 
-    async def _confirm(self, box: Box) -> None:
+    async def _confirm(self, box: Box) -> bool:
         """An MDM erase that waited for a click in Setup Assistant: the MDM confirms the erase only once it sees the
-        box enroll again, which the click allows. Ask it again; a DFU restore confirmed its erase when it ended."""
+        box enroll again, which the click allows. Ask it again; a DFU restore confirmed its erase when it ended. A
+        confirmed erase whose set-up is not finished yet (the agent package) goes back to `erasing`, so the erase
+        pass follows it to the end and verifies the box: True."""
         row = await records.open_erase(self.deps.db, box.id)
         if row is None or row["confirmed_at"] is not None or row["method"] != "mdm":
-            return
+            return False
         try:
             status = await self.deps.erasers["mdm"].status(box)
         except Exception as error:  # an MDM that cannot be read confirms nothing; `ready` refuses with the reason
             self.deps.log(f"runner.mac erase_status_failed box={box.name} error={type(error).__name__}")
-            return
-        if status.confirmed:
-            await records.erase_confirmed(self.deps.db, box.id, self.deps.now())
+            return False
+        if not status.confirmed:
+            return False
+        await records.erase_confirmed(self.deps.db, box.id, self.deps.now())
+        if status.state == "done":
+            return False
+        await records.set_box(
+            self.deps.db, box.id, expect=("setup",), state="erasing", state_since=self.deps.now(), problem=None
+        )
+        self.deps.log(f"runner.mac erase_continued box={box.name}")
+        return True
 
     async def ready(self, name: str) -> Box:
         """The operator finished the set-up of a box (a new box, a restore, a failed one checked): verify it. A box
@@ -497,9 +507,9 @@ class Macs:
             raise RunnerError("mac_box_unknown", name)
         if box.state not in ("setup", "failed"):
             raise RunnerError("mac_box_busy", box.state)
-        if box.state == "setup":
-            await self._confirm(box)
-        if await records.erased_since_use(self.deps.db, box.id):
+        if box.state == "setup" and await self._confirm(box):
+            pass  # the erase pass finishes the erase and verifies the box
+        elif await records.erased_since_use(self.deps.db, box.id):
             await self.verify(box)
         else:
             problem = f"no erase confirmed by its source since the last task: run agent-runner mac erase {name}"
