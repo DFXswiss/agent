@@ -362,7 +362,8 @@ def line(device: FakeDevice, prefix: str) -> str:
 
 def test_all_updates_the_device_and_drains_before_the_restart(device: FakeDevice) -> None:
     (device.base / "releases" / OTHER).mkdir()  # an older release that goes at the cleanup
-    assert main(device, "all", "--commit", NEW) == 0
+    (device.base / "releases" / ("d" * 40)).mkdir()  # one named with `--previous`: kept
+    assert main(device, "all", "--commit", NEW, "--previous", "d" * 40) == 0
     assert current(device) == NEW
     assert Path(os.readlink(device.base / "previous")).name == OLD
     assert device.started == NEW
@@ -372,7 +373,7 @@ def test_all_updates_the_device_and_drains_before_the_restart(device: FakeDevice
         "--repo", str(device.base / "repo.git"), "--to", NEW, "--base", f"runner={OLD}", "--extras", "platform,login",
         "--base", f"golden={OLD}", "--base", f"workvm={OLD}", "--json",
     ]  # fmt: skip
-    assert sorted(path.name for path in (device.base / "releases").iterdir()) == [OLD, NEW]
+    assert sorted(path.name for path in (device.base / "releases").iterdir()) == [OLD, NEW, "d" * 40]
     assert not (device.home / ru.STORE_CLONE).exists()  # dropped after the new connection
     words = [" ".join(call[5:8]) if call[0] == "sudo" else " ".join(call[:2]) for call in device.calls]
 
@@ -574,6 +575,13 @@ def test_a_failed_way_back_exits_3(device: FakeDevice, trouble: str, reason: str
         assert main(device, "switch", "--commit", commit) == 3
         assert device.lines[-1] == "release.red phase=switch reason=switch_unfinished exit=3"
         assert device.calls[calls:] == []  # nothing stopped, started or resumed
+    releases = sorted(path.name for path in (device.base / "releases").iterdir())
+    for phase in ("images", "cleanup"):  # no build into an unchecked store, the way back is not removed
+        calls = len(device.calls)
+        assert main(device, phase, "--commit", NEW) == 3
+        assert device.lines[-1] == f"release.red phase={phase} reason=switch_unfinished exit=3"
+        assert not any("build" in call or "rm" in Path(call[5]).name for call in device.calls[calls:])
+    assert sorted(path.name for path in (device.base / "releases").iterdir()) == releases
 
 
 def test_a_finished_switch_leaves_no_record(device: FakeDevice) -> None:

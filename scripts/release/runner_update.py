@@ -771,10 +771,14 @@ def main(argv: Sequence[str], system: System | None = None) -> int:
             switch(device, sha)
             switching, switched = False, True
             previous = device.facts.get("previous", previous)
+        if args.phase in ("images", "cleanup", "all") and (device.conf.base / SWITCH_PENDING).exists():
+            # `current` may name a release nobody checked and `previous` not yet the way back: neither build into its
+            # store nor remove the release the unfinished switch came from
+            raise Red("switch_unfinished", EXIT_BROKEN)
         if args.phase in ("images", "all"):
             images(device, sha)
         if args.phase in ("cleanup", "all"):
-            keep = (sha, active(device), recorded_previous(device), previous)
+            keep = (sha, active(device), recorded_previous(device), previous, args.previous)
             cleanup(device, [name for name in keep if name])
     except Red as red:
         # after a green switch (`all`) the new release runs: never exit 1, which says nothing changed

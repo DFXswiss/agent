@@ -129,7 +129,7 @@ switch (a physical copy with `pg_basebackup`, its time follows the disks). The d
 | `reason=current_not_prepared` | the running release has no `.release-prepared` | `touch` it as the runner account (§2.1 step 1) |
 | `reason=switch_unfinished` (exit 3) | `<base>/.switch-pending`: an earlier switch moved `current` and neither ended green nor went back; the store may still show the old daemon's hub connection | look at the device as for exit 3; once the runner of `current` is known to run with the hub (`agent-runner status` after its start), `operations resume`, point `previous` at the release before, remove `pg.before-release` and `.switch-pending` |
 | `reason=current_not_running` (exit 3) | `current` names the commit, but the daemon does not run or has no hub connection | as exit 3 below |
-| `reason=unexpected_<error>` | a fault of the script or the device | exit 1: nothing switched; exit 3 (during a switch): as exit 3 below |
+| `reason=unexpected_<error>` | a fault of the script or the device | exit 1: nothing switched; exit 3 (during a switch): as exit 3 below; exit 4 (in `all`, after a green switch): the new release runs - run `images` and `cleanup` again on their own |
 | `reason=doctor_failed` (with `doctor_fail=<checks>`) | a `doctor` check fails on the device | fix it as in [runner-installation.md §4](runner-installation.md#4-agent-runner-doctor) |
 | `reason=hub_never_connected` | the running runner never reached the hub | `agent-runner status`, `doctor hub` |
 | `release.drain busy …` | operations still executed when the drain's wait ended | none: they end with `timeout` as before; a longer `DRAIN_WAIT_S` (within the limit of §2) waits for them |
