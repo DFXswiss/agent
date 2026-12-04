@@ -10,8 +10,8 @@ verification). Strict host-key checking, no agent, no forwarding, batch mode.
   command as the allocation's account (`/var/db/agent-mac/account`).
 - `SshControl` uses the box helper `/usr/local/sbin/agent-mac`: `probe` (one JSON line: `generation`, `accounts`,
   `workspace`, `helper`, `screen_local`), `account-add NAME` (`{"ok":true}`: a fresh administrator, `/workspace`
-  owned by it), and reads the host key with `ssh-keyscan`. Every answer is untrusted: bounded, one closed JSON object, anything else is
-  `mac_answer_invalid`.
+  owned by it), and reads the host key with `ssh-keyscan`. Every answer is untrusted: bounded, one closed JSON
+  object, anything else is `mac_answer_invalid`.
 """
 
 from __future__ import annotations
