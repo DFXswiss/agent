@@ -14,6 +14,7 @@ from typing import Any
 
 import psycopg
 import pytest
+from psycopg.rows import dict_row
 from psycopg.types.json import Json, Jsonb
 from psycopg_pool import AsyncConnectionPool, PoolTimeout
 
@@ -249,6 +250,13 @@ async def json_in(conn: Any) -> None:
     assert len((await cur.fetchone())[0]["a"]) == LARGE
 
 
+async def mixed_row_in(conn: Any) -> None:
+    """One row of JSON and text, each below the bound, together above it: one message (review 1 of this change)."""
+    cur = await conn.execute("SELECT jsonb_build_object('a', repeat('x', %s)), repeat('y', %s)", (LARGE // 2,) * 2)
+    row = await cur.fetchone()
+    assert len(row[1]) == LARGE // 2
+
+
 async def json_binary_in(conn: Any) -> None:
     cur = await conn.execute("SELECT json_build_array(repeat('x', %s))", (LARGE,), binary=True)
     assert len((await cur.fetchone())[0][0]) == LARGE
@@ -278,8 +286,8 @@ async def many_out(conn: Any) -> None:
         await cur.executemany("SELECT length(%s::text)", [("m" * (LARGE // 2),), ("n" * (LARGE // 2 + 1),)])
 
 
-WAYS = (row_in, bytes_out, text_out, utf8_text_out, json_out, json_text_out, json_in, json_binary_in, rows_in_parts,
-        rows_one_by_one, named_cursor, many_out)  # fmt: skip
+WAYS = (row_in, bytes_out, text_out, utf8_text_out, json_out, json_text_out, json_in, mixed_row_in, json_binary_in,
+        rows_in_parts, rows_one_by_one, named_cursor, many_out)  # fmt: skip
 
 
 def test_a_connection_that_carried_a_large_message_is_retired_and_replaced(store_dsn: str) -> None:
@@ -324,7 +332,11 @@ def test_a_statement_below_the_bound_and_a_foreign_connection_keep_their_connect
                 cur = await conn.execute(two, (LARGE // 4,) * 2)
                 row = await cur.fetchone()
                 assert row is not None
-                assert len(row[0]) == 2  # a JSON value below the bound
+                assert len(row[0]) == 2  # a JSON array below the bound, its strings not counted twice
+                async with conn.cursor(row_factory=dict_row) as named:
+                    both = "SELECT jsonb_build_object('a', repeat('x', %s)) AS j, repeat('y', %s) AS t"
+                    await named.execute(both, (LARGE // 4,) * 2)
+                    assert set((await named.fetchall())[0]) == {"j", "t"}  # rows by name, still below the bound
                 assert conn.largest < LARGE
                 await (await conn.execute("SELECT pg_backend_pid()")).fetchone()
             async with pool.connection() as conn:

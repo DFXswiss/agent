@@ -82,6 +82,7 @@ def memory_bytes(
     path: str = STATM,
     page_size: Callable[[], int] = lambda: os.sysconf("SC_PAGE_SIZE"),
 ) -> int | None:
-    """The memory this process costs its device now (module docstring)."""
-    found = footprint_bytes(library)
-    return statm_bytes(path, page_size) if found is None else found
+    """The memory this process costs its device now (module docstring). `/proc` first: only a system without it
+    (macOS) loads the C library, whose lookup on Linux would start `ldconfig` in a subprocess."""
+    found = statm_bytes(path, page_size)
+    return footprint_bytes(library) if found is None else found

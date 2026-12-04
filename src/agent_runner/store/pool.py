@@ -28,11 +28,11 @@
   held 5.8 GiB after 2 h 38 min, and every `fork` and the event loop stalled with it. Every connection of the pool
   therefore knows the largest message it carried (`SizedConnection`): one way the parameters of a statement, which go
   out as one message (their text and byte values and the JSON written), the other way each row it fetched, which
-  comes in as one message (its text and byte values), and each JSON value it read (`SizedCursor`,
-  `SizedServerCursor`, the JSON adapters of `configure`). Text counts in UTF-8 bytes. A connection that carried a
-  message of more than `LARGE_MESSAGE_BYTES` is retired when it comes back (`StorePool.putconn`): the pool closes it
-  like an expired one and opens a fresh one in its place, so what the pool holds stays bounded by its size times
-  that bound. The count of retired connections is `PoolStats.retired` (metric
+  comes in as one message (its text and byte values, and for each JSON column at most the largest JSON value the
+  fetch read; `SizedCursor`, `SizedServerCursor`, the JSON adapters of `configure`). Text counts in UTF-8 bytes. A
+  connection that carried a message of more than `LARGE_MESSAGE_BYTES` is retired when it comes back
+  (`StorePool.putconn`): the pool closes it like an expired one and opens a fresh one in its place, so what the pool
+  holds stays bounded by its size times that bound. The count of retired connections is `PoolStats.retired` (metric
   `agent_runner_store_connections_retired_total`).
 
 `stats(pool)` names the connections in use, idle and waiting per pool (metrics `agent_runner_store_connections`,
@@ -42,7 +42,7 @@
 from __future__ import annotations
 
 import os
-from collections.abc import AsyncIterator, Iterable
+from collections.abc import AsyncIterator, Iterable, Sequence
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from typing import Any
@@ -136,6 +136,8 @@ class SizedConnection(psycopg.AsyncConnection[Any]):
     """The largest message the connection carried either way since it was opened."""
     current: int = 0
     """The statement being sent so far (`note`; it counts once it is sent, `settle`)."""
+    json_read: int = 0
+    """The largest JSON value read by the fetch under way (`read_json`; taken into its rows by `_received`)."""
 
     def note(self, size: int) -> None:
         """Part of the statement being sent (its parameters go out as one message)."""
@@ -147,8 +149,16 @@ class SizedConnection(psycopg.AsyncConnection[Any]):
         self.current = 0
 
     def saw(self, size: int) -> None:
-        """One message that came in: a row, or a JSON value of one."""
+        """One message that came in: a row."""
         self.largest = max(self.largest, size)
+
+    def read_json(self, size: int) -> None:
+        """One JSON value of a row being fetched."""
+        self.json_read = max(self.json_read, size)
+
+
+JSON_TYPES = frozenset({114, 3802})
+"""The type OIDs of `json` and `jsonb`."""
 
 
 def _sending(cursor: Any, size: int, sent: bool) -> None:
@@ -159,10 +169,34 @@ def _sending(cursor: Any, size: int, sent: bool) -> None:
             connection.settle()
 
 
-def _received(cursor: Any, rows: Iterable[Any]) -> None:
+def _receiving(cursor: Any) -> None:
+    """A fetch begins: the JSON it reads counts for its own rows only."""
     connection = cursor.connection
     if isinstance(connection, SizedConnection):
-        connection.saw(max((carried(row) for row in rows), default=0))
+        connection.json_read = 0
+
+
+def _plain(row: Any, json_at: set[int], json_names: set[str]) -> int:
+    """The text and byte values of a row outside its JSON columns (those count as read, `_received`)."""
+    if not json_at:
+        return carried(row)
+    if isinstance(row, dict):
+        return carried({key: value for key, value in row.items() if key not in json_names})
+    return carried([value for at, value in enumerate(row) if at not in json_at])
+
+
+def _received(cursor: Any, rows: Sequence[Any]) -> None:
+    """The fetched rows, each one message: its text and byte values outside its JSON columns, and for each JSON
+    column at most the largest JSON value of the fetch (the parsed JSON is not measured again; an upper bound for a
+    row with several JSON values)."""
+    connection = cursor.connection
+    if isinstance(connection, SizedConnection) and rows:
+        columns = cursor.description or ()
+        json_at = {at for at, column in enumerate(columns) if column.type_code in JSON_TYPES}
+        json_names = {columns[at].name for at in json_at}
+        json_part = len(json_at) * connection.json_read
+        connection.saw(max(_plain(row, json_at, json_names) for row in rows) + json_part)
+        connection.json_read = 0
 
 
 class _Sized:
@@ -188,21 +222,25 @@ class _Sized:
             _sending(self, 0, sent=True)
 
     async def fetchone(self) -> Any:
+        _receiving(self)
         row = await super().fetchone()  # type: ignore[misc]
         _received(self, () if row is None else (row,))
         return row
 
     async def fetchmany(self, size: int = 0) -> list[Any]:
+        _receiving(self)
         rows = await super().fetchmany(size)  # type: ignore[misc]
         _received(self, rows)
         return rows  # type: ignore[no-any-return]
 
     async def fetchall(self) -> list[Any]:
+        _receiving(self)
         rows = await super().fetchall()  # type: ignore[misc]
         _received(self, rows)
         return rows  # type: ignore[no-any-return]
 
     async def __anext__(self) -> Any:
+        _receiving(self)
         row = await super().__anext__()  # type: ignore[misc]
         _received(self, (row,))
         return row
@@ -217,12 +255,12 @@ class SizedServerCursor(_Sized, AsyncServerCursor[Any]):
 
 
 def _counted(connection: Any, data: Any, sent: bool) -> None:
-    """The bytes of one JSON value written into the statement being sent, or read from a row."""
+    """The bytes of one JSON value written into the statement being sent, or read from a row being fetched."""
     if isinstance(connection, SizedConnection) and data is not None:
         if sent:
             connection.note(len(data))
         else:
-            connection.saw(len(data))
+            connection.read_json(len(data))
 
 
 class _SizedDump:
