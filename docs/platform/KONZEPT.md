@@ -379,7 +379,9 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
 - **Bezug:** ergänzt [Grundprinzip](#k-gp) (Einstieg ohne Konfiguration), [§4 Punkt 2](#k-4-b2) und
   [Idee 34](#k-idee-34).
 - **Umsetzung:** gebaut – [ADR-056](adr/056-delegated-agent-access.md) (KOR-24), Anleitung [guide.md](../../src/agent_platform/guide.md) (ausgeliefert als
-  `https://agent.dfx.swiss/agents.md`, ADR-492).
+  `https://agent.dfx.swiss/agents.md`, ADR-492). **Geändert durch [E-55](#e-55)** (2026-12-04): Der Nutzer legt nur
+  eine Anmeldemethode seiner Wahl an – Passkey (empfohlen), E-Mail und Passwort oder einen eigenen Schlüssel –, alles
+  andere richtet sein KI-Agent ein ([ADR-563](adr/563-one-account-model.md) §1; offen bis AUTH-04 und AUTH-05).
 
 <a id="e-04"></a>
 
@@ -520,7 +522,10 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   beim registrieren scheitern mit klarem Hinweis: Du brauchst einen PAsskey der PRF unterstützt. Hinweis: Bitwarden
   unterstützt kein PRF.“
 - **Bezug:** präzisiert [§1 Punkt 3](#k-1-b3) und [Idee 30](#k-idee-30).
-- **Umsetzung:** gebaut – [ADR-055](adr/055-registration-without-recovery-code-step.md) (KOR-22).
+- **Umsetzung:** **ersetzt durch [E-55](#e-55)** (2026-12-04): Ein Passkey ohne PRF wird nicht mehr abgewiesen; bei
+  Registrierung und Anmeldung erscheint ein Hinweis, der den Ablauf nicht blockiert, und die Daten öffnet eine
+  Passphrase ([ADR-563](adr/563-one-account-model.md) §6). Bis AUTH-06 gebaut ist, gilt der gebaute Stand –
+  [ADR-055](adr/055-registration-without-recovery-code-step.md) (KOR-22).
 
 <a id="e-13"></a>
 
@@ -732,7 +737,13 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
 - **Bezug:** verschärft [E-04](#e-04); [E-12](#e-12) gilt weiter für die Registrierung eines Menschen im Browser;
   ändert [A3](#a-3) (Koppeln und Ersetzen nur mit Passkey-Geste gilt für das Konto eines Menschen) und ergänzt
   [Idee 34](#k-idee-34).
-- **Umsetzung:** gebaut – [ADR-071](adr/071-agent-own-account.md) (KOR-62).
+- **Umsetzung:** gebaut – [ADR-071](adr/071-agent-own-account.md) (KOR-62). **Neu gefasst durch [E-55](#e-55)**
+  (2026-12-04): Jedes Konto kann alles ohne Passkey und ohne Browser; es gibt kein „Konto ohne Mensch“ mehr, sondern
+  Konten mit Anmeldemethoden. Das Konto, das ein Agent mit einer Einladung selbst anlegt, ist ein gewöhnliches Konto mit
+  der Methode Public Key; einen neuen Hauptorchestrator bestätigt jedes Konto mit einer seiner Anmeldemethoden, nie mit
+  dem delegierten Schlüssel allein ([ADR-563](adr/563-one-account-model.md) §10; offen bis AUTH-07). Der Satz „In das
+  bestehende Konto eines Menschen gelangt ein Agent nur mit dessen Zustimmung“ lautet damit: Ein delegierter Agent
+  kommt in ein Konto nur mit einer frischen Bestätigung durch eine Anmeldemethode dieses Kontos.
 
 <a id="e-28"></a>
 
@@ -978,7 +989,11 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   Die Plattform umgeht nie eine Prüfung.
 - **Umsetzung:** teils – Live-Bild mit Klickweitergabe für die Abo-Anmeldung (KOR-73); echte VNC-Verbindung zur
   Anmelde- und Browser-Sandbox für die eigene Identität des Inhabers über das Agentenwerkzeug
-  ([ADR-106](adr/106-vnc-when-a-human-is-needed.md)); die Fernsteuerung direkt auf agent.dfx.swiss folgt.
+  ([ADR-106](adr/106-vnc-when-a-human-is-needed.md)); die Fernsteuerung direkt auf agent.dfx.swiss folgt. **Neu
+  gefasst durch [E-55](#e-55)** (2026-12-04): Die Regel gilt für den handelnden Client, nicht für eine Art von Konto –
+  die Prüfung löst der Inhaber des Kontos in einem Client, den er selbst bedient, mit welcher Anmeldemethode auch
+  immer; ein delegierter Agentenschlüssel übernimmt nie die Fernsteuerung
+  ([ADR-563](adr/563-one-account-model.md) §10.5).
 
 <a id="e-40"></a>
 
@@ -1212,7 +1227,11 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   Menschen, das nie ein Agent übernimmt ([E-39](#e-39)).
 - **Umsetzung:** teils – die Funktionsgleichheit ist gebaut ([ADR-056](adr/056-delegated-agent-access.md),
   `agent_hub/agents/scope.py`, [agent-parity.md](agent-parity.md)); zwei ungeschriebene Ungleichbehandlungen stehen
-  unter [Offene Abweichungen](#d-offen).
+  unter [Offene Abweichungen](#d-offen). **Die geschriebenen Ausnahmen sind durch [E-55](#e-55) neu gefasst**
+  (2026-12-04, [ADR-563](adr/563-one-account-model.md) §10.5): (a) eine WebAuthn-Zeremonie braucht einen
+  Authenticator – eine Eigenschaft der Methode Passkey, nicht einer Art von Konto; (b) einen neuen Hauptorchestrator
+  bestätigt eine frische Bestätigung mit einer Anmeldemethode des Kontos, nie der delegierte Schlüssel allein; (c) eine
+  Prüfung für Menschen löst der Inhaber in einem Client, den er selbst bedient, nie ein delegierter Agentenschlüssel.
 
 <a id="e-50"></a>
 
@@ -1360,6 +1379,65 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   die aus bleiben.
 - **Umsetzung:** gebaut – [ADR-552](adr/552-tests-of-public-repositories-run-on-github-actions.md).
 
+<a id="e-55"></a>
+
+### E-55 – Ein Kontomodell: drei gleichberechtigte Anmeldemethoden, keine Unterscheidung von Mensch und Agent
+
+- **Datum:** 2026-12-04
+- **Regel:** Jedes Konto hat genau eine kryptografische Identität und nutzt drei gleichberechtigte, eigenständige
+  Anmeldemethoden für Registrierung, Anmeldung, Verwaltung seiner Zugänge und Wiederherstellung: E-Mail und Passwort
+  (ohne Magic Link und ohne Einmalcode bei der Anmeldung), Public Key (ein eigener Schlüssel, auch im Browser) und
+  Passkey (stets vorgeschlagen und als besonders sicher gekennzeichnet; mit PRF ohne weitere Eingabe, ohne PRF mit
+  einer Passphrase und einem Hinweis, der den Ablauf nicht blockiert). Jede Methode schützt dieselbe Identität; keine
+  ist Voraussetzung einer anderen, und die Wahl ändert weder Funktionen noch Rollen, Rechte oder API-Zugriff. Eine
+  Unterscheidung zwischen Konten von Menschen und Konten von Agenten gibt es nirgends: weder im Frontend noch in der
+  API, im Datenmodell, in Verträgen, Tests, Spezifikationen, ADRs oder anderen Dokumenten. Technische Unterschiede
+  zwischen Clients, delegierten Schlüsseln und Berechtigungen bleiben erlaubt, solange sie nicht an eine solche
+  Einordnung gebunden sind. Frontend und API bieten für alle drei Methoden jederzeit denselben vollständigen
+  Funktionsumfang mit denselben Regeln; Tests sichern das für beide Wege. Anmeldung und Entschlüsselung sind getrennt:
+  Weder eine Anmeldung am Server noch ein Passwort-Reset, eine Übernahme der E-Mail oder das Hinzufügen einer Methode
+  öffnet die Identität ohne ein gültiges Geheimnis des Kontos. Ein Wiederherstellungscode ist für kein Konto Pflicht;
+  wer ein Passwort oder eine Passphrase setzt, liest einen schlichten Hinweis, dass das Konto bei Verlust nicht
+  wiederhergestellt werden kann – nichts weiter. Die Einladung bleibt Voraussetzung jeder Registrierung.
+- **Wortlaut:** aus den Anforderungen „DFX Agent – Anforderungen an Authentifizierung und Verschlüsselung“
+  (2026-12-04): „Ein einheitliches Account-Modell mit drei gleichermassen verfügbaren Authentifizierungsmethoden. PRF
+  bleibt der bevorzugte Weg zur clientseitigen Entschlüsselung. Fehlende PRF-Unterstützung darf eine Registrierung oder
+  Anmeldung nicht verhindern.“ – „Alle drei Authentifizierungsmethoden sind vollständig gleichberechtigt und
+  eigenständig nutzbar. Keine Methode ist Voraussetzung für eine andere (die Passphrase bei fehlendem PRF ist
+  Bestandteil der Passkey-Methode).“ – „Die Unterscheidung zwischen menschlichen Accounts und Agenten-Accounts wird
+  vollständig eliminiert.“ – „Die Unterscheidung ist repositoryweit aus Implementierung, Datenmodell, API-Verträgen,
+  Tests, Spezifikationen, ADRs und sämtlichen weiteren Dokumenten zu entfernen beziehungsweise historisch überholte
+  Regeln ausdrücklich zu ersetzen.“ – „Frontend und API müssen jederzeit denselben vollständigen Funktionsumfang für
+  alle drei Authentifizierungsmethoden anbieten: Registrierung, Anmeldung, Verwaltung der Zugangsmethoden und
+  Wiederherstellung.“ – „Kein serverseitiger Passwort-Reset, keine E-Mail-Kontoübernahme und kein Hinzufügen einer
+  Authentifizierungsmethode darf die Entschlüsselung bestehender Daten ohne gültiges kryptografisches Geheimnis
+  ermöglichen.“ Dazu die Entscheide vom selben Tag (englisch): „NO mandatory recovery code for accounts without a
+  passkey. When the user sets a password, show a plain text notice that the account cannot be recovered if the
+  password is lost. Nothing more (no extra step, no confirmation, no forced recovery code).“ – „Invitation stays
+  required for registration.“ Die übrigen Entscheide (OPAQUE, E-Mail als Login-Handle, Stärke der Passphrase,
+  Plattform-Schlüssel als benannte Ausnahme, E-39 als Regel über den handelnden Client, Schlüsseldatei mit zwei Seeds,
+  die zwei Regeländerungen) stehen im Wortlaut in [ADR-563](adr/563-one-account-model.md) (Kontext).
+- **Bezug:** ersetzt [E-12](#e-12) (ein Passkey ohne PRF wird nicht mehr abgewiesen, er öffnet die Daten mit einer
+  Passphrase); fasst [E-27](#e-27) neu (jedes Konto kann alles ohne Passkey und ohne Browser; das „Konto eines Agenten
+  allein“ ist ein gewöhnliches Konto mit der Public-Key-Methode); ändert [E-03](#e-03) („nur seinen Passkey“ heißt
+  jetzt: nur eine Anmeldemethode seiner Wahl); fasst die geschriebenen Ausnahmen von [E-49](#e-49) neu (die
+  WebAuthn-Zeremonien betreffen die Methode Passkey, nicht eine Art von Konto; ein neuer Hauptorchestrator braucht eine
+  frische Bestätigung mit einer Anmeldemethode des Kontos, nie den delegierten Schlüssel allein; das Lösen einer
+  Prüfung für Menschen nach [E-39](#e-39)); fasst [E-39](#e-39) als Regel über den handelnden Client (ein delegierter
+  Agentenschlüssel übernimmt nie die Fernsteuerung), nicht über die Art des Kontos; liest „Passkey-Freigabe“ in
+  [Idee 34](#k-idee-34) und in [A3](#a-3) als Freigabe mit einer Anmeldemethode des Kontos; liest „richten einen
+  Passkey ein“ in [§1 Punkt 3](#k-1-b3) und „Passkey-Login“ in [§2 Punkt 1](#k-2-b1) als die Anmeldemethode des
+  Nutzers; beantwortet für Passwort, Passphrase und Schlüssel [§5 Punkt 5](#k-5-b5) (Schlüsselableitung) und folgt
+  [Idee 30](#k-idee-30) (Verschlüsselung ohne UX-Nachteile, der Passkey bleibt die empfohlene Methode). Unverändert:
+  [E-13](#e-13), die Einladung ([§1 Punkt 1](#k-1-b1)), [E-40](#e-40) und [E-50](#e-50) – der Plattform-Schlüssel
+  ([ADR-470](adr/470-platform-key.md)) ist eine benannte Ausnahme der Forderung, dass Vollzugriff auf den Server die
+  Daten inaktiver Konten nicht öffnet (ADR-563 §12).
+- **Umsetzung:** offen – spezifiziert in [ADR-563](adr/563-one-account-model.md) (AUTH-01) mit
+  [spec/04-crypto.md](spec/04-crypto.md) §4.16–§4.18 und §5.14, [spec/03-api.md](spec/03-api.md) §4.1a,
+  [spec/06-web.md](spec/06-web.md) §3.7, [spec/11-agent-access.md](spec/11-agent-access.md) §13 und dem
+  [Schlüsselmodell](key-model.md); gebaut wird in den Paketen AUTH-02 … AUTH-08 (ADR-563 §16); offene Abweichung in
+  [Teil D](#d-offen).
+
 ## Teil C – Auslegungen, bis der Auftraggeber anders entscheidet
 
 **Dies sind Auslegungen, keine Entscheide des Auftraggebers.** Sie lösen Widersprüche zwischen Konzept und Regeln und
@@ -1382,6 +1460,9 @@ anders entscheidet; dahinter steht die Rangfolge (die jüngere ausdrückliche Au
   der Agent kann alles, was der Nutzer kann ([E-04](#e-04)), und hält dazu dessen Identität.
   Eine eigene Identität mit Rotation ist eine spätere Härtung. Die Plattform-Schnittstelle mit Audit gilt als
   „kontrollierte Operation“; das Ausführungsverbot betrifft Plattform-Sessions, nicht den Rechner des Nutzers.
+  Entschieden durch [E-55](#e-55) (2026-12-04): Koppeln und Ersetzen verlangen für jedes Konto eine frische
+  Bestätigung mit einer seiner Anmeldemethoden (Passkey, Passwort oder eigener Schlüssel); die Unterscheidung „Konto
+  eines Menschen“ / „Konto ohne Mensch“ entfällt ([ADR-563](adr/563-one-account-model.md) §10.4).
 <a id="a-4"></a>
 - **A4 – Verbrauchszahlen:** Mengen und Kosten (Zahlen, keine Inhalte) liegen im Klartext am Hub – ohne sie gibt es
   keine Abrechnung ([E-14](#e-14), [§5 Punkt 2](#k-5-b2)).
@@ -1511,7 +1592,7 @@ anders entscheidet; dahinter steht die Rangfolge (die jüngere ausdrückliche Au
 
 ### Offene Abweichungen
 
-Stand 2026-12-02. Was hier steht, widerspricht dem gebauten Stand noch und wird vom genannten Paket geschlossen.
+Stand 2026-12-04. Was hier steht, widerspricht dem gebauten Stand noch und wird vom genannten Paket geschlossen.
 
 | Regel / Stelle | Gebauter Stand heute | Schließt |
 |---|---|---|
@@ -1527,4 +1608,5 @@ Stand 2026-12-02. Was hier steht, widerspricht dem gebauten Stand noch und wird 
 | [E-50](#e-50) Geheimnisse des Betreibers auf der Platte eines Geräts | Die Betreiber-Abos sind Token-Dateien (`OPERATOR_SUBSCRIPTION_DIR`, [ADR-052](adr/052-operator-subscriptions.md); der Umzug auf zentrale Anmeldungen, [ADR-090](adr/090-every-subscription-logged-in-centrally.md) §5, ist nicht abgeschlossen), das Betreiber-GitHub-Token ist eine Datei (`OPERATOR_GITHUB_TOKEN_FILE`, [ADR-053](adr/053-operator-github-account.md), [ADR-078](adr/078-github-identities.md) §7), die Schlüssel des Modell-Zugangs sind Dateien (`OPENROUTER_KEY_FILE`, `AGENT_RUNNER_OPENROUTER_MANAGEMENT_KEY_FILE`, [ADR-081](adr/081-model-access-fallback-and-dfx-access-on-own-hardware.md); [spec/05-runner.md](spec/05-runner.md) §2). Jedes Plattform-Gerät braucht sie von Hand kopiert, und ein Prozess auf einem Rechner des Betreibers erneuert und kopiert die Abo-Dateien. Der Plattform-Schlüssel, unter dem sie zentral liegen werden, steht ([ADR-470](adr/470-platform-key.md)) | ADR-470 Schritt c |
 | [E-50](#e-50) Kopplung und Schlüssel eines lokalen Agenten | Die Kopplung und die privaten Schlüssel eines Agenten liegen nur auf seinem Rechner (`~/.agent-platform` oder Schlüsselbund, [spec/11-agent-access.md](spec/11-agent-access.md) §8.1). Ein anderer Rechner oder ein neuer Agent beginnt ohne sie und muss neu gekoppelt werden; bei einem Widerruf löscht das Werkzeug sie | Entscheid des Owners (eigener Schlüssel je Agent oder zentral), dann Paket |
 | [E-50](#e-50) Konten der Organisation hängen am eintragenden Agenten | Ein Firmen-Datensatz (GitHub-Konto mit Signierschlüssel) gilt nur, solange sein Verfasser ein aktiver Admin oder dessen nicht widerrufener Agent ist ([spec/04-crypto.md](spec/04-crypto.md) §4.4, [ADR-078](adr/078-github-identities.md), `src/agent_runner/credentials/identities.py` `_author_key`). Ersetzt eine neue Kopplung den Agenten ([ADR-082](adr/082-agent-own-identity.md) §3, [ADR-320](adr/320-hosted-orchestrator.md) §1), werden alle diese Konten auf jedem Gerät ungültig (so am 2026-12-02) | Paket in Arbeit (beliebig viele Orchestratoren je Person, nichts ersetzt einen anderen Agenten) |
+| [E-55](#e-55) Ein Kontomodell | Nur der Passkey meldet im Browser an, ein Passkey ohne PRF wird abgewiesen ([E-12](#e-12)); es gibt weder E-Mail noch Passwort; ein Schlüssel meldet nur über das Agenten-Werkzeug an; ob ein Konto einen aktiven Passkey hat, unterscheidet heute Konten von Menschen und Konten eines Agenten allein (Wiederherstellung zu einem neuen Agenten, Ersetzen des Hauptorchestrators, alte Bestätigungsform; [ADR-071](adr/071-agent-own-account.md) §4, [ADR-082](adr/082-agent-own-identity.md) §9.10) | AUTH-02 … AUTH-08 ([ADR-563](adr/563-one-account-model.md) §16) |
 | Ideen 27–47, §16 | Stand je Idee in [spec/01-requirements.md](spec/01-requirements.md) Block R-16 | dort genannt |
