@@ -6,6 +6,14 @@ LaunchDaemon, checking it with `doctor`, and the faults that need an operator
 [00 §7](../spec/00-overview.md#7-coexistence-with-the-legacy-code), ADR-022, ADR-039). The legacy runner
 (`swiss.dfx.agent`, `~/.local/share/agent`) is independent and stays untouched.
 
+**A runner device is only hardware** ([KONZEPT E-53](../KONZEPT.md#e-53),
+[ADR-538](../adr/538-a-runner-is-only-hardware.md)). It provides Lima VMs to the platform and nothing else. Never put a
+subscription, a token, a key file, a mailbox or a login program on a runner device, and never set an `AGENT_RUNNER_*`
+setting that names a credential file. Every credential function belongs to the central executor of the platform. The
+steps of this runbook that still install Claude Code, the `login` extra or credential settings are marked as **legacy
+path**: they exist only for the devices installed before the strip of ADR-538 and end with it (§7). `agent-runner
+doctor` reports in `hardware_only` (§4) what of them is left on a device.
+
 ## 1. Prerequisites
 
 - macOS on Apple silicon, Lima ≥ 2.3 with the `vz` VM type, PostgreSQL binaries (the runner manages its own loopback
@@ -20,7 +28,8 @@ LaunchDaemon, checking it with `doctor`, and the faults that need an operator
   reads `images/`, `src/agent_guest/` and `contracts/` from this checkout; an install without a checkout (wheel)
   needs `AGENT_RUNNER_GOLDEN_TEMPLATE` pointing to a checkout's `images/golden.yaml`, else the build stops with
   `golden_source_missing` (KOR-03).
-- **Claude Code on the host, at the version the golden pins.** "Connect Claude subscription"
+- **Legacy path – Claude Code on the host, at the version the golden pins** (until the strip of ADR-538, §7; a device
+  stripped or installed after it has no Claude Code on the host). "Connect Claude subscription"
   ([05 §11.2](../spec/05-runner.md#112-claudelogin--setup-token-relay-default)) runs `AGENT_RUNNER_LOGIN_ARGV`
   (default `claude setup-token`) **on the host**, not in a VM; the runner looks the program up in its own `PATH` (the
   `PATH` written into the plist at `service install`). Without it every subscription login ends with
@@ -37,11 +46,12 @@ LaunchDaemon, checking it with `doctor`, and the faults that need an operator
   claude --version        # "<V> (Claude Code)"
   ```
 
-  Check: `agent-runner doctor` prints `runner.doctor.check name=login_cli result=ok detail=version value=<V>` (§4). The runner starts this program only with an
-  empty temporary home (no account profile on the host is read or written); never log in with it by hand. Update it
+  Check: `claude --version` as the runner account with the service `PATH` prints `<V> (Claude Code)`; `agent-runner
+  doctor` no longer checks it and lists it in `hardware_only` as left over (§4). The runner starts this program only
+  with an empty temporary home (no account profile on the host is read or written); never log in with it by hand. Update it
   only together with the golden: after a pin change passed the
   [Claude Code upgrade gate](claude-code-upgrade-gate.md), install the new version on the host when the new golden is
-  released ([golden-image-release.md](golden-image-release.md)); doctor warns `version_mismatch` while they differ.
+  released ([golden-image-release.md](golden-image-release.md)).
 
 ## 2. Configuration
 
@@ -57,10 +67,12 @@ callback URL, the callback is not used; tick "Enable Device Flow"; no client sec
 (the URL name of the GitHub App, `https://github.com/apps/<slug>`) lets a held operation link the App's installation
 for an owner. Connecting with an existing GitHub token and every GitHub operation work without any of them
 ([05 §11.4](../spec/05-runner.md#114-github-connect-adr-015)). After a change, restart the daemon: the web offers the
-sign-in only for devices that announce it. Platform devices may set `AGENT_RUNNER_OPENROUTER_KEY_FILE` (file 0600; refused on
+sign-in only for devices that announce it. Legacy path: platform devices may set `AGENT_RUNNER_OPENROUTER_KEY_FILE` (file 0600; refused on
 org devices) and the operator's subscriptions, `AGENT_RUNNER_OPERATOR_SUBSCRIPTION_DIR` together with
 `AGENT_RUNNER_OPERATOR_SUBSCRIPTION_ORGS` ([operator-subscriptions.md](operator-subscriptions.md); refused on org
-devices). `AGENT_RUNNER_TEST_MODE` MUST be `0` in production. Home: `~/.local/share/agent-runner` (0700).
+devices). Every setting of this paragraph and of the GitHub sign-in above is a credential setting of ADR-538 §6: it
+moves to the central executor, is named by `doctor` `hardware_only` while it is set, and is removed in the strip (§7).
+Never set one on a new device. `AGENT_RUNNER_TEST_MODE` MUST be `0` in production. Home: `~/.local/share/agent-runner` (0700).
 
 ## 3. Install
 
@@ -82,9 +94,9 @@ devices). `AGENT_RUNNER_TEST_MODE` MUST be `0` in production. Home: `~/.local/sh
    for `enroll`, else the daemon runs unenrolled –, `PATH` and every runner
    setting that differs from its default – launchd has no other configuration source; no secret is among them) and
    runs `launchctl bootout`/`bootstrap system`. The `PATH` given here is the daemon's `PATH`: it must contain Lima,
-   the PostgreSQL binaries and Claude Code (§1). The platform profile also installs the `login` extra and Chromium for
-   the runner account and sets `LOGIN_AUTOMATION=on` and `GUEST_OPERATOR_ROOT=on`; the org profile sets both `off`
-   (§3a). Logs: `$AGENT_RUNNER_HOME/log/runner.{out,err}.log`.
+   the PostgreSQL binaries (and, on the legacy path, Claude Code, §1). The platform profile also installs the `login`
+   extra and Chromium for the runner account and sets `LOGIN_AUTOMATION=on` (legacy path, removed with the strip of
+   ADR-538) and `GUEST_OPERATOR_ROOT=on` (VMs only, stays); the org profile sets both `off` (§3a). Logs: `$AGENT_RUNNER_HOME/log/runner.{out,err}.log`.
 
    As root, the platform profile also installs what an operator's runner profile needs (ADR-465,
    [profiling.md](profiling.md)): it downloads the pinned py-spy wheel (macOS arm64, checked by sha256) from PyPI and
@@ -103,7 +115,7 @@ devices). `AGENT_RUNNER_TEST_MODE` MUST be `0` in production. Home: `~/.local/sh
    the disable survives a restart); after the enrollment `sudo launchctl enable system/swiss.dfx.agent-runner` and
    run the install command again.
 4. Check as the runner account, with the runner's settings and the `PATH` of step 3 (Lima and PostgreSQL are
-   looked up there; the `login_cli` check reads the `PATH` from the installed plist itself):
+   looked up there; the `hardware_only` check reads the `PATH` and the settings from the installed plist itself):
    `PATH=/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin <venv>/bin/agent-runner status` (identity,
    hub connection, outbox backlog, VMs, sessions, pool, capacity) and the same with `doctor`.
 
@@ -158,7 +170,7 @@ One line per check, in fixed order, result `ok`, `warn` or `fail` with a closed 
 | `postgresql` | store answers | warn `store_missing` before the first `run`/`enroll`; `store_unavailable` – see the daemon log |
 | `golden` | a `ready` golden | `no_golden` – build one |
 | `landlock` | ABI ≥ 4 in the build record | warn `record_missing`; fail – rebuild the golden |
-| `login_cli` | the login command (`LOGIN_ARGV`, default `claude setup-token`) is found in the daemon's `PATH` (from the installed plist; before the install the caller's) and runs; for the default command `claude --version` equals the golden's pin (value: the version) | `login_cli_missing` – not found, not executable or `--version` fails: install Claude Code (§1) or fix the service `PATH`; warn `version_mismatch` (value: the host's version) – install the pinned version; warn `version_unknown` – no answer within 10 s or no version in the output, check `claude --version` by hand; warn `pin_missing` – `images/versions.json` of the checkout is unreadable. A different `LOGIN_ARGV` (test double) is only checked for being executable: ok `executable` |
+| `hardware_only` | `clean`: nothing of a credential function is on the device (rule E-53, ADR-538 §6) | warn `credential_functions`, the value names each item left, never its value: `setting:<NAME>` (a credential setting in the caller's environment or in the installed plist), `program:claude` (a login program in the daemon's `PATH`), `extra:login` (Playwright importable), `browser:chromium` (`<home>/ms-playwright`), `store:<table>` (a credential table of the store with a row; `store:scope_key` – a credential or platform key). Expected on the legacy path; after the strip it must read `clean` (§7) |
 | `hub` | signed device state verifies with the pinned hub key | `hub_unreachable`, `response_unsigned`, `key_revoked`, `platform_root_mismatch`; warn `not_enrolled` |
 | `clock` | skew to the hub < 5 s | `skew_seconds` – fix NTP |
 | `textfile` | textfile directory writable or sink off | `textfile_unwritable` |
@@ -201,3 +213,52 @@ The `--clear` of a marker takes effect at the next daemon start (`sudo launchctl
 `AGENT_RUNNER_VM_PREFIX`, pool `arp-…`, goldens `golden-…`), the store and – without the flag – the identity
 (`device.json`, `keys/device.key`). With `--keep-identity` a later start continues under the same device ID
 (store wipe: the outbox continues at `last_origin_seq + 1`, delivered prompts are not delivered again).
+
+## 7. Strip an existing runner device
+
+Rule E-53 holds on devices that run today ([ADR-538](../adr/538-a-runner-is-only-hardware.md) §7, step P6). Strip one
+device, watch it for a day, then the next. Never strip a device before every precondition holds: its sessions would
+lose model access.
+
+**Preconditions** (all of them, checked by the operator):
+
+1. The central executor is live and answers subscription logins, renewal and quota measurement (P2); new sessions and
+   renewed provisionings use the central model relay (P3); `github.*`, `mail.find`, `dfx.debug` and GitHub connect run
+   centrally (P4); the hub no longer wraps the platform key for runner devices and a new epoch exists without them (P5).
+2. The operator's subscriptions, the operator's GitHub token, the OpenRouter key and the management key exist as
+   central records (ADR-538 §5); the operator's renewal and copy tool that wrote token files to the devices is stopped
+   and removed on the operator's computer, so nothing writes them again.
+3. The device's checkout is at a release that contains P6 (it refuses the credential settings and its first start
+   deletes the credential rows of the store).
+
+**Steps** (administrator account unless noted; `<runner account>`, `<runner home>` and `<venv>` as in §1–§3):
+
+1. Write down the current settings: `sudo plutil -p /Library/LaunchDaemons/swiss.dfx.agent-runner.plist`. Keep every
+   `AGENT_RUNNER_*` setting except the credential settings of ADR-538 §6: `OPENROUTER_KEY_FILE`,
+   `OPENROUTER_MANAGEMENT_KEY_FILE`, `DFX_KEY_MAX_HEADROOM_USD`, `DFX_KEY_MAX_PER_ORG`, `OPERATOR_SUBSCRIPTION_DIR`,
+   `OPERATOR_SUBSCRIPTION_ORGS`, `OPERATOR_GITHUB_TOKEN_FILE`, `OPERATOR_GITHUB_USERS`, `OPERATOR_GITHUB_ORG`,
+   `LOGIN_ARGV`, `SUBSCRIPTION_LOGIN_ARGV`, `LOGIN_AUTOMATION`, `LOGIN_SANDBOX`, `CLAUDE_TOKEN_URL`,
+   `CLAUDE_OAUTH_CLIENT_ID`, `ANTHROPIC_USAGE_URL`, `GITHUB_CLIENT_ID`, `GITHUB_OAUTH_CLIENT_ID`, `GITHUB_APP_SLUG`.
+   Note the paths the file settings named.
+2. Install the service again with the kept settings only (§3 step 3; the plist is rewritten, the daemon restarts;
+   running sessions are suspended with `device_restart` and resume on the central relay with their next prompt).
+3. Delete the files the removed settings named, as the runner account: the directory of the operator's subscription
+   token files with every file in it, the operator's GitHub token file, the OpenRouter key file and the management key
+   file (`rm -f <file>`, `rm -rf <directory>`).
+4. Remove the login tools: as the runner account `<venv>/bin/python -m pip uninstall -y playwright` and
+   `rm -rf <runner home>/ms-playwright`; as the administrator `sudo npm uninstall -g @anthropic-ai/claude-code` (from
+   the directory of the service `PATH` where §1 installed it).
+5. Check as the runner account with the service `PATH`:
+   - `<venv>/bin/agent-runner doctor` prints `runner.doctor.check name=hardware_only result=ok detail=clean`; any other
+     value names what is left – remove it and run `doctor` again;
+   - `command -v claude` prints nothing;
+   - `sudo plutil -p /Library/LaunchDaemons/swiss.dfx.agent-runner.plist | grep -E 'OPERATOR_|OPENROUTER|LOGIN_|CLAUDE_|GITHUB_|USAGE_URL|DFX_KEY'`
+     prints nothing;
+   - `find <runner home> -maxdepth 3 \( -name '*.token' -o -name ms-playwright \)` prints nothing;
+   - `agent-runner status` shows the hub connection, the pool and the sessions as before.
+6. Watch the device for a day (sessions start and answer, no `credential_missing` in the daemon log), then strip the
+   next one.
+
+Way back: none for the credentials – they are central now. Do not install a release before P6 again: it would hold
+and ask for credentials. If the device misbehaves, install the service of the current release again (§3) and compare
+`doctor` and the daemon log with a device that works.

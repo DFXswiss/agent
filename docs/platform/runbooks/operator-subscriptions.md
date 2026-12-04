@@ -4,6 +4,19 @@ Sessions of approved organizations use the operator's Claude subscriptions on a 
 connecting an account ([ADR-052](../adr/052-operator-subscriptions.md), [05 §10.1](../spec/05-runner.md#101-selection)).
 Only the runner changes; the hub and the web client show the access as `claude_subscription`.
 
+**Central procedure (rule [E-53](../KONZEPT.md#e-53), [ADR-538](../adr/538-a-runner-is-only-hardware.md)).** The
+operator's subscriptions do not belong on a runner device. Their place is the platform: the operator logs each one in
+as a further subscription of the operator's account (web client, subscriptions; [ADR-090](../adr/090-every-subscription-logged-in-centrally.md)
+§1–§3) and sets its use to `pool`. The central executor logs it in, renews and measures it; the organizations that may
+use the pool stay the root-signed `org_operator_subscriptions` of the platform log ([ADR-079](../adr/079-no-approval-as-precondition.md)).
+No token file, no directory, no setting and no renewal tool exists on any device. Until the central executor is live
+(ADR-538 P2, P3), the pool's further subscriptions are already served from records on today's devices
+([05 §10.1](../spec/05-runner.md#101-selection)); move each subscription there first.
+
+Sections 1–4 below are the **legacy path** of the devices installed before the strip of ADR-538: never set it up on a
+new device, and remove it with [runner-installation.md §7](runner-installation.md#7-strip-an-existing-runner-device)
+(stop the renewal tool on the operator's computer first).
+
 Responsibility: Claude subscriptions are personal. Approve only organizations of the operator itself; whether a
 subscription may be used for them under its terms of use is the operator's decision.
 

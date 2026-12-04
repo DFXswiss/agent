@@ -127,7 +127,8 @@ request, `adr/README.md`.)
   `GITHUB_APP_SLUG`, `DFX_KEY_MAX_HEADROOM_USD`, `DFX_KEY_MAX_PER_ORG`. They become settings of the central executor.
 - Removed from the runner: the `login` area, the quota, renewal and DFX key issuer tasks, the credential cache, the
   platform-key sync, the GitHub, mail and `dfx.debug` executors with credentials, the `login` extra in the install
-  profile and the download of Claude Code for the host.
+  profile and the download of Claude Code for the host. A store migration deletes every row of the credential tables
+  and the scope keys of the scopes `cred` and `platform` at the first start of that release.
 - `doctor` has no `login_cli` check. The check `hardware_only` reports every credential setting set, every login
   program on the service `PATH` and every login tool left in the runner home; it warns while anything is left (from
   this decision on) and fails after the strip (step P6).

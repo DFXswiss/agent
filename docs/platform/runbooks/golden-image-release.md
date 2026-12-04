@@ -25,9 +25,10 @@ Inputs live in the agent repository: `images/golden.yaml`, `images/versions.json
    `$AGENT_RUNNER_HOME/log/image.log`.
 3. `agent-runner image list` – the new version is `ready`; exactly one golden is `ready` for new clones.
 4. `agent-runner doctor` – `golden ok`, `landlock ok` (ABI from the build record).
-5. When the Claude Code pin changed, install the same version on the host too
-   ([runner-installation.md §1](runner-installation.md#1-prerequisites)): the subscription login runs it there;
-   doctor's `login_cli` line then reads `result=ok detail=version` instead of `result=warn detail=version_mismatch`.
+5. When the Claude Code pin changed and the device still runs the subscription login (until the strip of
+   [ADR-538](../adr/538-a-runner-is-only-hardware.md)), install the same version on the host too
+   ([runner-installation.md §1](runner-installation.md#1-prerequisites)) and check it with `claude --version`. A
+   stripped device has no Claude Code on the host.
 
 ## Operational test
 

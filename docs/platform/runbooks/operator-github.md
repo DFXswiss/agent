@@ -1,5 +1,15 @@
 # The operator's GitHub account on a platform device
 
+**Central procedure (rule [E-53](../KONZEPT.md#e-53), [ADR-538](../adr/538-a-runner-is-only-hardware.md)).** The
+operator's GitHub token does not belong on a runner device. Its place is the platform: the operator connects the
+account once as a GitHub identity – with an existing token ([ADR-065](../adr/065-github-existing-token.md)) or the
+device flow – as the operator's own record, or as a company record of the operator organization
+([ADR-078](../adr/078-github-identities.md)). The record is sealed and every operation with it runs in the central
+executor. No token file and no setting exists on any device.
+
+Everything below is the **legacy path** of the devices installed before the strip of ADR-538: never set it up on a new
+device, and remove it with [runner-installation.md §7](runner-installation.md#7-strip-an-existing-runner-device).
+
 The operator connects GitHub at once with a token of the operator's own GitHub account: "Connect GitHub" in the
 settings answers "Connected as …" (the account's login) without a device code (ADR-053, 05-runner.md §11.4). Every
 other user keeps the device flow of the GitHub App (ADR-015) or an existing token of their own (ADR-065). Only
