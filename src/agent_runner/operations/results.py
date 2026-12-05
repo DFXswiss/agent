@@ -7,7 +7,9 @@
   an `error`), else it is refused (`result_invalid`). Every such event is kept, keyed by its event ID (migration
   `0072_operation_result_per_event`): a result another device of the workgroup forged first for an operation never
   withholds the one its author or the hub attests (`attested_outcome`, `original_outcome` with `author`). Where no
-  author or event is named, the first one received counts.
+  author or event is named, the first one received counts. Per operation only the first event of each author is kept
+  (a device writes one final result per operation), so the rows of an operation stay bounded by the devices of its
+  workgroup.
 - `original_outcome(conn, storage_key, operation_id, wg_id=..., op_type=...)`: the final outcome of an operation of
   the same workgroup from the local row when it ran on this device (same type; `succeeded`/`failed`), else from its
   stored `operation.result` event of that workgroup (opened into memory); None while neither is final or known.
@@ -129,9 +131,6 @@ async def original_outcome(
     )
     stored = await cur.fetchone()
     if stored is None:
-        return None
-    header = stored[2].get("header") if isinstance(stored[2], dict) else None
-    if author is not None and (not isinstance(header, dict) or header.get("author") != author):
         return None
     body = await open_stored(conn, storage_key, str(stored[0]), stored[2], str(stored[1]))
     return None if body is None else outcome_of(body)

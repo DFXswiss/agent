@@ -402,6 +402,12 @@
   "src/agent_hub/github/routes.py": {
    "MAX_SAFE_INTEGER": "integer"
   },
+  "src/agent_hub/handover/checks.py": {
+   "RUNNING_MAX": "time"
+  },
+  "src/agent_hub/handover/runs.py": {
+   "MEMORY_MAX_MIB": "integer"
+  },
   "src/agent_hub/http/context.py": {
    "limiter": "rate"
   },
@@ -886,6 +892,9 @@
   },
   "src/agent_runner/guestlink/errors.py": {
    "POINTERS_MAX": "answer"
+  },
+  "src/agent_runner/handover/objects.py": {
+   "SPEC_MAX": "size"
   },
   "src/agent_runner/hardware.py": {
    "NAME_MAX": "size",
