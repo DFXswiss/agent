@@ -105,6 +105,9 @@ class FakeGitHub:
         self.statuses: list[tuple[str, str, str, str, str | None]] = []
         self.fail: dict[str, list[str]] = {}
         self.archives: list[Path] = []
+        self.reviewed: set[str] = set()
+        """Heads whose Review 1 comment GitHub's comments show (posted on another device)."""
+        self.reviews: list[tuple[int, str]] = []
 
     def _fail(self, call: str) -> None:
         failing = self.fail.get(call)
@@ -118,6 +121,11 @@ class FakeGitHub:
     async def definition(self, repository: Repository, sha: str) -> bytes | None:
         self._fail("definition")
         return self.files.get(sha)
+
+    async def first_review(self, repository: Repository, number: int, sha: str) -> bool:
+        self._fail("first_review")
+        self.reviews.append((number, sha))
+        return sha in self.reviewed
 
     async def archive(self, repository: Repository, sha: str, target: Path) -> int:
         self._fail("archive")
@@ -297,7 +305,8 @@ def test_checks_wait_for_the_review_1_comment_of_their_head(tmp_path: Path) -> N
     link.first[SHA] = True
     link.fits["standard"] = False
     _tick(control, poll=False)
-    assert "ci.review_found number=7" in logs
+    assert "ci.review_found number=7 source=runner" in logs
+    assert github.reviews == [(7, SHA)]  # GitHub was read once in the poll interval while the runner said no
     assert [body["check"]["name"] for body in link.ops("check")] == ["lint"]
     assert _statuses(github, "agent/unit")[-1] == ("pending", "queued")  # no longer held: waits for capacity
     reviews = len(link.ops("review"))
@@ -310,6 +319,29 @@ def test_checks_wait_for_the_review_1_comment_of_their_head(tmp_path: Path) -> N
     _tick(control)
     assert link.ops("review")[-1] == {"repo": REPO, "sha": NEW}
     assert [body["check"]["name"] for body in link.ops("check")] == ["lint"]
+
+
+def test_a_review_1_comment_posted_on_another_device_is_read_from_github(tmp_path: Path) -> None:
+    """Spec 16 section 18.6: the runner of this device does not know the comment; GitHub's comments, read at most once
+    per poll interval and judged by the A38 guard's own check, release the checks."""
+    control, link, github, clock, logs = _controller(tmp_path)
+    link.first[SHA] = False
+    github.fail["first_review"] = ["rate_limited"]
+    _tick(control)
+    assert "ci.github_failed call=review error=rate_limited" in logs
+    assert control.metrics.github == {"review": 1}
+    clock[0] += 10.0
+    _tick(control, poll=False)
+    assert github.reviews == []  # within the poll interval GitHub is not read again
+    clock[0] += control.config.poll_seconds
+    _tick(control, poll=False)
+    assert github.reviews == [(7, SHA)]
+    assert link.ops("check") == []
+    github.reviewed.add(SHA)
+    clock[0] += control.config.poll_seconds
+    _tick(control, poll=False)
+    assert "ci.review_found number=7 source=github" in logs
+    assert [body["check"]["name"] for body in link.ops("check")] == ["unit", "lint"]
 
 
 def test_a_newer_head_supersedes_the_checks_of_the_old_one(tmp_path: Path) -> None:

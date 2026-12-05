@@ -150,6 +150,7 @@ export const AUDIT_ACTIONS: readonly string[] = [
   'read.device.personal_rules',
   'read.device.platform_key',
   'read.device.platform_log',
+  'read.device.pr_link',
   'read.device.pull',
   'read.device.request',
   'read.device.state',

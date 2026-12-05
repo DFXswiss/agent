@@ -127,6 +127,32 @@ def test_a_device_link_carries_its_sealed_body_and_is_listed(checkpoints: Checkp
     assert error(refused) == (400, {"error": "request_invalid", "detail": {"pointers": ["/sealed"]}})
 
 
+def test_a_device_of_the_workgroup_reads_one_link(checkpoints: Checkpoints) -> None:
+    """CI-02 (spec 16 section 18.6): any device assigned to the workgroup reads one link by its tag - the CI controller
+    of one device attributes a pull request a session of another device created; another workgroup names nothing."""
+    hub, scene = checkpoints.outbox.hub, checkpoints.scene
+    task, session = checkpoints.outbox.session()
+    body = sealed(task, f"device:{session}")
+    at = format_time(hub.clock())
+    assert post(checkpoints, session, sealed=body) == (200, {"replayed": False})
+    path = f"/v1/device/pr-links/{scene.wg}/1/{TAG}"
+    single = {"task_id": task, "session_id": session, "linked_by": None, "sealed": body, "created_at": at}
+    for device in (None, scene.other_device):
+        assert error(checkpoints.client(device).get(path)) == (200, single)
+    assert error(checkpoints.client(scene.other_device).get(f"/v1/device/pr-links/{scene.wg}/1/{OTHER}")) == (
+        404,
+        {"error": "not_found"},
+    )
+    assert link(checkpoints, task, tag=OTHER, sealed=sealed(task, f"user:{scene.writer.id}", tag=OTHER))[0] == 201
+    person = error(checkpoints.client(scene.other_device).get(f"/v1/device/pr-links/{scene.wg}/1/{OTHER}"))
+    assert (person[0], person[1]["session_id"], person[1]["linked_by"]) == (200, None, scene.writer.id)
+    for wg in (scene.draft.default_wg, new_id()):  # a workgroup the device is not assigned to names nothing
+        assert error(checkpoints.client().get(f"/v1/device/pr-links/{wg}/1/{TAG}")) == (404, {"error": "not_found"})
+    for epoch, tag in (("0", TAG), ("2147483648", TAG), ("x", TAG), ("1", "short")):
+        found = checkpoints.client().get(f"/v1/device/pr-links/{scene.wg}/{epoch}/{tag}", extensions=NOT_CONTRACT)
+        assert error(found) == (404, {"error": "not_found"})
+
+
 def test_a_person_links_a_pull_request_by_its_address(checkpoints: Checkpoints) -> None:
     hub, scene, desk = checkpoints.outbox.hub, checkpoints.scene, checkpoints.outbox.desk
     task, _session = checkpoints.outbox.session()

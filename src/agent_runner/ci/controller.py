@@ -7,7 +7,8 @@ Every `poll_seconds` (`poll`), per repository of the configuration:
 1. **Open pull requests** (`AppGitHub.open_pulls`). A head the controller follows whose pull request is no longer open
    ends: its checks are cancelled (`closed`). A pull request whose head moved on ends the old head's checks
    (`superseded`; their statuses become `error` "superseded by a newer head").
-2. **A new head** is attributed (`attribution.attribute`, the runner's records): a pull request that no session of the
+2. **A new head** is attributed (`attribution.attribute`, the runner's records of this device, else the hub's link of
+   a pull request another device's session created; spec 16 section 18.6): a pull request that no session of the
    platform created is refused - audited once per head (`ci.job` `refused` under the repository's fixed task, result
    `denied`), counted, and nothing runs, no status is written.
 3. **Definition**: `.agent/ci.json` at the head (`definition.parse`). Without the file nothing runs. A file that does
@@ -20,10 +21,13 @@ Every `poll_seconds` (`poll`), per repository of the configuration:
 
 Every `TICK_S` seconds (`advance`), for every check:
 
-- **held** (ADR-655): a check of a head starts only once the defect-free Review 1 comment of that head was posted
-  through the platform (the runner's `review`, asked once per tick while a check of the head is queued and the answer
-  was no). Until then its status says "waiting for the defect-free Review 1 comment of this head" and it stays queued
-  (`agent_ci_checks_held_total`); a runner that does not answer holds it as well. A new head needs its own Review 1.
+- **held** (ADR-655): a check of a head starts only once the defect-free Review 1 comment of that head exists: the
+  runner's record of a `github.comment` of this device (`review`, asked once per tick while a check of the head is
+  queued and the answer was no), else - a comment posted on another device - the pull request's comments at GitHub
+  that the A38 guard's own check counts as the first run on that head (`AppGitHub.first_review`, at most once per
+  `poll_seconds`; spec 16 section 18.6). Until then its status says "waiting for the defect-free Review 1 comment of
+  this head" and it stays queued (`agent_ci_checks_held_total`); a runner or GitHub that does not answer holds it as
+  well. A new head needs its own Review 1.
 - **queued**: started only while a CI VM of its size would start now (`capacity`, the device's admission): the
   controller takes a check only for capacity it has (spec 16 section 6.6); otherwise it waits
   (`agent_ci_checks_deferred_total`). Started (`check`, with a key of repository, pull request, head and name, so a
@@ -92,6 +96,8 @@ class GitHub(Protocol):
 
     async def definition(self, repository: Repository, sha: str) -> bytes | None: ...
 
+    async def first_review(self, repository: Repository, number: int, sha: str) -> bool: ...
+
     async def archive(self, repository: Repository, sha: str, target: Path) -> int: ...
 
     async def status(
@@ -136,6 +142,8 @@ class Head:
     """Statuses of other contexts still to post: `(context, state, description)`."""
     reviewed: bool = False
     """The defect-free Review 1 comment of this head was posted (`Controller._reviewed`); its checks start only then."""
+    review_read_at: float | None = None
+    """When GitHub's comments of the pull request were last read for the head's Review 1 comment."""
 
     @property
     def done(self) -> bool:
@@ -443,17 +451,30 @@ class Controller:
                 self._drop_archive(head)
 
     async def _reviewed(self, head: Head) -> bool:
-        """Whether the defect-free Review 1 comment of the head was posted (the runner's `review`, ADR-655); a runner
-        that does not answer holds the checks until the next tick."""
+        """Whether the defect-free Review 1 comment of the head was posted (ADR-655): the runner's record of this device
+        (`review`) every tick, else GitHub at most once per `poll_seconds` (`first_review`, a Review 1 comment posted
+        on another device; spec 16 section 18.6). A runner or GitHub that does not answer holds the checks."""
         try:
             answer = await self.link.call("review", repo=head.repository.repo, sha=head.sha)
         except (LinkDown, LinkRefused) as error:
             self.log(f"ci.review_unknown number={head.number} error={type(error).__name__}")
-            return False
+            answer = {}
         if answer.get("first") is True:
-            self.log(f"ci.review_found number={head.number}")
+            self.log(f"ci.review_found number={head.number} source=runner")
             return True
-        return False
+        now = self.clock()
+        if head.review_read_at is not None and now - head.review_read_at < self.config.poll_seconds:
+            return False
+        head.review_read_at = now
+        try:
+            found = await self.github.first_review(head.repository, head.number, head.sha)
+        except GitHubUnavailable as error:
+            self.metrics.github["review"] += 1
+            self.log(f"ci.github_failed call=review error={error.kind}")
+            return False
+        if found:
+            self.log(f"ci.review_found number={head.number} source=github")
+        return found
 
     async def _start(self, head: Head, run: Run, fits: dict[str, bool]) -> None:
         size = run.check.size
