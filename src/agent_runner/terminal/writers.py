@@ -18,8 +18,9 @@ acts in the typed turn is `agent_runner.credentials.acting` (`prompt_accepted`),
 - `ENDED`: SQL of the end of a connection - its `detached_at`, while it lasts `infinity`, and for an open row of an
   earlier daemon run the start of this run (`BOOT_AT`): the connection cannot have outlived the daemon that relayed
   it, so that time is a safe upper bound of its end.
-- Rows ended more than a day ago (and rows of earlier runs started more than a day ago) are pruned when a new one is
-  stored.
+- A row is pruned when a new one is stored, once it ended more than a day ago (by `ENDED`) and can no longer count
+  for a typed turn: its session ended, is gone, or its window (`MARGIN` before the session's previous acceptance) began
+  after the row ended. A long turn keeps the rows of everybody who may have queued text in it.
 
 Nothing of the terminal's content is stored: only who, which session, and when (E-46).
 """
@@ -43,6 +44,9 @@ READ = "read"
 ENDED = "COALESCE(w.detached_at, CASE WHEN w.boot = %(boot)s::uuid THEN 'infinity'::timestamptz ELSE %(boot_at)s END)"
 """SQL of a connection's end (module docstring); parameters `boot` and `boot_at` (`params`)."""
 KEEP = "1 day"
+MARGIN = "10 minutes"
+"""How far before a session's previous acceptance a `write` terminal still counts for its next typed turn
+(`credentials.acting.TYPED_MARGIN`); a row stays while it may still count."""
 
 
 def params() -> dict[str, Any]:
@@ -63,9 +67,10 @@ async def attached(conn: AsyncConnection[Any], *, request_id: str, session_id: s
         (request_id, session_id, user_id, BOOT),
     )
     await conn.execute(
-        f"DELETE FROM runner.terminal_writer WHERE detached_at < now() - interval '{KEEP}'"
-        f" OR (detached_at IS NULL AND boot <> %s AND attached_at < now() - interval '{KEEP}')",
-        (BOOT,),
+        f"DELETE FROM runner.terminal_writer w WHERE {ENDED} < now() - interval '{KEEP}' AND NOT EXISTS (SELECT 1"
+        " FROM runner.session s WHERE s.id = w.session_id AND s.ended_at IS NULL AND"
+        f" {ENDED} >= COALESCE(s.accepted_at - interval '{MARGIN}', '-infinity'::timestamptz))",
+        params(),
     )
 
 

@@ -355,7 +355,8 @@ reason (the ID of its last assistant message), whether that check is final, the 
 named in the answer and, since migration `0062_moved_target_turn_start`, the start of the turn the check read and
 whether a second check confirmed it (`confirmed`); ADR-680 (migration `0070_terminal_writers`, KONZEPT E-58):
 `terminal_writer` – one row per `write` terminal connection on a main session's pane (request, session, the person
-the request acts for, the daemon run, start and end; pruned a day after the end), and the column
+the request acts for, the daemon run, start and end; pruned a day after the end once no typed turn's window reaches
+it), and the column
 `session.accepted_at` (the session's last acceptance of a person's prompt or of typed text: the earlier of the guest's
 time of the record and the device's; a prompt of the platform does not move it), from which a typed turn takes its
 acting person; review

@@ -135,7 +135,7 @@ CAUSES = frozenset({"credit", "model", "retry", "branch", "mode"})
 """The causes of a prompt the runner writes itself: a credit or model pause, a model retry, the branch keeper's notice
 (`github.keeper`) and the wake of a working mode's driver (`modes.drivers.wake`, migration `0064_mode_wake`)."""
 TYPED_TURN = "session.typed_turn"
-TYPED_MARGIN = "10 minutes"
+TYPED_MARGIN = writers.MARGIN
 """How far before the session's previous acceptance a `write` terminal still counts for the next typed turn (module
 docstring, "Typed turn"): text typed while the previous acceptance was on its way through the guest's hook."""
 PRESENT_SKEW = "2 minutes"
@@ -186,10 +186,12 @@ class Typed:
 class Held:
     """The `write` terminals of a typed turn (`typed_writers`): every person who held one in the turn's window
     (`window`) and those of them whose connection was open at the acceptance or ended at most `PRESENT_SKEW` before
-    it (`present`), each once, sorted."""
+    it (`present`), each once, sorted; `foreign` when the prompt ID names a prompt of another session (a forged or
+    misrouted acceptance: nobody acts in it)."""
 
     window: list[str]
     present: list[str]
+    foreign: bool
 
 
 def guest_time(value: object) -> datetime | None:
@@ -202,25 +204,29 @@ def guest_time(value: object) -> datetime | None:
 async def typed_writers(conn: AsyncConnection[Any], session_id: str, known: str | None) -> Held | None:
     """The `write` terminals of the main session's pane for a typed turn (module docstring, "Typed turn"): the window
     runs from `TYPED_MARGIN` before the session's previous acceptance of a person's prompt or typed text
-    (`session.accepted_at`) until now (`terminal.writers`). None when the accepted prompt is no typed text: a prompt ID
-    that is no UUID, that names a prompt event or delivery of any session or a prompt the platform wrote, or a session
-    that is no main session here."""
+    (`session.accepted_at`) until now (`terminal.writers`). A typed turn is what the journal reports as `typed_prompt`
+    (`sessions.journal.turn_reason`): a main session's acceptance of a UUID that names no delivery of this session and
+    no prompt the platform wrote for it; one that names a prompt of another session is `foreign`. None for every other
+    acceptance (a prompt ID that is no UUID, a delivered or platform prompt of this session, no main session here)."""
     if known is None:
         return None
     cursor = await conn.execute(
         "SELECT COALESCE(array_agg(DISTINCT w.user_id::text ORDER BY w.user_id::text) FILTER (WHERE w.user_id IS NOT"
         f" NULL AND {writers.ENDED} >= COALESCE(s.accepted_at - interval '{TYPED_MARGIN}', '-infinity'::timestamptz)),"
         " '{}'), COALESCE(array_agg(DISTINCT w.user_id::text ORDER BY w.user_id::text) FILTER (WHERE w.user_id IS NOT"
-        f" NULL AND {writers.ENDED} >= now() - interval '{PRESENT_SKEW}'), '{{}}')"
+        f" NULL AND {writers.ENDED} >= now() - interval '{PRESENT_SKEW}'), '{{}}'),"
+        " EXISTS (SELECT 1 FROM runner.prompt_event e WHERE e.event_id = %(prompt)s)"
+        " OR EXISTS (SELECT 1 FROM runner.prompt_delivery d WHERE d.event_id = %(prompt)s)"
+        " OR EXISTS (SELECT 1 FROM runner.platform_prompt p WHERE p.prompt_id = %(prompt)s)"
         " FROM runner.session s LEFT JOIN runner.terminal_writer w ON w.session_id = s.id"
         " WHERE s.id = %(session)s AND s.depth = 0"
-        " AND NOT EXISTS (SELECT 1 FROM runner.prompt_event e WHERE e.event_id = %(prompt)s)"
-        " AND NOT EXISTS (SELECT 1 FROM runner.prompt_delivery d WHERE d.event_id = %(prompt)s)"
-        " AND NOT EXISTS (SELECT 1 FROM runner.platform_prompt p WHERE p.prompt_id = %(prompt)s) GROUP BY s.id",
+        " AND NOT EXISTS (SELECT 1 FROM runner.prompt_delivery d WHERE d.event_id = %(prompt)s AND d.session_id = s.id)"
+        " AND NOT EXISTS (SELECT 1 FROM runner.platform_prompt p WHERE p.prompt_id = %(prompt)s"
+        " AND p.session_id = s.id) GROUP BY s.id",
         {"session": session_id, "prompt": known, **writers.params()},
     )
     found = await cursor.fetchone()
-    return None if found is None else Held(window=list(found[0]), present=list(found[1]))
+    return None if found is None else Held(window=list(found[0]), present=list(found[1]), foreign=found[2])
 
 
 async def prompt_accepted(
@@ -240,7 +246,7 @@ async def prompt_accepted(
     held = await typed_writers(conn, session_id, known)
     typed_actor = None
     # exactly one person in the window, and that person - nobody else - was there at the acceptance
-    if held is not None and len(held.window) == 1 and held.window == held.present:
+    if held is not None and not held.foreign and len(held.window) == 1 and held.window == held.present:
         typed_actor = None if context is None else await still_acting(context, conn, session_id, held.window[0])
     cursor = await conn.execute(
         "UPDATE runner.session s SET turn_actor = CASE WHEN s.turn_open AND s.turn_actor IS DISTINCT FROM a.author"

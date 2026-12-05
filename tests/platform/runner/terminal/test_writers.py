@@ -10,6 +10,7 @@ import asyncio
 import io
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
+from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 from typing import Any
 
@@ -126,7 +127,10 @@ def test_an_error_of_the_connection_still_ends_its_record(store_dsn: str) -> Non
     assert rows(store_dsn) == [(REQUEST, SESSION, ALICE, writers.BOOT, False)]
 
 
-def test_a_record_keeps_its_first_row_and_end_and_old_rows_go(store_dsn: str) -> None:
+def test_a_record_keeps_its_first_row_and_end_and_old_rows_go(store_dsn: str, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Rows of a session this device does not run (any more) go a day after their end; an open row of an earlier
+    daemon run ended when this run began (here three days ago); an open row of this run stays."""
+    monkeypatch.setattr(writers, "BOOT_AT", datetime.now(UTC) - timedelta(days=3))
     other = "0193000b-0000-7000-8000-00000000000b"
     old_end, old_run, recent = (f"01930061-0000-7000-8000-00000000000{n}" for n in (1, 2, 3))
 
@@ -135,9 +139,9 @@ def test_a_record_keeps_its_first_row_and_end_and_old_rows_go(store_dsn: str) ->
             await conn.execute(
                 "INSERT INTO runner.terminal_writer (request_id, session_id, user_id, boot, attached_at, detached_at)"
                 " VALUES (%s, %s, %s, %s, now() - interval '3 days', now() - interval '2 days'),"
-                " (%s, %s, %s, gen_random_uuid(), now() - interval '2 days', NULL),"
-                " (%s, %s, %s, gen_random_uuid(), now() - interval '1 hour', NULL)",
-                (old_end, SESSION, ALICE, writers.BOOT, old_run, SESSION, ALICE, recent, SESSION, ALICE),
+                " (%s, %s, %s, gen_random_uuid(), now() - interval '4 days', NULL),"
+                " (%s, %s, %s, %s, now() - interval '1 hour', NULL)",
+                (old_end, SESSION, ALICE, writers.BOOT, old_run, SESSION, ALICE, recent, SESSION, ALICE, writers.BOOT),
             )
             await writers.attached(conn, request_id=REQUEST, session_id=SESSION, user_id=ALICE)
             await writers.attached(conn, request_id=REQUEST, session_id=SESSION, user_id=other)  # a repeat
@@ -151,6 +155,6 @@ def test_a_record_keeps_its_first_row_and_end_and_old_rows_go(store_dsn: str) ->
 
     asyncio.run(main())
     found = {row[0]: row for row in rows(store_dsn)}
-    assert set(found) == {REQUEST, recent}  # ended two days ago, and open of an earlier run for two days: gone
+    assert set(found) == {REQUEST, recent}  # ended two days ago, and open of a run that ended three days ago: gone
     assert found[REQUEST][2] == ALICE  # the repeat kept the first row
     assert writers.params() == {"boot": writers.BOOT, "boot_at": writers.BOOT_AT}

@@ -42,9 +42,14 @@ Decision for [E-58](../KONZEPT.md#e-58). (Numbered after its pull request, `adr/
    cannot be recorded (the device's database away) starts read-only (`runner.terminal writer_unrecorded`), so there is
    never an unrecorded writer. An end that cannot be stored is logged (`writer_unclosed`) and the connection then
    counts as lasting. An open row of an earlier daemon run counts as ended when the current run began: the connection
-   cannot have outlived the daemon that relayed it. Rows are pruned a day after their end. No content is stored.
-2. **The window of a typed turn.** A typed turn is a `prompt_accepted` of a main session whose prompt ID is a UUID that
-   names no prompt event, no prompt delivery and no platform prompt of any session (`acting.typed_writers`). Its
+   cannot have outlived the daemon that relayed it. A row is pruned a day after its end only once no window of a
+   typed turn can reach it any more (its session ended or is gone, or the session's window began after the row
+   ended), so a turn that runs for days keeps the rows of everybody who may have queued text in it. No content is
+   stored.
+2. **The window of a typed turn.** A typed turn is what the journal reports as `typed_prompt`
+   (`sessions.journal.turn_reason`): a `prompt_accepted` of a main session whose prompt ID is a UUID that names no
+   delivery of this session and no prompt the platform wrote for it (`acting.typed_writers`); when the ID names a
+   prompt of another session (a forged or misrouted acceptance) the turn is audited but acts for nobody. Its
    window runs from ten minutes before the session's previous acceptance of a person's prompt or typed text until now.
    That acceptance time (`runner.session.accepted_at`) is the earlier of the guest's time of its journal record (`at`)
    and the device's time when it took it, so a journal that reached the runner late never shortens the window; an
@@ -171,7 +176,7 @@ Proposal (recommended; built in a follow-up pull request, so that this security 
 | Point | How | Test |
 |---|---|---|
 | a `write` connection is recorded before its `sshd` and ended after it; a reader is not recorded; an unrecorded writer starts read-only | `writers.held`, `terminal.requests._join` | `tests/platform/runner/terminal/test_writers.py`, `tests/platform/runner/terminal/test_requests.py` |
-| a typed turn of the one attached writer acts for that person; two writers: nobody; no writer (unknown attacher): nobody; a writer whose terminal had ended: nobody; a writer who no longer writes there: nobody; the window; a journal that lagged behind; a prompt of the platform does not move the window; an earlier daemon run | `acting.prompt_accepted`, `acting.typed_writers` | `tests/platform/runner/credentials/test_typed_turn.py` |
+| a typed turn of the one attached writer acts for that person; two writers: nobody; no writer (unknown attacher): nobody; a writer whose terminal had ended: nobody; a writer who no longer writes there: nobody; the window; a journal that lagged behind; a prompt of the platform does not move the window; a long turn keeps the rows it needs; a prompt ID of another session: nobody; an earlier daemon run | `acting.prompt_accepted`, `acting.typed_writers` | `tests/platform/runner/credentials/test_typed_turn.py` |
 | a `github.*` operation in a typed turn of the attached writer runs with that person's token through the real journal and operation pipeline (the path of E2E-35 and ATK-38: text typed into the pane, accepted under a fresh prompt ID); with two writers it is refused `NO_ACTOR` | journal, observer, stamp, pipeline, GitHub double | `tests/platform/runner/github/test_acting_user.py` |
 | the audit row, its contract and the hub's model | `session.typed_turn` | `tests/platform/contracts/test_enums.py`, `test_ctr03.py`, `tests/platform/hub/outbox/test_typed_turn.py` |
 | E2E-35 and ATK-38: text typed by the test hook (no terminal attached) stays a turn of nobody | unchanged runs, texts updated | `e2e/platform/specs/e2e-35-prompt-origin.spec.ts`, `tests/platform/atk/test_atk_38_prompts.py` |

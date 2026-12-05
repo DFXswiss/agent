@@ -224,6 +224,51 @@ def test_a_journal_that_lagged_behind_never_names_the_wrong_person(store_dsn: st
     scenario(store_dsn, body)
 
 
+def test_a_long_turn_keeps_the_row_of_who_may_have_queued_text(store_dsn: str) -> None:
+    """Review 1 of #680, pass 2: alice queued text in a turn that ran for two days and left; bob's attach prunes old
+    rows but keeps alice's, which still counts for the queued text: nobody's, never bob's. Rows a window no longer
+    reaches, and rows of an ended session, go."""
+
+    async def body(kit: OKit) -> None:
+        sid = await kit.session(actor=None)
+        ended = await kit.session(2, actor=None)
+        await anchor(kit, sid, datetime.now(UTC) - timedelta(days=2))
+        queued = await write(kit, sid, ALICE, ended="36 hours")
+        gone = await write(kit, sid, ALICE, since="3 days", ended="50 hours")  # ended before the window began
+        over = await write(kit, ended, ALICE, ended="36 hours")
+        async with kit.env.pool.connection() as conn:
+            await conn.execute("UPDATE runner.session SET ended_at = now() WHERE id = %s", (ended,))
+        await write(kit, sid, BOB)  # bob attaches: old rows are pruned
+        async with kit.env.pool.connection() as conn:
+            cursor = await conn.execute("SELECT request_id::text FROM runner.terminal_writer")
+            kept = {row[0] for row in await cursor.fetchall()}
+        assert queued in kept
+        assert gone not in kept
+        assert over not in kept
+        await typed(kit, sid)  # claude code submits alice's queued text
+        assert await actor(kit, sid) == (None, True)
+        assert await typed_rows(kit) == [{"triggered_by": None, "writers": 2}]
+
+    scenario(store_dsn, body)
+
+
+def test_an_acceptance_that_names_a_prompt_of_another_session_acts_for_nobody(store_dsn: str) -> None:
+    """Review 1 of #680, pass 2: the journal reports such a turn as `typed_prompt`, so it is audited as a typed turn,
+    but a forged or misrouted acceptance never names a person."""
+
+    async def body(kit: OKit) -> None:
+        sid = await kit.session(actor=None)
+        await write(kit, sid, ALICE)
+        foreign = uuid7()
+        async with kit.env.pool.connection() as conn:
+            await acting.continuation(conn, session_id=uuid7(), prompt_id=foreign, actor_id=ALICE, cause="model")
+        await accept(kit, sid, (foreign, stamp()))
+        assert await actor(kit, sid) == (None, True)
+        assert await typed_rows(kit) == [{"triggered_by": None, "writers": 1}]
+
+    scenario(store_dsn, body)
+
+
 def test_a_prompt_of_the_platform_does_not_move_the_window(store_dsn: str) -> None:
     async def body(kit: OKit) -> None:
         sid = await kit.session(actor=None)
