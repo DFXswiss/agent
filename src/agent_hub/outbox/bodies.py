@@ -265,6 +265,11 @@ class SessionTransitionBody(Strict):
     """HOT-44: the runner's full current state of the session after the hub refused one of its transitions."""
     restored_object: Uuid7 | None = None
     """The checkpoint a failed start had restored (`agent_hub.contexts.start_failures`); only with `failed`."""
+    cut: Literal[True] | None = None
+    """ADR-631 section 6 step 3: the `stopping` and the `stopped` with `device_short` of a session whose waiting turn
+    the device cut."""
+    prompt_event_id: Uuid7 | None = None
+    """With `cut` and only then: the queue prompt that started the cut turn."""
 
     @model_validator(mode="after")
     def _optional_fields(self) -> SessionTransitionBody:
@@ -285,6 +290,13 @@ class SessionTransitionBody(Strict):
             raise ValueError("a failed session does not wait")
         if self.state != "failed" and "restored_object" in self.model_fields_set:
             raise ValueError("only a failed start names its restored checkpoint")
+        _absent_not_null(self, ("cut", "prompt_event_id"))
+        if (self.cut is None) != (self.prompt_event_id is None):
+            raise ValueError("a cut names its prompt, and a prompt only a cut")
+        if self.cut and (self.state not in ("stopping", "stopped") or self.reason != "device_short"):
+            raise ValueError("only the stopping and the end of a session with device_short name a cut")
+        if self.cut and {"wait_until", "dfx_choice", "resync"} & self.model_fields_set:
+            raise ValueError("the stopping and the end of a cut session carry no wait, choice or resync")
         return self
 
 
