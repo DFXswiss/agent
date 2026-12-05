@@ -18,7 +18,7 @@ PROMPT = "01930031-0000-7000-8000-000000000031"
 
 def _release(outbox: Outbox, origin_seq: int, session: str, outcome: str) -> dict[str, object]:
     """An answer as the runner sends it: `cutting` names the cut turn's prompt."""
-    body = {"session_id": session, "outcome": outcome, "at": outbox.now(-0.04)}
+    body = {"session_id": session, "outcome": outcome, "at": outbox.now(-0.04), "requested_at": outbox.now(-1)}
     if outcome == "cutting":
         body["prompt_event_id"] = PROMPT
     return item(origin_seq, "session_release", body)

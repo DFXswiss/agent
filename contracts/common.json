@@ -390,18 +390,9 @@
         }
       ]
     },
-    "release_outcome": {
-      "type": "string",
-      "description": "the device's answer to a release request (ADR-631 section 3 step 2 and section 6 step 3): releasing - it ends the session between turns, cutting - it cuts the waiting turn and ends the session, busy - it keeps the session (the request is over)",
-      "enum": [
-        "releasing",
-        "cutting",
-        "busy"
-      ]
-    },
     "handed_run": {
       "type": "object",
-      "description": "a test.run the hub handed from the session's device to another device with room (ADR-631 section 8): the operation, its session, task and workgroup, and the object that holds the encrypted copy of the workspace the run uses",
+      "description": "a test.run the hub handed from the session's device to another device with room (ADR-631 section 8): the operation, its session, task and workgroup, the object that holds the encrypted copy of the workspace the run uses, decided_at - the hub time of the operation's acceptance (the hub expires it 30 minutes later while it has not started; absent from a hub before this field), and cancel - the run must end: task_closed (its task closed) or session_ended (the session it runs for ended); absent: it may run",
       "properties": {
         "operation_id": {
           "$ref": "#/$defs/uuid"
@@ -417,6 +408,16 @@
         },
         "object_id": {
           "$ref": "#/$defs/uuid"
+        },
+        "decided_at": {
+          "$ref": "#/$defs/time"
+        },
+        "cancel": {
+          "type": "string",
+          "enum": [
+            "task_closed",
+            "session_ended"
+          ]
         }
       },
       "required": [
@@ -4606,7 +4607,7 @@
     },
     "ci_handover_out": {
       "type": "object",
-      "description": "a CI check this device handed to another device (ci.handover, ADR-631 section 8), for the controller's result: the target, the state (booked, running, ended with the result, gone - the target lost it in a restart, so the source answers the controller not_found) and the result once ended",
+      "description": "a CI check this device handed to another device (ci.handover, ADR-631 section 8), for the controller's result: the target, the state (booked, running, ended with the result, gone - the target lost it in a restart, so the source answers the controller not_found) and the result once ended; started_at: the hub time the target reported running (absent: it never started there, so the source may run a check that is gone itself)",
       "properties": {
         "handover_id": {
           "$ref": "#/$defs/uuid"
@@ -4632,6 +4633,9 @@
               "type": "null"
             }
           ]
+        },
+        "started_at": {
+          "$ref": "#/$defs/time"
         }
       },
       "required": [
@@ -4678,6 +4682,50 @@
         "refused"
       ],
       "description": "the step of the outbox item child_prompt (ADR-631 section 7): routed - the parent's device asks the hub to route its subagent.instruct or subagent.stop to the child on another device; accepted - the child's device handed the instruction over (or started the child with its subagent.request); refused - the child's device cannot hand the instruction over for good (code: why); the parent's device fails the operation with that code"
+    },
+    "handed_run_out": {
+      "type": "object",
+      "description": "a test.run this device handed to another device that ended (ADR-631 section 8), listed for an hour after its end: the hub's final state, its error code and the operation.result event the target named; the device ends a run the hub ended itself and takes only the attested result",
+      "properties": {
+        "operation_id": {
+          "$ref": "#/$defs/uuid"
+        },
+        "state": {
+          "type": "string",
+          "enum": [
+            "succeeded",
+            "failed",
+            "expired"
+          ]
+        },
+        "error_code": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/operation_error_code"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "result_event_id": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/uuid"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "operation_id",
+        "state",
+        "error_code",
+        "result_event_id"
+      ],
+      "additionalProperties": false
     }
   }
 }

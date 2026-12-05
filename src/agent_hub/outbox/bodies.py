@@ -265,14 +265,14 @@ class SessionTransitionBody(Strict):
     """HOT-44: the runner's full current state of the session after the hub refused one of its transitions."""
     restored_object: Uuid7 | None = None
     """The checkpoint a failed start had restored (`agent_hub.contexts.start_failures`); only with `failed`."""
+    jobs: bool | None = None
+    """ADR-631 section 5: a child placed for a parent on another device has a job running in one of its work VMs
+    (`agent_hub.operations.remote.jobs`); absent: unchanged."""
     cut: Literal[True] | None = None
     """ADR-631 section 6 step 3: the `stopping` and the `stopped` with `device_short` of a session whose waiting turn
     the device cut."""
     prompt_event_id: Uuid7 | None = None
     """With `cut` and only then: the queue prompt that started the cut turn."""
-    jobs: bool | None = None
-    """ADR-631 section 5: a child placed for a parent on another device has a job running in one of its work VMs
-    (`agent_hub.operations.remote.jobs`); absent: unchanged."""
 
     @model_validator(mode="after")
     def _optional_fields(self) -> SessionTransitionBody:
@@ -301,6 +301,8 @@ class SessionTransitionBody(Strict):
             raise ValueError("only the stopping and the end of a session with device_short name a cut")
         if self.cut and {"wait_until", "dfx_choice", "resync"} & self.model_fields_set:
             raise ValueError("the stopping and the end of a cut session carry no wait, choice or resync")
+        if "jobs" in self.model_fields_set and (self.state == "failed" or self.cut):
+            raise ValueError("jobs goes with a child's state that has not failed, not with a cut")
         return self
 
 
@@ -589,6 +591,8 @@ class SessionReleaseBody(Strict):
     session_id: Uuid7
     outcome: Literal["releasing", "cutting", "busy"]
     at: Time
+    requested_at: Time
+    """The release request's `requested_at`, echoed: the request this answer belongs to (ADR-631 section 3)."""
     prompt_event_id: Uuid7 | None = None
     """With `cutting` and only then: the queue prompt that started the cut turn (ADR-631 section 6 step 3)."""
 
@@ -602,7 +606,7 @@ class SessionReleaseBody(Strict):
 
 class ChildPromptBody(Strict):
     """`child_prompt` (ADR-631 section 7): an instruction of a child on another device than its parent, routed by the
-    parent's device, accepted or refused for good by the child's device (`agent_hub.operations.remote`)."""
+    parent's device or accepted by the child's device (`agent_hub.operations.remote`)."""
 
     operation_id: Uuid7
     session_id: Uuid7
