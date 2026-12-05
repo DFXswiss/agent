@@ -22,6 +22,18 @@
           "capacity_low": {
             "type": "boolean"
           },
+          "capacity_low_reasons": {
+            "$ref": "objects.json#/$defs/capacity_low_reasons"
+          },
+          "memory_use": {
+            "$ref": "objects.json#/$defs/memory_use"
+          },
+          "cpu_use": {
+            "$ref": "objects.json#/$defs/cpu_use"
+          },
+          "session_limit": {
+            "$ref": "objects.json#/$defs/session_limit"
+          },
           "latest": {
             "anyOf": [
               {
@@ -45,6 +57,10 @@
           "online",
           "capacity",
           "capacity_low",
+          "capacity_low_reasons",
+          "memory_use",
+          "cpu_use",
+          "session_limit",
           "latest"
         ],
         "additionalProperties": false
@@ -128,6 +144,17 @@
           "state": {
             "$ref": "../common.json#/$defs/session_state"
           },
+          "vm_id": {
+            "anyOf": [
+              {
+                "$ref": "../common.json#/$defs/vm_id"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "the VM the session row names (hub.session.vm_id); null without one"
+          },
           "latest": {
             "anyOf": [
               {
@@ -158,6 +185,7 @@
           "task_id",
           "wg_id",
           "state",
+          "vm_id",
           "latest",
           "usage"
         ],
@@ -231,12 +259,34 @@
     "devices_truncated": {
       "type": "boolean",
       "description": "the devices were cut at the device list's cap of 10 000 (absent from older hubs)"
+    },
+    "summary": {
+      "type": "object",
+      "description": "what the screen warns about, counted by the hub over every entity the member sees and before the session cap (agent_hub.monitoring.read): devices with capacity_low, VMs and work VMs whose fresh memory sample raised an alarm (a stale one counts no more), entries assigned to no listed device or VM (VMs of an unlisted device, sessions without a listed VM)",
+      "properties": {
+        "capacity_low": {
+          "$ref": "../common.json#/$defs/count"
+        },
+        "memory_alarms": {
+          "$ref": "../common.json#/$defs/count"
+        },
+        "unassigned": {
+          "$ref": "../common.json#/$defs/count"
+        }
+      },
+      "required": [
+        "capacity_low",
+        "memory_alarms",
+        "unassigned"
+      ],
+      "additionalProperties": false
     }
   },
   "required": [
     "devices",
     "vms",
-    "sessions"
+    "sessions",
+    "summary"
   ],
   "additionalProperties": false
 }

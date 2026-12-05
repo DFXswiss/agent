@@ -1,18 +1,18 @@
 // The monitoring overview (03-api.md section 4.11, 08-monitoring.md section 6): devices of the org with presence,
-// capacity and `capacity_low`, VMs of readable workgroups and their sessions, each with the newest sample. The hub
-// already filters by rights (a shared platform device shows only its device sample); the client only checks shapes,
-// keeps the newest sample per entity from the live `metrics` frames (at-least-once, possibly repeated) and derives what
-// the screen shows:
+// capacity and the hub's figures of it (`capacity_low` with its reasons), VMs of readable workgroups and their sessions,
+// each with the newest sample, and the hub's `summary` of what the screen warns about. The hub already filters by rights
+// (a shared platform device shows only its device sample) and computes every figure – the network rates of a sample
+// (`net_rx_rate`/`net_tx_rate`), the VM of a session (`vm_id`), the counts of the summary; the client only checks
+// shapes, keeps the newest sample per entity from the live `metrics` frames (at-least-once, possibly repeated) and
+// arranges what the screen shows:
 //
 // - **freshness**: a value older than `STALE_MS` (60 s) is stale and shown greyed with its age; the hub's `stale` flag
 //   of the load holds until a newer sample arrives, the age is counted on the client clock while the screen is open;
-// - **network rates** from two consecutive samples of the counters (a counter that went back is a restart: no rate);
-// - **the tree** device → VM → session: a session belongs to the VM its session row names (`vm_id`, read once per
-//   session), or – while that is not known – to the only VM of its workgroup; anything else is listed separately.
-//   Work VMs (KOR-29; agent docs/platform/spec/13-work-vm.md section 10) hang below the session they belong to
-//   (device → VM → session → work VM); an older hub sends no `workvms` list (none).
+// - **the tree** device → VM → session: a session belongs to the listed VM its row names (`vm_id`); anything else is
+//   listed separately. Work VMs (KOR-29; agent docs/platform/spec/13-work-vm.md section 10) hang below the session they
+//   belong to (device → VM → session → work VM); an older hub sends no `workvms` list (none).
 import { HubError } from '../net/signedFetch';
-import { isCapacity, type Capacity } from '../org/capacity';
+import { type Capacity, type CapacityFigures, capacityFigures, isCapacity } from '../org/capacity';
 import { withNameHint } from '../org/name-hint';
 import { isRecord } from '../registry';
 
@@ -32,6 +32,9 @@ export interface MetricSample {
   readonly state: string;
   readonly free_vm_slots: number | null;
   readonly free_mem_bytes: number | null;
+  /** Bytes per second since the entity's sample before (the hub's; null without one or after a counter reset). */
+  readonly net_rx_rate: number | null;
+  readonly net_tx_rate: number | null;
 }
 
 export const NUMERIC_FIELDS = [
@@ -45,6 +48,8 @@ export const NUMERIC_FIELDS = [
   'uptime_seconds',
   'free_vm_slots',
   'free_mem_bytes',
+  'net_rx_rate',
+  'net_tx_rate',
 ] as const;
 
 export interface Usage {
@@ -74,14 +79,13 @@ const USAGE_COUNTS = [
   'context_window_tokens',
 ] as const;
 
-/** What every entity of the overview carries: the newest sample, the one before it (for rates) and the hub's flag. */
+/** What every entity of the overview carries: the newest sample and the hub's flag. */
 export interface Sampled {
   readonly latest: MetricSample | null;
-  readonly previous: MetricSample | null;
   readonly stale: boolean;
 }
 
-export interface MonitoredDevice extends Sampled {
+export interface MonitoredDevice extends Sampled, CapacityFigures {
   readonly device_id: string;
   readonly online: boolean;
   readonly capacity: Capacity;
@@ -102,6 +106,8 @@ export interface MonitoredSession extends Sampled {
   readonly task_id: string;
   readonly wg_id: string;
   readonly state: string;
+  /** The VM the session row names (the hub's `vm_id`), null without one. */
+  readonly vm_id: string | null;
   readonly usage: Usage | null;
 }
 
@@ -114,11 +120,22 @@ export interface MonitoredWorkvm extends Sampled {
   readonly state: string;
 }
 
+/** What the screen warns about, counted by the hub over everything the member sees and before the session cap. */
+export interface OverviewSummary {
+  /** Devices with `capacity_low`. */
+  readonly capacity_low: number;
+  /** VMs and work VMs whose fresh memory sample raised an alarm (08-monitoring.md section 1.1). */
+  readonly memory_alarms: number;
+  /** Entries assigned to no listed device or VM (VMs of an unlisted device, sessions without a listed VM). */
+  readonly unassigned: number;
+}
+
 export interface Overview {
   readonly devices: readonly MonitoredDevice[];
   readonly vms: readonly MonitoredVm[];
   readonly sessions: readonly MonitoredSession[];
   readonly workvms: readonly MonitoredWorkvm[];
+  readonly summary: OverviewSummary;
   /** All active sessions when the hub cut the list (ADR-086 section 2: at most 2 000); absent from older hubs. */
   readonly sessions_total?: number;
   /** The hub cut the session list. */
@@ -162,19 +179,21 @@ const latestOf = (value: unknown): MetricSample | null | undefined =>
 function sampled(item: Record<string, unknown>): Sampled | null {
   const latest = latestOf(item.latest);
   if (latest === undefined) return null;
-  return { latest, previous: null, stale: item.stale === true || latest === null };
+  return { latest, stale: item.stale === true || latest === null };
 }
 
 function device(item: unknown): MonitoredDevice | null {
   if (!isRecord(item) || !isText(item.device_id) || typeof item.online !== 'boolean') return null;
   if (!isCapacity(item.capacity) || typeof item.capacity_low !== 'boolean') return null;
+  const figures = capacityFigures(item);
   const part = sampled(item);
-  if (part === null) return null;
+  if (figures === null || part === null) return null;
   return {
     device_id: item.device_id,
     online: item.online,
     capacity: item.capacity,
     capacity_low: item.capacity_low,
+    ...figures,
     ...withNameHint(item.name_hint),
     ...part,
   };
@@ -191,10 +210,11 @@ function vm(item: unknown): MonitoredVm | null {
 function session(item: unknown): MonitoredSession | null {
   if (!isRecord(item) || !isText(item.session_id) || !isText(item.task_id) || !isText(item.wg_id)) return null;
   if (!isText(item.state) || (item.usage !== null && !isUsage(item.usage))) return null;
+  if (item.vm_id !== null && !isText(item.vm_id)) return null;
   const part = sampled(item);
   if (part === null) return null;
-  const { session_id, task_id, wg_id, state, usage } = item;
-  return { session_id, task_id, wg_id, state, usage, ...part };
+  const { session_id, task_id, wg_id, state, vm_id, usage } = item;
+  return { session_id, task_id, wg_id, state, vm_id, usage, ...part };
 }
 
 function workvm(item: unknown): MonitoredWorkvm | null {
@@ -211,15 +231,26 @@ function items<T>(value: unknown, parse: (item: unknown) => T | null): T[] {
   return value.map(parse).filter((item): item is T => item !== null);
 }
 
-/** The body of `GET /v1/monitoring/overview`; malformed items are left out, a malformed body is `unavailable`. */
+/** The hub's `summary`, null when it is missing or malformed. */
+function summaryOf(value: unknown): OverviewSummary | null {
+  if (!isRecord(value) || !isCount(value.capacity_low) || !isCount(value.memory_alarms)) return null;
+  if (!isCount(value.unassigned)) return null;
+  return { capacity_low: value.capacity_low, memory_alarms: value.memory_alarms, unassigned: value.unassigned };
+}
+
+/** The body of `GET /v1/monitoring/overview`; malformed items are left out, a malformed body (also its `summary`) is
+ *  `unavailable`. */
 export function parseOverview(body: unknown): Overview {
   if (!isRecord(body)) throw new HubError('unavailable', 200);
   const total = body.sessions_total;
+  const summary = summaryOf(body.summary);
+  if (summary === null) throw new HubError('unavailable', 200);
   return {
     devices: items(body.devices, device),
     vms: items(body.vms, vm),
     sessions: items(body.sessions, session),
     workvms: body.workvms === undefined ? [] : items(body.workvms, workvm),
+    summary,
     ...(typeof total === 'number' && Number.isSafeInteger(total) && total >= 0 && { sessions_total: total }),
     ...(body.truncated === true && { truncated: true }),
     ...(body.devices_truncated === true && { devices_truncated: true }),
@@ -268,7 +299,7 @@ const listOf = (overview: Overview, kind: EntityKind): readonly Monitored[] =>
 /** `item` with `sample` as its newest sample, if it is newer than the current one (else `item` itself). */
 function withSample<T extends Sampled>(item: T, sample: MetricSample): T {
   if (item.latest !== null && Date.parse(sample.ts) <= Date.parse(item.latest.ts)) return item;
-  return { ...item, previous: item.latest, latest: sample, stale: false };
+  return { ...item, latest: sample, stale: false };
 }
 
 /** The key of an entity in `unknown` lists: `<kind> <id>`. */
@@ -318,19 +349,17 @@ export function applySamples(
 
 const tsOf = (sample: MetricSample): number => Date.parse(sample.ts);
 
-/** `item` of a new read with what the previous overview knew of it: a newer live sample and the one before. */
+/** `item` of a new read with a live sample the previous overview knew that is newer than the read one. */
 function carry<T extends Sampled>(old: T | undefined, item: T): T {
   if (old === undefined || old.latest === null) return item;
   if (item.latest === null || tsOf(item.latest) < tsOf(old.latest)) {
-    return { ...item, latest: old.latest, previous: old.previous, stale: old.stale };
+    return { ...item, latest: old.latest, stale: old.stale };
   }
-  return { ...item, previous: tsOf(item.latest) === tsOf(old.latest) ? old.previous : old.latest };
+  return item;
 }
 
-/**
- * A newly read overview with the samples of the previous one carried over: a live sample newer than the read one is
- * kept, and the sample before the newest stays known (so the network rate does not fall back to totals after a read).
- */
+/** A newly read overview with the samples of the previous one carried over: a live sample newer than the read one is
+ *  kept. */
 export function carryOver(previous: Overview | null, next: Overview): Overview {
   if (previous === null) return next;
   const devices = new Map(previous.devices.map((item) => [item.device_id, item]));
@@ -342,7 +371,18 @@ export function carryOver(previous: Overview | null, next: Overview): Overview {
     vms: next.vms.map((item) => carry(vms.get(item.vm_id), item)),
     sessions: next.sessions.map((item) => carry(sessions.get(item.session_id), item)),
     workvms: next.workvms.map((item) => carry(workvms.get(item.workvm_id), item)),
+    summary: next.summary,
   };
+}
+
+/** The overview with the VM of `session` as its row names it now (a live `session` frame); the same overview when
+ *  the session is not listed or its VM did not change. */
+export function withSessionVm(overview: Overview, session: string, vm: string | null): Overview {
+  const index = overview.sessions.findIndex((item) => item.session_id === session);
+  if (index < 0 || overview.sessions[index]!.vm_id === vm) return overview;
+  const sessions = [...overview.sessions];
+  sessions[index] = { ...sessions[index]!, vm_id: vm };
+  return { ...overview, sessions };
 }
 
 // --- derived values ---
@@ -365,16 +405,11 @@ export interface Rates {
   readonly tx: number;
 }
 
-/** Bytes per second between the two newest samples; null without both counters or after a counter reset. */
+/** The hub's network rates of the newest sample (bytes per second), null unless it gives both. */
 export function netRates(item: Sampled): Rates | null {
-  const { previous, latest } = item;
-  if (previous === null || latest === null) return null;
-  const seconds = (Date.parse(latest.ts) - Date.parse(previous.ts)) / 1000;
-  const rate = (now: number | null, before: number | null): number | null =>
-    now === null || before === null || now < before ? null : (now - before) / seconds;
-  const rx = rate(latest.net_rx_bytes, previous.net_rx_bytes);
-  const tx = rate(latest.net_tx_bytes, previous.net_tx_bytes);
-  return seconds <= 0 || rx === null || tx === null ? null : { rx, tx };
+  const rx = item.latest?.net_rx_rate ?? null;
+  const tx = item.latest?.net_tx_rate ?? null;
+  return rx === null || tx === null ? null : { rx, tx };
 }
 
 /** The share of the context window in use, null without a window. */
@@ -405,25 +440,14 @@ export interface Tree {
   readonly sessions: readonly MonitoredSession[];
 }
 
-/** Device → VM → session (module comment); `links` maps a session to the `vm_id` of its row (null: none). */
-export function buildTree(overview: Overview, links: Readonly<Record<string, string | null>>): Tree {
+/** Device → VM → session (module comment): a session below the listed VM its row names. */
+export function buildTree(overview: Overview): Tree {
   const vmIds = new Set(overview.vms.map((item) => item.vm_id));
-  const byWg = new Map<string, MonitoredVm[]>();
-  for (const item of overview.vms) {
-    if (item.wg_id !== null) byWg.set(item.wg_id, [...(byWg.get(item.wg_id) ?? []), item]);
-  }
   const placed = new Map<string, MonitoredSession[]>();
   const loose: MonitoredSession[] = [];
   for (const item of overview.sessions) {
-    const linked = links[item.session_id];
-    const only = byWg.get(item.wg_id);
-    const target =
-      linked !== undefined && linked !== null && vmIds.has(linked)
-        ? linked
-        : linked === undefined && only?.length === 1
-          ? only[0]!.vm_id
-          : null;
-    if (target === null) loose.push(item);
+    const target = item.vm_id;
+    if (target === null || !vmIds.has(target)) loose.push(item);
     else placed.set(target, [...(placed.get(target) ?? []), item]);
   }
   const node = (item: MonitoredVm): VmNode => ({ vm: item, sessions: placed.get(item.vm_id) ?? [] });

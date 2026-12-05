@@ -13,18 +13,16 @@
 // org is ever read.
 //
 // Live (like the monitoring): the overview is read again every `POLL_MS` (the sampling interval of the runners) while
-// the page is visible; values older than 60 s are greyed with their age, counted every second in their own cells.
+// the page is visible; values older than 60 s are greyed with their age, counted every second in their own cells. The
+// groups and their counts, the CPU share, the network rates and the summary are the hub's (`core/platform/fleet.ts`).
 import '../../../core/i18n/lazy/vm-memory';
 import { useEffect, useMemo, useState } from 'react';
 import { meOrgs } from '../../../core/account/session';
-import { alarmed } from '../../../core/monitoring/memory';
 import { netRates } from '../../../core/monitoring/overview';
 import { share } from '../../../core/monitoring/units';
 import { actionErrorCode } from '../../../core/org/batch';
 import { DEVICE_PROFILE } from '../../../core/org/devices';
 import {
-  carryFleet,
-  cpuShare,
   type Fleet,
   type FleetDevice,
   type FleetVm,
@@ -95,7 +93,7 @@ function useFleet(enabled: boolean): Loaded {
     const load = () => {
       if (document.visibilityState === 'hidden') return;
       readFleet(app.client).then(
-        (next) => alive && setLoaded((before) => ({ fleet: carryFleet(before.fleet, next), code: null })),
+        (next) => alive && setLoaded({ fleet: next, code: null }),
         (failure: unknown) => alive && setLoaded((before) => ({ ...before, code: actionErrorCode(failure) })),
       );
     };
@@ -227,7 +225,7 @@ function VmView(props: { readonly vm: FleetVm; readonly fleet: Fleet; readonly n
 function Group(props: { readonly entry: VmGroupEntry; readonly fleet: Fleet; readonly names: KnownNames }) {
   const { entry } = props;
   const { t } = useI18n();
-  const count = entry.vms.length;
+  const count = entry.count;
   return (
     <details
       className="rounded border border-gray-200 px-3 py-1"
@@ -261,12 +259,12 @@ function DeviceView(props: { readonly device: FleetDevice; readonly fleet: Fleet
   const latest = device.latest;
   const reachable = latest?.reachable ?? null;
   const cores = device.capacity.cpus ?? null;
-  const cpu = cpuShare(device);
+  const cpu = device.cpu_share;
   const cpuText = t('platform-fleet.cpu.value', {
     used: orNone(latest?.cpu_ratio ?? null, (value) => units.number(Math.round(value * 100) / 100)),
     total: orNone(cores, units.number),
   });
-  const groups = groupsOf(fleet, device.device_id);
+  const groups = groupsOf(fleet, device);
   const name = names.devices.get(device.device_id) ?? device.name_hint ?? null;
   return (
     <>
@@ -378,8 +376,9 @@ function FleetView({ fleet }: { readonly fleet: Fleet }) {
   const { t } = useI18n();
   const units = useUnits();
   const { orgs, names } = useKnownNames();
-  const online = fleet.devices.filter((item) => item.online).length;
-  const pressed = alarmed(fleet.vms).length;
+  // the hub's counts over the whole platform, before any cap
+  const { summary } = fleet;
+  const pressed = summary.memory_alarms;
   const entries = useMemo(() => fleet.devices.map((device): DeviceEntry => ({ device, fleet, names })), [fleet, names]);
   return (
     <>
@@ -388,9 +387,9 @@ function FleetView({ fleet }: { readonly fleet: Fleet }) {
       ))}
       <p className="text-sm text-gray-700" data-testid="platform-fleet.summary">
         {t('platform-fleet.summary', {
-          devices: units.number(fleet.devices.length),
-          online: units.number(online),
-          vms: units.number(fleet.vms.length),
+          devices: units.number(summary.devices),
+          online: units.number(summary.online),
+          vms: units.number(summary.vms),
         })}
       </p>
       {pressed > 0 && (

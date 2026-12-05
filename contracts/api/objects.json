@@ -1477,6 +1477,12 @@
           },
           "maxItems": 3,
           "description": "why the VM needs attention, each at most once: below the reserve, memory pressure, a process ended for lack of memory"
+        },
+        "net_rx_rate": {
+          "$ref": "#/$defs/byte_rate"
+        },
+        "net_tx_rate": {
+          "$ref": "#/$defs/byte_rate"
         }
       },
       "required": [
@@ -1492,9 +1498,151 @@
         "reachable",
         "state",
         "free_vm_slots",
-        "free_mem_bytes"
+        "free_mem_bytes",
+        "net_rx_rate",
+        "net_tx_rate"
       ],
       "additionalProperties": false
+    },
+    "byte_rate": {
+      "anyOf": [
+        {
+          "type": "number",
+          "minimum": 0
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "description": "bytes per second of a network counter since the entity's sample before (computed by the hub when it reads the sample, agent_hub.monitoring.read.net_rates); null without a sample before, without the counter or after a counter reset"
+    },
+    "capacity_low_reasons": {
+      "type": "array",
+      "description": "what makes capacity_low true, in this order (agent_hub.scheduler.core.Capacity.low_reasons): cpu (the reported load over the admission's bound), memory (less than a tenth of the RAM above the reserve free, by the reported memory_free_mib), slots (an older runner without memory_free_mib: less than a tenth of its VM slots free); empty while capacity_low is false",
+      "items": {
+        "type": "string",
+        "enum": [
+          "cpu",
+          "memory",
+          "slots"
+        ]
+      },
+      "maxItems": 3
+    },
+    "memory_use": {
+      "type": "object",
+      "description": "the memory of a device as its bar shows it (agent_hub.scheduler.core.Capacity.memory_use): the memory the host really uses (at most the budget) of the RAM above its reserve, the used share (0 without RAM), whether the memory is short and the free RAM under which it is short",
+      "properties": {
+        "used_mib": {
+          "$ref": "../common.json#/$defs/count"
+        },
+        "budget_mib": {
+          "$ref": "../common.json#/$defs/count"
+        },
+        "share": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1
+        },
+        "short": {
+          "type": "boolean"
+        },
+        "low_below_mib": {
+          "type": "number",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "used_mib",
+        "budget_mib",
+        "share",
+        "short",
+        "low_below_mib"
+      ],
+      "additionalProperties": false
+    },
+    "cpu_use": {
+      "anyOf": [
+        {
+          "type": "object",
+          "description": "the CPU load of a device (agent_hub.scheduler.core.Capacity.cpu_use, contracts/changes/DEVICE-CPU.md): the reported load per core and the admission's bound in percent, whether the load is over the bound, the busy share of the cores (at most 1) and, with the reported cores, load and bound in cores",
+          "properties": {
+            "load_pct": {
+              "$ref": "../common.json#/$defs/count"
+            },
+            "bound_pct": {
+              "$ref": "../common.json#/$defs/count"
+            },
+            "short": {
+              "type": "boolean"
+            },
+            "share": {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 1
+            },
+            "cores": {
+              "anyOf": [
+                {
+                  "type": "integer",
+                  "minimum": 1
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "load_cores": {
+              "anyOf": [
+                {
+                  "type": "number",
+                  "minimum": 0
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "bound_cores": {
+              "anyOf": [
+                {
+                  "type": "number",
+                  "minimum": 0
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            }
+          },
+          "required": [
+            "load_pct",
+            "bound_pct",
+            "short",
+            "share",
+            "cores",
+            "load_cores",
+            "bound_cores"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "description": "null while the runner does not report both cpu_load_pct and cpu_load_max_pct"
+    },
+    "session_limit": {
+      "anyOf": [
+        {
+          "type": "integer",
+          "minimum": 1
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "description": "the occupying sessions per VM an older runner reports (capacity.sessions_per_vm); null without a limit"
     },
     "device_ref": {
       "type": "object",
@@ -1514,6 +1662,18 @@
         },
         "capacity_low": {
           "type": "boolean"
+        },
+        "capacity_low_reasons": {
+          "$ref": "#/$defs/capacity_low_reasons"
+        },
+        "memory_use": {
+          "$ref": "#/$defs/memory_use"
+        },
+        "cpu_use": {
+          "$ref": "#/$defs/cpu_use"
+        },
+        "session_limit": {
+          "$ref": "#/$defs/session_limit"
         },
         "assigned_via": {
           "type": "string",
@@ -1539,7 +1699,11 @@
         "kind",
         "online",
         "capacity",
-        "capacity_low"
+        "capacity_low",
+        "capacity_low_reasons",
+        "memory_use",
+        "cpu_use",
+        "session_limit"
       ],
       "additionalProperties": false
     },

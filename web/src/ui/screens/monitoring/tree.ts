@@ -2,7 +2,7 @@
 // (KOR-29) in today's order, the children of a node only while it is open (the work VMs of a session whenever the
 // session is shown). The entries not assigned to a listed device or VM (VMs of an unlisted device, sessions without a
 // known VM – mostly paused sessions and sessions being continued) are a part of their own, shown on the subpage
-// `/o/:org/monitoring/unassigned` and only counted on the monitoring page. Each row carries everything it
+// `/o/:org/monitoring/unassigned` and only counted on the monitoring page (by the hub). Each row carries everything it
 // renders (names, title, open flags, staleness), so a memoized row re-renders only when its own content changed; the
 // age of a value is the only thing that changes every second and is counted by the row's time cell itself.
 import {
@@ -77,9 +77,6 @@ export type TreeRow = DeviceRow | VmRow | SessionRow | WorkvmRow | NoneRow;
  * `unassigned` the entries not assigned to a listed device or VM (`/o/:org/monitoring/unassigned`).
  */
 export type TreePart = 'assigned' | 'unassigned';
-
-/** Number of the unassigned entries (VMs of an unlisted device, sessions without a known VM). */
-export const unassignedCount = (tree: Tree): number => tree.vms.length + tree.sessions.length;
 
 export interface TreeInput {
   readonly tree: Tree;

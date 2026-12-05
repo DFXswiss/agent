@@ -6,6 +6,8 @@ org, workgroup and sessions, and the orgs they name - IDs and operational values
 
 from __future__ import annotations
 
+import json
+from pathlib import Path
 from typing import Any
 
 import pytest
@@ -13,7 +15,10 @@ import pytest
 from agent_hub.device.features import LOG_POLICY
 from agent_hub.platform import fleet
 from tests.platform.hub.monitoring.support import Watch
+from tests.platform.hub.monitoring.test_stream import MEMORY
 from tests.platform.hub.orgs.support import Actor
+
+FIGURES = Path(__file__).parents[4] / "contracts/fixtures/api/platform-fleet.response/valid/figures.json"
 
 WVM = "wvm-0a1b2c3d"
 STOPPED_WVM = "wvm-11111111"
@@ -145,6 +150,7 @@ def test_every_vm_of_every_device(watch: Watch) -> None:
         "session_id": None,
         "latest": None,
         "stale": False,
+        "group": "agent",
     }
     assert vms[agent]["latest"]["mem_used_bytes"] == 8_200_000_000
     assert (vms[pool]["kind"], vms[pool]["org_id"], vms[pool]["wg_id"], vms[pool]["sessions"]) == (
@@ -197,7 +203,57 @@ def test_no_names_and_no_tasks(watch: Watch) -> None:
         "session_id",
         "latest",
         "stale",
+        "group",
     }
+
+
+def test_the_fleet_serves_the_figures_of_the_shared_fixture(watch: Watch, monkeypatch: pytest.MonkeyPatch) -> None:
+    """M6 (`contracts/fixtures/api/platform-fleet.response/valid/figures.json`, which the web client renders and the
+    agent tool prints as well): the group of every VM (broken, stopped, else its kind), the VMs of a device per group,
+    its CPU in use as a share of its CPUs (9 of 36), and the summary counted over the whole platform before any cap."""
+    fixture = json.loads(FIGURES.read_text())
+    reader = admin(watch)
+    ids = scene(watch)
+    watch.desk.set_capacity(watch.own, fixture["devices"][0]["capacity"])
+    watch.sample("device", watch.own.id, watch.own, age=1, cpu_ratio=9.0)
+    found = read(reader)
+    devices = {item["device_id"]: item for item in found["devices"]}
+    own = devices[watch.own.id]
+    assert own["cpu_share"] == fixture["devices"][0]["cpu_share"] == 0.25
+    for key in ("capacity_low", "capacity_low_reasons", "memory_use", "cpu_use", "session_limit"):
+        assert own[key] == fixture["devices"][0][key], key
+    assert devices[watch.shared.id]["cpu_share"] is None  # its sample is gone from the raw retention: none
+    groups = {item["vm_id"]: item["group"] for item in found["vms"]}
+    assert (groups[ids["agent"]], groups[ids["stopped"]], groups[ids["broken"]]) == ("agent", "stopped", "broken")
+    assert (groups[ids["pool"]], groups[WVM], groups[STOPPED_WVM]) == ("pool", "work", "stopped")
+    assert [item["group"] for item in fixture["vms"]] == ["agent", "pool", "stopped", "broken", "work"]
+    assert own["group_counts"] == {"agent": 1, "pool": 0, "work": 1, "ci": 0, "stopped": 2, "broken": 1}
+    assert devices[watch.shared.id]["group_counts"] == {
+        "agent": 1,
+        "pool": 1,
+        "work": 1,
+        "ci": 0,
+        "stopped": 0,
+        "broken": 0,
+    }
+    # the summary counts what the uncut lists show (the removed device and the deleted VM are not counted)
+    summary = {
+        "devices": len(found["devices"]),
+        "online": sum(1 for item in found["devices"] if item["online"]),
+        "vms": len(found["vms"]),
+        "memory_alarms": 0,
+    }
+    assert found["summary"] == summary
+    assert ids["removed"] not in devices
+    # the agent VM's fresh memory sample raised an alarm; the foreign VM's is stale and counts no more
+    watch.sample("vm", ids["agent"], watch.own, age=1, memory=MEMORY)
+    watch.sample("vm", ids["foreign"], watch.shared, age=90, memory=MEMORY)
+    monkeypatch.setattr(fleet, "DEVICES_MAX", 1)
+    monkeypatch.setattr(fleet, "VMS_MAX", 1)
+    cut = read(reader)
+    assert (len(cut["devices"]), len(cut["vms"])) == (1, 1)
+    assert cut["summary"] == {**summary, "memory_alarms": 1}
+    assert fixture["summary"]["memory_alarms"] == 1
 
 
 def test_an_org_that_is_not_private_has_no_owner(watch: Watch) -> None:

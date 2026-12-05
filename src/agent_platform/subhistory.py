@@ -46,9 +46,9 @@ RANGES = {
     "90d": (7_776_000, 21_600),
 }
 """Per range its length and step in seconds: those of the web (`HISTORY_RANGES` of
-`web/src/core/subscriptions/history.ts`). Not those of `monitoring --range` (`agent_platform.inbox.RANGES`): its 1 h
-reads the raw samples in 15-second steps and it has no 5 h, while every range here is read in the hub's 5-minute
-buckets at least."""
+`web/src/core/subscriptions/history.ts`). Not those of `monitoring --range`, whose window the hub answers
+(`agent_hub.monitoring.read.RANGES`): its 1 h reads the raw samples in 15-second steps and it has no 5 h, while every
+range here is read in the hub's 5-minute buckets at least."""
 DEFAULT_RANGE = "24h"
 STALE_MS = 30 * 60 * 1000
 """How old the newest measurement may be at the end of a step for the step to have a point (two rounds of 15 min)."""
@@ -319,7 +319,7 @@ def history(account: Account, range_id: str, fable: bool, ahead: bool) -> dict[s
         raise PlatformError("invalid_argument", reason="range")
     seconds, step = RANGES[range_id]
     now = now_ms()
-    # the window ends with the step that holds now, as the web's `seriesWindow`
+    # the window ends with the step that holds now, as the web's `historyWindow`
     until = (now // (step * 1000) + 1) * step * 1000
     since = until - seconds * 1000
     query = urlencode({"since": _text(since), "until": _text(until), "step": str(step)})

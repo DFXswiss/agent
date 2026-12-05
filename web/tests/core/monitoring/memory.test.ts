@@ -1,7 +1,7 @@
 // U-WEB-core-monitoring-memory: the memory inside a VM of a sample (08-monitoring.md section 1.1) - the shape check, the
-// available share, the PSI text and the entities whose memory raised an alarm.
+// available share and the PSI text (the hub counts the entities whose memory raised an alarm, `summary`).
 import { describe, expect, it } from 'vitest';
-import { alarmed, availableShare, formatPsi, vmMemory } from '../../../src/core/monitoring/memory';
+import { availableShare, formatPsi, vmMemory } from '../../../src/core/monitoring/memory';
 import type { MetricSample } from '../../../src/core/monitoring/overview';
 import { sample } from '../platform/fleet-fixtures';
 
@@ -71,7 +71,7 @@ describe('memory inside a VM', () => {
     }
   });
 
-  it('gives the available share, the PSI text and the alarmed entities', () => {
+  it('gives the available share and the PSI text', () => {
     expect(availableShare(vmMemory(inside())!)).toBe(0.125);
     // values that do not fit together get no percentage
     expect(availableShare(vmMemory(inside({ guest_mem_available_bytes: 9 * GIB }))!)).toBeNull();
@@ -79,12 +79,5 @@ describe('memory inside a VM', () => {
     expect(availableShare(vmMemory(inside({ guest_mem_total_bytes: 0 }))!)).toBeNull();
     expect(formatPsi(0.13, 'en')).toBe('0.13 %');
     expect(formatPsi(0.125, 'de')).toBe('0,13 %');
-    const items = [
-      { id: 'a', latest: inside(), stale: false },
-      { id: 'b', latest: inside({ mem_state: 'ok', mem_alarms: [] }), stale: false },
-      { id: 'c', latest: null, stale: true },
-      { id: 'd', latest: inside(), stale: true }, // an old alarm of an offline device or a gone work VM
-    ];
-    expect(alarmed(items).map((item) => item.id)).toEqual(['a']);
   });
 });

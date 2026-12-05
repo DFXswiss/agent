@@ -288,8 +288,16 @@ no alert rule watches the others, which are read in the audit log and the runner
 
 A platform device is shared between orgs: other orgs' VMs and sessions are never shown, only device totals.
 API: `GET /v1/monitoring/overview`, `GET /v1/monitoring/series` (`03-api.md` §4.11), SSE `metrics` frames while the
-monitoring screen is open. Ranges offered: 15 min, 1 h, 6 h, 24 h (raw), 7 d, 30 d, 90 d (rollups). Values shown
-with units; stale data (> 60 s) is greyed with the age. Smartphone: one column, sparklines (`06-web.md`).
+monitoring screen is open. Ranges offered: 15 min, 1 h, 6 h (raw), 24 h, 7 d, 30 d, 90 d (rollups); the client asks
+by range (`range=`) and the hub answers the window, its step and its source (`agent_hub.monitoring.read.RANGES`);
+the further metric of a chart is read with that window, so both metrics have the same buckets.
+Every figure the screen shows is the hub's: the capacity reasons and use of a device (`03-api.md` §4.6.2), the
+network rates of a sample (`net_rx_rate`/`net_tx_rate`, bytes per second since the entity's sample before, null
+without one or after a counter reset; computed when a sample is read, never stored, so samples stored before them get
+them as well) and of a series (the rate metrics), the VM of each session (`vm_id`) and the counts of the warnings
+(`summary`: devices with low capacity, VMs and work VMs with a fresh memory alarm, entries assigned to no listed device
+or VM, counted before the session cap). The web client and the agent tool show them; neither computes them. Values
+shown with units; stale data (> 60 s) is greyed with the age. Smartphone: one column, sparklines (`06-web.md`).
 
 ### 6.1 UI health of the web clients (early warning, ADR-086 §5, KOR-35)
 
@@ -322,16 +330,21 @@ orgs, the reserve VM and 13 work VMs). Platform admins – the platform role `op
 (`platform:admin`, `03-api.md` §3) – read the whole platform with `GET /v1/platform/fleet` (`03-api.md` §4.11; every
 read in the audit, `read.platform.fleet`):
 
-- every device that is not removed, platform and org devices of every org: presence, version, capacity (`cpus`), the
-  newest device sample (CPU in cores against the CPUs, memory used / present, disk, network, uptime), `stale`;
+- every device that is not removed, platform and org devices of every org: presence, version, capacity (`cpus`) with
+  the hub's capacity figures, the newest device sample (CPU in cores against the CPUs and its share `cpu_share`,
+  memory used / present, disk, network with its rates, uptime), `stale`, and its listed VMs per group
+  (`group_counts`);
 - per device every VM: workgroup VMs (`agent`) and reserve VMs (`pool`) from the `vm` rows the device reports, with
   their size; work VMs (`work`, KOR-29) from their samples within 15 min, which a runner sends for every work VM that
   is not deleted (a stopped one with its sizes only, so stopped work VMs are listed; an ended session is kept in an
   org's overview only by a starting or running work VM) and which carry the vCPUs (`cpus`); VMs set aside after a
   failed restart (`runner.vm_broken`, HOT-34) are those whose newest sample has the state `broken`; `ci` is reserved
-  for the CI VMs of `16-ci-runners.md`. Each VM carries its newest sample, its org and workgroup and its occupying
-  sessions or, for a work VM, its session;
-- the orgs these name, with `private` and the founder of a private org.
+  for the CI VMs of `16-ci-runners.md`. Each VM carries its newest sample, its org and workgroup, its occupying
+  sessions or, for a work VM, its session, and its `group` (`broken`, `stopped` for a stopping or stopped VM, else
+  its kind);
+- the orgs these name, with `private` and the founder of a private org;
+- `summary`: the devices, those online, the VMs and the VMs with a fresh memory alarm of the whole platform, counted
+  before any cap.
 
 Operational data only: no name, no task, no title, no text. Names of orgs, workgroups and members are end-to-end
 encrypted; the web shows one only where the admin decrypts it itself (`06-web.md` §7.6). The screen reads the

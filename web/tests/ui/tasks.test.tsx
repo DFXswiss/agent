@@ -146,6 +146,8 @@ describe('composer', () => {
             pool_ready: 0,
             sessions_per_vm: 16,
           },
+          // the hub's session limit per VM of that capacity
+          session_limit: 16,
           vms: [{ vm_id: 'vm-1a2b3c4d', state: 'running', sessions: 3 }],
         },
         {

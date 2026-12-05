@@ -15,7 +15,17 @@
         "vm_slots_free": 6,
         "pool_ready": 2
       },
-      "capacity_low": false
+      "capacity_low": false,
+      "capacity_low_reasons": [],
+      "memory_use": {
+        "used_mib": 8192,
+        "budget_mib": 65536,
+        "share": 0.125,
+        "short": false,
+        "low_below_mib": 6553.6
+      },
+      "cpu_use": null,
+      "session_limit": null
     }
   ]
 }

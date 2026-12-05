@@ -59,10 +59,17 @@ function orgProfile(w: OrgWorld, name: string) {
   ]);
 }
 
+const EMPTY_SUMMARY = { devices: 0, online: 0, vms: 0, memory_alarms: 0 };
+
 function fleetBody(w: OrgWorld, extra: Record<string, unknown> = {}) {
   return {
     devices: [
-      deviceJson({ org_ids: [w.org, PRIVATE, TEAM], org_ids_truncated: true }),
+      deviceJson({
+        org_ids: [w.org, PRIVATE, TEAM],
+        org_ids_truncated: true,
+        // the hub's counts of the device's VMs per group
+        group_counts: { agent: 2, pool: 1, work: 1, ci: 0, stopped: 0, broken: 1 },
+      }),
       deviceJson({
         device_id: OTHER_DEVICE,
         kind: 'org',
@@ -72,9 +79,11 @@ function fleetBody(w: OrgWorld, extra: Record<string, unknown> = {}) {
         online: false,
         last_seen_at: null,
         capacity_low: true,
+        capacity_low_reasons: ['slots'],
         name_hint: undefined,
         latest: null,
         stale: true,
+        cpu_share: null,
       }),
     ],
     vms: [
@@ -97,9 +106,24 @@ function fleetBody(w: OrgWorld, extra: Record<string, unknown> = {}) {
           mem_alarms: ['pressure'],
         },
       }),
-      vmJson('vm-00000002', { kind: 'pool', state: 'pool', org_id: null, wg_id: null, sessions: 0, latest: null }),
-      vmJson('wvm-00000003', { kind: 'work', org_id: PRIVATE, wg_id: TEAM, sessions: null, session_id: OWNER }),
-      vmJson('vm-00000005', { state: 'stopped', broken: true, org_id: TEAM, wg_id: TEAM }),
+      vmJson('vm-00000002', {
+        kind: 'pool',
+        state: 'pool',
+        org_id: null,
+        wg_id: null,
+        sessions: 0,
+        latest: null,
+        group: 'pool',
+      }),
+      vmJson('wvm-00000003', {
+        kind: 'work',
+        org_id: PRIVATE,
+        wg_id: TEAM,
+        sessions: null,
+        session_id: OWNER,
+        group: 'work',
+      }),
+      vmJson('vm-00000005', { state: 'stopped', broken: true, org_id: TEAM, wg_id: TEAM, group: 'broken' }),
       vmJson('vm-00000006', {
         size: { cpus: null, memory_bytes: 4 * GIB, disk_bytes: null },
         latest: sample(new Date().toISOString(), { mem_used_bytes: GIB }),
@@ -110,6 +134,8 @@ function fleetBody(w: OrgWorld, extra: Record<string, unknown> = {}) {
       { org_id: PRIVATE, private: true, owner_id: OWNER },
       { org_id: TEAM, private: false, owner_id: null },
     ],
+    // the hub's counts of the whole platform, before any cap
+    summary: { devices: 2, online: 1, vms: 5, memory_alarms: 1 },
     ...extra,
   };
 }
@@ -231,16 +257,20 @@ describe('platform overview of devices and VMs', () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     const w = await orgWorld();
     role(w, 'inviter');
-    let rx = 1000;
+    let reads = 0;
     let answer: 'ok' | 'fail' = 'ok';
     w.client.on('GET /v1/platform/fleet', () => {
       if (answer === 'fail') throw new HubError('unavailable', 503);
-      rx += 15_000;
+      reads += 1;
       const ts = new Date().toISOString();
+      // the hub's rates of the newest sample: none yet at the first read, then bytes per second
+      const rates = reads === 1 ? {} : { net_rx_rate: 1000, net_tx_rate: 0 };
       return {
-        devices: [deviceJson({ org_ids: [], latest: sample(ts, { net_rx_bytes: rx }) })],
+        devices: [deviceJson({ org_ids: [], latest: sample(ts, rates) })],
         vms: [],
         orgs: [],
+        // the hub counts the whole platform, also beyond its caps
+        summary: { devices: 12_000, online: 11_000, vms: 30_000, memory_alarms: 0 },
         devices_truncated: true,
         vms_truncated: true,
         orgs_truncated: true,
@@ -248,6 +278,7 @@ describe('platform overview of devices and VMs', () => {
     });
     mount(w, at, '/platform/fleet');
     await screen.findByTestId('platform-fleet.device');
+    expect(screen.getByTestId('platform-fleet.summary')).toHaveTextContent('12,000 devices, 11,000 online, 30,000 VMs');
     expect(screen.getByTestId('platform-fleet.devices-truncated')).toHaveTextContent('newest 1 devices');
     expect(screen.getByTestId('platform-fleet.vms-truncated')).toBeVisible();
     expect(screen.getByTestId('platform-fleet.orgs-truncated')).toHaveTextContent('shows as a team with its ID');
@@ -256,7 +287,7 @@ describe('platform overview of devices and VMs', () => {
     await act(async () => {
       await vi.advanceTimersByTimeAsync(POLL_MS);
     });
-    // the second read gives a rate (the first one only the totals)
+    // the second read gives the hub's rate (the first one only the totals)
     await waitFor(() => expect(screen.getByTestId('platform-fleet.device.network')).not.toHaveTextContent('total'));
     expect(screen.getByTestId('platform-fleet.device.network')).toHaveTextContent('/s');
     expect(w.client.of('GET /v1/platform/fleet').length).toBeGreaterThanOrEqual(2);
@@ -282,7 +313,7 @@ describe('platform overview of devices and VMs', () => {
     let fail = true;
     w.client.on('GET /v1/platform/fleet', () => {
       if (fail) throw new HubError('forbidden', 403);
-      return { devices: [], vms: [], orgs: [] };
+      return { devices: [], vms: [], orgs: [], summary: EMPTY_SUMMARY };
     });
     mount(w, at, '/platform/fleet');
     expect(screen.getByTestId('platform-fleet.loading-list')).toBeVisible();

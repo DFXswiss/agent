@@ -23,6 +23,10 @@
   access does not count), whether it joined this one by itself (`agent_hub.platformjoin.sql.self_joined`), and
   its occupying sessions and live VMs over every organization - counts only, nothing about other organizations.
 
+Every device row of these lists carries the capacity fields of `agent_hub.scheduler.core.Capacity.fields` (the reported
+`capacity`, `capacity_low` with `capacity_low_reasons`, `memory_use`, `cpu_use` and `session_limit`): the scheduler's
+own rule, served once, which the clients show without judging the inputs again.
+
 Both lists are bounded (ADR-086 section 2, `agent_hub.events.paging`): without `before`/`limit` at most `DEVICES_MAX`
 devices (the newest enrolments; `truncated: true` when cut, the candidates are ranked within them), or one page in
 the stable order `enrolled_at DESC, id DESC` with `next_before` (a page of candidates keeps that order: presence and
@@ -66,11 +70,6 @@ def _name_hint(stored: str | None) -> dict[str, str]:
     return {} if stored is None else {"name_hint": stored}
 
 
-def _capacity(stored: Any) -> tuple[dict[str, Any], bool]:
-    capacity = Capacity.of(stored)
-    return capacity.json(), capacity.low
-
-
 def _vm_rows(connection: Connection, where: str, params: tuple[Any, ...]) -> list[tuple[Any, ...]]:
     """`(device_id, vm_id, wg_id, state, occupying sessions, golden_version, upgrade)` of the live VMs matching
     `where`, ordered by VM ID."""
@@ -107,14 +106,12 @@ def workgroup(connection: Connection, wg_id: UUID, now: datetime, online_seconds
         " WHERE a.wg_id = %s AND a.unassigned_seq IS NULL ORDER BY d.enrolled_at DESC, d.id DESC",
         (online_after(now, online_seconds), row[0], wg_id),
     ):
-        capacity, low = _capacity(found[3])
         devices.append(
             {
                 "device_id": str(found[0]),
                 "kind": found[1],
                 "online": bool(found[2]),
-                "capacity": capacity,
-                "capacity_low": low,
+                **Capacity.of(found[3]).fields(),
                 "assigned_via": "org" if found[4] else "workgroup",
                 "vms": vms.get(str(found[0]), []),
                 **_name_hint(found[5]),
@@ -182,8 +179,7 @@ def candidates(
                     "platform_seq": int(row[1]),
                     "pub": {"kem": b64u_encode(bytes(row[2])), "sig": b64u_encode(bytes(row[3]))},
                     "online": bool(row[4]),
-                    "capacity": capacity.json(),
-                    "capacity_low": capacity.low,
+                    **capacity.fields(),
                 },
             )
         )
@@ -232,7 +228,6 @@ def org_devices(
     )
     devices = []
     for row in rows:
-        capacity, low = _capacity(row[5])
         seen = row[3]
         devices.append(
             {
@@ -242,8 +237,7 @@ def org_devices(
                 "online": seen is not None and seen > online_after(now, online_seconds),
                 "last_seen_at": None if seen is None else format_time(seen),
                 "agent_version": row[4],
-                "capacity": capacity,
-                "capacity_low": low,
+                **Capacity.of(row[5]).fields(),
                 "assigned_wgs": [str(wg) for wg in row[6]],
                 "assigned_org": bool(row[7]),
                 "vms": vms.get(str(row[0]), []),

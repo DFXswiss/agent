@@ -5,8 +5,10 @@ section 4):
   newest first, account rows only with `account=1`; `POST /v1/notifications/read` with `{ids}` (1-200 UUIDv7) or
   `{all: true[, account]}`, unknown and foreign IDs ignored;
 - `GET /v1/me/quotas` with `unreadable` (`{since}` while the subscription refuses the read, else null; KOR-40);
-- `GET /v1/monitoring/overview?org` (member, else `404`; missing `org` `400`; with the work VMs of KOR-29),
-  `GET /v1/monitoring/series` (every parameter required, `step` at least 15);
+- `GET /v1/monitoring/overview?org` (member, else `404`; missing `org` `400`; with the work VMs of KOR-29 and the
+  `summary`), `GET /v1/monitoring/series` (`range` - one of the hub's ranges, answered with the hub's window of it,
+  `agent_hub.monitoring.read.range_window` - or every one of `from`, `to`, `step`, `step` at least 15; the answer
+  names its window);
 - `GET /v1/orgs/{org}/audit` (member: own rows and rows of readable workgroups; admin: all) with the filters (also
   `on_behalf_of`, KOR-52) and the page's `actors` (`agent_actors`: session -> `audit_agent`, for the actors
   `main_agent`/`subagent`), `GET /v1/orgs/{org}/audit/verify` (admins, else `404`), `GET /v1/me/audit`;
@@ -29,7 +31,8 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from typing import Any, cast
 
-from agent_runner.crypto.encoding import b64u_decode, parse_time
+from agent_hub.monitoring.read import RANGES, range_window
+from agent_runner.crypto.encoding import b64u_decode, format_time, parse_time
 from agent_runner.crypto.errors import CryptoError
 from agent_runner.crypto.ids import is_uuid7, uuid7
 from agent_runner.crypto.log.catchup import missing_cred_wraps, missing_wraps
@@ -38,6 +41,9 @@ from agent_runner.crypto.log.state import WG
 from agent_runner.crypto.log.wraps import WrapSlot, check_cred_wrap, check_wrap
 
 from ..hubfake import HubFake, Json, Request, now_ms_text
+
+SUMMARY = ("capacity_low", "memory_alarms", "unassigned")
+"""The counts of the overview's `summary` (`agent_hub.monitoring.read.overview`)."""
 
 B64U_ID = re.compile(r"[A-Za-z0-9_-]{21}[AQgw]")
 
@@ -168,14 +174,22 @@ def install(hub: HubFake) -> None:  # noqa: PLR0915
             return 400, {"error": "request_invalid"}
         if not member_org(request, org):
             return 404, {"error": "not_found"}
-        return 200, found.overview.get(org, {"devices": [], "vms": [], "sessions": [], "workvms": []})
+        empty = {"devices": [], "vms": [], "sessions": [], "workvms": [], "summary": dict.fromkeys(SUMMARY, 0)}
+        return 200, found.overview.get(org, empty)
 
     def series(request: Request, body: Any) -> tuple[int, Any]:
         query = request.query
-        if set(query) != {"entity_kind", "entity_id", "metric", "from", "to", "step"} or int(query["step"]) < 15:
+        named = {"entity_kind", "entity_id", "metric"}
+        if set(query) == named | {"range"} and query["range"] in RANGES:
+            # the hub's window of the range (`agent_hub.monitoring.read.range_window`) at the double's clock
+            start, end, step = range_window(query["range"], datetime.now(UTC))
+        elif set(query) == named | {"from", "to", "step"} and int(query["step"]) >= 15:
+            start, end, step = parse_time(query["from"]), parse_time(query["to"]), int(query["step"])
+        else:
             return 400, {"error": "request_invalid"}
         found.series_queries.append(dict(query))
-        return 200, {"points": found.points}
+        window = {"from": format_time(start), "to": format_time(end), "step": step, "rollup": step >= 300}
+        return 200, {"points": found.points, **window}
 
     def audit_rows(request: Request, org: str) -> list[Json]:
         state = hub.orgs[org].log.state

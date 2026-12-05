@@ -1,6 +1,7 @@
-// U-WEB-monitoring-overview: shapes, live samples, freshness (stale > 60 s), network rates and the tree device → VM →
-// session (06-web.md section 9.1, 08-monitoring.md section 6).
+// U-WEB-monitoring-overview: shapes, live samples, freshness (stale > 60 s), the hub's network rates, the VM of each
+// session and the summary, and the tree device → VM → session (06-web.md section 9.1, 08-monitoring.md section 6).
 import { describe, expect, it } from 'vitest';
+import figures from '../../../../contracts/fixtures/api/monitoring-overview.response/valid/figures.json';
 import {
   applySamples,
   buildTree,
@@ -16,15 +17,18 @@ import {
   netRates,
   parseOverview,
   STALE_MS,
+  withSessionVm,
 } from '../../../src/core/monitoring/overview';
 import { HubError } from '../../../src/core/net/signedFetch';
-import { CAPACITY, DEV, DEV2, iso, overviewBody, S1, S2, sample, T0, TASK, usage, WG, WG2 } from './fixtures';
+import { CAPACITY, DEV, DEV2, iso, overviewBody, S1, S2, sample, SUMMARY, T0, TASK, usage, WG, WG2 } from './fixtures';
 
 describe('overview shapes', () => {
   it('parses the hub overview and marks items without a sample stale', () => {
     const overview = parseOverview(overviewBody());
     expect(overview.devices).toHaveLength(1);
-    expect(overview.devices[0]).toMatchObject({ device_id: DEV, previous: null, stale: false });
+    expect(overview.devices[0]).toMatchObject({ device_id: DEV, capacity_low_reasons: [], stale: false });
+    expect(overview.summary).toEqual(SUMMARY);
+    expect(overview.sessions.map((item) => item.vm_id)).toEqual(['vm-00000001', 'vm-00000002']);
     expect(overview.vms.map((vm) => [vm.vm_id, vm.stale])).toEqual([
       ['vm-00000001', false],
       ['vm-00000002', true],
@@ -61,6 +65,7 @@ describe('overview shapes', () => {
         { ...good.devices[0], online: 'yes' },
         { ...good.devices[0], capacity: {} },
         { ...good.devices[0], capacity_low: 1 },
+        { ...good.devices[0], capacity_low_reasons: ['disk'] },
         { ...good.devices[0], latest: { ts: 'x' } },
       ],
       vms: [
@@ -76,14 +81,27 @@ describe('overview shapes', () => {
         { ...good.sessions[0], state: null },
         { ...good.sessions[0], usage: { requests: -1 } },
         { ...good.sessions[0], latest: 'x' },
+        { ...good.sessions[0], vm_id: 7 },
+        { ...good.sessions[0], vm_id: null },
       ],
+      summary: SUMMARY,
     });
     expect(overview.devices).toHaveLength(1);
     expect(overview.vms).toHaveLength(3);
     expect(overview.vms[2]!.wg_id).toBeNull();
-    expect(overview.sessions).toHaveLength(2);
+    expect(overview.sessions).toHaveLength(3);
+    expect(overview.sessions[2]!.vm_id).toBeNull();
     expect(() => parseOverview(null)).toThrow(HubError);
-    expect(() => parseOverview({ devices: [], vms: {}, sessions: [] })).toThrow(HubError);
+    expect(() => parseOverview({ devices: [], vms: {}, sessions: [], summary: SUMMARY })).toThrow(HubError);
+    // the hub's summary is part of every answer: without it, or malformed, the answer is refused
+    expect(() => parseOverview({ ...good, summary: undefined })).toThrow(HubError);
+    for (const summary of [
+      { ...SUMMARY, capacity_low: -1 },
+      { ...SUMMARY, memory_alarms: '1' },
+      { ...SUMMARY, unassigned: 1.5 },
+    ]) {
+      expect(() => parseOverview({ ...good, summary })).toThrow(HubError);
+    }
   });
 
   it('checks samples and usage rows', () => {
@@ -133,13 +151,13 @@ describe('live samples', () => {
     expect(found).toHaveLength(1);
   });
 
-  it('keeps the newest sample per entity and the one before it', () => {
+  it('keeps the newest sample per entity with the rates the hub gave it', () => {
     const overview = parseOverview(overviewBody());
     const applied = applySamples(
       overview,
       frameSamples({
         samples: [
-          frame('device', DEV, T0 + 15_000, { net_rx_bytes: 16_000 }),
+          frame('device', DEV, T0 + 15_000, { net_rx_bytes: 16_000, net_rx_rate: 1000, net_tx_rate: 0 }),
           frame('vm', 'vm-00000002', T0 + 15_000),
           frame('session', S1, T0 + 15_000, { cpu_ratio: 1.5 }),
         ],
@@ -148,8 +166,8 @@ describe('live samples', () => {
     expect(applied.unknown).toEqual([]);
     const device = applied.overview.devices[0]!;
     expect(device.latest!.net_rx_bytes).toBe(16_000);
-    expect(device.previous!.ts).toBe(overview.devices[0]!.latest!.ts);
-    expect(applied.overview.vms[1]).toMatchObject({ stale: false, previous: null });
+    expect(netRates(device)).toEqual({ rx: 1000, tx: 0 });
+    expect(applied.overview.vms[1]).toMatchObject({ stale: false });
     expect(applied.overview.sessions[0]!.latest!.cpu_ratio).toBe(1.5);
     // an older or repeated sample changes nothing (at-least-once delivery)
     const again = applySamples(applied.overview, frameSamples({ samples: [frame('device', DEV, T0 + 15_000)] }));
@@ -171,7 +189,7 @@ describe('live samples', () => {
 });
 
 describe('carry over', () => {
-  it('keeps newer live samples and the one before the newest across a read', () => {
+  it('keeps newer live samples across a read and takes the summary of the read', () => {
     const old = applySamples(
       parseOverview(overviewBody()),
       frameSamples({
@@ -189,44 +207,50 @@ describe('carry over', () => {
       devices: [{ ...body.devices[0], latest: sample(T0 + 15_000) }],
       vms: [body.vms[0], { ...body.vms[1], latest: null }],
       sessions: [{ ...body.sessions[0], latest: sample(T0 + 30_000) }, body.sessions[1]],
+      summary: { ...SUMMARY, unassigned: 2 },
     });
     const carried = carryOver(old, read);
     expect(carried.devices[0]!.latest!.ts).toBe(iso(T0 + 15_000));
-    expect(carried.devices[0]!.previous!.ts).toBe(iso(T0));
     expect(carried.vms[0]!.latest!.ts).toBe(iso(T0 + 15_000));
-    expect(carried.vms[0]!.previous!.ts).toBe(iso(T0));
     expect(carried.vms[1]!.latest).toBeNull();
     expect(carried.sessions[0]!.latest!.ts).toBe(iso(T0 + 30_000));
-    expect(carried.sessions[0]!.previous!.ts).toBe(iso(T0 + 15_000));
     expect(carried.sessions[1]!.latest).toBeNull();
+    expect(carried.summary).toEqual({ ...SUMMARY, unassigned: 2 });
     expect(carryOver(null, read)).toBe(read);
     // an entity the old overview did not have, and one whose newest sample aged out at the hub
     const fresh = parseOverview({ ...body, vms: [], devices: [{ ...body.devices[0], latest: null }] });
     expect(carryOver(old, fresh).devices[0]!.latest!.ts).toBe(iso(T0 + 15_000));
-    expect(carryOver(parseOverview({ ...body, sessions: [] }), read).sessions[0]!.previous).toBeNull();
+    expect(carryOver(parseOverview({ ...body, sessions: [] }), read).sessions[0]!.latest!.ts).toBe(iso(T0 + 30_000));
+  });
+
+  it('follows the VM a live session row names', () => {
+    const overview = parseOverview(overviewBody());
+    const moved = withSessionVm(overview, S1, 'vm-00000002');
+    expect(moved.sessions[0]!.vm_id).toBe('vm-00000002');
+    expect(withSessionVm(moved, S1, 'vm-00000002')).toBe(moved);
+    expect(withSessionVm(overview, 'unknown', null)).toBe(overview);
+    expect(withSessionVm(overview, S2, null).sessions[1]!.vm_id).toBeNull();
   });
 });
 
 describe('derived values', () => {
   it('counts the age on the client clock and greys values older than 60 s', () => {
-    const item = { latest: sample(T0), previous: null, stale: false };
+    const item = { latest: sample(T0), stale: false };
     expect(freshness(item, T0 + STALE_MS)).toEqual({ stale: false, ageMs: STALE_MS });
     expect(freshness(item, T0 + STALE_MS + 1)).toEqual({ stale: true, ageMs: STALE_MS + 1 });
     expect(freshness(item, T0 - 5000)).toEqual({ stale: false, ageMs: 0 });
     expect(freshness({ ...item, stale: true }, T0)).toEqual({ stale: true, ageMs: 0 });
-    expect(freshness({ latest: null, previous: null, stale: false }, T0)).toEqual({ stale: true, ageMs: null });
+    expect(freshness({ latest: null, stale: false }, T0)).toEqual({ stale: true, ageMs: null });
   });
 
-  it('derives network rates from two samples', () => {
-    const previous = sample(T0, { net_rx_bytes: 1000, net_tx_bytes: 500 });
-    const latest = sample(T0 + 10_000, { net_rx_bytes: 11_000, net_tx_bytes: 1500 });
-    expect(netRates({ previous, latest, stale: false })).toEqual({ rx: 1000, tx: 100 });
-    expect(netRates({ previous: null, latest, stale: false })).toBeNull();
-    expect(netRates({ previous, latest: null, stale: false })).toBeNull();
-    expect(netRates({ previous: latest, latest: previous, stale: false })).toBeNull();
-    expect(netRates({ previous, latest: { ...latest, ts: previous.ts }, stale: false })).toBeNull();
-    expect(netRates({ previous, latest: { ...latest, net_tx_bytes: null }, stale: false })).toBeNull();
-    expect(netRates({ previous: { ...previous, net_rx_bytes: null }, latest, stale: false })).toBeNull();
+  it('shows the network rates the hub gave the newest sample, only both together', () => {
+    const latest = sample(T0, { net_rx_rate: 1000, net_tx_rate: 100 });
+    expect(netRates({ latest, stale: false })).toEqual({ rx: 1000, tx: 100 });
+    expect(netRates({ latest: null, stale: false })).toBeNull();
+    expect(netRates({ latest: { ...latest, net_tx_rate: null }, stale: false })).toBeNull();
+    expect(netRates({ latest: { ...latest, net_rx_rate: null }, stale: false })).toBeNull();
+    expect(isSample({ ...latest, net_rx_rate: -1 })).toBe(false);
+    expect(isSample({ ...latest, net_tx_rate: undefined })).toBe(false);
   });
 
   it('derives context share and cost', () => {
@@ -236,10 +260,42 @@ describe('derived values', () => {
   });
 });
 
+describe('the hub figures of the overview (shared fixture)', () => {
+  it('takes the summary, the low reasons, the rates and the VM of each session as the hub serves them', () => {
+    // contracts/fixtures/api/monitoring-overview.response/valid/figures.json: the hub tests produce it, the agent tool
+    // prints it
+    const overview = parseOverview(figures);
+    expect(overview.summary).toEqual({ capacity_low: 1, memory_alarms: 1, unassigned: 2 });
+    const [low, ok] = overview.devices;
+    expect([low!.capacity_low, low!.capacity_low_reasons, low!.cpu_use!.short, low!.memory_use.short]).toEqual([
+      true,
+      ['cpu'],
+      true,
+      false,
+    ]);
+    expect([ok!.capacity_low, ok!.capacity_low_reasons]).toEqual([false, []]);
+    expect(netRates(low!)).toEqual({ rx: 1000, tx: 2000 });
+    expect(netRates(ok!)).toBeNull();
+    const tree = buildTree(overview);
+    expect(tree.devices.map((node) => [node.device.device_id, node.vms.map((item) => item.vm.vm_id)])).toEqual([
+      ['01930014-0000-7000-8000-000000000071', ['vm-0a000071']],
+      ['01930014-0000-7000-8000-000000000072', []],
+    ]);
+    expect(tree.devices[0]!.vms[0]!.sessions.map((item) => item.session_id)).toEqual([
+      '01930005-0000-7000-8000-000000000071',
+    ]);
+    // unassigned (the hub's 2): the VM of an unlisted device and the suspended session without a VM
+    expect(tree.vms.map((node) => node.vm.vm_id)).toEqual(['vm-0a000079']);
+    expect(tree.sessions.map((item) => [item.session_id, item.vm_id])).toEqual([
+      ['01930005-0000-7000-8000-000000000072', null],
+    ]);
+  });
+});
+
 describe('tree', () => {
-  it('places sessions under the VM of their row or the only VM of their workgroup', () => {
+  it('places sessions under the VM their row names', () => {
     const overview = parseOverview(overviewBody());
-    const tree = buildTree(overview, { [S1]: 'vm-00000001' });
+    const tree = buildTree(overview);
     expect(tree.devices).toHaveLength(1);
     expect(tree.devices[0]!.vms.map((node) => [node.vm.vm_id, node.sessions.map((s) => s.session_id)])).toEqual([
       ['vm-00000001', [S1]],
@@ -249,7 +305,7 @@ describe('tree', () => {
     expect(tree.sessions).toEqual([]);
   });
 
-  it('lists sessions without a known VM and VMs without a listed device separately', () => {
+  it('lists sessions without a listed VM and VMs without a listed device separately', () => {
     const body = overviewBody();
     const overview = parseOverview({
       ...body,
@@ -259,18 +315,24 @@ describe('tree', () => {
         { vm_id: 'vm-00000004', device_id: DEV2, wg_id: null, state: 'pool', latest: null },
       ],
       sessions: [
-        ...body.sessions,
-        { session_id: 'third', task_id: TASK, wg_id: 'other-wg', state: 'working', latest: null, usage: null },
+        { ...body.sessions[0], vm_id: null },
+        { ...body.sessions[1], vm_id: 'vm-0000000f' },
+        {
+          session_id: 'third',
+          task_id: TASK,
+          wg_id: 'other-wg',
+          state: 'working',
+          vm_id: null,
+          latest: null,
+          usage: null,
+        },
       ],
     });
-    // S1: its row names no VM; S2: the only VM of WG2 would match, but the row names another VM
-    const tree = buildTree(overview, { [S1]: null, [S2]: 'vm-0000000f' });
+    // S1: its row names no VM; S2: its row names a VM the overview does not list (the only VM of WG2 is no guess)
+    const tree = buildTree(overview);
     expect(tree.sessions.map((s) => s.session_id)).toEqual([S1, S2, 'third']);
     expect(tree.vms.map((node) => node.vm.vm_id)).toEqual(['vm-00000003', 'vm-00000004']);
-    // two VMs of WG: a session of WG without a known row stays unplaced
-    const unknown = buildTree(overview, {});
-    expect(unknown.sessions.map((s) => s.session_id)).toEqual([S1, 'third']);
-    expect(unknown.devices[0]!.vms[1]!.sessions.map((s) => s.session_id)).toEqual([S2]);
+    expect(tree.devices[0]!.vms.every((node) => node.sessions.length === 0)).toBe(true);
     expect(CAPACITY.vm_slots_total).toBe(8);
     expect(WG2).not.toBe(WG);
   });
