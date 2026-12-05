@@ -263,6 +263,9 @@ class SessionTransitionBody(Strict):
     """HOT-44: the runner's full current state of the session after the hub refused one of its transitions."""
     restored_object: Uuid7 | None = None
     """The checkpoint a failed start had restored (`agent_hub.contexts.start_failures`); only with `failed`."""
+    jobs: bool | None = None
+    """ADR-631 section 5: a child placed for a parent on another device has a job running in one of its work VMs
+    (`agent_hub.operations.remote.jobs`); absent: unchanged."""
 
     @model_validator(mode="after")
     def _optional_fields(self) -> SessionTransitionBody:
@@ -277,6 +280,7 @@ class SessionTransitionBody(Strict):
                 "dfx_choice",
                 "resync",
                 "restored_object",
+                "jobs",
             ),
         )
         if self.state == "failed" and {"wait_until", "dfx_choice"} & self.model_fields_set:

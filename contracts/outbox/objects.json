@@ -90,6 +90,10 @@
               "type": "boolean",
               "const": true,
               "description": "HOT-44: the runner's full current state of the session after the hub refused one of its transitions; the hub takes it from every state that has not begun to end (not stopping, stopped or failed)"
+            },
+            "jobs": {
+              "type": "boolean",
+              "description": "ADR-631 section 5, only for a child the hub placed on this device for a parent on another device (parent_elsewhere) and only to a hub that lists it so: whether a job runs in one of the child's work VMs; the device sends it with every change, also as the current state again. The hub counts such a child as keeping its task on its device, also while it is idle. Absent: unchanged"
             }
           },
           "required": [

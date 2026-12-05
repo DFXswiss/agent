@@ -11,6 +11,7 @@ from __future__ import annotations
 import asyncio
 import dataclasses
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
@@ -739,6 +740,52 @@ def test_a_placed_child_whose_request_never_arrives_fails_after_the_bound(rig: R
         assert any(f"remote request_missing child_session_id={child}" in line for line in found.lines)
         assert child not in found.controller.remote.waiting
         assert await routed(found) == []
+
+    run(rig, body)
+
+
+def test_the_device_of_a_placed_child_reports_whether_a_job_runs_for_it(rig: Rig) -> None:
+    """ADR-631 section 5: `jobs` of the child's `session_transition`, with every change (`report_jobs`)."""
+
+    async def body(env: Any) -> None:
+        from agent_runner.workvm import service as workvm_service  # noqa: PLC0415
+        from agent_runner.workvm.manager import WorkVms  # noqa: PLC0415
+
+        found = await setup(env)
+        _events, child, request = await placed_here(found)
+        prompts = [{"operation_id": request, "params_event_id": uuid7(), "triggered_by": None}]
+        placed_state(found, child, prompts, "idle")
+
+        async def reported() -> list[dict[str, Any]]:
+            items = [b for kind, b in await found.ops.outbox() if kind == "session_transition" and "jobs" in b]
+            for item in items:
+                assert SCHEMAS.errors("outbox/session_transition.json", item) == []
+            return items
+
+        # no work VM area on this daemon yet: no job; the first look reports it once
+        await found.controller.remote.report_jobs()
+        await found.controller.remote.report_jobs()
+        state_now = (await found.stored(child)).state
+        assert [(b["session_id"], b["state"], b["jobs"]) for b in await reported()] == [(child, state_now, False)]
+        # a job of the child starts and ends (the runs of the work VM manager, a stand-in without VMs)
+        vms = object.__new__(WorkVms)
+        vms.runs = {"job-1": SimpleNamespace(identity=SimpleNamespace(session_id=child))}  # type: ignore[dict-item]
+        workvm_service.install(env.context, vms)
+        await found.controller.remote.tick()
+        await found.controller.remote.tick()
+        vms.runs = {}
+        await found.controller.remote.tick()
+        assert [b["jobs"] for b in await reported()] == [False, True, False]
+        assert any(f"remote jobs child_session_id={child} running=1" in line for line in found.lines)
+        # an ending child reports nothing more
+        vms.runs = {"job-2": SimpleNamespace(identity=SimpleNamespace(session_id=child))}  # type: ignore[dict-item]
+        await sql(env, "UPDATE runner.session SET state = 'stopping' WHERE id = %s", child)
+        await found.controller.remote.report_jobs()
+        assert [b["jobs"] for b in await reported()] == [False, True, False]
+        # a placed child this device has not started has nothing to report
+        placed_state(found, uuid7(), prompts)
+        await found.controller.remote.report_jobs()
+        assert len(await reported()) == 3
 
     run(rig, body)
 

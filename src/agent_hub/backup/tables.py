@@ -136,6 +136,7 @@ RULES: tuple[TableRule, ...] = (
     TableRule("operation_transition", OPERATION_ROWS, append_only=True),
     # instructions of a child on another device than its parent (ADR-631 section 7): they go with their child
     TableRule("child_prompt", SESSION_ROWS),
+    TableRule("child_jobs", SESSION_ROWS),
     TableRule("dedupe_slot", WG_ROWS),
     TableRule("whiteboard_entry", ORG_ROWS),
     TableRule("session_ping", SESSION_ROWS),

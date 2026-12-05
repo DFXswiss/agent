@@ -272,6 +272,7 @@ class Estate:
                 "INSERT INTO hub.child_prompt (operation_id, session_id, routed_at) VALUES (%s, %s, %s)",
                 (operation, self.session, now),
             ),
+            ("INSERT INTO hub.child_jobs (session_id, reported_at) VALUES (%s, %s)", (self.session, now)),
             (
                 "INSERT INTO hub.session_ping (id, session_id, kind, level, ref, created_at)"
                 " VALUES (%s, %s, 'whiteboard.entry', 'workgroup', %s, %s)",

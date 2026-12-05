@@ -10,11 +10,13 @@ receive time is the push's. A transition that names its VM (`vm_id`, ADR-075: a 
 a device) sets `session.vm_id` unless that VM is known as another device's or another workgroup's; otherwise, on a
 device without the feature `vm.choice` (one VM per workgroup), an open session without a VM takes the active VM of
 its device and workgroup (`handlers_vm.link_session_vm`). `wait_until` and `dfx_choice` (KOR-50) are stored with a
-`suspended` transition of reason `model_quota_exhausted` only.
+`suspended` transition of reason `model_quota_exhausted` only. `jobs` (ADR-631 section 5) is stored for a child that
+runs on another device than its parent (`agent_hub.operations.remote.jobs`).
 """
 
 from __future__ import annotations
 
+from agent_hub.operations import remote
 from agent_hub.outbox.base import ItemContext, moment
 from agent_hub.outbox.bodies import SessionTransitionBody
 from agent_hub.outbox.handlers_vm import chooses_vms, link_session_vm
@@ -46,4 +48,6 @@ def handle(item: ItemContext, body: SessionTransitionBody) -> None:
         )
     elif not chooses_vms(item.connection, item.device):
         link_session_vm(item, body.session_id)
+    if body.jobs is not None:
+        remote.jobs(item.connection, body.session_id, body.jobs, item.now)  # ADR-631 section 5
     item.effects.extend(applied.effects)

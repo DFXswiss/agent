@@ -4,7 +4,7 @@
 -- the child's device accepted it (step `accepted`; a stop is accepted by the hub when it stops the child). The rows go
 -- with their operation or session.
 --
--- Additive: the previous hub code starts on this schema and never reads the table; it refuses the item kind.
+-- Additive: the previous hub code starts on this schema and never reads the tables; it refuses the item kind.
 CREATE TABLE hub.child_prompt (
   operation_id uuid PRIMARY KEY REFERENCES hub.operation (id) ON DELETE CASCADE,
   session_id uuid NOT NULL REFERENCES hub.session (id) ON DELETE CASCADE,
@@ -13,6 +13,15 @@ CREATE TABLE hub.child_prompt (
 );
 CREATE INDEX child_prompt_session ON hub.child_prompt (session_id, routed_at);
 GRANT SELECT, INSERT, UPDATE, DELETE ON hub.child_prompt TO {writer};
+
+-- A child on another device whose device reports a job running in one of its work VMs (`jobs` of its
+-- `session_transition`, ADR-631 section 5): one row while it runs. Such a child keeps its task on its device even
+-- while it is idle (`agent_hub.operations.remote.busy`).
+CREATE TABLE hub.child_jobs (
+  session_id uuid PRIMARY KEY REFERENCES hub.session (id) ON DELETE CASCADE,
+  reported_at timestamptz NOT NULL
+);
+GRANT SELECT, INSERT, UPDATE, DELETE ON hub.child_jobs TO {writer};
 
 ALTER TABLE hub.outbox_receipt DROP CONSTRAINT outbox_receipt_item_kind_check;
 ALTER TABLE hub.outbox_receipt ADD CONSTRAINT outbox_receipt_item_kind_check CHECK (item_kind IN (

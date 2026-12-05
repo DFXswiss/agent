@@ -31,6 +31,9 @@ starting the child) or `subagent.instruct` for exactly that child.
   (`controller.Subagents.specs`, so its amender takes it), and answers step `accepted` once the start ran.
 - `hand_over` gives the child the further instructions one per turn, under the child's lock, with the sender line of
   the parent (`turns.Turns.hand_over`), and answers step `accepted` for each.
+- `report_jobs` tells the hub with every change whether a job runs in one of the child's work VMs (`jobs` of a
+  `session_transition` of its current state; ADR-631 section 5: such a job runs on after the turn, and the hub counts
+  the child as keeping its parent's task, also while it is idle).
 - Everything else - turns, the suspension of an idle child, its runtime, its end when the hub lists it `stopping` - is
   the local machinery of a child (`controller.py`, `turns.py`). A child's turn that waits for a work VM is never cut
   (ADR-631 section 5): a release request names main sessions only.
@@ -306,6 +309,8 @@ class Remote:
         self.pinged: set[str] = set()
         self.waiting: dict[str, float] = {}
         """When this device first saw a placed child whose request it could not take yet (`PARAMS_WAIT_S`)."""
+        self.jobs: dict[str, bool] = {}
+        """The `jobs` last reported per child placed here (`report_jobs`)."""
 
     def line(self, text: str) -> None:
         self.c.line(f"remote {text}")
@@ -404,8 +409,10 @@ class Remote:
         self.c.wake()
 
     async def tick(self) -> None:
-        """The end of a remote child's turn after its newest handed-over instruction was handed over: that
-        instruction's turn ended and the parent is pinged once per daemon (module docstring)."""
+        """On the child's device the jobs of the children placed here (`report_jobs`); on the parent's device the end
+        of a remote child's turn after its newest handed-over instruction was handed over: that instruction's turn
+        ended and the parent is pinged once per daemon (module docstring)."""
+        await self.report_jobs()
         async with store_session(self.env.db) as conn:
             running = await live(conn)
             newest = await instructions.newest_delivered(conn, [child.session_id for child in running])
@@ -531,6 +538,27 @@ class Remote:
         await self._route(first.operation_id, item.session_id, ACCEPTED)
         self.line(f"started child_session_id={item.session_id} parent_session_id={item.parent_session_id}")
         self.c.wake()
+
+    async def report_jobs(self) -> None:
+        """ADR-631 section 5: for each child placed here for a parent on another device, whether a job runs in one of
+        its work VMs (`workvm.manager.WorkVms.job_sessions`), sent to the hub with every change as `jobs` of a
+        `session_transition` of its current state; the hub counts such a child as keeping its parent's task, also while
+        it is idle. An ended or ending child reports nothing (the hub counts no ended child)."""
+        from agent_runner.workvm import service as workvm_service  # noqa: PLC0415 - the work VM area is optional here
+
+        vms = workvm_service.existing(self.env.context)
+        running = set() if vms is None else vms.job_sessions()
+        for child_id in placed(self.env.desired):
+            async with store_session(self.env.db) as conn:
+                child = await records.get(conn, child_id)
+            jobs = child_id in running
+            if child is None or child.state in ENDING or self.jobs.get(child_id) == jobs:
+                continue  # the first look of a daemon always reports: a restart lost its jobs, maybe a reported one
+            body = {"session_id": child_id, "state": child.state, "reason": None, "at": self.env.at(), "jobs": jobs}
+            async with self.env.transaction() as conn:
+                await self.env.outbox.enqueue(conn, "session_transition", body)
+            self.jobs[child_id] = jobs
+            self.line(f"jobs child_session_id={child_id} running={int(jobs)}")
 
     async def _overdue(self, item: Desired) -> None:
         """A listed child whose request this device cannot take (not arrived, or not its parent's): after

@@ -17,7 +17,9 @@ parent's and the child's device locally before:
   another device that has not ended or ended within `RECENT`, with its state and the instructions the child's device
   accepted whose operation the parent's device has not completed yet (`accepted`).
 - **What keeps the task** (`busy`, called by the release decision of ADR-631 section 2): a child on another device that
-  is not `idle`, `suspended` or ended, or an instruction routed to one that its device has not accepted yet.
+  is not `idle`, `suspended` or ended, an instruction routed to one that its device has not accepted yet, or a job
+  running in one of its work VMs, which its device reports with `jobs` of the child's `session_transition` (`jobs`,
+  `hub.child_jobs`; section 5: such a job runs on after the child's turn and a move would end it).
 - **The end** (`agent_hub.sessions.transitions.record`): a session that ends lists every child of it on another device
   `stopping` (`stopping_children`); the parent's device ends only its local children.
 """
@@ -115,15 +117,32 @@ def listing(connection: Connection, device_id: UUID, now: datetime) -> list[dict
 
 
 def busy(connection: Connection, task_id: UUID | str) -> str | None:
-    """`remote_child` while a child of the task on another device works or holds an instruction its device has not
-    accepted yet (module docstring), None otherwise: the task may move as far as its remote children go."""
+    """`remote_child` while a child of the task on another device works, holds an instruction its device has not
+    accepted yet, or - also when it is idle or suspended - has a job running in one of its work VMs (`jobs`; ADR-631
+    section 5: a move would end it), None otherwise: the task may move as far as its remote children go."""
     row = connection.execute(
         "SELECT EXISTS (SELECT 1 FROM hub.session c JOIN hub.session p ON p.id = c.parent_session_id"
-        f" WHERE c.task_id = %s AND {ELSEWHERE} AND (c.state <> ALL(%s) OR EXISTS (SELECT 1 FROM hub.child_prompt r"
-        " WHERE r.session_id = c.id AND r.accepted_at IS NULL AND c.state NOT IN ('stopped', 'failed'))))",
+        f" WHERE c.task_id = %s AND {ELSEWHERE} AND (c.state <> ALL(%s) OR (c.state NOT IN ('stopped', 'failed')"
+        " AND (EXISTS (SELECT 1 FROM hub.child_prompt r WHERE r.session_id = c.id AND r.accepted_at IS NULL)"
+        " OR EXISTS (SELECT 1 FROM hub.child_jobs j WHERE j.session_id = c.id)))))",
         (task_id, list(RESTING)),
     ).fetchone()
     return "remote_child" if cast(tuple[bool], row)[0] else None
+
+
+def jobs(connection: Connection, session_id: UUID | str, running: bool, now: datetime) -> None:
+    """The device of a child on another device than its parent reports whether a job runs in one of the child's work
+    VMs (`jobs` of its `session_transition`; the handler checked that the child runs on the pushing device). The
+    report of any other session is left out: only a child elsewhere keeps its parent's task by it (`busy`)."""
+    if not running:
+        connection.execute("DELETE FROM hub.child_jobs WHERE session_id = %s", (session_id,))
+        return
+    connection.execute(
+        "INSERT INTO hub.child_jobs (session_id, reported_at) SELECT c.id, %s FROM hub.session c"
+        f" JOIN hub.session p ON p.id = c.parent_session_id WHERE c.id = %s AND {ELSEWHERE}"
+        " ON CONFLICT (session_id) DO UPDATE SET reported_at = EXCLUDED.reported_at",
+        (now, session_id),
+    )
 
 
 def stopping_children(connection: Connection, task: TaskRow, session_id: UUID, now: datetime, *, effects: Any) -> None:

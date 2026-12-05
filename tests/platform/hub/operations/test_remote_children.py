@@ -453,6 +453,45 @@ def test_a_child_its_device_never_started_releases_its_booking_and_is_listed_fai
     ]
 
 
+def test_a_job_of_an_idle_remote_child_keeps_the_task(ops: Ops, moving: None) -> None:
+    """ADR-631 section 5: the child's device reports `jobs` with the child's state; a job keeps the task also while the
+    child is idle, until the device reports it ended or the child ends."""
+    task, parent, request, child = _remote_child(ops)
+    other = ops.scene.other_device
+    _route(ops, request, child, "accepted", other)
+
+    def busy() -> str | None:
+        with ops.hub.pool.connection() as connection:
+            return remote.busy(connection, task)
+
+    def report(state: str, **extra: Any) -> None:
+        seq = ops.outbox.position(other) + 1
+        assert ops.outbox.statuses(ops.outbox.transition(seq, child, state, **extra), device=other) == [
+            (seq, "ok", None)
+        ]
+
+    report("vm_assigning")
+    report("working")
+    report("idle", jobs=True)
+    assert busy() == "remote_child"
+    report("idle", jobs=True)  # the current state again with the same report changes nothing
+    assert ops.desk.rows("SELECT count(*) FROM hub.child_jobs WHERE session_id = %s", child) == [(1,)]
+    report("suspended")  # a transition without the field keeps the report
+    assert busy() == "remote_child"
+    report("suspended", jobs=False)
+    assert busy() is None
+    report("suspended", jobs=True)
+    report("stopped")
+    assert busy() is None  # an ended child keeps nothing
+    # a report for a session on its parent's device is no remote child's
+    _capacity(ops, ops.device, children=3)
+    ops.desk.execute("DELETE FROM hub.device_vm_queue")
+    local = ops.decide(parent, SUBAGENT)[1]["child_session_id"]
+    seq = ops.outbox.position() + 1
+    assert ops.outbox.statuses(ops.outbox.transition(seq, local, "vm_assigning", jobs=True)) == [(seq, "ok", None)]
+    assert ops.desk.rows("SELECT count(*) FROM hub.child_jobs WHERE session_id = %s", local) == [(0,)]
+
+
 def test_a_child_prompt_is_never_a_prompt_of_a_main_session(ops: Ops, moving: None) -> None:
     """The instruction travels in the parent's `operation.params`, never as a `prompt` event: `task_prompts` (the
     routing of `pending_prompts`) never sees it, on either device."""
