@@ -1066,10 +1066,10 @@ repository the task's GitHub identity reaches, ADR-054), `protected_branches` pa
 interpretation A17), `pr_draft_default` (true), and optionally (KOR-51, ADR-094 §§5–6) `merge_criteria
 {passed_verdicts, verdict_profile, checks_green, github_approvals}` (defaults 0, `review`, false, 0: nothing beyond
 GitHub's own rules) and `separate_duties` (false). Repository-level checks: `repo` in the
-allow-list when the list is not empty (`repo_not_allowed`) and accessible with the GitHub connection of the acting
-user - the person whose instruction started the session's turn, never the task owner as such (HOT-14, ADR-070,
-`05-runner.md` §12 step 3; `github_not_connected`, `repo_not_accessible` - the latter is held with one next step,
-below). `github.list_repositories` marks every entry `allowed` when the
+allow-list when the list is not empty (`repo_not_allowed`) and accessible with the task's GitHub identity - the task
+owner's records, the owner's own connection only where the owner released it to the workgroup, never the person whose
+instruction started the turn (KONZEPT E-58, ADR-636, which replaces HOT-14's acting user here; `05-runner.md` §12 step
+3; `github_not_connected`, `repo_not_accessible` - the latter is held with one next step, below). `github.list_repositories` marks every entry `allowed` when the
 list is empty. Retry: retryable failures (network, GitHub 5xx, 429, secondary rate limit) are retried
 by the runner inside the same operation: 3 attempts, delays 2 s, 8 s, 30 s (respecting `Retry-After`); then
 `failed` with `retryable:true`, which releases the dedupe slot.

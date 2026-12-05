@@ -856,7 +856,7 @@
             },
             "for_user": {
               "$ref": "../common.json#/$defs/uuid",
-              "description": "the acting user: the person whose instruction requested the operation and whose own GitHub connection it will use (HOT-14); only this person is asked to connect"
+              "description": "the task owner (ADR-636; before it the acting user of HOT-14), whose released GitHub connection the operation will use; only this person is asked to connect"
             },
             "next": {
               "$ref": "#/$defs/github_next_step"

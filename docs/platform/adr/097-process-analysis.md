@@ -89,8 +89,8 @@ Builds on [ADR-089](089-sessions-read-like-their-human.md) (sessions read like t
 ### 3. Four new read tools (03-api.md §8.1), for every session
 They are ordinary platform read tools (class `read` in the `tools` map of `contracts/ops/classes.json`), available to every session
 under the read scope of ADR-089, not only to analyses (E-11: what a person may read, their AI may read). Each reads
-**one workgroup** – `workgroup_id`, default the session's – through `ReadScope.readable`: owner ∩ instructing human,
-effective access, device assigned to the workgroup, within the profile's reach; otherwise `not_found`, `forbidden` or
+**one workgroup** – `workgroup_id`, default the session's – through `ReadScope.readable`: since ADR-636 (E-58 point 2C) only the
+session's own workgroup, with the owner's effective access, device assigned to the workgroup, within the profile's reach; otherwise `not_found`, `forbidden` or
 `unavailable` exactly as ADR-089 (an unreadable workgroup is absent, never partly visible). Organization-level rows
 (audit rows without a workgroup, the organization's billing) are not read by sessions: for people they are an admin
 view, and a figure that is not of a workgroup cannot be bound to the intersection.
@@ -181,8 +181,8 @@ matched by its current workgroup.
   the brief keeps other workgroups to their names and totals (§5), and the dialog says, before the start, "Der
   Bericht ist für alle Mitglieder der Workgroup <name> sichtbar und kann Summen aller Workgroups enthalten, die du
   lesen kannst." and lets the person choose a smaller workgroup; the agent tool's answer names the same. The brief is
-  an instruction to the model; the technical boundaries are what the session may read (owner ∩ instructing human,
-  figures only outside the own workgroup); what it writes into its own workgroup follows ADR-089 §5. Residual: a
+  an instruction to the model; the technical boundaries are what the session may read (since ADR-636 its own
+  workgroup and the organization level only); what it writes into its own workgroup follows ADR-089 §5. Residual: a
   workgroup VM's samples follow the VM's current workgroup, so samples from before a reassignment are figures the new
   workgroup's readers can see (VMs are reassigned only when the pool hands them over; the samples carry no content).
 

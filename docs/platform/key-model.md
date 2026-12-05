@@ -193,10 +193,12 @@ of its assigned workgroups (KM-14), so this is also what it *can* read. KOR-45 l
 workgroup ([ADR-089](adr/089-sessions-read-like-their-human.md): points 1, 2 and 4-6 below are built, way B of point 3
 is not). The key model requires of it:
 
-1. **Rights:** a session reads what both the task owner **and** the human whose instruction it is working on may read
-   (owner ∩ instructing human; without another human's instruction the owner alone), evaluated at call time on the
-   verified log, never more than either. A workgroup outside that set stays `not_found`, its name included where it
-   is not already visible to the reader as org metadata.
+1. **Rights:** since [ADR-636](adr/636-the-agent-acts-as-the-agent-of-its-task.md) ([E-58](KONZEPT.md#e-58)
+   point 2C, which replaces "owner ∩ instructing human") a session reads its own workgroup and the organization level
+   only, whoever instructs it, evaluated at call time on the verified log (the task owner must still read the
+   workgroup). Every other workgroup is `forbidden` alike, so no writer of a task learns through the agent what only
+   the owner may read. The points 2-4 below describe the way A/B choice for cross-workgroup reads that ADR-089 built;
+   with 2C no session reads another workgroup.
 2. **Keys – way A, existing entitlement (default, no change of the verifiers):** the device reads another workgroup
    with a `WK` it already holds because it is **assigned** to that workgroup (directly, or through the
    organization-wide assignment of KOR-41). KOR-45 may not add a wrap rule, a new scope or a wrap from a human to a
@@ -219,11 +221,11 @@ is not). The key model requires of it:
    says it; every such read is in the read log (point 5). A stricter mode – hand the session only what every current
    reader of its workgroup may read – may be offered as a voluntary workgroup setting (E-11: restrictions are
    optional), never as the default.
-5. **Audit:** every cross-workgroup read writes a read-log row with source workgroup, target workgroup, owner,
-   instructing human and the reading session ([§8 point 6](KONZEPT.md#k-8-b6)).
-6. **Check:** vectors for the intersection function (owner, instructing human, admin inheritance, a removed
-   instructing human) in hub and runner, and an attack test "member B instructs A's session to read a workgroup only
-   A reads" → `not_found`.
+5. **Audit:** every read names the owner, the person whose instruction the turn follows (for the audit only) and the
+   reading session ([§8 point 6](KONZEPT.md#k-8-b6)).
+6. **Check:** the decision table (own workgroup, organization level, every other workgroup refused, an owner who lost
+   the workgroup) and an attack test "member B instructs A's session to read a workgroup only A reads" → refused like
+   any other workgroup.
 
 ## 9. Rules and their evidence
 
@@ -267,7 +269,7 @@ test of a rule that only one component enforces, as `path::test name`. `gap <pac
 | KM-31 | A platform device trusts an org (founder, platform access) only on evidence it verifies itself against the root key. | runner | gap KOR-55 |
 | KM-32 | Write access to the default workgroup can be reduced to read by an admin (R stays empty: the member still reads; E5 refuses its writes); new members still start with write. | – | gap KOR-55 |
 | KM-33 | A support person reads or writes a workgroup only through an explicit, revocable release of that workgroup to support in the log plus a valid root-signed support role bound to its root certification; the release is given only by an admin or a writer, support never receives `OK` or `CK`, writes only prompts and the workgroup whiteboard under a `write` release, and revocation rotates. | all | `log.json#support_grant_by_reader`; `log.json#support_grant_forged_by_hub`; `platform-log.json#support_role_without_certification`; `log-wraps.json#support_wrap_without_release`; `log-wraps.json#support_wrap_org_scope`; `log-wraps.json#support_wrap_unknown_to_reader`; `log-wraps.json#support_wrap_after_role_end`; `log-wraps.json#support_person_reads_released_workgroup`; `log-rotation.json#support_revoke_without_rotation`; `log-rotation.json#support_revoke_new_epoch_wrapped_to_support`; `log-events.json#support_event_read_release`; `log-events.json#support_writes_support_info`; `log-events.json#support_event_hub_after_role_end`; test:`tests/platform/hub/support/test_support.py::test_revocation_rotates_and_shuts_the_person_out` |
-| KM-34 | A session reads across workgroups only within owner ∩ instructing human and only with keys its device already holds by assignment ([§8](#8-reading-across-workgroups)). | runner | test:`tests/platform/runner/queries/test_cross_workgroup.py::test_the_decision_table`; test:`tests/platform/runner/queries/test_cross_workgroup.py::test_member_b_cannot_read_through_a_session_of_a_what_only_a_reads`; test:`tests/platform/runner/queries/test_cross_workgroup.py::test_the_human_captured_when_the_read_arrived_is_used` |
+| KM-34 | A session reads only its own workgroup and the organization level, whoever instructs it ([E-58](KONZEPT.md#e-58) point 2C, [§8](#8-reading-across-workgroups)); the person of the turn is named in the audit only. | runner | test:`tests/platform/runner/queries/test_cross_workgroup.py::test_the_decision_table`; test:`tests/platform/runner/queries/test_cross_workgroup.py::test_a_session_reads_only_its_own_workgroup_whoever_instructs_it`; test:`tests/platform/runner/queries/test_cross_workgroup.py::test_the_person_captured_when_the_read_arrived_is_named_in_the_audit` |
 | KM-35 | Credentials owned by an organization (a company identity) are readable by the devices that run its tasks, never by every member: the organization's `cred` scope has its assigned member devices as its only readers; an admin wraps each epoch without being a reader ([ADR-078](adr/078-github-identities.md)). | all | `log-wraps.json#cred_org_admin_for_device`; `log-wraps.json#cred_org_device_for_device`; `log-wraps.json#cred_org_admin_is_no_recipient`; `log-wraps.json#cred_org_member_is_no_wrapper`; `log-wraps.json#cred_org_removed_admin_is_no_wrapper` |
 | KM-36 | The hub never holds a scope key, private key, PRF output, code or credential value; a full flow leaves no canary in its database or logs. | hub | test:`e2e/platform/specs/e2e-09-zero-knowledge.spec.ts::the hub sees no confidential content over the full flows`; test:`tests/platform/hub/requests/test_devices_and_zero_knowledge.py::test_canaries_never_reach_hub_storage` |
 | KM-37 | VMs hold no scope key and no platform credential at rest: the guest has no cryptography library at all, and a work VM holds none of the platform's credentials. Stated exception (KM-41, [ADR-082](adr/082-agent-own-identity.md) §9.7): the system account `agent-orch` of a session VM holds the main orchestrator's agent tool with its cryptography library in `/opt/agent-orch` (`0750` of root and that account): the packages `agent_platform`, `agent_runner` and `agent_guest` (the tool imports the runner's `crypto`, `encoding`, `errors`, `install`, `login`, `sessions` (`clip`, for the text log of local sessions) and `sync` modules and the guest's `tmux`, `transcript` and `scanner`; the rest of both packages is shipped there unused), `agent_cli.keys` and the wheels pinned in `images/versions.json` (`cryptography`, `cffi`, `httpx` and their dependencies) and, while that session is the orchestrator, the agent's own key (`/var/lib/agent-orch`, `0700`); the guest package itself stays stdlib-only, and the session (Claude Code) can neither read the key nor start the tool. | runner, guest | test:`tests/platform/test_import_boundaries.py::test_guest_and_doubles_use_the_standard_library_only`; test:`tests/platform/images/test_workvm_attack_probes.py::test_credential_search_reports_counts_and_paths_never_the_secret`; test:`tests/platform/images/test_provisioning.py::test_the_agent_tool_wheels_cover_its_third_party_imports`; test:`tests/platform/guest_linux/test_orchestrator_linux.py::test_a_session_user_cannot_read_the_key_or_reach_the_relay` |
@@ -405,6 +407,7 @@ bearing on keys).
 | [E-54](KONZEPT.md#e-54) | Tests of public repositories run on GitHub Actions, never in a work VM; no key of the platform reaches those runners. | none | – |
 | [E-55](KONZEPT.md#e-55) | One account model ([ADR-563](adr/563-one-account-model.md)): one identity per account, one slot per sign-in method (passkey with PRF, passphrase of a passkey without PRF, password through OPAQUE, access key), every slot written only with the identity's `method_sig`; no account type, a delegated agent never holds the identity; nothing on the hub opens a slot without a secret of the account; the platform key stays a named exception for `CK` (AUTH-X1). | gap → AUTH-02, AUTH-03, AUTH-04, AUTH-05, AUTH-06, AUTH-07 | KM-43, KM-44, KM-45, KM-46, KM-47, KM-48, KM-49, KM-50 |
 | [E-56](KONZEPT.md#e-56) | The window is a `tmux attach` over SSH: the agent tool makes an Ed25519 key for one connection that never leaves the computer and is gone with it; the VM's SSH host key reaches the tool only inside the device's sealed response; the tunnel key of ADR-106's records is fresh per connection and travels sealed; the hub and the runner see SSH ciphertext only; no stored key, no new key holder. | none | – |
+| [E-58](KONZEPT.md#e-58) | A session's agent acts as the agent of its task ([ADR-636](adr/636-the-agent-acts-as-the-agent-of-its-task.md)): operations open only the task owner's records (the owner's GitHub connection only where released to the workgroup), reads stay in the own workgroup and the organization level; no new key holder, no `CK` of another person. | carried | KM-13, KM-34 |
 | [A1](KONZEPT.md#a-1) | Subagents have the parent's rights and no keys. | carried | [§1](#1-principals) |
 | [A2](KONZEPT.md#a-2) | Conflict fix by merge commit. | none | – |
 | [A3](KONZEPT.md#a-3) | The hardening is built: the agent has its own identity as a sub-principal and is rotated out on revocation (ADR-082); the rekey of the user's identity for copies made before is a decision of the owner. | decision needed | KM-28, KM-30, KM-39 |
@@ -415,11 +418,11 @@ bearing on keys).
 | [A8](KONZEPT.md#a-8) | A test run's log is encrypted workgroup content of the operation; the VM holds no key. | carried | KM-37 |
 | [A9](KONZEPT.md#a-9) | One throw-away VM per test run. | none | – |
 | [A10](KONZEPT.md#a-10) | Subagents continue: still platform sessions without keys. | carried | KM-23 |
-| [A11](KONZEPT.md#a-11) | Reading across workgroups within owner ∩ instructing human. | carried | [§8](#8-reading-across-workgroups), KM-34 |
+| [A11](KONZEPT.md#a-11) | Decided by [E-58](KONZEPT.md#e-58) point 2C: a session reads its own workgroup and the organization level only. | carried | [§8](#8-reading-across-workgroups), KM-34 |
 | [A12](KONZEPT.md#a-12) | Support is its own principal with a platform role; the device is not support. | carried | KM-33 |
 | [A13](KONZEPT.md#a-13) | Default-workgroup write is a default an admin can lower to read (no rotation: the member still reads). | gap → KOR-55 | KM-32 |
 | [A14](KONZEPT.md#a-14) | No fixed limits. | none | – |
-| [A15](KONZEPT.md#a-15) | The instructing human's own credentials are usable on the session's device: a writer of the workgroup has explicit access, so the device is eligible for that human's `CK` – except in an org that admitted the human without consent (then E-05: the connection is asked for). | carried | KM-13, KM-15 |
+| [A15](KONZEPT.md#a-15) | As amended by [E-58](KONZEPT.md#e-58): the task owner's own credentials are usable on the session's device (the owner's GitHub connection only where the owner released it to the workgroup): the owner has explicit access to the workgroup, so the device is eligible for the owner's `CK` – except in an org that admitted the owner without consent (then E-05: the connection is asked for). | carried | KM-13, KM-15 |
 | [A16](KONZEPT.md#a-16) | Workflow files are not blocked. | none | – |
 | [A17](KONZEPT.md#a-17) | Protected branches. | none | – |
 | [A18](KONZEPT.md#a-18) | Blocked attempts are logged. | none | – |
