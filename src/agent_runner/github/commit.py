@@ -492,12 +492,14 @@ async def account_signer(
     return signer
 
 
-async def _turn_person(conn: Any, request: PrecheckRequest) -> str | None:
+def _turn_person(request: PrecheckRequest) -> str | None:
     """The person of the turn (`operation.actor_id`), who instructed the task as well: named, never asked for access.
     The writer of a typed turn is only the person attached when the journal arrived (ADR-636 point 5, a guess for the
-    audit), so a trailer that GitHub shows for good never names that person on its own: None then."""
+    audit), so a trailer that GitHub shows for good never names that person on its own: None then. Whether the turn
+    was typed is stamped with the operation at its receipt (`actor_typed`), so a held operation checked again in a
+    later turn keeps it."""
     person = request.operation.actor_id
-    if person is None or await acting.typed_turn(conn, request.session.id):
+    if person is None or getattr(request.operation, "actor_typed", False):
         return None
     return str(person)
 
@@ -509,8 +511,8 @@ async def commit_identity(request: PrecheckRequest) -> dict[str, Any]:
     committer = await _person(request, book, params.get("committer"), resolved)
     author = committer if "author" not in params else await _person(request, book, params["author"], resolved)
     company = _company(author, committer, params.get("signing"))
+    person = _turn_person(request)
     async with store_session(request.context.pool) as conn:
-        person = await _turn_person(conn, request)
         humans = [*await acting.instructors(conn, request.session.task_id), *([person] if person else [])]
     named = list(params.get("co_authors", []))
     if company and person:  # the person of the turn first, once (ADR-113 section 3)

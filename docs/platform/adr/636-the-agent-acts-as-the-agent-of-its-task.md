@@ -68,7 +68,11 @@ Decision for [E-58](../KONZEPT.md#e-58). (Numbered after its pull request, `adr/
    journal arrives a moment after the keys); none when no or several writers are attached. The writer is read when the
    journal record arrives, not when the keys were pressed: a journal that arrives more than `GRACE_SECONDS` after its
    writer left, while another person is attached to write, names that other person. The name is attribution in the
-   audit only and grants nothing (points 1-4), so the limit is accepted and stated here. That person is named as
+   audit only and grants nothing (points 1-4), so the limit is accepted and stated here; for the same reason a commit
+   never publishes that guess: the operation is stamped as coming from a typed turn at its receipt
+   (`runner.operation.actor_typed`, runner migration `0071_operation_actor_typed`), and `github.commit` names its
+   writer neither as the automatic first `Co-authored-by` nor accepts them in `co_authors` without a delivered prompt
+   (`github.commit._turn_person`). That person is named as
    `triggered_by` of every operation of the turn and so as `on_behalf_of` of the hub's audit row `operation.<state>`
    (ADR-095 section 4), next to `terminal.connect {session_id, access}` of the connection itself. The name is
    attribution only: what the turn may do follows from the task (points 1-4). One thing needs a person's verified
@@ -130,6 +134,7 @@ Decision for [E-58](../KONZEPT.md#e-58). (Numbered after its pull request, `adr/
 | DFX debug with the release, whoever instructs | `tests/platform/runner/dfxdebug/test_executors.py` |
 | `release-github`, the release kept on reconnect, the body forms | `tests/platform/tool/test_github_release.py`, `tests/platform/runner/github/test_connect_identities.py`, `web/tests/core/requests/bodies.test.ts` |
 | the web release, `release_wg` of a connect from a waiting card | `web/tests/core/github/release.test.ts`, `web/tests/ui/github.test.tsx`, `tests/platform/runner/github/test_connect_identities.py` |
+| a commit of a typed turn never names its writer as a co-author, also when checked in a later turn (`actor_typed`, migration `0071_operation_actor_typed`) | `tests/platform/runner/github/test_commit_identity.py` |
 | a typed turn cannot switch a mode on (`turn_typed`, migration `0070_session_turn_typed`) | `tests/platform/runner/modes/test_sentence.py`, `tests/platform/runner/operations/test_acting.py` |
 
 ## Rollout

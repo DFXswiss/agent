@@ -11,7 +11,7 @@ from typing import Any
 
 import pytest
 
-from agent_runner.credentials import cache, identities
+from agent_runner.credentials import acting, cache, identities
 from agent_runner.credentials.cache import _store
 from agent_runner.crypto.encoding import b64u_encode
 from agent_runner.crypto.ids import uuid7
@@ -23,7 +23,7 @@ from agent_runner.terminal import attached
 
 from ..credentials.identity_kit import ORG_A, IdentityHub, choose, deliver, identity_body, operation_of
 from ..credentials.kit import ALICE, BOB, ck, make_record, pid
-from ..operations.kit import TASK, WG
+from ..operations.kit import REQUESTED_AT, TASK, WG
 from ..operations.test_typed_turn import Typed
 from .conftest import OTHER_TOKEN, REPO, TOKEN, GitHub
 from .run10_kit import R10, refused, run10, world
@@ -208,6 +208,53 @@ def test_the_writer_of_a_typed_turn_is_never_named_as_a_co_author_on_its_own(
         assert op.result is not None
         assert double_commit(github, op.result["commit_sha"]).message == "Change."  # no trailer
         assert r.ok.hub.requests[-1]["triggered_by"] == BOB  # the audit still names the writer
+
+    run10(store_dsn, github, tmp_path, body)
+
+
+def test_an_operation_of_a_typed_turn_keeps_that_turn_when_it_is_checked_in_a_later_one(
+    store_dsn: str, start_github: Any, tmp_path: Path
+) -> None:
+    """ADR-636 point 5, migration `0071_operation_actor_typed`: whether the turn was typed is stamped with the operation
+    at its receipt; a commit of a typed turn checked only after the next delivered prompt's turn began (a held one is
+    checked again later) still names nobody on its own."""
+    github = start_github(world=seeded())
+
+    async def body(r: R10) -> None:
+        kit = Kit(r)
+        await kit.key(ORG_A)
+        bot = kit.hub.add(bot_body(signing_key=signing_key(BOT_SEED)), owner=ORG_A, kind="org")
+        await kit.legacy(BOB, "bob", identity_body(login="other-user", user_id=102, token=OTHER_TOKEN))
+        sid = await r.session()
+        await kit.checkout(sid)
+        kit.change(sid)
+        typed = Typed(r.ok, sid)
+        op_id = uuid7()
+        with attached.writing(sid, BOB):
+            await typed.typed()
+            await typed.journal(
+                "operation.request",
+                {
+                    "pending_id": uuid7(),
+                    "operation_id": op_id,
+                    "type": "github.commit",
+                    "params": {**COMMIT, "github_identity": bot},
+                    "requested_at": REQUESTED_AT,
+                    "local_check": "passed",
+                },
+            )
+        assert (await r.ok.op(op_id)).actor_typed is True
+        # the next turn: alice's delivered prompt, no typed text
+        prompt = await deliver(r.ok.env.pool, ALICE, 1, task_id=TASK, session_id=sid)
+        await typed.journal("session.state", {"state": "idle", "at": REQUESTED_AT})
+        await typed.journal("session.state", {"state": "prompt_accepted", "prompt_id": prompt, "at": REQUESTED_AT})
+        async with r.ok.env.pool.connection() as conn:
+            assert await acting.typed_turn(conn, sid) is False
+        await r.ok.pipeline.process(op_id)
+        op = await r.ok.op(op_id)
+        assert (op.state, op.actor_id) == ("succeeded", BOB), op.answer
+        assert op.result is not None
+        assert double_commit(github, op.result["commit_sha"]).message == "Change."  # bob is not named
 
     run10(store_dsn, github, tmp_path, body)
 

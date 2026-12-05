@@ -165,6 +165,8 @@ TABLES = {
         "held_next",
         # 0046 (ADR-110 section 6): the admission of a `dfx.debug` query
         "dfx_admitted_at",
+        # 0071_operation_actor_typed (ADR-636): the operation came from a typed turn
+        "actor_typed",
     ],
     "guest_cursor": ["vm_id", "journal_seq"],
     "credential_cache": ["owner_id", "kind", "version", "record"],

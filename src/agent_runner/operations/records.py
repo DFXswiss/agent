@@ -77,7 +77,7 @@ _SELECT = (
     " duplicate_of::text AS duplicate_of, child_session_id::text AS child_session_id,"
     " result_event_id::text AS result_event_id, retryable, answer, answered_at, created_at,"
     " held_reason, held_repo, held_until, held_notified_at, held_ended_at, held_credential, held_next,"
-    " actor_id::text AS actor_id, EXTRACT(EPOCH FROM (now() - created_at))::float8 AS age,"
+    " actor_id::text AS actor_id, actor_typed, EXTRACT(EPOCH FROM (now() - created_at))::float8 AS age,"
     " (SELECT s.credential_owner::text FROM runner.session s WHERE s.id = runner.operation.session_id) AS owner_id"
     " FROM runner.operation"
 )
@@ -122,6 +122,9 @@ class Operation:
     actor_id: str | None
     """The acting user stamped at the receipt (`credentials.acting`): the person the audit names as `triggered_by`;
     it decides nothing (KONZEPT E-58, ADR-636). None: nobody known."""
+    actor_typed: bool
+    """The turn the operation came from was typed into the pane (stamped at the receipt, migration
+    `0071_operation_actor_typed`): `actor_id` is then the attached writer, a guess for the audit (ADR-636 point 5)."""
     age: float
     """Seconds since the row was written (store clock)."""
     owner_id: str | None = None
@@ -155,12 +158,13 @@ async def insert(
     idempotency_key: str | None,
     local_error: Mapping[str, Any] | None,
     actor_id: str | None,
+    actor_typed: bool = False,
 ) -> bool:
     """Record a journaled request in `received`; False when the operation ID is known already (a re-read page)."""
     cur = await conn.execute(
         "INSERT INTO runner.operation (id, session_id, task_id, wg_id, org_id, vm_id, pending_id, type, state, params,"
-        " requested_at, idempotency_key, local_error, actor_id) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, 'received',"
-        " %s, %s, %s, %s, %s) ON CONFLICT (id) DO NOTHING",
+        " requested_at, idempotency_key, local_error, actor_id, actor_typed) VALUES (%s, %s, %s, %s, %s, %s, %s, %s,"
+        " 'received', %s, %s, %s, %s, %s, %s) ON CONFLICT (id) DO NOTHING",
         (
             operation_id,
             session_id,
@@ -175,6 +179,7 @@ async def insert(
             idempotency_key,
             None if local_error is None else Jsonb(dict(local_error)),
             actor_id,
+            actor_typed,
         ),
     )
     return cur.rowcount == 1
