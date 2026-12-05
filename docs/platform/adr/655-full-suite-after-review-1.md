@@ -92,8 +92,9 @@ head of a pull request a platform session opened. A queued check of a head start
 operation `review` (`ci.area.Area.review`, the same `full_suite.reviewed`) answers `first: true` for that repository
 and head; it is asked once per tick while a check of the head is queued and the answer was no. Since 2026-12-05 (spec
 16 section 18.6) the controller also reads the pull request's comments at GitHub, at most once per poll interval while
-the runner says no. Such a comment releases the checks of a head only when **all** of these hold (decision of the
-owner, 2026-12-05): it was posted by the same account as the pull request's author, compared by the numeric GitHub
+the runner says no. Such a comment releases the checks of a head only when **all** of these hold (decided by the
+orchestrator on 2026-12-05 under the owner's order to finish the work without him - in translation: "Report when CI
+runs in the backend, do everything on your own!"): it was posted by the same account as the pull request's author, compared by the numeric GitHub
 user ID, never by the login; its machine block is well-formed and names exactly that head SHA; it is the first run;
 it reports 0 defects - and the guard's own check (`agent_cli.a38_review.check_comment`, the check `github.comment` runs
 before it posts) counts it as the first run on that head. Anything else releases nothing. So a Review 1 comment a
@@ -112,7 +113,8 @@ the session's own device.
 
 - A session that posts its Review 1 comment outside the platform cannot start a full suite through the platform; the
   message says to post it with `github.comment` and `a38_review`. The CI checks of its pull request are released by
-  such a comment only under every condition of section 4 (accepted by the owner on 2026-12-05).
+  such a comment only under every condition of section 4 (decided by the orchestrator on 2026-12-05 under the owner's
+  order to finish the work without him).
 - GitHub Actions that a repository starts on every push are no run of the author and are not held by this rule.
 - The script-owned issue coordinator (`agent_cli`, `docs/issue-coordinator.md`) still runs its suite (phase `tests`)
   before the first review pair and comment. Reordering it touches every phase transition of the coordinator and is a

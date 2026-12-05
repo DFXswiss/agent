@@ -410,6 +410,10 @@
       "group": "session"
     },
     {
+      "action": "session.pr_resealed",
+      "group": "session"
+    },
+    {
       "action": "pr.linked",
       "group": "pr"
     },

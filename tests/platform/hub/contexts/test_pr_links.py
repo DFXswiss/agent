@@ -153,6 +153,48 @@ def test_a_device_of_the_workgroup_reads_one_link(checkpoints: Checkpoints) -> N
         assert error(found) == (404, {"error": "not_found"})
 
 
+def test_the_registering_session_reseals_its_link(checkpoints: Checkpoints) -> None:
+    """CI-02: a replay by the session that registered the link replaces only its sealed body (a pull request the
+    session adopted, sealed again as adopted); another session of the task, or no body, changes nothing."""
+    scene, desk = checkpoints.scene, checkpoints.outbox.desk
+    task, session = checkpoints.outbox.session()
+    first = sealed(task, f"device:{session}")
+    assert post(checkpoints, session, sealed=first) == (200, {"replayed": False})
+    adopted = context.seal_pr_link(
+        BODY_KEY,
+        wg_id=scene.wg,
+        epoch=1,
+        tag=TAG,
+        task_id=task,
+        origin=f"device:{session}",
+        repo="Example-Org/Example-Repo",
+        number=17,
+        adopted=True,
+    )
+    path = f"/v1/device/pr-links/{scene.wg}/1/{TAG}"
+    before = error(checkpoints.client().get(path))[1]
+    assert post(checkpoints, session, sealed=adopted) == (200, {"replayed": True})
+    after = error(checkpoints.client().get(path))[1]
+    assert after == {**before, "sealed": adopted}  # only the body changed
+    assert post(checkpoints, session) == (200, {"replayed": True})  # no body: kept
+    assert post(checkpoints, session, sealed=adopted) == (200, {"replayed": True})  # the same body: unchanged
+    # another session of the same task on this device (a subagent) cannot replace the body
+    child = new_id()
+    desk.execute(
+        "INSERT INTO hub.session (id, task_id, org_id, wg_id, owner_id, device_id, parent_session_id, depth, state,"
+        " created_at) SELECT %s, task_id, org_id, wg_id, owner_id, device_id, id, 1, 'working', now()"
+        " FROM hub.session WHERE id = %s",
+        child,
+        session,
+    )
+    assert post(checkpoints, child, sealed=first) == (200, {"replayed": True})
+    assert error(checkpoints.client().get(path))[1]["sealed"] == adopted
+    assert len(audit_rows(desk, "session.pr_linked")) == 1
+    assert [(row[0], row[2], row[3]) for row in audit_rows(desk, "session.pr_resealed")] == [
+        ("device", TAG, {"epoch": 1})
+    ]
+
+
 def test_a_person_links_a_pull_request_by_its_address(checkpoints: Checkpoints) -> None:
     hub, scene, desk = checkpoints.outbox.hub, checkpoints.scene, checkpoints.outbox.desk
     task, _session = checkpoints.outbox.session()

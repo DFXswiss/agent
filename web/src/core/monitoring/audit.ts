@@ -281,6 +281,7 @@ export const AUDIT_ACTIONS: readonly string[] = [
   'session.orchestrator',
   'session.pr_linked',
   'session.pr_missing',
+  'session.pr_resealed',
   'session.prompt_delivering',
   'session.prompt_refused',
   'session.prompt_withdrawn',

@@ -175,6 +175,41 @@ async def succeeded_pull(
     return op_id
 
 
+def test_links_registered_before_ci_02_are_registered_again_once(rig: Rig) -> None:
+    """Migration `0070_adopted_pr_links`: a done registration of an adopted pull request goes back to `pending` once,
+    so the round seals it again as adopted (the hub replaces the body); other registrations stay done."""
+    from pathlib import Path  # noqa: PLC0415
+
+    from agent_runner import store as runner_store  # noqa: PLC0415
+
+    migration = Path(runner_store.__file__).parent / "migrations" / "0070_adopted_pr_links.sql"
+
+    async def body(env: Any) -> None:
+        ck = await ckit(env)
+        adopted = await succeeded_pull(env, existing=True)
+        created = await succeeded_pull(env, 2, number=8)
+        async with env.pool.connection() as conn:
+            for op_id in (adopted, created):
+                await conn.execute(
+                    "INSERT INTO runner.context_pr_link (operation_id, state, epoch, tag) VALUES (%s, 'done', 1, 't')",
+                    (op_id,),
+                )
+        assert await prlinks.round(ck.contexts) == 0  # registered before the update: nothing due
+        async with env.pool.connection() as conn:
+            await conn.execute(migration.read_text(encoding="utf-8"))
+        assert await prlinks.round(ck.contexts) == 1
+        [link] = ck.store.links
+        wk = scope_key("wg", WG, 1)
+        binding = {"wg_id": WG, "epoch": 1, "tag": link["tag"], "task_id": TASK, "origin": f"device:{session_id(1)}"}
+        opened = crypto.open_pr_link_body(
+            crypto.pr_link_body_key(wk), crypto.pr_link_key(wk), **binding, sealed=link["sealed"]
+        )
+        assert opened == ("Owner/Repo", 7, True)
+        assert await prlinks.round(ck.contexts) == 0  # once
+
+    run(rig, body)
+
+
 def test_an_adopted_pull_request_is_registered_as_adopted(rig: Rig) -> None:
     """CI-02: the task still learns the link of a pull request its session found open already, but the sealed body
     says adopted, so no reader takes the session for its creator (D-12)."""

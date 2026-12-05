@@ -285,6 +285,7 @@ AUDIT_ACTIONS = frozenset(
         "session.pr_missing",
         "session.context_refused",
         "session.pr_linked",
+        "session.pr_resealed",
         "session.context_restored",
         "session.context_saved",
         "session.failed",

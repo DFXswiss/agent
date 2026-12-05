@@ -51,7 +51,10 @@ but also from a subagent session - the runner registers every pull request with 
 DRAFT-PR a subagent's link was refused with `400 request_invalid` at `/session_id`, so its task never learned it):
 the tag is stored for the session's workgroup and an epoch of it (`400 request_invalid` at `/epoch`) with the sealed
 body when the runner sends one (04-crypto.md section 4.11a; NULL from an older runner); the same tag for the same task
-again is `replayed`, for another task `409 id_conflict` (the first task keeps the link). A tag a person linked before
+again is `replayed`, for another task `409 id_conflict` (the first task keeps the link). A replay by the session that
+registered the link, with another sealed body, replaces only that body (CI-02: a runner seals a pull request its
+session adopted again, now marked adopted; audited `session.pr_resealed {epoch}`); task, session, epoch, tag and time
+stay. A tag a person linked before
 is **replaced** by the device's link (the creating task is the true origin, ADR-084 section 1): the row takes the
 device's task, session and body, loses `linked_by` and gets the new time, audited `pr.linked {epoch, replaced: true}`;
 a new device link is audited `session.pr_linked {epoch}` as before.
@@ -120,6 +123,7 @@ UNPINNED = (
 """A condition on the checkpoint `o`: no successor still waits to restore it (module docstring, ADR-087 section 3)."""
 SAVED = "session.context_saved"
 PR_LINKED = "session.pr_linked"
+RESEALED = "session.pr_resealed"
 LINKED = "pr.linked"
 UNLINKED = "pr.unlinked"
 LIST_DEFAULT = 100
@@ -641,6 +645,14 @@ def link_pr(
         return False
     if found[3] != session.task_id:
         raise HubError("id_conflict")
+    if sealed is not None and found[4] == session.session_id and found[2] != sealed:
+        # the same session of this device seals its link again (a pull request it adopted, CI-02): only the body
+        connection.execute(
+            "UPDATE hub.pr_link SET sealed = %s WHERE wg_id = %s AND epoch = %s AND tag = %s",
+            (sealed, session.wg_id, epoch, tag),
+        )
+        _device_audit(connection, session, device, now=now, action=RESEALED, tag=tag, epoch=epoch)
+        return True
     recorder.unchanged()
     return True
 

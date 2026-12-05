@@ -2104,6 +2104,10 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
         },
         "required": ["since"],
     },
+    "session.pr_resealed": {
+        "properties": {"epoch": [{"type": "integer", "minimum": 1, "maximum": 2147483647}]},
+        "required": ["epoch"],
+    },
     "session.pr_linked": {
         "properties": {"epoch": [{"type": "integer", "minimum": 1, "maximum": 2147483647}]},
         "required": ["epoch"],

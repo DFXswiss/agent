@@ -14,8 +14,11 @@ move a link. `HubPulls.find(repo, number, org_id)` reads that link back on any d
    creation by the platform, D-12) and its sealed body opens with that epoch's key under the origin
    `device:<session_id>` and the row's task, names exactly this repository and number (`open_pr_link_body` recomputes
    the tag) and is not sealed as adopted (the session's `github.create_pull_request` found the pull request open
-   already, `contexts.prlinks`). A link without a body (registered by an older runner) authenticates no task and does
-   not count;
+   already, `contexts.prlinks`). Every candidate link is read, and an adopted link under any epoch ends the lookup
+   without an owner, also when a link of another epoch was sealed before CI-02 (the runner registers its adopted links
+   once more after the update, migration `0070_adopted_pr_links`; the hub replaces the body of the same epoch and tag,
+   a rotated epoch gets a link of its own). A link without a body (registered by an older runner) authenticates no
+   task and does not count;
 3. the owner is the workgroup's organization (from the verified logs of `OrgBook.assignments`), the workgroup, the
    task and the session: the session bears the runtime of the checks (D-13), wherever it runs.
 
@@ -41,6 +44,10 @@ from agent_runner.orgs.keys import load_scope_key
 from agent_runner.sync.http import HubRefusal, HubTransportError
 
 TARGET = "/v1/device/pr-links/{wg}/{epoch}/{tag}"
+
+
+class _Adopted(Exception):
+    """A link sealed as adopted: the lookup ends without an owner."""
 
 
 class Hub(Protocol):
@@ -105,7 +112,7 @@ class HubPulls:
             return None
         if adopted:  # the session found the pull request open already: it did not create it (D-12)
             self.log(f"runner.ci pull_link_adopted wg_id={wg} epoch={epoch}")
-            return None
+            raise _Adopted
         return Owner(org, wg, task, session)
 
     async def find(self, repo: str, number: int, org_id: str | None = None) -> Owner | None:
@@ -114,6 +121,7 @@ class HubPulls:
         pull = (repo.lower(), number)
         if pull in self.found:
             return self.found[pull]
+        first: Owner | None = None
         for org, wg in self.book.assignments():
             if org_id is not None and org != org_id:
                 continue
@@ -122,9 +130,12 @@ class HubPulls:
                 row = await self._row(wg, epoch, tag)
                 if row is None:
                     continue
-                owner = self._owner(row, (org, wg, epoch), key, tag)
-                if owner is not None:
-                    self.found[pull] = owner
-                    self.log(f"runner.ci pull_found source=hub task_id={owner.task_id} session_id={owner.session_id}")
-                    return owner
-        return None
+                try:
+                    owner = self._owner(row, (org, wg, epoch), key, tag)
+                except _Adopted:
+                    return None  # an adopted mark under any epoch wins over a link sealed before CI-02
+                first = first or owner
+        if first is not None:
+            self.found[pull] = first
+            self.log(f"runner.ci pull_found source=hub task_id={first.task_id} session_id={first.session_id}")
+        return first

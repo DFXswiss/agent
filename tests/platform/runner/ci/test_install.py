@@ -449,6 +449,12 @@ def test_the_mac_host_refuses_links_below_a_less_privileged_home(tmp_path: Path)
     (home / "file").symlink_to(outside / "secret")
     with pytest.raises(OSError, match=r"."):
         host.read(home / "file")
+    os.mkfifo(home / "pipe")  # a FIFO in place of area.json: refused at once, never waited on
+    with pytest.raises(OSError, match="not a regular file"):
+        host.read(home / "pipe")
+    (home / "folder").mkdir()
+    with pytest.raises(OSError, match="not a regular file"):
+        host.read(home / "folder")
     (home / "plain").write_text("y", encoding="utf-8")
     with pytest.raises(OSError, match=r"."):
         host.mkdir(home / "plain", mode=0o700, uid=uid, gid=gid)  # a file in place of the directory

@@ -169,12 +169,15 @@ class MacHost:
 
     def read(self, path: Path) -> bytes | None:
         parent = self._parent(path)
-        try:
-            descriptor = os.open(path.name, os.O_RDONLY | os.O_NOFOLLOW, dir_fd=parent)
+        try:  # non-blocking: a FIFO planted in place of the file never hangs the installer
+            descriptor = os.open(path.name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=parent)
         except FileNotFoundError:
             return None
         finally:
             os.close(parent)
+        if not stat.S_ISREG(os.fstat(descriptor).st_mode):
+            os.close(descriptor)
+            raise OSError(errno.EINVAL, "not a regular file", str(path))
         with os.fdopen(descriptor, "rb") as handle:
             return handle.read()
 

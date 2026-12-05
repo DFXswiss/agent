@@ -177,6 +177,26 @@ def test_an_adopted_pull_request_names_no_creator(world: World) -> None:
     _run(world, body, (ORG, WG))
 
 
+def test_an_adopted_mark_under_any_epoch_wins_over_a_link_sealed_before_ci_02(world: World) -> None:
+    """A link registered before CI-02 carries no adopted mark; once the runner registered the pull request again as
+    adopted (under its then current epoch), no epoch order lets the old link name a creator."""
+
+    async def body(pulls: HubPulls, hub: FakeHub, logs: list[str]) -> None:
+        hub.link(OLD_KEY, WG, 1, number=7)  # sealed as created before the update
+        hub.link(NEW_KEY, WG, 2, number=7, adopted=True)  # registered again after it
+        hub.link(OLD_KEY, WG, 1, number=8, adopted=True)
+        hub.link(NEW_KEY, WG, 2, number=8)  # the other order
+        for number in (7, 8):
+            assert await pulls.find(REPO, number) is None, number
+        assert logs == [
+            f"runner.ci pull_link_adopted wg_id={WG} epoch=2",
+            f"runner.ci pull_link_adopted wg_id={WG} epoch=1",
+        ]
+        assert pulls.found == {}
+
+    _run(world, body, (ORG, WG))
+
+
 def test_only_the_named_organization_is_asked(world: World) -> None:
     async def body(pulls: HubPulls, hub: FakeHub, _logs: list[str]) -> None:
         other = hub.link(OTHER_KEY, OTHER_WG, 1)

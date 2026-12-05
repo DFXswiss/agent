@@ -1498,7 +1498,11 @@ registered it (`session_id` set, no `linked_by`), it carries a sealed body (a li
 authenticates no task), the body opens with that epoch's key under the origin `device:<session_id>` and the row's task,
 names exactly this repository and number, and is not sealed as adopted (04-crypto.md §4.11a: the registering runner
 seals a pull request its session adopted as such, so a person's pull request a session adopted is never checked or
-billed to that session, D-12). The owner is the workgroup's organization (verified logs), the workgroup, the task and
+billed to that session, D-12). Links registered before this change were sealed as created: the runner registers its
+adopted links once more after the update (migration `0070_adopted_pr_links`), the hub replaces the body of such a
+replay by the same session and task (`contexts.store.link_pr`), and an adopted link under any epoch ends the lookup
+without an owner (a rotated epoch gets a link of its own), so no older link names a creator either. Until the device
+that adopted the pull request runs this version, its older link still counts. The owner is the workgroup's organization (verified logs), the workgroup, the task and
 the session. A found owner is kept for the life of the runner (a link never moves). A hub that does not answer is
 `hub_unavailable`: the controller asks again on its next poll and refuses nothing.
 
@@ -1518,7 +1522,9 @@ with `elsewhere`); runtime was already booked for a session of a served organiza
 
 **Review 1** (`AppGitHub.first_review`, `Controller._reviewed`): the runner's record of this device first, every tick;
 else, at most once per `poll_seconds`, the pull request's issue comments through the app (Pull requests: read). A
-comment on GitHub releases the checks of a head only when **all** of these hold (decision of the owner, 2026-12-05):
+comment on GitHub releases the checks of a head only when **all** of these hold (decided by the orchestrator on
+2026-12-05 under the owner's order to finish the work without him - in translation: "Report when CI runs in the
+backend, do everything on your own!"):
 
 1. it was posted by the same account as the pull request's author, compared by the numeric GitHub user ID (the
    comment's `user.id` against `user.id` of `GET /repos/{repo}/pulls/{number}`), never by the login;
