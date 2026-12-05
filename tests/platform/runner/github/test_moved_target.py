@@ -20,7 +20,7 @@ import pytest
 from agent_runner import registry
 from agent_runner.billing import pause as credit
 from agent_runner.crypto.ids import uuid7
-from agent_runner.github import keeper, moved_target, pulls, tasks
+from agent_runner.github import app, keeper, moved_target, ops, pulls, tasks
 from agent_runner.github.app import NotInstalled
 from agent_runner.github.client import GitHubError
 from agent_runner.guestlink.client import JournalRecord
@@ -790,6 +790,29 @@ def test_a_real_conflict_being_resolved_is_left_alone(store_dsn: str, start_gith
     run10(store_dsn, github, tmp_path, body, guest=files)
 
 
+async def read_only_check(
+    monkeypatch: pytest.MonkeyPatch, deliverer: Any, sid: str, items: list[keeper.Candidate]
+) -> str | None:
+    """`moved_target.check`, asserting that it opens each repository's client for a reading type, never for the keeper
+    stand-in's `github.push`: a company account's App then gets no `contents: write` (ADR-681 section 2)."""
+    opened_for: list[Any] = []
+    identity_client = ops.identity_client
+
+    def recording(context: Any, operation: Any, data: Any) -> Any:
+        opened_for.append(operation)
+        return identity_client(context, operation, data)
+
+    monkeypatch.setattr(ops, "identity_client", recording)
+    try:
+        answer = await moved_target.check(deliverer, sid, items)
+    finally:
+        monkeypatch.setattr(ops, "identity_client", identity_client)
+    scope = app.scope_of(opened_for[-1])
+    assert (scope.type, scope.repo) == (ops.READS, items[0].repo)
+    assert app.wanted(scope.type, scope.extra) == dict(app.READ)
+    return answer
+
+
 def test_without_an_answer_from_github_the_check_is_repeated(
     store_dsn: str, start_github: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -825,7 +848,7 @@ def test_without_an_answer_from_github_the_check_is_repeated(
         monkeypatch.setattr(pulls, "read_pull", not_installed)
         assert await moved_target.check(deliverer, sid, items) == "unknown"
         monkeypatch.setattr(pulls, "read_pull", read_pull)
-        assert await moved_target.check(deliverer, sid, items) == "found"
+        assert await read_only_check(monkeypatch, deliverer, sid, items) == "found"
         # a refusal that lasts (the pull request or the access is gone): nothing to work on, final
 
         async def gone(*_args: Any) -> Any:

@@ -2326,7 +2326,7 @@
         "updated_at"
       ],
       "additionalProperties": false,
-      "description": "metadata of a GitHub identity (a github credential record, ADR-078); never the login or token"
+      "description": "metadata of a GitHub identity (a github credential record, ADR-078); never a person's login or a token - only a company record that holds a GitHub App names its public app {app_id, slug} (ADR-681)"
     },
     "github_app": {
       "type": "object",

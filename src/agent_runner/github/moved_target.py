@@ -598,10 +598,11 @@ async def _github(deliverer: Any, session: LocalSession, items: list[keeper.Cand
             opened: dict[str, GitHubClient] = {}
 
             async def client_of(repo: str) -> GitHubClient:
-                """The client of one repository (`keeper.Stand.on`: a company account's App reads with a token of
-                exactly that repository, ADR-681 section 2)."""
+                """The client of one repository (`ops.on_repo` with a reading type: a company account's App reads with a
+                read-only token of exactly that repository, ADR-681 section 2 - never the keeper stand-in's push
+                scope, the check only reads)."""
                 if repo.lower() not in opened:
-                    scoped = ops.identity_client(env.context, operation.on(repo), data)
+                    scoped = ops.identity_client(env.context, ops.on_repo(operation, repo, ops.READS), data)
                     opened[repo.lower()] = await stack.enter_async_context(scoped)
                 return opened[repo.lower()]
 
