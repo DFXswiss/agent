@@ -89,6 +89,7 @@ SPEC_OPERATION_ERRORS = (
     " device_failed"  # ADR-087 section 4 (contracts/changes/KOR-58.md)
     " repo_read_only"  # HOT-33 (contracts/changes/HOT-33.md)
     " mode_not_instructed mode_needs"  # ADR-098 section 3 (contracts/changes/KOR-75.md)
+    " device_short"  # ADR-631 section 6 (contracts/changes/ADR-631.md)
 )
 SPEC_SESSION_FAILURES = (
     "model_access_unavailable vm_start_failed guest_unreachable sandbox_failed agent_start_failed agent_exited"
@@ -118,6 +119,7 @@ SPEC_OUTBOX_KINDS = (
     " runtime"  # 12-billing.md section 4 (contracts/changes/KOR-31.md)
     " operator_quota dfx_key_state dfx_key_issued dfx_key_usage session_wait"  # ADR-081 (contracts/changes/KOR-50.md)
     " session_release"  # ADR-631 sections 3 and 6 (contracts/changes/ADR-631.md)
+    " child_prompt"  # ADR-631 section 7 (contracts/changes/ADR-631.md)
 )
 SPEC_OUTBOX_AUDIT = (
     "hook.denied read.session.<tool> ping.delivered session.prompt_refused session.prompt_withdrawn"

@@ -1,6 +1,7 @@
 {
-  "summary": "The session failure reason device_short, with which a device ends a session it released so that its task moves to a device with room (ADR-631); the guest itself never writes it.",
+  "summary": "The session failure reason device_short, with which a device ends a session it released so that its task moves to a device with room, and the operation error code device_short of the work VM start a cut withdraws (ADR-631); the guest itself never writes either.",
   "parts": [
-    "contracts/common.json#/$defs/session_failure_reason"
+    "contracts/common.json#/$defs/session_failure_reason",
+    "contracts/common.json#/$defs/operation_error_code"
   ]
 }

@@ -241,6 +241,15 @@
                 "type": "boolean",
                 "const": true,
                 "description": "ADR-631 section 7: this child's parent (parent_session_id) runs on another device and the hub placed the child here; the device starts it although it did not ask for it, takes its instructions as prompts routed by the hub and stops it when the hub lists it stopping. Absent: the parent runs on this device"
+              },
+              "child_prompts": {
+                "type": "array",
+                "description": "ADR-631 section 7, only with parent_elsewhere: the instructions of this child that its device has not accepted yet, oldest first (common.json#/$defs/child_prompt); the device hands them over one per turn and answers each with the outbox item child_prompt (step accepted). Absent: none",
+                "items": {
+                  "$ref": "../common.json#/$defs/child_prompt"
+                },
+                "minItems": 1,
+                "maxItems": 100
               }
             },
             "required": [
@@ -765,7 +774,7 @@
         },
         "failovers": {
           "type": "array",
-          "description": "live main sessions of this device that continue a session of a failed device (ADR-087 section 3); the runner does not wait for a final checkpoint of from_session. Absent from older hubs.",
+          "description": "live main sessions of this device that continue a session of a failed device (ADR-087 section 3); the runner does not wait for a final checkpoint of from_session. Absent from older hubs. With cut (ADR-631 section 6 step 4): the session repeats the turn the device of from_session cut for a move; the runner reopens the accepted row of the cut prompt for it, also on the same device, and waits for the final checkpoint of from_session.",
           "items": {
             "type": "object",
             "properties": {
@@ -777,6 +786,11 @@
               },
               "cancelled_runs": {
                 "$ref": "../common.json#/$defs/count"
+              },
+              "cut": {
+                "type": "boolean",
+                "const": true,
+                "description": "ADR-631 section 6 step 4: from_session ended stopped with device_short after its waiting turn was cut, and its final checkpoint is uploaded (absent: a failed device)"
               }
             },
             "required": [
@@ -994,7 +1008,7 @@
         },
         "capacity_move": {
           "type": "object",
-          "description": "ADR-631: sent by a hub that accepts the outbox item session_release, the stop reason device_short, the object kind workspace and workspace_copy of a test.run registration; the runner sends them only to such a hub. Absent from older hubs",
+          "description": "ADR-631: sent by a hub that accepts everything of ADR-631 the runner sends - the outbox items session_release and child_prompt, the field jobs of a session transition, the stop reason device_short, the object kind workspace, workspace_copy of a test.run registration and POST /v1/device/ci-handovers; a hub sends it only from ADR-631 implementation step 5 on, when it accepts all of these (the hubs of steps 1 to 4 never send it). The runner sends them only to such a hub. Absent from older hubs",
           "properties": {
             "api": {
               "type": "integer",
@@ -1009,7 +1023,7 @@
         },
         "remote_children": {
           "type": "array",
-          "description": "ADR-631 section 7: live children of this device's sessions that the hub placed on another device; the device reaches them through the hub (instructions as prompts of the child, results from the synchronised events of the task) instead of locally. Absent: none",
+          "description": "ADR-631 section 7: children of this device's sessions that the hub placed on another device and that have not ended, or ended within the last hour; the device reaches them through the hub (instructions as prompts of the child, results from the synchronised events of the task) instead of locally. Absent: none",
           "items": {
             "type": "object",
             "properties": {
@@ -1018,6 +1032,19 @@
               },
               "parent_session_id": {
                 "$ref": "../common.json#/$defs/uuid"
+              },
+              "state": {
+                "$ref": "../common.json#/$defs/session_state",
+                "description": "the child's state at the hub (absent: older hub); stopping, stopped and failed end its instructions"
+              },
+              "accepted": {
+                "type": "array",
+                "description": "the subagent.instruct operations of the parent that the child's device accepted and that the parent's device has not completed yet (absent: none)",
+                "items": {
+                  "$ref": "../common.json#/$defs/uuid"
+                },
+                "minItems": 1,
+                "maxItems": 100
               }
             },
             "required": [
