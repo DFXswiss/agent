@@ -592,7 +592,7 @@ Decided by the orchestrator on the owner's rule that no task waits for a VM whil
 3. **No step before a move** (section 9): the task page shows the move afterwards as a note.
 4. **Option D** (section 7): a new subagent starts on a device with room when its parent's device has none.
 
-## Addendum 2026-12-05: what the implementation settled
+## Addendum (2026-12-05): what the implementation settled
 
 The implementation (#667 contracts, #671 runner, #672 hub, #675 subagents, #674 test runs and CI checks, #676 web and
 docs) keeps every guarantee of this decision. Where it differs from the text above, or settles what the text left
