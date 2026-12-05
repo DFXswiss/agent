@@ -3,7 +3,8 @@
 The platform's writers to a session pane are this module's ``Delivery.deliver`` (registered prompts) and
 ``Delivery.interrupt`` (``Escape``); both go through the root tmux server (``/run/agent-guest/tmux.sock``) and hold
 the session's pane lock, so keystrokes of two writers never interleave. Typing straight into the pane is no longer
-forbidden (KONZEPT E-52; the UserPromptSubmit hook accepts such text as a turn without author, ``prompts``); while
+forbidden (KONZEPT E-52; the UserPromptSubmit hook accepts such text as a turn of no platform prompt, ``prompts``,
+which the runner gives the one person attached writing to the pane, KONZEPT E-58); while
 ``deliver`` writes a registered prompt (``Delivery.writing``, ``delivering``) the hook refuses other text, so a
 delivery mixed with text the TUI put back is typed again instead of run, and it refuses the text of a prompt whose
 delivery was just refused (``Delivery.withdrawn``, ``withdrawn``).

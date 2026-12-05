@@ -1,7 +1,7 @@
 # ADR-036: E2E runs use TEST_MODE goldens with root for the test hooks
 
 Status: Accepted (2026-11-22)
-Changed 2026-12-02 by [E-52](../KONZEPT.md#e-52): typing into a session's pane is no longer forbidden; E2E-35 now checks that typed text runs as a turn without author. A guest endpoint that types keys is still not built (nothing needs it). The text below is the decision as it was.
+Changed 2026-12-02 by [E-52](../KONZEPT.md#e-52): typing into a session's pane is no longer forbidden; E2E-35 now checks that typed text runs as a turn without author (changed 2026-12-05 by [E-58](../KONZEPT.md#e-58): its test hook types with no terminal attached, so the turn still acts for nobody; a turn of the one person attached writing acts for that person, [ADR-680](680-typed-turn-acts-as-the-attached-writer.md)). A guest endpoint that types keys is still not built (nothing needs it). The text below is the decision as it was.
 
 - [KONZEPT](../KONZEPT.md): 07 §5.2, §9
 - Deviates from DESIGN.md: no

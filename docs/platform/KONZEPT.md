@@ -1727,9 +1727,10 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   getippter Turn handelt für niemanden“). Folgt [A15](#a-15) (jede Anweisung trägt den verifizierten Menschen, der
   sie gegeben hat; nie die Verbindung eines anderen) und [E-49](#e-49). Unverändert: [E-46](#e-46) (vom Terminal wird
   nichts gespeichert), [§10](#k-10).
-- **Umsetzung:** Konzept und Umsetzung – [ADR-680](adr/680-typed-turn-acts-as-the-attached-writer.md) (Status
-  „Proposed“, mit den offenen Entscheiden des Owners dort); dort auch der Vorschlag, dass eine Session für ihre
-  handelnde Person einen Task anlegen kann (Operation `task.create`, eigener Pull Request).
+- **Umsetzung:** teils – [ADR-680](adr/680-typed-turn-acts-as-the-attached-writer.md) (Status „Proposed“, gebaut im
+  Pull Request #680, angenommen mit seinem Merge durch den Owner; die offenen Entscheide des Owners stehen dort);
+  dort auch der Vorschlag, dass eine Session für ihre handelnde Person einen Task anlegen kann (Operation
+  `task.create`, nicht gebaut, eigener Pull Request).
 
 ## Teil C – Auslegungen, bis der Auftraggeber anders entscheidet
 

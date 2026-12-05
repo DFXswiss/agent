@@ -2224,10 +2224,13 @@ Whom a typed turn acts for (KONZEPT E-58, ADR-680): a `write` connection is stor
 `sshd` ended (`terminal/writers.py`); one that cannot be stored starts read-only (`runner.terminal writer_unrecorded`),
 an end that cannot be stored is logged (`writer_unclosed`) and counts as lasting, an open row of an earlier daemon run
 counts as ended when the current run began; rows go a day after their end. A `prompt_accepted` of a main session
-whose prompt ID names no prompt event, delivery or platform prompt is a typed turn: it acts for the person who held a
-`write` connection on the pane from ten minutes before the session's previous acceptance (`session.accepted_at`) until
-now, when that is exactly one person whom the verified log still gives `wg:write` on the workgroup
-(`credentials.acting.still_acting`); otherwise for nobody. The rule of the open turn applies as for prompts (§12).
+whose prompt ID names no prompt event, delivery or platform prompt is a typed turn. Its window runs from ten minutes
+before the session's previous acceptance of a person's prompt or typed text (`session.accepted_at`: the earlier of the
+guest's `at` of that record and the device's time; an acceptance of a prompt the platform wrote does not move it)
+until now. It acts for a person when exactly one person held a `write` connection on the pane in that window, that
+person's connection was open when the runner took the acceptance or ended at most two minutes before, and the
+verified log still gives that person `wg:write` on the workgroup (`credentials.acting.still_acting`); otherwise for
+nobody. The rule of the open turn applies as for prompts (§12).
 Each typed turn writes the outbox audit `session.typed_turn {triggered_by, writers}` (never its text).
 
 Files into the window (ADR-544 section "Files into the window"; feature `terminal.files`): while the connection is

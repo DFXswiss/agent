@@ -2,20 +2,24 @@
 
 Through the real journal handlers and the acting-user observer, in the guest's order (`idle`, then `prompt_accepted`
 under a fresh prompt ID that names no prompt, as the guest reports typed text): the one person who held a `write`
-terminal on the pane in the turn's window and still writes in the workgroup becomes the acting user, exactly like the
-author of a signed prompt; two persons, nobody (an unknown attacher, such as a test hook typing into the pane), a person
-who no longer writes there, or no verified log at hand: nobody. The window runs from ten minutes before the previous
-acceptance; an open row of an earlier daemon run counts as ended when this run began. Every typed turn writes the audit
-row `session.typed_turn` (checked against the hub's model by the suite's autouse fixture); a signed prompt, a
-continuation and a prompt ID that is no UUID are no typed turns.
+terminal on the pane in the turn's window, whose terminal was there at the acceptance and who still writes in the
+workgroup becomes the acting user, exactly like the author of a signed prompt; two persons, nobody (an unknown attacher,
+such as a test hook typing into the pane), a person whose terminal had ended, a person who no longer writes there, or no
+verified log at hand: nobody. The window runs from ten minutes before the previous acceptance of a person's prompt or
+typed text, by the guest's time of that record when it is earlier (a journal that lagged behind), and a prompt of the
+platform does not move it; an open row of an earlier daemon run counts as ended when this run began. Every typed turn
+writes the audit row `session.typed_turn` (checked against the hub's model by the suite's autouse fixture); a signed
+prompt, a continuation and a prompt ID that is no UUID are no typed turns.
 """
 
 from __future__ import annotations
 
 import asyncio
 from collections.abc import Awaitable, Callable
-from datetime import timedelta
+from datetime import UTC, datetime, timedelta
 from typing import Any
+
+import pytest
 
 from agent_runner.credentials import acting
 from agent_runner.credentials import session_state as acting_state
@@ -31,10 +35,15 @@ from ..reconcile.rig import Rig, pid, standard_world
 ALICE = pid("alice")
 """The founder of org `a`: writes in its default workgroup."""
 BOB = pid("bob")
-"""A member of org `a`."""
+"""A member of org `a`: writes in its default workgroup as well."""
 MALLORY = pid("mallory")
 """No member of org `a`: may not write there."""
-AT = "2026-11-21T12:00:01.000Z"
+
+
+def stamp(ago: timedelta = timedelta()) -> str:
+    """A contract time `ago` before now, as the guest writes `at`."""
+    moment = datetime.now(UTC) - ago
+    return moment.strftime("%Y-%m-%dT%H:%M:%S.") + f"{moment.microsecond // 1000:03d}Z"
 
 
 def scenario(dsn: str, body: Callable[[OKit], Awaitable[None]]) -> None:
@@ -45,37 +54,54 @@ def scenario(dsn: str, body: Callable[[OKit], Awaitable[None]]) -> None:
     asyncio.run(main())
 
 
-async def accept(kit: OKit, sid: str, prompt_id: str) -> None:
-    """The guest reports the end of the last turn and the acceptance of `prompt_id`."""
-    kit.seq += 2
-    page = [
-        JournalRecord(seq=kit.seq - 1, ts=AT, session_id=sid, kind="session.state", body={"state": "idle", "at": AT}),
-        JournalRecord(
-            seq=kit.seq,
-            ts=AT,
-            session_id=sid,
-            kind="session.state",
-            body={"state": "prompt_accepted", "prompt_id": prompt_id, "at": AT},
-        ),
-    ]
+async def accept(kit: OKit, sid: str, *prompts: tuple[str, str]) -> None:
+    """One journal page of the guest: the end of the last turn, then the acceptance of each `(prompt ID, at)`."""
+    ts = stamp()
+    idle = {"state": "idle", "at": ts}
+    page = [JournalRecord(seq=kit.seq + 1, ts=ts, session_id=sid, kind="session.state", body=idle)]
+    for n, (prompt_id, when) in enumerate(prompts, 2):
+        body = {"state": "prompt_accepted", "prompt_id": prompt_id, "at": when}
+        page.append(JournalRecord(seq=kit.seq + n, ts=ts, session_id=sid, kind="session.state", body=body))
+    kit.seq += len(page)
     reader = VmJournal(kit.kit.session_env, await kit.vm(), handlers=SESSION_HANDLERS, observers=acting_state.OBSERVERS)
     await reader.handle(page)
 
 
-async def write(kit: OKit, sid: str, user: str, *, ended: str | None = None, boot: str | None = None) -> str:
-    """A `write` connection of `user` on the pane of `sid`, still open or ended `ended` ago (an SQL interval)."""
+async def typed(kit: OKit, sid: str) -> None:
+    """The guest accepts text typed into the pane, now."""
+    await accept(kit, sid, (uuid7(), stamp()))
+
+
+async def write(
+    kit: OKit, sid: str, user: str, *, ended: str | None = None, since: str | None = None, boot: str | None = None
+) -> str:
+    """A `write` connection of `user` on the pane of `sid`: still open or ended `ended` ago, started `since` ago (SQL
+    intervals; by default a minute before its end), of another daemon run with `boot`."""
     request = uuid7()
     async with kit.env.pool.connection() as conn:
         await writers.attached(conn, request_id=request, session_id=sid, user_id=user)
-        if ended is not None:
+        if ended is not None or since is not None:
             await conn.execute(
-                "UPDATE runner.terminal_writer SET attached_at = now() - %s::interval - interval '1 minute',"
-                " detached_at = now() - %s::interval WHERE request_id = %s",
-                (ended, ended, request),
+                "UPDATE runner.terminal_writer SET attached_at = now() - COALESCE(%s::interval,"
+                " %s::interval + interval '1 minute'), detached_at = now() - %s::interval WHERE request_id = %s",
+                (since, ended, ended, request),
             )
         if boot is not None:
             await conn.execute("UPDATE runner.terminal_writer SET boot = %s WHERE request_id = %s", (boot, request))
     return request
+
+
+async def anchor(kit: OKit, sid: str, value: Any) -> None:
+    """The previous acceptance of the session was at `value`."""
+    async with kit.env.pool.connection() as conn:
+        await conn.execute("UPDATE runner.session SET accepted_at = %s WHERE id = %s", (value, sid))
+
+
+async def accepted_at(kit: OKit, sid: str) -> Any:
+    async with kit.env.pool.connection() as conn:
+        found = await (await conn.execute("SELECT accepted_at FROM runner.session WHERE id = %s", (sid,))).fetchone()
+    assert found is not None
+    return found[0]
 
 
 async def actor(kit: OKit, sid: str) -> tuple[Any, ...]:
@@ -96,7 +122,7 @@ def test_the_one_attached_writer_acts_in_the_typed_turn(store_dsn: str) -> None:
         sid = await kit.session(actor=None)
         await write(kit, sid, ALICE)
         await write(kit, sid, ALICE)  # a second window of the same person is still one person
-        await accept(kit, sid, uuid7())
+        await typed(kit, sid)
         assert await actor(kit, sid) == (ALICE, True)
         assert await typed_rows(kit) == [{"triggered_by": ALICE, "writers": 1}]
 
@@ -108,7 +134,7 @@ def test_two_attached_writers_leave_the_typed_turn_to_nobody(store_dsn: str) -> 
         sid = await kit.session(actor=ALICE)
         await write(kit, sid, ALICE)
         await write(kit, sid, BOB, ended="1 minute")  # left a minute ago: may have typed the text
-        await accept(kit, sid, uuid7())
+        await typed(kit, sid)
         assert await actor(kit, sid) == (None, True)
         assert await typed_rows(kit) == [{"triggered_by": None, "writers": 2}]
 
@@ -120,9 +146,31 @@ def test_text_typed_without_an_attached_writer_acts_for_nobody(store_dsn: str) -
 
     async def body(kit: OKit) -> None:
         sid = await kit.session(actor=ALICE)
-        await accept(kit, sid, uuid7())
+        await typed(kit, sid)
         assert await actor(kit, sid) == (None, True)
         assert await typed_rows(kit) == [{"triggered_by": None, "writers": 0}]
+
+    scenario(store_dsn, body)
+
+
+def test_a_writer_whose_terminal_ended_cannot_have_pressed_enter(store_dsn: str) -> None:
+    """Review 1 of #680, defect 1: alice attached after the previous acceptance and left an hour ago; nobody is on the
+    pane, so nobody pressed Enter for this acceptance - it is a forged one or not typed by a person. Within the time
+    an acceptance takes through the journal, alice's terminal still counts as there."""
+
+    async def body(kit: OKit) -> None:
+        sid = await kit.session(actor=None)
+        await anchor(kit, sid, datetime.now(UTC) - timedelta(hours=3))
+        await write(kit, sid, ALICE, ended="1 hour")
+        await typed(kit, sid)
+        assert await actor(kit, sid) == (None, True)
+        await write(kit, sid, ALICE, ended="1 minute")  # pressed Enter and left at once
+        await typed(kit, sid)
+        assert await actor(kit, sid) == (ALICE, True)
+        assert await typed_rows(kit) == [
+            {"triggered_by": None, "writers": 1},
+            {"triggered_by": ALICE, "writers": 1},
+        ]
 
     scenario(store_dsn, body)
 
@@ -131,7 +179,7 @@ def test_a_writer_who_no_longer_writes_in_the_workgroup_acts_for_nobody(store_ds
     async def body(kit: OKit) -> None:
         sid = await kit.session(actor=None)
         await write(kit, sid, MALLORY)
-        await accept(kit, sid, uuid7())
+        await typed(kit, sid)
         assert await actor(kit, sid) == (None, True)
         assert await typed_rows(kit) == [{"triggered_by": None, "writers": 1}]
 
@@ -141,20 +189,18 @@ def test_a_writer_who_no_longer_writes_in_the_workgroup_acts_for_nobody(store_ds
 def test_the_window_runs_from_ten_minutes_before_the_previous_acceptance(store_dsn: str) -> None:
     async def body(kit: OKit) -> None:
         sid = await kit.session(actor=None)
-        await write(kit, sid, MALLORY, ended="2 hours")  # long gone before anything was accepted ...
-        await accept(kit, sid, uuid7())  # ... but the first acceptance counts every row: mallory's, not to be taken
-        assert await actor(kit, sid) == (None, True)
+        await write(kit, sid, BOB, ended="2 hours")  # long gone before anything was accepted ...
         await write(kit, sid, ALICE)
-        await accept(kit, sid, uuid7())  # mallory left before the window of this one
+        await typed(kit, sid)  # ... but the first acceptance counts every row: bob makes it nobody's
+        assert await actor(kit, sid) == (None, True)
+        await typed(kit, sid)  # bob left before the window of this one
         assert await actor(kit, sid) == (ALICE, True)
-        async with kit.env.pool.connection() as conn:  # the previous acceptance a while ago
-            await conn.execute("UPDATE runner.session SET accepted_at = now() - interval '30 minutes' WHERE id = %s",
-                               (sid,))  # fmt: skip
+        await anchor(kit, sid, datetime.now(UTC) - timedelta(minutes=30))  # the previous acceptance a while ago
         await write(kit, sid, BOB, ended="25 minutes")  # left within the ten minutes before it
-        await accept(kit, sid, uuid7())
+        await typed(kit, sid)
         assert await actor(kit, sid) == (None, True)
         assert await typed_rows(kit) == [
-            {"triggered_by": None, "writers": 1},
+            {"triggered_by": None, "writers": 2},
             {"triggered_by": ALICE, "writers": 1},
             {"triggered_by": None, "writers": 2},
         ]
@@ -162,20 +208,56 @@ def test_the_window_runs_from_ten_minutes_before_the_previous_acceptance(store_d
     scenario(store_dsn, body)
 
 
-def test_an_open_row_of_an_earlier_daemon_run_ended_with_that_run(store_dsn: str) -> None:
+def test_a_journal_that_lagged_behind_never_names_the_wrong_person(store_dsn: str) -> None:
+    """Review 1 of #680, defect 2: alice typed two texts 35 and 34 minutes ago and left; the journal reached the runner
+    only now, while bob is attached. The window of the second text starts at the guest's time of the first, so alice
+    still counts: nobody's, never bob's."""
+
     async def body(kit: OKit) -> None:
         sid = await kit.session(actor=None)
-        await write(kit, sid, BOB, boot=str(uuid7()))  # never ended: the daemon that relayed it went
+        await write(kit, sid, ALICE, since="40 minutes", ended="34 minutes")
+        await write(kit, sid, BOB, since="5 minutes")
+        await accept(kit, sid, (uuid7(), stamp(timedelta(minutes=35))), (uuid7(), stamp(timedelta(minutes=34))))
+        assert await actor(kit, sid) == (None, True)
+        assert await typed_rows(kit) == [{"triggered_by": None, "writers": 2}, {"triggered_by": None, "writers": 2}]
+
+    scenario(store_dsn, body)
+
+
+def test_a_prompt_of_the_platform_does_not_move_the_window(store_dsn: str) -> None:
+    async def body(kit: OKit) -> None:
+        sid = await kit.session(actor=None)
+        before = datetime.now(UTC) - timedelta(hours=1)
+        await anchor(kit, sid, before)
+        continuation = uuid7()
+        async with kit.env.pool.connection() as conn:
+            await acting.continuation(conn, session_id=sid, prompt_id=continuation, actor_id=ALICE, cause="model")
+        await accept(kit, sid, (continuation, stamp()))
+        assert await accepted_at(kit, sid) == before  # text queued before it still counts its typist
+        await accept(kit, sid, (uuid7(), "not a time"))  # no guest time: the device's
+        assert abs(await accepted_at(kit, sid) - datetime.now(UTC)) < timedelta(minutes=1)
+        later = datetime.now(UTC) + timedelta(hours=1)
+        await accept(kit, sid, (uuid7(), later.strftime("%Y-%m-%dT%H:%M:%S.000Z")))  # a guest clock ahead: now
+        assert await accepted_at(kit, sid) < later - timedelta(minutes=30)
+
+    scenario(store_dsn, body)
+
+
+def test_an_open_row_of_an_earlier_daemon_run_ended_with_that_run(
+    store_dsn: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    began = datetime.now(UTC) - timedelta(hours=1)
+    monkeypatch.setattr(writers, "BOOT_AT", began)  # this daemon run began an hour ago
+
+    async def body(kit: OKit) -> None:
+        sid = await kit.session(actor=None)
+        await write(kit, sid, BOB, since="2 hours", boot=str(uuid7()))  # never ended: its daemon went
         await write(kit, sid, ALICE)
-        before = writers.BOOT_AT - timedelta(minutes=5)  # the previous acceptance just before this run began
-        async with kit.env.pool.connection() as conn:
-            await conn.execute("UPDATE runner.session SET accepted_at = %s WHERE id = %s", (before, sid))
-        await accept(kit, sid, uuid7())
+        await anchor(kit, sid, began - timedelta(minutes=5))  # the previous acceptance just before this run began
+        await accept(kit, sid, (uuid7(), stamp(timedelta(minutes=50))))
         assert await actor(kit, sid) == (None, True)  # bob's connection may have lasted into the window
-        later = writers.BOOT_AT + timedelta(minutes=11)  # the previous acceptance well after this run began
-        async with kit.env.pool.connection() as conn:
-            await conn.execute("UPDATE runner.session SET accepted_at = %s WHERE id = %s", (later, sid))
-        await accept(kit, sid, uuid7())
+        await anchor(kit, sid, began + timedelta(minutes=11))  # the previous acceptance well after this run began
+        await typed(kit, sid)
         assert await actor(kit, sid) == (ALICE, True)  # bob's ended when this run began, before the window
 
     scenario(store_dsn, body)
@@ -186,8 +268,8 @@ def test_typed_text_in_an_open_turn_of_another_person_leaves_it_to_nobody(store_
         sid = await kit.session(actor=BOB)  # bob's signed prompt runs
         await write(kit, sid, ALICE)
         async with kit.env.pool.connection() as conn:
-            typed = await acting.prompt_accepted(conn, sid, uuid7(), context=kit.env.context)
-        assert typed == acting.Typed(actor=None, writers=1)  # a second author in the open turn (ADR-070)
+            found = await acting.prompt_accepted(conn, sid, uuid7(), context=kit.env.context)
+        assert found == acting.Typed(actor=None, writers=1)  # a second author in the open turn (ADR-070)
         assert await actor(kit, sid) == (None, True)
 
     scenario(store_dsn, body)
@@ -231,6 +313,12 @@ def test_a_child_session_has_no_typed_turn(store_dsn: str) -> None:
             assert await acting.typed_writers(conn, sid, uuid7()) is None  # a subagent's pane is never attached
 
     scenario(store_dsn, body)
+
+
+def test_the_guest_time_is_a_contract_time_only() -> None:
+    assert acting.guest_time("2026-12-05T10:15:30.250Z") == datetime(2026, 12, 5, 10, 15, 30, 250000, tzinfo=UTC)
+    for value in (None, 5, "2026-12-05 10:15:30", "2026-13-05T10:15:30.250Z"):
+        assert acting.guest_time(value) is None
 
 
 def test_the_audit_row_names_at_most_its_bound_of_writers() -> None:

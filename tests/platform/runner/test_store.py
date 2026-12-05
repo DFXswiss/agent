@@ -107,7 +107,7 @@ TABLES = {
         # 0068_session_model_label: the access a session last ran on (the pool is no own subscription)
         "model_label",
         "model_key",
-        # 0070_terminal_writers (ADR-680): when the runner last took a `prompt_accepted` of the session
+        # 0070_terminal_writers (ADR-680): the last acceptance of a person's prompt or typed text
         "accepted_at",
     ],
     # 0003 (RUN-05) adds task_id, scope_seq, channel and attempts

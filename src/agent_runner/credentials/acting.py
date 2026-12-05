@@ -23,15 +23,20 @@ keeps it so).
   pane is accepted under a fresh prompt ID that names no prompt event, delivery or platform prompt (`typed_writers`).
   Only a person's terminal attached with `write` access can type into that pane (the guest types only registered
   prompts; a reader's tmux client takes no keys; the sandbox cannot reach the root tmux server), and the device
-  records each such connection with the person its signed request acts for (`terminal.writers`). So the typed turn
-  acts for the person who held a `write` terminal on the pane from `TYPED_MARGIN` before the session's previous
-  acceptance (`session.accepted_at`) until now - exactly as a signed prompt of that person would - when that is
-  exactly one person and the verified log still gives that person `wg:write` on the session's workgroup
-  (`still_acting`, as for every person remembered from earlier). Two or more persons, nobody (text typed by another
-  way, such as a test hook), or a person who no longer writes there: nobody (NULL), as before. The rule of the open
-  turn above applies unchanged. Each typed turn becomes the audit row `session.typed_turn {triggered_by, writers}`
-  (`typed_turn`, written by the observer): the person it acts for after all of it, and how many persons held a
-  `write` terminal in its window - never its text.
+  records each such connection with the person its signed request acts for (`terminal.writers`). The **window** of a
+  typed turn runs from `TYPED_MARGIN` before the session's previous acceptance of a person's prompt or typed text
+  until now: `session.accepted_at` is the earlier of the guest's time of that record (`at`, so a journal that lagged
+  behind does not shorten the window) and the device's time, and an acceptance of a prompt the platform wrote (a
+  continuation, a notice) does not move it, because text a person queued may be submitted after it. The typed turn
+  acts for a person - exactly as a signed prompt of that person would - only when exactly one person held a `write`
+  terminal in the window, that person's terminal was open at the acceptance or ended at most `PRESENT_SKEW` before
+  the runner took it (nobody can press Enter on a pane without a terminal on it), and the verified log still gives
+  that person `wg:write` on the session's workgroup (`still_acting`, as for every person remembered from earlier).
+  Two or more persons, nobody (text typed by another way, such as a test hook), a person whose terminal had ended, or
+  a person who no longer writes there: nobody (NULL), as before. The rule of the open turn above applies unchanged.
+  Each typed turn becomes the audit row `session.typed_turn {triggered_by, writers}` (`typed_turn`, written by the
+  observer): the person it acts for after all of it, and how many persons held a `write` terminal in its window -
+  never its text.
 - **Turn of a child session** (`instruction_accepted`, ADR-088 section 1): a child's prompts are the instructions of
   its parent (`runner.subagent_instruction`, prompt ID = operation ID), one per turn. When the child accepts one, the
   acting user of that instruction's operation (`subagent.request` or `subagent.instruct`, the person who instructed
@@ -102,6 +107,7 @@ import re
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
+from datetime import UTC, datetime
 from typing import Any, Protocol
 
 from psycopg import AsyncConnection
@@ -131,7 +137,15 @@ CAUSES = frozenset({"credit", "model", "retry", "branch", "mode"})
 TYPED_TURN = "session.typed_turn"
 TYPED_MARGIN = "10 minutes"
 """How far before the session's previous acceptance a `write` terminal still counts for the next typed turn (module
-docstring, "Typed turn"): text typed while the previous acceptance was on its way through the journal."""
+docstring, "Typed turn"): text typed while the previous acceptance was on its way through the guest's hook."""
+PRESENT_SKEW = "2 minutes"
+"""How long before the runner takes a typed turn's acceptance the named person's terminal may have ended (module
+docstring, "Typed turn"): the way of the acceptance through the journal. A person whose terminal ended earlier, or
+who never held one, cannot have pressed Enter for it."""
+_TIME_RE = re.compile(
+    r"^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])T([01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9]\.[0-9]{3}Z$"
+)
+"""A contract time (`common.json` `time`), as the guest writes `at` into a journal record."""
 MAX_WRITERS = 1000
 """The highest number of writers an audit row names (its detail schema's bound)."""
 
@@ -168,51 +182,76 @@ class Typed:
     writers: int
 
 
-async def typed_writers(conn: AsyncConnection[Any], session_id: str, known: str | None) -> list[str] | None:
-    """The persons who held a `write` terminal on the main session's pane from `TYPED_MARGIN` before its previous
-    acceptance until now, each once (`terminal.writers`); None when the accepted prompt is no typed text: a prompt ID
+@dataclass(frozen=True)
+class Held:
+    """The `write` terminals of a typed turn (`typed_writers`): every person who held one in the turn's window
+    (`window`) and those of them whose connection was open at the acceptance or ended at most `PRESENT_SKEW` before
+    it (`present`), each once, sorted."""
+
+    window: list[str]
+    present: list[str]
+
+
+def guest_time(value: object) -> datetime | None:
+    """The guest's time of a journal record body (`at`, a contract time), None when it is none."""
+    if not isinstance(value, str) or not _TIME_RE.fullmatch(value):
+        return None
+    return datetime.strptime(value, "%Y-%m-%dT%H:%M:%S.%fZ").replace(tzinfo=UTC)
+
+
+async def typed_writers(conn: AsyncConnection[Any], session_id: str, known: str | None) -> Held | None:
+    """The `write` terminals of the main session's pane for a typed turn (module docstring, "Typed turn"): the window
+    runs from `TYPED_MARGIN` before the session's previous acceptance of a person's prompt or typed text
+    (`session.accepted_at`) until now (`terminal.writers`). None when the accepted prompt is no typed text: a prompt ID
     that is no UUID, that names a prompt event or delivery of any session or a prompt the platform wrote, or a session
     that is no main session here."""
     if known is None:
         return None
     cursor = await conn.execute(
-        "SELECT COALESCE((SELECT array_agg(DISTINCT w.user_id::text ORDER BY w.user_id::text)"
-        f" FROM runner.terminal_writer w WHERE w.session_id = s.id AND {writers.ENDED} >="
-        f" COALESCE(s.accepted_at - interval '{TYPED_MARGIN}', '-infinity'::timestamptz)), '{{}}')"
-        " FROM runner.session s WHERE s.id = %(session)s AND s.depth = 0"
+        "SELECT COALESCE(array_agg(DISTINCT w.user_id::text ORDER BY w.user_id::text) FILTER (WHERE w.user_id IS NOT"
+        f" NULL AND {writers.ENDED} >= COALESCE(s.accepted_at - interval '{TYPED_MARGIN}', '-infinity'::timestamptz)),"
+        " '{}'), COALESCE(array_agg(DISTINCT w.user_id::text ORDER BY w.user_id::text) FILTER (WHERE w.user_id IS NOT"
+        f" NULL AND {writers.ENDED} >= now() - interval '{PRESENT_SKEW}'), '{{}}')"
+        " FROM runner.session s LEFT JOIN runner.terminal_writer w ON w.session_id = s.id"
+        " WHERE s.id = %(session)s AND s.depth = 0"
         " AND NOT EXISTS (SELECT 1 FROM runner.prompt_event e WHERE e.event_id = %(prompt)s)"
         " AND NOT EXISTS (SELECT 1 FROM runner.prompt_delivery d WHERE d.event_id = %(prompt)s)"
-        " AND NOT EXISTS (SELECT 1 FROM runner.platform_prompt p WHERE p.prompt_id = %(prompt)s)",
+        " AND NOT EXISTS (SELECT 1 FROM runner.platform_prompt p WHERE p.prompt_id = %(prompt)s) GROUP BY s.id",
         {"session": session_id, "prompt": known, **writers.params()},
     )
     found = await cursor.fetchone()
-    return None if found is None else list(found[0])
+    return None if found is None else Held(window=list(found[0]), present=list(found[1]))
 
 
 async def prompt_accepted(
-    conn: AsyncConnection[Any], session_id: str, prompt_id: str, *, context: Any = None
+    conn: AsyncConnection[Any], session_id: str, prompt_id: str, *, context: Any = None, at: object = None
 ) -> Typed | None:
     """A prompt of the session was accepted: its verified author acts in the turn (module docstring, "Turn"). A prompt
     ID that names no stored prompt being delivered to this session (its delivery row `registered` or `typed`; this
     observer runs before the delivery's, which marks it `accepted`) has no known author - a replayed or forged
     acceptance of an earlier prompt never brings back its author. A continuation the platform wrote for this session
     (`continuation`, not accepted before) acts for the person of the turn it continues (module docstring). Text typed
-    into the pane acts for the one person who held a `write` terminal on it in its window, while that person still
-    writes in the session's workgroup (`still_acting` with `context`; without `context` for nobody), else for nobody
-    (module docstring, "Typed turn"); its `Typed` is returned (None for every other prompt)."""
+    into the pane acts for the one person who held a `write` terminal on it in its window, when that person's
+    terminal was there at the acceptance and that person still writes in the session's workgroup (`still_acting` with
+    `context`; without `context` for nobody), else for nobody (module docstring, "Typed turn"); its `Typed` is
+    returned (None for every other prompt). Every acceptance but one of a prompt the platform wrote moves the start of
+    the next typed turn's window to the earlier of the guest's time of the record (`at`) and now."""
     known = prompt_id if _UUID_RE.fullmatch(prompt_id) else None
     held = await typed_writers(conn, session_id, known)
-    typed_actor = held[0] if held is not None and len(held) == 1 else None
-    if typed_actor is not None:
-        typed_actor = None if context is None else await still_acting(context, conn, session_id, typed_actor)
+    typed_actor = None
+    # exactly one person in the window, and that person - nobody else - was there at the acceptance
+    if held is not None and len(held.window) == 1 and held.window == held.present:
+        typed_actor = None if context is None else await still_acting(context, conn, session_id, held.window[0])
     cursor = await conn.execute(
         "UPDATE runner.session s SET turn_actor = CASE WHEN s.turn_open AND s.turn_actor IS DISTINCT FROM a.author"
-        " THEN NULL ELSE a.author END, turn_open = true, accepted_at = now() FROM (SELECT COALESCE((SELECT e.author_id"
+        " THEN NULL ELSE a.author END, turn_open = true, accepted_at = CASE WHEN EXISTS (SELECT 1"
+        " FROM runner.platform_prompt q WHERE q.prompt_id = %s AND q.session_id = s.id) THEN s.accepted_at"
+        " ELSE LEAST(%s::timestamptz, now()) END FROM (SELECT COALESCE((SELECT e.author_id"
         " FROM runner.prompt_event e JOIN runner.prompt_delivery d ON d.event_id = e.event_id WHERE e.event_id = %s"
         " AND d.session_id = %s AND d.state IN ('registered', 'typed')), (SELECT p.actor_id"
         " FROM runner.platform_prompt p WHERE p.prompt_id = %s AND p.session_id = %s AND p.accepted_at IS NULL),"
         " %s::uuid) AS author) a WHERE s.id = %s RETURNING s.turn_actor::text",
-        (known, session_id, known, session_id, typed_actor, session_id),
+        (known, guest_time(at), known, session_id, known, session_id, typed_actor, session_id),
     )
     after = await cursor.fetchone()
     await conn.execute(
@@ -222,7 +261,7 @@ async def prompt_accepted(
     )
     if held is None or after is None:
         return None
-    return Typed(actor=after[0], writers=len(held))
+    return Typed(actor=after[0], writers=len(held.window))
 
 
 def typed_turn(*, task_id: str, session_id: str, typed: Typed) -> dict[str, Any]:

@@ -1,8 +1,10 @@
 # ADR-680: Text typed in the window of a cloud task acts as the one person attached with write access
 
-Status: Proposed (2026-12-05); amends [ADR-484](484-cloud-task-window.md) (section "Typing into a session's terminal is
-allowed", bullet "Removed") and [ADR-544](544-window-ssh-tmux-attach.md) (section "Security reasoning", "What a
-connection can do")
+Status: Proposed (2026-12-05); built in pull request #680 and Accepted with its merge by the owner, which also takes the
+recommendations of "Open decisions for the owner" until the owner decides otherwise - the amendment notes in other
+ADRs and the specifications describe it as of that merge; amends [ADR-484](484-cloud-task-window.md) (section "Typing
+into a session's terminal is allowed", bullets "Removed" and "Kept, and why") and
+[ADR-544](544-window-ssh-tmux-attach.md) (section "Security reasoning", "What a connection can do")
 
 - [KONZEPT](../KONZEPT.md): [E-58](../KONZEPT.md#e-58), [E-52](../KONZEPT.md#e-52), [E-56](../KONZEPT.md#e-56), [E-51](../KONZEPT.md#e-51), [E-49](../KONZEPT.md#e-49), [A15](../KONZEPT.md#a-15), [E-46](../KONZEPT.md#e-46), [§10](../KONZEPT.md#k-10)
 - Deviates from DESIGN.md: no
@@ -43,16 +45,22 @@ Decision for [E-58](../KONZEPT.md#e-58). (Numbered after its pull request, `adr/
    cannot have outlived the daemon that relayed it. Rows are pruned a day after their end. No content is stored.
 2. **The window of a typed turn.** A typed turn is a `prompt_accepted` of a main session whose prompt ID is a UUID that
    names no prompt event, no prompt delivery and no platform prompt of any session (`acting.typed_writers`). Its
-   window runs from ten minutes before the session's previous acceptance (`runner.session.accepted_at`, written with
-   every acceptance) until now: text can be typed while an earlier turn runs (Claude Code queues it) and while the
-   previous acceptance is on its way through the journal; the ten minutes cover that way. The persons who count are
-   those whose `write` connection lasted into that window.
-3. **Exactly one person, who still writes there.** When exactly one person held a `write` terminal in the window and
-   the verified log of the session's organization still gives that person `wg:write` on the session's workgroup (or
-   the person is a support person while the workgroup is released to support with `write`, ADR-096) -
-   `acting.still_acting`, the check of every person remembered from earlier - the typed turn acts for that person.
-   Otherwise - nobody, two or more persons, a person who no longer writes there - it acts for nobody, as before. The
-   rule of the open turn (ADR-070) applies unchanged: text of another author in a running turn makes it nobody's.
+   window runs from ten minutes before the session's previous acceptance of a person's prompt or typed text until now.
+   That acceptance time (`runner.session.accepted_at`) is the earlier of the guest's time of its journal record (`at`)
+   and the device's time when it took it, so a journal that reached the runner late never shortens the window; an
+   acceptance of a prompt the platform wrote (a continuation, a branch keeper notice, a mode's wake) does not move
+   it, because text a person queued in Claude Code during a turn may be submitted after such a prompt. The ten
+   minutes cover text typed while the previous acceptance was on its way through the guest's hook. The persons who
+   count are those whose `write` connection lasted into that window.
+3. **Exactly one person, who was there and still writes there.** The typed turn acts for a person only when exactly
+   one person held a `write` terminal in the window, that person's terminal was open when the runner took the
+   acceptance or ended at most two minutes before (the way of the record through the journal; nobody presses Enter on
+   a pane without a terminal on it), and the verified log of the session's organization still gives that person
+   `wg:write` on the session's workgroup (or the person is a support person while the workgroup is released to
+   support with `write`, ADR-096) - `acting.still_acting`, the check of every person remembered from earlier.
+   Otherwise - nobody, two or more persons, a person whose terminal had ended, a person who no longer writes there -
+   it acts for nobody, as before. The rule of the open turn (ADR-070) applies unchanged: text of another author in a
+   running turn makes it nobody's.
 4. **The same rights as a signed prompt.** The person becomes the session's `turn_actor`, which every operation of the
    turn is stamped with (`acting.stamp`). So the turn has exactly what a signed prompt of that person would give it:
    the person's own GitHub identities and the company identities the person's membership allows (ADR-078), the
@@ -95,8 +103,15 @@ Decision for [E-58](../KONZEPT.md#e-58). (Numbered after its pull request, `adr/
 - **A compromised guest gains no person it did not have.** A guest is untrusted towards the host (00-overview.md
   section 3 B4). A guest that forges a `prompt_accepted` could already make the operations of a person's signed turn
   run while that turn is open; with this decision it could also start a turn for a person while that person alone
-  holds a `write` terminal on that same pane - a person who is typing into that session at that time. It can never
-  act for a person who is not attached writing to that pane, and never for a second person.
+  holds a `write` terminal on that same pane - a person who is typing into that session at that time. The presence
+  check of decision 3 uses the device's own time, never the guest's, so a forged acceptance can never act for a
+  person whose terminal is not on that pane at that time (or left it less than two minutes before). The guest's `at`
+  can only move the start of the window: it is capped at the device's time, so it can widen the window (more people
+  count, never fewer than by the device's time) but cannot shorten it.
+- **Journal lag and queued text** (found by Review 1 of #680): the window starts by the guest's time of the previous
+  acceptance, not by when the runner took it, and prompts of the platform do not move it, so a person who typed text
+  that reached the runner late, or text Claude Code submitted after a continuation, is still counted - such a turn
+  is nobody's, never another attached person's.
 - **Nothing of the terminal is stored** ([E-46](../KONZEPT.md#e-46)): only who, which session and when; the audit row
   carries no text.
 
@@ -138,8 +153,10 @@ Proposal (recommended; built in a follow-up pull request, so that this security 
    typed turn acts for nobody. Alternative: only the task's owner attaches writing, everybody else read-only.
    Recommendation: keep it - a typed turn acts for the person who typed it with that person's own rights, so another
    writer gains nothing of the owner's; the owner can see in the audit (`writers`) why a turn had no person.
-2. **The ten minutes** of decision 2. Recommendation: keep them; shorter risks naming a writer who left while a person
-   who typed earlier is not counted, longer only makes more turns nobody's while people take turns at the keyboard.
+2. **The ten minutes** of decision 2 and **the two minutes** of decision 3. Recommendation: keep them; a shorter window
+   risks not counting a person who typed earlier, a longer one only makes more turns nobody's while people take turns
+   at the keyboard; two minutes cover the way of an acceptance through the journal, and a longer lag makes the turn
+   nobody's, never someone else's.
 3. **The typed text in the text log.** Today the text log shows the model's answer of a typed turn but not the typed
    text itself (it is no signed `prompt` event; E-52). The audit row names the person. Recommendation: in a follow-up,
    the guest journals the user entry of a typed turn as a device-authored session event of the text log with the
@@ -154,7 +171,7 @@ Proposal (recommended; built in a follow-up pull request, so that this security 
 | Point | How | Test |
 |---|---|---|
 | a `write` connection is recorded before its `sshd` and ended after it; a reader is not recorded; an unrecorded writer starts read-only | `writers.held`, `terminal.requests._join` | `tests/platform/runner/terminal/test_writers.py`, `tests/platform/runner/terminal/test_requests.py` |
-| a typed turn of the one attached writer acts for that person; two writers: nobody; no writer (unknown attacher): nobody; a writer who no longer writes there: nobody; the window; an earlier daemon run | `acting.prompt_accepted`, `acting.typed_writers` | `tests/platform/runner/credentials/test_typed_turn.py` |
+| a typed turn of the one attached writer acts for that person; two writers: nobody; no writer (unknown attacher): nobody; a writer whose terminal had ended: nobody; a writer who no longer writes there: nobody; the window; a journal that lagged behind; a prompt of the platform does not move the window; an earlier daemon run | `acting.prompt_accepted`, `acting.typed_writers` | `tests/platform/runner/credentials/test_typed_turn.py` |
 | a `github.*` operation in a typed turn of the attached writer runs with that person's token through the real journal and operation pipeline (the path of E2E-35 and ATK-38: text typed into the pane, accepted under a fresh prompt ID); with two writers it is refused `NO_ACTOR` | journal, observer, stamp, pipeline, GitHub double | `tests/platform/runner/github/test_acting_user.py` |
 | the audit row, its contract and the hub's model | `session.typed_turn` | `tests/platform/contracts/test_enums.py`, `test_ctr03.py`, `tests/platform/hub/outbox/test_typed_turn.py` |
 | E2E-35 and ATK-38: text typed by the test hook (no terminal attached) stays a turn of nobody | unchanged runs, texts updated | `e2e/platform/specs/e2e-35-prompt-origin.spec.ts`, `tests/platform/atk/test_atk_38_prompts.py` |
@@ -174,7 +191,10 @@ keeps typed turns without a person. No guest, golden or agent tool change.
 - **The window signs each typed line**: the window passes raw keys of a full-screen program (editing, history, queued
   input) and cannot tell which bytes became the submitted text; a signature over guessed text proves nothing.
 - **Only the writers attached at the acceptance**: would name a person who attached after another person typed or
-  queued the text and left; the window of decision 2 counts both, so such a turn is nobody's.
+  queued the text and left; the window of decision 2 counts both, so such a turn is nobody's. Presence at the
+  acceptance is required in addition (decision 3), never instead.
+- **Only the window, without presence** (the first head of #680): named a person who had left long before, when
+  nobody else came - for a forged acceptance or text no person submitted (Review 1 of #680).
 
 ## Deviation from DESIGN.md
 
