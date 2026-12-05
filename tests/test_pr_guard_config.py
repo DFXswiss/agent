@@ -46,6 +46,35 @@ def test_company_accounts_are_normalized_and_read_from_the_trusted_config() -> N
             load_pr_guard_config(json.dumps({**BASE, "company_accounts": broken}))
 
 
+def test_company_accounts_accept_the_bot_login_of_a_github_app() -> None:
+    """ADR-681: the company account of a team organization is a GitHub App, ``<slug>[bot]``."""
+    config = load_pr_guard_config(
+        json.dumps({**BASE, "company_accounts": ["Acme-Agent[bot]", "acme-bot"]})
+    )
+    assert config["company_accounts"] == ["acme-agent[bot]", "acme-bot"]
+    assert company_accounts(config) == frozenset({"acme-agent[bot]", "acme-bot"})
+    for broken in (
+        ["acme-agent[bot]", "ACME-AGENT[bot]"],
+        ["[bot]"],
+        ["-acme[bot]"],
+        ["acme--agent[bot]"],
+        ["acme[bot][bot]"],
+        ["acme[BOT]"],
+        ["acme [bot]"],
+        [7],
+    ):
+        with pytest.raises(PrGuardConfigError, match=r"optionally followed by \[bot\]"):
+            load_pr_guard_config(json.dumps({**BASE, "company_accounts": broken}))
+
+
+def test_one_review_authors_never_list_a_bot() -> None:
+    """A bot opens pull requests for every person of its organization, so it never earns one review."""
+    with pytest.raises(PrGuardConfigError) as caught:
+        load_pr_guard_config(json.dumps({**BASE, "one_review_authors": ["acme-agent[bot]"]}))
+    assert "[bot]" not in str(caught.value)
+    assert one_review_for({"one_review_authors": ["dfx"]}, "acme-agent[bot]") is False
+
+
 def test_valid_held_run_drain_is_normalized() -> None:
     config = load_pr_guard_config(
         json.dumps(_drain_config({"enabled": True}))
