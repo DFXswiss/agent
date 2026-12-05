@@ -1522,8 +1522,9 @@ workgroup's default and the composer's "GitHub account" offer only company accou
 private organization, where a line says that commits, pushes, pull requests and comments always use the task owner's
 released own account. The task header names the account that acts – the chosen one or, for "Automatic", the enabled
 workgroup or organization default, else "the task owner's own GitHub account (where released to this workgroup)" – and,
-for a company account, that it commits, signs and opens the pull requests and names that person as co-author. Each row
-of the pull-request list says which GitHub account opened it ("Opened by the GitHub account <login>", `opened_by` of
+for a company account, that it commits, signs and opens the pull requests and names the person who gave the instruction
+as co-author (when that person has an own GitHub account; nobody for a typed turn, ADR-636). Each row of the
+pull-request list says which GitHub account opened it ("Opened by the GitHub account <login>", `opened_by` of
 `github.pull_status`). German and English.
 
 ### 8.2 Model access
