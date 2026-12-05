@@ -24,9 +24,18 @@ def _record(seq: int, sid: str, kind: str, body: dict[str, Any]) -> JournalRecor
 
 
 async def continued_request(
-    session_env: Any, row: VmRow, sid: str, prompt_id: str, *, seq: int = 9000, op_type: str = "github.comment"
+    session_env: Any,
+    row: VmRow,
+    sid: str,
+    prompt_id: str,
+    *,
+    seq: int = 9000,
+    op_type: str = "github.comment",
+    at: str = AT,
+    keyed: bool = False,
 ) -> operation_records.Operation:
-    """The guest accepts the continuation `prompt_id` of `sid` and the turn requests `op_type`; its stored row."""
+    """The guest accepts the continuation `prompt_id` of `sid` at `at` (marked `keyed`, as typed text a write client
+    sent, when `keyed`) and the turn requests `op_type`; its stored row."""
     op_id = uuid7()
     request = {
         "pending_id": uuid7(),
@@ -36,9 +45,12 @@ async def continued_request(
         "requested_at": AT,
         "local_check": "passed",
     }
+    accepted: dict[str, Any] = {"state": "prompt_accepted", "prompt_id": prompt_id, "at": at}
+    if keyed:
+        accepted["keyed"] = True
     page = [
         _record(seq, sid, "session.state", {"state": "idle", "at": AT}),
-        _record(seq + 1, sid, "session.state", {"state": "prompt_accepted", "prompt_id": prompt_id, "at": AT}),
+        _record(seq + 1, sid, "session.state", accepted),
         _record(seq + 2, sid, "operation.request", request),
     ]
     reader = VmJournal(

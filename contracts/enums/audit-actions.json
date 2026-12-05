@@ -1034,6 +1034,10 @@
       "group": "session"
     },
     {
+      "action": "session.typed_turn",
+      "group": "session"
+    },
+    {
       "action": "session.interrupted",
       "group": "session"
     },

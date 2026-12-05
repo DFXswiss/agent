@@ -1,6 +1,11 @@
 # ADR-070: A personal connection follows the person who gave the instruction
 
 Status: Accepted (2026-11-24)
+Changed 2026-12-05 by [E-58](../KONZEPT.md#e-58) ([ADR-680](680-typed-turn-acts-as-the-attached-writer.md)): a turn of
+text typed into a main session's pane is a further source of the acting user - the one person who held a `write`
+terminal on the pane in the turn's window and was there at the acceptance (the device records each such connection
+with the person of its signed request); without exactly one such person it stays nobody's. The rule of the open turn
+below is unchanged.
 
 - [KONZEPT](../KONZEPT.md): [A15](../KONZEPT.md#a-15), [Idee 36](../KONZEPT.md#k-idee-36), [E-19](../KONZEPT.md#e-19)
 - Deviates from DESIGN.md: no

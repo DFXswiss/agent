@@ -25,7 +25,10 @@ tool made for this one connection.
    `limactl shell`, the one sudo rule of the Lima user for it) is joined with the tunnel (`agent_runner.vnc.tunnel`,
    the records of ADR-106: the hub relays what it cannot open). SSH runs end to end between the person's `ssh` and
    that `sshd`; the runner sees encrypted SSH only. The forced command attaches the person to the pane (`tmux attach`,
-   read-only for `read`).
+   read-only for `read`). A `write` connection is recorded with the person the request acts for before its `sshd`
+   starts and until it ended (`terminal.writers`, KONZEPT E-58, ADR-680): the only possible authors of text typed into
+   the pane, from which `credentials.acting` takes the acting person of a typed turn. A `write` connection that cannot
+   be recorded starts read-only (`writer_unrecorded`).
 5. The connection ends when the person detaches or closes the window, the session's pane ends, the hub or the
    tunnel goes (`closed`), no window joined in time (`unpaired`), the request's time runs out (`timeout`, twelve
    hours, `requests.service.EXPIRY_BY_KIND`), a record did not open (`broken`) or the hub could not be reached
@@ -54,6 +57,7 @@ import json
 import os
 import shutil
 from collections.abc import Awaitable, Callable, Mapping, Sequence
+from contextlib import AbstractAsyncContextManager
 from dataclasses import dataclass
 from typing import Any
 
@@ -73,7 +77,7 @@ from agent_runner.requests.service import Flow, FollowUp, RequestClosed
 from agent_runner.sessions import records
 from agent_runner.subagents import guest_features
 from agent_runner.sync.ws import websocket_connect
-from agent_runner.terminal import attached
+from agent_runner.terminal import attached, writers
 from agent_runner.vm import records as vm_records
 from agent_runner.vnc.requests import MARGIN_SECONDS, PAIR_SECONDS, UUID_RE, WsSocket, first_done
 from agent_runner.vnc.screen import ANSWER_LIMIT
@@ -101,6 +105,8 @@ Readable = Callable[[Any, str, str], Awaitable[bool]]
 Shell = Callable[[Any, str, Sequence[str], float], Awaitable[tuple[int, bytes]]]
 Spawn = Callable[[Any, str, Sequence[str]], Awaitable[Any]]
 Place = Callable[[Any, str, str, Sequence[Mapping[str, Any]]], Awaitable[list[str]]]
+Writer = Callable[[Any, str, str], AbstractAsyncContextManager[str]]
+"""`(flow, session, access)` -> the access the `sshd` gets, a `write` connection recorded meanwhile (`writers.held`)."""
 WINDOW_FILES = "window-{request}"
 """The workspace directory below `attachments/` of the files of one follow-up (module docstring, 6)."""
 
@@ -225,6 +231,7 @@ class TerminalOptions:
     shell: Shell = vm_shell
     spawn: Spawn = vm_spawn
     place: Place = place
+    writer: Writer = writers.held
 
 
 def options(context: Any) -> TerminalOptions:
@@ -297,19 +304,22 @@ async def serve(flow: Flow, session: str, vm: str, *, public_key: str, key: byte
 
 
 async def _join(flow: Flow, opts: TerminalOptions, vm: str, *, args: list[str], tunnel: Tunnel, socket: Any) -> str:
-    process = await opts.spawn(flow.context, vm, ["sshd", *args])
-    _line(flow, f"attached access={args[1]}")
-    spliced = asyncio.ensure_future(splice(process.stdout, process.stdin, socket, tunnel))
-    serving = asyncio.ensure_future(files(flow, args[0], args[1], opts))
-    try:
-        with attached.held(args[0]):  # no idle suspension while the person is on the pane
-            done = await first_done(spliced, timeout=flow.remaining() - MARGIN_SECONDS)
-        return CLOSED[spliced.result()] if spliced in done else "timeout"
-    finally:
-        spliced.cancel()
-        serving.cancel()
-        await asyncio.gather(spliced, serving, return_exceptions=True)
-        await _end(process)
+    # a `write` connection is recorded before its `sshd` starts and until it ended (module docstring, 4)
+    async with opts.writer(flow, args[0], args[1]) as access:
+        args = [args[0], access, *args[2:]]
+        process = await opts.spawn(flow.context, vm, ["sshd", *args])
+        _line(flow, f"attached access={args[1]}")
+        spliced = asyncio.ensure_future(splice(process.stdout, process.stdin, socket, tunnel))
+        serving = asyncio.ensure_future(files(flow, args[0], args[1], opts))
+        try:
+            with attached.held(args[0]):  # no idle suspension while the person is on the pane
+                done = await first_done(spliced, timeout=flow.remaining() - MARGIN_SECONDS)
+            return CLOSED[spliced.result()] if spliced in done else "timeout"
+        finally:
+            spliced.cancel()
+            serving.cancel()
+            await asyncio.gather(spliced, serving, return_exceptions=True)
+            await _end(process)
 
 
 def files_of(body: Mapping[str, object], session: str) -> list[dict[str, object]] | None:

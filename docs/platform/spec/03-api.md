@@ -832,6 +832,12 @@ workgroup when the continuation is stored, ADR-070 addendum). An older hub refus
 one item. HOT-41 renamed the key `prompt_id` of HOT-28 to `continuation_id`: the audit chain refuses every detail key
 that names plaintext such as a prompt; a hub that still receives the old key refuses only that item.
 
+ADR-680 (KONZEPT E-58) adds the outbox audit action `session.typed_turn` `{triggered_by, writers}` (target the
+session): a main session accepted text typed into its pane; `triggered_by` is the person the turn acts for (the one
+person who held a `write` terminal on the pane in the turn's window and still writes in the workgroup; null: nobody),
+`writers` the number of persons who held a `write` terminal in that window (0 to 1000). Never the typed text. An older
+hub refuses the unknown action for that one item.
+
 A content refusal of one item never fails the push: besides a `HubError` below 500, a body outside its model, a model
 refusal of one of its values, a value the database refuses as data and an audit row of the item that the audit chain
 refuses reject that item with `request_invalid` and its `outbox.rejected` row; the sequence continues (HOT-41). A
@@ -924,7 +930,7 @@ JSON bodies except tar streams.
 
 | Kind | Body |
 |---|---|
-| `session.state` | `{state,reason?,claude_session_id?,at}` incl. `prompt_accepted {prompt_id}`, `prompt_refused {prompt_id,reason}` |
+| `session.state` | `{state,reason?,claude_session_id?,at}` incl. `prompt_accepted {prompt_id,keyed?}` (`keyed: true` only on text typed into the pane that a write client of the pane sent, ADR-680), `prompt_refused {prompt_id,reason}` |
 | `session.output` | `{message_id,role:"assistant",text,turn,stop_reason?}` (from the transcript) |
 | `session.tool` | `{tool_use_id,name,input_summary,input,result_summary,is_error,duration_ms}` (input/result truncated to 64 KiB each) |
 | `session.hook` | `{event,tool?,decision:"allow"|"deny"|"block"|"none",reason?,path?}`; or the summary of routine calls `{event:"summary",decision:"allow",counts:{PreToolUse?,PostToolUse?},tools:{<tool>:n},from,to}` (`PreToolUse` allow and `PostToolUse` none counted per session, written at most every 10 s and before any other hook or state record; KOR-35, 05-runner.md §5.2) |

@@ -1,0 +1,6 @@
+{
+  "summary": "A prompt_accepted of text typed into a session's pane carries keyed: true when a write client of the pane sent keys just before the hook (agent_guest.attach.keyed); the runner names the attached person as the acting user only then (KONZEPT E-58, ADR-680).",
+  "parts": [
+    "contracts/guest/journal/record.json"
+  ]
+}

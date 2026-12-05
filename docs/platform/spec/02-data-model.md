@@ -353,7 +353,13 @@ numbers gets no row), the merge commit, the conflicting paths, when the notice w
 `0059_moved_target`): `moved_target` - per main session the last turn end checked for a moved target branch as its
 reason (the ID of its last assistant message), whether that check is final, the answers in a row, the pull requests
 named in the answer and, since migration `0062_moved_target_turn_start`, the start of the turn the check read and
-whether a second check confirmed it (`confirmed`); review
+whether a second check confirmed it (`confirmed`); ADR-680 (migration `0070_terminal_writers`, KONZEPT E-58):
+`terminal_writer` – one row per `write` terminal connection on a main session's pane (request, session, the person
+the request acts for, the daemon run, start and end; pruned a day after the end once no typed turn's window reaches
+it), and the column
+`session.accepted_at` (the session's last acceptance of a person's prompt or of typed text: the earlier of the guest's
+time of the record and the device's; a prompt of the platform does not move it), from which a typed turn takes its
+acting person, and `platform_prompt.handed_at` (the latest hand-over of a prompt the platform wrote); review
 of HOT-43 (migration 0057): the column `workspace_state.artefacts` –
 the build artefacts the remembered tree tracks) and added columns are listed in
 [`../spec-deviations.md`](../spec-deviations.md#02-data-model).

@@ -160,6 +160,12 @@ async def may_read(_context: Any, _session: str, _user: str) -> bool:
     return True
 
 
+@contextlib.asynccontextmanager
+async def unrecorded(_flow: Any, _session: str, access: str) -> AsyncIterator[str]:
+    """The record of `write` connections stood in for (its own suite with a real store: `test_writers.py`)."""
+    yield access
+
+
 def options(wire: Wire, **changes: Any) -> terminal.TerminalOptions:
     async def locate(_context: Any, session: str) -> tuple[str, str | None] | None:
         return ("working", "agent-vm-1") if session == SESSION else None
@@ -175,6 +181,7 @@ def options(wire: Wire, **changes: Any) -> terminal.TerminalOptions:
         "locate": locate,
         "shell": shell,
         "spawn": cat,
+        "writer": unrecorded,
     }
     values.update(changes)
     return terminal.TerminalOptions(**values)

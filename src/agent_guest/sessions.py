@@ -1488,6 +1488,12 @@ _MANAGER = "_session_manager"
 _manager_lock = threading.Lock()
 
 
+def existing(context: ControlContext) -> SessionManager | None:
+    """The manager of this control process when one was created; never creates one (a decision that only reads)."""
+    found = vars(context).get(_MANAGER)
+    return found if isinstance(found, SessionManager) else None
+
+
 def install(context: ControlContext, created: SessionManager) -> SessionManager:
     """Attach ``created`` to ``context`` (tests and ``manager``); it closes with the control process."""
     vars(context)[_MANAGER] = created

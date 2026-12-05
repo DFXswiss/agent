@@ -1,7 +1,7 @@
 # ADR-064: Hooks fail closed, sessions cannot offer sockets, guest errors reach the task
 
 Status: Accepted (2026-11-24)
-Changed 2026-12-02 by [E-52](../KONZEPT.md#e-52): a prompt typed into the pane is no forgery any more: the UserPromptSubmit hook accepts it as a turn without author (no acting person, no personal credential). Failing closed stays: with the hooks down nothing is accepted. The text below is the decision as it was.
+Changed 2026-12-02 by [E-52](../KONZEPT.md#e-52): a prompt typed into the pane is no forgery any more: the UserPromptSubmit hook accepts it as a turn without author (no acting person, no personal credential; changed 2026-12-05 by [E-58](../KONZEPT.md#e-58): the one person attached writing to the pane acts in it, [ADR-680](680-typed-turn-acts-as-the-attached-writer.md)). Failing closed stays: with the hooks down nothing is accepted. The text below is the decision as it was.
 
 - [KONZEPT](../KONZEPT.md): [§3](../KONZEPT.md#k-3), [§6](../KONZEPT.md#k-6), [§10](../KONZEPT.md#k-10)
 - Deviates from DESIGN.md: no

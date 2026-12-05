@@ -1351,7 +1351,9 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
 - **Umsetzung:** gebaut – [ADR-484](adr/484-cloud-task-window.md), Abschnitt „Typing into a session's terminal is
   allowed“: Der UserPromptSubmit-Hook des Gasts nimmt getippten Text an (nur während der Gast selbst einen Prompt
   zustellt, wird ein anderer Text zurückgewiesen, damit nie ein vermischter Text läuft); geänderte ADRs und
-  Spezifikationen tragen „changed 2026-12-02 by E-52“.
+  Spezifikationen tragen „changed 2026-12-02 by E-52“. **Geändert durch [E-58](#e-58):** Ein getippter Turn handelt
+  für die eine Person, die schreibend an der Pane hing ([ADR-680](adr/680-typed-turn-acts-as-the-attached-writer.md)),
+  sonst weiter für niemanden.
 
 <a id="e-53"></a>
 
@@ -1628,6 +1630,8 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
 - **Umsetzung:** gebaut – [ADR-544](adr/544-window-ssh-tmux-attach.md): Gerätanfrage `terminal.attach`, der Tunnel
   des Hubs (das Relais der VNC-Tunnel von [ADR-106](adr/106-vnc-when-a-human-is-needed.md)), je Verbindung ein
   `sshd -i` in der VM mit erzwungenem `tmux attach`, `window new` mit einer Hauptsession ohne ersten Prompt.
+  **Geändert durch [E-58](#e-58):** Im Fenster getippter Text handelt als die eine Person, die schreibend verbunden
+  ist ([ADR-680](adr/680-typed-turn-acts-as-the-attached-writer.md)).
 - **Nachtrag 2026-12-04 – Bilder und Dateien ins Fenster:** Nachdem Claude Code in der Cloud einen ins Fenster
   gezogenen Bildschirmfoto-Pfad des Macs nicht öffnen konnte, wurde dem Auftraggeber erklärt: „Claude läuft nicht auf
   deinem Mac, sondern in der Cloud, und kann deshalb deine Bilder nicht sehen, wenn du sie ins Fenster ziehst ... Soll
@@ -1699,6 +1703,34 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   hier darum, wann die ganze Testsuite eines Pull Requests läuft.
 - **Umsetzung:** gebaut – [ADR-655](adr/655-full-suite-after-review-1.md): Grund des Guards, Halt von
   `agent a38 run` und `agent a38 job` in `workvm_exec` und `test.run`, Halt der CI-Prüfungen eines Heads.
+
+<a id="e-58"></a>
+
+### E-58 – Im Fenster getippter Text handelt als die Person, die ihn getippt hat
+
+- **Datum:** 2026-12-05
+- **Regel:** Eine tmux-Session, die die Person mit dem Programm auf ihrem Schreibtisch startet ([E-51](#e-51),
+  [E-56](#e-56)), hat dieselben Rechte wie ein lokal gestartetes Claude Code dieser Person: Text, den sie ins
+  Fenster tippt, handelt als sie – mit ihren eigenen GitHub-Identitäten, den Firmen-Identitäten ihrer Mitgliedschaft,
+  ihren Abos und allem anderen, was an der handelnden Person hängt –, genau wie ein signierter Prompt von ihr aus dem
+  Web oder mit `task prompt`. Die Zuordnung beruht auf einer geprüften Tatsache, nie auf dem Eigentümer des Tasks:
+  Das Gerät hält jede schreibende Verbindung an die Pane mit der Person fest, deren signierte Anfrage sie geöffnet
+  hat. Lässt sich ein getippter Turn nicht genau einer Person zuordnen (zwei Personen schreibend verbunden, keine
+  bekannte Verbindung, eine Person ohne Schreibrecht im Workgroup), handelt er wie bisher für niemanden. Schreibend
+  verbindet sich weiter nur, wer in den Task schreiben darf; wer ihn nur lesen darf, bekommt `tmux attach -r`. Jeder
+  getippte Turn steht im Audit mit der Person, für die er handelt (nie mit seinem Text).
+- **Wortlaut:** „ich will dass ein tmux session die ich mit dem script das auf meinem desktop liegt, wenn ich die
+  starte dass die die selben rechte hat wie wenn ich local einen normalen claude code starte“ (Anlass am selben Tag:
+  im Fenster wurde jede GitHub-Operation mit `NO_ACTOR` abgewiesen, weil ein getippter Turn für niemanden handelte)
+- **Bezug:** **ändert [E-52](#e-52)** im Satz „ein getippter Turn handelt für niemanden“: Er handelt für die eine
+  Person, die schreibend an der Pane hing, sonst für niemanden. **Ändert [E-56](#e-56)** im gleichen Satz („ein
+  getippter Turn handelt für niemanden“). Folgt [A15](#a-15) (jede Anweisung trägt den verifizierten Menschen, der
+  sie gegeben hat; nie die Verbindung eines anderen) und [E-49](#e-49). Unverändert: [E-46](#e-46) (vom Terminal wird
+  nichts gespeichert), [§10](#k-10).
+- **Umsetzung:** teils – [ADR-680](adr/680-typed-turn-acts-as-the-attached-writer.md) (Status „Proposed“, gebaut im
+  Pull Request #680, angenommen mit seinem Merge durch den Owner; die offenen Entscheide des Owners stehen dort);
+  dort auch der Vorschlag, dass eine Session für ihre handelnde Person einen Task anlegen kann (Operation
+  `task.create`, nicht gebaut, eigener Pull Request).
 
 ## Teil C – Auslegungen, bis der Auftraggeber anders entscheidet
 

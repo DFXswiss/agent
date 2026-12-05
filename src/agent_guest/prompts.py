@@ -3,8 +3,9 @@
 A prompt the runner registered through ``POST /v1/sessions/{id}/prompts`` (``control_routes/prompts.py``) is
 accepted once, in its own session, with its verified author. Text typed straight into the session's pane is allowed
 (KONZEPT E-52: the ban of §6 Punkt 7 is removed): it is accepted as a turn of no platform prompt - a fresh
-``prompt_id`` that names no prompt, so the runner gives the turn no acting person (``agent_runner.credentials.acting``)
-and no personal credential acts in it. Only while the guest itself writes a registered prompt into that pane
+``prompt_id`` that names no prompt; the runner gives the turn the one person who held a ``write`` terminal on the pane
+in its window, else no acting person and no personal credential (``agent_runner.credentials.acting``, KONZEPT E-58).
+Only while the guest itself writes a registered prompt into that pane
 (``delivering``, ``agent_guest.delivery``) is other text refused, so a delivery mixed with text the TUI put back
 never runs and is typed again; and the text of a prompt whose delivery was just refused is refused too
 (``agent_guest.delivery.withdrawn``), so a late hook never runs that failed prompt as typed text.
@@ -27,9 +28,12 @@ never runs and is typed again; and the text of a prompt whose delivery was just 
     mark it used, journal ``session.hook`` (allow) and ``session.state prompt_accepted {prompt_id}``, set the session
     state ``working``, and return the sender line of exactly that row (``None`` when it has none); no such row and
     ``delivering`` false: the typed text is accepted the same way under a fresh UUIDv7 as ``prompt_id`` and without a
-    sender line; otherwise (a delivery of the guest in progress, or ``prompt`` ``None`` for an unreadable hook body)
-    journal ``session.hook`` (block) and ``session.state prompt_refused {prompt_id, reason: "unregistered"}`` with a
-    fresh UUIDv7 as ``prompt_id`` (the refused text has no platform ID). The runner turns ``prompt_refused`` into the
+    sender line, and with ``keyed: true`` when ``keyed()`` says a client that is not read-only sent keys into the pane
+    just before (``attach.keyed``; KONZEPT E-58, ADR-680: only then the runner may name the attached person - a
+    process of the session can call the hook itself, but it cannot make a client's keys); otherwise (a delivery of
+    the guest in progress, or ``prompt`` ``None`` for an unreadable hook body) journal ``session.hook`` (block) and
+    ``session.state prompt_refused {prompt_id, reason: "unregistered"}`` with a fresh UUIDv7 as ``prompt_id`` (the
+    refused text has no platform ID). The runner turns ``prompt_refused`` into the
     audit row ``session.prompt_refused``. ``check`` is the decision alone. With ``answer_by`` a decision taken after
     that time (``time.monotonic``) is the refusal (HOT-51 stage 2: the API process already answered ``block``).
 """
@@ -105,10 +109,17 @@ class PromptRegistry:
         return self.decide(session_id, prompt, delivering=delivering)[0]
 
     def decide(
-        self, session_id: str, prompt: str | None, *, answer_by: float | None = None, delivering: bool = False
+        self,
+        session_id: str,
+        prompt: str | None,
+        *,
+        answer_by: float | None = None,
+        delivering: bool = False,
+        keyed: Callable[[], bool] | None = None,
     ) -> tuple[bool, str | None]:
         now = self.journal.clock.now()
         at = iso_ms(now)
+        typed = False
         with self.journal.transaction() as db:
             session = self._active(session_id)
             row: tuple[str, str | None] | None = None
@@ -123,6 +134,7 @@ class PromptRegistry:
                 ).fetchone()
                 if row is None and not delivering:
                     row = (uuid7(now), None)  # typed into the pane (E-52): a turn of no platform prompt
+                    typed = True
                 if row is not None and answer_by is not None and MONOTONIC() > answer_by:
                     row = None  # checked again right before the acceptance is written: still in time, or refused
             if row is None:
@@ -144,8 +156,9 @@ class PromptRegistry:
                 (at, session_id, row[0]),
             )
             self.journal.insert(db, "session.hook", {"event": "UserPromptSubmit", "decision": "allow"}, session_id)
-            self.journal.insert(
-                db, "session.state", {"state": "prompt_accepted", "prompt_id": row[0], "at": at}, session_id
-            )
+            accepted: dict[str, object] = {"state": "prompt_accepted", "prompt_id": row[0], "at": at}
+            if typed and keyed is not None and keyed():
+                accepted["keyed"] = True  # a person's write terminal sent the keys of it (KONZEPT E-58, ADR-680)
+            self.journal.insert(db, "session.state", accepted, session_id)
             self.state.save_session(replace(session, state="working"), db)
             return True, row[1]

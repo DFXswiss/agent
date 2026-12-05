@@ -1241,7 +1241,10 @@ audit item `hook.denied` (session, tool name, rule number – never the path), m
 (DOTALL) take the inner text; strip surrounding whitespace; NFC. A row (`session_id`,
 `sha256_hex(normalise(text))`) in `prompt_registry` with `used_at` NULL is accepted and marked used. Any other
 text is text typed into the pane, which KONZEPT E-52 allows: it is accepted under a fresh `prompt_id` that names no
-prompt (`prompt_accepted`, no sender line; the runner gives the turn no acting person). Only while the guest's own
+prompt (`prompt_accepted`, no sender line; the runner gives the turn the one person who held a `write` terminal on
+the pane in its window, else no acting person: §11.3b, KONZEPT E-58, ADR-680). The acceptance carries `keyed: true`
+when the guest's root tmux server reports a client of the pane that is not read-only and sent keys in the last 10 s
+(`agent_guest.attach.keyed`); a process of the session that calls the hook itself is never keyed. Only while the guest's own
 delivery writes a registered prompt into that pane (§6, `Delivery.writing`), for the text of a prompt whose delivery
 was refused less than `WITHDRAWN_SECONDS` (600 s) ago (`Delivery.withdrawn`: a late hook must not run that failed
 prompt as a turn), and for an unreadable hook body or after `answer_by`, it is blocked (`03-api.md` §8.2), journaled `session.state prompt_refused` and audited
@@ -2218,6 +2221,28 @@ logged, only `runner.terminal attached|closed|failed` lines (and, for files into
 accepted prompt the runner never delivered) is reported `working` with the reason `typed_prompt`
 (`sessions/journal.py`), which the hub does not count as a delivered prompt.
 
+Whom a typed turn acts for (KONZEPT E-58, ADR-680): a `write` connection is stored in `runner.terminal_writer`
+(request, session, the person the request acts for, the daemon run) before its `sshd` starts, and its end after the
+`sshd` ended (`terminal/writers.py`); one that cannot be stored starts read-only (`runner.terminal writer_unrecorded`),
+an end that cannot be stored is logged (`writer_unclosed`) and counts as lasting, an open row of an earlier daemon run
+counts as ended when the current run began; a row goes a day after its end once no typed turn's window can reach it
+(its session ended or is gone, or the window began after it ended). A typed turn is a `prompt_accepted` the journal
+reports as `typed_prompt` (no delivery and no platform prompt of this session). Its window runs from ten minutes
+before the session's previous acceptance of a person's prompt or typed text (`session.accepted_at`: the earlier of the
+guest's `at` of that record and the device's time; an acceptance of a prompt the platform wrote, a typed turn with
+more than one writer in its window and a foreign one do not move it)
+until now. It acts for a person when the guest marked the acceptance `keyed` (§5.4), exactly one person held a `write`
+connection on the pane in that window, that
+person's connection had attached by the guest's `at` of the acceptance (10 s for the clocks; a later one counts in the
+window but is never named) and was open when the runner took the acceptance or ended at most two minutes before, and
+the verified log still gives that person `wg:write` on the workgroup (`credentials.acting.still_acting`); otherwise
+for nobody. A typed turn whose prompt ID is no UUID or names a prompt of another session acts for nobody and moves no
+window; so does every typed turn while a prompt the guest typed into the pane is not accepted (a delivery `typed`,
+one `failed` in the window, a prompt the platform wrote whose latest hand-over, `platform_prompt.handed_at`, lies in
+the window): Claude Code may submit its text later. The golden image pins `dev.tty.legacy_tiocsti = 0`: no process
+injects keys into a terminal. The rule of the open turn applies as for prompts (§12).
+Each typed turn writes the outbox audit `session.typed_turn {triggered_by, writers}` (never its text).
+
 Files into the window (ADR-544 section "Files into the window"; feature `terminal.files`): while the connection is
 joined, a follow-up `{session, files}` of the same owner names 1 to 10 prompt attachments of the session's workgroup
 (ADR-109 references) that the person dragged or pasted into the window. For a connection with `write` access the
@@ -2402,7 +2427,8 @@ Pipeline for every `request_operation`:
    session's current turn - and never the task owner's as such. The runner keeps the author of every verified prompt
    (`prompt_event.author_id`); the guest's `session.state prompt_accepted` of a main session sets the turn's acting
    user, `idle` closes the turn; a second prompt of another (or an unknown) author in the same open turn leaves the
-   turn without acting user. `operation.request` is stamped with the acting user at receipt (`operation.actor_id`; a
+   turn without acting user. A turn of text typed into the pane takes the one person who held a `write` terminal on
+   it in the turn's window (§11.3b, KONZEPT E-58, ADR-680), else nobody. `operation.request` is stamped with the acting user at receipt (`operation.actor_id`; a
    held operation keeps it); a child session takes the acting user of the `subagent.request` that started it. One
    module decides and opens the credential (`credentials/acting.py`); a structural test keeps it the only one. An
    operation needing a personal connection without acting user is rejected at once with `github_not_connected` and

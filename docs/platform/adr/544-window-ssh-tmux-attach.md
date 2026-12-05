@@ -1,6 +1,7 @@
 # ADR-544: The window of a cloud task is a real tmux attach over OpenSSH to the session's pane, relayed through the hub
 
-Status: Accepted (2026-12-03); stacked on the E-52 change of ADR-484 (pull request #505)
+Status: Accepted (2026-12-03); stacked on the E-52 change of ADR-484 (pull request #505); amended 2026-12-05 by
+[ADR-680](680-typed-turn-acts-as-the-attached-writer.md) (whom a typed turn acts for)
 
 - [KONZEPT](../KONZEPT.md): [E-56](../KONZEPT.md#e-56), [E-51](../KONZEPT.md#e-51), [E-52](../KONZEPT.md#e-52), [E-46](../KONZEPT.md#e-46), [E-49](../KONZEPT.md#e-49), [E-50](../KONZEPT.md#e-50), [§10](../KONZEPT.md#k-10)
 - Deviates from DESIGN.md: no
@@ -136,7 +137,9 @@ said "ja". Now:
   rights (03-api.md section 3); a hub that lied could only grant what a prompt of that person could do as well.
 - **What a connection can do:** type into one pane of Claude Code, which runs inside the session's sandbox under the
   platform harness and hooks ([§10](../KONZEPT.md#k-10) unchanged); a typed turn acts for nobody (E-52: no personal
-  credential). It gets no shell in the VM, no port or agent forwarding and no other session: `ForceCommand` and the key
+  credential) - **changed 2026-12-05 by [E-58](../KONZEPT.md#e-58) ([ADR-680](680-typed-turn-acts-as-the-attached-writer.md)):**
+  a typed turn acts for the one person who held a `write` connection on the pane in its window (the device records each
+  with the person of its signed request), otherwise for nobody. It gets no shell in the VM, no port or agent forwarding and no other session: `ForceCommand` and the key
   option `command=` fix the program, `restrict` removes every forwarding, the reduced key tables remove tmux's command
   prompt, menus and windows. A reader's client is read-only in tmux itself.
 - **What the platform sees:** the hub and the runner pass on SSH's ciphertext inside the tunnel's AES-GCM records
