@@ -119,6 +119,7 @@ SPEC_OUTBOX_KINDS = (
     " runtime"  # 12-billing.md section 4 (contracts/changes/KOR-31.md)
     " operator_quota dfx_key_state dfx_key_issued dfx_key_usage session_wait"  # ADR-081 (contracts/changes/KOR-50.md)
     " session_release"  # ADR-631 sections 3 and 6 (contracts/changes/ADR-631.md)
+    " child_prompt"  # ADR-631 section 7 (contracts/changes/ADR-631.md)
 )
 SPEC_OUTBOX_AUDIT = (
     "hook.denied read.session.<tool> ping.delivered session.prompt_refused session.prompt_withdrawn"
@@ -238,7 +239,7 @@ CI01_AUDIT = "ci.job"
 PWA_PUSH_AUDIT = "notification.push_subscribe notification.push_unsubscribe"
 # the draft pull request before the code (DRAFT-PR): a task changed a repository for ten minutes without one
 DRAFT_PR_AUDIT = "session.pr_missing"
-ADR631_AUDIT = "task.moved"
+ADR631_AUDIT = "task.moved ci.handover ci.handover_reported ci.handover_cancelled"
 """ADR-631 section 9 (contracts/changes/ADR-631.md): the hub moved a task off a device that was short of room."""
 SPEC_TASK_STATES = "scheduling starting working idle failed closed"
 # 03-api.md section 4.6.2, ADR-075 section 7: reasons of a waiting task beyond the session failure reasons

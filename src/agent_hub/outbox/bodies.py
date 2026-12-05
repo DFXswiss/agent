@@ -41,6 +41,7 @@ ITEM_KINDS = (
     "dfx_key_usage",
     "session_wait",
     "session_release",
+    "child_prompt",
 )
 """A copy of `contracts/enums/outbox-item-kinds.json` (a test compares them)."""
 OUTBOX_AUDIT_ACTIONS = (
@@ -136,6 +137,7 @@ ItemKind = Literal[
     "dfx_key_usage",
     "session_wait",
     "session_release",
+    "child_prompt",
 ]
 Time = Annotated[
     str,
@@ -264,10 +266,10 @@ class SessionTransitionBody(Strict):
     restored_object: Uuid7 | None = None
     """The checkpoint a failed start had restored (`agent_hub.contexts.start_failures`); only with `failed`."""
     cut: Literal[True] | None = None
-    """ADR-631 section 6 step 4: the `stopping` and the end of a session whose waiting turn was cut; only with
-    `stopping` or `stopped`, `device_short` and `prompt_event_id`."""
+    """ADR-631 section 6 step 3: the `stopping` and the `stopped` with `device_short` of a session whose waiting turn
+    the device cut."""
     prompt_event_id: Uuid7 | None = None
-    """The queue prompt of the cut turn; only together with `cut`."""
+    """With `cut` and only then: the queue prompt that started the cut turn."""
 
     @model_validator(mode="after")
     def _optional_fields(self) -> SessionTransitionBody:
@@ -282,22 +284,19 @@ class SessionTransitionBody(Strict):
                 "dfx_choice",
                 "resync",
                 "restored_object",
-                "cut",
-                "prompt_event_id",
             ),
         )
-        if ("cut" in self.model_fields_set) != ("prompt_event_id" in self.model_fields_set):
-            raise ValueError("cut and prompt_event_id go together")
-        if "cut" in self.model_fields_set and (
-            self.state not in ("stopping", "stopped") or self.reason != "device_short"
-        ):
-            raise ValueError("only the stopping and the end of a cut session (device_short) name the cut")
-        if "cut" in self.model_fields_set and {"wait_until", "dfx_choice", "resync"} & self.model_fields_set:
-            raise ValueError("the end of a cut session carries no wait, choice or resync")
         if self.state == "failed" and {"wait_until", "dfx_choice"} & self.model_fields_set:
             raise ValueError("a failed session does not wait")
         if self.state != "failed" and "restored_object" in self.model_fields_set:
             raise ValueError("only a failed start names its restored checkpoint")
+        _absent_not_null(self, ("cut", "prompt_event_id"))
+        if (self.cut is None) != (self.prompt_event_id is None):
+            raise ValueError("a cut names its prompt, and a prompt only a cut")
+        if self.cut and (self.state not in ("stopping", "stopped") or self.reason != "device_short"):
+            raise ValueError("only the stopping and the end of a session with device_short name a cut")
+        if self.cut and {"wait_until", "dfx_choice", "resync"} & self.model_fields_set:
+            raise ValueError("the stopping and the end of a cut session carry no wait, choice or resync")
         return self
 
 
@@ -587,13 +586,24 @@ class SessionReleaseBody(Strict):
     outcome: Literal["releasing", "cutting", "busy"]
     at: Time
     prompt_event_id: Uuid7 | None = None
-    """With `cutting` only, and required there: the queue prompt of the cut turn (ADR-631 section 3 step 4)."""
+    """With `cutting` and only then: the queue prompt that started the cut turn (ADR-631 section 6 step 3)."""
 
     @model_validator(mode="after")
-    def _prompt_with_cutting(self) -> SessionReleaseBody:
+    def _cut_prompt(self) -> SessionReleaseBody:
+        _absent_not_null(self, ("prompt_event_id",))
         if (self.outcome == "cutting") != (self.prompt_event_id is not None):
-            raise ValueError("prompt_event_id goes with cutting and only with it")
+            raise ValueError("a cut names its prompt, and only a cut")
         return self
+
+
+class ChildPromptBody(Strict):
+    """`child_prompt` (ADR-631 section 7): an instruction of a child on another device than its parent, routed by the
+    parent's device or accepted by the child's device (`agent_hub.operations.remote`)."""
+
+    operation_id: Uuid7
+    session_id: Uuid7
+    step: Literal["routed", "accepted"]
+    at: Time
 
 
 class VmQueueCounts(Strict):
@@ -948,6 +958,7 @@ BODIES: dict[str, type[Strict]] = {
     "dfx_key_usage": DfxKeyUsageBody,
     "session_wait": SessionWaitBody,
     "session_release": SessionReleaseBody,
+    "child_prompt": ChildPromptBody,
 }
 
 
