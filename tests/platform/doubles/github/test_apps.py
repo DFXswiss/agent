@@ -296,6 +296,23 @@ def test_an_installation_token_acts_as_the_bot_and_expires(gh: Any) -> None:
     assert gh.api("GET", f"/repos/{REPO}", token=token).status == 401
 
 
+def test_a_public_profile_is_answered_without_a_credential(gh: Any) -> None:
+    """`GET /users/{login}` is public at GitHub (`agent-platform github connect --app-id` reads the bot user so): no
+    credential, no failure; an unknown login is `404`; a bad credential stays `401`, and other routes still need one."""
+    bot = gh.api("GET", f"/users/{BOT}", token=None)
+    assert bot.status == 200
+    found = bot.json()
+    assert (found["login"], found["id"], found["type"]) == (BOT, BOT_ID, "Bot")
+    assert "notification_email" not in found  # private, never in the public profile
+    person = gh.get("/users/octo-user", token=None)
+    assert (person["login"], person["id"], person["type"]) == ("octo-user", 101, "User")
+    assert gh.api("GET", "/users/nobody", token=None).status == 404
+    assert gh.api("GET", f"/users/{BOT}", token="unknown-token").status == 401
+    assert gh.double.failures == []
+    assert gh.api("GET", "/user", token=None).status == 401
+    assert gh.double.failures == ["GET /user: request without credentials"]
+
+
 def test_a_commit_of_the_app_without_author_is_signed_by_github_and_with_one_unsigned(gh: Any) -> None:
     token = token_of(gh)
     head = gh.get(f"/repos/{REPO}/git/ref/heads/main", token=token)["object"]["sha"]

@@ -120,7 +120,7 @@ def login_user(urls: Urls, world: World, login: str) -> dict[str, Any]:
 
 
 def authenticated_user(urls: Urls, user: User, created: int) -> dict[str, Any]:
-    """``GET /user`` (and ``GET /users/{login}``: the same account form)."""
+    """``GET /user``."""
     return {
         **simple_user(urls, user.login, user.id, user.type),
         "name": user.name,
@@ -139,6 +139,13 @@ def authenticated_user(urls: Urls, user: User, created: int) -> dict[str, Any]:
         "created_at": iso(created),
         "updated_at": iso(created),
     }
+
+
+def public_user(urls: Urls, user: User, created: int) -> dict[str, Any]:
+    """``GET /users/{login}``: the public profile (the account form without the private ``notification_email``)."""
+    found = authenticated_user(urls, user, created)
+    del found["notification_email"]
+    return found
 
 
 def ssh_signing_key(key: SigningKey) -> dict[str, Any]:

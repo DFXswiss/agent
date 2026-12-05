@@ -55,14 +55,16 @@ Routes (`ROUTES`, the REST subset the runner uses, 05-runner.md §11.4 and §12.
   verified ``valid`` (signed by GitHub; the double stores the commit object without GitHub's ``gpgsig`` and names its
   signature only in ``verification``); with a custom author or committer it stays ``unsigned``. A ref update (or a
   new ref) with it to a commit that changes ``.github/workflows/`` needs ``workflows: write`` (``403`` otherwise).
-  ``GET /users/{login}`` answers any seeded account (a bot with ``type: Bot``).
+  ``GET /users/{login}`` answers the public profile of any seeded account (a bot with ``type: Bot``; an unknown login
+  ``404``), also without a credential, as GitHub does (`PUBLIC_ROUTES`: the only route that takes no credential; an
+  unknown or revoked credential stays ``401``).
 - ``POST /credentials/revoke`` (``{"credentials": [token, ...]}``, KOR-40): unauthenticated like GitHub's (a request
   with ``Authorization`` is ``403`` and a failure); known tokens are forgotten, answered ``202 {}``. The journal
   keeps only the length of each token (`CREDENTIAL_FIELDS`, HOT-11), like the ``Authorization`` header.
 
 API requests must carry ``Accept: application/vnd.github+json``, ``X-GitHub-Api-Version: 2022-11-28`` and
 ``Authorization: Bearer <token>`` (``token <token>`` is accepted too, as by GitHub). A missing or different header is
-answered as GitHub would and recorded as a failure (an unsupported version is ``400``, a missing credential ``401``);
+answered as GitHub would and recorded as a failure (an unsupported version is ``400``, a missing credential ``401`` - except on the public ``GET /users/{login}``);
 an unknown or revoked token is a plain ``401 Bad credentials`` (no failure: revoked tokens are a legitimate test
 case). With a GitHub App token a repository the token's user cannot reach through an installation is ``404``, a write
 without the installation permission ``403 Resource not accessible by integration``. A personal access token
@@ -331,6 +333,9 @@ USER_ROUTES = frozenset(
     }
 )
 """The routes of the authenticated user: an installation token has none (``403``)."""
+PUBLIC_ROUTES = frozenset({"get_user"})
+"""Routes GitHub answers without a credential (a public profile; `agent-platform github connect --app-id` reads the
+App's bot user so, ADR-681 section 6); with a credential they are checked like every route."""
 NOT_BY_INTEGRATION = "Resource not accessible by integration"
 WORKFLOW_REFUSED = "refusing to allow a GitHub App to create or update workflow `{path}` without `workflows` permission"
 INSTALLATION_TOKEN_NEEDED = (
@@ -415,6 +420,8 @@ class Call:
     fault: Fault | None = None
     app: App | None = None
     """The App of a request made with its JWT (ADR-681)."""
+    anonymous: bool = False
+    """A request of a public route without any credential (`PUBLIC_ROUTES`)."""
 
     @property
     def the_user(self) -> User:
@@ -908,6 +915,9 @@ class _Handler(DoubleHandler):
         if call.headers.get("accept") != ACCEPT:
             double.fail(f"{route.key}: Accept is not {ACCEPT}")
         scheme, _, token = call.headers.get("authorization", "").partition(" ")
+        if (scheme.lower() not in {"bearer", "token"} or not token) and route.name in PUBLIC_ROUTES:
+            call.anonymous = True  # GitHub answers public data without a credential
+            return
         if scheme.lower() not in {"bearer", "token"} or not token:
             double.fail(f"{route.key}: request without credentials")
             raise Reply(401, render.error_body(401, "Requires authentication"))
@@ -933,6 +943,8 @@ class _Handler(DoubleHandler):
             if call.app is not None:
                 if route.name not in JWT_ROUTES:
                     raise Reply(403, render.error_body(403, NOT_BY_INTEGRATION))
+            elif call.anonymous:
+                pass  # a public route without a credential (`PUBLIC_ROUTES`)
             elif call.user is None:
                 raise Reply(401, render.error_body(401, "Bad credentials"))
             elif route.name in JWT_ROUTES:
@@ -1114,11 +1126,12 @@ class _Handler(DoubleHandler):
         return 200, [render.repository(self.double.urls, r, push=self._can_push(call, r)) for r in page], headers
 
     def _r_get_user(self, call: Call) -> Result:
-        """``GET /users/{login}``: a seeded account (an App's bot user ``<slug>[bot]`` has the type ``Bot``)."""
+        """``GET /users/{login}``: the public profile of a seeded account (an App's bot user ``<slug>[bot]`` has the
+        type ``Bot``), also without a credential (`PUBLIC_ROUTES`); an unknown login is ``404``."""
         user = self.double.world.users.get(call.params["login"].lower())
         if user is None:
             raise not_found()
-        return 200, render.authenticated_user(self.double.urls, user, self.double.world.base_time), []
+        return 200, render.public_user(self.double.urls, user, self.double.world.base_time), []
 
     # --- GitHub Apps of organizations (ADR-681) ----------------------------------------------------
 
