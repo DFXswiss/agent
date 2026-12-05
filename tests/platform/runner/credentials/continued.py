@@ -32,9 +32,10 @@ async def continued_request(
     seq: int = 9000,
     op_type: str = "github.comment",
     at: str = AT,
+    keyed: bool = False,
 ) -> operation_records.Operation:
-    """The guest accepts the continuation `prompt_id` of `sid` at `at` and the turn requests `op_type`; its stored
-    row."""
+    """The guest accepts the continuation `prompt_id` of `sid` at `at` (marked `keyed`, as typed text a write client
+    sent, when `keyed`) and the turn requests `op_type`; its stored row."""
     op_id = uuid7()
     request = {
         "pending_id": uuid7(),
@@ -44,9 +45,12 @@ async def continued_request(
         "requested_at": AT,
         "local_check": "passed",
     }
+    accepted: dict[str, Any] = {"state": "prompt_accepted", "prompt_id": prompt_id, "at": at}
+    if keyed:
+        accepted["keyed"] = True
     page = [
         _record(seq, sid, "session.state", {"state": "idle", "at": AT}),
-        _record(seq + 1, sid, "session.state", {"state": "prompt_accepted", "prompt_id": prompt_id, "at": at}),
+        _record(seq + 1, sid, "session.state", accepted),
         _record(seq + 2, sid, "operation.request", request),
     ]
     reader = VmJournal(

@@ -930,7 +930,7 @@ JSON bodies except tar streams.
 
 | Kind | Body |
 |---|---|
-| `session.state` | `{state,reason?,claude_session_id?,at}` incl. `prompt_accepted {prompt_id}`, `prompt_refused {prompt_id,reason}` |
+| `session.state` | `{state,reason?,claude_session_id?,at}` incl. `prompt_accepted {prompt_id,keyed?}` (`keyed: true` only on text typed into the pane that a write client of the pane sent, ADR-680), `prompt_refused {prompt_id,reason}` |
 | `session.output` | `{message_id,role:"assistant",text,turn,stop_reason?}` (from the transcript) |
 | `session.tool` | `{tool_use_id,name,input_summary,input,result_summary,is_error,duration_ms}` (input/result truncated to 64 KiB each) |
 | `session.hook` | `{event,tool?,decision:"allow"|"deny"|"block"|"none",reason?,path?}`; or the summary of routine calls `{event:"summary",decision:"allow",counts:{PreToolUse?,PostToolUse?},tools:{<tool>:n},from,to}` (`PreToolUse` allow and `PostToolUse` none counted per session, written at most every 10 s and before any other hook or state record; KOR-35, 05-runner.md §5.2) |

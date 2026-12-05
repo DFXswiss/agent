@@ -6,14 +6,21 @@
 from __future__ import annotations
 
 import hashlib
+import subprocess
 import unicodedata
 from dataclasses import replace
+from types import SimpleNamespace
+from typing import Any
 
 import pytest
 
 from agent_guest import prompts as prompts_module
+from agent_guest import sessions as guest_sessions
+from agent_guest import tmux
 from agent_guest.apisock import ApiClient, ApiSockError
 from agent_guest.control import ControlContext
+from agent_guest.control_routes import prompts as control_prompts
+from agent_guest.driver import ClaudeCodeDriver
 from agent_guest.policy import BLOCK_REASON
 from agent_guest.prompts import PromptRegistry, normalise, prompt_sha256
 from agent_guest.schema import SchemaSet
@@ -137,6 +144,29 @@ def test_text_typed_into_the_pane_is_a_turn_without_author(context: ControlConte
     assert state.state == "working"
     # past `answer_by` the API process answered `block` already: the decision is the refusal, typed or not
     assert prompts.decide(session_id(), "late", answer_by=0.0) == (False, None)
+
+
+def test_typed_text_is_keyed_only_when_a_write_client_sent_its_keys(
+    context: ControlContext, prompts: PromptRegistry
+) -> None:
+    """KONZEPT E-58, ADR-680: the acceptance of typed text says `keyed` only when the guest saw a write client of the
+    pane send keys just before (`attach.keyed`); a registered prompt never asks and never says it."""
+    asked: list[str] = []
+
+    def keyed(answer: bool) -> object:
+        def ask() -> bool:
+            asked.append("asked")
+            return answer
+
+        return ask
+
+    prompts.register(session_id(), PROMPT_ID, "registered", SPEAKER)
+    assert prompts.decide(session_id(), "typed by alice", keyed=keyed(True)) == (True, None)  # type: ignore[arg-type]
+    assert prompts.decide(session_id(), "posted to the hook", keyed=keyed(False)) == (True, None)  # type: ignore[arg-type]
+    assert prompts.decide(session_id(), "registered", keyed=keyed(True)) == (True, SPEAKER)  # type: ignore[arg-type]
+    accepted = [body for body in bodies(context, "session.state") if body["state"] == "prompt_accepted"]
+    assert [body.get("keyed") for body in accepted] == [True, None, None]
+    assert asked == ["asked", "asked"]  # only typed text asks
 
 
 def test_typed_text_that_becomes_late_is_refused(prompts: PromptRegistry, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -302,6 +332,46 @@ def test_check_op_returns_the_sender_line_of_the_accepted_row(
         "accepted": True,
         "speaker": None,
     }
+
+
+def test_check_op_marks_typed_text_keyed_when_the_pane_had_a_writers_keys(
+    api_client: ApiClient, session: Session, context: ControlContext, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """KONZEPT E-58, ADR-680: `prompt.check` asks the root tmux server of this process's session manager whether a
+    write client of the pane sent keys just now (`attach.keyed`) and marks the typed acceptance `keyed`; without a
+    manager it asks nothing and marks nothing."""
+    asked: list[list[str]] = []
+
+    def run(argv: list[str], **_kwargs: Any) -> subprocess.CompletedProcess[str]:
+        asked.append(argv)
+        return subprocess.CompletedProcess(argv, 0, "0 1765000000\n", "")
+
+    manager = SimpleNamespace(tmux=tmux.Tmux("/sock", run, scope=False))
+    monkeypatch.setattr(control_prompts, "WALL", lambda: 1_765_000_002.0)
+    monkeypatch.setattr(guest_sessions, "existing", lambda found: manager if found is context else None)
+    assert api_client.call("prompt.check", {"session_id": session.id, "prompt": "typed"})["accepted"] is True
+    assert asked[0][3:6] == ["list-clients", "-t", f"=s-{session.id}"]
+    accepted = [body for body in bodies(context, "session.state") if body["state"] == "prompt_accepted"]
+    assert accepted[-1]["keyed"] is True
+    monkeypatch.setattr(guest_sessions, "existing", lambda _found: None)
+    assert api_client.call("prompt.check", {"session_id": session.id, "prompt": "typed again"})["accepted"] is True
+    accepted = [body for body in bodies(context, "session.state") if body["state"] == "prompt_accepted"]
+    assert "keyed" not in accepted[-1]
+    assert len(asked) == 1
+
+
+def test_the_existing_manager_is_read_never_created(context: ControlContext, tmp_path: Any) -> None:
+    """`sessions.existing`: the decision of `prompt.check` only reads the manager this process has."""
+    assert guest_sessions.existing(context) is None
+    manager = guest_sessions.SessionManager(
+        context,
+        system=None,  # type: ignore[arg-type]
+        tmux=tmux.Tmux("/sock", lambda argv, **_kwargs: subprocess.CompletedProcess(argv, 1, "", ""), scope=False),
+        driver=ClaudeCodeDriver("2.1.330"),
+        paths=guest_sessions.Paths(sessions_root=str(tmp_path)),
+    )
+    guest_sessions.install(context, manager)
+    assert guest_sessions.existing(context) is manager
 
 
 @pytest.mark.parametrize(

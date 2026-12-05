@@ -38,7 +38,7 @@ from agent_runner.operations.pipeline import install
 from agent_runner.operations.settings import DEFAULTS
 from agent_runner.orgs.db import session
 from agent_runner.orgs.keys import store_scope_key
-from agent_runner.terminal import writers
+from agent_runner.terminal import attached, writers
 
 from ..credentials.continued import continued_request
 from ..credentials.kit import ALICE, BOB, CLIENT_ID, Env, ck, github_body, make_record
@@ -322,7 +322,8 @@ def test_text_typed_in_the_window_acts_with_the_github_of_the_attached_writer(
         async with kit.env.pool.connection() as conn:
             await writers.attached(conn, request_id=uuid7(), session_id=sid, user_id=ALICE)
         now = format_time(datetime.now(UTC))  # the guest's time of the acceptance: alice was on the pane
-        typed = await continued_request(kit.kit.session_env, await kit.vm(), sid, uuid7(), at=now)  # a typed ID
+        with attached.held(sid):  # this daemon relays alice's terminal; the guest saw her keys (`keyed`)
+            typed = await continued_request(kit.kit.session_env, await kit.vm(), sid, uuid7(), at=now, keyed=True)
         await kit.pipeline.process(typed.id)
         done = await kit.op(typed.id)
         assert (done.state, done.actor_id) == ("succeeded", ALICE)
@@ -335,7 +336,10 @@ def test_text_typed_in_the_window_acts_with_the_github_of_the_attached_writer(
             await writers.attached(conn, request_id=uuid7(), session_id=sid, user_id=BOB)
         kit.hub.decisions.append({"state": "rejected", "error_code": "github_not_connected"})
         later = format_time(datetime.now(UTC))
-        refused = await continued_request(kit.kit.session_env, await kit.vm(), sid, uuid7(), seq=9100, at=later)
+        with attached.held(sid):
+            refused = await continued_request(
+                kit.kit.session_env, await kit.vm(), sid, uuid7(), seq=9100, at=later, keyed=True
+            )
         await kit.pipeline.process(refused.id)
         nobody = await kit.op(refused.id)
         assert (nobody.state, nobody.actor_id) == ("rejected", None)

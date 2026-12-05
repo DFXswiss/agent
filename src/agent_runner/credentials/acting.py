@@ -28,9 +28,11 @@ keeps it so).
   typed turn runs from `TYPED_MARGIN` before the session's previous acceptance of a person's prompt or typed text
   until now: `session.accepted_at` is the earlier of the guest's time of that record (`at`, so a journal that lagged
   behind does not shorten the window) and the device's time, and an acceptance of a prompt the platform wrote (a
-  continuation, a notice), a typed turn with more than one writer in its window and a foreign one do not move it,
-  because text a person queued may be submitted after them. The typed turn
-  acts for a person - exactly as a signed prompt of that person would - only when exactly one person held a `write`
+  continuation, a notice), a foreign typed turn and a typed turn that names nobody while its window had writers do
+  not move it, because text a person queued may be submitted after them. The typed turn
+  acts for a person - exactly as a signed prompt of that person would - only when the guest marked the acceptance
+  `keyed` (a write client of the pane sent keys just before the hook, `agent_guest.attach.keyed`: a process of the
+  session that calls the hook itself is never keyed), exactly one person held a `write`
   terminal in the window, that person's terminal had attached by the guest's time of the acceptance (`CLOCK_SKEW`)
   and was open when the runner took it or ended at most `PRESENT_SKEW` before (nobody can press Enter on a pane
   without a terminal on it), and the verified log still gives that person `wg:write` on the session's workgroup
@@ -127,7 +129,7 @@ from agent_runner.crypto.errors import CryptoError
 from agent_runner.github import operator
 from agent_runner.orgs.book import book_for
 from agent_runner.sync.http import HubRefusal
-from agent_runner.terminal import writers
+from agent_runner.terminal import attached, writers
 
 PERSONAL_KINDS = frozenset({"github"})
 _UUID_RE = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$")
@@ -195,7 +197,9 @@ class Typed:
 class Held:
     """The `write` terminals of a typed turn (`typed_writers`): every person who held one in the turn's window
     (`window`) and those of them whose connection had started by the acceptance and was open when the runner took it
-    or ended at most `PRESENT_SKEW` before (`present`), each once, sorted; `foreign` when the prompt ID is no UUID or
+    - a row of this daemon run without an end while this daemon relays a terminal of the session
+    (`terminal.attached`), so a row whose end could not be stored or of an earlier run never counts as there - or
+    ended at most `PRESENT_SKEW` before (`present`), each once, sorted; `foreign` when the prompt ID is no UUID or
     names a prompt of another session (a forged or misrouted acceptance: nobody acts in it, and it moves no window);
     `unsettled` while the guest typed a prompt into this session's pane that was not accepted (a delivery `typed`, one
     `failed` in the window, a prompt the platform wrote handed over in the window - its latest hand-over,
@@ -234,7 +238,8 @@ async def typed_writers(
         "SELECT COALESCE(array_agg(DISTINCT w.user_id::text ORDER BY w.user_id::text) FILTER (WHERE w.user_id IS NOT"
         f" NULL AND {writers.ENDED} >= {start}), '{{}}'),"
         " COALESCE(array_agg(DISTINCT w.user_id::text ORDER BY w.user_id::text) FILTER (WHERE w.user_id IS NOT"
-        f" NULL AND {writers.ENDED} >= now() - interval '{PRESENT_SKEW}' AND w.attached_at <="
+        f" NULL AND (w.detached_at >= now() - interval '{PRESENT_SKEW}' OR (w.detached_at IS NULL"
+        " AND w.boot = %(boot)s::uuid AND %(live)s)) AND w.attached_at <="
         f" LEAST(%(accepted)s::timestamptz, now()) + interval '{CLOCK_SKEW}'), '{{}}'),"
         " EXISTS (SELECT 1 FROM runner.prompt_event e WHERE e.event_id = %(prompt)s)"
         " OR EXISTS (SELECT 1 FROM runner.prompt_delivery d WHERE d.event_id = %(prompt)s)"
@@ -248,7 +253,13 @@ async def typed_writers(
         " AND NOT EXISTS (SELECT 1 FROM runner.prompt_delivery d WHERE d.event_id = %(prompt)s AND d.session_id = s.id)"
         " AND NOT EXISTS (SELECT 1 FROM runner.platform_prompt p WHERE p.prompt_id = %(prompt)s"
         " AND p.session_id = s.id) GROUP BY s.id",
-        {"session": session_id, "prompt": known, "accepted": accepted, **writers.params()},
+        {
+            "session": session_id,
+            "prompt": known,
+            "accepted": accepted,
+            "live": session_id in attached.sessions(),
+            **writers.params(),
+        },
     )
     found = await cursor.fetchone()
     if found is None:
@@ -257,7 +268,13 @@ async def typed_writers(
 
 
 async def prompt_accepted(
-    conn: AsyncConnection[Any], session_id: str, prompt_id: str, *, context: Any = None, at: object = None
+    conn: AsyncConnection[Any],
+    session_id: str,
+    prompt_id: str,
+    *,
+    context: Any = None,
+    at: object = None,
+    keyed: bool = False,
 ) -> Typed | None:
     """A prompt of the session was accepted: its verified author acts in the turn (module docstring, "Turn"). A prompt
     ID that names no stored prompt being delivered to this session (its delivery row `registered` or `typed`; this
@@ -267,17 +284,21 @@ async def prompt_accepted(
     into the pane acts for the one person who held a `write` terminal on it in its window, when that person's
     terminal was there at the acceptance and that person still writes in the session's workgroup (`still_acting` with
     `context`; without `context` for nobody), else for nobody (module docstring, "Typed turn"); its `Typed` is
-    returned (None for every other prompt). Every acceptance but one of a prompt the platform wrote, a `foreign` one and
-    a typed turn with more than one writer in its window moves the start of the next typed turn's window to the earlier
-    of the guest's time of the record (`at`) and now: text one of those writers queued may still follow."""
+    returned (None for every other prompt); `keyed` is the guest's mark that a write client sent the keys of typed
+    text. Every acceptance but one of a prompt the platform wrote, a `foreign` one and a typed turn that names nobody
+    while its window had writers moves the start of the next typed turn's window to the earlier of the guest's time of
+    the record (`at`) and now: text one of those writers queued may still follow."""
     known = prompt_id if _UUID_RE.fullmatch(prompt_id) else None
     accepted = guest_time(at)
     held = await typed_writers(conn, session_id, prompt_id, accepted)
     typed_actor = None
     # exactly one person in the window, and that person - nobody else - was there at the acceptance
-    named = held is not None and not held.foreign and not held.unsettled
+    named = keyed and accepted is not None and held is not None and not held.foreign and not held.unsettled
     if named and held is not None and len(held.window) == 1 and held.window == held.present:
         typed_actor = None if context is None else await still_acting(context, conn, session_id, held.window[0])
+    # the window moves only for a turn that is no typed one, one with no writer, or one that named its writer: after a
+    # typed turn of nobody a writer's queued text may still follow (Review 1 of #680, pass 6)
+    keep = held is not None and (held.foreign or (len(held.window) > 0 and typed_actor is None))
     cursor = await conn.execute(
         "UPDATE runner.session s SET turn_actor = CASE WHEN s.turn_open AND s.turn_actor IS DISTINCT FROM a.author"
         " THEN NULL ELSE a.author END, turn_open = true, accepted_at = CASE WHEN %s OR EXISTS (SELECT 1"
@@ -288,7 +309,7 @@ async def prompt_accepted(
         " FROM runner.platform_prompt p WHERE p.prompt_id = %s AND p.session_id = %s AND p.accepted_at IS NULL),"
         " %s::uuid) AS author) a WHERE s.id = %s RETURNING s.turn_actor::text",
         (
-            held is not None and (held.foreign or len(held.window) > 1),
+            keep,
             known,
             accepted,
             known,

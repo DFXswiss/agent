@@ -27,7 +27,7 @@ from agent_runner.crypto.ids import uuid7
 from agent_runner.guestlink.client import JournalRecord
 from agent_runner.sessions.consume import VmJournal
 from agent_runner.sessions.journal import HANDLERS as SESSION_HANDLERS
-from agent_runner.terminal import writers
+from agent_runner.terminal import attached, writers
 
 from ..operations.kit import OKit, setup
 from ..reconcile.rig import Rig, pid, standard_world
@@ -54,13 +54,16 @@ def scenario(dsn: str, body: Callable[[OKit], Awaitable[None]]) -> None:
     asyncio.run(main())
 
 
-async def accept(kit: OKit, sid: str, *prompts: tuple[str, str]) -> None:
-    """One journal page of the guest: the end of the last turn, then the acceptance of each `(prompt ID, at)`."""
+async def accept(kit: OKit, sid: str, *prompts: tuple[str, str], keyed: bool = True) -> None:
+    """One journal page of the guest: the end of the last turn, then the acceptance of each `(prompt ID, at)`, marked
+    `keyed` (a write client sent the keys, `agent_guest.attach.keyed`) unless `keyed` is False."""
     ts = stamp()
     idle = {"state": "idle", "at": ts}
     page = [JournalRecord(seq=kit.seq + 1, ts=ts, session_id=sid, kind="session.state", body=idle)]
     for n, (prompt_id, when) in enumerate(prompts, 2):
-        body = {"state": "prompt_accepted", "prompt_id": prompt_id, "at": when}
+        body: dict[str, Any] = {"state": "prompt_accepted", "prompt_id": prompt_id, "at": when}
+        if keyed:
+            body["keyed"] = True
         page.append(JournalRecord(seq=kit.seq + n, ts=ts, session_id=sid, kind="session.state", body=body))
     kit.seq += len(page)
     reader = VmJournal(kit.kit.session_env, await kit.vm(), handlers=SESSION_HANDLERS, observers=acting_state.OBSERVERS)
@@ -76,8 +79,11 @@ async def write(
     kit: OKit, sid: str, user: str, *, ended: str | None = None, since: str | None = None, boot: str | None = None
 ) -> str:
     """A `write` connection of `user` on the pane of `sid`: still open or ended `ended` ago, started `since` ago (SQL
-    intervals; by default a minute before its end), of another daemon run with `boot`."""
+    intervals; by default a minute before its end), of another daemon run with `boot`. An open one of this run is
+    also relayed by this daemon now (`terminal.attached`, as `terminal.requests._join` holds it)."""
     request = uuid7()
+    if ended is None and boot is None:
+        attached.COUNTS[sid] += 1  # the suite's autouse fixture empties it after the test
     async with kit.env.pool.connection() as conn:
         await writers.attached(conn, request_id=request, session_id=sid, user_id=user)
         if ended is not None or since is not None:
@@ -205,23 +211,18 @@ def test_a_writer_who_no_longer_writes_in_the_workgroup_acts_for_nobody(store_ds
 def test_the_window_runs_from_ten_minutes_before_the_previous_acceptance(store_dsn: str) -> None:
     async def body(kit: OKit) -> None:
         sid = await kit.session(actor=None)
-        await write(kit, sid, MALLORY, ended="2 hours")  # long gone before anything was accepted ...
-        await typed(kit, sid)  # ... but the first acceptance counts every row
-        assert await actor(kit, sid) == (None, True)
+        await anchor(kit, sid, datetime.now(UTC))
+        await write(kit, sid, MALLORY, ended="2 hours")  # left before the window of this one
         await write(kit, sid, ALICE)
-        await typed(kit, sid)  # mallory left before the window of this one
+        await typed(kit, sid)
         assert await actor(kit, sid) == (ALICE, True)
         before = datetime.now(UTC) - timedelta(minutes=30)
         await anchor(kit, sid, before)  # the previous acceptance a while ago
         await write(kit, sid, BOB, ended="25 minutes")  # left within the ten minutes before it
         await typed(kit, sid)
         assert await actor(kit, sid) == (None, True)
-        assert await accepted_at(kit, sid) == before  # two writers: bob's queued text may still follow
-        assert await typed_rows(kit) == [
-            {"triggered_by": None, "writers": 1},
-            {"triggered_by": ALICE, "writers": 1},
-            {"triggered_by": None, "writers": 2},
-        ]
+        assert await accepted_at(kit, sid) == before  # nobody's with writers: bob's queued text may still follow
+        assert await typed_rows(kit) == [{"triggered_by": ALICE, "writers": 1}, {"triggered_by": None, "writers": 2}]
 
     scenario(store_dsn, body)
 
@@ -391,7 +392,7 @@ def test_typed_text_in_an_open_turn_of_another_person_leaves_it_to_nobody(store_
         sid = await kit.session(actor=BOB)  # bob's signed prompt runs
         await write(kit, sid, ALICE)
         async with kit.env.pool.connection() as conn:
-            found = await acting.prompt_accepted(conn, sid, uuid7(), context=kit.env.context)
+            found = await acting.prompt_accepted(conn, sid, uuid7(), context=kit.env.context, at=stamp(), keyed=True)
         assert found == acting.Typed(actor=None, writers=1)  # a second author in the open turn (ADR-070)
         assert await actor(kit, sid) == (None, True)
 
@@ -403,7 +404,62 @@ def test_without_the_verified_log_the_typed_turn_acts_for_nobody(store_dsn: str)
         sid = await kit.session(actor=None)
         await write(kit, sid, ALICE)
         async with kit.env.pool.connection() as conn:
-            assert await acting.prompt_accepted(conn, sid, uuid7()) == acting.Typed(actor=None, writers=1)
+            found = await acting.prompt_accepted(conn, sid, uuid7(), at=stamp(), keyed=True)
+        assert found == acting.Typed(actor=None, writers=1)
+
+    scenario(store_dsn, body)
+
+
+def test_typed_text_the_guest_did_not_see_keyed_acts_for_nobody(store_dsn: str) -> None:
+    """Review 1 of #680, pass 6: a process of the session calls the guest's UserPromptSubmit hook itself (with the
+    session's token); no write client sent keys, so the guest does not mark the acceptance `keyed` - nobody's, even with
+    alice alone on the pane. A record without the guest's time is nobody's as well."""
+
+    async def body(kit: OKit) -> None:
+        sid = await kit.session(actor=None)
+        await write(kit, sid, ALICE)
+        await accept(kit, sid, (uuid7(), stamp()), keyed=False)
+        assert await actor(kit, sid) == (None, True)
+        async with kit.env.pool.connection() as conn:
+            await conn.execute("UPDATE runner.session SET turn_open = false WHERE id = %s", (sid,))
+            found = await acting.prompt_accepted(conn, sid, uuid7(), context=kit.env.context, keyed=True)
+        assert found == acting.Typed(actor=None, writers=1)  # no `at`: when alice attached cannot be compared
+        await typed(kit, sid)
+        assert await actor(kit, sid) == (ALICE, True)
+
+    scenario(store_dsn, body)
+
+
+def test_queued_texts_of_a_person_who_left_never_become_another_persons(store_dsn: str) -> None:
+    """Review 1 of #680, pass 6: alice queued two texts in a long turn and left half an hour before it ended; Claude
+    Code submits them as two turns. The first is nobody's (alice is not on the pane) and moves no window, so bob, who
+    attached meanwhile, is not alone in the window of the second: nobody's too, never bob's."""
+
+    async def body(kit: OKit) -> None:
+        sid = await kit.session(actor=None)
+        await anchor(kit, sid, datetime.now(UTC) - timedelta(hours=2))
+        await write(kit, sid, ALICE, since="100 minutes", ended="30 minutes")
+        await typed(kit, sid)  # the first queued text
+        assert await actor(kit, sid) == (None, True)
+        await write(kit, sid, BOB, since="10 seconds")
+        await typed(kit, sid)  # the second queued text, alice's as well
+        assert await actor(kit, sid) == (None, True)
+        assert await typed_rows(kit) == [{"triggered_by": None, "writers": 1}, {"triggered_by": None, "writers": 2}]
+
+    scenario(store_dsn, body)
+
+
+def test_an_open_row_without_a_relayed_terminal_is_never_there(store_dsn: str) -> None:
+    """Review 1 of #680, pass 6: alice's end could not be stored (`writer_unclosed`), so her row stays open; this daemon
+    relays no terminal of the session any more, so she counts in the window but is never named."""
+
+    async def body(kit: OKit) -> None:
+        sid = await kit.session(actor=None)
+        await write(kit, sid, ALICE)
+        attached.COUNTS.pop(sid)  # her connection ended; its end was not stored
+        await typed(kit, sid)
+        assert await actor(kit, sid) == (None, True)
+        assert await typed_rows(kit) == [{"triggered_by": None, "writers": 1}]
 
     scenario(store_dsn, body)
 

@@ -200,7 +200,9 @@ SPEC_JOURNAL = {
 }
 # Additions (decisions CTR-02): harness_version (05-runner.md section 8), truncated (64 Ki cut), rule (hook.denied).
 JOURNAL_ADDITIONS = {
-    "session.state": "harness_version stop_error",  # contracts/changes/FIX-02.md (a turn a model error ended)
+    # contracts/changes/FIX-02.md (a turn a model error ended), contracts/changes/ADR-680.md (typed text a write
+    # client of the pane sent: `keyed`)
+    "session.state": "harness_version stop_error keyed",
     "session.output": "truncated",
     "session.hook": "rule counts tools from to",  # contracts/changes/KOR-35.md (summary of routine calls)
     "usage": "provider_outside_allowlist refusal",  # contracts/changes/GST-04.md, HOT-26.md

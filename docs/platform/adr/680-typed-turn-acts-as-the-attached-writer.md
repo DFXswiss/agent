@@ -56,16 +56,22 @@ Decision for [E-58](../KONZEPT.md#e-58). (Numbered after its pull request, `adr/
    and the device's time when it took it, so a journal that reached the runner late never shortens the window; an
    acceptance of a prompt the platform wrote (a continuation, a branch keeper notice, a mode's wake) does not move
    it, because text a person queued in Claude Code during a turn may be submitted after such a prompt; neither does a
-   typed turn with more than one writer in its window (another writer's queued text may still follow) nor one whose
+   typed turn that names nobody while its window had writers (a writer's queued text may still follow) nor one whose
    prompt ID is foreign. The ten
    minutes cover text typed while the previous acceptance was on its way through the guest's hook. The persons who
    count are those whose `write` connection lasted into that window.
-3. **Exactly one person, who was there and still writes there.** The typed turn acts for a person only when exactly
-   one person held a `write` terminal in the window, that person's terminal had attached by the guest's time of the
-   acceptance (ten seconds for the clocks) and was open when the runner took the acceptance or ended at most two
-   minutes before (the way of the record through the journal; nobody presses Enter on a pane without a terminal on
-   it, and a terminal that attached later cannot have typed it - it still counts in the window, so it can only make
-   the turn nobody's), and the verified log of the session's organization still gives that person
+3. **Exactly one person, who was there and still writes there.** The typed turn acts for a person only when the
+   guest marked its acceptance `keyed` - before it takes text as typed, the guest asks its root tmux server whether a
+   client of the pane that is not read-only sent keys in the last ten seconds (`agent_guest.attach.keyed`, tmux's
+   `client_activity`); a process of the session that calls the UserPromptSubmit hook itself (with the session's
+   token) is never keyed - and when exactly one person held a `write` terminal in the window, that person's terminal
+   had attached by the guest's time of the
+   acceptance (ten seconds for the clocks) and was open when the runner took the acceptance - a row of this daemon
+   run without an end while this daemon relays a terminal of the session (`terminal.attached`), so a row whose end
+   could not be stored or of an earlier run never counts as there - or ended at most two minutes before (the way of
+   the record through the journal; nobody presses Enter on a pane without a terminal on it, and a terminal that
+   attached later cannot have typed it - it still counts in the window, so it can only make the turn nobody's), and
+   the verified log of the session's organization still gives that person
    `wg:write` on the session's workgroup (or the person is a support person while the workgroup is released to
    support with `write`, ADR-096) - `acting.still_acting`, the check of every person remembered from earlier.
    Otherwise - nobody, two or more persons, a person whose terminal had ended, a person who no longer writes there -
@@ -106,7 +112,14 @@ Decision for [E-58](../KONZEPT.md#e-58). (Numbered after its pull request, `adr/
   has no command prompt, menu or `run-shell` (ADR-544 `KEY_TABLES`), the session's sandbox has no access to the
   tmux socket, and no process can inject keys into a terminal (`TIOCSTI`): the image's kernel refuses it, and the
   image pins it (`dev.tty.legacy_tiocsti = 0` in `/etc/sysctl.d/60-agent-guest.conf`, checked by the golden build) -
-  otherwise a line the sandboxed agent injected into its own pane would act as the attached person. So the recorded `write` holders of the window are a superset of the possible authors of the text.
+  otherwise a line the sandboxed agent injected into its own pane would act as the attached person.
+- **The hook is not the pane** (found by Review 1 of #680): a process in the session's sandbox holds the session's
+  token and can call the guest's UserPromptSubmit hook itself, without any key in the pane. The guest therefore marks
+  typed text `keyed` only when its root tmux server - out of reach of the sandbox - reports a write client of that
+  pane that sent keys in the last ten seconds, and the runner names nobody without the mark. What stays: a process
+  that calls the hook within those ten seconds of a key of the attached writer would start a turn of that writer.
+  It can neither see the person's keys nor reach tmux, so it can only guess; and the session's own code already acts
+  for that person in every turn the person starts, so it gains no person it did not have. So the recorded `write` holders of the window are a superset of the possible authors of the text.
 - **Not pinned to exactly one person: nobody.** Two people with `write` in the window, or a second person's text in a
   running turn, give no actor - the existing rule of [A15](../KONZEPT.md#a-15) and ADR-070, which never lets one
   person's connection act for another.
@@ -192,6 +205,7 @@ Proposal (recommended; built in a follow-up pull request, so that this security 
 | a `write` connection is recorded before its `sshd` and ended after it; a reader is not recorded; an unrecorded writer starts read-only | `writers.held`, `terminal.requests._join` | `tests/platform/runner/terminal/test_writers.py`, `tests/platform/runner/terminal/test_requests.py` |
 | a typed turn of the one attached writer acts for that person; two writers: nobody; no writer (unknown attacher): nobody; a writer whose terminal had ended: nobody; a writer who no longer writes there: nobody; the window; a journal that lagged behind; a prompt of the platform does not move the window; a long turn keeps the rows it needs; a prompt ID of another session or no UUID: nobody, no window moved; a terminal that attached after the acceptance: nobody; a prompt the guest typed and nobody accepted (also one the platform handed over again): nobody; a typed turn of two writers moves no window; an earlier daemon run | `acting.prompt_accepted`, `acting.typed_writers` | `tests/platform/runner/credentials/test_typed_turn.py` |
 | a `github.*` operation in a typed turn of the attached writer runs with that person's token through the real journal and operation pipeline (the path of E2E-35 and ATK-38: text typed into the pane, accepted under a fresh prompt ID); with two writers it is refused `NO_ACTOR` | journal, observer, stamp, pipeline, GitHub double | `tests/platform/runner/github/test_acting_user.py` |
+| typed text is `keyed` only when a write client of the pane sent keys just before; without it nobody; a stale open row without a relayed terminal is never there; queued texts of a person who left never become another person's | `agent_guest.attach.keyed`, `PromptRegistry.decide`, `prompt.check`, `acting.prompt_accepted` | `tests/platform/guest/test_attach.py`, `tests/platform/guest/hooks/test_prompts.py`, `tests/platform/runner/credentials/test_typed_turn.py` |
 | no process injects keys into a terminal | `dev.tty.legacy_tiocsti = 0` in the image, checked by `install.sh` | `tests/platform/images/test_files.py`, `tests/platform/images/test_provisioning.py` |
 | the audit row, its contract and the hub's model | `session.typed_turn` | `tests/platform/contracts/test_enums.py`, `test_ctr03.py`, `tests/platform/hub/outbox/test_typed_turn.py` |
 | E2E-35 and ATK-38: text typed by the test hook (no terminal attached) stays a turn of nobody | unchanged runs, texts updated | `e2e/platform/specs/e2e-35-prompt-origin.spec.ts`, `tests/platform/atk/test_atk_38_prompts.py` |
@@ -200,8 +214,10 @@ Proposal (recommended; built in a follow-up pull request, so that this security 
 
 Runner (migration `0070_terminal_writers`, the record of writers, the decision, the audit row) and hub (the audit
 action) can go out in either order: an older hub refuses only the new audit row (`outbox.rejected`), an older runner
-keeps typed turns without a person. The next golden pins `dev.tty.legacy_tiocsti = 0` (its kernel refuses `TIOCSTI`
-already, so older goldens are not exposed). No guest code or agent tool change.
+keeps typed turns without a person. The guest change (`keyed`, guest contract change `ADR-680`) and the pinned
+`dev.tty.legacy_tiocsti = 0` come with the next golden: until a session runs on it, its guest never marks typed text
+`keyed`, so its typed turns stay nobody's - the window works for real work once the next golden is out. No agent tool
+change.
 
 ## Alternatives considered
 

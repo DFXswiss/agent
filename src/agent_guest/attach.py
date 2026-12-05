@@ -25,6 +25,11 @@ Lima default user for it, `images/files/usr/local/lib/agent-guest/sudoers.in`):
   Exit status 0 when the person detached, `GONE` when the session's pane is not there (any more), `FAILED` when the
   tmux client failed while the pane is still there (the window then connects again instead of ending).
 
+`keyed(server, session, now)` (KONZEPT E-58, ADR-680): whether a write client attached to the session's pane sent keys
+in the last `KEYED_SECONDS` - asked by the UserPromptSubmit decision (`control_routes.prompts`) before it marks typed
+text as `keyed`; only then the runner may take the attached person as the acting user. A process in the session's
+sandbox can call the hook, but it cannot reach the root tmux server or make a client's keys.
+
 The connection carries the pane's screen and the person's keys end to end between the person's `ssh` and this `sshd`
 (SSH encrypts them; the hub and the runner only pass on bytes they cannot read) and nothing of it is stored: the pane
 is neither copied nor read here, and the stream is not logged (E-46 as clarified on 2026-12-04: the live
@@ -63,6 +68,11 @@ READ_ONLY = "Read only: you may read this task, not write to it - you watch, you
 KEY_RE = re.compile(r"ssh-ed25519 [A-Za-z0-9+/]{68}")
 """The public line of an Ed25519 key (`ssh-keygen -y`, without a comment): the only key form taken."""
 SESSION_RE = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
+KEYED_SECONDS = 10.0
+"""How long before the UserPromptSubmit hook a write client's last key may lie for the text to count as typed by it
+(`keyed`): Claude Code calls the hook right after the Enter that submitted it; tmux counts activity in whole seconds."""
+CLIENT_RE = re.compile(r"([01]) ([0-9]{1,12})")
+"""One line of `list-clients -F '#{client_readonly} #{client_activity}'`."""
 CLIENT_ENV = {"PATH": "/usr/sbin:/usr/bin:/sbin:/bin", "LANG": "C.UTF-8", "TERM": "xterm-256color"}
 """The tmux client's environment: UTF-8, and the terminal type every terminal of the person's Mac understands (the
 type the person's terminal names, `xterm-ghostty` for one, may be unknown in the VM; the owner's remote script set
@@ -254,6 +264,25 @@ def attach(
     if not found.has_session(name):
         return GONE
     return 0 if status == 0 else FAILED
+
+
+def keyed(server: tmux.Tmux, session: str, now: float, seconds: float = KEYED_SECONDS) -> bool:
+    """Whether a client that is not read-only is attached to the session's pane and sent keys at most `seconds` before
+    `now` (Unix time; tmux's `client_activity`): the evidence that text the UserPromptSubmit hook takes as typed came
+    from a person's write terminal, not from a process that called the hook itself (KONZEPT E-58, ADR-680). Any error
+    of tmux, an unknown session or a line it does not understand is False."""
+    try:
+        name = tmux.session_name(session)
+        result = server.command("list-clients", "-t", f"={name}", "-F", "#{client_readonly} #{client_activity}")
+    except (tmux.TmuxError, OSError, subprocess.SubprocessError):
+        return False
+    if result.returncode != 0:
+        return False
+    for line in result.stdout.splitlines():
+        found = CLIENT_RE.fullmatch(line.strip())
+        if found is not None and found.group(1) == "0" and 0 <= now - int(found.group(2)) <= seconds:
+            return True
+    return False
 
 
 def main(argv: Sequence[str] | None = None) -> int:

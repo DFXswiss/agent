@@ -22,7 +22,7 @@ async def observe(journal: Any, conn: AsyncConnection[Any], session: LocalSessio
     state, prompt_id = body.get("state"), body.get("prompt_id")
     if state == "prompt_accepted" and isinstance(prompt_id, str) and session.depth == 0:
         typed = await acting.prompt_accepted(
-            conn, session.id, prompt_id, context=journal.env.context, at=body.get("at")
+            conn, session.id, prompt_id, context=journal.env.context, at=body.get("at"), keyed=body.get("keyed") is True
         )
         if typed is not None:
             row = acting.typed_turn(task_id=session.task_id, session_id=session.id, typed=typed)

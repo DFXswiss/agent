@@ -24,6 +24,40 @@ def done(argv: Any, code: int = 0, out: str = "") -> subprocess.CompletedProcess
     return subprocess.CompletedProcess(argv, code, out, "")
 
 
+def test_keyed_needs_a_write_client_of_the_pane_that_sent_keys_just_now() -> None:
+    """KONZEPT E-58, ADR-680: typed text counts as a person's only when a client of the pane that is not read-only
+    sent keys within `KEYED_SECONDS`; a reader, an old key, no client, tmux failing, a line tmux never writes or a
+    session that is no UUID is no evidence."""
+    asked: list[list[str]] = []
+
+    def server(out: str, code: int = 0) -> tmux.Tmux:
+        def run(argv: list[str], **_kwargs: Any) -> subprocess.CompletedProcess[str]:
+            asked.append(argv)
+            return done(argv, code, out)
+
+        return tmux.Tmux("/sock", run, scope=False)
+
+    now = 1_765_000_000.0
+    assert attach.keyed(server(f"1 {int(now)}\n0 {int(now) - 3}\n"), SESSION, now)
+    assert asked[-1] == [
+        "tmux", "-S", "/sock", "list-clients", "-t", f"=s-{SESSION}", "-F", "#{client_readonly} #{client_activity}"
+    ]  # fmt: skip
+    assert not attach.keyed(server(f"1 {int(now)}\n"), SESSION, now)  # a reader's keys are not taken
+    assert not attach.keyed(server(f"0 {int(now) - 11}\n"), SESSION, now)  # the writer's last key is too old
+    assert not attach.keyed(server(f"0 {int(now) + 5}\n"), SESSION, now)  # a time ahead of this clock
+    assert not attach.keyed(server(""), SESSION, now)  # nobody attached
+    assert not attach.keyed(server("", code=1), SESSION, now)  # no such session, or no server
+    assert not attach.keyed(server("0 soon\n"), SESSION, now)
+    calls = len(asked)
+    assert not attach.keyed(server(f"0 {int(now)}\n"), "s-1", now)
+    assert len(asked) == calls  # nothing asked for a name that is no session
+
+    def missing(argv: list[str], **_kwargs: Any) -> subprocess.CompletedProcess[str]:
+        raise FileNotFoundError(argv[0])
+
+    assert not attach.keyed(tmux.Tmux("/sock", missing, scope=False), SESSION, now)  # no tmux at all
+
+
 def test_only_the_closed_forms_are_taken() -> None:
     assert attach.check(SESSION, "write") == (f"s-{SESSION}", "write")
     assert attach.check(SESSION, "read") == (f"s-{SESSION}", "read")

@@ -9,9 +9,11 @@
 * op ``prompt.check {session_id, prompt: string | null} -> {accepted, speaker}`` - the UserPromptSubmit decision of
   the API process (``prompts.PromptRegistry.decide``) with the sender line of exactly the row it accepted, read in
   the same transaction (``null``: refused, or a row without one); ``prompt`` ``null`` stands for a hook body that
-  could not be read (refused). With ``answer_by`` (HOT-51 stage 2) a decision taken after that time - the API process
-  has already answered Claude Code with the closed ``block`` - is the refusal, so the registered prompt stays unused
-  and its delivery goes on as after any refusal.
+  could not be read (refused). For typed text it asks the root tmux server whether a write client of the pane sent
+  keys just before (``attach.keyed``) and marks the acceptance ``keyed`` then (KONZEPT E-58, ADR-680). With
+  ``answer_by`` (HOT-51 stage 2) a decision taken after that time - the API process has already answered Claude Code
+  with the closed ``block`` - is the refusal, so the registered prompt stays unused and its delivery goes on as after
+  any refusal.
 * ``SESSION_EVENTS["agent_starting"]`` - the TUI-ready watcher of ``delivery.py`` (``prompt_delivering`` and the
   deferred initial prompt).
 * ``STARTUP`` - after a restart of the control process the TUI-ready watcher of every ``agent_starting`` session is
@@ -22,13 +24,18 @@
 from __future__ import annotations
 
 import math
+import time
+from collections.abc import Callable
 from typing import Any
 
-from agent_guest import delivery
+from agent_guest import attach, delivery, sessions
 from agent_guest.control import ControlContext
 from agent_guest.prompts import PromptRegistry
 from agent_guest.routing import HttpError, Request, Response, Route, json_response
 from agent_guest.state import StateError
+
+WALL: Callable[[], float] = time.time
+"""Unix time, the clock of tmux's `client_activity` (`attach.keyed`)."""
 
 
 def register(context: ControlContext, request: Request) -> Response:
@@ -65,7 +72,12 @@ def check(context: ControlContext, args: dict[str, Any]) -> dict[str, Any]:
     # typed text is refused only while the guest writes a prompt into the pane, or when it is the text of a prompt whose
     # delivery was just refused (a late hook must not run that failed prompt as a turn of no platform prompt)
     writing = delivery.delivering(context, session_id) or delivery.withdrawn(context, session_id, prompt)
-    accepted, speaker = registry.decide(session_id, prompt, answer_by=answer_by(args), delivering=writing)
+
+    def keyed() -> bool:  # asked only for typed text: did a person's write terminal send its keys (ADR-680)?
+        manager = sessions.existing(context)  # without one this process runs no pane
+        return manager is not None and attach.keyed(manager.tmux, session_id, WALL())
+
+    accepted, speaker = registry.decide(session_id, prompt, answer_by=answer_by(args), delivering=writing, keyed=keyed)
     return {"accepted": accepted, "speaker": speaker}
 
 

@@ -97,6 +97,11 @@
             "prompt_id": {
               "$ref": "../../common.json#/$defs/uuid"
             },
+            "keyed": {
+              "description": "KONZEPT E-58, ADR-680: only on text typed into the pane (no registered prompt), when a tmux client of the pane that is not read-only sent keys just before the hook (a person's write terminal); absent otherwise. Without it the runner names nobody as the acting user of the typed turn.",
+              "type": "boolean",
+              "const": true
+            },
             "at": {
               "$ref": "../../common.json#/$defs/time"
             }
