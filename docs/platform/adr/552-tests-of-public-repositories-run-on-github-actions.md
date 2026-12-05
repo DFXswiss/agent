@@ -90,11 +90,12 @@ reconciles when any of these workflows completes (`workflow_run`).
 - No work VM runs tests or A38 for a public repository; the capacity stays for private repositories and sessions.
 - A public repository needs GitHub workflows that cover its tests, run on GitHub-hosted runners and finish quickly; a
   repository whose Actions are off gets no test evidence until they are on.
-- This repository runs its suites on pull requests to `develop` in parallel shards (`scripts/pytest_shard.py`): two
+- This repository runs its suites on pull requests to `develop` in parallel shards (`scripts/pytest_shard.py`): four
   legacy shards, twelve platform shards with the PostgreSQL server of the hub tests, the guest tests, the static gate
-  and the quick web checks. Every test job has at most 9 minutes and the job after the shards at most 2, so every job
-  stays under ten minutes. Waiting for a runner is not bounded by a time limit: a full run of one head starts about 20
-  jobs (12 platform shards, guest, combine, 2 legacy shards, timing, pytest, static, web), and GitHub runs at most as
+  and the quick web checks. Every test job has at most 9 minutes (the legacy shards and `timing` at most 7) and the
+  jobs before and after the shards at most 2, so every job stays under ten minutes. Waiting for a runner is not bounded
+  by a time limit: a full run of one head starts about 24 jobs (2 scope jobs, 12 platform shards, guest, combine, 4
+  legacy shards, timing, pytest, static, web), and GitHub runs at most as
   many jobs of an organization at the same time as its plan allows (GitHub's usage limits name, for standard runners,
   for example 20 on Free and 60 on Team). Several heads at once therefore queue on a small plan; the run then takes
   longer than ten minutes although no job does. The shard counts are the lever: fewer shards mean fewer parallel jobs
@@ -107,7 +108,8 @@ reconciles when any of these workflows completes (`workflow_run`).
   `combine` is required for Ready (the guard's own ready event would start no run), but for Markdown files alone only
   one job with the top-level tests of `tests/platform` and the test files that name a changed file (at most 15, and no
   product module, test helper or `conftest.py` naming it, else the whole suite); the legacy suite only when a legacy file, `scripts/pytest_shard.py` or a workflow file changed. `develop`
-  runs everything. The guard keeps at most one waiting run per pull request at the level of its workflow. A fork's
+  runs everything, and in every test workflow a newer push to the same branch, `develop` included, cancels the older
+  run, because only the newest state counts (on 5 December six legacy runs of `develop` ran at once). The guard keeps at most one waiting run per pull request at the level of its workflow. A fork's
   pull request runs the required workflows on GitHub-hosted runners with a read-only token and no secret; a run GitHub
   holds for approval is approved by the guard only after its review gate.
 - A session whose task fetched only public repositories cannot use `test.run` for an unrelated scratch check; the

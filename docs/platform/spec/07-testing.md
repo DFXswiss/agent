@@ -76,7 +76,7 @@ and the agent tool.
 | E2E-25 | Whiteboards on three levels | both | Admin writes org entry; writer writes wg and task entries, edits, deletes; reader views; second browser live | Rights enforced; history complete; live update; encrypted at hub |
 | E2E-26 | Notification and content-free ping | both | Entry with `notify`; active sessions in scope | Recipients get notifications; sessions get the fixed notice via hook `additionalContext`; no content in ping; session fetches only when its scenario calls `get_whiteboard` A working session's turn continues without a new prompt; the tmux pane receives no input bytes (pane input log empty); the notice arrives only on PreToolUse/PostToolUse/UserPromptSubmit answers. |
 | E2E-27 | Model access variants | T1 | Platform OpenRouter default (DeepSeek model ID), user API key, user subscription token, against doubles | Gateway injects the right header per kind; session env holds only the session token; model IDs as configured Budget step: with `PLATFORM_BUDGET_USD_PER_ORG_DAY` set low, a further platform-access session/operation ends with `budget_exceeded`. |
-| E2E-28 | Claude subscription login | T1 | (a) setup-token relay via web with login-CLI double; (b) mailbox automation: login-CLI double + auth-page double + mail double (magic link in Junk) | Credential `claude_subscription` stored; temp config dir removed; failure path falls back to relay |
+| E2E-28 | Claude subscription login | T1 | (a) setup-token relay via web with login-CLI double; (b) mailbox automation: login-CLI double + auth-page double + mail double (magic link in INBOX) | Credential `claude_subscription` stored; temp config dir removed; failure path falls back to relay |
 | E2E-29 | Smartphone | both | Mobile emulation: login, first task, chat, terminal, whiteboard, notifications | All flows usable; no horizontal scroll; touch targets ≥ 44 px; event timestamps shown as `HH:MM:SS.mmm` |
 | E2E-30 | Passkeys and recovery | T1 | Second passkey (usb authenticator); a PRF-less passkey is refused when added (KOR-22) and an existing passkey signs in from a PRF-less authenticator; recovery code after "losing" passkeys | Each unlocks the same identity; `prf_missing` path works; recovery replaces the recovery slot and code |
 | E2E-31 | Member removal and rotation | both | Admin removes member; member's browser tries to read new content | Atomic batch; new epoch; old content readable by remaining members; removed member refused and cannot decrypt new events |
@@ -417,10 +417,10 @@ All jobs run on GitHub-hosted runners (this repository is public: its tests run 
 [ADR-552](../adr/552-tests-of-public-repositories-run-on-github-actions.md)); every job stays under ten minutes: a
 suite that takes longer runs as a matrix of shards (`scripts/pytest_shard.py`, `PYTEST_SHARD=<index>/<count>`, the
 tests of every test file on one shard, and with `PYTEST_SHARD_REPORT` the measured seconds per test file in the job
-summary), a shard and the other test jobs have at most 9 minutes and the job after them at most 2, and a newer head of
-a pull request cancels the
-run of the older one in the same workflow; in `platform-static`, `platform-runner` and `platform-web` a newer push to
-the same branch also cancels the older run, while `test` keeps one group per pushed commit. The guard keeps at most one
+summary), a shard and the other test jobs have at most 9 minutes (the legacy shards and `timing` of `test` at most 7)
+and the job after them at most 2, and a newer head of a pull request cancels the run of the older one in the same
+workflow; in every workflow (`test`, `platform-static`, `platform-runner` and `platform-web`) a newer push to the same
+branch, also to `develop` and `main`, cancels the older run, because only the newest state counts. The guard keeps at most one
 waiting run per pull request (`docs/a38-guard.md`).
 
 The organization shares 20 concurrent GitHub-hosted jobs (Free plan) with its other repositories, so a pull request
@@ -453,7 +453,7 @@ guard only after its review gate.
 | `platform-guest-linux.yml` | `workflow_call` from `platform-runner.yml`, manual | `guest-linux`: ubuntu-24.04, root via sudo, Landlock/systemd/nftables tests (marker `linux`), uploads `.coverage.linux.*` |
 | `platform-web.yml` | PR to `develop` that changes `web/`, `contracts/` or the workflow; push to `develop` | `web`: Node 24, `npm ci`, `npm run build:check`, `npm run lint`, `npm run typecheck`, `npm run test:coverage` (Vitest thresholds), `npm run build` |
 | `platform-web-e2e.yml` | nightly on `develop`, manual on any branch | `e2e`: service `postgres:16` for the real hub, `npm run test:coverage`, `npx playwright install --with-deps chromium`, `npm run test:e2e` (merged monocart gate and volume gate in the global teardown); far longer than ten minutes, so never started by a pull request or a push |
-| `test.yml` | every PR, push to `develop` and `main` | `scope`: reads the file list of the pull request and decides whether the legacy suite runs; `shard`: two shards of the legacy suite with coverage (9 minutes each); `timing`: the tests marked `timing` without coverage; `pytest`: combines the coverage and checks `fail_under` (the check the pull-request lifecycle requires) |
+| `test.yml` | every PR, push to `develop` and `main` | `scope`: reads the file list of the pull request and decides whether the legacy suite runs; `shard`: four shards of the legacy suite with coverage (7 minutes each); `timing`: the tests marked `timing` without coverage (7 minutes); `pytest`: combines the coverage and checks `fail_under` (the check the pull-request lifecycle requires) |
 
 - E2E, ATK, PERF and LIVE are not in GitHub CI (they need macOS with Lima and nested virtualization); they run on
   the work devices and produce a local CI report (A38 style) attached to the PR.

@@ -32,7 +32,8 @@
       ".github/workflows/platform-runner.yml"
     ],
     "ignored_workflows": [
-      ".github/workflows/a38-guard.yml"
+      ".github/workflows/a38-guard.yml",
+      ".github/workflows/a38-pr-event.yml"
     ],
     "required_checks": {
       ".github/workflows/test.yml": [

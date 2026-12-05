@@ -85,12 +85,12 @@ def test_the_guard_keeps_one_group_per_pull_request(relative: str) -> None:
     workflow = yaml.safe_load(path.read_text(encoding="utf-8"))
     group = workflow["concurrency"]["group"]
     assert workflow["concurrency"]["cancel-in-progress"] is False
-    # every event of one pull request lands in one group, so at most one run waits per pull request
+    # every event of one pull request lands in one group, so at most one run waits per pull request: its comments, the
+    # completions of its event signal and CI workflows, and a manual run for it (no pull_request_target event exists)
     assert "a38-pr-guard-pr-" in group
     keys = group.split("format('a38-pr-guard-pr-{0}-{1}', github.repository, ", 1)[1]
     assert keys.startswith(
-        "github.event.pull_request.number || github.event.issue.number"
-        " || github.event.workflow_run.pull_requests[0].number || github.event.inputs.pr"
+        "github.event.issue.number || github.event.workflow_run.pull_requests[0].number || github.event.inputs.pr"
     )
     assert "head.sha" not in group
     # a fork's completed run names no number: its head repository and branch, stable across its heads, key the group

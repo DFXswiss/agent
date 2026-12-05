@@ -1,7 +1,7 @@
 # Legacy suite (src/agent_cli, src/agent_core; CONTRIBUTING.md "Complete test coverage is mandatory") on GitHub-hosted
 # runners only (ADR-552): the shards run in parallel, each with four xdist workers and line and branch coverage, and
-# the job `pytest` combines their coverage and checks `fail_under`. Every job stays under ten minutes (shards 9,
-# timing 7, scope and pytest 2).
+# the job `pytest` combines their coverage and checks `fail_under`. Every job stays under ten minutes (shards and timing
+# 7, scope and pytest 2).
 name: test
 
 on:
@@ -12,10 +12,11 @@ on:
 permissions:
   contents: read
 
-# a newer head of a pull request cancels the run of the older one; every push runs at once, in a group of its own
+# one group per pull request (a push: per branch): a newer head cancels the run of the older one, also on develop and
+# main, where only the newest state counts
 concurrency:
-  group: test-${{ github.event.pull_request.number || github.sha }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  group: test-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
 
 jobs:
   # The check `pytest` is required (.github/pr-guard.json), so this workflow always runs; the legacy suite itself runs
@@ -64,19 +65,21 @@ jobs:
   shard:
     needs: scope
     if: needs.scope.outputs.legacy != 'false'
-    name: pytest ${{ matrix.shard }}/2
+    # Measured on GitHub's runners: two shards needed 6.5 and over 7 minutes (about three times a 16-CPU machine);
+    # four keep every job well within its 7.
+    name: pytest ${{ matrix.shard }}/4
     runs-on: ubuntu-latest
-    # shards passed 7 minutes on GitHub's runners on 4 December; 9 keeps every job under ten
-    timeout-minutes: 9
+    timeout-minutes: 7
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2]
+        shard: [1, 2, 3, 4]
     services:
       postgres:
         image: postgres:16
         env:
           POSTGRES_USER: agent
+          POSTGRES_DB: postgres
           POSTGRES_HOST_AUTH_METHOD: trust
         ports:
           - 5432:5432
@@ -85,10 +88,27 @@ jobs:
           --health-interval 5s
           --health-timeout 5s
           --health-retries 10
+      # The record tests of agent_core need a server that holds no user database but their own (RECORD-PROTOCOL.md
+      # section 14, step `writer` of section 11.4), while the xdist workers create the databases of the agent_cli tests
+      # on the server above at the same time; this one serves only the record tests.
+      record:
+        image: postgres:16
+        env:
+          POSTGRES_USER: agent
+          POSTGRES_DB: postgres
+          POSTGRES_HOST_AUTH_METHOD: trust
+        ports:
+          - 5433:5432
+        options: >-
+          --health-cmd "pg_isready -U agent"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
     env:
       AGENT_TEST_PG: host=127.0.0.1 port=5432 user=agent dbname=postgres
+      AGENT_CORE_TEST_POSTGRES: host=127.0.0.1 port=5433 user=agent dbname=postgres
       A38_TEST_DOCKER: '1'
-      PYTEST_SHARD: ${{ matrix.shard }}/2
+      PYTEST_SHARD: ${{ matrix.shard }}/4
       PYTHONPATH: scripts
       COVERAGE_FILE: .coverage.shard${{ matrix.shard }}
     steps:
@@ -120,6 +140,8 @@ jobs:
         image: postgres:16
         env:
           POSTGRES_USER: agent
+          # without it the image creates a database `agent`, and step `writer` of a record test refuses the server
+          POSTGRES_DB: postgres
           POSTGRES_HOST_AUTH_METHOD: trust
         ports:
           - 5432:5432

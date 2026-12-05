@@ -9,8 +9,8 @@ new keys in the extras, scripts and package-data tables, new dependencies after 
 every dependency, script, package-data entry and test extra entry kept), `.gitignore` (agent lines first and
 unchanged, every agent-core line kept) and the files of `MERGED_FILES`, which carry the content of both and were
 reviewed with the unification; they may change but not disappear. The CI files the owner ordered changed on
-4 December (`ORDERED_CI_FILES`: the A38 guard installation, `test.yml`, `.github/pr-guard.json` and
-`.github/a38.json`) may change as well.
+4 December (`ORDERED_CI_FILES`: the A38 guard installation without `pull_request_target`, `test.yml`,
+`.github/pr-guard.json` and `.github/a38.json`) may change as well.
 """
 
 from __future__ import annotations
@@ -47,21 +47,26 @@ PLATFORM_PREFIXES = (
     ".github/workflows/platform-",
 )
 PLATFORM_FILES = frozenset({"Makefile", ".coveragerc-platform"})
-# The CI installation of the legacy side that the owner ordered changed on 4 December, when this repository's jobs
-# blocked the 20 concurrent GitHub jobs of the organization: the guard keeps at most one waiting run per pull request at
-# the level of the workflow (its workflow, the example `tests/test_a38_action.py` keeps it equal to, the guide that
-# describes both and the three tests that pin them), the legacy suite runs only when a legacy file changed
-# (`test.yml`), and the platform suite is a required check of the lifecycle whose held fork runs the guard approves
-# (`.github/pr-guard.json`, with its job classification in `.github/a38.json`). These files may change; the rest of the
-# legacy side stays untouched.
+# The CI installation of the legacy side that the owner ordered changed on 4 December. When GitHub refused the guard's
+# pull_request_target trigger on this public repository, the guard took pull request events from a permissionless
+# signal workflow (its workflow, the signal, their examples, the guides that describe them, the tests that pin them, and
+# the guard's configuration). When this repository's jobs blocked the 20 concurrent GitHub jobs of the organization, the
+# guard came to keep at most one waiting run per pull request at the level of the workflow, the legacy suite to run only
+# when a legacy file changed and to cancel the run of an older head or push (`test.yml`), and the platform suite became
+# a required check of the lifecycle whose held fork runs the guard approves (`.github/pr-guard.json`, with its job
+# classification in `.github/a38.json`). These files may change; the rest of the legacy side stays untouched.
 ORDERED_CI_FILES = frozenset(
     {
-        ".github/pr-guard.json",
         ".github/a38.json",
-        ".github/workflows/test.yml",
+        ".github/pr-guard.json",
         ".github/workflows/a38-guard.yml",
+        ".github/workflows/a38-pr-event.yml",
+        ".github/workflows/test.yml",
         "examples/a38-guard.yml",
+        "examples/a38-pr-event.yml",
         "docs/a38-guard.md",
+        "docs/a38.md",
+        "docs/pull-request-lifecycle.md",
         "tests/test_a38_action.py",
         "tests/test_a38_adopter_docs.py",
         "tests/test_a38_guard.py",
