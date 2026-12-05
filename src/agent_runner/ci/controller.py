@@ -59,6 +59,7 @@ import asyncio
 import contextlib
 import os
 import secrets
+import sys
 import tempfile
 import time
 from collections import Counter
@@ -674,27 +675,121 @@ async def setup(config: CiConfig, config_path: Path, link: Link, line: Callable[
     return 0
 
 
-def main(argv: Sequence[str] | None = None, *, run: Callable[[Coroutine[Any, Any, Any]], Any] = asyncio.run) -> int:
-    """`agent-ci --config <file> [--textfile-dir <dir>]`: the controller service (launchd starts it);
-    `agent-ci --config <file> setup`: create and install the GitHub App (`setup`)."""
-    from agent_runner.ci.github import AppGitHub  # noqa: PLC0415 - the service only
-    from agent_runner.ci.link import RunnerLink  # noqa: PLC0415
-    from agent_runner.ci.repos import ConfigError, load  # noqa: PLC0415
+async def operator_setup(
+    config: CiConfig,
+    config_path: Path,
+    args: argparse.Namespace,
+    line: Callable[[str], None],
+    read: Callable[[], str],
+    *,
+    api: Any = None,
+) -> int:
+    """`agent-ci setup manifest|convert|finish` (`setup.py`, "By the operator"): the app made by the operator without
+    the platform browser."""
+    from agent_runner.ci.setup import AppApi, SetupFailed, begin, convert, finish  # noqa: PLC0415
+
+    client = api or AppApi(config.api_url)
+    organisations = config.organisations
+    try:
+        if args.step == "manifest":
+            begin(organisations, config_path, args.org or organisations[0], line, form=args.form)
+        elif args.step == "convert":
+            await convert(organisations, config_path, config.key_file, read(), line=line, api=client)
+        else:
+            await finish(organisations, config.client_id, config_path, config.key_file, line=line, api=client)
+            line("ci.setup done")
+    except (SetupFailed, OSError) as error:
+        line(f"ci.setup failed code={getattr(error, 'code', type(error).__name__)}")
+        return 1
+    return 0
+
+
+def _parser() -> argparse.ArgumentParser:
+    from agent_runner.ci.install import ACCOUNT, BASE, RUNNER_ACCOUNT  # noqa: PLC0415
 
     parser = argparse.ArgumentParser(prog="agent-ci")
     parser.add_argument("--config", type=Path, required=True)
     parser.add_argument("--textfile-dir", type=Path, default=None)
-    parser.add_argument("command", nargs="?", choices=("serve", "setup"), default="serve")
-    args = parser.parse_args(argv)
+    commands = parser.add_subparsers(dest="command")
+    commands.add_parser("serve", help="the controller service (default; launchd starts it)")
+    setup_parser = commands.add_parser("setup", help="create and install the GitHub App")
+    setup_parser.add_argument("step", nargs="?", choices=("manifest", "convert", "finish"), default=None)
+    setup_parser.add_argument("--org", default=None)
+    setup_parser.add_argument("--form", type=Path, default=None)
+    install_parser = commands.add_parser("install", help="install the controller on this pool device (root)")
+    install_parser.add_argument("--repository", action="append", default=[])
+    install_parser.add_argument("--task-url", default=None)
+    install_parser.add_argument("--poll-seconds", type=int, default=None)
+    install_parser.add_argument("--account", default=ACCOUNT)
+    install_parser.add_argument("--runner-account", default=RUNNER_ACCOUNT)
+    install_parser.add_argument("--runner-home", type=Path, default=None)
+    install_parser.add_argument("--base", type=Path, default=BASE)
+    install_parser.add_argument("--program", type=Path, default=Path(sys.argv[0]).absolute())
+    install_parser.add_argument("--start", action="store_true")
+    install_parser.add_argument("--dry-run", action="store_true")
+    uninstall_parser = commands.add_parser("uninstall", help="remove what install created (root)")
+    uninstall_parser.add_argument("--base", type=Path, default=BASE)
+    uninstall_parser.add_argument("--purge", action="store_true")
+    uninstall_parser.add_argument("--dry-run", action="store_true")
+    return parser
+
+
+def _install(args: argparse.Namespace, line: Callable[[str], None], host: Any) -> int:
+    from agent_runner.ci import install  # noqa: PLC0415
+
+    if args.command == "uninstall":
+        return install.uninstall(args.base, args.config, line, purge=args.purge, dry_run=args.dry_run, host=host)
+    try:
+        repositories = tuple(install.repository_option(text) for text in args.repository)
+    except install.InstallFailed as error:
+        line(f"agent-ci install failed: {error.code} {error.detail}")
+        return 2
+    options = install.Options(
+        config=args.config,
+        program=args.program,
+        repositories=repositories,
+        task_url=args.task_url,
+        poll_seconds=args.poll_seconds,
+        account=args.account,
+        runner_account=args.runner_account,
+        runner_home=args.runner_home,
+        base=args.base,
+        textfile_dir=args.textfile_dir,
+        start=args.start,
+        dry_run=args.dry_run,
+    )
+    return install.install(options, line, host)
+
+
+def main(
+    argv: Sequence[str] | None = None,
+    *,
+    run: Callable[[Coroutine[Any, Any, Any]], Any] = asyncio.run,
+    host: Any = None,
+    read: Callable[[], str] | None = None,
+) -> int:
+    """`agent-ci --config <file> [--textfile-dir <dir>]`: the controller service (launchd starts it);
+    `agent-ci --config <file> setup [manifest|convert|finish]`: create and install the GitHub App (`setup`, or the
+    operator's steps `operator_setup`); `install` / `uninstall`: the controller on this pool device (`install.py`)."""
+    from agent_runner.ci.github import AppGitHub  # noqa: PLC0415 - the service only
+    from agent_runner.ci.link import RunnerLink  # noqa: PLC0415
+    from agent_runner.ci.repos import ConfigError, load  # noqa: PLC0415
+
+    args = _parser().parse_args(argv)
+
+    def line(text: str) -> None:
+        print(text, flush=True)
+
+    if args.command in ("install", "uninstall"):
+        return _install(args, line, host)
     try:
         config = load(args.config)
     except ConfigError as error:
         print(f"agent-ci: {error}", flush=True)
         return 2
 
-    def line(text: str) -> None:
-        print(text, flush=True)
-
+    if args.command == "setup" and args.step is not None:
+        return int(run(operator_setup(config, args.config, args, line, read or sys.stdin.read)))
     if args.command == "setup":
         return int(run(setup(config, args.config, RunnerLink(config.socket), line)))
     if not config.ready:

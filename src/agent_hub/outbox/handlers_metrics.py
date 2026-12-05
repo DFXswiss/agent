@@ -3,10 +3,11 @@
 Every sample must describe the device itself, one of its VMs (`vm` row of the device) or a session running on it
 (`device:session`); a foreign entity is `403 forbidden`, an unknown VM or session `404 not_found`, and one bad sample
 refuses the whole item. A work VM sample (KOR-29) names the session the work VM belongs to (`session_id`), which must
-run on the device (`device:session`) or lie in a workgroup the device is assigned to (`session_of_workvm`: a CI VM of a
-pull request another device's session created, spec 16 section 18.6); a sample of a work VM ID whose newest sample has another device or session is
-dropped (a device cannot write into the series of a foreign work VM, and an ID that two devices happen to draw - 32
-random bits per device - costs only the samples of that work VM, never the whole item).
+run on the device (`device:session`) or lie in a workgroup the device is assigned to (`session_of_workvm`: a CI VM
+of a pull request another device's session created, spec 16 section 18.6); a sample of a work VM ID whose newest
+sample has another device or session is dropped (a device cannot write into the series of a foreign work VM, and an
+ID that two devices happen to draw - 32 random bits per device - costs only the samples of that work VM, never the
+whole item).
 A sample whose key (`entity_kind`, `entity_id`, `ts`) is already stored is ignored (the same sample reported twice).
 The optional `cpus` of a VM or work VM sample (the configured vCPUs) is stored with it for the platform overview
 (`agent_hub.platform.fleet`), and so is the optional memory inside the VM with its light (`MEMORY_COLUMNS`,

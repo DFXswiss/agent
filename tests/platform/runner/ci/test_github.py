@@ -130,8 +130,8 @@ def test_the_review_1_comment_of_the_head_is_judged_by_the_guard_s_own_check(mon
     from agent_cli.a38_errors import GuardError  # noqa: PLC0415
     from agent_cli.a38_review import CommentCheck  # noqa: PLC0415
     from agent_runner.ci import github as module  # noqa: PLC0415
-    from agent_runner.github.client import GitHubError  # noqa: PLC0415
     from agent_runner.github.a38 import Transient  # noqa: PLC0415
+    from agent_runner.github.client import GitHubError  # noqa: PLC0415
 
     from ..workvm.kit import review_body  # noqa: PLC0415
 
@@ -139,7 +139,7 @@ def test_the_review_1_comment_of_the_head_is_judged_by_the_guard_s_own_check(mon
     app = _app(double)
     repository = config().repositories[0]
     checked: list[tuple[str, int, str, int, str]] = []
-    verdicts: list[Any] = []
+    verdicts: list[CommentCheck | Exception] = []
 
     def check_comment(api: Any, *, repo: str, number: int, body: str, poster_id: int, posted_at: str) -> CommentCheck:
         status, _data, _headers = api.request("GET", f"/repos/{repo}/pulls/{number}")

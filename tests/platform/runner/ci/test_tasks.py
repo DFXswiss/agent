@@ -75,7 +75,7 @@ def test_the_hub_links_need_an_enrolled_device(home: Path, monkeypatch: pytest.M
     monkeypatch.setattr(contexts_env, "contexts_for", lambda _context: None)
     assert tasks.pulls_for(context, session_env) is None
     monkeypatch.setattr(contexts_env, "contexts_for", lambda _context: SimpleNamespace(hub="hub"))
-    pulls = tasks.pulls_for(context, session_env)
+    pulls: Any = tasks.pulls_for(context, session_env)
     assert pulls is not None
     assert (pulls.hub, pulls.db, pulls.storage_key, pulls.book) == ("hub", "db", b"k" * 32, "book")
     pulls.log("runner.ci pull_found source=hub")

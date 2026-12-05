@@ -18,6 +18,20 @@ in the controller (`AppApi`):
    the installation ID is then read with the app's JWT (`GET /app/installations`), not from the page.
 4. The configuration gets the app's client ID and each repository's installation ID (`update_config`).
 
+**By the operator** (spec 16 section 17.9), the same steps without the platform browser, as three commands of the
+controller's account:
+
+- `setup manifest [--org <org>] [--form <file>]` (`begin`): a new random `state` with its time and organisation in
+  the private state file `<config>.setup.json` (0600), then the manifest JSON, the URL of GitHub's form
+  (`organizations/<org>/settings/apps/new?state=<state>`) and the state; with `--form` also an HTML page that posts the
+  manifest there when the operator opens it in a browser signed in as an owner of the organisation;
+- `setup convert` (`convert`): reads GitHub's redirect URL (or its query, or `<code> <state>`) from standard input,
+  takes it only with the stored state of the last hour (`state_missing`, `state_expired`, `state_mismatch`), exchanges
+  the code itself (step 2: the key goes straight into the key file, never to the output or a log), stores app ID, slug
+  and client ID in the configuration, drops the state file and prints the installation URL of every organisation;
+- `setup finish` (`finish`): reads the installations with the app's JWT and writes each repository's installation ID;
+  an organisation without the app is named (`not_installed`) and the command can run again once it is installed.
+
 The manifest asks only for the repository permissions **Pull requests: read** (the open pull requests and their
 heads), **Contents: read** (`.agent/ci.json` and the head archive) and **Commit statuses: write** (the result of each
 check, spec 16 section 18.4); `Metadata: read` is granted to every app. No organisation permission, no Actions
@@ -33,6 +47,7 @@ looks again every `POLL_S` seconds until the page no longer needs a person, at m
 from __future__ import annotations
 
 import asyncio
+import html
 import json
 import os
 import re
@@ -43,11 +58,12 @@ from collections.abc import Awaitable, Callable, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Protocol
-from urllib.parse import parse_qs, urlsplit
+from urllib.parse import parse_qs, urlencode, urlsplit
 
 import httpx
 
 from agent_runner.ci.github import app_jwt
+from agent_runner.ci.repos import OWNER
 
 APP_NAME = "agent CI"
 APP_URL = "https://agent.dfx.swiss"
@@ -59,6 +75,9 @@ PERSON_PATHS = ("/login", "/session", "/sessions/", "/sudo", "/password_reset")
 PERSON_TITLES = ("sign in to github", "two-factor", "passkey", "device verification")
 SLUG = re.compile(r"[a-z0-9][a-z0-9-]{0,98}")
 CODE = re.compile(r"[A-Za-z0-9_-]{8,128}")
+STATE_SUFFIX = ".setup.json"
+STATE_MAX_S = 3600.0
+"""A `state` of `setup manifest` is taken for an hour (GitHub's one-time code of the redirect lives as long)."""
 
 
 class SetupFailed(Exception):
@@ -272,13 +291,158 @@ class AppSetup:
         return {org.lower(): found[org.lower()] for org in orgs}
 
 
-def update_config(path: Path, app: App, installations: Mapping[str, int]) -> None:
-    """Write the app's client ID and each repository's installation ID into the controller's configuration."""
+def store_app(path: Path, app: App) -> None:
+    """Write the app's ID, slug and client ID into the controller's configuration (`app`)."""
     data = json.loads(path.read_text(encoding="utf-8"))
-    data["app"]["client_id"] = app.client_id
+    data["app"].update({"client_id": app.client_id, "app_id": app.app_id, "slug": app.slug})
+    write_private(path, (json.dumps(data, indent=2) + "\n").encode())
+
+
+def store_installations(path: Path, installations: Mapping[str, int]) -> None:
+    """Write each repository's installation ID (by its organisation) into the controller's configuration."""
+    data = json.loads(path.read_text(encoding="utf-8"))
     for entry in data["repositories"]:
         entry["installation_id"] = installations[entry["repo"].split("/")[0].lower()]
     write_private(path, (json.dumps(data, indent=2) + "\n").encode())
+
+
+def update_config(path: Path, app: App, installations: Mapping[str, int]) -> None:
+    """Write the app and each repository's installation ID into the controller's configuration."""
+    store_app(path, app)
+    store_installations(path, installations)
+
+
+# -- the setup by the operator, without the platform browser (spec 16 section 17.9, "By the operator") ---------------
+
+
+def state_path(config_path: Path) -> Path:
+    """The private state file of `setup manifest` next to the configuration."""
+    return config_path.with_name(config_path.name + STATE_SUFFIX)
+
+
+def target_url(org: str, state: str) -> str:
+    return f"{WEB}/organizations/{org}/settings/apps/new?state={state}"
+
+
+def install_url(slug: str, target: int) -> str:
+    return f"{WEB}/apps/{slug}/installations/new/permissions?target_id={target}"
+
+
+def form_page(org: str, state: str, document: Mapping[str, Any]) -> str:
+    """An HTML page that posts the manifest to GitHub's form when the operator opens it in a signed-in browser."""
+    value = html.escape(json.dumps(document), quote=True)
+    action = html.escape(target_url(org, state), quote=True)
+    return (
+        "<!doctype html>\n<html><body>\n"
+        f'<form method="post" action="{action}">\n'
+        f'<input type="hidden" name="manifest" value="{value}">\n'
+        '<button type="submit">Create GitHub App</button>\n</form>\n'
+        "<script>document.forms[0].submit();</script>\n</body></html>\n"
+    )
+
+
+def begin(
+    organisations: Sequence[str],
+    config_path: Path,
+    org: str,
+    line: Callable[[str], None],
+    *,
+    form: Path | None = None,
+    wall: Callable[[], float] = time.time,
+) -> None:
+    """`setup manifest`: a new `state` in the private state file (with its time and organisation), then the manifest,
+    the URL of GitHub's form and the state on standard output (and the form page into `form` when given)."""
+    if OWNER.fullmatch(org) is None:
+        raise SetupFailed("org_invalid")
+    state = secrets.token_urlsafe(24)
+    document = manifest(org, public=len(organisations) > 1)
+    record = {"state": state, "org": org, "created_at": wall()}
+    write_private(state_path(config_path), (json.dumps(record) + "\n").encode())
+    line(json.dumps(document, indent=2))
+    line(f"url {target_url(org, state)}")
+    line(f"state {state}")
+    if form is not None:
+        write_private(form, form_page(org, state, document).encode())
+        line(f"form {form}")
+
+
+def pasted(text: str) -> tuple[str, str]:
+    """`(code, state)` of what the operator pasted: GitHub's redirect URL, its query `code=...&state=...`, or the two
+    values separated by white space."""
+    text = text.strip()
+    if "code=" in text:
+        values = parse_qs(urlsplit(text).query if "?" in text else text)
+        codes, states = values.get("code", []), values.get("state", [])
+        if len(codes) == 1 and len(states) == 1:
+            return codes[0], states[0]
+        raise SetupFailed("input_invalid")
+    words = text.split()
+    if len(words) != 2:
+        raise SetupFailed("input_invalid")
+    return words[0], words[1]
+
+
+def stored_state(config_path: Path, wall: Callable[[], float]) -> str:
+    """The `state` of the last `setup manifest`; `state_missing`, or `state_expired` after `STATE_MAX_S`."""
+    try:
+        record = json.loads(state_path(config_path).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        raise SetupFailed("state_missing") from None
+    state, created = (record.get("state"), record.get("created_at")) if isinstance(record, dict) else (None, None)
+    if not isinstance(state, str) or not isinstance(created, (int, float)) or isinstance(created, bool):
+        raise SetupFailed("state_missing")
+    if wall() - created > STATE_MAX_S:
+        raise SetupFailed("state_expired")
+    return state
+
+
+async def convert(
+    organisations: Sequence[str],
+    config_path: Path,
+    key_file: Path,
+    text: str,
+    *,
+    line: Callable[[str], None],
+    api: AppApi,
+    wall: Callable[[], float] = time.time,
+) -> App:
+    """`setup convert`: check the pasted `state`, exchange the one-time code (the key goes into `key_file` only),
+    store the app in the configuration, drop the state file and print the installation URL of every organisation."""
+    state = stored_state(config_path, wall)
+    code, given = pasted(text)
+    app = await api.convert(code_of("?" + urlencode({"code": code, "state": given}), state), key_file)
+    store_app(config_path, app)
+    state_path(config_path).unlink(missing_ok=True)
+    line(f"ci.setup app_created app_id={app.app_id} slug={app.slug}")
+    for org in organisations:
+        line(f"install {org} {install_url(app.slug, await api.organisation_id(org))}")
+    return app
+
+
+async def finish(
+    organisations: Sequence[str],
+    client_id: str | None,
+    config_path: Path,
+    key_file: Path,
+    *,
+    line: Callable[[str], None],
+    api: AppApi,
+) -> None:
+    """`setup finish`: the installation IDs read with the app's JWT into the configuration (again on every run)."""
+    if client_id is None:
+        raise SetupFailed("not_converted")
+    try:
+        key = key_file.read_bytes()
+    except OSError:
+        raise SetupFailed("key_unreadable") from None
+    found = await api.installations(client_id, key)
+    missing = [org for org in organisations if org.lower() not in found]
+    for org in missing:
+        line(f"ci.setup not_installed org={org}")
+    if missing:
+        raise SetupFailed("not_installed")
+    store_installations(config_path, {org.lower(): found[org.lower()] for org in organisations})
+    line(f"ci.setup installed organisations={len(organisations)}")
 
 
 @dataclass
