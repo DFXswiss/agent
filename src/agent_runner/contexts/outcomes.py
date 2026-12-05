@@ -148,7 +148,8 @@ async def _read(env: ContextEnv, pull: Pull) -> tuple[str, datetime | None]:
     operation = cast(Any, Reader(actor))
     try:
         found = await identity.resolve(PrecheckRequest(sessions.context, operation, session, settings, {}))
-        async with ops.identity_client(sessions.context, operation, found.data()) as client:
+        # one repository's client: a company account's App reads with a token of exactly it (ADR-681 section 2)
+        async with ops.identity_client(sessions.context, ops.on_repo(operation, pull.repo), found.data()) as client:
             answer = await client.request("GET", f"/repos/{pull.repo}/pulls/{pull.number}")
             return state_of(ops.obj(answer.data))
     except CheckFailed as failed:

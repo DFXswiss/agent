@@ -381,6 +381,26 @@ def test_pull_requests_and_comments_of_the_app_are_the_bots(gh: Any) -> None:
     assert merged.status != 403  # with `contents: write` the merge reaches the double's own answer
 
 
+def test_a_merge_of_a_workflow_change_needs_the_workflows_permission(
+    start_github: Callable[..., Any], seed: Callable[[], dict[str, Any]]
+) -> None:
+    """GitHub refuses an App's merge of a pull request whose changes reach below `.github/workflows/` without
+    `workflows: write` (ADR-681); with it the merge goes through."""
+    granted = {"id": 41, "account": "octo-org", "app_id": APP_ID, "repositories": [REPO], "permissions": {"workflows": "write"}}
+    gh = start_github({**app_seed(seed()), "installations": [*seed()["installations"], granted]})
+    token = token_of(gh)
+    head = gh.get(f"/repos/{REPO}/git/ref/heads/feature", token=token)["object"]["sha"]
+    change = _workflow_commit(gh, token, head, ".github/workflows/ci.yml")
+    assert gh.api("PATCH", f"/repos/{REPO}/git/refs/heads/feature", {"sha": change}, token=token).status == 200
+    pull = gh.api("POST", f"/repos/{REPO}/pulls", {"title": "CI", "head": "feature", "base": "main"}, token=token)
+    number = pull.json()["number"]
+    narrowed = token_of(gh, {"permissions": {"contents": "write", "pull_requests": "write"}})
+    refused = gh.api("PUT", f"/repos/{REPO}/pulls/{number}/merge", {}, token=narrowed)
+    assert refused.status == 403
+    assert "without `workflows` permission" in refused.json()["message"]
+    assert gh.api("PUT", f"/repos/{REPO}/pulls/{number}/merge", {}, token=token).status == 200
+
+
 def _workflow_commit(gh: Any, token: str, parent: str, path: str) -> str:
     blob = gh.api("POST", f"/repos/{REPO}/git/blobs", {"content": "on: push\n", "encoding": "utf-8"}, token=token)
     tree = gh.get(f"/repos/{REPO}/git/commits/{parent}", token=token)["tree"]["sha"]

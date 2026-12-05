@@ -34,7 +34,9 @@ Executor:
    App (`signing:"github"`, ADR-681 section 4) sends the message, tree and parent only, GitHub makes the bot author
    and committer, signs and times the commit; since GitHub's time makes every new commit another one, an attempt first
    reads the commits an earlier attempt wrote and moved the branch to (`written_before`: the branch's line back to the
-   tip, by parent, tree and message) and takes those again, so a repeated attempt ends at the same head);
+   tip, by parent, tree and message) and takes those again, so a repeated attempt ends at the same head; the App reads
+   the upstream's tip with a read token of the upstream (`_upstream_tip`) and moves the branch with `workflows: write`
+   when the new line changes `.github/workflows/` against the old head (`push.app_widens`));
 3. no commit written (every change on the upstream already, or no commit of its own): the branch is **not** moved,
    the result names the old head (`up_to_date`), never the upstream tip; otherwise the lease: the branch is read again;
    at the new head already means an earlier attempt moved it and its answer was lost (success); it must else still be
@@ -131,6 +133,16 @@ async def _tip(github: GitHubClient, upstream: str, onto: str) -> str:
     if found is None:
         raise OperationFailed("not_found", message=NO_ONTO)
     return found
+
+
+async def _upstream_tip(ctx: OperationContext, github: GitHubClient, upstream: str, onto: str) -> str:
+    """The tip of `onto` in the upstream. A company account's App reads it with a token of its own for the upstream
+    (`ops.on_repo`, read permissions; ADR-681 section 2): the operation's token is narrowed to the fork."""
+    if github.company_app is None:
+        return await _tip(github, upstream, onto)
+    reading = ops.on_repo(ctx.operation, upstream, ops.READS)
+    async with ops.identity_client(ctx.context, reading, ctx.data) as reader:
+        return await _tip(reader, upstream, onto)
 
 
 async def _commit_tree(github: GitHubClient, repo: str, sha: str) -> str:
@@ -325,12 +337,31 @@ def _conflict_message(sha: str, onto: str, paths: list[str]) -> str:
     )
 
 
+async def _move(ctx: OperationContext, github: GitHubClient, *, branch: str, head: str, current: str) -> None:
+    """The forced move of the branch from `head` to `current` (executor step 3), settled like `github.push`; a company
+    account's App moves it with `workflows: write` when the new line changes `.github/workflows/` (`push.app_widens`,
+    ADR-681 section 2)."""
+    repo = str(ctx.params["repo"])
+    path, moved = f"/repos/{repo}/git/refs/heads/{_ref(branch)}", {"sha": current, "force": True}
+    try:
+        if await push.app_widens(github, repo, head, current):
+            async with ops.widened_client(ctx.context, ctx.operation, ctx.data, "workflows") as wide:
+                await wide.request("PATCH", path, body=moved)
+        else:
+            await github.request("PATCH", path, body=moved)
+    except GitHubError as error:
+        if error.kind not in ("unprocessable", "conflict"):
+            raise
+        if await push.head(github, repo, branch) != current:
+            raise OperationFailed("non_fast_forward", message=LEASE) from None
+
+
 async def rebase(ctx: OperationContext, github: GitHubClient) -> dict[str, Any]:
     params, data = ctx.params, ctx.data
     repo, branch, onto = str(params["repo"]), str(params["branch"]), str(params["onto"])
     upstream, head = str(data["upstream"]), ops.text(data["head_sha"], ops.SHA_RE)
     url = f"{ops.text(data['html_url'], ops.URL_RE)}/tree/{_ref(branch)}"
-    tip = await _tip(github, upstream, onto)
+    tip = await _upstream_tip(ctx, github, upstream, onto)
     answer = await github.request("GET", f"/repos/{repo}/compare/{tip}...{head}")
     compared = ops.obj(answer.data)
     base = ops.text(ops.obj(compared.get("merge_base_commit")).get("sha"), ops.SHA_RE)
@@ -370,15 +401,7 @@ async def rebase(ctx: OperationContext, github: GitHubClient) -> dict[str, Any]:
         # deterministic signature), so the branch is where this attempt would move it
         if found != head:
             raise OperationFailed("non_fast_forward", message=LEASE)
-        try:
-            await github.request(
-                "PATCH", f"/repos/{repo}/git/refs/heads/{_ref(branch)}", body={"sha": current, "force": True}
-            )
-        except GitHubError as error:
-            if error.kind not in ("unprocessable", "conflict"):
-                raise
-            if await push.head(github, repo, branch) != current:
-                raise OperationFailed("non_fast_forward", message=LEASE) from None
+        await _move(ctx, github, branch=branch, head=head, current=current)
     # FIX-03: GitHub's verification of every commit written, newest first, as `github.push` names it
     checked = [{"sha": sha, "verification": await push.verified(github, repo, sha)} for sha in reversed(written)]
     return {**result, "new_sha": current, "commits": len(written), "up_to_date": False, "written": checked}

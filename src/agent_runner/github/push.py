@@ -72,10 +72,20 @@ async def _workflows(github: GitHubClient, repo: str, params: Mapping[str, Any],
     if base is None:
         branch = info.get("default_branch")
         base = branch if isinstance(branch, str) and branch else None
+    return await workflows_between(github, repo, base, str(params["commit_sha"]))
+
+
+async def workflows_between(github: GitHubClient, repo: str, base: str | None, target: str) -> bool:
+    """Whether moving a ref of `repo` from `base` (a ref or SHA; None: nothing to compare with) to `target` brings a
+    change below `.github/workflows/` - what GitHub refuses an App's token without `workflows: write` (ADR-681 section
+    2): `GET /repos/{r}/compare/{base}...{target}`. No base, a compare GitHub cannot answer, or one that lists
+    `MAX_COMPARE_FILES` files (GitHub leaves the rest out) counts as one that does; a transient failure or a refused
+    token is passed on. Every write of a ref by a company account's App decides its widening with it (`github.push`,
+    `github.create_branch`, `github.merge`, `github.rebase`, the branch keeper)."""
     if base is None:
         return True
     try:
-        answer = await github.request("GET", f"/repos/{repo}/compare/{_ref(base)}...{params['commit_sha']}")
+        answer = await github.request("GET", f"/repos/{repo}/compare/{_ref(base)}...{target}")
     except GitHubError as error:
         if error.retryable or error.kind == "unauthorized":
             raise
@@ -85,6 +95,20 @@ async def _workflows(github: GitHubClient, repo: str, params: Mapping[str, Any],
         return True
     names = [str(item.get(key, "")) for item in files if isinstance(item, dict) for key in RENAMED]
     return any(name.startswith(app.WORKFLOWS) for name in names)
+
+
+async def app_widens(github: GitHubClient, repo: str, base: str | None, target: str) -> bool:
+    """`workflows_between` for a client of a company account's App; False for every other client (no request)."""
+    return github.company_app is not None and await workflows_between(github, repo, base, target)
+
+
+async def app_widens_new_ref(github: GitHubClient, repo: str, target: str) -> bool:
+    """`app_widens` for a new ref at `target`, compared with the repository's default branch (`GET /repos/{r}`); no
+    request for any other client than a company account's App."""
+    if github.company_app is None:
+        return False
+    branch = ops.obj((await github.request("GET", f"/repos/{repo}")).data).get("default_branch")
+    return await workflows_between(github, repo, branch if isinstance(branch, str) and branch else None, target)
 
 
 def _ref(branch: str) -> str:

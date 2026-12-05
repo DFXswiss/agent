@@ -128,7 +128,8 @@ import base64
 import contextlib
 import hashlib
 import json
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
+from contextlib import AbstractAsyncContextManager
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
@@ -157,6 +158,7 @@ from agent_runner.github import (
     people,
     pull_status,
     pulls,
+    push,
     quota,
     signing,
     snapshot,
@@ -665,10 +667,12 @@ async def act(
     pull: Pull,
     scratch: Path,
     signer: Signer | None,
+    widen: Callable[[], AbstractAsyncContextManager[GitHubClient]] | None = None,
 ) -> tuple[str, str | None, list[str], str]:
     """Steps 3 to 6 of the module docstring: `(outcome, merge sha, conflicting paths, migration note)`; a merged or
     stale outcome has its row written already (`_merged`), a `QUIET` one (step 4a) gets none, a `FINDINGS` one
-    (step 4b) is never merged."""
+    (step 4b) is never merged. A company account's App makes and switches to a merge that brings a change below
+    `.github/workflows/` (the base since the merge base, `push.app_widens`) with `widen`'s client."""
     env: SessionEnv = deliverer.env
     marker = await _marker(env, session.id)
     head = await merge_base.tree_files(client, item.repo, pull.head_sha)
@@ -710,9 +714,16 @@ async def act(
         keeper_migrations.apply, plan, found.result, found.b, found.store
     )
     told = keeper_migrations.note(plan, pull.base_ref, merged=True, edited=edited, done=done, left=left)
-    sha = await merge_commit(client, item.repo, pull, found, signer, migrations=told)
-    outcome = await _merged(deliverer, session, item, client=client, pull=pull, found=found, sha=sha, marker=marker)
-    return outcome, sha, [], told
+
+    async def merged(writer: GitHubClient) -> tuple[str, str | None, list[str], str]:
+        sha = await merge_commit(writer, item.repo, pull, found, signer, migrations=told)
+        outcome = await _merged(deliverer, session, item, client=writer, pull=pull, found=found, sha=sha, marker=marker)
+        return outcome, sha, [], told
+
+    if widen is not None and await push.app_widens(client, item.repo, pull.head_sha, pull.base_sha):
+        async with widen() as wide:  # the App's token with `workflows: write` (ADR-681 section 2)
+            return await merged(wide)
+    return await merged(client)
 
 
 async def _merged(
@@ -1021,7 +1032,12 @@ async def keep(deliverer: Any, item: Candidate) -> str | None:
             if item.fork:
                 return await watch(deliverer, session, item, client)
             signer = await signer_of(env, operation, data)
-            return await _keep(deliverer, session, item, client, Round(settings, signer))
+            scoped = operation.on(item.repo)
+
+            def widen() -> AbstractAsyncContextManager[GitHubClient]:
+                return ops.widened_client(env.context, scoped, data, "workflows")
+
+            return await _keep(deliverer, session, item, client, Round(settings, signer, widen))
     except ops.NotConnected:
         raise Skip("not_connected") from None
     finally:
@@ -1123,6 +1139,9 @@ class Round:
 
     settings: WorkgroupSettings
     signer: Signer | None
+    widen: Callable[[], AbstractAsyncContextManager[GitHubClient]] | None = None
+    """A client of the round's identity whose company App token holds `workflows: write` (`ops.widened_client`), for
+    a merge that brings a change below `.github/workflows/` (ADR-681 section 2)."""
 
 
 async def unnotified(conn: AsyncConnection[Any], item: Candidate) -> tuple[str, Row] | None:
@@ -1248,7 +1267,7 @@ async def _keep(
     scratch = await bulkio.run(snapshot.fresh, env.context, name)
     try:
         outcome, sha, paths, migrations = await act(
-            deliverer, session, item, client=client, pull=pull, scratch=scratch, signer=about.signer
+            deliverer, session, item, client=client, pull=pull, scratch=scratch, signer=about.signer, widen=about.widen
         )
     finally:
         await bulkio.run(snapshot.remove, env.context, name)

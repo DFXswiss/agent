@@ -18,7 +18,9 @@
   in the merge gate of agent CI on this device (`ci.tasks.gated`, off by default, spec 16 section 18.5) also needs
   the checks of `head_sha` `success` (`rights_denied` otherwise), whatever the workgroup's criteria say. GitHub's
   refusals are passed on: `405` (not mergeable by GitHub's own rules - protection, required reviews or checks,
-  conflicts) is `rights_denied` with GitHub's message, `409` (the head moved) `merge_outdated`.
+  conflicts) is `rights_denied` with GitHub's message, `409` (the head moved) `merge_outdated`. A company account's
+  GitHub App merges a pull request whose changes reach below `.github/workflows/` with a token that holds
+  `workflows: write` (`_app_widens`, `ops.widened_client`, ADR-681 section 2).
 - `github.push` (`guarded_push`): with any merge rule of the workgroup a push onto the repository's default branch is
   refused (`branch_protected`): the default branch changes only through `github.merge`, so the rules cannot be bypassed.
 """
@@ -285,6 +287,16 @@ async def merge_check(request: PrecheckRequest) -> PrecheckResult:
     return PrecheckResult()
 
 
+async def _app_widens(github: GitHubClient, repo: str, number: int, head_sha: str) -> bool:
+    """Whether a company account's App merges a pull request whose changes reach below `.github/workflows/` (GitHub
+    refuses that merge without `workflows: write`, ADR-681 section 2): its base ref (`GET /repos/{r}/pulls/{n}`) to
+    the head (`push.workflows_between`). No request for any other client."""
+    if github.company_app is None:
+        return False
+    base = ops.obj(ops.obj((await github.request("GET", f"/repos/{repo}/pulls/{number}")).data).get("base")).get("ref")
+    return await push.workflows_between(github, repo, base if isinstance(base, str) and base else None, head_sha)
+
+
 async def merge(ctx: OperationContext, github: GitHubClient) -> dict[str, Any]:
     async with store_session(ctx.context.pool) as conn:
         current = await workgroup_settings.load(conn, ctx.env.storage_key, ctx.operation.wg_id)
@@ -299,8 +311,13 @@ async def merge(ctx: OperationContext, github: GitHubClient) -> dict[str, Any]:
     )
     repo, number = str(ctx.params["repo"]), int(ctx.params["number"])
     body = {"sha": str(ctx.params["head_sha"]).lower(), "merge_method": str(ctx.params.get("method", "merge"))}
+    path = f"/repos/{repo}/pulls/{number}/merge"
     try:
-        answer = await github.request("PUT", f"/repos/{repo}/pulls/{number}/merge", body=body)
+        if await _app_widens(github, repo, number, body["sha"]):  # a company account's App: `workflows` (ADR-681)
+            async with ops.widened_client(ctx.context, ctx.operation, ctx.data, "workflows") as wide:
+                answer = await wide.request("PUT", path, body=body)
+        else:
+            answer = await github.request("PUT", path, body=body)
     except GitHubError as error:
         if error.status == 405:
             raise OperationFailed("rights_denied", message=REFUSED) from None

@@ -54,7 +54,8 @@ Routes (`ROUTES`, the REST subset the runner uses, 05-runner.md §11.4 and §12.
   ``signature`` makes the bot author and committer (``<bot id>+<slug>[bot]@users.noreply.github.com``) and is
   verified ``valid`` (signed by GitHub; the double stores the commit object without GitHub's ``gpgsig`` and names its
   signature only in ``verification``); with a custom author or committer it stays ``unsigned``. A ref update (or a
-  new ref) with it to a commit that changes ``.github/workflows/`` needs ``workflows: write`` (``403`` otherwise).
+  new ref) with it to a commit that changes ``.github/workflows/``, and a merge of a pull request whose changes reach
+  there, need ``workflows: write`` (``403`` otherwise).
   ``GET /users/{login}`` answers the public profile of any seeded account (a bot with ``type: Bot``; an unknown login
   ``404``), also without a credential, as GitHub does (`PUBLIC_ROUTES`: the only route that takes no credential; an
   unknown or revoked credential stays ``401``).
@@ -1493,8 +1494,9 @@ class _Handler(DoubleHandler):
 
     def _workflow_gate(self, call: Call, old: str | None, new: str) -> None:
         """An installation token without ``workflows: write`` may not move a ref to a commit that changes a file below
-        ``.github/workflows/`` against `old` (the default branch's tip for a new ref): ``403`` as GitHub refuses an
-        App's workflow change (ADR-681)."""
+        ``.github/workflows/`` against `old` (the default branch's tip for a new ref), nor merge a pull request whose
+        changes since its merge base do (`old` the base tip, `new` the head): ``403`` as GitHub refuses an App's
+        workflow change (ADR-681)."""
         token = call.the_token
         if token.kind != "installation" or token.grants("workflows"):
             return
@@ -1847,6 +1849,7 @@ class _Handler(DoubleHandler):
         expected = body.get("sha")
         if expected is not None and expected != head:
             raise Reply(409, render.error_body(409, "Head branch was modified. Review and try the merge again."))
+        self._workflow_gate(call, base, head)  # an App's merge of workflow changes needs `workflows` (ADR-681)
         world = self.double.world
         when = world.stamp()
         signature = Signature(call.the_user.name or call.the_user.login, noreply_email(call.the_user), when)

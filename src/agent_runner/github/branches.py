@@ -11,6 +11,9 @@ An identity that may only read the repository creates the branch in its fork (th
 `from` is resolved in the repository, the fork is created when it has none yet (`fork.ensure`), a `from` that names a
 branch is brought to the repository's state in the fork first (`fork.sync`, merge-upstream), and the branch is created
 in the fork at the repository's commit. The result names the fork (`fork`).
+
+A company account's GitHub App (ADR-681 section 2) creates a branch whose files below `.github/workflows/` differ from
+the default branch with a token that holds `workflows: write` (`push.app_widens_new_ref`, `ops.widened_client`).
 """
 
 from __future__ import annotations
@@ -18,7 +21,7 @@ from __future__ import annotations
 from typing import Any
 from urllib.parse import quote
 
-from agent_runner.github import fork, ops
+from agent_runner.github import fork, ops, push
 from agent_runner.github.client import GitHubClient, GitHubError
 from agent_runner.operations.extensions import OperationContext, OperationFailed
 from agent_runner.operations.rules import FULL_SHA_RE, SHA_RE
@@ -59,7 +62,11 @@ async def create_branch(ctx: OperationContext, client: GitHubClient) -> dict[str
             await fork.sync(client, target, source)
     body = {"ref": f"refs/heads/{branch}", "sha": sha}
     try:
-        await client.request("POST", f"/repos/{target}/git/refs", body=body)
+        if await push.app_widens_new_ref(client, target, sha):  # a company account's App: `workflows` (ADR-681)
+            async with ops.widened_client(ctx.context, ctx.operation, ctx.data, "workflows") as wide:
+                await wide.request("POST", f"/repos/{target}/git/refs", body=body)
+        else:
+            await client.request("POST", f"/repos/{target}/git/refs", body=body)
     except GitHubError as error:
         exists = error.kind == "conflict" or (error.kind == "unprocessable" and EXISTS_TEXT in error.message.lower())
         if not exists:

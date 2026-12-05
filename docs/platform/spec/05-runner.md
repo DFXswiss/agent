@@ -2487,8 +2487,11 @@ Pipeline for every `request_operation`:
    permission set) through `POST /app/installations/{id}/access_tokens {repositories: [<name>], permissions}`: the
    permissions of the operation's type (reads `contents`, `pull_requests`, `issues`, `metadata` read; branch writes
    `contents` write; pull requests, comments `pull_requests`/`issues` write; `github.get_checks` also `checks` and
-   `statuses` read; `workflows` write only for a commit or push that changes `.github/workflows/`), narrowed to what the
-   installation grants. Tokens live in the daemon's memory only and are renewed 5 minutes before they expire; a `401`
+   `statuses` read; `workflows` write only for a move of a ref that changes `.github/workflows/` - a commit, a push, a
+   new branch, a merge of a pull request, the forced move of a rebase and the branch keeper's merge, each decided with
+   `push.workflows_between` and opened with `ops.widened_client`), narrowed to what the installation grants. A read of
+   another repository than the operation's, and a background read of several repositories, opens one client per
+   repository (`ops.on_repo`). Tokens live in the daemon's memory only and are renewed 5 minutes before they expire; a `401`
    drops one; uses of one token key wait for each other while it is minted, uses of other keys never do. The branch
    keeper merges with an App without author, committer and signature (GitHub signs), and a retried `github.rebase`
    of an App takes the commits an earlier attempt wrote onto the branch (by parent, tree and message). The scope (type and `repo`) comes from the operation each client is opened for (`ops.client_of`,

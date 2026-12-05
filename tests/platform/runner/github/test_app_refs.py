@@ -1,0 +1,213 @@
+"""U-RUN-github (ADR-681 section 2): every move of a ref by a company account's GitHub App asks for `workflows: write`
+exactly when the move brings a change below `.github/workflows/` - the branch keeper's merge of a base that changed a
+workflow, `github.merge` of a pull request that changes one, `github.create_branch` at a commit that differs there
+from the default branch and the forced move of `github.rebase` - and `github.rebase` of an App through the pipeline:
+the upstream read with a token of its own, and a retried attempt that takes the commits the earlier attempt wrote.
+Against the GitHub double, whose installation tokens are refused such moves without `workflows` (and with
+`workflows` granted to the installation here, unless a test says otherwise)."""
+
+from __future__ import annotations
+
+import copy
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+from agent_runner.github import keeper, ops, rebase
+from agent_runner.operations.extensions import OperationContext
+from agent_runner.sessions import records as session_records
+
+from ..credentials.identity_kit import choose
+from ..operations.kit import TASK, WG
+from .conftest import REPO, GitHub
+from .run10_kit import R10, run10
+from .run10_kit import world as run10_world
+from .test_app_pipeline import BOT, Kit, app_world
+from .test_keeper import MINE, THEIRS, guest, item, ready
+from .test_merge_base import advance, files_of, repo
+from .test_merge_base import world as keeper_base
+
+WORKFLOW = ".github/workflows/ci.yml"
+FORK = "octo-org/hello-fork"
+
+
+def with_app(data: dict[str, Any], *, workflows: bool = True, extra: tuple[str, ...] = ()) -> dict[str, Any]:
+    """`data` with the organization's App installed for `hello` (and `extra`), granted `workflows` unless told not."""
+    found = app_world({"workflows": "write"} if workflows else None)
+    installation = {**found["installations"][-1], "repositories": [REPO, *extra]}
+    return {**data, "apps": found["apps"], "installations": [*data["installations"], installation]}
+
+
+def minted(github: GitHub) -> list[dict[str, Any]]:
+    """The bodies of the App's access-token requests (installation 41)."""
+    records = github.double.journal.records()
+    return [r["body"] or {} for r in records if r["path"] == "/app/installations/41/access_tokens"]
+
+
+def asked_workflows(github: GitHub) -> bool:
+    return any(body.get("permissions", {}).get("workflows") == "write" for body in minted(github))
+
+
+# --- the branch keeper -------------------------------------------------------------------------------------
+
+
+def test_the_keepers_merge_of_a_base_that_changed_a_workflow_asks_for_workflows(
+    store_dsn: str, start_github: Any, tmp_path: Path
+) -> None:
+    """The base took the branch's migration number (the keeper merges) and changed a workflow: the App's merge commit
+    and the move of the branch use a token with `workflows: write`; the commit is GitHub's, the bot's, with the person
+    as co-author."""
+    github = start_github(world=with_app(keeper_base(**{MINE: "CREATE TABLE mine ();\n"})))
+    advance(github, "main", {**THEIRS, WORKFLOW: "on: push\n"})
+    files = guest(tmp_path)
+
+    async def body(r: R10) -> None:
+        kit = Kit(r)
+        company = await kit.company()
+        sid, deliverer = await ready(r)
+        await choose(kit.env.pool, defaults=[("wg", WG, company)], session_id=sid, task_id=TASK)
+        assert await keeper.keep(deliverer, item(sid)) == keeper.MERGED
+        merged = repo(github).refs["refs/heads/feature"]
+        made = repo(github).objects.commit(merged)
+        assert (made.author.name, made.committer.name) == (BOT, BOT)
+        assert made.message.endswith("Co-authored-by: octo-user <101+octo-user@users.noreply.github.com>\n")
+        assert files_of(github, merged)[WORKFLOW][1] == b"on: push\n"
+        verification = repo(github).verification(merged)
+        assert (verification.verified, verification.reason) == (True, "valid")
+
+    run10(store_dsn, github, tmp_path, body, guest=files)
+    assert asked_workflows(github)
+
+
+def test_the_keepers_merge_without_a_workflow_change_asks_for_no_workflows(
+    store_dsn: str, start_github: Any, tmp_path: Path
+) -> None:
+    github = start_github(world=with_app(keeper_base(**{MINE: "CREATE TABLE mine ();\n"})))
+    advance(github, "main", THEIRS)
+    files = guest(tmp_path)
+
+    async def body(r: R10) -> None:
+        kit = Kit(r)
+        company = await kit.company()
+        sid, deliverer = await ready(r)
+        await choose(kit.env.pool, defaults=[("wg", WG, company)], session_id=sid, task_id=TASK)
+        assert await keeper.keep(deliverer, item(sid)) == keeper.MERGED
+
+    run10(store_dsn, github, tmp_path, body, guest=files)
+    assert not asked_workflows(github)
+
+
+# --- github.merge ------------------------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("workflows", [True, False])
+def test_an_apps_merge_of_a_workflow_change_asks_for_workflows(
+    store_dsn: str, start_github: Any, tmp_path: Path, workflows: bool
+) -> None:
+    """Pull request #1 changes a workflow: the App merges it with `workflows: write`; an installation that does not
+    grant it is refused by GitHub (the merge fails, nothing is merged)."""
+    github = start_github(world=with_app(run10_world(), workflows=workflows))
+    head = advance(github, "feature", {WORKFLOW: "on: push\n"})
+
+    async def body(r: R10) -> None:
+        kit = Kit(r)
+        company = await kit.company()
+        await r.ok.settings([REPO], protected=[])
+        sid = await kit.started()
+        op = await r.run(sid, "github.merge", {"repo": REPO, "number": 1, "head_sha": head, "github_identity": company})
+        if workflows:
+            assert op.state == "succeeded", op.answer
+            assert repo(github).pulls[1].state == "closed"
+        else:
+            assert (op.state, op.error_code) == ("failed", "upstream_error")
+            assert repo(github).pulls[1].state == "open"
+
+    run10(store_dsn, github, tmp_path, body)
+    assert asked_workflows(github) is workflows
+
+
+def test_an_apps_merge_without_a_workflow_change_asks_for_no_workflows(
+    store_dsn: str, start_github: Any, tmp_path: Path
+) -> None:
+    github = start_github(world=with_app(run10_world()))
+    head = repo(github).refs["refs/heads/feature"]
+
+    async def body(r: R10) -> None:
+        kit = Kit(r)
+        company = await kit.company()
+        await r.ok.settings([REPO], protected=[])
+        sid = await kit.started()
+        op = await r.run(sid, "github.merge", {"repo": REPO, "number": 1, "head_sha": head, "github_identity": company})
+        assert op.state == "succeeded", op.answer
+
+    run10(store_dsn, github, tmp_path, body)
+    assert not asked_workflows(github)
+
+
+# --- github.rebase and github.create_branch of an App --------------------------------------------------------
+
+
+def fork_world() -> dict[str, Any]:
+    """The RUN-10 world with the organization's fork `octo-org/hello-fork` of `hello`; the App reaches both."""
+    data = copy.deepcopy(run10_world())
+    data["repositories"].append({"full_name": FORK, "fork_of": REPO})
+    return with_app(data, extra=(FORK,))
+
+
+def ok(op: Any) -> dict[str, Any]:
+    assert op.state == "succeeded", op.answer
+    assert op.result is not None
+    result: dict[str, Any] = op.result
+    return result
+
+
+def test_an_apps_rebase_reads_the_upstream_moves_with_workflows_and_a_retry_takes_its_commits(
+    store_dsn: str, start_github: Any, tmp_path: Path
+) -> None:
+    github = start_github(world=fork_world())
+
+    async def body(r: R10) -> None:
+        kit = Kit(r)
+        company = await kit.company()
+        sid = await kit.started()
+        named = {"github_identity": company}
+        ok(await r.run(sid, "github.create_branch", {"repo": FORK, "branch": "work", "from": "main", **named}))
+        assert ok(await r.run(sid, "github.checkout", {"repo": FORK, **named}))
+        root = r.guest.work(sid) / "repos" / "octo-org" / "hello-fork"
+        (root / "README.md").write_text("changed in the fork\n")
+        made = ok(await r.run(sid, "github.commit", {"repo": FORK, "branch": "work", "message": "Change.", **named}))
+        mine = made["commit_sha"]
+        ok(await r.run(sid, "github.push", {"repo": FORK, "branch": "work", "commit_sha": mine, **named}))
+        tip = advance(github, "main", {WORKFLOW: "on: push\n"})  # the upstream changed a workflow
+        params = {"repo": FORK, "branch": "work", "onto": "main", **named}
+        op = await r.run(sid, "github.rebase", params)
+        first = ok(op)
+        assert (first["old_sha"], first["base_sha"], first["commits"], first["up_to_date"]) == (mine, tip, 1, False)
+        fork_repo: Any = github.double.world.repo("octo-org", "hello-fork")
+        new = fork_repo.refs["refs/heads/work"]
+        assert new == first["new_sha"] != mine
+        made_again = fork_repo.objects.commit(new)
+        assert (made_again.author.name, made_again.parents) == (BOT, (tip,))
+        assert first["written"] == [{"sha": new, "verification": {"verified": True, "reason": "valid"}}]
+        # a retried attempt (its answer was lost after the branch moved): the same commits, the branch not moved again
+        assert op.checked is not None
+        async with kit.env.pool.connection() as conn:
+            local = await session_records.get(conn, sid)
+        assert local is not None
+        ctx = OperationContext(kit.env.context, op, local, op.params, op.checked["data"], 2, kit.env)
+        async with ops.data_client(ctx.context, ctx.operation, ctx.data) as client:
+            again = await rebase.rebase(ctx, client)
+        assert (again["new_sha"], again["commits"]) == (new, 1)
+        assert fork_repo.refs["refs/heads/work"] == new
+        # a branch at the rebased line differs from the fork's default branch in a workflow: created with workflows
+        ok(await r.run(sid, "github.create_branch", {"repo": FORK, "branch": "copy", "from": "work", **named}))
+        assert fork_repo.refs["refs/heads/copy"] == new
+
+    run10(store_dsn, github, tmp_path, body, allowed=(REPO, FORK))
+    paths = github.paths()
+    assert f"GET /repos/{REPO}/git/ref/heads/main" in paths  # the upstream's tip, read with a token of the upstream
+    assert asked_workflows(github)
+    narrowed = [body.get("repositories") for body in minted(github)]
+    assert ["hello"] in narrowed
+    assert ["hello-fork"] in narrowed

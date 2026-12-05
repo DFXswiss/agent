@@ -152,6 +152,42 @@ async def app_installation_lists(
     return lists
 
 
+READS = "github.get_pull_request"
+"""A reading type: the read permissions of a company account's App token (`app.READ`)."""
+
+
+class OnRepo:
+    """An operation (or a stand-in of a background read) scoped to one repository: `params` names only `repo`, `type`
+    is the operation's unless given; every other attribute is the operation's (`on_repo`)."""
+
+    def __init__(self, operation: Any, repo: str, op_type: str | None = None) -> None:
+        self._operation = operation
+        self.params = {"repo": repo}
+        self.type = op_type if op_type is not None else getattr(operation, "type", None)
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(self._operation, name)
+
+
+def on_repo(operation: Any, repo: str, op_type: str | None = None) -> Any:
+    """`operation` scoped to `repo` (`OnRepo`): a client opened for it holds a company account's App token for exactly
+    that repository (`app.scope_of`, ADR-681 section 2) - for reads of another repository than the operation's, and for
+    background reads of several repositories, one client per repository."""
+    return OnRepo(operation, repo, op_type)
+
+
+@asynccontextmanager
+async def widened_client(
+    context: Any, operation: Any, data: Mapping[str, Any], *names: str
+) -> AsyncIterator[GitHubClient]:
+    """The client of `data_client` with the App token's scope widened by `write` permissions (`app.widened`, ADR-681
+    section 2): a company account's App opens a token that holds them for the block (for a ref move that changes
+    `.github/workflows/`, `push.workflows_between`); any other connection opens as `data_client`."""
+    with app.widened(*names):
+        async with data_client(context, operation, data) as client:
+            yield client
+
+
 @asynccontextmanager
 async def actor_client(context: Any, operation: Operation) -> AsyncIterator[GitHubClient]:
     try:
