@@ -1374,6 +1374,9 @@ Each transition carries the device timestamp; the hub stores its receive time.
 4. `prompt_accepted` from the hook → `working`; `prompt_delivery` row `accepted`.
 Prompts for a session are delivered strictly in event order. A prompt for a `working` main session is registered with
 the guest at once and typed when the turn ends (step 1 waits for it); the next one waits for its acceptance.
+A session the device released or cut for a move (§6.7) is `stopping` with `device_short` before the decision's locks
+are let go: the Deliverer refuses it like every ending session, so no prompt is handed over after the decision; the hub
+holds the task's new prompts back meanwhile and the next main session takes them (03-api.md §4.6.3).
 
 **Instruction waiting (2026-12-02).** A turn can last hours (the agent polls test runs and waits for subagents), and
 instructions that waited for its end never arrived, an explicit stop among them. The runner therefore hands the head
@@ -1492,7 +1495,8 @@ the pool whose binding ended, and for any other access. Deltas of different subs
 - Failure reasons: the closed list `contracts/enums/session-failure-reasons.json` (`03-api.md` §11):
   `model_access_unavailable`, `vm_start_failed`, `guest_unreachable`, `sandbox_failed`, `agent_start_failed`,
   `agent_exited`, `prompt_refused`, `delivery_failed`, `device_offline`, `device_shutdown`, `capacity_exhausted`,
-  `runtime_exceeded`, `budget_exceeded`, `oom`, `unassigned`.
+  `runtime_exceeded`, `budget_exceeded`, `oom`, `unassigned`; `device_short` only as the reason of the `stopping` and
+  `stopped` of a session the device released or cut for a move (§6.7), never of a `failed`.
 
 ### 6.4 Capture
 
@@ -1610,7 +1614,13 @@ the pool whose binding ended, and for any other access. Deltas of different subs
   after a failure of its own (ADR-371) names the session whose turn was interrupted as `from_session` as well, also
   through a chain of attempts that delivered nothing; when that is not its `resume_from` (the attempt before it), the
   restore waits for the final checkpoint of `resume_from` as for any source and writes no failover sentence - the
-  entry then only hands the interrupted instruction over. A routing that cannot take effect is logged once
+  entry then only hands the interrupted instruction over. An entry with `cut: true` (ADR-631 §6 step 4, §6.7) names a
+  session whose waiting turn its device cut for a move and ended `stopped` with `device_short`: the accepted row of the
+  cut prompt is reopened for the next session as above - also when it runs on the same device -, but the restore
+  waits for the final checkpoint of `from_session` as for any source (that device uploaded it), and its `note` says
+  that the conversation continues on a VM of another device because the device it ran on had no room for its work VM
+  (on the same device: after its waiting turn was ended to move it to a device with room), that nothing of that turn
+  ran outside the platform and that its instruction is repeated next. A routing that cannot take effect is logged once
   (`route_elsewhere`, `route_waiting`) and repeated with every reconcile; every write of the delivery names the
   session it acts for.
 - Lost VMs after a restart (ADR-087 §3.7): once the startup reconciliation of the VM area ran, the task `guestlink`
@@ -1638,6 +1648,63 @@ the pool whose binding ended, and for any other access. Deltas of different subs
   operations would use (ADR-078), and reports the ended ones to `POST /v1/device/pr-outcomes`; the hub's answer per
   task (`runner.pr_outcome.task_state`) ends the reports of a completed or closed task. The first rounds after the
   update reach every pull request the device ever registered (the one-time catch-up).
+
+### 6.7 Release and cut: a task moves off a device short of room (ADR-631)
+
+Until ADR-631 everything of a task stayed on the device of its main session except after a device failure (ADR-087).
+The hub now also moves a task off a device that works but is short of room while another device has room (03-api.md
+§4.6.2, §4.6.3, §4.6.5). Only while the hub sends `capacity_move` in the device state (it does so behind
+`AGENT_HUB_CAPACITY_MOVE=1`, off until implementation step 5 of ADR-631 is merged); before that the runner answers
+nothing and sends nothing of this section. The decision is `agent_runner.prompts.release`, reconcile step 62; the
+registry of what a move closes is `agent_runner.sessions.moving`.
+
+- **The request.** `release {reason: "device_short", within_s, cut, prompt_event_id?}` on a main session of the device
+  state; `prompt_event_id` exactly with `cut: true` (the queue prompt the hub will deliver again). Each request is
+  answered once with the outbox item `session_release {session_id, outcome, at}` (`releasing`, `cutting` with
+  `prompt_event_id`, or `busy`); a request for a session this daemon does not run, or one that is ending, gets no
+  answer (the hub's `RELEASE_TIMEOUT` ends it).
+- **The locks.** The device decides under, in this order, the `Deliverer.lock` of the main session, the `Turns.lock` of
+  every live subagent of the task and the per-VM lock of every work VM of the task (`WorkVms.vm_lock`), never under
+  `slot_lock`, and never waits: a lock that is held, or a start of the task in flight, is `busy` at once.
+- **Between turns** (`cut: false`): `releasing` only when, at that moment, `within_s` has not passed since this daemon
+  read the request; the main session is `idle` or `suspended` and not the main orchestrator's (§17.6); no terminal is
+  attached and none attached since the request was read (read without consuming the record `suspend_idle` reads); no
+  open delivery row and no prompt accepted since; no subagent of the task works, resumes, starts, has an instruction
+  waiting or accepted one since; the runner holds no continuation of the session (a credit or model pause, a due turn
+  retry: `kept_parents`); no operation of the task is open; no call, job (also one started with `wait_seconds` 0) or
+  start runs in the task's work VMs. Otherwise `busy`.
+- **The cut** (`cut: true`): the **gate** of the task closes first, without an `await` before it - every new work VM
+  or browser call (`Calls.spawn(..., refused=)`) and every new operation of the task's sessions is refused with the
+  message that the task is moving. Then `cutting` only when, besides `within_s`: the running turn of the main session
+  was started by exactly the queue prompt `prompt_event_id` (not a `platform_prompt`, not a `typed_prompt`, not a later
+  turn; after a restart of the daemon no turn is known, so none is cut) and waits for a work VM start of the task in
+  the queue; no call is in progress (`Calls.running`) and none that reached a VM began in the turn (the call answered
+  `starting` whose implicit start waits, `workvm_status`, `workvm_sync` and a call that failed before it reached a VM
+  aside; a browser action counts); no delivery row open and no other queue prompt handed over in the turn; no job in a
+  work VM of the task or of a subagent; no operation of the task's sessions since the turn began of a class other than
+  `read` (`contracts/ops/classes.json`) in any state but `rejected` and `denied`, also one held before its
+  registration - the waiting `workvm.request` or `browser.open` and those the gate refused aside; no other session of
+  the task works, resumes or starts; no terminal attached; no held continuation. Otherwise `busy`, and the gate opens
+  again.
+- **`releasing` / `cutting`.** Still under the locks: the task's sessions get the leaving mark (their work VM scopes take
+  no new call, job or start), the main session moves to `stopping` with `device_short` - the Deliverer refuses it,
+  `Turns` refuses its children, `PANE_STATES` has no `stopping`, so no prompt, instruction or typed turn starts after
+  the decision - and the item is written; then the locks are let go. After that, without any lock, a cut takes the
+  task's starts out of the queue (`WorkVms.withdraw`: an implicit start is cancelled, `_cancel_starts` may delete its
+  VM under that VM's lock; a `workvm.request` or `browser.open` ends `failed` with `device_short`; their places go to
+  the others) and interrupts the turn (`guest.control(..., "interrupt")`). The session then ends `stopped` with
+  `device_short` (`sessions.stop.stop_session`), its local subagents with it, its work VMs as `session_ended`, and its
+  final checkpoint is uploaded as at every end (§6.6). The `stopping` and the `stopped` of a cut session name `cut`
+  and `prompt_event_id` (also when the guest reports the end first), so the hub repeats the turn after a late answer
+  or a device failure right after the cut.
+- **The next session** is the hub's (03-api.md §4.6.3): on another device it restores the final checkpoint like every
+  follow-up (`resume_from`); after a cut its `failovers` entry carries `cut: true` and the restore waits for that
+  checkpoint and repeats the cut prompt (§6.6).
+- **A child on another device** (ADR-631 §7): §13. The parent's device cannot see its turn, so the hub keeps the
+  parent's task - no release, no cut - while such a child is listed in a state other than `idle`, `suspended` or
+  final, or has a routed instruction its device has not accepted yet.
+- **Test runs and CI checks of a short device** run on a device with room (13-work-vm.md §12.2a, 16-ci-runners.md
+  §18.1 step 5).
 
 ## 7. Terminal recording (ADR-016)
 
@@ -2547,7 +2614,11 @@ A new need of sessions is checked against this rule before a VM tool is offered 
   room for children is also kept when a new task is placed (§3.3.1).
 - Placed by the same rules as every other session (ADR-075 addendum 9, §3.3): its parent's VM is its first
   preference; full, not measured, of an older size or of an older golden, the child gets another VM of the workgroup
-  (running with room, restarted, or new), else it stays there with the logged reason. Its sandbox is new and its own
+  (running with room, restarted, or new), else it stays there with the logged reason. That is the choice within its
+  parent's device; the device itself is the hub's (ADR-631 §7, only with `AGENT_HUB_CAPACITY_MOVE=1`): the parent's
+  device while it is not short and has room for the child, else a device with room, else the parent's device as
+  before; a child in a task's dedicated VM (§3.10) always stays with its parent. A child placed on another device is
+  reached through the hub (a child on another device, below). Its sandbox is new and its own
   on any VM (own Unix user and workspace; its instructions, results, pings and reads go through the runner), so
   nothing ties it to its parent's VM. A resumed child stays on its own VM (it has no context checkpoint). New sandbox,
   `depth = parent.depth + 1`, `parent_session_id` set, same task. Model access as for the main

@@ -147,6 +147,25 @@ stays) and `interruption_ended_at` (its device was back before a move; interrupt
 `failover_of` (the lost session a successor continues), `redeliver_event_id` (the prompt a lost session hands to its
 successor again), `restore_object` (the checkpoint pinned for a successor).
 
+A task that moves off a device short of room (ADR-631, hub migration `0079_task_move_marks`; written only while the hub
+runs with `AGENT_HUB_CAPACITY_MOVE=1`, off until implementation step 5 is merged): on the main session the hub asks to
+release, the mark `release_requested` - `session.release_requested_at` (hub time of the request; not a state, the
+session keeps its state) and `release_closed_at` (cleared again on `busy`, without an answer within `RELEASE_TIMEOUT`,
+or at the end of the session; the mark is open while the first is set and the second is not), `release_target` (the
+device with room the hub chose, `ON DELETE SET NULL`), `release_cut` (the request cuts a turn that waits for a work VM,
+ADR-631 §6) with `release_event_id` (the queue prompt of that turn, set exactly with a cut; CHECK
+`session_release_mark`) and `release_outcome` (`releasing`, `cutting` or `busy`, the device's outbox item
+`session_release`); on the next main session a move created, `moved_from` (the released session, unique: at most one
+next session per release) and, after a cut, `failover_of` = the cut session, read as `session_row.cut`; on the task,
+`task.moved_at` (its newest move to another device: the cooldown `MOVE_COOLDOWN` of the job `capacity.rebalance`; a
+request answered `busy` or not answered starts none) and `task.move_after_turn` (set while a turn that could not be cut
+runs, ADR-631 §6 step 5). The reason with which the device ends a released session `stopping` and `stopped` is the
+session failure reason `device_short` (`contracts/enums/session-failure-reasons.json`), the reason of the request and
+of the audit row `task.moved` is `contracts/common.json#/$defs/move_reason`. A test run handed to a device with room
+(ADR-631 §8) is booked on the operation row (`operation.handed_to`, `handed_object`, `handed_mib`) and a handed CI check
+in `hub.ci_handover` (migration `0079_handed_runs`, implementation step 5); a child placed on another device keeps its
+instructions in `child_prompt` (migration `0079_child_prompts`, §2.5, implementation step 4).
+
 Platform recovery (HOT-51, ADR-371, migration `0059_session_recovery`): `session.recovery_of` (the failed main session
 the hub's automatic next attempt continues), `recovery_cause` (its failure reason, a session failure reason),
 `recovery_attempt` smallint (the number of the attempt in the row of automatic attempts since the last session a

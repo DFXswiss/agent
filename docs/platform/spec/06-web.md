@@ -821,11 +821,30 @@ main session (`core/sessions/failover.ts`; missing or malformed: nothing is show
 | Field | Shown (en / de) |
 |---|---|
 | `interrupted_at`, session not `stopped`/`failed` | warning box (`role="status"`) "Interrupted – the device has been unreachable since {time}. The task continues once the device is back or another suitable device can take it over." / "Unterbrochen – das Gerät ist seit {time} nicht erreichbar. …", with "Choose automatically" for writers while the task is pinned to the failed device |
-| `failover_of` | muted line "Continued on another device after a device failure (from the last saved checkpoint)" / "Nach einem Geräteausfall auf einem anderen Gerät fortgesetzt (Stand des letzten gesicherten Checkpoints)" |
+| `failover_of` without `cut: true` | muted line "Continued on another device after a device failure (from the last saved checkpoint)" / "Nach einem Geräteausfall auf einem anderen Gerät fortgesetzt (Stand des letzten gesicherten Checkpoints)" |
+| `failover_of` with `cut: true` (ADR-631 §6 step 4) | no device failure line: the session repeats a turn cut on a device short of room, and the move note below shows it |
 
 The Sessions tab marks a session `stopped` with `device_failed` "Cancelled because the device failed" / "Wegen
 Geräteausfall abgebrochen"; the error catalog has `device_failed` (session end reason, scheduling reason, operation
 error code).
+
+**A move off a device short of room** (ADR-631 §9; the hub writes it only with `AGENT_HUB_CAPACITY_MOVE=1`).
+No step before a move: the person is not asked. Afterwards `TaskMoveNote`, below the device failure notice, shows the
+newest audit row `task.moved {from_device, to_device, reason, cut}` of the task (`core/sessions/moves.ts`, read from
+`GET /v1/orgs/{org}/audit?action=task.moved&task=` like the model switch line, §5.1c: when the page opens, when the
+task or its main session changes state and after a reconnect; a row outside the contract is left out) while the
+session it names is the task's current main session, as a muted line (`role="status"`, `data-reason`, `data-cut`) with
+both devices named as the page names devices (`useDeviceNames`, the header's placement):
+
+| Row | Shown (en / de) |
+|---|---|
+| `cut: false` | "Moved to {to} because {from} had no room" / "Auf {to} verlegt, weil {from} keinen Platz hatte" |
+| `cut: true` | the same, followed by " – the turn that waited for a work VM is repeated there" / " – der Durchgang, der auf eine Arbeits-VM wartete, wird dort wiederholt" |
+| none readable, current main session with `failover_of` and `cut: true` | "Moved to a device with room because the previous device had no room – the turn that waited for a work VM is repeated there" / "Auf ein Gerät mit Platz verlegt, weil das vorige Gerät keinen Platz hatte – …" |
+
+Nothing is shown without a move. A move between turns without an undelivered prompt creates no session (03-api.md
+§4.6.3), so it shows only with the next session. The error catalog has `device_short` ("Moved to a device with room";
+session end reason, operation error code).
 
 ### 5.1c Model switch line (task page, KOR-50, [ADR-081](../adr/081-model-access-fallback-and-dfx-access-on-own-hardware.md) §5)
 

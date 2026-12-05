@@ -227,7 +227,7 @@ A requirement is done only when all listed tests pass in the hermetic suite (and
 | R-14.3 | [§13.3](../KONZEPT.md#k-13-3) | VM start < 10 s via golden image + warm pool, clone fallback. | ADR-009 | RUN | 05 | PERF-01, PERF-02 |
 | R-14.4 | [§13.4](../KONZEPT.md#k-13-4) | Claude Code + OpenRouter + DeepSeek compatible; costs from the stream; quotas via usage endpoint. | ADR-010, ADR-025 | RUN, GST | 05 | LIVE-01, LIVE-03, E2E-16 |
 | R-14.5 | [§13.5](../KONZEPT.md#k-13-5) | API contracts, formal rules, idempotency windows. | ADR-012 | all | 03 | CON-01, E2E-22 |
-| R-14.6 | [§13.6](../KONZEPT.md#k-13-6) | Device assignment, resource planning, offline/reconnect sync. | ADR-013, ADR-087 | HUB, RUN | 03 §4.6.2, §4.6.5, §6 | E2E-14, E2E-38, E2E-67 |
+| R-14.6 | [§13.6](../KONZEPT.md#k-13-6) | Device assignment, resource planning, offline/reconnect sync. | ADR-013, ADR-087, ADR-631 | HUB, RUN | 03 §4.6.2, §4.6.5, §6 | E2E-14, E2E-38, E2E-67 |
 | R-14.7 | [§13.7](../KONZEPT.md#k-13-7) | PR tables deferred. | ADR-014 | HUB | 02 | E2E-21 |
 
 ## R-15 Repositories

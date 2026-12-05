@@ -377,13 +377,30 @@ vm_slots_total < 0.1`. Such a runner (ADR-364) derives both counters from the by
 is really free now, and 0 while its CPU is over its bound - so that warning says that the host is really short as
 well, but not why; `vm_memory_used_mib` is the memory the host really uses. The metric of the same warning (alert
 rule, `08-monitoring.md`) is the runner's own.
+**Short and room (ADR-631 §1).** The scheduler places a *new* session; what a task already has stayed on its device
+until ADR-631. A device is **short** while its capacity warning is on and its VM start queue (VM-QUEUE,
+`hub.device_vm_queue`, not stale) holds a work start (kind `work`) that waits longer than `SLOW_QUEUE_SECONDS` (60 s);
+a device **has room for a task** when it is one of this scheduler's candidates for the task's main session (pin, keys
+including the owner's credential key, credit; an organization's own devices only for its tasks; each candidate is
+tested, not only the best), its capacity warning is off and its `memory_free_mib` covers the task's work VMs at their
+sizes (the newest `mem_limit_bytes` samples) plus everything **booked** there: every open `release_requested` mark
+whose target it is, every main session a move created there without a VM yet, every child placed there whose start
+its device has not reported, every handed test run and CI check that has not started. The room is computed before
+the global audit lock; under it only the bookings are read again and the mark or booking is written, so two hub
+processes never count the same room twice. With these terms the hub moves a task off a short device
+(§4.6.3, §4.6.5), places a new subagent on a device with room when its parent's device has none (§8.3,
+`child_elsewhere`) and hands a `test.run` or a CI check to a device with room (`13-work-vm.md` §12.2a). All of it
+only while the hub runs with `AGENT_HUB_CAPACITY_MOVE=1` (default off, until implementation step 5 of ADR-631 is
+merged); until ADR-626 is merged the terms are today's `capacity_low` and free RAM, behind one function.
 
 #### 4.6.3 Follow-up prompts
 
 The prompt is routed to the main session. Main session `idle` → device delivers it; `suspended` → device
 resumes (`claude --resume`) then delivers (when the session's VM is gone, the runner restores it from its newest
 checkpoint on another VM first); `stopping`/`stopped`/`failed`, or a closed task (reopened) → the hub creates a new
-main session (depth 0, same task) on the scheduler's device, **on any device of the workgroup**. That session
+main session (depth 0, same task) on the scheduler's device, **on any device of the workgroup** - except while a move
+releases the session (its mark is open, or it is `stopping` with `device_short`): then the prompt is held back and the
+session's end creates the next one on the device with room (below). That session
 **continues the same conversation** (ADR-072): its device state names `resume_from` = the task's previous main
 session once it had ended (a session refused for lack of capacity before it worked is skipped) and `context
 {object_id,session_id,created_at,size}` = the task's newest complete context checkpoint, unless a start from that
@@ -411,11 +428,39 @@ audit `session.context_fallback {reason}` (`context_missing`, `context_invalid`,
 
 Prompts a main session did not deliver before it ended `stopping`/`stopped` are carried over to the next main
 session of the task and delivered first, in event order; a `failed` session keeps them ("Retry" sends the newest
-prompt again), except that the hub's attempt after a refusal for lack of capacity (§4.6.2) takes them over. When
-the device itself ends the newest main session of an open task `stopped` after it delivered a prompt and prompts are
-still pending there, the hub creates the next main session at once, placed like a
+prompt again), except that the hub's attempt after a refusal for lack of capacity (§4.6.2) and the next session of a
+move (below) take them over. When the device itself ends the newest main session of an open task `stopped` after it
+delivered a prompt and prompts are still pending there, the hub creates the next main session at once, placed like a
 follow-up's, without a new prompt; after a user's "Stop" or on a closed task they wait for the next follow-up
 (KOR-11).
+
+**A task that moves off a device short of room (ADR-631 §§3, 4; only with `AGENT_HUB_CAPACITY_MOVE=1`).** A task whose
+device is short (§4.6.2) and whose main session is `idle` or `suspended` - no subagent turn, no open operation, not
+pinned, no dedicated Mac, not the main orchestrator's - while another device has room is released: the job
+`capacity.rebalance` (every 15 s, longest unused first, at most `REBALANCE_PER_ROUND` = 2 per short device and round,
+not again within `MOVE_COOLDOWN` = 30 min after a move) or at once a prompt to such a task sets the mark
+`release_requested` with the chosen target and lists `release {reason: "device_short", within_s: RELEASE_TIMEOUT,
+cut: false}` on the session in the device state (`RELEASE_TIMEOUT` 60 s). The device decides (`05-runner.md` §6.7)
+and answers once with the outbox item `session_release {session_id, outcome, at}`: `releasing` (it ends the session
+`stopping` and `stopped` with the reason `device_short` and uploads its final checkpoint) or `busy` (the session
+stays). **Held-back prompts:** while the mark is open, and while the session is `stopping` with `device_short`, a
+prompt is stored and routed to the session as always, but the hub sends no hint, lists it in no device's
+`pending_prompts` and creates no session for it (the branch that creates a new main session at once for an ending one
+is off for this case), and every operation registration of the task's sessions fails `503 unavailable` (§8.3). On
+`busy`, or without an answer within `RELEASE_TIMEOUT` plus the outbox's delivery window, the mark is cleared: the
+held-back prompts go to the session as today, operations are accepted again, the task stays and no cooldown starts.
+**Carry-over of a move:** every end of a released session - the device's `stopped`/`device_short`, the watchdog's
+`stalled` (§4.6.6), a device failure while it is `stopping` (§4.6.5), also a `releasing` or an end that arrives after
+the timeout - clears the mark and runs the same carry-over, extended: it creates the next main session whenever the
+carried list is not empty - the cut turn's prompt first (§4.6.5), then every undelivered prompt in event order -, also
+when the released session never delivered a prompt; it places it on the stored target after checking its room again,
+else on the next device with room, else through the scheduler; its first transition carries the reason
+`device_short`, `triggered_by` is the author of the first carried prompt, it is created after the end and after the
+last carried prompt (so `resume_from` names the released session and the restore waits for its final checkpoint), and
+a placement on another device writes the audit row `task.moved {from_device, to_device, reason, cut}` and starts the
+cooldown. At most one next session per release; none on a closed task or after a person's "Stop". Without a carried
+prompt no session is created: the task shows `idle` and its next follow-up creates the new main session as after any
+end by the device (`resume_from`).
 
 #### 4.6.4 Shared sessions: sender, triggered by, queue (KOR-46, ADR-083)
 
@@ -461,12 +506,37 @@ follow-up's, without a new prompt; after a user's "Stop" or on a closed task the
   the task's sessions there `stopped` (`device_failed`), ends their `accepted`/`executing` operations `failed`
   (`device_failed`, slot freed; `subagent.request`/`human.*` slots freed too) and creates the successor
   (`failover_of`, first transition `requested` with `device_failed`, pinned checkpoint), unless a user stopped the
-  session, it was `stopping`, or nothing is to be continued (idle, or a turn the user interrupted, with nothing
+  session, it was `stopping` (one `stopping` with `device_short`, released for a move, gets the next session of its
+  move instead, §4.6.3), or nothing is to be continued (idle, or a turn the user interrupted, with nothing
   pending). It takes the undelivered prompts and, for a running turn, first the last accepted prompt again (it can no
   longer be withdrawn: `409 conflict`). A restarted device that reports an interrupted main session `failed`
   (`device_shutdown`, `guest_unreachable`) gets the successor on any device, itself included.
 - **Lost device.** Its later transitions for the session are refused, its registrations denied (H1), its events
   stamped after the move refused (E7); it gets `reconcile` and finds the session no longer listed.
+- **A device short of room (ADR-631; only with `AGENT_HUB_CAPACITY_MOVE=1`).** A task also moves off a device that
+  works but is short (§4.6.2) while another device has room: between its turns through the release of §4.6.3, and in
+  the middle of a turn that waits for a work VM start by a **cut**. The cut is asked for only while the turn has had
+  no effect outside the platform: no operation of any session of the task other than of class `read` (the waiting
+  `workvm.request` or `browser.open` aside) was registered since the hub delivered the turn's prompt, in any state but
+  `rejected` and `denied` (the hub's pre-filter); no other session of the task has a turn running; and the device
+  confirms the rest by its own journal (no work VM call reached a VM, no browser action, no job, no operation not yet
+  handed to the hub, the turn was started by exactly that queue prompt). The hub lists `release {reason:
+  "device_short", within_s, cut: true, prompt_event_id}`; the device answers `cutting` (it ends the session
+  `stopping` and `stopped` with `device_short`, its waiting `workvm.request` or `browser.open` ends `failed` with
+  `device_short`, an implicit start is cancelled, the turn is interrupted, the final checkpoint uploaded) or `busy`.
+  The `stopping` and the `stopped` of a cut session and the answer `cutting` name `cut` and `prompt_event_id`; the hub
+  takes both from there, not from its mark, so a late answer and a device failure right after the `stopping` still
+  repeat the turn. **The repeat** is that of a failed device: the next main session (§4.6.3, carry-over of a move)
+  gets `prompt_event_id` again first (`redeliver_event_id`), `failover_of` = the cut session and
+  `session_row.cut: true`, and its device state entry `failovers {session_id, from_session, cancelled_runs, cut:
+  true}`: the runner reopens the accepted row of the cut prompt (also on the same device) and - unlike after a failed
+  device, which uploads none - waits for the final checkpoint of the cut session. Every place that reads
+  `failover_of` reads `cut` with it (the task view: a move, not a device failure; the next attempts of §4.6.2 and
+  §4.6.6 keep it). When the bound does not hold or the device answers `busy`, nothing is cut: the turn goes on, its
+  start waits as before, the task gets the mark `move_after_turn`, and as soon as its main session is `idle` the
+  release of §4.6.3 is sent at once, without cooldown. A subagent's waiting turn is never cut; a child on another
+  device that is listed in a state other than `idle`, `suspended` or final, or has an instruction not yet accepted,
+  keeps its task between turns and from a cut.
 
 #### 4.6.6 Failures of the platform and stalled transitional states (HOT-51, ADR-371)
 
@@ -1050,6 +1120,16 @@ request, plaintext) that does not resolve in the task's workgroup or allows more
 accepted request that named a `child_profile` stores its snapshot on the child and answers the child's effective
 profile as `child_profile` (`null` = every right); without one the answer has no such field and the child has its
 parent's rights.
+A task that moves (ADR-631, only while the hub runs with `AGENT_HUB_CAPACITY_MOVE=1`): while a release mark of the task's
+main session is open, or the session is `stopping` with `device_short` (§4.6.3), every registration of the task's
+sessions fails with `503 unavailable`, `detail.reason` `device_short` and `Retry-After` - nothing is stored (no
+`rejected` operation, the params event rolls back), the runner keeps the row and sends it again, and the bound of a
+cut (§4.6.5) never counts it. `subagent.request` accepted with `child_elsewhere: true`: the hub placed the child on
+another device with room (§4.6.2; `05-runner.md` §13), the requesting runner keeps a record of it instead of starting
+it (implementation step 4). `test.run` with `workspace_copy {object_id, memory_mib}` (the sealed copy of the workspace
+as an object of kind `workspace` of the session, and the RAM of the run's VM): the accepted answer names `handed_to`
+when the hub booked the run on a device with room, which runs it; without `handed_to` the copy is deleted and the run
+starts on the session's device (`13-work-vm.md` §12.2a, implementation step 5).
 
 ## 9. Operation types (formal rules)
 
@@ -1228,7 +1308,7 @@ of `agent_core.passkey.errors` (`client_data_invalid`, `challenge_mismatch`, `or
 `nonce_replayed`, `session_expired`, `unauthorized`. 403: `forbidden`, `last_admin`, `last_passkey`,
 `device_not_assigned`. 404: `not_found`, `invite_unknown`. 409: `id_conflict`, `event_conflict`, `seq_conflict`,
 `version_conflict`, `origin_seq_gap`, `origin_seq_conflict`, `no_device` (no longer answered, ADR-075), `already_assigned`, `rotation_required`, `placement_invalid`. 403 also: `placement_forbidden`.
-410: `invite_expired`. 413: `size_exceeded`, `quota_exceeded` (a context checkpoint over its quota, `detail.quota`, ADR-072 §6). 429: `rate_limited`. 503: `unavailable`. Additional: `platform_invite_required` (403), `platform_access_denied` (403), `no_device_available` (409), `invite_registered` (409, invitation already bound to another user), and every code of `04-crypto.md` §8 (e.g. `author_not_writer`, `invite_not_in_log`) with status 400 unless listed above. Delegated agent access (`11-agent-access.md` §4): `pairing_unknown` (404), `pairing_gesture_required` (403), `claim_invalid` (401); pairing from another computer (§5.4 there, ADR-072): `handover_required` (400), `handover_unexpected` (400). Own identity of the agent (ADR-082): `client_outdated` (409, the old confirmation form from a browser), `agent_batches_incomplete` (409, `detail.orgs` or the `CK` epoch in `detail.expected`), `agent_gen_mismatch` (409, the generation to sign in `detail.expected`); the orchestrator on platform hardware (ADR-082 §6): `orchestrator_unavailable` (409, `detail.reason` one of `not_main`, `analysis` (a session of an analysis task, ADR-097 §2), `not_private`, `not_platform`, `not_running`, `not_requested`); `forbidden` (403) with `detail.reason` `analysis` when the profile of an analysis task would be widened or cleared (ADR-097 §2). Client-only codes (never sent by the hub): `login_automation_failed`, `prf_missing`, `log_rollback`, `log_fork`, `platform_root_mismatch`, `pairing_mismatch`.
+410: `invite_expired`. 413: `size_exceeded`, `quota_exceeded` (a context checkpoint over its quota, `detail.quota`, ADR-072 §6). 429: `rate_limited`. 503: `unavailable` (with `detail.reason` `device_short` and `Retry-After` for an operation registration while its task moves, ADR-631, §8.3). Additional: `platform_invite_required` (403), `platform_access_denied` (403), `no_device_available` (409), `invite_registered` (409, invitation already bound to another user), and every code of `04-crypto.md` §8 (e.g. `author_not_writer`, `invite_not_in_log`) with status 400 unless listed above. Delegated agent access (`11-agent-access.md` §4): `pairing_unknown` (404), `pairing_gesture_required` (403), `claim_invalid` (401); pairing from another computer (§5.4 there, ADR-072): `handover_required` (400), `handover_unexpected` (400). Own identity of the agent (ADR-082): `client_outdated` (409, the old confirmation form from a browser), `agent_batches_incomplete` (409, `detail.orgs` or the `CK` epoch in `detail.expected`), `agent_gen_mismatch` (409, the generation to sign in `detail.expected`); the orchestrator on platform hardware (ADR-082 §6): `orchestrator_unavailable` (409, `detail.reason` one of `not_main`, `analysis` (a session of an analysis task, ADR-097 §2), `not_private`, `not_platform`, `not_running`, `not_requested`); `forbidden` (403) with `detail.reason` `analysis` when the profile of an analysis task would be widened or cleared (ADR-097 §2). Client-only codes (never sent by the hub): `login_automation_failed`, `prf_missing`, `log_rollback`, `log_fork`, `platform_root_mismatch`, `pairing_mismatch`.
 All enumerations of this section are closed lists in `contracts/enums/` (`error-codes.json`, `operation-error-codes.json`, `session-failure-reasons.json`); every document and implementation references them.
 Operation codes (in operation results): `unknown_type`, `params_invalid`, `repo_not_allowed`,
 `repo_not_accessible`, `branch_protected`, `branch_exists`, `non_fast_forward`, `path_invalid`, `secret_detected`,
@@ -1237,7 +1317,7 @@ Operation codes (in operation results): `unknown_type`, `params_invalid`, `repo_
 `model_access_unavailable`, `vm_start_failed`, `vm_set_aside` (the workgroup's VM was set aside after a failed restart
 and no replacement could be made, HOT-34), `guest_unreachable`, `sandbox_failed`, `agent_start_failed`,
 `agent_exited`, `prompt_refused`, `delivery_failed`, `device_offline`, `device_shutdown`, `capacity_exhausted`,
-`runtime_exceeded`, `budget_exceeded`, `credit_exhausted` (also a task's `scheduling` reason, `12-billing.md` §7), `oom`, `unassigned`, `stalled` (written by the hub's watchdog, §4.6.6). Additional operation codes: `tree_mismatch`, `no_changes`; `identity_forbidden` and `identity_unavailable` (KOR-47,
+`runtime_exceeded`, `budget_exceeded`, `credit_exhausted` (also a task's `scheduling` reason, `12-billing.md` §7), `oom`, `unassigned`, `stalled` (written by the hub's watchdog, §4.6.6), `device_short` (the device released the session so that its task moves to a device with room, `stopping` and `stopped`, never `failed`; ADR-631, §4.6.3; also the operation code with which a cut turn's waiting `workvm.request` ends). Additional operation codes: `tree_mismatch`, `no_changes`; `identity_forbidden` and `identity_unavailable` (KOR-47,
 ADR-078); `conflict_markers`, `conflicts_unresolved`, `merge_outdated`, `merge_pending`, `merge_unsupported`,
 `workspace_dirty` (KOR-48, ADR-084 §4); `mode_not_instructed`, `mode_needs` (KOR-75, ADR-098 §3). Additional: `identity_forbidden` (403, a GitHub identity the caller may not choose there; KOR-47); working modes (KOR-75, ADR-098 §3): `mode_needs` (409, `detail.modes`), `mode_needs_instruction` (403, an agent paired in a session).
 

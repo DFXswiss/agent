@@ -101,7 +101,9 @@ For every task whose newest main session is live on a failed device (interrupted
    cancelled_runs}` tells the runner not to wait for the final checkpoint of the lost session (it will not come;
    ADR-072 §7 would wait `CONTEXT_WAIT_SECONDS`). (Addendum 2026-12-04: the hub's attempts after a failure of its own,
    ADR-371, carry the same entry, also through a chain of attempts that delivered nothing; the restore skips the wait
-   only when `from_session` is the session the successor continues, `resume_from`.) The session notice says in one sentence that the session continues
+   only when `from_session` is the session the successor continues, `resume_from`. Addendum 2026-12-05, ADR-631: an
+   entry with `cut: true` names a session whose turn was cut on a device short of room; that device uploads the final
+   checkpoint, so the restore waits for it - see "Addendum: a device short of room" below.) The session notice says in one sentence that the session continues
    on another device after the device it ran on failed, the time of the checkpoint, that work after it may be lost,
    which test runs were cancelled, and that a work VM must be requested again. An attempt after a refused successor
    (ADR-049) keeps `failover_of` and the pinned checkpoint.
@@ -151,7 +153,8 @@ For every task whose newest main session is live on a failed device (interrupted
 - **Work VMs** (ADR-059) are not moved: the successor requests a new one when it needs one (the notice says so).
 
 ### 6. Interfaces (E-04)
-- `session_row`: `interrupted_at`, `failover_of`; `task_row` unchanged (state `scheduling`, reason `device_failed`).
+- `session_row`: `interrupted_at`, `failover_of` (since ADR-631 with `cut` beside it: a cut turn repeated after a
+  move, not a device failure); `task_row` unchanged (state `scheduling`, reason `device_failed`).
   Audit actions `session.interrupted`, `session.interruption_ended`. Enums: session end reason `device_failed`,
   scheduling reason `device_failed` with category `interrupted`, attention reason `device_failed`, operation error code
   `device_failed`. Device state: `failover_seconds` and `failovers`. Migration `0031_device_failure`.
@@ -183,3 +186,32 @@ For every task whose newest main session is live on a failed device (interrupted
   a live session the hub can no longer reach, not a step of the machine.
 - **Ending the session `failed`**: the task would show "Retry" and the attempt chain of ADR-049 would count it.
 - **A button "move now"**: not needed for the requirement; the deadline is a setting.
+
+## Addendum 2026-12-05: a device short of room (ADR-631)
+
+Until now a task moved off its device only when that device failed (§3); a device that worked but had no room kept
+every later session, subagent, work VM and test run of its tasks. ADR-631 (a task moves off a device that is short of
+room while another device has room) adds a second reason to move, with the same means where they fit:
+
+- **A task now also moves off a device that is short of room** while another device has room (ADR-631 §1: the device
+  is over its bound and a work start of its VM queue waits longer than 60 s; the other device is a candidate of §3.1
+  with room for the task's work VMs). Unlike §3 the device works and decides itself: the hub asks it to release the
+  task's main session (`release`, ADR-631 §3), and the device ends the session `stopped` with the reason `device_short`
+  - not `device_failed` - and uploads its final checkpoint, so nothing running is lost and no operation ends
+  `device_failed`. The hub's next session is created by the carry-over of KOR-11, extended (03-api.md §4.6.3), on the
+  device with room; audit `task.moved`. The candidates are those of §3.1 (an own device only within its organization,
+  the pin, the keys, the credit).
+- **A cut turn is repeated as after a failed device** (§3.4, §3.5): a turn that waits for a work VM start and has had
+  no effect outside the platform is cut by its device (ADR-631 §6); the next session takes the cut prompt again first
+  (`redeliver_event_id`), gets `failover_of` = the cut session with `cut: true` on the session row and on the
+  `failovers` entry, and the runner reopens the accepted row of that prompt as for a lost session - also on the same
+  device. The two differences: the restore waits for the final checkpoint of the cut session (the device uploaded
+  it; after a failed device it would not come), and every reader of `failover_of` reads `cut` with it, so the task view
+  names a move ("Moved to <device> because <device> had no room", 06-web.md §5.1b) and not a device failure. A turn
+  that had an effect outside the platform is never cut; the task moves right after its end. Nothing is done twice.
+- **A device failure during a release** (§3.3 "No successor … it was `stopping`"): a session `stopping` with
+  `device_short` is not left without a next session; its end by the failure runs the carry-over of the move, which
+  repeats a cut turn as well (03-api.md §4.6.5).
+
+All of it only while the hub runs with `AGENT_HUB_CAPACITY_MOVE=1`, which stays off until implementation step 5 of
+ADR-631 (test runs and CI checks on a device with room) is merged; until then this ADR is unchanged in effect.
