@@ -8,6 +8,11 @@ contracts/changes/ADR-631.md).
 - `ci_handovers_out`: the CI checks this device handed away, with their state and result, from which it answers the
   controller (`agent_hub.handover.checks.listing_out`).
 
+- `handed_runs_out`: the runs this device handed away that ended in the last hour, with the hub's state, error code
+  and result event (`agent_hub.handover.runs.listing_out`);
+- `handover_room: true` behind the gate: this device is short for a CI check and another device has room, so its
+  CI area may answer `capacity` with `fits` (`agent_hub.handover.target.room_hint`).
+
 Each is left out while empty, so an older runner and a device without handed work see no change.
 """
 
@@ -17,7 +22,7 @@ from collections.abc import Mapping
 from typing import Any
 
 from agent_hub.device.state import OMIT, Section, StateRequest
-from agent_hub.handover import checks, runs
+from agent_hub.handover import checks, runs, target
 
 
 def provide(request: StateRequest) -> Mapping[str, Any]:
@@ -25,7 +30,18 @@ def provide(request: StateRequest) -> Mapping[str, Any]:
     handed = runs.listing(request.connection, request.device_id)
     found = checks.listing(request.connection, request.device_id)
     away = checks.listing_out(request.connection, request.device_id)
-    return {"handed_runs": handed or OMIT, "ci_handovers": found or OMIT, "ci_handovers_out": away or OMIT}
+    ended = runs.listing_out(request.connection, request.device_id, request.now)
+    gate = runs.gate(request.config)
+    room = gate.enabled and target.room_hint(request.connection, request.device_id, request.now, gate.online_seconds)
+    return {
+        "handed_runs": handed or OMIT,
+        "ci_handovers": found or OMIT,
+        "ci_handovers_out": away or OMIT,
+        "handed_runs_out": ended or OMIT,
+        "handover_room": True if room else OMIT,
+    }
 
 
-SECTION = Section(fields=("handed_runs", "ci_handovers", "ci_handovers_out"), provide=provide)
+SECTION = Section(
+    fields=("handed_runs", "ci_handovers", "ci_handovers_out", "handed_runs_out", "handover_room"), provide=provide
+)

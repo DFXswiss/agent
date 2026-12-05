@@ -75,6 +75,8 @@ SECTION_FIELDS: Mapping[str, Callable[[], Any]] = {
     "handed_runs": lambda: OMIT,  # ADR-631 section 8: only while runs are handed to the device (`agent_hub.handover`)
     "ci_handovers": lambda: OMIT,  # ADR-631 section 8: only while CI checks are handed to the device
     "ci_handovers_out": lambda: OMIT,  # ADR-631 section 8: only while the device handed CI checks away
+    "handed_runs_out": lambda: OMIT,  # ADR-631 section 8: only while runs the device handed away ended lately
+    "handover_room": lambda: OMIT,  # ADR-631 section 8: only while a short device may hand a CI check over
 }
 """The fields sections provide, with the value of a field no area provides."""
 

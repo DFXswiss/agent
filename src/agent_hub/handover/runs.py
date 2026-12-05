@@ -23,7 +23,7 @@ pipeline fails one found `executing` (ADR-080), and the session's device reads t
 from __future__ import annotations
 
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import datetime, timedelta
 from typing import Any
 from uuid import UUID
 
@@ -87,12 +87,21 @@ def task_row(connection: Connection, task_id: UUID) -> TaskRow:
 
 
 def plan(
-    connection: Connection, chosen: Gate, task: TaskRow, device: UUID, *, memory_mib: int, now: datetime
+    connection: Connection,
+    chosen: Gate,
+    task: TaskRow,
+    device: UUID,
+    *,
+    memory_mib: int,
+    now: datetime,
+    kinds: frozenset[str] = frozenset({target.WORK}),
 ) -> target.Plan | None:
     """Step 2 of the module docstring: before the audit lock; None while the gate is off or the device not short."""
     if not chosen.enabled:
         return None
-    return target.plan(connection, task, device, need_mib=memory_mib, now=now, online_seconds=chosen.online_seconds)
+    return target.plan(
+        connection, task, device, need_mib=memory_mib, now=now, online_seconds=chosen.online_seconds, kinds=kinds
+    )
 
 
 def hand(
@@ -170,6 +179,31 @@ def listing(connection: Connection, device: UUID) -> list[dict[str, str]]:
             item["cancel"] = cancel
         found.append(item)
     return found
+
+
+OUT_KEEP = timedelta(hours=1)
+"""How long a handed run that ended is listed to its session's device in `handed_runs_out`."""
+
+
+def listing_out(connection: Connection, device: UUID, now: datetime) -> list[dict[str, Any]]:
+    """`handed_runs_out` of the session's device (`common.json#/$defs/handed_run_out`): the runs it handed away that
+    ended in the last `OUT_KEEP`, with the hub's final state, its error code and the result event the target named:
+    the device ends a run the hub ended itself and takes exactly the attested result."""
+    rows = connection.execute(
+        "SELECT id, state, error_code, result_event_id FROM hub.operation WHERE device_id = %s"
+        " AND handed_to IS NOT NULL AND state IN ('succeeded', 'failed', 'expired') AND finished_at > %s"
+        " ORDER BY finished_at, id",
+        (device, now - OUT_KEEP),
+    ).fetchall()
+    return [
+        {
+            "operation_id": str(row[0]),
+            "state": row[1],
+            "error_code": row[2],
+            "result_event_id": None if row[3] is None else str(row[3]),
+        }
+        for row in rows
+    ]
 
 
 def reporter(connection: Connection, operation: UUID, device: UUID) -> bool:

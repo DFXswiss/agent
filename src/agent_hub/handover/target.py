@@ -40,6 +40,10 @@ Connection = psycopg.Connection[Any]
 SLOW_QUEUE_SECONDS = 60
 """A work start that waits this long makes its device short (the runner's alarm `workvm_start_wait`)."""
 WORK = "work"
+CI_KINDS = frozenset({WORK, "ci"})
+"""The VM starts a CI check waits behind (VM-QUEUE kinds; a test run waits behind `work` only)."""
+HINT_MIB = 8192
+"""The free RAM of a device with room for the hint `handover_room` (a CI VM of size `standard`)."""
 
 
 @dataclass(frozen=True)
@@ -50,8 +54,12 @@ class Plan:
     candidates: tuple[tuple[UUID, Capacity], ...]
 
 
-def short(connection: Connection, device_id: UUID | str, now: datetime) -> bool:
-    """The device is short (module docstring); a device without a fresh queue is not."""
+def short(
+    connection: Connection, device_id: UUID | str, now: datetime, *, kinds: frozenset[str] = frozenset({WORK})
+) -> bool:
+    """The device is short (module docstring); a device without a fresh queue is not. `kinds` are the starts that
+    count: a test run waits behind work starts only; a CI check waits behind work and CI starts, since the admission
+    admits both kinds from one budget (`CI_KINDS`)."""
     row = connection.execute("SELECT capacity FROM hub.device WHERE id = %s", (device_id,)).fetchone()
     if row is None or not Capacity.of(row[0]).low:
         return False
@@ -60,7 +68,21 @@ def short(connection: Connection, device_id: UUID | str, now: datetime) -> bool:
     if queue is None or queue["stale"]:
         return False
     limit = now - timedelta(seconds=SLOW_QUEUE_SECONDS)
-    return any(entry["kind"] == WORK and parse_time(entry["since"]) < limit for entry in queue["entries"])
+    return any(entry["kind"] in kinds and parse_time(entry["since"]) < limit for entry in queue["entries"])
+
+
+def room_hint(connection: Connection, device_id: UUID, now: datetime, online_seconds: int) -> bool:
+    """`handover_room` of the device state: the device is short for a CI check (`CI_KINDS`) and another active
+    online device is not over its bound and has `HINT_MIB` free. A hint only: `checks.hand` still decides with the
+    owner's candidates and the bookings, and a refusal leaves the check queued at its controller."""
+    if not short(connection, device_id, now, kinds=CI_KINDS):
+        return False
+    rows = connection.execute(
+        "SELECT d.capacity FROM hub.device d JOIN hub.device_presence p ON p.device_id = d.id WHERE d.id <> %s"
+        " AND d.state = 'active' AND p.last_heartbeat_at > %s",
+        (device_id, now - timedelta(seconds=online_seconds)),
+    ).fetchall()
+    return any(not Capacity.of(row[0]).low and Capacity.of(row[0]).host_free_mib >= HINT_MIB for row in rows)
 
 
 def booked_mib(connection: Connection, device_id: UUID | str) -> int:
@@ -74,10 +96,17 @@ def booked_mib(connection: Connection, device_id: UUID | str) -> int:
 
 
 def plan(
-    connection: Connection, task: TaskRow, source: UUID, *, need_mib: int, now: datetime, online_seconds: int
+    connection: Connection,
+    task: TaskRow,
+    source: UUID,
+    *,
+    need_mib: int,
+    now: datetime,
+    online_seconds: int,
+    kinds: frozenset[str] = frozenset({WORK}),
 ) -> Plan | None:
     """The candidates with room for the run before any booking (no lock); None when the source is not short."""
-    if not short(connection, source, now):
+    if not short(connection, source, now, kinds=kinds):
         return None
     row = cast(
         tuple[str, UUID | None],

@@ -4574,7 +4574,7 @@
     },
     "ci_handover_out": {
       "type": "object",
-      "description": "a CI check this device handed to another device (ci.handover, ADR-631 section 8), for the controller's result: the target, the state (booked, running, ended with the result, gone - the target lost it in a restart, so the source answers the controller not_found) and the result once ended",
+      "description": "a CI check this device handed to another device (ci.handover, ADR-631 section 8), for the controller's result: the target, the state (booked, running, ended with the result, gone - the target lost it in a restart, so the source answers the controller not_found) and the result once ended; started_at: the hub time the target reported running (absent: it never started there, so the source may run a check that is gone itself)",
       "properties": {
         "handover_id": {
           "$ref": "#/$defs/uuid"
@@ -4600,6 +4600,9 @@
               "type": "null"
             }
           ]
+        },
+        "started_at": {
+          "$ref": "#/$defs/time"
         }
       },
       "required": [
@@ -4607,6 +4610,50 @@
         "target_id",
         "state",
         "result"
+      ],
+      "additionalProperties": false
+    },
+    "handed_run_out": {
+      "type": "object",
+      "description": "a test.run this device handed to another device that ended (ADR-631 section 8), listed for an hour after its end: the hub's final state, its error code and the operation.result event the target named; the device ends a run the hub ended itself and takes only the attested result",
+      "properties": {
+        "operation_id": {
+          "$ref": "#/$defs/uuid"
+        },
+        "state": {
+          "type": "string",
+          "enum": [
+            "succeeded",
+            "failed",
+            "expired"
+          ]
+        },
+        "error_code": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/operation_error_code"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "result_event_id": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/uuid"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "operation_id",
+        "state",
+        "error_code",
+        "result_event_id"
       ],
       "additionalProperties": false
     }

@@ -20,9 +20,11 @@ Every `poll_seconds` (`poll`), per repository of the configuration:
 
 Every `TICK_S` seconds (`advance`), for every check:
 
-- **queued**: started only while a CI VM of its size would start now (`capacity`, the device's admission): the
-  controller takes a check only for capacity it has (spec 16 section 6.6); otherwise it waits
-  (`agent_ci_checks_deferred_total`). Started (`check`, with a key of repository, pull request, head and name, so a
+- **queued**: started only while a CI VM of its size would start now (`capacity`, the device's admission) or the hub
+  hints that another device would take it now (`handover_room`, ADR-631 section 8): the controller takes a check
+  only for capacity there is (spec 16 section 6.6); otherwise it waits (`agent_ci_checks_deferred_total`). A check
+  the runner refuses with `handover_deferred` (the hub took no handover after all) stays queued the same way.
+  Started (`check`, with a key of repository, pull request, head and name, so a
   restarted controller joins a check that still runs), its status says "running".
 - **running**: `result`; once final, the status becomes `success` (`passed`), `failure` (`failed`, `timed_out`) or
   `error` (`cancelled`, `error`) with a short description (state, duration, counts of the summary) and the link of
@@ -58,7 +60,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Protocol
 
-from agent_runner.ci.area import Owner
+from agent_runner.ci.area import DEFERRED, Owner
 from agent_runner.ci.attribution import Attribution, Pulls, Refusal, attribute
 from agent_runner.ci.definition import PATH, Check, DefinitionError, parse
 from agent_runner.ci.github import GitHubUnavailable, Pull
@@ -450,6 +452,9 @@ class Controller:
         except LinkDown:
             return  # the runner is away: try again on the next tick
         except LinkRefused as refused:
+            if refused.code == DEFERRED:  # the hub would not take it now (ADR-631 section 8): still queued
+                self.metrics.deferred += 1
+                return
             self.metrics.failures[refused.code] += 1
             self.log(f"ci.check_refused number={head.number} check={check.name} code={refused.code}")
             await self._ended(head, run, {"state": "error", "reason": refused.code})

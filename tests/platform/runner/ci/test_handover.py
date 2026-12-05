@@ -35,6 +35,8 @@ class Handover:
         self.answers: dict[str, Mapping[str, Any] | None] = {}
         self.cancelled: list[tuple[str, str]] = []
         self.never: set[str] = set()
+        self.taking = True
+        self.hint = True
 
     async def hand(self, owner: HandedOwner, spec: Mapping[str, Any], archive: Path, memory_mib: int) -> str | None:
         self.handed.append((owner, spec, archive.read_bytes(), memory_mib))
@@ -44,7 +46,10 @@ class Handover:
         return self.answers.get(handover)
 
     def available(self) -> bool:
-        return self.target is not None
+        return self.taking
+
+    def room(self) -> bool:
+        return self.taking and self.hint
 
     def never_ran(self, handover: str) -> bool:
         return handover in self.never
@@ -134,30 +139,56 @@ def test_a_check_no_device_took_runs_here_after_all(world: World, spool: Path) -
     assert any(line.startswith("runner.ci check_taken_back") for line in world.logs)
 
 
-def test_a_check_without_a_device_with_room_runs_here(world: World, spool: Path) -> None:
+def test_a_refused_handover_defers_the_check_and_a_hub_without_handovers_keeps_it_here(
+    world: World, spool: Path
+) -> None:
     world.scripts[PASSING] = (TAIL, "exited", 0)
     handover = Handover(target=None)
 
     async def body(area: Area) -> str:
         await _full(area)
-
-        async def yes(_size: str, *, kind: str = "work") -> bool:
-            return True
-
+        assert (await area.handle("capacity", {"size": "standard"}))["fits"] is True  # the hub's hint
+        with pytest.raises(LinkRefused, match="handover_deferred"):  # the hub took none after all
+            await area.handle("check", request())
+        assert len(handover.handed) == 1
+        handover.hint = False
+        assert (await area.handle("capacity", {"size": "standard"}))["fits"] is False  # a probe again
+        handover.taking = False  # a hub without handovers: the check waits for this device's VM as before
         check_id = (await area.handle("check", request()))["check_id"]
         assert len(handover.handed) == 1
         task = area.checks[check_id].task
         assert task is not None
         await task
-        area.workvms.can_start = yes  # type: ignore[method-assign,assignment]
-        second = (await area.handle("check", request("lint")))["check_id"]
-        assert len(handover.handed) == 1  # a VM would start now: no handover
-        task = area.checks[second].task
-        assert task is not None
-        await task
         return str((await area.handle("result", {"check_id": check_id}))["state"])
 
     assert _run(world, body, spool=spool, handover=handover) == "passed"
+
+
+def test_a_burst_of_checks_the_hub_refuses_stays_queued_at_the_controller(world: World, tmp_path: Path) -> None:
+    from .test_area import _pull_operation  # noqa: PLC0415
+    from .test_controller import TASK_URL, FakeGitHub, _statuses  # noqa: PLC0415
+
+    spool = tmp_path / "controller-spool"
+    spool.mkdir()
+    handover = Handover(target=None)
+    github = FakeGitHub(spool)
+
+    async def body(area: Area) -> int:
+        await _full(area)
+        await _pull_operation(area, REPO, 7)
+        settings = config(spool=str(spool), task_url=TASK_URL)
+        control = Controller(settings, AreaLink(area), github, world.logs.append, clock=lambda: 103.0, wall=lambda: 1e6)
+        await control.poll()
+        for _ in range(3):
+            await control.advance()
+        assert all(run.state == "queued" for head in control.heads.values() for run in head.runs)
+        return control.metrics.deferred
+
+    deferred = _run(world, body, spool=spool, handover=handover)
+    assert deferred >= 2
+    assert len(handover.handed) >= 2  # every tick asked again; nothing ran here
+    assert all(state == "pending" for state, _description in _statuses(github, "agent/unit"))
+    assert all(state == "pending" for state, _description in _statuses(github, "agent/lint"))
 
 
 def test_a_handed_check_runs_on_the_device_with_room_and_is_reported(world: World, tmp_path: Path) -> None:

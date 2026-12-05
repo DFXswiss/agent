@@ -6,7 +6,7 @@ runner runs itself in a fresh work VM of scope `ci`, like a `test.run` (ADR-080)
 | Operation | Body | Answer |
 |---|---|---|
 | `pull` | `repo`, `number` | `owner`: task, workgroup, organization and creating session of the pull request |
-| `capacity` | `size` | `fits`: a CI VM of the size would start now (`WorkVms.can_start`, kind `ci`) |
+| `capacity` | `size` | `fits`: a CI VM would start now (`can_start`, kind `ci`) or the hub hints `handover_room` |
 | `check` | `owner`, `key`, `archive`, `check` (`name`, `command`, `cwd`, `size`, `timeout_seconds`) | `check_id` |
 | `result` | `check_id` | `state`; once final `exit_code`, `duration_ms`, `ready_ms`, `summary`, `log`, `reason`, VM |
 | `cancel` | `check_id`, `reason` | the check ends `cancelled` within one poll |
@@ -35,13 +35,16 @@ runner runs itself in a fresh work VM of scope `ci`, like a `test.run` (ADR-080)
   answers `not_found`) and the work VM reconciliation deletes the VMs left over; the controller marks the status
   `error` and never repeats a check silently (decision D-14 is open).
 
-**A device short of room** (ADR-631 section 8, `agent_runner.handover.ci`): `capacity` stays a probe. When the hub
-sends `capacity_move` and the admission would not start a check's VM now, `check` hands the check with the controller's
-head archive through the hub to a device with room (the owner resolved here with `pull` as today); `result` then
-answers from the hub's listing (`not_found` once the target lost it in a restart), and `cancel` is forwarded. Without a
-device with room the check runs here as today. The device with room runs a handed check with `take` like a local one
-and reports `running` and `ended`; `cancel_handed` ends it on a forwarded cancel. The controller sets the commit status
-as today.
+**A device short of room** (ADR-631 section 8, `agent_runner.handover.ci`): `capacity` stays a probe - beyond the
+admission it answers `fits` only while the hub lists `handover_room` (this device is short and another one has room).
+When the hub sends `capacity_move` and the admission would not start a check's VM now, `check` hands the check with
+the controller's head archive through the hub to a device with room (the owner resolved here with `pull` as today);
+`result` then answers from the hub's listing (`not_found` once the target lost a started check in a restart), and
+`cancel` is forwarded. When the hub takes no handover (`target: null`, or the handover failed), `check` refuses with
+`handover_deferred` and the hub has dropped the copy: the controller keeps the check queued. A handed check that is
+`gone` without `started_at` never ran there and runs here. The device with room runs a handed check with `take` like
+a local one and reports `running` and `ended`; `cancel_handed` ends it on a forwarded cancel. The controller sets the
+commit status as today.
 
 Every step is a log line with IDs only (`runner.ci ...`); refusals and failures never carry the request's content.
 """
@@ -80,6 +83,8 @@ CAPTURE_TIMEOUT = 300.0
 NUMBER_MAX = 2**31 - 1
 UNPACK_SCRIPT = 'umask 022 && mkdir -p "$1" && exec tar -xz --no-same-owner --strip-components=1 -f - -C "$1"'
 ARCHIVE = re.compile(r"[A-Za-z0-9_-]{1,120}\.tar\.gz")
+DEFERRED = "handover_deferred"
+"""A check the hub would not take now: the controller keeps it queued (not `error`), ADR-631 section 8."""
 CHECK_ID = re.compile(r"ck-[0-9a-f]{12}")
 KEY = re.compile(r"[A-Za-z0-9._/#@-]{1,400}")
 """The controller's key of a check (repository, pull request, head, name): a second `check` with it joins."""
@@ -286,8 +291,9 @@ class Area:
             raise LinkRefused("request_invalid")
         if await self.workvms.can_start(str(size), kind=CI):
             return {"fits": True}
-        # ADR-631 section 8: a device with room may take the check (`check` hands it over, else it waits here)
-        return {"fits": self.handover is not None and bool(self.handover.available())}
+        # ADR-631 section 8: the hub hints that another device would take the check now (`handover_room`); `check`
+        # hands it over, and a refused handover leaves it queued at the controller (`DEFERRED`)
+        return {"fits": self.handover is not None and bool(self.handover.room())}
 
     async def vms(self, _body: Mapping[str, Any]) -> Mapping[str, Any]:
         found = [vm for vm in await records.live(self.db) if vm.scope == CI_SCOPE]
@@ -349,8 +355,10 @@ class Area:
         the hub has one (`agent_runner.handover.ci`); None: it runs here."""
         if self.handover is None or await self.workvms.can_start(found.spec.size, kind=CI):
             return None
+        if not self.handover.available():
+            return None  # the hub takes no handed checks: it waits for this device's VM as before ADR-631
         owner = found.owner
-        return cast(
+        handed = cast(
             str | None,
             await self.handover.hand(
                 HandedOwner(owner.org_id, owner.wg_id, owner.task_id, owner.session_id),
@@ -359,6 +367,10 @@ class Area:
                 SIZES[found.spec.size][1],
             ),
         )
+        if handed is None:  # the hub has no device with room (or the handover failed): queued at the controller
+            self.log(f"runner.ci check_deferred check_id={found.check_id}")
+            raise LinkRefused(DEFERRED)
+        return handed
 
     async def result(self, body: Mapping[str, Any]) -> Mapping[str, Any]:
         found = self._check_of(body)

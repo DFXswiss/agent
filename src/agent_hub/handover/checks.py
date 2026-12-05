@@ -46,6 +46,7 @@ from pydantic import Field, StringConstraints
 from agent_hub.audit.chain import AUDIT_LOCK, AuditRow, DetailValue, append_audit
 from agent_hub.audit.recorder import unchanged
 from agent_hub.auth.fields import Strict, Uuid7
+from agent_hub.crypto.encoding import format_time
 from agent_hub.device.access import DeviceView
 from agent_hub.errors import HubError
 from agent_hub.handover import runs, target
@@ -192,7 +193,7 @@ def hand(
 ) -> dict[str, Any]:
     """`hand` of the module docstring: `{target, replayed}`."""
     task = _session(connection, view, device, request.session_id)
-    found = runs.plan(connection, gate, task, device, memory_mib=request.memory_mib, now=now)
+    found = runs.plan(connection, gate, task, device, memory_mib=request.memory_mib, now=now, kinds=target.CI_KINDS)
     connection.execute("SELECT pg_advisory_xact_lock(%s)", (AUDIT_LOCK,))
     stored = connection.execute(
         "SELECT session_id, source_id, object_id, memory_mib, target_id FROM hub.ci_handover WHERE id = %s",
@@ -246,10 +247,17 @@ def listing_out(connection: Connection, device: UUID) -> list[dict[str, Any]]:
     """`ci_handovers_out` of the source's device state: the checks it handed away, until `expire` removes them
     (`common.json#/$defs/ci_handover_out`)."""
     rows = connection.execute(
-        "SELECT id, target_id, state, outcome FROM hub.ci_handover WHERE source_id = %s ORDER BY created_at, id",
+        "SELECT id, target_id, state, outcome, started_at FROM hub.ci_handover WHERE source_id = %s"
+        " ORDER BY created_at, id",
         (device,),
     ).fetchall()
-    return [{"handover_id": str(row[0]), "target_id": str(row[1]), "state": row[2], "result": row[3]} for row in rows]
+    found: list[dict[str, Any]] = []
+    for row in rows:
+        item = {"handover_id": str(row[0]), "target_id": str(row[1]), "state": row[2], "result": row[3]}
+        if row[4] is not None:
+            item["started_at"] = format_time(row[4])  # it ran there: never taken back (D-14)
+        found.append(item)
+    return found
 
 
 def report(connection: Connection, handover: UUID, device: UUID, request: ReportRequest, now: datetime) -> None:
@@ -265,8 +273,9 @@ def report(connection: Connection, handover: UUID, device: UUID, request: Report
         raise HubError("id_conflict")
     result = None if request.result is None else Jsonb(request.result.model_dump(mode="json"))
     connection.execute(
-        "UPDATE hub.ci_handover SET state = %s, outcome = %s, updated_at = %s WHERE id = %s",
-        (request.state, result, now, handover),
+        "UPDATE hub.ci_handover SET state = %s, outcome = %s, updated_at = %s,"
+        " started_at = CASE WHEN %s THEN COALESCE(started_at, %s) ELSE started_at END WHERE id = %s",
+        (request.state, result, now, request.state == "running", now, handover),
     )
     if request.state in FINAL:
         runs.drop(connection, row[4])

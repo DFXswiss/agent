@@ -131,6 +131,31 @@ async def original_outcome(
     return None if body is None else outcome_of(body)
 
 
+async def attested_outcome(
+    conn: AsyncConnection[Any],
+    storage_key: bytes,
+    event_id: str,
+    *,
+    operation_id: str,
+    wg_id: str,
+    author: str | None,
+) -> Outcome | None:
+    """The outcome of exactly the `operation.result` event the hub attested for an operation (`result_event_id`), when
+    this device keeps it: of the workgroup, signed by `author` (the device a run was handed to, ADR-631 section 8),
+    for that operation. None while it has not arrived."""
+    cur = await conn.execute(
+        "SELECT wg_id::text, author_sig, sealed FROM runner.operation_result WHERE event_id = %s AND wg_id = %s"
+        " AND operation_id = %s",
+        (event_id, wg_id, operation_id),
+    )
+    stored = await cur.fetchone()
+    header = None if stored is None or not isinstance(stored[2], dict) else stored[2].get("header")
+    if stored is None or not isinstance(header, dict) or header.get("author") != author:
+        return None
+    body = await open_stored(conn, storage_key, str(stored[0]), stored[2], str(stored[1]))
+    return None if body is None else outcome_of(body)
+
+
 async def task_commits(
     conn: AsyncConnection[Any],
     task_id: str,

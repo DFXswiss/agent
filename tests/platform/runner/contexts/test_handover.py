@@ -322,9 +322,10 @@ def test_the_target_reports_again_what_the_hub_missed_and_the_source_forgets_old
         assert old not in handover.outgoing
         assert handover.never_ran(new)
         assert not handover.never_ran(old)
-        await handover.reconcile({"ci_handovers_out": [{**gone, "state": "running"}]}, area)
-        await handover.reconcile({"ci_handovers_out": [gone]}, area)
-        assert not handover.never_ran(new)  # it ran there: lost, not taken back
+        started = {**gone, "started_at": "2026-11-21T12:00:00.000Z"}
+        await handover.reconcile({"ci_handovers_out": [started]}, area)
+        assert not handover.never_ran(new)  # the hub recorded its start there: lost, never taken back (D-14)
+        assert not handover.room()  # no hint listed
 
     run(rig, body)
 
@@ -339,6 +340,8 @@ def test_ci_handover_from_the_short_device_to_the_one_with_room(rig: Rig, tmp_pa
         assert not handover.available()
         desired.update(MOVE)
         assert handover.available()
+        desired["handover_room"] = True
+        assert handover.room()
         ck.hub.answers["/v1/device/ci-handovers"] = [{"target": None, "replayed": False}]
         assert await handover.hand(owner, SPEC, archive, 8192) is None  # no device with room: it stays here
         ck.hub.answers["/v1/device/ci-handovers"] = [{"target": TARGET, "replayed": False}]

@@ -66,8 +66,6 @@ class CiHandover:
     desired: Callable[[], Mapping[str, Any] | None]
     outgoing: dict[str, Mapping[str, Any]] = field(default_factory=dict)
     """The checks this device handed away: handover ID -> their item of `ci_handovers_out`."""
-    ran: set[str] = field(default_factory=set)
-    """Handed checks the hub listed `running` or `ended` at least once: one of them that is `gone` ran there."""
     fresh: set[str] = field(default_factory=set)
     """Handed checks the hub has not listed yet (kept until it does)."""
 
@@ -125,10 +123,16 @@ class CiHandover:
         return {**WAITING, "state": "running" if found["state"] == "running" else "queued"}
 
     def never_ran(self, handover: str) -> bool:
-        """The hub lists the handed check `gone` and never listed it running: the target never took it (it has no CI
-        area, or lost it before its VM), so the check may run here after all."""
+        """The hub lists the handed check `gone` without `started_at`: the target never started it (it has no CI
+        area, or lost it before its VM), so the check may run here after all. One that started is never repeated
+        silently (D-14)."""
         found = self.outgoing.get(handover)
-        return found is not None and found["state"] == "gone" and handover not in self.ran
+        return found is not None and found["state"] == "gone" and found.get("started_at") is None
+
+    def room(self) -> bool:
+        """The hub lists `handover_room`: another device would take a check now (the hint of the capacity probe)."""
+        desired = self.desired()
+        return self.available() and desired is not None and desired.get("handover_room") is True
 
     async def cancel(self, handover: str, reason: str) -> None:
         """Forward the controller's cancel; a failure is logged (the target ends the check with its time limit)."""
@@ -151,12 +155,9 @@ class CiHandover:
         for item in _items(desired.get("ci_handovers_out")):
             if isinstance(item.get("handover_id"), str):
                 listed[item["handover_id"]] = item
-                if item.get("state") in ("running", "ended"):
-                    self.ran.add(item["handover_id"])
         # the hub forgets a check an hour after its end: so does this device (a fresh one is kept until listed)
         for forgotten in [found for found in self.outgoing if found not in listed and found not in self.fresh]:
             self.outgoing.pop(forgotten, None)
-            self.ran.discard(forgotten)
         self.fresh -= set(listed)
         self.outgoing.update(listed)
         for item in _items(desired.get("ci_handovers")):

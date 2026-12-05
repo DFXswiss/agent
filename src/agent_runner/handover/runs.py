@@ -102,6 +102,21 @@ def bearer(op: records.Operation, at: datetime) -> LocalSession:
     return Owner(op.org_id, op.wg_id, op.task_id, op.session_id).bearer(at)
 
 
+def hub_end(desired: Mapping[str, Any] | None, operation_id: str) -> dict[str, Any] | None:
+    """The hub's end of a run this device handed away (`handed_runs_out` of the device state): `state`,
+    `error_code`, `result_event_id`; None while it lists none (well-formed entries only)."""
+    found = None if desired is None else desired.get("handed_runs_out")
+    for item in found if isinstance(found, list) else []:
+        if (
+            isinstance(item, Mapping)
+            and item.get("operation_id") == operation_id
+            and item.get("state") in ("succeeded", "failed", "expired")
+            and (item.get("result_event_id") is None or isinstance(item.get("result_event_id"), str))
+        ):
+            return {key: item.get(key) for key in ("state", "error_code", "result_event_id")}
+    return None
+
+
 def handed_to(op: records.Operation) -> str | None:
     """The device the hub handed this device's run to (source side)."""
     found = (op.checked or {}).get(HANDED_TO)

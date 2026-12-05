@@ -10,7 +10,8 @@
 -- `hub.ci_handover`: a CI check a short device handed to a device with room. `state` `booked` (listed to the target,
 -- counted on it), `running`, `ended` (the target reported the result) or `gone` (the target lost it in a restart);
 -- `cancel` is the controller's reason once the source asked to cancel it; `outcome` the result the target reported (the
--- metadata of a CI result: state, exit code, times, counts, log object and work VM; no output).
+-- metadata of a CI result: state, exit code, times, counts, log object and work VM; no output); `started_at` the time
+-- the target reported `running` (a check that ran is never taken back by its source, D-14).
 --
 -- Additive: the previous hub code starts on this schema and never reads the columns or the table.
 
@@ -37,6 +38,7 @@ CREATE TABLE hub.ci_handover (
   state text NOT NULL CHECK (state IN ('booked', 'running', 'ended', 'gone')),
   cancel text NULL CHECK (cancel IN ('superseded', 'closed', 'stopped')),
   outcome jsonb NULL,
+  started_at timestamptz NULL,
   created_at timestamptz NOT NULL,
   updated_at timestamptz NOT NULL
 );

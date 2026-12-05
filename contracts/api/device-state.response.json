@@ -1055,6 +1055,20 @@
           },
           "minItems": 0,
           "maxItems": 1000
+        },
+        "handed_runs_out": {
+          "type": "array",
+          "description": "ADR-631 section 8: the test runs this device handed to another device that ended in the last hour, with the hub's final state; the device ends such a run from it instead of reading the hub's operation. Absent: none",
+          "items": {
+            "$ref": "../common.json#/$defs/handed_run_out"
+          },
+          "minItems": 0,
+          "maxItems": 1000
+        },
+        "handover_room": {
+          "type": "boolean",
+          "const": true,
+          "description": "ADR-631 section 8: sent while the hub runs with AGENT_HUB_CAPACITY_MOVE, this device is short for a CI check (a work or CI start waits in its VM queue) and another device has room; the CI area may then answer the controller's capacity probe with fits and hand the check over. A hint: the handover may still be refused. Absent: no room elsewhere"
         }
       },
       "required": [

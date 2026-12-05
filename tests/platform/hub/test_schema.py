@@ -493,6 +493,7 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         ("state", T),
         ("cancel", T),
         ("outcome", J),
+        ("started_at", TS),
         ("created_at", TS),
         ("updated_at", TS),
     ],

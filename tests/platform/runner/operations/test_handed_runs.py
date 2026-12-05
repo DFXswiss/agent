@@ -9,7 +9,6 @@ session. Restarts never repeat a run. The copy itself (files, modes, the workgro
 
 from __future__ import annotations
 
-import asyncio
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any, cast
@@ -225,6 +224,35 @@ def test_a_restart_of_the_target_ends_the_run_failed_and_never_repeats_it(rig: R
     run(rig, body)
 
 
+def test_pipeline_for_wires_the_workspace_copy(rig: Rig, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    async def body(env: Any) -> None:
+        from agent_runner.contexts import env as contexts_env  # noqa: PLC0415
+        from agent_runner.operations.pipeline import pipeline_for  # noqa: PLC0415
+        from agent_runner.sessions.service import service_for  # noqa: PLC0415
+
+        await setup(env)
+        configure(env.context, tmp_path)
+        seen: list[Any] = []
+
+        async def copy_for(runs: Any, contexts: Any, desired: Any, **kwargs: Any) -> dict[str, Any] | None:
+            seen.append((runs, contexts, desired, kwargs["params"]))
+            return None
+
+        monkeypatch.setattr(runs, "copy_for", copy_for)
+        monkeypatch.setattr(workvm_service, "testruns_for", lambda _context: "runs")
+        monkeypatch.setattr(contexts_env, "contexts_for", lambda _context: "contexts")
+        built = pipeline_for(env.context)
+        assert built is not None
+        assert built.copy_for is not None
+        service = service_for(env.context)
+        assert service is not None
+        service.env.desired = {"capacity_move": {"api": 1}}
+        assert await built.copy_for(cast(Any, None), cast(Any, None), PARAMS) is None
+        assert seen == [("runs", "contexts", {"capacity_move": {"api": 1}}, PARAMS)]
+
+    run(rig, body)
+
+
 def test_the_reconcile_step_takes_handed_runs_and_builds_one_handover(
     rig: Rig, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -273,25 +301,46 @@ def test_a_handed_run_the_hub_ended_ends_here_with_its_reason(rig: Rig) -> None:
     async def body(env: Any) -> None:
         found, ran = await handed_kit(env)
         sid = await found.session()
-        states: dict[str, str | None] = {}
-
-        async def hub_state(op: Any) -> str | None:
-            return states.get(op.id)
-
-        found.pipeline.hub_state = hub_state
-        for hub, code in (("expired", "timeout"), ("failed", "device_failed")):
+        cases = (
+            ("expired", None, "timeout"),
+            ("failed", "device_failed", "device_failed"),
+            ("failed", None, "upstream_error"),
+        )
+        for hub, hub_code, code in cases:
             found.hub.decisions.append({"state": "accepted", "handed_to": TARGET})
             op = await found.run(sid, "test.run", PARAMS)
-            assert (await found.op(op.id)).state == "accepted"  # the hub knows nothing final yet
-            states[op.id] = hub
+            assert (await found.op(op.id)).state == "accepted"  # the hub lists nothing final yet
+            ended = {"operation_id": op.id, "state": hub, "error_code": hub_code, "result_event_id": None}
+            found.kit.session_env.desired = {"handed_runs_out": [ended, "odd"]}
             found.pipeline._remote_refreshed.clear()
             await found.pipeline.process(op.id)
             done = await found.op(op.id)
             assert (done.state, done.error_code) == ("failed", code)
             assert done.answer is not None
-            assert done.answer["error"]["message"] == pipeline_module.HUB_ENDED[hub][1]
+            assert done.answer["error"]["message"] == pipeline_module.HUB_ENDED[hub]
             assert await outbox_of(found, op.id) == []  # the hub ended it: nothing to report
         assert ran == []
+
+    run(rig, body)
+
+
+def test_the_source_takes_exactly_the_result_the_hub_attested(rig: Rig) -> None:
+    async def body(env: Any) -> None:
+        found, _ran = await handed_kit(env)
+        sid = await found.session()
+        found.hub.decisions.append({"state": "accepted", "handed_to": TARGET})
+        op = await found.run(sid, "test.run", PARAMS)
+        remote_result(found, op.id, {"operation_id": op.id, "status": "succeeded", "result": RESULT}, label="r9")
+        attested = pid(f"event/{env.world.orgs[ORG].label}/r9")
+        ended = {"operation_id": op.id, "state": "succeeded", "error_code": None, "result_event_id": uuid7()}
+        found.kit.session_env.desired = {"handed_runs_out": [ended]}
+        found.pipeline._remote_refreshed.clear()
+        await found.pipeline.process(op.id)  # the hub names another event: it has not arrived, the run waits
+        assert (await found.op(op.id)).state == "accepted"
+        found.kit.session_env.desired = {"handed_runs_out": [{**ended, "result_event_id": attested}]}
+        await found.pipeline.process(op.id)
+        done = await found.op(op.id)
+        assert (done.state, done.result) == ("succeeded", RESULT)
 
     run(rig, body)
 
@@ -349,31 +398,3 @@ def test_the_target_skips_a_run_near_the_hubs_expiry(rig: Rig) -> None:
         assert not runs.near_expiry("yesterday", "2026-11-21T12:26:00.000Z")
 
     run(rig, body)
-
-
-def test_the_hubs_state_of_an_operation(monkeypatch: Any) -> None:
-    from agent_runner.queries import device_api  # noqa: PLC0415
-    from agent_runner.queries.rights import ReadRefused  # noqa: PLC0415
-
-    operation = uuid7()
-    answers: list[Any] = [
-        {"operations": [{"id": operation, "type": "test.run", "state": "expired"}, {"id": 5}]},
-        {"operations": [{"id": uuid7(), "type": "test.run", "state": "accepted"}]},
-        None,
-    ]
-
-    async def get(_context: Any, _target: str) -> Any:
-        found = answers.pop(0)
-        if isinstance(found, Exception):
-            raise found
-        return found
-
-    monkeypatch.setattr(device_api, "_get", get)
-
-    async def states() -> list[str | None]:
-        found = [await device_api.operation_state(None, TASK, operation) for _ in range(3)]
-        answers.append(ReadRefused("unavailable", "The hub refused."))
-        found.append(await device_api.operation_state(None, TASK, operation))
-        return found
-
-    assert asyncio.run(states()) == ["expired", None, None, None]

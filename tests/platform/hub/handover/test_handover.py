@@ -13,13 +13,16 @@ from collections.abc import Iterator
 from dataclasses import replace
 from datetime import timedelta
 from typing import Any
+from uuid import UUID
 
 import pytest
 from psycopg.types.json import Jsonb
 
 from agent_hub.config import ConfigError, load_config
 from agent_hub.crypto.encoding import format_time
+from agent_hub.failover import sweep
 from agent_hub.handover import checks, jobs, runs, target
+from agent_hub.sessions.effects import Effects
 from tests.platform.hub.conftest import hub_environ
 from tests.platform.hub.contexts.support import NOT_CONTRACT, Checkpoints, Sealed
 from tests.platform.hub.device.support import Fleet, org_device_scene
@@ -451,6 +454,7 @@ def test_ci_check_is_handed_reported_and_cancelled(scene: Scene) -> None:
         "target_id": scene.room.id,
         "state": "ended",
         "result": ended,
+        "started_at": scene.outbox.now(),
     }
     assert "ci_handovers" not in scene.state(scene.room)
     assert not scene.exists(sealed.object_id)
@@ -533,3 +537,34 @@ def test_a_handed_run_is_listed_to_end_when_its_task_closes_or_its_session_ends(
     )
     [listed] = scene.state(scene.room)["handed_runs"]
     assert listed["cancel"] == "task_closed"
+
+
+def test_the_source_learns_the_start_of_a_check_and_the_end_of_a_run(scene: Scene) -> None:
+    task, session = scene.session()
+    handover, _answer = scene.check(session, scene.copy(task, session))
+    [item] = scene.state(scene.short)["ci_handovers_out"]
+    assert "started_at" not in item  # not started there
+    assert scene.report(handover, {"state": "running"}).status_code == 200
+    [item] = scene.state(scene.short)["ci_handovers_out"]
+    assert item["started_at"] == scene.outbox.now()
+    operation, _answer = scene.run(session, scene.copy(task, session))
+    assert "handed_runs_out" not in scene.state(scene.short)  # it has not ended
+    with scene.desk.hub.pool.connection() as connection, connection.transaction():
+        sweep.end_operations(connection, [UUID(session)], scene.now(), Effects())
+    assert scene.state(scene.short)["handed_runs_out"] == [
+        {"operation_id": operation, "state": "failed", "error_code": "device_failed", "result_event_id": None}
+    ]
+
+
+def test_the_room_hint_of_a_short_device(scene: Scene) -> None:
+    assert scene.state(scene.short)["handover_room"] is True
+    assert "handover_room" not in scene.state(scene.room)  # not short
+    scene.queue(scene.short, kind="ci")
+    assert scene.state(scene.short)["handover_room"] is True  # a CI start waits as well: short for a check
+    with scene.desk.hub.pool.connection() as connection:
+        assert not target.short(connection, scene.short.id, scene.now())  # not for a test run
+    scene.desk.online(scene.room, SHORT)
+    assert "handover_room" not in scene.state(scene.short)  # nobody has room
+    scene.desk.online(scene.room, ROOM)
+    gate(scene.desk, False)
+    assert "handover_room" not in scene.state(scene.short)  # the gate is off
