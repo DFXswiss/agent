@@ -435,7 +435,8 @@ def test_company_account_connect(tool: Tool, hub: HubFake, account: User) -> Non
         relay(hub).script["github.connect"] = [[({"step": "done", "login": "acme-bot", "body": person}, True)]]
         code, refused = tool.run("github", "connect", "--org", org, "--identity", identity, "--wait", "5")
         assert (code, refused["error"], refused["reason"]) == (1, "github_app_refused", "token_company"), source
-        assert "agent-platform" not in refused["next"] and "--app-id" in refused["next"]
+        assert "agent-platform" not in refused["next"]
+        assert "--app-id" in refused["next"]
         assert "ghp_company" not in json.dumps(refused)
         assert (state_of(hub).records[identity]["version"], device_opens(hub, device, org, identity)) == (2, renewed)
 
