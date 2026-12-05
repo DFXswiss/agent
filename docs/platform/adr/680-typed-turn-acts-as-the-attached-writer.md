@@ -55,7 +55,9 @@ Decision for [E-58](../KONZEPT.md#e-58). (Numbered after its pull request, `adr/
    That acceptance time (`runner.session.accepted_at`) is the earlier of the guest's time of its journal record (`at`)
    and the device's time when it took it, so a journal that reached the runner late never shortens the window; an
    acceptance of a prompt the platform wrote (a continuation, a branch keeper notice, a mode's wake) does not move
-   it, because text a person queued in Claude Code during a turn may be submitted after such a prompt. The ten
+   it, because text a person queued in Claude Code during a turn may be submitted after such a prompt; neither does a
+   typed turn with more than one writer in its window (another writer's queued text may still follow) nor one whose
+   prompt ID is foreign. The ten
    minutes cover text typed while the previous acceptance was on its way through the guest's hook. The persons who
    count are those whose `write` connection lasted into that window.
 3. **Exactly one person, who was there and still writes there.** The typed turn acts for a person only when exactly
@@ -68,7 +70,8 @@ Decision for [E-58](../KONZEPT.md#e-58). (Numbered after its pull request, `adr/
    support with `write`, ADR-096) - `acting.still_acting`, the check of every person remembered from earlier.
    Otherwise - nobody, two or more persons, a person whose terminal had ended, a person who no longer writes there -
    it acts for nobody, as before. It also acts for nobody while a prompt the guest typed into the pane is not
-   accepted (a delivery `typed`, one `failed` in the window, a prompt the platform wrote in the window): the guest
+   accepted (a delivery `typed`, one `failed` in the window, a prompt the platform wrote handed over - the latest
+   hand-over, `platform_prompt.handed_at` - in the window): the guest
    refuses such text as typed text only for `WITHDRAWN_SECONDS` (600 s, ADR-484), and Claude Code may submit it
    later under a fresh prompt ID - it is somebody else's text, never the attached writer's. The rule of the open turn (ADR-070) applies unchanged: text of another author in a
    running turn makes it nobody's.
@@ -100,8 +103,10 @@ Decision for [E-58](../KONZEPT.md#e-58). (Numbered after its pull request, `adr/
 - **Only a `write` terminal can type.** The pane is reachable only through the root tmux server: the guest types only
   registered prompts (their turns are not typed turns; a prompt it typed that Claude Code submits only later, after
   the guest's 600 s of refusing its text, makes the typed turn nobody's by decision 3), a reader's client is read-only in tmux, the person's client
-  has no command prompt, menu or `run-shell` (ADR-544 `KEY_TABLES`), and the session's sandbox has no access to the
-  tmux socket. So the recorded `write` holders of the window are a superset of the possible authors of the text.
+  has no command prompt, menu or `run-shell` (ADR-544 `KEY_TABLES`), the session's sandbox has no access to the
+  tmux socket, and no process can inject keys into a terminal (`TIOCSTI`): the image's kernel refuses it, and the
+  image pins it (`dev.tty.legacy_tiocsti = 0` in `/etc/sysctl.d/60-agent-guest.conf`, checked by the golden build) -
+  otherwise a line the sandboxed agent injected into its own pane would act as the attached person. So the recorded `write` holders of the window are a superset of the possible authors of the text.
 - **Not pinned to exactly one person: nobody.** Two people with `write` in the window, or a second person's text in a
   running turn, give no actor - the existing rule of [A15](../KONZEPT.md#a-15) and ADR-070, which never lets one
   person's connection act for another.
@@ -185,8 +190,9 @@ Proposal (recommended; built in a follow-up pull request, so that this security 
 | Point | How | Test |
 |---|---|---|
 | a `write` connection is recorded before its `sshd` and ended after it; a reader is not recorded; an unrecorded writer starts read-only | `writers.held`, `terminal.requests._join` | `tests/platform/runner/terminal/test_writers.py`, `tests/platform/runner/terminal/test_requests.py` |
-| a typed turn of the one attached writer acts for that person; two writers: nobody; no writer (unknown attacher): nobody; a writer whose terminal had ended: nobody; a writer who no longer writes there: nobody; the window; a journal that lagged behind; a prompt of the platform does not move the window; a long turn keeps the rows it needs; a prompt ID of another session or no UUID: nobody, no window moved; a terminal that attached after the acceptance: nobody; a prompt the guest typed and nobody accepted: nobody; an earlier daemon run | `acting.prompt_accepted`, `acting.typed_writers` | `tests/platform/runner/credentials/test_typed_turn.py` |
+| a typed turn of the one attached writer acts for that person; two writers: nobody; no writer (unknown attacher): nobody; a writer whose terminal had ended: nobody; a writer who no longer writes there: nobody; the window; a journal that lagged behind; a prompt of the platform does not move the window; a long turn keeps the rows it needs; a prompt ID of another session or no UUID: nobody, no window moved; a terminal that attached after the acceptance: nobody; a prompt the guest typed and nobody accepted (also one the platform handed over again): nobody; a typed turn of two writers moves no window; an earlier daemon run | `acting.prompt_accepted`, `acting.typed_writers` | `tests/platform/runner/credentials/test_typed_turn.py` |
 | a `github.*` operation in a typed turn of the attached writer runs with that person's token through the real journal and operation pipeline (the path of E2E-35 and ATK-38: text typed into the pane, accepted under a fresh prompt ID); with two writers it is refused `NO_ACTOR` | journal, observer, stamp, pipeline, GitHub double | `tests/platform/runner/github/test_acting_user.py` |
+| no process injects keys into a terminal | `dev.tty.legacy_tiocsti = 0` in the image, checked by `install.sh` | `tests/platform/images/test_files.py`, `tests/platform/images/test_provisioning.py` |
 | the audit row, its contract and the hub's model | `session.typed_turn` | `tests/platform/contracts/test_enums.py`, `test_ctr03.py`, `tests/platform/hub/outbox/test_typed_turn.py` |
 | E2E-35 and ATK-38: text typed by the test hook (no terminal attached) stays a turn of nobody | unchanged runs, texts updated | `e2e/platform/specs/e2e-35-prompt-origin.spec.ts`, `tests/platform/atk/test_atk_38_prompts.py` |
 
@@ -194,7 +200,8 @@ Proposal (recommended; built in a follow-up pull request, so that this security 
 
 Runner (migration `0070_terminal_writers`, the record of writers, the decision, the audit row) and hub (the audit
 action) can go out in either order: an older hub refuses only the new audit row (`outbox.rejected`), an older runner
-keeps typed turns without a person. No guest, golden or agent tool change.
+keeps typed turns without a person. The next golden pins `dev.tty.legacy_tiocsti = 0` (its kernel refuses `TIOCSTI`
+already, so older goldens are not exposed). No guest code or agent tool change.
 
 ## Alternatives considered
 

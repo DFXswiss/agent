@@ -78,9 +78,12 @@ def test_test_mode_rule_only_opens_the_model_double_for_the_platform_user() -> N
 
 
 def test_memfds_are_never_executable() -> None:
-    """ADR-045: `vm.memfd_noexec = 2` - no fileless exec through /proc/self/fd from a session (ATS-03)."""
+    """ADR-045: `vm.memfd_noexec = 2` - no fileless exec through /proc/self/fd from a session (ATS-03); ADR-680:
+    `dev.tty.legacy_tiocsti = 0` - no process injects keys into a terminal, so only a person's write terminal types
+    into a session's pane."""
     lines = (FILES / "etc" / "sysctl.d" / "60-agent-guest.conf").read_text(encoding="utf-8").splitlines()
-    assert [line for line in lines if line and not line.startswith("#")] == ["vm.memfd_noexec = 2"]
+    settings = [line for line in lines if line and not line.startswith("#")]
+    assert settings == ["vm.memfd_noexec = 2", "dev.tty.legacy_tiocsti = 0"]
 
 
 def test_session_mount_fragment() -> None:

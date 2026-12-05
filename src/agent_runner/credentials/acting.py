@@ -22,12 +22,14 @@ keeps it so).
 - **Typed turn** (KONZEPT E-58, ADR-680; amends E-52/ADR-484 and ADR-544): text typed straight into a main session's
   pane is accepted under a fresh prompt ID that names no prompt event, delivery or platform prompt (`typed_writers`).
   Only a person's terminal attached with `write` access can type into that pane (the guest types only registered
-  prompts; a reader's tmux client takes no keys; the sandbox cannot reach the root tmux server), and the device
+  prompts; a reader's tmux client takes no keys; the sandbox cannot reach the root tmux server, and the image refuses
+  `TIOCSTI`, `dev.tty.legacy_tiocsti = 0`), and the device
   records each such connection with the person its signed request acts for (`terminal.writers`). The **window** of a
   typed turn runs from `TYPED_MARGIN` before the session's previous acceptance of a person's prompt or typed text
   until now: `session.accepted_at` is the earlier of the guest's time of that record (`at`, so a journal that lagged
   behind does not shorten the window) and the device's time, and an acceptance of a prompt the platform wrote (a
-  continuation, a notice) does not move it, because text a person queued may be submitted after it. The typed turn
+  continuation, a notice), a typed turn with more than one writer in its window and a foreign one do not move it,
+  because text a person queued may be submitted after them. The typed turn
   acts for a person - exactly as a signed prompt of that person would - only when exactly one person held a `write`
   terminal in the window, that person's terminal had attached by the guest's time of the acceptance (`CLOCK_SKEW`)
   and was open when the runner took it or ended at most `PRESENT_SKEW` before (nobody can press Enter on a pane
@@ -196,7 +198,8 @@ class Held:
     or ended at most `PRESENT_SKEW` before (`present`), each once, sorted; `foreign` when the prompt ID is no UUID or
     names a prompt of another session (a forged or misrouted acceptance: nobody acts in it, and it moves no window);
     `unsettled` while the guest typed a prompt into this session's pane that was not accepted (a delivery `typed`, one
-    `failed` in the window, a prompt the platform wrote in the window and not accepted): Claude Code may submit its
+    `failed` in the window, a prompt the platform wrote handed over in the window - its latest hand-over,
+    `platform_prompt.handed_at` - and not accepted): Claude Code may submit its
     text later as typed text, which then is nobody's (ADR-680 decision 3)."""
 
     window: list[str]
@@ -239,7 +242,7 @@ async def typed_writers(
         " EXISTS (SELECT 1 FROM runner.prompt_delivery d WHERE d.session_id = s.id AND (d.state = 'typed'"
         f" OR (d.state = 'failed' AND d.updated_at >= {start})))"
         " OR EXISTS (SELECT 1 FROM runner.platform_prompt p WHERE p.session_id = s.id AND p.accepted_at IS NULL"
-        f" AND p.created_at >= {start})"
+        f" AND COALESCE(p.handed_at, p.created_at) >= {start})"
         " FROM runner.session s LEFT JOIN runner.terminal_writer w ON w.session_id = s.id"
         " WHERE s.id = %(session)s AND s.depth = 0"
         " AND NOT EXISTS (SELECT 1 FROM runner.prompt_delivery d WHERE d.event_id = %(prompt)s AND d.session_id = s.id)"
@@ -264,8 +267,9 @@ async def prompt_accepted(
     into the pane acts for the one person who held a `write` terminal on it in its window, when that person's
     terminal was there at the acceptance and that person still writes in the session's workgroup (`still_acting` with
     `context`; without `context` for nobody), else for nobody (module docstring, "Typed turn"); its `Typed` is
-    returned (None for every other prompt). Every acceptance but one of a prompt the platform wrote and a `foreign` one
-    moves the start of the next typed turn's window to the earlier of the guest's time of the record (`at`) and now."""
+    returned (None for every other prompt). Every acceptance but one of a prompt the platform wrote, a `foreign` one and
+    a typed turn with more than one writer in its window moves the start of the next typed turn's window to the earlier
+    of the guest's time of the record (`at`) and now: text one of those writers queued may still follow."""
     known = prompt_id if _UUID_RE.fullmatch(prompt_id) else None
     accepted = guest_time(at)
     held = await typed_writers(conn, session_id, prompt_id, accepted)
@@ -284,7 +288,7 @@ async def prompt_accepted(
         " FROM runner.platform_prompt p WHERE p.prompt_id = %s AND p.session_id = %s AND p.accepted_at IS NULL),"
         " %s::uuid) AS author) a WHERE s.id = %s RETURNING s.turn_actor::text",
         (
-            held is not None and held.foreign,
+            held is not None and (held.foreign or len(held.window) > 1),
             known,
             accepted,
             known,
@@ -327,12 +331,14 @@ async def continuation(
     (module docstring); a repeated hand-over of the same prompt keeps the first row, but a row of the same session the
     guest has not accepted yet takes the person `still_acting` checked for this hand-over: nobody when that person was
     dropped meanwhile, the person again once they write again. The row so never names a person the latest check did
-    not keep, and it names the person `session.continued` names."""
+    not keep, and it names the person `session.continued` names. `handed_at` is the latest hand-over: until the guest
+    accepts the prompt, a typed turn from then on is nobody's (module docstring, "Typed turn")."""
     if cause not in CAUSES:
         raise ValueError("unknown continuation cause")
     await conn.execute(
-        "INSERT INTO runner.platform_prompt (prompt_id, session_id, actor_id, cause) VALUES (%s, %s, %s, %s)"
-        " ON CONFLICT (prompt_id) DO UPDATE SET actor_id = EXCLUDED.actor_id"
+        "INSERT INTO runner.platform_prompt (prompt_id, session_id, actor_id, cause, handed_at)"
+        " VALUES (%s, %s, %s, %s, now()) ON CONFLICT (prompt_id) DO UPDATE SET actor_id = EXCLUDED.actor_id,"
+        " handed_at = now()"
         " WHERE runner.platform_prompt.session_id = EXCLUDED.session_id AND runner.platform_prompt.accepted_at IS NULL",
         (prompt_id, session_id, actor_id, cause),
     )

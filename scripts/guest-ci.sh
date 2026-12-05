@@ -95,6 +95,7 @@ provision() {
 image_settings() {
   in_vm sudo bash -euo pipefail -c '
     sysctl -q -w vm.memfd_noexec=2
+    sysctl -q -w dev.tty.legacy_tiocsti=0
     systemctl disable --now iscsid.socket iscsid.service multipathd.socket multipathd.service \
       lxd-installer.socket >/dev/null 2>&1 || true
     systemctl mask iscsid.socket iscsid.service multipathd.socket multipathd.service lxd-installer.socket \

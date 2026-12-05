@@ -205,18 +205,20 @@ def test_a_writer_who_no_longer_writes_in_the_workgroup_acts_for_nobody(store_ds
 def test_the_window_runs_from_ten_minutes_before_the_previous_acceptance(store_dsn: str) -> None:
     async def body(kit: OKit) -> None:
         sid = await kit.session(actor=None)
-        await write(kit, sid, BOB, ended="2 hours")  # long gone before anything was accepted ...
-        await write(kit, sid, ALICE)
-        await typed(kit, sid)  # ... but the first acceptance counts every row: bob makes it nobody's
+        await write(kit, sid, MALLORY, ended="2 hours")  # long gone before anything was accepted ...
+        await typed(kit, sid)  # ... but the first acceptance counts every row
         assert await actor(kit, sid) == (None, True)
-        await typed(kit, sid)  # bob left before the window of this one
+        await write(kit, sid, ALICE)
+        await typed(kit, sid)  # mallory left before the window of this one
         assert await actor(kit, sid) == (ALICE, True)
-        await anchor(kit, sid, datetime.now(UTC) - timedelta(minutes=30))  # the previous acceptance a while ago
+        before = datetime.now(UTC) - timedelta(minutes=30)
+        await anchor(kit, sid, before)  # the previous acceptance a while ago
         await write(kit, sid, BOB, ended="25 minutes")  # left within the ten minutes before it
         await typed(kit, sid)
         assert await actor(kit, sid) == (None, True)
+        assert await accepted_at(kit, sid) == before  # two writers: bob's queued text may still follow
         assert await typed_rows(kit) == [
-            {"triggered_by": None, "writers": 2},
+            {"triggered_by": None, "writers": 1},
             {"triggered_by": ALICE, "writers": 1},
             {"triggered_by": None, "writers": 2},
         ]
@@ -315,6 +317,32 @@ def test_text_of_a_prompt_the_guest_typed_is_never_the_writers(store_dsn: str, u
         await typed(kit, sid)
         assert await actor(kit, sid) == (ALICE, True)
         assert await typed_rows(kit) == [{"triggered_by": None, "writers": 1}, {"triggered_by": ALICE, "writers": 1}]
+
+    scenario(store_dsn, body)
+
+
+def test_a_prompt_of_the_platform_handed_over_again_is_unsettled_again(store_dsn: str) -> None:
+    """Review 1 of #680, pass 5: a continuation first handed over before the window began is handed over again and
+    typed into the pane; until the guest accepts it, a typed turn is nobody's (its latest hand-over counts)."""
+
+    async def body(kit: OKit) -> None:
+        sid = await kit.session(actor=None)
+        await write(kit, sid, ALICE)
+        prompt = uuid7()
+        async with kit.env.pool.connection() as conn:
+            await acting.continuation(conn, session_id=sid, prompt_id=prompt, actor_id=BOB, cause="model")
+            await conn.execute(
+                "UPDATE runner.platform_prompt SET created_at = now() - interval '1 hour',"
+                " handed_at = now() - interval '1 hour' WHERE prompt_id = %s",
+                (prompt,),
+            )
+        await anchor(kit, sid, datetime.now(UTC) - timedelta(minutes=5))  # a person's prompt after it
+        await typed(kit, sid)
+        assert await actor(kit, sid) == (ALICE, True)  # handed over before the window: not in the way
+        async with kit.env.pool.connection() as conn:  # the platform hands it over again
+            await acting.continuation(conn, session_id=sid, prompt_id=prompt, actor_id=BOB, cause="model")
+        await typed(kit, sid)
+        assert await actor(kit, sid) == (None, True)
 
     scenario(store_dsn, body)
 

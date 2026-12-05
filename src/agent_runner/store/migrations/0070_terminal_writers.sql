@@ -21,3 +21,9 @@ CREATE TABLE runner.terminal_writer (
 CREATE INDEX terminal_writer_session ON runner.terminal_writer (session_id);
 
 ALTER TABLE runner.session ADD COLUMN accepted_at timestamptz;
+
+-- `platform_prompt.handed_at`: the latest hand-over of a prompt the platform wrote (`acting.continuation` sets it on
+-- every hand-over, `created_at` keeps the first). Until the guest accepts it, Claude Code may submit its text later as
+-- typed text, so a typed turn is nobody's while a prompt handed over in its window is not accepted. NULL for the rows
+-- stored before; `created_at` stands in for them.
+ALTER TABLE runner.platform_prompt ADD COLUMN handed_at timestamptz;

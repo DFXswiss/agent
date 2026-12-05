@@ -89,6 +89,7 @@ def test_install_applies_the_kernel_settings_before_the_self_test() -> None:
     text = (IMAGES / "provision" / "install.sh").read_text(encoding="utf-8")
     assert "sysctl -q -p /etc/sysctl.d/60-agent-guest.conf" in text
     assert '[ "$(cat /proc/sys/vm/memfd_noexec)" = 2 ] || die' in text
+    assert '[ "$(cat /proc/sys/dev/tty/legacy_tiocsti)" = 0 ] || die' in text  # ADR-680
 
 
 def test_install_is_guarded_by_the_specified_file() -> None:

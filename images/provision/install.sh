@@ -220,9 +220,11 @@ for option in noexec nosuid nodev; do
 done
 
 log "services"
-# The image's kernel settings (no executable memfd, ADR-045) apply now, for the self-test of this build, and at boot.
+# The image's kernel settings (no executable memfd, ADR-045; no key injection into a terminal, ADR-680) apply now, for
+# the self-test of this build, and at boot.
 sysctl -q -p /etc/sysctl.d/60-agent-guest.conf
 [ "$(cat /proc/sys/vm/memfd_noexec)" = 2 ] || die "vm.memfd_noexec is not 2"
+[ "$(cat /proc/sys/dev/tty/legacy_tiocsti)" = 0 ] || die "dev.tty.legacy_tiocsti is not 0"
 systemd-tmpfiles --create /etc/tmpfiles.d/agent-guest.conf
 systemctl enable --now nftables.service
 systemctl restart nftables.service

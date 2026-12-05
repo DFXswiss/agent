@@ -359,7 +359,7 @@ the request acts for, the daemon run, start and end; pruned a day after the end 
 it), and the column
 `session.accepted_at` (the session's last acceptance of a person's prompt or of typed text: the earlier of the guest's
 time of the record and the device's; a prompt of the platform does not move it), from which a typed turn takes its
-acting person; review
+acting person, and `platform_prompt.handed_at` (the latest hand-over of a prompt the platform wrote); review
 of HOT-43 (migration 0057): the column `workspace_state.artefacts` –
 the build artefacts the remembered tree tracks) and added columns are listed in
 [`../spec-deviations.md`](../spec-deviations.md#02-data-model).

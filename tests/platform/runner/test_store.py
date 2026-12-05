@@ -276,7 +276,8 @@ TABLES = {
         "actor_id",  # 0040 (HOT-28)
     ],
     # 0040 (HOT-28): the continuation prompts the platform wrote, with the person of the turn they continue
-    "platform_prompt": ["prompt_id", "session_id", "actor_id", "cause", "created_at", "accepted_at"],
+    # 0070_terminal_writers (ADR-680) adds handed_at, the latest hand-over
+    "platform_prompt": ["prompt_id", "session_id", "actor_id", "cause", "created_at", "accepted_at", "handed_at"],
     # 0070_terminal_writers (ADR-680): the `write` terminal connections on a session's pane, with their person
     "terminal_writer": ["request_id", "session_id", "user_id", "boot", "attached_at", "detached_at"],
     # 0041 (FIX-02): turns a retryable model error ended and that the platform continues
