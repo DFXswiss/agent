@@ -157,6 +157,7 @@ from agent_runner.github import (
     signing,
     snapshot,
     tarsafe,
+    vendor_names,
 )
 from agent_runner.github.client import GitHubClient, GitHubError
 from agent_runner.guestlink.errors import GuestError
@@ -190,9 +191,11 @@ QUIET = "quiet"
 notice."""
 SEEN_ATTRIBUTE = "github_keeper_seen"
 MESSAGE = (
-    "Merge {base} into {branch}\n\nKept current by the platform: migrations of the branch were renamed against the"
-    " base."
+    "Merge {base} into pull request #{number}\n\nKept current by the platform: migrations of the branch were renamed"
+    " against the base."
 )
+"""The message of the keeper's merge commit. It names the pull request by its number, not by its branch: a branch name
+is chosen freely and may hold a word the rule of ADR-657 refuses in every text the platform writes to GitHub."""
 NEW_HEAD = (
     " The branch has a new head: run the checks your repository's rules require for a new head of your change (its"
     " tests, and the reports and reviews those rules bind to the head) now, as part of your work. A moved target"
@@ -493,11 +496,22 @@ async def signer_of(env: SessionEnv, operation: Any, data: Mapping[str, Any]) ->
 
 
 async def merge_commit(
-    client: GitHubClient, repo: str, pull: Pull, found: Computed, signer: Signer, *, migrations: str = ""
+    client: GitHubClient,
+    repo: str,
+    pull: Pull,
+    found: Computed,
+    signer: Signer,
+    *,
+    migrations: str = "",
+    number: int = 0,
 ) -> str:
     """The signed merge commit at GitHub (module docstring, step 5); its SHA. The branch does not move here. The note
     of `keeper_migrations` (`migrations`: the renames, or what the branch still has to fix) is added to the message
-    before it is signed."""
+    before it is signed. A message the rule of ADR-657 refuses (a base or migration name that holds such a word) is
+    `Skip("vendor_names")` before anything is uploaded; the log line names it for the operator."""
+    message = MESSAGE.format(base=pull.base_ref, number=number) + (f"\n\n{migrations}" if migrations else "")
+    if vendor_names.findings(message):
+        raise Skip("vendor_names")
     entries = tree_entries(found)
     known = {sha for _, sha in found.a.values()} | {sha for _, sha in found.b.values()}
     for sha in sorted({entry["sha"] for entry in entries if entry["sha"] is not None} - known):
@@ -512,7 +526,6 @@ async def merge_commit(
     answer = await client.request("POST", f"/repos/{repo}/git/trees", body={"base_tree": tree, "tree": entries})
     if ops.obj(answer.data).get("sha") != expected:
         raise Skip("tree_mismatch")
-    message = MESSAGE.format(base=pull.base_ref, branch=pull.branch) + (f"\n\n{migrations}" if migrations else "")
     person = signing.Person(signer.name, signer.email, int(client.wall()))
     parents = [pull.head_sha, pull.base_sha]
     text = signing.commit_text(expected, parents, person, person, message)
@@ -681,7 +694,7 @@ async def act(
         keeper_migrations.apply, plan, found.result, found.b, found.store
     )
     told = keeper_migrations.note(plan, pull.base_ref, merged=True, edited=edited, done=done, left=left)
-    sha = await merge_commit(client, item.repo, pull, found, signer, migrations=told)
+    sha = await merge_commit(client, item.repo, pull, found, signer, migrations=told, number=item.number)
     outcome = await _merged(deliverer, session, item, client=client, pull=pull, found=found, sha=sha, marker=marker)
     return outcome, sha, [], told
 

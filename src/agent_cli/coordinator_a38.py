@@ -1973,6 +1973,31 @@ def _quoted_findings(text: str, *, limit: int) -> str:
     )
 
 
+REVIEW_PROVIDER = "agent"
+"""What a review comment records as the provider of a pass lane: never a vendor of AI (ADR-657 of the platform)."""
+
+
+def review_session(task: Mapping[str, Any], *, second: bool) -> str:
+    """The stable ID of a review run of ``task``: the review session a review comment names instead of a model."""
+    run = "second" if second else "first"
+    return str(uuid5(NAMESPACE_URL, f"coordinator-a38-review-session:{task.get('id', '')}:{run}"))
+
+
+def _session_lanes(task: Mapping[str, Any], payload: dict[str, Any]) -> dict[str, Any]:
+    """``payload`` with every pass lane naming the review session, never a vendor or a model (ADR-657): provider
+    ``agent``, model ``Review session <ID>``, model number ``<ID>``. Titles take that text; the guard does not judge
+    the name, and older comments that name a model stay readable."""
+    lanes = payload["lanes"]
+    session = review_session(task, second=lanes[0]["id"] == "conformity-b")
+    renamed = [
+        {**lane, "provider": REVIEW_PROVIDER, "model": f"Review session {session}", "model_number": session}
+        if lane.get("result") == "pass"
+        else dict(lane)
+        for lane in lanes
+    ]
+    return {**payload, "lanes": renamed}
+
+
 def _render_review_comment(
     task: Mapping[str, Any],
     payload: dict[str, Any],
@@ -1981,6 +2006,7 @@ def _render_review_comment(
     reviewer: str | None = None,
     findings: str = "",
 ) -> str:
+    payload = _session_lanes(task, payload)
     lanes = payload["lanes"]
     model = lanes[0]["model"]
     second = lanes[0]["id"] == "conformity-b"

@@ -69,6 +69,12 @@ install -m 0755 "$FILES/usr/local/bin/workvm-vnc" /usr/local/bin/workvm-vnc
 install -d -m 0700 /var/lib/workvm/jobs
 install -d -m 0755 /workspace
 
+# ADR-657: a coding agent a session installs in the work VM writes no co-author trailer and no attribution; managed
+# settings bind every installation and cannot be overridden by a user or project file.
+log "managed agent settings"
+install -d -m 0755 /etc/claude-code
+install -m 0644 "$FILES/etc/claude-code/managed-settings.json" /etc/claude-code/managed-settings.json
+
 log "packages"
 export DEBIAN_FRONTEND=noninteractive
 # A build interrupted earlier may have left dpkg half-configured.

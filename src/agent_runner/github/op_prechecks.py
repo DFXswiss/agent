@@ -4,7 +4,8 @@ Every `github.*` type resolves the GitHub identity it acts with first (`identity
 3), except `github.request_connection` (the acting human's own connection) and `github.list_identities` (no
 connection needed; its pre-check only notes the acting human and the identity the resolution picks now). The types
 that write a comment or a pull request text pass the comment gate after the repository check (`text_gate.checked`,
-ADR-382)."""
+ADR-382). Every type that writes a text - comments, pull requests, issues, commit messages - refuses a vendor or model
+name of AI in it first (`text_gate.vendor_free`, ADR-657)."""
 
 from __future__ import annotations
 
@@ -35,8 +36,8 @@ PRECHECKS: dict[str, Callable[..., Any]] = {
     "github.push": identity.resolved(merge.guarded_push),
     "github.list_issues": identity.resolved(precheck.repo_access),
     "github.get_issue": identity.resolved(precheck.repo_access),
-    "github.create_issue": identity.resolved(precheck.repo_access),
-    "github.update_issue": identity.resolved(precheck.repo_access),
+    "github.create_issue": identity.resolved(text_gate.issue_checked),
+    "github.update_issue": identity.resolved(text_gate.issue_checked),
     "github.update_pull_request": identity.resolved(text_gate.checked),
     "github.list_pull_requests": identity.resolved(precheck.repo_access),
     "github.request_connection": precheck.verified_connection,
