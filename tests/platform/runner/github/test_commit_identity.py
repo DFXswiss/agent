@@ -227,10 +227,10 @@ def test_the_operators_fallback_commits_as_before_and_other_records_stay_company
 ) -> None:
     """ADR-113 section 2: a person without an own account acts through the operator's account (E-06; here the operator's
     organization is the task's and the record is not enabled for the workgroup); its commit needs no co-author. Without
-    a key it is refused (FIX-03), and unsigned only where the workgroup allows it on request. Another record of that
-    organization without the operator's token cannot act while it is not enabled; enabled and named for the commit, it
-    is a company account: signed, and without a co-author line, since the person has no own account to name - the
-    commit is never refused for that."""
+    a key it is refused (FIX-03), and unsigned only where the workgroup allows it on request. A person's token stored
+    as a record of that organization cannot act (not enabled: forbidden; ADR-681 section 7: it never acts); a keyed
+    record with the operator's token, enabled and named for the commit, is a company account: signed, and without a
+    co-author line, since the person has no own account to name - the commit is never refused for that."""
     github = start_github(world=seeded())
 
     async def body(r: R10) -> None:
@@ -239,7 +239,7 @@ def test_the_operators_fallback_commits_as_before_and_other_records_stay_company
         kit.env.context.config.operator_github_org = ORG_A
         await cache.purge(kit.env.context, ALICE, "github")  # alice has no own account
         operator = kit.hub.add(bot_body(source="operator"), owner=ORG_A, kind="org")
-        other = kit.hub.add(bot_body(), owner=ORG_A, kind="org")
+        other = kit.hub.add(bot_body(source=None), owner=ORG_A, kind="org")  # a person's token, not the operator's
         await identities.sync_owner(kit.env.context, ORG_A)
         sid = await r.session()
         await choose(kit.env.pool, enabled=[], session_id=sid, task_id=TASK)
