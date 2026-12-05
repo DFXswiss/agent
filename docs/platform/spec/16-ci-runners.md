@@ -1354,7 +1354,14 @@ of `agent-runner` behind the local socket. No GitHub Actions, no GitHub runner, 
    runner's account, mode 0640) and deletes it when every check of the head has ended; archives left by a restart go
    after 6 h.
 5. **Run** (`area.py`, op `check`). A check starts only while a CI VM of its size would start now (`capacity`, the
-   device's admission, kind `ci`, §6.6); otherwise it waits in the controller. The area then obtains a fresh work VM of
+   device's admission, kind `ci`, §6.6); otherwise it waits in the controller - unless the hub sends `capacity_move`
+   (ADR-631 §8, behind `AGENT_HUB_CAPACITY_MOVE`): then the runner of a device short of room resolves the owner
+   (`pull`) as before, seals the controller's head archive with the check as an object of kind `workspace` of the
+   owner's session and hands it through the hub (`POST /v1/device/ci-handovers`, audit `ci.handover`) to a device with
+   room, which runs it like a local check and stores the log for the owner's task (`agent_runner.handover.ci`). The
+   controller's `result` and `cancel` go through this runner and the hub to the target; after a restart of either
+   runner the check is gone and `result` answers `not_found` (D-14 open); the controller sets the commit status as
+   before. Without a device with room (`target: null`) the check waits here as before. The area then obtains a fresh work VM of
    scope `ci` whose row names the pull request's task and creating session (D-13), unpacks the head archive into
    `/workspace` (`sudo -n /bin/sh -c 'tar -xz --strip-components=1 …'`), runs the command as a job of the VM's job
    helper (`bash -lc` as root in `/workspace/<cwd>`) and follows it like a test run
