@@ -8,18 +8,21 @@ parent's and the child's device locally before:
   is **routed** by the parent's device with the outbox item `child_prompt` (step `routed`). The hub takes it only from
   the device the parent session (the operation's session) runs on now and only for a session whose
   `parent_session_id` is that session (else `403 forbidden`; an unknown operation or session `404 not_found`, another
-  type or a child on the parent's device `request_invalid`). A routed stop moves the child to `stopping` (the stop of
-  any session: the hint `session.control` and its device's reconcile end it); every other instruction is listed to the
-  child's device with its `operation.params` event (`child_prompts` of the child in `sessions`, `placed`) until that
-  device answers step `accepted` - only for a session that runs on it and an instruction routed to it. Repeated items
-  change nothing.
+  type, a child on the parent's device or an operation that is not `accepted` or `executing` - refused or ended -
+  `request_invalid`). A routed stop moves the child to `stopping` (the stop of any session: the hint `session.control`
+  and its device's reconcile end it); every other instruction is listed to the child's device with its
+  `operation.params` event (`child_prompts` of the child in `sessions`, `placed`: at most `LIST_MAX` per child, oldest
+  first, only while its operation is `accepted` or `executing`) until that device answers step `accepted`, or step
+  `refused` with the code when it can never hand it over - only for a session that runs on it and an instruction
+  routed to it; the first answer counts. Repeated items change nothing.
 - **What the parent's device sees** (`remote_children` of its device state, `listing`): every child of its sessions on
   another device that has not ended or ended within `RECENT`, with its state and the instructions the child's device
-  accepted whose operation the parent's device has not completed yet (`accepted`).
+  accepted (`accepted`) or refused (`refused`, with the code) whose operation the parent's device has not completed
+  yet, at most `LIST_MAX` each.
 - **What keeps the task** (`busy`, called by the release decision of ADR-631 section 2): a child on another device that
-  is not `idle`, `suspended` or ended, an instruction routed to one that its device has not accepted yet, or a job
-  running in one of its work VMs, which its device reports with `jobs` of the child's `session_transition` (`jobs`,
-  `hub.child_jobs`; section 5: such a job runs on after the child's turn and a move would end it).
+  is not `idle`, `suspended` or ended, an instruction routed to one that its device has neither accepted nor refused,
+  or a job running in one of its work VMs, which its device reports with `jobs` of the child's `session_transition`
+  (`jobs`, `hub.child_jobs`; section 5: such a job runs on after the child's turn and a move would end it).
 - **The end** (`agent_hub.sessions.transitions.record`): a session that ends lists every child of it on another device
   `stopping` (`stopping_children`); the parent's device ends only its local children.
 """
@@ -49,6 +52,13 @@ RESTING = ("idle", "suspended", "stopped", "failed")
 CONTROL_HINT = "session.control"
 RECONCILE_HINT = "reconcile"
 ELSEWHERE = "c.device_id IS DISTINCT FROM p.device_id"
+LIVE = ("accepted", "executing")
+"""States of an operation whose instruction may still be routed, listed or answered (not refused, not ended)."""
+LIVE_SQL = "('accepted', 'executing')"
+OPEN_SQL = "(r.accepted_at IS NULL AND r.refusal IS NULL)"
+"""SQL over `hub.child_prompt r`: neither accepted nor refused by the child's device."""
+LIST_MAX = 100
+"""At most this many instructions per child in `child_prompts`, `accepted` and `refused` (the contract's maxItems)."""
 """SQL over a child `c` and its parent `p`: the child runs on another device than its parent."""
 
 
@@ -81,10 +91,12 @@ def placed(connection: Connection, session_ids: list[str]) -> dict[str, list[dic
         ).fetchall()
     }
     for child, operation, event, triggered in connection.execute(
-        "SELECT r.session_id, r.operation_id, o.params_event_id, o.triggered_by FROM hub.child_prompt r"
-        " JOIN hub.operation o ON o.id = r.operation_id WHERE r.session_id = ANY(%s::uuid[])"
-        " AND r.accepted_at IS NULL AND o.type <> %s ORDER BY r.routed_at, r.operation_id",
-        (list(found), STOP),
+        "SELECT session_id, operation_id, params_event_id, triggered_by FROM (SELECT r.session_id, r.operation_id,"
+        " r.routed_at, o.params_event_id, o.triggered_by, row_number() OVER (PARTITION BY r.session_id"
+        " ORDER BY r.routed_at, r.operation_id) AS n FROM hub.child_prompt r JOIN hub.operation o"
+        f" ON o.id = r.operation_id WHERE r.session_id = ANY(%s::uuid[]) AND {OPEN_SQL} AND o.type <> %s"
+        f" AND o.state IN {LIVE_SQL}) w WHERE n <= %s ORDER BY routed_at, operation_id",
+        (list(found), STOP, LIST_MAX),
     ).fetchall():
         found[str(child)].append(
             {
@@ -101,17 +113,22 @@ def listing(connection: Connection, device_id: UUID, now: datetime) -> list[dict
     rows = connection.execute(
         "SELECT c.id, c.parent_session_id, c.state, ARRAY(SELECT r.operation_id::text FROM hub.child_prompt r"
         " JOIN hub.operation o ON o.id = r.operation_id WHERE r.session_id = c.id AND r.accepted_at IS NOT NULL"
-        " AND o.type <> 'subagent.request' AND o.state IN ('accepted', 'executing') ORDER BY r.routed_at,"
-        " r.operation_id) FROM hub.session c JOIN hub.session p ON p.id = c.parent_session_id"
+        f" AND o.type <> 'subagent.request' AND o.state IN {LIVE_SQL} ORDER BY r.routed_at, r.operation_id"
+        " LIMIT %s), ARRAY(SELECT ARRAY[r.operation_id::text, r.refusal] FROM hub.child_prompt r"
+        " JOIN hub.operation o ON o.id = r.operation_id WHERE r.session_id = c.id AND r.refusal IS NOT NULL"
+        f" AND o.state IN {LIVE_SQL} ORDER BY r.routed_at, r.operation_id LIMIT %s)"
+        " FROM hub.session c JOIN hub.session p ON p.id = c.parent_session_id"
         f" WHERE p.device_id = %s AND {ELSEWHERE} AND (c.ended_at IS NULL OR c.ended_at > %s)"
         " ORDER BY c.created_at, c.id",
-        (device_id, now - RECENT),
+        (LIST_MAX, LIST_MAX, device_id, now - RECENT),
     ).fetchall()
     found = []
-    for child, parent, state, accepted in rows:
+    for child, parent, state, accepted, refused in rows:
         item: dict[str, Any] = {"session_id": str(child), "parent_session_id": str(parent), "state": state}
         if accepted:
             item["accepted"] = list(accepted)
+        if refused:
+            item["refused"] = [{"operation_id": operation, "code": code} for operation, code in refused]
         found.append(item)
     return found
 
@@ -123,7 +140,7 @@ def busy(connection: Connection, task_id: UUID | str) -> str | None:
     row = connection.execute(
         "SELECT EXISTS (SELECT 1 FROM hub.session c JOIN hub.session p ON p.id = c.parent_session_id"
         f" WHERE c.task_id = %s AND {ELSEWHERE} AND (c.state <> ALL(%s) OR (c.state NOT IN ('stopped', 'failed')"
-        " AND (EXISTS (SELECT 1 FROM hub.child_prompt r WHERE r.session_id = c.id AND r.accepted_at IS NULL)"
+        f" AND (EXISTS (SELECT 1 FROM hub.child_prompt r WHERE r.session_id = c.id AND {OPEN_SQL})"
         " OR EXISTS (SELECT 1 FROM hub.child_jobs j WHERE j.session_id = c.id)))))",
         (task_id, list(RESTING)),
     ).fetchone()
@@ -182,24 +199,24 @@ def handle(item: ItemContext, body: ChildPromptBody) -> None:
     if body.step == "routed":
         _routed(item, body)
     else:
-        _accepted(item, body)
+        _answered(item, body)
 
 
 def _routed(item: ItemContext, body: ChildPromptBody) -> None:
     connection = item.connection
     row = connection.execute(
-        "SELECT o.type, o.task_id, p.device_id, c.parent_session_id = o.session_id, c.device_id = p.device_id"
+        "SELECT o.type, o.task_id, p.device_id, c.parent_session_id = o.session_id, c.device_id = p.device_id, o.state"
         " FROM hub.operation o JOIN hub.session p ON p.id = o.session_id JOIN hub.session c ON c.id = %s"
         " WHERE o.id = %s",
         (body.session_id, body.operation_id),
     ).fetchone()
     if row is None:
         raise HubError("not_found")
-    op_type, task_id, parent_device, own_child, same_device = row
+    op_type, task_id, parent_device, own_child, same_device, op_state = row
     if parent_device != item.device or not own_child:
         raise HubError("forbidden")
-    if op_type not in ROUTED or same_device:
-        raise HubError("request_invalid")
+    if op_type not in ROUTED or same_device or op_state not in LIVE:
+        raise HubError("request_invalid")  # another type, a local child, or an operation refused or ended
     task = cast(TaskRow, lock_task(connection, task_id))
     child = cast(SessionRow, lock_session(connection, body.session_id))
     inserted = connection.execute(
@@ -218,13 +235,17 @@ def _routed(item: ItemContext, body: ChildPromptBody) -> None:
         item.effects.hint(cast(UUID, child.device_id), RECONCILE_HINT, {})
 
 
-def _accepted(item: ItemContext, body: ChildPromptBody) -> None:
+def _answered(item: ItemContext, body: ChildPromptBody) -> None:
+    """Step `accepted` or `refused` of the child's device: the first answer of an instruction counts."""
     _org, _wg, _task, session_id = session_on_device(item, body.session_id)
+    refused = body.code if body.step == "refused" else None
     row = item.connection.execute(
-        "UPDATE hub.child_prompt SET accepted_at = COALESCE(accepted_at, %s) WHERE operation_id = %s"
-        " AND session_id = %s RETURNING (SELECT p.device_id FROM hub.session c JOIN hub.session p"
-        " ON p.id = c.parent_session_id WHERE c.id = %s)",
-        (item.now, body.operation_id, session_id, session_id),
+        "UPDATE hub.child_prompt SET accepted_at = CASE WHEN refusal IS NULL AND %s::text IS NULL"
+        " THEN COALESCE(accepted_at, %s) ELSE accepted_at END, refusal = CASE WHEN accepted_at IS NULL"
+        " THEN COALESCE(refusal, %s) ELSE refusal END WHERE operation_id = %s AND session_id = %s"
+        " RETURNING (SELECT p.device_id FROM hub.session c JOIN hub.session p ON p.id = c.parent_session_id"
+        " WHERE c.id = %s)",
+        (refused, item.now, refused, body.operation_id, session_id, session_id),
     ).fetchone()
     if row is None:
         raise HubError("not_found")

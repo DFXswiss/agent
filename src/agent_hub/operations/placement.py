@@ -18,7 +18,7 @@ global audit lock (`agent_hub.operations.register`), so two registrations never 
 stale) holds a work start that waits longer than `SLOW_QUEUE_SECONDS`. **Room** for a child: the device is not over its
 bound and its free RAM (`Capacity.host_free_mib`, which already subtracts the work VMs waiting in its queue) covers the
 child's size `CHILD_MIB` plus every child already **booked** on it (`booked_mib`): a child placed there while its parent
-runs on another device, whose start that device has not reported yet (the child is still `requested`).
+runs on another device, until that device reported the child's VM and then a capacity report newer than that.
 
 These are the terms of today's capacity warning; ADR-631 names those of ADR-626. `agent_hub.capacity.room` of
 implementation step 3 holds the same terms for a moving task; once both are merged, its `is_short` and `has_room`
@@ -28,7 +28,7 @@ replace `_short` and `_room` here, and its bookings add `booked_mib` (the bookin
 from __future__ import annotations
 
 from datetime import datetime, timedelta
-from typing import Any
+from typing import Any, cast
 from uuid import UUID
 
 import psycopg
@@ -48,13 +48,19 @@ WORK = "work"
 
 
 def booked_mib(connection: Connection, device_id: UUID | str) -> int:
-    """The RAM booked on the device by children placed there whose start it has not reported yet (module docstring)."""
+    """The RAM booked on the device by children placed there while its capacity does not show them yet (module
+    docstring): a child that has not ended stays booked until the device reported its VM (`vm_ready`) and then a
+    capacity report (a heartbeat, `device_presence.last_heartbeat_at`) newer than that - before, the device's free RAM
+    is the one without the child's VM."""
     row = connection.execute(
         "SELECT count(*) FROM hub.session c JOIN hub.session p ON p.id = c.parent_session_id"
-        " WHERE c.device_id = %s AND c.state = 'requested' AND c.device_id IS DISTINCT FROM p.device_id",
+        " LEFT JOIN hub.device_presence d ON d.device_id = c.device_id"
+        " WHERE c.device_id = %s AND c.device_id IS DISTINCT FROM p.device_id"
+        " AND c.state NOT IN ('stopping', 'stopped', 'failed') AND NOT EXISTS (SELECT 1 FROM hub.session_transition t"
+        " WHERE t.session_id = c.id AND t.state = 'vm_ready' AND d.last_heartbeat_at > t.received_at)",
         (device_id,),
     ).fetchone()
-    return int(row[0]) * CHILD_MIB if row is not None else 0
+    return int(cast(tuple[int], row)[0]) * CHILD_MIB
 
 
 def _short(capacity: Capacity, queue: dict[str, Any] | None, now: datetime) -> bool:

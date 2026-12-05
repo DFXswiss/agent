@@ -271,23 +271,36 @@ def test_short_needs_a_work_start_that_waits_in_a_fresh_queue() -> None:
 
 
 def test_children_spread_as_their_bookings_fill_the_devices(ops: Ops, moving: None) -> None:
-    """Many requests at once: a child placed elsewhere is booked there until its device reports its start."""
+    """Many requests at once: a child placed elsewhere is booked there until its device reported the child's VM and
+    then a capacity report newer than that (review of #675: before, the device's free RAM does not show the VM)."""
     task, parent = ops.session()
+    other = ops.scene.other_device
     _short(ops, ops.device)
-    _capacity(ops, ops.scene.other_device, children=1.5)
+    _capacity(ops, other, children=1.5)
     first = ops.decide(parent, SUBAGENT)[1]["child_session_id"]
     second = ops.decide(parent, SUBAGENT)[1]["child_session_id"]
-    assert (_device_of(ops, first), _device_of(ops, second)) == (ops.scene.other_device.id, ops.device.id)
+    assert (_device_of(ops, first), _device_of(ops, second)) == (other.id, ops.device.id)
     with ops.hub.pool.connection() as connection:
-        assert placement.booked_mib(connection, ops.scene.other_device.id) == placement.CHILD_MIB
-    # the start of the first child releases its booking
+        assert placement.booked_mib(connection, other.id) == placement.CHILD_MIB
+    # its device starts it and reports its VM, but no capacity report newer than that: two more placements in that
+    # window still find it booked
     ops.scene.sessions[first] = (task, ops.desk.wg)
+    seq = ops.outbox.position(other) + 1
     assert ops.outbox.statuses(
-        ops.outbox.transition(ops.outbox.position(ops.scene.other_device) + 1, first, "vm_assigning"),
-        device=ops.scene.other_device,
-    ) == [(ops.outbox.position(ops.scene.other_device), "ok", None)]
+        ops.outbox.transition(seq, first, "vm_assigning"),
+        ops.outbox.transition(seq + 1, first, "vm_ready"),
+        device=other,
+    ) == [(seq, "ok", None), (seq + 1, "ok", None)]
     third = ops.decide(parent, SUBAGENT)[1]["child_session_id"]
-    assert _device_of(ops, third) == ops.scene.other_device.id
+    fourth = ops.decide(parent, SUBAGENT)[1]["child_session_id"]
+    assert (_device_of(ops, third), _device_of(ops, fourth)) == (ops.device.id, ops.device.id)
+    # the device's next capacity report shows the child's VM: its booking ends
+    ops.hub.clock.advance(1)
+    ops.desk.online(
+        other, {**CAPACITY, "vm_memory_budget_mib": BUDGET, "memory_free_mib": int(1.5 * placement.CHILD_MIB)}
+    )
+    fifth = ops.decide(parent, SUBAGENT)[1]["child_session_id"]
+    assert _device_of(ops, fifth) == other.id
 
 
 # --- instructions -------------------------------------------------------------------------------------------------
@@ -512,6 +525,94 @@ def test_a_job_of_an_idle_remote_child_keeps_the_task(ops: Ops, moving: None) ->
     seq = ops.outbox.position() + 1
     assert ops.outbox.statuses(ops.outbox.transition(seq, local, "vm_assigning", jobs=True)) == [(seq, "ok", None)]
     assert ops.desk.rows("SELECT count(*) FROM hub.child_jobs WHERE session_id = %s", local) == [(0,)]
+
+
+def test_only_an_accepted_or_executing_operation_is_routed_or_listed(ops: Ops, moving: None) -> None:
+    """Review of #675: an instruction whose operation the hub refused, or that ended, is neither taken nor listed."""
+    _task, parent, request, child = _remote_child(ops)
+    other = ops.scene.other_device
+    _route(ops, request, child, "accepted", other)
+    denied = ops.decide(parent, "subagent.instruct", local_check="rejected", error_code="params_invalid")
+    assert ops.state(denied[0]) == "rejected"
+    assert _route(ops, denied[0], child)[0][1:] == ("rejected", "request_invalid")
+    failed = ops.decide(parent, "subagent.instruct")[0]
+    ops.finish(failed, "failed")
+    assert _route(ops, failed, child)[0][1:] == ("rejected", "request_invalid")
+    # routed while live, then ended at the parent's device: no longer listed to the child's device
+    live = ops.decide(parent, "subagent.instruct")[0]
+    _route(ops, live, child)
+    listed = {entry["session_id"]: entry for entry in _state(ops, other)["sessions"]}
+    assert [item["operation_id"] for item in listed[child]["child_prompts"]] == [live]
+    ops.finish(live, "failed")
+    listed = {entry["session_id"]: entry for entry in _state(ops, other)["sessions"]}
+    assert "child_prompts" not in listed[child]
+
+
+def test_an_instruction_refused_for_good_is_listed_to_the_parent_and_releases_the_task(ops: Ops, moving: None) -> None:
+    task, parent, request, child = _remote_child(ops)
+    other = ops.scene.other_device
+    _route(ops, request, child, "accepted", other)
+    ops.desk.execute("UPDATE hub.session SET state = 'idle' WHERE id = %s", child)
+    instruct = ops.decide(parent, "subagent.instruct")[0]
+    _route(ops, instruct, child)
+    with ops.hub.pool.connection() as connection:
+        assert remote.busy(connection, task) == "remote_child"
+    seq = ops.outbox.position(other) + 1
+    body = {
+        "operation_id": instruct,
+        "session_id": child,
+        "step": "refused",
+        "code": "not_found",
+        "at": ops.outbox.now(),
+    }
+    assert ops.outbox.statuses(item(seq, "child_prompt", body), device=other) == [(seq, "ok", None)]
+    # the first answer counts: a later acceptance changes nothing
+    assert _route(ops, instruct, child, "accepted", other)[0][1] == "ok"
+    with ops.hub.pool.connection() as connection:
+        assert remote.busy(connection, task) is None
+    assert _state(ops, ops.device)["remote_children"] == [
+        {
+            "session_id": child,
+            "parent_session_id": parent,
+            "state": "idle",
+            "refused": [{"operation_id": instruct, "code": "not_found"}],
+        }
+    ]
+    listed = {entry["session_id"]: entry for entry in _state(ops, other)["sessions"]}
+    assert "child_prompts" not in listed[child]
+    ops.finish(instruct, "failed")
+    assert "refused" not in _state(ops, ops.device)["remote_children"][0]
+
+
+def test_each_list_of_a_child_holds_at_most_its_bound_oldest_first(
+    ops: Ops, moving: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The contract's `maxItems` (100): `child_prompts`, `accepted` and `refused` of a child, oldest first."""
+    monkeypatch.setattr(remote, "LIST_MAX", 2)
+    _task, parent, request, child = _remote_child(ops)
+    other = ops.scene.other_device
+    _route(ops, request, child, "accepted", other)
+    made = []
+    for _ in range(3):
+        made.append(ops.decide(parent, "subagent.instruct")[0])
+        _route(ops, made[-1], child)
+        ops.hub.clock.advance(0.01)
+    listed = {entry["session_id"]: entry for entry in _state(ops, other)["sessions"]}
+    assert [entry["operation_id"] for entry in listed[child]["child_prompts"]] == made[:2]
+    for operation in made:
+        _route(ops, operation, child, "accepted", other)
+    assert _state(ops, ops.device)["remote_children"][0]["accepted"] == made[:2]
+    refused = []
+    for _ in range(3):
+        refused.append(ops.decide(parent, "subagent.instruct")[0])
+        _route(ops, refused[-1], child)
+        seq = ops.outbox.position(other) + 1
+        body = {"operation_id": refused[-1], "session_id": child, "step": "refused", "code": "upstream_error"}
+        body["at"] = ops.outbox.now()
+        ops.outbox.statuses(item(seq, "child_prompt", body), device=other)
+        ops.hub.clock.advance(0.01)
+    found = _state(ops, ops.device)["remote_children"][0]["refused"]
+    assert [entry["operation_id"] for entry in found] == refused[:2]
 
 
 def test_a_child_prompt_is_never_a_prompt_of_a_main_session(ops: Ops, moving: None) -> None:

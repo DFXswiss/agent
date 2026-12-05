@@ -1045,6 +1045,28 @@
                 },
                 "minItems": 1,
                 "maxItems": 100
+              },
+              "refused": {
+                "type": "array",
+                "description": "the subagent.instruct operations of the parent that the child's device refused for good and the parent's device has not completed yet, with the code (absent: none)",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "operation_id": {
+                      "$ref": "../common.json#/$defs/uuid"
+                    },
+                    "code": {
+                      "$ref": "../common.json#/$defs/operation_error_code"
+                    }
+                  },
+                  "required": [
+                    "operation_id",
+                    "code"
+                  ],
+                  "additionalProperties": false
+                },
+                "minItems": 1,
+                "maxItems": 100
               }
             },
             "required": [

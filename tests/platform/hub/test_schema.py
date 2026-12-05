@@ -397,7 +397,13 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
     # failed starts from a checkpoint (migration 0073_context_start_failures)
     "context_start_failure": [("session_id", U), ("task_id", U), ("object_id", U), ("failed_at", TS)],
     # instructions of a child on another device than its parent (ADR-631 section 7, migration 0079_child_prompts)
-    "child_prompt": [("operation_id", U), ("session_id", U), ("routed_at", TS), ("accepted_at", TS)],
+    "child_prompt": [
+        ("operation_id", U),
+        ("session_id", U),
+        ("routed_at", TS),
+        ("accepted_at", TS),
+        ("refusal", T),
+    ],
     "child_jobs": [("session_id", U), ("reported_at", TS)],
     # 2.4.5 attachments of prompts (ATT-01, ADR-109, migration 0045)
     "attachment_object": [

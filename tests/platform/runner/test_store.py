@@ -474,7 +474,7 @@ TABLES = {
         "sealed",
         "received_at",
     ],
-    "child_params": ["operation_id", "event_id", "org_id", "wg_id", "session_id", "author_sig", "sealed", "kept_at"],
+    "child_params": ["event_id", "operation_id", "org_id", "wg_id", "session_id", "author_sig", "sealed", "kept_at"],
     # 0032 (KOR-69, ADR-090): subscription records fetched by ID
     "subscription_cache": ["id", "owner_id", "is_primary", "version", "record"],
     # 0033 (KOR-71, ADR-092): renewals not yet confirmed by the hub (ciphertext only)

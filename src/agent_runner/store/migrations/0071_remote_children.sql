@@ -41,8 +41,8 @@ CREATE TABLE runner.remote_child_event (
 CREATE INDEX remote_child_event_session ON runner.remote_child_event (session_id, scope_seq);
 
 CREATE TABLE runner.child_params (
-    operation_id uuid PRIMARY KEY,
-    event_id uuid NOT NULL,
+    event_id uuid PRIMARY KEY,
+    operation_id uuid NOT NULL,
     org_id uuid NOT NULL,
     wg_id uuid NOT NULL,
     session_id uuid NOT NULL,

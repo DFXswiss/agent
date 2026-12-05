@@ -4371,9 +4371,10 @@
       "type": "string",
       "enum": [
         "routed",
-        "accepted"
+        "accepted",
+        "refused"
       ],
-      "description": "the step of the outbox item child_prompt (ADR-631 section 7): routed - the parent's device asks the hub to route its subagent.instruct or subagent.stop to the child on another device; accepted - the child's device handed the instruction over (or started the child with its subagent.request)"
+      "description": "the step of the outbox item child_prompt (ADR-631 section 7): routed - the parent's device asks the hub to route its subagent.instruct or subagent.stop to the child on another device; accepted - the child's device handed the instruction over (or started the child with its subagent.request); refused - the child's device cannot hand the instruction over for good (code: why); the parent's device fails the operation with that code"
     }
   }
 }

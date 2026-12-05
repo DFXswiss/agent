@@ -458,6 +458,9 @@
    "LIST_MAX": "page",
    "TRANSITIONS_MAX": "page"
   },
+  "src/agent_hub/operations/remote.py": {
+   "LIST_MAX": "answer"
+  },
   "src/agent_hub/orgs/admit.py": {
    "MAX_DETAIL_DEVICES": "answer"
   },
@@ -1558,6 +1561,7 @@
    "/oneOf/1/properties/prompt_queue/properties/withdrawn/maxItems": "answer",
    "/oneOf/1/properties/quota_poll_owners/maxItems": "answer",
    "/oneOf/1/properties/remote_children/items/properties/accepted/maxItems": "answer",
+   "/oneOf/1/properties/remote_children/items/properties/refused/maxItems": "answer",
    "/oneOf/1/properties/remote_children/maxItems": "answer",
    "/oneOf/1/properties/requests/maxItems": "answer",
    "/oneOf/1/properties/rotation_pending/maxItems": "answer",

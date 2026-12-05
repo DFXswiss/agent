@@ -74,6 +74,7 @@ UUID_RE = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]
 ITEM = "child_prompt"
 ROUTED = "routed"
 ACCEPTED = "accepted"
+REFUSED_STEP = "refused"
 REQUEST = "subagent.request"
 INSTRUCT = "subagent.instruct"
 PARAM_TYPES = frozenset({REQUEST, INSTRUCT})
@@ -94,6 +95,7 @@ the request (the inbox normally has it within seconds; 600 s is the hub's own bo
 `agent_hub.failover.watchdog`): then it fails the child `agent_start_failed` (`ORPHAN_REASON`), which releases the
 hub's booking and fails the parent's `subagent.request`."""
 NOT_CHILD = "The session is no running subagent of this session."
+REFUSED = "The device of the subagent cannot hand the instruction over (the subagent ended, or its guest refused it)."
 START_FAILED = (
     "The subagent could not start on the device it was placed on (agent_start_failed: its instruction did not reach"
     " that device in time, or its start failed there)."
@@ -214,7 +216,7 @@ async def keep(context: Any, conn: AsyncConnection[Any], event: VerifiedEvent) -
             return
         await conn.execute(
             "INSERT INTO runner.child_params (operation_id, event_id, org_id, wg_id, session_id, author_sig, sealed)"
-            " VALUES (%s, %s, %s, %s, %s, %s, %s) ON CONFLICT (operation_id) DO NOTHING",
+            " VALUES (%s, %s, %s, %s, %s, %s, %s) ON CONFLICT (event_id) DO NOTHING",
             (
                 header["ref"],
                 event.event_id,
@@ -280,12 +282,12 @@ async def params(
     """The parameters of a listed instruction of a child placed here (module docstring), None while the event has not
     arrived or when it is not an instruction of the parent to this child."""
     cursor = await conn.execute(
-        "SELECT event_id::text, wg_id::text, session_id::text, author_sig, sealed FROM runner.child_params"
-        " WHERE operation_id = %s",
-        (prompt.operation_id,),
+        "SELECT operation_id::text, wg_id::text, session_id::text, author_sig, sealed FROM runner.child_params"
+        " WHERE event_id = %s",
+        (prompt.params_event_id,),
     )
     row = await cursor.fetchone()
-    if row is None or row[0] != prompt.params_event_id or row[2] != parent_id:
+    if row is None or row[0] != prompt.operation_id or row[2] != parent_id:
         return None
     try:
         body = await _open(conn, storage_key, row[1], row[4], row[3])
@@ -356,15 +358,20 @@ class Remote:
         """The starts and hand-overs of children placed here under way, one per child."""
         self.pinged: set[str] = set()
         self.waiting: dict[str, float] = {}
-        """When this device first saw a placed child whose request it could not take yet (`PARAMS_WAIT_S`)."""
+        """When the clock of a placed child whose request this device could not take yet started (`PARAMS_WAIT_S`)."""
+        self.first_pull: dict[str, int] = {}
+        """The inbox's pull count when this device first saw such a child: its clock starts once a later pull drained
+        the workgroup's scope (`inbox.pull.Inbox.drained`)."""
         self.jobs: dict[str, tuple[bool, float]] = {}
         """The `jobs` last reported per child placed here and when (`report_jobs`)."""
 
     def line(self, text: str) -> None:
         self.c.line(f"remote {text}")
 
-    async def _route(self, operation_id: str, child_id: str, step: str) -> None:
+    async def _route(self, operation_id: str, child_id: str, step: str, *, code: str | None = None) -> None:
         body = {"operation_id": operation_id, "session_id": child_id, "step": step, "at": self.env.at()}
+        if code is not None:
+            body["code"] = code
         async with self.env.transaction() as conn:
             await self.env.outbox.enqueue(conn, ITEM, body)
 
@@ -415,6 +422,10 @@ class Remote:
         self.line(f"routed child_session_id={child.session_id} operation_id={op.id} chars={len(prompt)}")
         while True:
             listed = listing(self.env.desired).get(child.session_id)
+            refused = {item["operation_id"]: item["code"] for item in (listed or {}).get("refused", [])}
+            if op.id in refused:
+                # the child's device can never hand it over (a terminal answer): the operation fails with its code
+                raise OperationFailed(str(refused[op.id]), message=REFUSED)
             if listed is not None and op.id in listed.get("accepted", []):
                 async with self.env.transaction() as conn:
                     await instructions.delivered(conn, op.id, datetime.fromtimestamp(self.env.wall(), UTC))
@@ -439,6 +450,7 @@ class Remote:
         the pruning of kept `operation.params` events."""
         listed = listing(desired)
         now = datetime.fromtimestamp(self.env.wall(), UTC)
+        ended: list[RemoteChild] = []
         async with self.env.transaction() as conn:
             for child in await live(conn):
                 entry = listed.get(child.session_id)
@@ -450,10 +462,17 @@ class Remote:
                     " WHERE session_id = %s",
                     (state, state in FINAL, now, child.session_id),
                 )
+                if state in FINAL:
+                    ended.append(child)
             await conn.execute(
                 "DELETE FROM runner.child_params WHERE kept_at < now() - make_interval(secs => %s)",
                 (KEEP_PARAMS.total_seconds(),),
             )
+            newest = await instructions.newest_delivered(conn, [child.session_id for child in ended])
+        for child in ended:
+            # the end pings once with the ID of its newest instruction, as a local child's end (`controller._ended`)
+            found = newest.get(child.session_id)
+            await self._ping(child, f"{child.session_id}:end", None if found is None else found.operation_id)
         self.c.wake()
 
     async def tick(self) -> None:
@@ -476,12 +495,15 @@ class Remote:
                 await instructions.accepted(conn, child.session_id, found.operation_id, found.delivered_at)
                 await instructions.turn_ended(conn, child.session_id, ended)
             self.line(f"turn_ended child_session_id={child.session_id} instruction_id={found.operation_id}")
-            await self._ping(child, found.operation_id)
+            await self._ping(child, f"{child.session_id}:{found.operation_id}", found.operation_id)
 
-    async def _ping(self, child: RemoteChild, instruction_id: str) -> None:
+    async def _ping(self, child: RemoteChild, key: str, instruction_id: str | None) -> None:
+        """`subagent.finished` to a parent that has not ended, once per daemon and `key` (a turn, or the end), with the
+        stable ping ID of `instruction_id` (`turns.ping_id`; None: the ID per child, `controller.ping_id`), as for a
+        local child."""
+        from agent_runner.subagents.controller import ping_id as child_ping_id  # noqa: PLC0415 - imports this module
         from agent_runner.subagents.turns import ping_id  # noqa: PLC0415 - turns uses this module
 
-        key = f"{child.session_id}:{instruction_id}"
         if self.c.notify is None or key in self.pinged:
             return
         async with store_session(self.env.db) as conn:
@@ -489,8 +511,9 @@ class Remote:
         if parent is None or parent.state in FINAL:
             return
         self.pinged.add(key)
+        found = child_ping_id(child.session_id) if instruction_id is None else ping_id(child.session_id, instruction_id)
         try:
-            ping = FinishedPing(child.parent_id, child.session_id, ping_id(child.session_id, instruction_id))
+            ping = FinishedPing(child.parent_id, child.session_id, found)
             await self.c.notify(self.env.context, ping)
         except Exception as exc:
             self.line(f"notify_failed child_session_id={child.session_id} error={type(exc).__name__}")
@@ -549,6 +572,7 @@ class Remote:
             await self._overdue(item)
             return
         self.waiting.pop(item.session_id, None)
+        self.first_pull.pop(item.session_id, None)
         desired = item
         model = found.get("model_id")
         if isinstance(model, str) and model:
@@ -623,10 +647,17 @@ class Remote:
         `PARAMS_WAIT_S` since it first saw the child it fails it like a child it never started (`agent_start_failed`,
         `controller.Subagents.orphan`), so nothing hangs: the hub releases the booking and the parent's request
         fails."""
+        from agent_runner.inbox.pull import inbox_for  # noqa: PLC0415 - the inbox discovers this area's consumer
+
+        inbox = inbox_for(self.env.context)
+        first = self.first_pull.setdefault(item.session_id, -1 if inbox is None else inbox.started)
+        if inbox is None or inbox.drained.get(item.wg_id, 0) <= first:
+            return  # the inbox has not reached the workgroup's head since the child was listed: the event may come
         seen = self.waiting.setdefault(item.session_id, self.env.clock())
         if self.env.clock() - seen < PARAMS_WAIT_S:
             return
         self.waiting.pop(item.session_id, None)
+        self.first_pull.pop(item.session_id, None)
         self.line(f"request_missing child_session_id={item.session_id} waited_s={PARAMS_WAIT_S:g}")
         await self.c.orphan(item)
 
@@ -655,8 +686,12 @@ class Remote:
                     _Op(prompt.operation_id, prompt.triggered_by), parent_id, item.session_id, str(found["prompt"])
                 )
             except OperationFailed as failed:
-                self.line(f"hand_over_failed child_session_id={item.session_id} code={failed.code}")
-                return
+                self.line(f"hand_over_failed child_session_id={item.session_id} code={failed.code}"
+                          f" retryable={int(failed.retryable)}")  # fmt: skip
+                if failed.retryable:
+                    return  # the next reconcile tries again, in order
+                await self._route(prompt.operation_id, item.session_id, REFUSED_STEP, code=failed.code)
+                continue
             await self._route(prompt.operation_id, item.session_id, ACCEPTED)
             self.line(f"handed_over child_session_id={item.session_id} operation_id={prompt.operation_id}")
 
