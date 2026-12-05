@@ -20,10 +20,10 @@ version, FIX-03):
   on **every** call (`identity.keyed` with `listed`, FIX-03): before, an owner was listed only while nothing of it was
   cached, so a record added later (a company account connected with a signing key) stayed missing until the owner's
   `credentials` hint reached the device. A company record in the App form (ADR-681) is listed with its bot login
-  `<slug>[bot]`. `source` says why it is usable (`own`, `task_org`, `operator`), `signing`
-  whether its commits are signed: the body holds a signing key, it is a company record's App (GitHub signs), or a record of the same GitHub account that the user
-  may use holds one whose token is that account's (FIX-02, `commit.account_signer`). In a private organization this
-  is the user's own records only (`identity.usable`, ADR-113);
+  `<slug>[bot]`. `source` says why it is usable (`own`, `task_org`, `operator`), `signing` whether its commits are
+  signed: the body holds a signing key, it is a company record's App (GitHub signs), or a record of the same GitHub
+  account that the user may use holds one whose token is that account's (FIX-02, `commit.account_signer`). In a
+  private organization this is the user's own records only (`identity.usable`, ADR-113);
 - `co_authors`: every author of a delivered prompt of the task stored on this device (`acting.instructors`; the task
   owner through the prompt that created the task) whose own primary identity is no copy of the operator's account
   (`people.account`: login and account ID only, never the token), with its login.

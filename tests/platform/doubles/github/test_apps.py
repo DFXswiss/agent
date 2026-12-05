@@ -92,7 +92,8 @@ def test_public_numbers_reads_both_pem_forms_and_refuses_anything_else() -> None
     assert appjwt.public_numbers(PUBLIC.decode()) == (numbers.n, numbers.e)
     assert appjwt.public_numbers(PKCS1.decode()) == (numbers.n, numbers.e)
     def pem(der_hex: str) -> str:
-        return f"-----BEGIN PUBLIC KEY-----\n{base64.b64encode(bytes.fromhex(der_hex)).decode()}\n-----END PUBLIC KEY-----"
+        encoded = base64.b64encode(bytes.fromhex(der_hex)).decode()
+        return f"-----BEGIN PUBLIC KEY-----\n{encoded}\n-----END PUBLIC KEY-----"
 
     bad = {
         "no key": "no PEM public key",
@@ -332,7 +333,8 @@ def test_a_commit_of_the_app_without_author_is_signed_by_github_and_with_one_uns
     assert (rest["author"]["login"], rest["author"]["type"]) == (BOT, "Bot")
     again = gh.api("POST", f"/repos/{REPO}/git/commits", plain, token=token)
     assert again.json()["sha"] != body["sha"]  # GitHub's time of the commit moved on: another object
-    custom = {"message": "Other.", "tree": tree, "parents": [head], "author": {"name": "x", "email": "x@example.invalid"}}
+    author = {"name": "x", "email": "x@example.invalid"}
+    custom = {"message": "Other.", "tree": tree, "parents": [head], "author": author}
     unsigned = gh.api("POST", f"/repos/{REPO}/git/commits", custom, token=token).json()
     assert (unsigned["verification"]["verified"], unsigned["verification"]["reason"]) == (False, "unsigned")
 
@@ -370,7 +372,8 @@ def test_a_workflow_change_needs_the_workflows_permission(gh: Any, start_github:
     assert "without `workflows` permission" in refused.json()["message"]
     created = gh.api("POST", f"/repos/{REPO}/git/refs", {"ref": "refs/heads/wf", "sha": workflow}, token=token)
     assert created.status == 403
-    assert gh.api("POST", f"/repos/{REPO}/git/refs", {"ref": "refs/heads/plain", "sha": plain}, token=token).status == 201
+    plain_ref = {"ref": "refs/heads/plain", "sha": plain}
+    assert gh.api("POST", f"/repos/{REPO}/git/refs", plain_ref, token=token).status == 201
     widened = start_github(app_seed(seed(), permissions={"workflows": "write"}))
     asked = {"permissions": {"contents": "write", "workflows": "write"}}
     granted_installation = widened.api("POST", "/app/installations/41/access_tokens", asked, token=jwt())

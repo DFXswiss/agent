@@ -12,8 +12,7 @@ from __future__ import annotations
 import asyncio
 import copy
 import io
-from collections.abc import AsyncIterator, Callable
-from contextlib import asynccontextmanager
+from collections.abc import Callable
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -126,7 +125,9 @@ def made_commit(github: GitHub, sha: str) -> Any:
 
 
 def verification(github: GitHub, sha: str) -> tuple[bool, str]:
-    found = github.double.world.repo("octo-org", "hello").verification(sha)
+    repo = github.double.world.repo("octo-org", "hello")
+    assert repo is not None
+    found = repo.verification(sha)
     return found.verified, found.reason
 
 
@@ -179,7 +180,23 @@ def test_the_app_commits_signed_by_github_pushes_opens_the_pull_request_and_comm
         comment = {"repo": REPO, "number": number, "body": "Changes it.", "github_identity": company}
         commented = await r.run(sid, "github.comment", comment)
         assert commented.state == "succeeded", commented.answer
-        read = await r.run(sid, "github.get_pull_request", {"repo": REPO, "number": number, "github_identity": company})
+
+    run10(store_dsn, github, tmp_path, body)
+    paths = github.paths()
+    assert paths.count("GET /app") == 1  # the account check with the JWT, once per record version
+    assert f"GET /repos/{REPO}/installation" in paths
+
+
+def test_the_app_reads_lists_its_repositories_and_is_listed_as_signing(
+    store_dsn: str, start_github: Any, tmp_path: Path
+) -> None:
+    github = start_github(world=app_world())
+
+    async def body(r: R10) -> None:
+        kit = Kit(r)
+        company = await kit.company()
+        sid = await kit.started()
+        read = await r.run(sid, "github.get_pull_request", {"repo": REPO, "number": 1, "github_identity": company})
         assert read.state == "succeeded", read.answer
         listed = await r.run(sid, "github.list_repositories", {"github_identity": company})
         assert listed.state == "succeeded", listed.answer
@@ -194,10 +211,7 @@ def test_the_app_commits_signed_by_github_pushes_opens_the_pull_request_and_comm
         assert (entry["login"], entry["signing"], entry["owner_kind"]) == (BOT, True, "org")
 
     run10(store_dsn, github, tmp_path, body)
-    paths = github.paths()
-    assert paths.count("GET /app") == 1  # the account check with the JWT, once per record version
-    assert f"GET /repos/{REPO}/installation" in paths
-    assert "GET /installation/repositories" in paths
+    assert "GET /installation/repositories" in github.paths()
     bodies = minted(github)
     assert {"repositories": ["hello"], "permissions": dict(app.READ)} in bodies  # a read: read permissions
     assert {"permissions": dict(app.READ)} in bodies  # the list of repositories: not narrowed to one
@@ -288,7 +302,8 @@ def test_a_change_of_a_workflow_asks_for_the_workflow_permission(
         op = await r.run(sid, "github.commit", {**COMMIT, "github_identity": company})
         assert op.state == "succeeded", op.answer
         assert op.result is not None
-        push_params = {"repo": REPO, "branch": "work", "commit_sha": op.result["commit_sha"], "github_identity": company}
+        sha = op.result["commit_sha"]
+        push_params = {"repo": REPO, "branch": "work", "commit_sha": sha, "github_identity": company}
         pushed = await r.run(sid, "github.push", push_params)
         assert pushed.state == "succeeded", pushed.answer
         assert pushed.checked is not None
@@ -314,7 +329,8 @@ def test_a_workflow_change_without_the_permission_is_refused_at_the_push(
         op = await r.run(sid, "github.commit", {**COMMIT, "github_identity": company})
         assert op.state == "succeeded", op.answer
         assert op.result is not None
-        push_params = {"repo": REPO, "branch": "work", "commit_sha": op.result["commit_sha"], "github_identity": company}
+        sha = op.result["commit_sha"]
+        push_params = {"repo": REPO, "branch": "work", "commit_sha": sha, "github_identity": company}
         pushed = await r.run(sid, "github.push", push_params)
         assert (pushed.state, pushed.error_code) == ("failed", "upstream_error")
 
@@ -447,15 +463,19 @@ def test_an_executor_ends_repo_not_accessible_when_the_app_is_not_installed(
 ) -> None:
     github = start_github(world=app_world())
 
-    @asynccontextmanager
-    async def not_installed(*_args: Any) -> AsyncIterator[Any]:
-        raise app.NotInstalled(HIDDEN, SLUG)
-        yield  # pragma: no cover - a generator, never reached
+    class NotInstalledClient:
+        """`ops.data_client` of an App that is not installed on the repository: opening it fails."""
+
+        async def __aenter__(self) -> Any:
+            raise app.NotInstalled(HIDDEN, SLUG)
+
+        async def __aexit__(self, *_exc: object) -> None:  # pragma: no cover - never entered
+            return None
 
     async def unused(_ctx: Any, _client: Any) -> dict[str, Any]:  # pragma: no cover - never called
         return {}
 
-    monkeypatch.setattr(ops, "data_client", not_installed)
+    monkeypatch.setattr(ops, "data_client", lambda *_args: NotInstalledClient())
     ctx = SimpleNamespace(context=settings_of(github), operation=None, data={}, params={"repo": HIDDEN})
     with pytest.raises(OperationFailed) as failed:
         asyncio.run(ops.executor(unused)(ctx))  # type: ignore[arg-type]
@@ -495,8 +515,8 @@ def test_the_login_of_an_app_body_and_nothing_to_revoke() -> None:
     assert log.getvalue() == f"runner.github github_revoke outcome=skipped reason=app owner={ALICE}\n"
 
 
-HEAD = (200, {"object": {"sha": "a" * 40}})
-MISSING = (404, {})
+HEAD: tuple[int, dict[str, Any]] = (200, {"object": {"sha": "a" * 40}})
+MISSING: tuple[int, dict[str, Any]] = (404, {})
 MAIN = {"default_branch": "main"}
 
 

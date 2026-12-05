@@ -71,22 +71,28 @@ async def _forget(context: Any, owner: str, token: str) -> bool:
     return cur.rowcount > 0
 
 
+async def _skipped(context: Any, owner: str, body: dict[str, Any]) -> str | None:
+    """Why the body's token is not revoked (module docstring), None when it is; a minted token is forgotten here."""
+    if app.is_app(body):  # a GitHub App holds no token of its own; an admin revokes its key at GitHub (ADR-681)
+        return "app"
+    token = body.get("token")
+    if not isinstance(token, str) or not await _forget(context, owner, token):
+        return "not_minted"
+    if not cache.eligible(context, owner):
+        return "not_eligible"
+    if token == await _operator_token(context):
+        return "operator"
+    return None
+
+
 async def revoke(context: Any, owner: str, kind: str, body: dict[str, Any]) -> str:
     """Revoke the token of a purged `github` record (module docstring); the outcome."""
     if kind != KIND:
         return "ignored"
-    if app.is_app(body):  # a GitHub App holds no token of its own; an admin revokes its key at GitHub (ADR-681)
-        _line(context, f"github_revoke outcome=skipped reason=app owner={owner}")
-        return "skipped"
     token = body.get("token")
-    if not isinstance(token, str) or not await _forget(context, owner, token):
-        _line(context, f"github_revoke outcome=skipped reason=not_minted owner={owner}")
-        return "skipped"
-    if not cache.eligible(context, owner):
-        _line(context, f"github_revoke outcome=skipped reason=not_eligible owner={owner}")
-        return "skipped"
-    if token == await _operator_token(context):
-        _line(context, f"github_revoke outcome=skipped reason=operator owner={owner}")
+    reason = await _skipped(context, owner, body)
+    if reason is not None:
+        _line(context, f"github_revoke outcome=skipped reason={reason} owner={owner}")
         return "skipped"
     try:
         async with settings_for(context).client(None) as client:

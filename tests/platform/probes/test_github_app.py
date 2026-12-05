@@ -174,7 +174,8 @@ def command_line(api: str, key: Path, capsys: pytest.CaptureFixture[str]) -> Non
     args = ["--app-id", "88", "--private-key", str(key), "--repo", REPO, "--other-repo", OTHER, "--api", api]
     assert probe_github_app.main([*args, "--co-author", "probe-person:301"]) == 0
     out = capsys.readouterr().out
-    assert "PRIVATE KEY" not in out and "ghs_" not in out
+    assert "PRIVATE KEY" not in out
+    assert "ghs_" not in out
     assert json.loads(out)["results"]["signed"]["verified"] is True
     assert probe_github_app.main([*args, "--co-author", "probe-person:301", "--client-id", "Iv23.unknown"]) == 1
     assert json.loads(capsys.readouterr().out) == {"error": "GET /app: HTTP 401"}

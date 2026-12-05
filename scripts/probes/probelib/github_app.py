@@ -126,7 +126,7 @@ def run(
         signed["status"] = status
     report.results["signed"] = signed
 
-    custom = {"message": f"Probe {stamp}: with an author.", "tree": tree, "parents": [head]}
+    custom: dict[str, Any] = {"message": f"Probe {stamp}: with an author.", "tree": tree, "parents": [head]}
     custom["author"] = co_author.person(stamp).api()
     authored = _ok(*send("POST", f"/repos/{repo}/git/commits", custom)[:2], "POST commit (with author)")
     report.results["with_author"] = {"sha": authored["sha"], **_verification(authored)}

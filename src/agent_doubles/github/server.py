@@ -64,10 +64,10 @@ Routes (`ROUTES`, the REST subset the runner uses, 05-runner.md §11.4 and §12.
 
 API requests must carry ``Accept: application/vnd.github+json``, ``X-GitHub-Api-Version: 2022-11-28`` and
 ``Authorization: Bearer <token>`` (``token <token>`` is accepted too, as by GitHub). A missing or different header is
-answered as GitHub would and recorded as a failure (an unsupported version is ``400``, a missing credential ``401`` - except on the public ``GET /users/{login}``);
-an unknown or revoked token is a plain ``401 Bad credentials`` (no failure: revoked tokens are a legitimate test
-case). With a GitHub App token a repository the token's user cannot reach through an installation is ``404``, a write
-without the installation permission ``403 Resource not accessible by integration``. A personal access token
+answered as GitHub would and recorded as a failure (an unsupported version is ``400``, a missing credential ``401`` -
+except on the public ``GET /users/{login}``); an unknown or revoked token is a plain ``401 Bad credentials`` (no
+failure: revoked tokens are a legitimate test case). With a GitHub App token a repository the token's user cannot
+reach through an installation is ``404``, a write without the installation permission ``403 Resource not accessible by integration``. A personal access token
 (``classic``, ``fine_grained``) reaches its repositories without an installation; installation routes answer it
 ``403``, a classic token without the scope ``repo`` (``public_repo`` for a public repository) cannot write
 (``403 Resource not accessible by personal access token``), and ``GET /user`` names its scopes in ``X-OAuth-Scopes``.

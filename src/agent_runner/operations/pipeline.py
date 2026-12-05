@@ -15,8 +15,8 @@
    `repo_not_accessible` with the next step to install it, `ops.not_installed`, held like every access refusal;
    every `github.*` pre-check first resolves the identity the operation acts with, `github.identity`) and the
    attribution (`register.attribution`: the identity of a `subagent.request`). The guest's `local_check:"rejected"`
-   skips them: its error is binding. An operation that needs a personal connection (`acting.needs`) without an acting user
-   (prompts of more than one person in the turn, or none known) is rejected at once with `github_not_connected` and
+   skips them: its error is binding. An operation that needs a personal connection (`acting.needs`) without an acting
+   user (prompts of more than one person in the turn, or none known) is rejected at once with `github_not_connected` and
    `acting.NO_ACTOR`: it never uses anybody's connection and is never held.
 
 1a. **Hold** (`_hold`, KOR-25, 05-runner.md section 12 step 3): a `github.*` operation whose checks fail only with

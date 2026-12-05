@@ -143,6 +143,11 @@ def verify[T: AppKey](token: str, find: Callable[[object], T | None], now: float
     app = find(claims.get("iss"))
     if app is None or not signature_valid(app.n, app.e, f"{header_part}.{claims_part}".encode(), signature):
         return UNDECODABLE
+    return _times(claims, now) or app
+
+
+def _times(claims: dict[str, object], now: float) -> str | None:
+    """GitHub's refusal of the JWT's `iat` and `exp` (module docstring), None when they hold."""
     issued, expires = _number(claims.get("iat")), _number(claims.get("exp"))
     if issued is None or issued > now + SKEW_S:
         return NOT_ISSUED
@@ -150,4 +155,4 @@ def verify[T: AppKey](token: str, find: Callable[[object], T | None], now: float
         return EXPIRED
     if expires - issued > MAX_LIFETIME_S:
         return TOO_LONG
-    return app
+    return None
