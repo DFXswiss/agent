@@ -1066,7 +1066,7 @@
       "group": "read"
     },
     {
-      "action": "read.me.subscriptions.history",
+      "action": "read.me.subscriptions.summary",
       "group": "read"
     },
     {

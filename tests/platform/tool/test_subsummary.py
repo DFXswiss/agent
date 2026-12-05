@@ -1,0 +1,287 @@
+"""`subscriptions summary`, the line of `subscriptions list` and `subscriptions history` against the hub double
+(SUB-SUMMARY, ADR-091 sections 3b-3d): the tool prints the figures of the hub as they are - the same the page shows -,
+sends only what the hub cannot know (the records that do not verify, the keys of the names) and sorts as the control
+"Sorted by" of the page does.
+
+The double serves the shared fixture `contracts/fixtures/api/subscriptions-summary.response/valid/fixed-readings.json`,
+an answer of the real hub for fixed readings (`tests/platform/hub/models/test_subscription_summary.py`);
+`subscriptions-summary.shown.json` beside that test is what the page and the tool must show of it, and the web test
+checks the page against the same file."""
+
+from __future__ import annotations
+
+import json
+from datetime import UTC, datetime
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+from agent_platform import subsummary
+
+from .conftest import Tool
+from .fakes.account_views import grant_inviter, platform_entry
+from .fakes.subscriptions import KIND, add, state_of
+from .hubfake import HubFake, Json, User
+from .test_subscriptions import body, sealed
+
+FIXTURES = Path(__file__).resolve().parents[3] / "contracts" / "fixtures" / "api" / "subscriptions-summary.response"
+ANSWER: Json = json.loads((FIXTURES / "valid" / "fixed-readings.json").read_text())
+SHOWN: Json = json.loads(
+    (Path(__file__).resolve().parents[1] / "hub" / "models" / "subscriptions-summary.shown.json").read_text()
+)
+PRIMARY, POOL, NAMED, VIEW, SKIPPED, UNLOADED = (f"0193002d-0000-7000-8000-0000000000a{n}" for n in range(1, 7))
+NOW = datetime(2026, 12, 2, 12, 7, tzinfo=UTC)
+
+
+@pytest.fixture(autouse=True)
+def fixed_clock(monkeypatch: pytest.MonkeyPatch, hub: HubFake) -> None:
+    monkeypatch.setattr(subsummary, "now_ms", lambda: int(NOW.timestamp() * 1000))
+    state_of(hub).announce = True
+
+
+ORG = "01930001-0000-7000-8000-0000000000aa"
+"""An organization the user is not a member of."""
+
+
+def own_org(hub: HubFake, account: User) -> str:
+    """The user's own (private) organization."""
+    return next(org.id for org in hub.orgs.values() if org.log.state.member(account.id) is not None)
+
+
+def operator(hub: HubFake, account: User, org: str | None = None) -> None:
+    """The platform log grants the user the role `operator` and an organization (the user's own by default) the
+    operator's subscriptions."""
+    grant_inviter(hub, account.id, "operator")
+    platform_entry(hub, type="org_operator_subscriptions", org=org or own_org(hub, account), granted=True)
+
+
+def seed(hub: HubFake, account: User) -> None:
+    """The records of the fixture with their names; the one the hub skipped does not verify here either."""
+    primary = sealed(hub, account, body(name="Main"), record_id=PRIMARY)
+    hub.credentials[(account.id, KIND)] = {"record": primary, "version": 1}
+    for record, name, use in (
+        (POOL, "Zeta", {"pool": True, "orgs": []}),
+        (NAMED, "seat-a", {"pool": False, "orgs": ["01930001-0000-7000-8000-0000000000aa"]}),
+        (VIEW, "Look", {"pool": False, "orgs": []}),
+        (UNLOADED, "alpha", {"pool": True, "orgs": []}),
+    ):
+        add(hub, account.id, sealed(hub, account, body(name=name, use=use), record_id=record))
+    add(hub, account.id, sealed(hub, account, body(name="Forged"), record_id=SKIPPED, key=b"\x01" * 32))
+    state_of(hub).summary = ANSWER
+
+
+@pytest.mark.parametrize("fable", [False, True])
+def test_the_tool_shows_exactly_what_the_page_shows(tool: Tool, hub: HubFake, account: User, fable: bool) -> None:
+    seed(hub, account)
+    code, found = tool.run("subscriptions", "summary", *(["--fable"] if fable else []))
+    assert code == 0, found
+    shown = SHOWN["variants"]["fable" if fable else "general"]
+    assert [
+        {
+            "category": category["category"],
+            "subscriptions": category["subscriptions"],
+            "usable": category["usable"],
+            "counted": category["counted"],
+            "net": category["net_free"],
+            "next_release": category["next_release"],
+        }
+        for category in found["categories"]
+    ] == shown["sections"]
+    nets = {item["key"]: item["net_free"] for category in found["categories"] for item in category["accounts"]}
+    assert nets == {item["key"]: item["net"] for item in shown["accounts"]}
+    assert (found["at"], found["fable"], found["sort"]) == (ANSWER["at"], fable, "name")
+    assert "never compute" in found["note"]
+
+
+def test_the_query_names_the_records_that_do_not_verify_and_the_keys_of_the_names(
+    tool: Tool, hub: HubFake, account: User
+) -> None:
+    seed(hub, account)
+    operator(hub, account)
+    code, found = tool.run("subscriptions", "summary")
+    assert code == 0, found
+    [query] = state_of(hub).summary_queries
+    assert query["skip"] == SKIPPED
+    names = dict(item.split(":") for item in query["names"].split(","))
+    # the primary record by its own sealed name; never the name of one that does not verify
+    assert names[PRIMARY] == subsummary.name_key("main")
+    assert names[NAMED] == subsummary.name_key("SEAT-A")
+    assert SKIPPED not in names
+    assert "unloaded" not in query
+
+
+def test_no_key_of_a_name_without_token_files(tool: Tool, hub: HubFake, account: User) -> None:
+    """Only the holder of the role `operator` with a granted organization has token files the hub could match: nobody
+    else sends the key of a name (it would tell the hub a guessable name for nothing)."""
+    seed(hub, account)
+    grant_inviter(hub, account.id, "operator")  # the role, but no organization granted
+    code, found = tool.run("subscriptions", "summary")
+    assert code == 0, found
+    assert state_of(hub).summary_queries[-1] == {"skip": SKIPPED}
+    # an organization is granted, but the user is not one of its members: the hub lists no token file either
+    platform_entry(hub, type="org_operator_subscriptions", org=ORG, granted=True)
+    code, found = tool.run("subscriptions", "summary")
+    assert code == 0, found
+    assert state_of(hub).summary_queries[-1] == {"skip": SKIPPED}
+
+
+def test_the_lines_of_the_page(tool: Tool, hub: HubFake, account: User) -> None:
+    seed(hub, account)
+    code, found = tool.run("subscriptions", "summary")
+    assert code == 0, found
+    workspace, view = found["lines"]
+    general = ANSWER["general"]
+    section = general["sections"][0]
+    assert workspace.startswith(
+        f"DFX Workspace: {len(section['subscriptions'])} subscriptions, usable now: {section['usable']} of"
+        f" {section['counted']}, net {subsummary.percent(section['headline']['free_percent'])} free, next release"
+        f" {section['next_release']}, 1 not verifiable"
+    )
+    assert view.startswith("View only: 1 subscription, net 33.5% free")
+    names = {item["key"]: item["name"] for category in found["categories"] for item in category["accounts"]}
+    assert names[PRIMARY] == "own sessions"
+    assert names[SKIPPED] == "not verifiable"
+    assert names["operator:seat-b"] == "seat-b"
+    first = found["categories"][0]
+    assert first["free_again"] == general["preview"]["lines"][0]["milestones"]
+    primary = next(item for item in first["accounts"] if item["key"] == PRIMARY)
+    assert [window["window"] for window in primary["windows"]] == ["five_hour", "seven_day"]
+
+
+def _order(found: Json) -> list[str]:
+    return [item["key"] for item in found["categories"][0]["accounts"]]
+
+
+def test_sorted_by_name_the_own_subscription_first(tool: Tool, hub: HubFake, account: User) -> None:
+    seed(hub, account)
+    code, found = tool.run("subscriptions", "summary", "--sort", "name")
+    assert code == 0, found
+    # own sessions first, then by the name in lower case, as the page: the one that does not verify (a5) and the one
+    # the hub names not loaded (a6) by their keys, seat-a, the token file seat-b by its label, Zeta
+    assert _order(found) == [PRIMARY, SKIPPED, UNLOADED, NAMED, "operator:seat-b", POOL]
+
+
+@pytest.mark.parametrize(
+    ("sort", "order"),
+    [
+        # 0 % (Zeta and seat-b, one rank: by name), 40 % (seat-a), 42 % (own sessions), no figure (by key)
+        ("least-free", ["operator:seat-b", POOL, NAMED, PRIMARY, SKIPPED, UNLOADED]),
+        # usable now (one rank: own sessions first), usable again in 1 h (Zeta), in 2 h (seat-b), no figure
+        ("usable-again", [PRIMARY, NAMED, POOL, "operator:seat-b", SKIPPED, UNLOADED]),
+    ],
+)
+def test_sorted_by_a_figure_by_the_rank_of_the_hub_and_on_a_tie_by_name(
+    tool: Tool, hub: HubFake, account: User, sort: str, order: list[str]
+) -> None:
+    seed(hub, account)
+    code, found = tool.run("subscriptions", "summary", "--sort", sort)
+    assert code == 0, found
+    assert _order(found) == order
+    assert found["sort"] == sort
+
+
+def test_alphabetical_compares_code_points_as_the_page() -> None:
+    """U+FF76 comes before U+1F600 by code point (UTF-16 code units would put the emoji first): the page sorts the
+    same pair the same way."""
+    smile, kana = "0193002d-0000-7000-8000-0000000000b1", "0193002d-0000-7000-8000-0000000000b2"
+    items = [{"key": key, "source": "record", "verdict": "verified"} for key in (smile, kana)]
+    entries = {smile: {"id": smile, "name": "\U0001f600 smile"}, kana: {"id": kana, "name": "ｶ kana"}}
+    variant: Json = {"subscriptions": items, "orders": {"least_free": [], "usable_again": []}}
+    assert subsummary._order([smile, kana], variant, "name", entries) == [kana, smile]
+
+
+def test_an_unknown_order_is_refused(tool: Tool, hub: HubFake, account: User) -> None:
+    seed(hub, account)
+    code, found = tool.run("subscriptions", "summary", "--sort", "newest")
+    assert code != 0
+    assert (found["error"], found.get("reason")) == ("invalid_argument", "sort")
+
+
+def test_the_list_carries_the_line_of_every_category(tool: Tool, hub: HubFake, account: User) -> None:
+    seed(hub, account)
+    code, found = tool.run("subscriptions", "list")
+    assert code == 0, found
+    assert [line.split(":")[0] for line in found["summary"]] == ["DFX Workspace", "View only"]
+
+
+def test_without_any_subscription_nothing_is_counted(tool: Tool, hub: HubFake, account: User) -> None:
+    code, found = tool.run("subscriptions", "summary")
+    assert code == 0, found
+    assert (found["lines"], found["categories"]) == ([], [])
+
+
+@pytest.mark.parametrize(
+    "broken",
+    [
+        {"at": "x"},
+        {"at": "x", "general": {}, "fable": {}},
+    ],
+)
+def test_a_malformed_answer_is_refused(tool: Tool, hub: HubFake, account: User, broken: Json) -> None:
+    state_of(hub).summary = broken
+    code, found = tool.run("subscriptions", "summary")
+    assert code != 0
+    assert (found["error"], found["reason"]) == ("hub_refused", "response_invalid")
+
+
+def test_the_course_and_its_preview_are_the_hubs(tool: Tool, hub: HubFake, account: User) -> None:
+    seed(hub, account)
+    code, found = tool.run("subscriptions", "history", "--preview")
+    assert code == 0, found
+    query = state_of(hub).summary_queries[-1]
+    # the window of the web: 24 hours in 5-minute steps, ending with the step that holds now
+    assert (query["since"], query["until"], query["step"]) == (
+        "2026-12-01T12:10:00.000Z",
+        "2026-12-02T12:10:00.000Z",
+        "300",
+    )
+    course = ANSWER["general"]["history"]
+    [workspace, view] = found["lines"]
+    assert (workspace["category"], workspace["provider"], workspace["name"]) == ("workspace", "claude", "Claude")
+    assert workspace["points"] == [
+        {"at": at, "free_percent": value} for at, value in zip(course["x"], course["lines"][0]["values"], strict=True)
+    ]
+    assert view["category"] == "view"
+    preview = ANSWER["general"]["preview"]
+    assert (found["preview"]["from"], found["preview"]["until"]) == (preview["from"], preview["to"])
+    assert found["preview"]["lines"][0]["milestones"] == preview["lines"][0]["milestones"]
+    assert found["preview"]["lines"][1]["milestones"] == (preview["lines"][1]["milestones"] or [])
+    code, fable = tool.run("subscriptions", "history", "--range", "7d", "--fable")
+    assert code == 0, fable
+    assert state_of(hub).summary_queries[-1]["step"] == "1800"
+    assert fable["lines"][0]["points"][0]["free_percent"] == ANSWER["fable"]["history"]["lines"][0]["values"][0]
+    assert "preview" not in fable
+
+
+def test_a_course_is_refused_for_an_unknown_range_or_without_it(tool: Tool, hub: HubFake, account: User) -> None:
+    code, found = tool.run("subscriptions", "history", "--range", "2d")
+    assert (code != 0, found["error"], found.get("reason")) == (True, "invalid_argument", "range")
+    state_of(hub).summary = {**ANSWER, "general": {**ANSWER["general"], "history": None}}
+    code, found = tool.run("subscriptions", "history")
+    assert (code != 0, found["error"], found["reason"]) == (True, "hub_refused", "response_invalid")
+
+
+def test_a_share_as_the_page_writes_it() -> None:
+    cases: list[tuple[float, str]] = [(33.25, "33.3%"), (33.24, "33.2%"), (100.0, "100%"), (0.04, "0%"), (12.0, "12%")]
+    assert [subsummary.percent(value) for value, _text in cases] == [text for _value, text in cases]
+
+
+def test_a_line_without_a_figure_or_a_time_it_is_free_again() -> None:
+    section: Json = {
+        "category": "workspace",
+        "subscriptions": [],
+        "counted": 0,
+        "usable": 0,
+        "headline": None,
+        "next_release": None,
+        "unverifiable": 0,
+    }
+    marks = [{"mark": mark, "at": None} for mark in (50, 75, 100)]
+    assert subsummary._sentence(section, marks) == "DFX Workspace: 0 subscriptions, no figure"
+
+
+def test_the_entries_without_a_name_or_with_their_address() -> None:
+    item: dict[str, Any] = {"key": POOL, "source": "record", "verdict": "verified"}
+    assert subsummary._name(item, {POOL: {"email": "a@example.com"}}) == "a@example.com"
+    assert subsummary._name(item, {}) == "unnamed"

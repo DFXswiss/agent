@@ -19,6 +19,9 @@ measure only). The token is created on the device and never printed here.
   own sealed name as `record_name` when it has one (`name` stays `own sessions`), the last reading
   (`week_percent`, `week_resets_at`, `window_percent`, `window_resets_at`, `measured_at`, `device_id`) and, for a
   further subscription that is not logged in or needs a login or a check, `next` with the command that logs it in.
+  `summary`: the line of every category of the page "My subscriptions" as the hub computes it (number of
+  subscriptions, "usable now: x of y", "net x% free", the next release; `agent_platform.subsummary`) - every figure of
+  "how much is left" is in `subscriptions summary`, never computed from the readings here.
   An own subscription whose account is already a subscription of one of the user's organizations (the hub's
   `duplicate`, HOT-39, ADR-081 section 8) carries `duplicate: true` and as `next` the command that removes it; the
   selection skips it meanwhile.
@@ -97,7 +100,7 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import urlencode
 
-from agent_platform import devicereq, vnc
+from agent_platform import devicereq, subsummary, vnc
 from agent_platform.account import Account, unverified
 from agent_platform.commands import Context, Tree
 from agent_platform.credentials import valid_mailbox
@@ -938,7 +941,9 @@ def remove(account: Account, args: Any, _context: Context) -> dict[str, Any]:
 
 
 def _list(account: Account, _args: Any, _context: Context) -> dict[str, Any]:
-    return overview(account)
+    found = overview(account)
+    # the line of every category of the page, from the hub (`subscriptions summary` has every figure)
+    return {**found, "summary": subsummary.summary_lines(account, found["subscriptions"])}
 
 
 # --- who used how much (ADR-103) ---

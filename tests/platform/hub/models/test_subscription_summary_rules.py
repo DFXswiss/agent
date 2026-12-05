@@ -1,0 +1,575 @@
+"""U-HUB-subscriptions (summary, SUB-SUMMARY, ADR-091 sections 3-3d): the rules of `agent_hub.subscriptions.summary`
+one by one - the query, the rows of records and token files, the one figure of a subscription with its factors, the
+totals per category and provider, the orders of "Sorted by", the preview of the next 7 days and the course. The route
+with a real PostgreSQL is `test_subscription_summary.py`."""
+
+from __future__ import annotations
+
+from dataclasses import replace
+from datetime import timedelta
+from typing import Any
+
+import pytest
+
+from agent_hub.crypto.encoding import parse_time
+from agent_hub.errors import HubError
+from agent_hub.subscriptions import history, summary
+from agent_hub.subscriptions.summary import (
+    FULLEST,
+    UNLOADED,
+    UNVERIFIABLE,
+    VERIFIED,
+    VIEW,
+    WORKSPACE,
+    Course,
+    FileSample,
+    Reading,
+    RecordSample,
+    Row,
+    Usage,
+    Window,
+)
+
+NOW = summary.ms_of(parse_time("2026-11-21T12:00:00.000Z"))
+H = 3_600_000
+ID = "0193002d-0000-7000-8000-000000000001"
+OTHER = "0193002d-0000-7000-8000-000000000002"
+
+
+def win(name: str, used: float, resets: int | None = None) -> Window:
+    return Window(name, used, resets)
+
+
+def row(
+    key: str = ID,
+    *windows: Window,
+    state: str | None = "usable",
+    release: int | None = None,
+    category: str = WORKSPACE,
+    verdict: str = VERIFIED,
+    at: int = NOW - 60_000,
+    unreadable: bool = False,
+    read: bool = True,
+    fable: Usage | None = None,
+    name: str | None = None,
+) -> Row:
+    usage = None if state is None else Usage(state, None, release)
+    return Row(
+        key=key,
+        source="record",
+        category=category,
+        verdict=verdict,
+        reading=Reading(at, unreadable, tuple(windows)) if read else None,
+        usage=usage,
+        fable_usage=fable if fable is not None else usage,
+        fable_windows=None,
+        name=name,
+        entry=None,
+    )
+
+
+def entry(label: str, state: str = "usable", **fields: Any) -> dict[str, Any]:
+    found: dict[str, Any] = {
+        "label": label,
+        "state": state,
+        "readable": True,
+        "used_percent": 40,
+        "resets_at": "2026-11-21T14:00:00.000Z",
+        "limited_at": None,
+        "until": None,
+        "fetched_at": "2026-11-21T11:59:00.000Z",
+        "fable": {"used_percent": 60, "resets_at": "2026-11-22T12:00:00.000Z", "release": None},
+    }
+    found.update(fields)
+    return found
+
+
+# --- the query ---
+
+
+def test_the_query_brings_the_verdicts_the_names_and_the_span() -> None:
+    now = parse_time("2026-11-21T12:00:00.000Z")
+    found = summary.checked(
+        {"skip": ID, "unloaded": OTHER, "names": f"{ID}:{'a' * 16},{OTHER}:{'b' * 16}", "since": None}, now
+    )
+    assert (found.skip, found.unloaded, found.names, found.span) == (
+        frozenset({ID}),
+        frozenset({OTHER}),
+        {ID: "a" * 16, OTHER: "b" * 16},
+        None,
+    )
+    empty = summary.checked({"skip": "", "names": None}, now)
+    assert (empty.skip, empty.unloaded, empty.names) == (frozenset(), frozenset(), {})
+    span = summary.checked({"since": "2026-11-21T11:00:00.000Z", "step": "300"}, now).span
+    assert span is not None
+    assert (span.since, span.until, span.step) == (now - timedelta(hours=1), now, 300)
+
+
+@pytest.mark.parametrize(
+    ("params", "pointer"),
+    [
+        ({"skip": "not-an-id"}, "/skip"),
+        ({"unloaded": ID.upper()}, "/unloaded"),
+        ({"skip": ",".join([ID] * 41)}, "/skip"),
+        ({"names": ID}, "/names"),
+        ({"names": f"{ID}:{'A' * 16}"}, "/names"),
+        ({"names": f"x:{'a' * 16}"}, "/names"),
+        ({"names": f"{ID}:{'a' * 16},{ID}:{'b' * 16}"}, "/names"),
+        ({"until": "2026-11-21T11:00:00.000Z"}, "/since"),
+        ({"since": "2026-11-21T11:00:00.000Z"}, "/step"),
+    ],
+)
+def test_a_malformed_query_is_refused_with_its_pointer(params: dict[str, str], pointer: str) -> None:
+    with pytest.raises(HubError) as raised:
+        summary.checked(params, parse_time("2026-11-21T12:00:00.000Z"))
+    assert (raised.value.code, raised.value.detail) == ("request_invalid", {"pointers": [pointer]})
+
+
+def test_a_name_is_recognised_by_its_key_in_lower_case() -> None:
+    assert summary.name_key("Seat-A") == summary.name_key("seat-a") == summary.name_key("SEAT-a")
+    assert len(summary.name_key("x")) == 16
+    assert summary.name_key("x") != summary.name_key("y")
+    assert summary.when(None) is None
+    assert summary.ms(None) is None
+    assert summary.when(NOW) == "2026-11-21T12:00:00.000Z"
+
+
+# --- the rows ---
+
+
+def test_a_reading_and_a_state_as_the_list_names_them() -> None:
+    assert summary.reading_of(None) is None
+    assert summary.usage_of(None) is None
+    found = summary.reading_of(
+        {
+            "fetched_at": "2026-11-21T11:00:00.000Z",
+            "unreadable": False,
+            "windows": [
+                {"window": "weekly:Fable", "used_percent": 5, "resets_at": None},
+                {"window": "seven_day", "used_percent": 10, "resets_at": "2026-11-22T12:00:00.000Z"},
+                {"window": "odd window", "used_percent": 99, "resets_at": None},
+                {"window": "five_hour", "used_percent": 20, "resets_at": None},
+            ],
+        }
+    )
+    assert found is not None
+    assert [window.window for window in found.windows] == ["five_hour", "seven_day", "weekly:Fable"]
+    assert found.windows[1].resets == NOW + 24 * H
+    exhausted = {"usable": False, "binding": "weekly:Fable", "release": "2026-11-21T13:00:00.000Z"}
+    # the week of Fable binds only for Fable; another binding the rule cannot name is none
+    assert summary.usage_of(exhausted) == Usage("exhausted", None, NOW + H)
+    assert summary.usage_of(exhausted, fable=True) == Usage("exhausted", "weekly:Fable", NOW + H)
+    assert summary.usage_of({"usable": True, "binding": "seven_day", "release": None}) == Usage(
+        "usable", "seven_day", None
+    )
+    assert summary.usage_of({"usable": True, "binding": None, "release": None}, fable=True) == Usage(
+        "usable", None, None
+    )
+
+
+def test_a_token_file_is_a_row_of_its_fullest_window_and_its_fable_state() -> None:
+    usable = summary.file_row(entry("seat-a"))
+    assert (usable.key, usable.source, usable.category, usable.name) == ("operator:seat-a", "operator", WORKSPACE, None)
+    assert usable.reading == Reading(NOW - 60_000, False, (Window(FULLEST, 40, NOW + 2 * H),))
+    assert usable.usage == Usage("usable", FULLEST, None)
+    assert usable.fable_usage == Usage("usable", FULLEST, None)
+    assert usable.fable_windows == (Window(FULLEST, 60, NOW + 24 * H),)
+    # exhausted until a time; for Fable the later of it and the release of its used-up window
+    used_up = summary.file_row(
+        entry(
+            "seat-b",
+            "exhausted",
+            until="2026-11-21T13:00:00.000Z",
+            fable={"used_percent": 100, "resets_at": None, "release": "2026-11-21T15:00:00.000Z"},
+        )
+    )
+    assert used_up.usage == Usage("exhausted", FULLEST, NOW + H)
+    assert used_up.fable_usage == Usage("exhausted", FULLEST, NOW + 3 * H)
+    # usable but its week of Fable used up: exhausted for Fable only
+    fable_only = summary.file_row(
+        entry("seat-c", fable={"used_percent": 100, "resets_at": None, "release": "2026-11-21T15:00:00.000Z"})
+    )
+    assert (fable_only.usage.state, fable_only.fable_usage) == ("usable", Usage("exhausted", FULLEST, NOW + 3 * H))  # type: ignore[union-attr]
+    # exhausted without a known end: no release
+    unknown = summary.file_row(entry("seat-d", "exhausted"))
+    assert (unknown.usage, unknown.fable_usage) == (
+        Usage("exhausted", FULLEST, None),
+        Usage("exhausted", FULLEST, None),
+    )
+    # a state that is neither counts as neither; nothing measured, never read
+    blocked = summary.file_row(
+        entry(
+            "seat-e",
+            "blocked",
+            used_percent=None,
+            fetched_at=None,
+            readable=False,
+            fable={"used_percent": None, "resets_at": None, "release": None},
+        )
+    )
+    assert (blocked.reading, blocked.usage, blocked.fable_usage, blocked.fable_windows) == (
+        None,
+        Usage("other", None, None),
+        Usage("other", None, None),
+        (),
+    )
+    assert summary.file_row(entry("seat-f", readable=False)).reading.unreadable  # type: ignore[union-attr]
+
+
+def test_the_switch_fable_keeps_the_windows_fable_use_counts_in() -> None:
+    fable_usage = Usage("exhausted", "weekly:Fable", NOW + H)
+    record = row(
+        ID,
+        win("five_hour", 10),
+        win("seven_day", 20),
+        win("weekly:Fable", 30),
+        win("weekly:opus", 50),
+        fable=fable_usage,
+    )
+    off, on = summary.for_fable([record], False)[0], summary.for_fable([record], True)[0]
+    assert [window.window for window in off.reading.windows] == ["five_hour", "seven_day", "weekly:opus"]  # type: ignore[union-attr]
+    assert off.usage == record.usage
+    assert [window.window for window in on.reading.windows] == ["five_hour", "seven_day", "weekly:Fable"]  # type: ignore[union-attr]
+    assert on.usage == fable_usage
+    file = summary.file_row(entry("seat-a"))
+    assert summary.for_fable([file], True)[0].reading.windows == file.fable_windows  # type: ignore[union-attr]
+    unmeasured = row(OTHER, read=False, fable=fable_usage)
+    assert summary.for_fable([unmeasured], True)[0].usage == fable_usage
+    assert summary.for_fable([unmeasured], False)[0] == unmeasured
+
+
+def test_a_token_file_named_like_a_record_is_that_record() -> None:
+    read = {"fetched_at": "2026-11-21T11:00:00.000Z"}
+    files = summary.newest_files(
+        [
+            [entry("seat-a", fetched_at=None), entry("seat-b", **read)],
+            # the newer read of a second organization wins, an older or equal one does not
+            [entry("seat-a", **read), entry("seat-b", fetched_at=None)],
+            [entry("seat-a", used_percent=1, **read)],
+        ]
+    )
+    assert [(item["label"], item["fetched_at"], item["used_percent"]) for item in files] == [
+        ("seat-a", read["fetched_at"], 40),
+        ("seat-b", read["fetched_at"], 40),
+    ]
+    unread = row(ID, read=False, name=summary.name_key("SEAT-A"), state=None)
+    measured = row(OTHER, win("seven_day", 1), name=summary.name_key("seat-b"))
+    found = summary.subscription_rows([unread, measured], [*files, entry("seat-c")])
+    # the record without a reading takes the file's; one with its own keeps it; another file is listed
+    assert [item.key for item in found] == [ID, OTHER, "operator:seat-c"]
+    assert found[0].reading.windows[0].window == FULLEST  # type: ignore[union-attr]
+    assert found[0].usage.state == "usable"  # type: ignore[union-attr]
+    assert found[1] == measured
+
+
+# --- one subscription ---
+
+
+def test_the_factors_of_a_figure_bind_only_the_fuller_week() -> None:
+    windows = [win("weekly:Fable", 40), win("seven_day", 40), win("five_hour", 50, NOW - 1), win("five_hour", 99)]
+    found = summary.factors(windows, NOW)
+    # once each, ordered; a passed reset is free again; on a tie the week of Fable binds
+    assert [(f.window.window, f.free, f.reset, f.binds) for f in found] == [
+        ("five_hour", 100.0, True, True),
+        ("seven_day", 60.0, False, False),
+        ("weekly:Fable", 60.0, False, True),
+    ]
+    assert [f.binds for f in summary.factors([win("seven_day", 70), win("weekly:Fable", 40)], NOW)] == [True, False]
+    assert summary.window_product(windows, NOW) == pytest.approx(60.0)
+    assert summary.window_product([win("weekly:opus", 10)], NOW) is None
+    assert [window.window for window in summary.uncounted([win("weekly:opus", 1), win("seven_day", 1)])] == [
+        "weekly:opus"
+    ]
+    assert summary.free_percent(120, None, NOW) == 0.0
+
+
+def test_the_tightest_reset_is_the_one_of_the_least_left_and_on_a_tie_the_later() -> None:
+    assert summary.tightest_reset([win("five_hour", 80, NOW + H), win("seven_day", 20, NOW + 9 * H)], NOW) == NOW + H
+    assert (
+        summary.tightest_reset([win("five_hour", 50, NOW + H), win("seven_day", 50, NOW + 9 * H)], NOW) == NOW + 9 * H
+    )
+    assert summary.tightest_reset([win("five_hour", 50, None), win("seven_day", 50, NOW + 9 * H)], NOW) == NOW + 9 * H
+    assert summary.tightest_reset([win("five_hour", 50, NOW + H), win("seven_day", 50, None)], NOW) == NOW + H
+    assert summary.tightest_reset([], NOW) is None
+
+
+def test_the_one_figure_of_a_subscription() -> None:
+    usable = row(ID, win("five_hour", 50, NOW + H), win("seven_day", 50, NOW + 5 * H))
+    assert summary.account_free(usable, NOW) == summary.Figure(25.0, True, NOW + 5 * H)
+    exhausted = row(ID, win("five_hour", 100, NOW + H), state="exhausted", release=NOW + H)
+    assert summary.account_free(exhausted, NOW) == summary.Figure(0.0, False, NOW + H)
+    # a release that has passed is unknown; an exhausted one counts without a reading too
+    assert summary.account_free(replace(exhausted, reading=None, usage=Usage("exhausted", None, NOW - 1)), NOW) == (
+        summary.Figure(0.0, False, None)
+    )
+    assert summary.account_free(row(ID, win("seven_day", 1), state=None), NOW) is None
+    assert summary.account_free(row(ID, read=False), NOW) is None
+    assert summary.account_free(row(ID, win("seven_day", 1), unreadable=True), NOW) is None
+    assert summary.account_free(row(ID, win("weekly:opus", 1)), NOW) is None
+    assert summary.account_free(row(ID, win("seven_day", 1), state="other"), NOW) == summary.Figure(0.0, False, None)
+
+
+# --- totals ---
+
+
+def _rows() -> list[Row]:
+    return [
+        row("a", win("seven_day", 50, NOW + 5 * H), at=NOW - 2 * H),
+        row("b", win("seven_day", 100, NOW + 3 * H), state="exhausted", release=NOW + 3 * H),
+        row("c", win("seven_day", 100, NOW + H), state="exhausted", release=NOW + H),
+        row("d", read=False),
+        row("e", win("seven_day", 10), unreadable=True),
+        row("f", win("weekly:opus", 10)),
+        row("g", win("seven_day", 10), verdict=UNVERIFIABLE, state=None),
+        row("h", win("seven_day", 20, NOW + 2 * H), category=VIEW),
+    ]
+
+
+def test_the_totals_of_a_category() -> None:
+    found = summary.totals(_rows(), NOW, False)
+    assert found["headline"] == {
+        "free_percent": pytest.approx(50 / 3),
+        "accounts": 3,
+        "measured_at": summary.when(NOW - 2 * H),
+    }
+    assert {
+        key: found[key] for key in ("unreadable", "counted", "view_only", "unverifiable", "usable", "next_release")
+    } == {
+        "unreadable": 1,
+        "counted": 6,
+        "view_only": 1,
+        "unverifiable": 1,
+        "usable": 4,
+        "next_release": summary.when(NOW + H),
+    }
+    assert [(item["key"], item["left"]) for item in found["subscriptions"]] == [
+        ("a", None),
+        ("b", None),
+        ("c", None),
+        ("d", "unmeasured"),
+        ("e", "unreadable"),
+        ("f", "no-figure"),
+        ("g", "unverifiable"),
+        ("h", "category"),
+    ]
+    view = summary.totals(_rows(), NOW, True)
+    assert view["headline"]["free_percent"] == 80.0
+    assert view["headline"]["accounts"] == 1
+    assert summary.totals([row("x", read=False)], NOW, False)["headline"] is None
+    assert summary.totals([], NOW, False)["next_release"] is None
+
+
+def test_the_sections_and_the_lines_of_the_page() -> None:
+    found = summary.sections(_rows(), NOW)
+    assert [section["category"] for section in found] == [WORKSPACE, VIEW]
+    assert [group["provider"] for group in found[0]["groups"]] == ["claude"]
+    assert found[1]["headline"]["free_percent"] == 80.0
+    assert summary.line_totals(_rows(), NOW) == {
+        (WORKSPACE, "claude"): pytest.approx(50 / 3),
+        (VIEW, "claude"): 80.0,
+    }
+    assert summary.sections([row("h", category=VIEW, read=False)], NOW)[0]["category"] == VIEW
+
+
+def test_the_orders_of_sorted_by() -> None:
+    rows = [
+        row("usable-low", win("seven_day", 90)),
+        row("unknown", read=False),
+        row("later", win("seven_day", 100), state="exhausted", release=NOW + 3 * H),
+        row("never", win("seven_day", 100), state="exhausted"),
+        row("sooner", win("seven_day", 100), state="exhausted", release=NOW + H),
+        row("usable-high", win("seven_day", 10)),
+    ]
+    found = summary.orders(rows, NOW)
+    # the three used up have one figure (0 %): one rank, the client orders them by name
+    assert [(item["key"], item["rank"]) for item in found["least_free"]] == [
+        ("later", 0),
+        ("never", 0),
+        ("sooner", 0),
+        ("usable-low", 1),
+        ("usable-high", 2),
+        ("unknown", 3),
+    ]
+    # usable now: one rank; then by the time usable again, an unknown time after them, none last
+    assert [(item["key"], item["rank"]) for item in found["usable_again"]] == [
+        ("usable-low", 0),
+        ("usable-high", 0),
+        ("sooner", 1),
+        ("later", 2),
+        ("never", 3),
+        ("unknown", 4),
+    ]
+
+
+# --- preview ---
+
+
+def test_the_preview_recovers_at_the_resets_and_releases() -> None:
+    rows = [
+        row("a", win("five_hour", 100, NOW + H), win("seven_day", 50, NOW + 2 * H), state="exhausted", release=NOW + H),
+        # exhausted without a counted window: stays at its 0 %
+        row("b", win("weekly:opus", 100), state="exhausted", release=NOW + H),
+        # a change after the preview is no point
+        row("c", win("seven_day", 0, NOW + 8 * 24 * H)),
+    ]
+    lines = [(WORKSPACE, "claude"), (VIEW, "claude")]
+    found = summary.preview(rows, lines, NOW)
+    assert (found["from"], found["to"]) == (summary.when(NOW), summary.when(NOW + summary.PREVIEW_MS))
+    assert found["x"] == [summary.when(NOW), summary.when(NOW + H), summary.when(NOW + 2 * H), found["to"]]
+    workspace, view = found["lines"]
+    assert workspace["values"] == [
+        pytest.approx(100 / 3),
+        pytest.approx(150 / 3),
+        pytest.approx(200 / 3),
+        pytest.approx(200 / 3),
+    ]
+    assert [item["at"] for item in workspace["milestones"]] == [summary.when(NOW + H), None, None]
+    assert (view["values"], view["milestones"]) == ([None, None, None, None], None)
+    assert summary.changes([row("x", read=False, state="exhausted", release=NOW + H)], NOW) == [NOW + H]
+    # a moment at which no line changes is no point of its own
+    steady = summary.preview(
+        [row("a", win("seven_day", 0)), row("v", win("seven_day", 50, NOW + H), category=VIEW)], lines[:1], NOW
+    )
+    assert steady["x"] == [summary.when(NOW), steady["to"]]
+    assert steady["lines"][0]["milestones"] == [{"mark": mark, "at": summary.when(NOW)} for mark in summary.MARKS]
+
+
+# --- course ---
+
+
+def _sample(at: int, used: float, state: Usage | None = None) -> RecordSample:
+    usage = state or Usage("usable", None, None)
+    return RecordSample(at, Reading(at, False, (win("seven_day", used),)), usage, usage)
+
+
+def _file(
+    at: int, read: int | None, used: float = 40, later: tuple[tuple[int, dict[str, Any]], ...] = ()
+) -> FileSample:
+    return FileSample(at, entry("seat-a", used_percent=used, fetched_at=summary.when(read)), later)
+
+
+def rows_at(course: Course, rows: list[Row], at: int) -> list[Row]:
+    """Every row as it was at `at` (as `course_charts` resolves them per step)."""
+    found = summary.sources(course, rows)
+    return [summary.measured(item, source.before(at), at) for item, source in zip(rows, found, strict=True)]
+
+
+def test_a_row_as_it_was_at_a_time() -> None:
+    course = Course(
+        records={ID: [_sample(NOW - 3 * H, 10, Usage("exhausted", None, NOW - 2 * H)), _sample(NOW - H, 30)]},
+        files={"seat-a": [_file(NOW - 2 * H, NOW - 2 * H), _file(NOW - H, None)]},
+    )
+    record = row(ID, name=summary.name_key("other"))
+    named = row(OTHER, name=summary.name_key("Seat-A"))
+    unnamed = row(OTHER)
+    file = summary.file_row(entry("seat-a"))
+    found = rows_at(course, [record, named, unnamed, file, replace(record, verdict=UNLOADED)], NOW - 90 * 60_000)
+    # the newest sample before the time; a used-up state whose release passed is usable again
+    assert found[0].reading.windows[0].used == 10  # type: ignore[union-attr]
+    assert found[0].usage == Usage("usable", None, None)
+    # a record without a sample of its own: the token file named like it, the newest read sample
+    assert found[1].reading.windows[0].used == 40  # type: ignore[union-attr]
+    assert found[1].usage.binding == FULLEST  # type: ignore[union-attr]
+    assert (found[2].reading, found[2].usage) == (None, None)
+    assert found[3].reading.at == NOW - 2 * H  # type: ignore[union-attr]
+    assert (found[4].reading is not None, found[4].usage) == (True, None)
+    # a file never read counts only without a read one
+    only_unread = Course({}, {"seat-a": [_file(NOW - H, None)]})
+    assert rows_at(only_unread, [file], NOW)[0].reading is None
+    [source] = summary.sources(only_unread, [named])
+    assert source.before(NOW) is not None
+    # no file of its name, a file the course has no sample of: nothing
+    assert [found.before(NOW) for found in summary.sources(Course({}, {"seat-b": []}), [named, file])] == [None, None]
+    assert summary.Series([]).before(NOW) is None
+
+
+def test_a_token_file_sample_counts_with_its_entry_after_a_reset() -> None:
+    later = ((NOW - 30 * 60_000, entry("seat-a", used_percent=5)),)
+    sample = _file(NOW - H, NOW - H, 90, later)
+    assert summary.entry_at(sample, NOW - 45 * 60_000)["used_percent"] == 90
+    assert summary.entry_at(sample, NOW)["used_percent"] == 5
+
+
+def test_the_course_has_a_gap_where_nothing_was_measured() -> None:
+    step = 15 * 60_000
+    since = NOW - 3 * step
+    course = Course(records={ID: [_sample(since + 1_000, 50)]}, files={})
+    span = history.Query(parse_time(summary.when(since) or ""), parse_time(summary.when(NOW + step) or ""), 900)
+    lines = [(WORKSPACE, "claude")]
+    charts = summary.course_charts(course, [row(ID), row(OTHER)], lines, span, NOW)
+    found = charts[False]
+    assert found["x"] == [summary.when(since + index * step) for index in range(4)]
+    # measured in the first step, at most 30 minutes old at the end of the second, stale after (the step of now ends
+    # now); the record without a sample counts nowhere
+    assert found["lines"][0]["values"] == [50.0, 50.0, None, None]
+    assert charts[True]["lines"][0]["values"] == [50.0, 50.0, None, None]
+    assert (found["since"], found["step"]) == (summary.when(since), 900)
+    # a token file's sample of a device that never read it measures nothing: a gap in every step
+    unread = Course({}, {"seat-a": [_file(NOW - 60_000, None)]})
+    gap = summary.course_charts(unread, [summary.file_row(entry("seat-a"))], lines, span, NOW)[False]
+    assert gap["lines"][0]["values"] == [None, None, None, None]
+    assert summary.fresh(None, since, NOW) is False
+
+
+def test_a_token_file_stored_without_a_fable_part_counts_without_one() -> None:
+    """A sample an older hub stored has no Fable part (`fable_floor` leaves it as it is): no state and no window for
+    Fable, as the page counted it, never an error."""
+    old = {key: value for key, value in entry("seat-a").items() if key != "fable"}
+    found = summary.file_row(old)
+    assert (found.fable_usage, found.fable_windows, found.usage.state) == (None, (), "usable")  # type: ignore[union-attr]
+    step = 15 * 60_000
+    span = history.Query(parse_time(summary.when(NOW - step) or ""), parse_time(summary.when(NOW) or ""), 900)
+    course = Course({}, {"seat-a": [FileSample(NOW - 60_000, history.fable_floor(old), ())]})
+    charts = summary.course_charts(course, [found], [(WORKSPACE, "claude")], span, NOW)
+    assert charts[False]["lines"][0]["values"] == [60.0]
+    # with the switch "Fable" it has no figure: no state for Fable
+    assert charts[True]["lines"][0]["values"] == [None]
+
+
+def test_the_samples_of_the_hub_as_the_course_reads_them() -> None:
+    reading = {"fetched_at": "2026-11-21T11:00:00.000Z", "unreadable": False, "windows": []}
+    state = {"usable": False, "binding": "weekly:Fable", "release": None}
+    records = summary._record_samples(
+        [
+            {
+                "id": ID,
+                "samples": [
+                    {"at": "2026-11-21T11:00:00.000Z", "reading": reading, "state": state, "fable_state": state}
+                ],
+            }
+        ]
+    )
+    assert records[ID][0].usage.binding is None
+    assert records[ID][0].fable_usage.binding == "weekly:Fable"
+    since, step = NOW - H, 1_800_000
+
+    def sample(at: str, read: str | None, later: list[dict[str, Any]] | None = None) -> dict[str, Any]:
+        found: dict[str, Any] = {"at": at, "entry": entry("seat-a", fetched_at=read)}
+        return found if later is None else {**found, "later": later}
+
+    files = summary._file_samples(
+        [
+            [{"label": "seat-a", "samples": [sample("2026-11-21T11:05:00.000Z", "2026-11-21T11:05:00.000Z")]}],
+            [
+                {
+                    "label": "seat-a",
+                    "samples": [
+                        # a newer sample of the same step that was never read loses; a newer read wins
+                        sample("2026-11-21T11:10:00.000Z", None),
+                        sample(
+                            "2026-11-21T11:40:00.000Z",
+                            "2026-11-21T11:40:00.000Z",
+                            [
+                                {"from": "2026-11-21T11:55:00.000Z", "entry": entry("seat-a")},
+                                {"from": "2026-11-21T11:50:00.000Z", "entry": entry("seat-a")},
+                            ],
+                        ),
+                    ],
+                }
+            ],
+        ],
+        since,
+        step,
+    )
+    assert [item.at for item in files["seat-a"]] == [NOW - 55 * 60_000, NOW - 20 * 60_000]
+    assert [start for start, _entry in files["seat-a"][1].later] == [NOW - 10 * 60_000, NOW - 5 * 60_000]

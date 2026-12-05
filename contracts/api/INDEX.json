@@ -3283,8 +3283,8 @@
     },
     {
       "method": "GET",
-      "path": "/v1/me/subscriptions/history",
-      "name": "subscriptions-history",
+      "path": "/v1/me/subscriptions/summary",
+      "name": "subscriptions-summary",
       "section": "4.8",
       "auth": "browser",
       "rights": [
@@ -3292,11 +3292,11 @@
       ],
       "path_params": {},
       "request_kind": "query",
-      "request": "api/subscriptions-history.request.json",
-      "response": "api/subscriptions-history.response.json",
-      "read_resource": "me.subscriptions.history",
+      "request": "api/subscriptions-summary.request.json",
+      "response": "api/subscriptions-summary.response.json",
+      "read_resource": "me.subscriptions.summary",
       "streaming": false,
-      "owner": "SUB-HISTORY"
+      "owner": "SUB-SUMMARY"
     },
     {
       "method": "GET",

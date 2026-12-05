@@ -9,8 +9,10 @@ section 4.8):
   the current `CK` epoch (`409 epoch_stale`), at the stored version (`409 version_conflict`);
 - `DELETE /v1/subscriptions/{id}`: an own record (also the primary one), else `404`;
 - `GET /v1/me/subscriptions/usage`: the answer in `usage` as it is (ADR-103), the queries in `usage_queries`;
-- `GET /v1/me/subscriptions/history`: the answer in `history` as it is (SUB-HISTORY), the queries in
-  `history_queries`;
+- `GET /v1/me/subscriptions/summary`: the answer in `summary` as it is (SUB-SUMMARY: an answer of the real hub, e.g.
+  the shared fixture `contracts/fixtures/api/subscriptions-summary.response/valid/fixed-readings.json`), the queries
+  in `summary_queries`; without one the answer of a hub without any subscription (`empty_variant`, the course only
+  with a span);
 - `GET /v1/me/devices` lists `features` once `announce` is on: `subscriptions` for every device but those in
   `outdated`, and `subscriptions.parallel` (KOR-73) for the devices in `parallel`.
 """
@@ -54,9 +56,27 @@ class Subscriptions:
     """Record IDs the list marks `duplicate` (HOT-39)."""
     needs: dict[str, Json] = field(default_factory=dict)
     """Record ID -> the `need` the list names (SUB-NEED)."""
-    history: Json | None = None
-    """The answer of `GET /v1/me/subscriptions/history` (SUB-HISTORY), sent as it is; None answers no sample."""
-    history_queries: list[dict[str, str]] = field(default_factory=list)
+    summary: Json | None = None
+    """The answer of `GET /v1/me/subscriptions/summary` (SUB-SUMMARY), sent as it is; None answers no subscription."""
+    summary_queries: list[dict[str, str]] = field(default_factory=list)
+
+
+def empty_variant(query: dict[str, str]) -> Json:
+    """A variant of the answer of the real hub for a user without any subscription (the course only with a span)."""
+    preview = {"from": now_ms_text(), "to": now_ms_text(), "x": [now_ms_text(), now_ms_text()], "lines": []}
+    course = (
+        None
+        if "since" not in query
+        else {"since": query["since"], "until": query["until"], "step": int(query["step"]), "x": [], "lines": []}
+    )
+    return {
+        "subscriptions": [],
+        "orders": {"least_free": [], "usable_again": []},
+        "sections": [],
+        "providers": [],
+        "preview": preview,
+        "history": course,
+    }
 
 
 def state_of(hub: HubFake) -> Subscriptions:
@@ -178,16 +198,17 @@ def install(hub: HubFake) -> None:  # noqa: PLR0915
         found.usage_queries.append(dict(request.query))
         return 200, found.usage if found.usage is not None else {"period": "five_hour", "subscriptions": []}
 
-    def history(request: Request, body: Any) -> tuple[int, Any]:
-        found.history_queries.append(dict(request.query))
-        empty = {**request.query, "step": int(request.query["step"]), "subscriptions": [], "operator": []}
-        return 200, found.history if found.history is not None else empty
+    def summary(request: Request, body: Any) -> tuple[int, Any]:
+        query = dict(request.query)
+        found.summary_queries.append(query)
+        empty = {"at": now_ms_text(), "general": empty_variant(query), "fable": empty_variant(query)}
+        return 200, found.summary if found.summary is not None else empty
 
     hub.override("r_devices", devices)
     path = r"/v1/subscriptions/(?P<record_id>[0-9a-f-]+)"
     hub.add_route("GET", r"/v1/me/subscriptions", listing)
     hub.add_route("GET", r"/v1/me/subscriptions/usage", usage)
-    hub.add_route("GET", r"/v1/me/subscriptions/history", history)
+    hub.add_route("GET", r"/v1/me/subscriptions/summary", summary)
     hub.add_route("GET", path, get)
     hub.add_route("PUT", path, put)
     hub.add_route("DELETE", path, delete)

@@ -1815,14 +1815,28 @@
   "contracts/api/subscriptions-list.response.json": {
    "/properties/subscriptions/maxItems": "open"
   },
-  "contracts/api/subscriptions-history.response.json": {
-   "/$defs/operator_sample/properties/later/maxItems": "answer",
-   "/properties/operator/items/properties/subscriptions/items/properties/samples/maxItems": "page",
-   "/properties/operator/items/properties/subscriptions/maxItems": "answer",
-   "/properties/operator/maxItems": "answer",
-   "/properties/step/maximum": "integer",
-   "/properties/subscriptions/items/properties/samples/maxItems": "page",
-   "/properties/subscriptions/maxItems": "open"
+  "contracts/api/subscriptions-summary.response.json": {
+   "/$defs/group/properties/subscriptions/maxItems": "open",
+   "/$defs/percent/maximum": "integer",
+   "/$defs/section/properties/groups/maxItems": "answer",
+   "/$defs/section/properties/subscriptions/maxItems": "open",
+   "/$defs/subscription/properties/factors/maxItems": "answer",
+   "/$defs/subscription/properties/uncounted/maxItems": "answer",
+   "/$defs/variant/properties/history/anyOf/0/properties/lines/items/properties/values/maxItems": "page",
+   "/$defs/variant/properties/history/anyOf/0/properties/lines/maxItems": "answer",
+   "/$defs/variant/properties/history/anyOf/0/properties/step/maximum": "integer",
+   "/$defs/variant/properties/history/anyOf/0/properties/x/maxItems": "page",
+   "/$defs/variant/properties/orders/properties/least_free/items/properties/rank/maximum": "integer",
+   "/$defs/variant/properties/orders/properties/least_free/maxItems": "open",
+   "/$defs/variant/properties/orders/properties/usable_again/items/properties/rank/maximum": "integer",
+   "/$defs/variant/properties/orders/properties/usable_again/maxItems": "open",
+   "/$defs/variant/properties/preview/properties/lines/items/properties/milestones/anyOf/0/maxItems": "integer",
+   "/$defs/variant/properties/preview/properties/lines/items/properties/values/maxItems": "answer",
+   "/$defs/variant/properties/preview/properties/lines/maxItems": "answer",
+   "/$defs/variant/properties/preview/properties/x/maxItems": "answer",
+   "/$defs/variant/properties/providers/maxItems": "answer",
+   "/$defs/variant/properties/sections/maxItems": "answer",
+   "/$defs/variant/properties/subscriptions/maxItems": "open"
   },
   "contracts/api/subscriptions-usage.response.json": {
    "/$defs/count/maximum": "integer",

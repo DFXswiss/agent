@@ -12,7 +12,6 @@ import {
   need,
   needStatus,
   ownerRequests,
-  providerGroups,
   type SubscriptionRow,
 } from '../../../src/core/subscriptions/subscriptions';
 import { notificationMessage, notificationTarget, subscriptionNeedOf } from '../../../src/core/notifications/text';
@@ -94,19 +93,18 @@ describe('the need of a subscription', () => {
     const byKey = Object.fromEntries(rows.map((row) => [row.key, row]));
     expect(byKey[id(1)]).toMatchObject({ status: 'check_needed', mailbox: true, name: 'Night' });
     // a record that does not open takes nothing from the hub's plaintext: "not verifiable" with its code, no need, no
-    // state - never usable, never asking for a login (ADR-082 section 9.14)
+    // use - never usable (the summary's query names it in `skip`), never asking for a login (ADR-082 section 9.14)
     expect(byKey[id(2)]).toMatchObject({
       status: 'unverifiable',
       code: 'header_invalid',
       need: null,
-      usage: null,
-      fableUsage: null,
+      use: null,
       mailbox: false,
     });
     expect(byKey[id(3)]).toMatchObject({ status: 'renewing', mailbox: false });
     expect(rows.some((row) => (row.status as string) === 'not_readable')).toBe(false);
-    // the provider total counts who asks its owner
-    expect(providerGroups(rows, ms(AT))[0]!.asking).toBe(1);
+    // who asks its owner (the line of a total counts them, tests/ui/subscriptions.test.tsx)
+    expect(rows.filter((row) => asksOwner(row.status))).toHaveLength(1);
   });
 
   it('lists who asks the owner, the longest waiting first, and where one click leads', () => {

@@ -1,0 +1,41 @@
+{
+  "at": "2026-11-21T12:00:02.223Z",
+  "general": {
+    "subscriptions": [],
+    "orders": {
+      "least_free": [],
+      "usable_again": []
+    },
+    "sections": [],
+    "providers": [],
+    "preview": {
+      "from": "2026-11-21T12:00:02.223Z",
+      "to": "2026-11-28T12:00:02.223Z",
+      "x": [
+        "2026-11-21T12:00:02.223Z",
+        "2026-11-28T12:00:02.223Z"
+      ],
+      "lines": []
+    },
+    "history": null
+  },
+  "fable": {
+    "subscriptions": [],
+    "orders": {
+      "least_free": [],
+      "usable_again": []
+    },
+    "sections": [],
+    "providers": [],
+    "preview": {
+      "from": "2026-11-21T12:00:02.223Z",
+      "to": "2026-11-28T12:00:02.223Z",
+      "x": [
+        "2026-11-21T12:00:02.223Z",
+        "2026-11-28T12:00:02.223Z"
+      ],
+      "lines": []
+    },
+    "history": null
+  }
+}
