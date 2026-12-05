@@ -4,7 +4,7 @@ Status: Accepted (2026-12-05)
 
 - [KONZEPT](../KONZEPT.md): [E-50](../KONZEPT.md#e-50), [A15](../KONZEPT.md#a-15), [Idee 37](../KONZEPT.md#k-idee-37), [E-05](../KONZEPT.md#e-05)
 - Deviates from DESIGN.md: no
-- Summary: A team organization registers a GitHub App owned by its GitHub organization as its company identity; the record holds the App ID and private key, sealed for the organization's devices only; the runner mints short-lived installation tokens per repository and operation, every `github.*` type of an enabled workgroup acts as `<slug>[bot]`, commits are made without author, committer and signature so that GitHub signs them, and the acting person is the `Co-authored-by` trailer. Amends ADR-078 and ADR-113 and decides the App part of ADR-370 section 6.
+- Summary: A team organization registers a GitHub App owned by its GitHub organization as its company identity; the record holds the App ID and private key, sealed for the organization's devices only; the runner mints short-lived installation tokens per repository and operation, every `github.*` type of an enabled workgroup acts as `<slug>[bot]`, commits are made without author, committer and signature so that GitHub signs them, and the acting person is the `Co-authored-by` trailer. Amends ADR-078, ADR-082 §9.14 and ADR-113 and decides the App part of ADR-370 section 6.
 
 (Numbered after its pull request, `adr/README.md`.)
 
@@ -131,7 +131,10 @@ bot is never counted as that human.
 - Audit: unchanged - every operation names the identity that acted (`github_identity`) and the person who triggered it
   (`triggered_by`); the web and `task operations` name an App identity by its slug.
 
-### 7. What changes for ADR-078, ADR-113 and ADR-370
+### 7. What changes for ADR-078, ADR-082, ADR-113 and ADR-370
+- ADR-082 §9.14 (company GitHub accounts): the `next` of a GitHub App record a revoked agent wrote is `github connect
+  --org <org> --app-id <app_id> --private-key <file> --identity <record>`; `--org --identity` alone applies only to the
+  operator's account; the web shows that agent-tool command instead of a reconnect.
 - ADR-078 section 1: a company record may hold the App form; section 4/5: an App commit carries no author, committer or
   own signature; addendum FIX-03: an App commit counts as signed.
 - ADR-113 section 2: the company account of a team organization is a GitHub App; a person's user token as company

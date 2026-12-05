@@ -686,8 +686,9 @@ operator's account and refuses any other answer (`github_app_refused`, reason `t
 web's company accounts screen shows the same registration command and the setup guide. Whatever is stored for a company account is sealed
 on this computer for the organization's execution devices only, so afterwards neither your user nor you can read it
 back; `github accounts` shows it by organization and date, an App with `kind: github_app`, its `slug`, `app_id` and
-the workgroups it is enabled for (`wg_ids`). `--identity` with `--org` reconnects that company account (also with
-`--app-id`, for example with a new key). `--signing-key` asks the device for an own SSH signing key of an own account
+the workgroups it is enabled for (`wg_ids`). `--identity` with `--org` reconnects that company account into the same
+record: an App with `--app-id` and `--private-key` (for example with a new key, or the `next` of an App record a revoked
+agent wrote, `author_not_writer`), the operator's account without them. `--signing-key` asks the device for an own SSH signing key of an own account
 (`signing`: `registered`, or `scope_missing` when the token may not add signing keys). A choice or default refused
 with `hub_error: peer_outdated` names the execution `devices` that need a newer runner first; tell your user.
 `task operations` names the account each operation acted with (`github_account`; an App by its bot login) and who
