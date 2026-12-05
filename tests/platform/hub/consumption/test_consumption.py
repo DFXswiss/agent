@@ -12,6 +12,7 @@ from __future__ import annotations
 import json
 from dataclasses import dataclass
 from datetime import datetime, timedelta
+from pathlib import Path
 from typing import Any
 
 import pytest
@@ -129,16 +130,27 @@ def add_session(
     return session
 
 
-def add_usage(hub: Any, session: str, values: tuple[int, ...], *, cost: int, basis: str, model: str | None) -> None:
+def add_usage(
+    hub: Any,
+    session: str,
+    values: tuple[int, ...],
+    *,
+    cost: int,
+    basis: str,
+    model: str | None,
+    context: tuple[int, int] = (0, 200_000),
+) -> None:
+    """The usage counter of a session (`context`: the last request's context tokens and the window)."""
     _execute(
         hub,
         f"INSERT INTO hub.usage_counter (session_id, {', '.join(AI)}, cost_micro_usd, cost_basis, context_used_tokens,"
-        " context_window_tokens, last_provider, updated_at) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, 0, 200000,"
+        " context_window_tokens, last_provider, updated_at) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s,"
         " NULL, now())",
         session,
         *values,
         cost,
         basis,
+        *context,
     )
     if model is not None:
         _execute(
@@ -247,6 +259,15 @@ def test_the_summary_is_the_sum_of_the_sessions_and_work_vms(scene: Scene) -> No
     assert (total["tokens"], total["value_micro_usd"], total["charged_micro_usd"]) == (8125, 3407, 700)
     assert total["runtime_ms"] == (50 + 5 + 30 + 10 + 5) * 60_000
     assert total["value_bases"] == ["list_price", "provider", "subscription_equivalent"]
+    # the figures of the chat's usage strip: cache read + write, and the context share of the current main session
+    # (the newest of depth 0: the failed-over one, whose last request filled none of its window)
+    assert total["cache_tokens"] == total["cache_read_tokens"] + total["cache_write_tokens"] == 6300
+    assert total["context_share"] == 0.0
+    assert body["sizes"] == {
+        "standard": {"cpus": 4, "memory_mib": 8192, "disk_gib": 50},
+        "large": {"cpus": 8, "memory_mib": 16384, "disk_gib": 100},
+        "xlarge": {"cpus": 16, "memory_mib": 32768, "disk_gib": 200},
+    }
     assert (total["sessions"], total["workvms"], total["workvm_measured_ms"]) == (5, 1, 60_000)
     # the CPU and memory of every session and work VM, summed
     measured = [row for row in [*body["sessions"], *body["workvms"]] if row["cpu"] is not None]
@@ -402,6 +423,53 @@ def test_a_task_without_anything_measured(watch: Watch) -> None:
     body = response.json()
     assert (body["measured_at"], body["total"]["cpu"], body["total"]["memory"]) == (None, None, None)
     assert (body["models"], body["sessions"], body["workvms"], body["total"]["value_bases"]) == ([], [], [], [])
+    assert (body["total"]["cache_tokens"], body["total"]["context_share"]) == (0, None)
+
+
+SHOWN = Path(__file__).resolve().parents[4] / "contracts/fixtures/api/task-consumption.response/valid/shown.json"
+"""The shared fixture of the usage strip and the reserved capacity: the web test renders it, the tool test prints it."""
+TASK_USAGE = Path(__file__).resolve().parents[4] / "contracts/fixtures/api/task-get.response/valid/usage.json"
+"""The strip's figures of the same data as the task answer's `usage`: the web's usage strip renders it."""
+STRIP = ("input_tokens", "output_tokens", "cache_tokens", "context_share", "value_micro_usd", "value_bases")
+
+
+def test_the_strip_and_the_reserved_capacity_of_the_shared_fixture(watch: Watch) -> None:
+    """For the data of `contracts/fixtures/api/task-consumption.response/valid/shown.json` - a working main session on
+    a provider's cost whose last request filled a quarter of its window, a subagent on a subscription, and a work VM
+    of size `standard` the main session held for half an hour without a market price - the hub answers the figures
+    of that fixture: the usage strip's tokens, cost with its bases and context share, the reserved vCPU-hours and
+    GiB-hours, and the cores and memory of each size."""
+    task = add_task(watch)
+    main = add_session(watch, task, created=timedelta(hours=1), ended=None, state="working")
+    child = add_session(watch, task, created=timedelta(minutes=30), ended=timedelta(minutes=10), parent=main, depth=1)
+    hub = watch.hub
+    add_usage(hub, main, (2, 12_000, 800, 300, 100, 0), cost=1300, basis="provider", model=None, context=(40, 160))
+    add_usage(hub, child, (1, 1000, 200, 0, 0, 0), cost=2_000_000, basis="subscription_equivalent", model=None)
+    held = 1_800_000
+    for resource, quantity in (("held", held), ("vcpu", 4 * held), ("memory", 8192 * held)):
+        _execute(
+            hub,
+            "INSERT INTO hub.reservation_counter (session_id, vm_id, vm_kind, resource, price_id, quantity)"
+            " VALUES (%s, %s, 'work', %s, 0, %s)",
+            main,
+            WORKVM,
+            resource,
+            quantity,
+        )
+    body = watch.admin.browser.get(f"/v1/tasks/{task}/consumption").json()
+    shared = json.loads(SHOWN.read_text())
+    assert {name: body["total"][name] for name in STRIP} == {name: shared["total"][name] for name in STRIP}
+    assert body["total"]["equivalent"] == shared["total"]["equivalent"]
+    assert body["sizes"] == shared["sizes"]
+    # the strip reads the same figures from the task's answer (and its live frames), never from this one: one function
+    usage = watch.admin.browser.get(f"/v1/tasks/{task}").json()["usage"]
+    strip = json.loads(TASK_USAGE.read_text())["usage"]
+    assert {name: usage[name] for name in STRIP} == {name: strip[name] for name in STRIP}
+    assert usage["updated_at"] is not None
+
+
+def test_the_context_share_needs_a_counter_and_a_window() -> None:
+    assert (read.context_share(None, None), read.context_share(5, 0), read.context_share(1, 4)) == (None, None, 0.25)
 
 
 def test_rights_and_the_read_log(scene: Scene) -> None:

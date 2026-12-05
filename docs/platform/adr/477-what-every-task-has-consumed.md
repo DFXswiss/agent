@@ -134,13 +134,12 @@ them alike from the verified events of the task:
   Mac has no work VM size and no wait.
 - **Lost:** a test run that ended `error` with reason `vm_lost`, and a job in state `lost` (its VM was released while
   it ran), are counted and named `lost`.
-- **Summary:** the number of test runs and of jobs by result, their summed waiting and run times, and the capacity
-  reserved over time - cores and GiB of memory times the time a VM was up after it was ready (a test VM while its run
-  ran; a work VM from each `created` event to the end of its `stopped` or `deleted` state, or to now) - in core-hours
-  and GiB-hours. It stands beside the measured CPU and memory of section 2 and is **never shown as use**: the use
-  inside a test VM is not measured (monitoring knows sessions and work VMs only), nor inside a work VM without a
-  measured row; the summary says "not measured" for them (the agent tool: `unmeasured`, the number of test runs and
-  of such work VMs).
+- **Summary:** the number of test runs and of jobs by result and their summed waiting and run times. The capacity
+  reserved over time is the hub's `vcpu` and `memory` quantities of the task's `equivalent` in vCPU-hours and
+  GiB-hours (section 7; changed 2026-12-04, below), shown once, in the equivalent; beside the measured CPU and memory
+  of section 2 the summary only notes that they are a reservation, **never use**: the use inside a test VM is not
+  measured (monitoring knows sessions and work VMs only), nor inside a work VM without a measured row; the note says
+  "not measured" for them (the agent tool: `unmeasured`, the number of test runs and of such work VMs).
 - **Live and loading:** the web pulls these events with the work VM and Mac states (up to ten pages, newest first) and
   says "loading" or "could not be read" until they are known, never 0; when older events remain beyond the ten pages
   (ADR-086 section 1: never every page), a line says that these figures miss them. While the tab is open it shows the
@@ -216,6 +215,29 @@ sentence "The platform has no price for them: do not invent one and do not conve
   reservation; egress of every rollup still kept, because the first fold reaches back up to 90 days (section 2) -
   an entity's first counter counts from 0, and what lies before the first egress price (2026-12-02) is shown without
   a price and left out of the total.
+
+## Change (2026-12-04): the hub computes, the clients show
+
+Owner's decision of 2026-12-04: a business figure is computed once, by the hub. Two figures of this ADR moved from the
+clients (the web and the agent tool) into the hub:
+
+- **Reserved capacity:** the summary of section 6 no longer computes core-hours and GiB-hours from a size table of
+  the client over the sealed events; the one reserved figure is the `vcpu` and `memory` quantities of the task's
+  `equivalent` (section 7), and the web shows them once, in the equivalent (its "Reserved capacity" keeps only the
+  note: a reservation, not use, and where the use was not measured). It also counts what the clients never saw (a
+  session's share of a workgroup VM, a CI VM), so the figure can be larger than the one shown before. The table of
+  sizes lives only in the hub (`agent_hub.consumption.outbox.SIZE_CAPACITY`); the answer names it as `sizes`, from
+  which a client shows a test run's cores and memory. The waiting and run times of test runs and jobs stay with the
+  clients: they come from sealed events the hub never reads.
+- **The chat's usage strip** shows the hub's task totals instead of summing the per-session counters: one hub
+  function (`agent_hub.consumption.read.usage_totals`) computes the input and output tokens, `cache_tokens`, the
+  comparison value with its bases and `context_share` (the current main session's share of its context window) for
+  the summary of `GET /v1/tasks/{task}/consumption`, for `usage` of `GET /v1/tasks/{task}` and for `task_usage` of
+  the `session` frame after each `usage` item and when a new main session is created (its context share is unknown
+  until its first request, so the strip never keeps the former main session's share). The strip takes them from the task answer and the frames and reads
+  nothing itself - the runner reports usage every 10 seconds per session, and a full consumption read per frame and
+  open chat would repeat the whole computation for every reader. Nothing of these figures is stored: they are
+  computed at every read and once per usage item, so no stored value keeps an older formula.
 
 ## Alternatives
 

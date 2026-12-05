@@ -19,7 +19,8 @@
   (ADR-108 section 1).
 - `get_task(task)`: the task row, its sessions as a tree order (depth, creation), each with its usage and its newest
   100 transitions, the newest 100 task transitions and the task's attention record (`attention_row`, null while the
-  backfill has not derived one; the state of its agent on the web client's tab "Details").
+  backfill has not derived one; the state of its agent on the web client's tab "Details") and `usage`, the task totals
+  of the chat's usage strip (`agent_hub.consumption.read.usage_totals`, over every session of the task).
 - `get_session(session)`: the session row, its newest 1000 transitions, usage, VM, the IDs of its first 1000
   children (oldest first) and `undelivered_control`, a stop or interrupt the hub accepted that has not taken effect in
   time, with its reason (`agent_hub.sessions.controls.undelivered`; null without one).
@@ -333,6 +334,7 @@ def get_task(connection: Connection, task: UUID) -> dict[str, Any]:
         "sessions": sessions,
         "transitions": rows.task_transitions(connection, task, TASK_TRANSITIONS),
         "attention": attention_row_json(connection, task),
+        "usage": consumption.usage_totals(connection, task),
     }
 
 

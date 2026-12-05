@@ -2,9 +2,10 @@
 `web/src/core/billing/billing.ts`, the settings section "Credit and usage" and the task tab "Costs").
 
 - `billing --org`: `GET /v1/orgs/{org}/billing`: the balance, whether the credit is used up (`exhausted`) and whether
-  billing is active (a price list is in force), the customer prices of that list (per million tokens after the factor
-  of the platform access, per VM hour without the `default` size), the credit history and the consumption per day and
-  per workgroup of the last 30 days.
+  billing is active (a price list is in force), the customer prices the hub computed for that list
+  (`price_list.customer`: per million tokens after the factor of the platform access, per VM hour without the
+  `default` size), the credit history and the consumption per day and per workgroup of the last 30 days, each row
+  with the hub's `total_micro_usd`.
 - `task charges --task`: `GET /v1/tasks/{task}/charges`: the charges of the task per session (model tokens and VM
   runtime) and the total.
 
@@ -29,8 +30,7 @@ from agent_platform.commands import Context, Tree
 from agent_platform.eventio import uuid_argument
 from agent_platform.hub import segment
 
-CONSUMPTION = ("tokens_micro_usd", "runtime_micro_usd", "tokens", "runtime_ms")
-PER_MILLION = 1_000_000
+CONSUMPTION = ("tokens_micro_usd", "runtime_micro_usd", "total_micro_usd", "tokens", "runtime_ms")
 
 
 def number(value: object) -> float | None:
@@ -53,24 +53,24 @@ def _rows(value: object, make: Callable[[dict[str, Any]], dict[str, Any] | None]
 
 
 def _keyed(key: str, out: str) -> Callable[[dict[str, Any]], dict[str, Any] | None]:
-    """A consumption row named by the text field `key` (shown as `out`), with its total."""
+    """A consumption row named by the text field `key` (shown as `out`), with the hub's total."""
 
     def make(row: dict[str, Any]) -> dict[str, Any] | None:
         found = consumption(row)
         if found is None or not isinstance(row.get(key), str):
             return None
-        return {out: row[key], **found, "total_micro_usd": found["tokens_micro_usd"] + found["runtime_micro_usd"]}
+        return {out: row[key], **found}
 
     return make
 
 
 def _person(row: dict[str, Any]) -> dict[str, Any] | None:
-    """A `charge_person` row with its total (`user_id` a text or null)."""
+    """A `charge_person` row with the hub's total (`user_id` a text or null)."""
     found = consumption(row)
     user = row.get("user_id")
     if found is None or not (user is None or isinstance(user, str)):
         return None
-    return {"user_id": user, **found, "total_micro_usd": found["tokens_micro_usd"] + found["runtime_micro_usd"]}
+    return {"user_id": user, **found}
 
 
 def _people(answer: dict[str, Any]) -> dict[str, Any]:
@@ -83,33 +83,23 @@ def _record(value: object) -> dict[str, Any]:
     return value if isinstance(value, dict) else {}
 
 
-def price_rows(document: object) -> dict[str, list[dict[str, Any]]]:
-    """The customer prices of a price list (`priceRows`): USD per million tokens times the platform factor, USD per
-    VM hour of each size except `default`."""
-    tokens = document.get("tokens") if isinstance(document, dict) else None
-    runtime = document.get("runtime") if isinstance(document, dict) else None
-    if not isinstance(tokens, dict) or not isinstance(runtime, dict):
-        return {"token_prices": [], "hourly": []}
-    factors = _record(tokens.get("factors"))
-    factor = number(factors.get("platform"))
-    models = _record(tokens.get("models"))
-    token_prices = []
-    for label, price in models.items():
-        if not isinstance(price, dict):
-            continue
-        given = (number(price.get("input")), number(price.get("output")))
-        if factor is None or given[0] is None or given[1] is None:
-            continue
-        token_prices.append(
-            {"model": label, "input_usd_per_million": given[0] * factor, "output_usd_per_million": given[1] * factor}
-        )
-    hours = _record(runtime.get("per_hour"))
-    hourly = [
-        {"size": size, "usd_per_hour": number(usd)}
-        for size, usd in hours.items()
-        if size != "default" and number(usd) is not None
-    ]
-    return {"token_prices": token_prices, "hourly": hourly}
+def _token_price(row: dict[str, Any]) -> dict[str, Any] | None:
+    given = (number(row.get("input_usd_per_million")), number(row.get("output_usd_per_million")))
+    if not isinstance(row.get("model"), str) or given[0] is None or given[1] is None:
+        return None
+    return {"model": row["model"], "input_usd_per_million": given[0], "output_usd_per_million": given[1]}
+
+
+def _hourly(row: dict[str, Any]) -> dict[str, Any] | None:
+    usd = number(row.get("usd_per_hour"))
+    return None if not isinstance(row.get("size"), str) or usd is None else {"size": row["size"], "usd_per_hour": usd}
+
+
+def customer_prices(customer: object) -> dict[str, list[dict[str, Any]]]:
+    """The customer prices the hub computed for the price list in force (`price_list.customer`, `customerPrices` of
+    the web): USD per million tokens per model, USD per VM hour per size; malformed rows are left out."""
+    found = _record(customer)
+    return {"token_prices": _rows(found.get("tokens"), _token_price), "hourly": _rows(found.get("hourly"), _hourly)}
 
 
 def _credit(row: dict[str, Any]) -> dict[str, Any] | None:
@@ -137,7 +127,7 @@ def org_billing(account: Account, org: str) -> dict[str, Any]:
         "exhausted": exhausted,
         "billing_active": active,
         "price_list_version": None if listed is None else number(listed.get("version")),
-        **price_rows(None if listed is None else listed.get("body")),
+        **customer_prices(None if listed is None else listed.get("customer")),
         "credits": _rows(answer.get("credits"), _credit),
         "days": _rows(answer.get("days"), _keyed("day", "day")),
         "workgroups": _rows(answer.get("workgroups"), _keyed("wg_id", "wg_id")),

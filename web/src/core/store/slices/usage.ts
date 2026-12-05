@@ -1,13 +1,10 @@
-// Slice `usage` (06-web.md section 5.2 usage strip, ADR-010): the usage counter of every session as the hub reports it
-// (`GET /v1/tasks/{task}` lists `usage` per session – `loadTask` of `core/tasks/send.ts` hands them to `putTaskUsage`,
-// so the task is read once; a `session` frame carries the counter after each `usage` outbox item, HUB-14) and the task
-// totals of the strip:
-// - tokens: input, output and cache (read + write) summed over the task's sessions (main session and subagents);
-// - cost: the sum of `cost_micro_usd`, with its basis – `provider` (OpenRouter's reported cost), `list_price` (API key,
-//   catalog prices) or `subscription_equivalent` (subscription, list-price equivalent); sessions of different bases
-//   name every basis;
-// - context: the main session's share of its context window (last request's input + cache tokens / window).
-// A counter older than the stored one (`updated_at`) is ignored (frames and answers may cross).
+// Slice `usage` (ADR-010): the usage counter of every session as the hub reports it (`GET /v1/tasks/{task}` lists
+// `usage` per session – `loadTask` of `core/tasks/send.ts` hands them to `putTaskUsage`, so the task is read once; a
+// `session` frame carries the counter after each `usage` outbox item, HUB-14), shown per session (the tab "Sessions",
+// the quotas), and the task totals of the chat's usage strip (`byTask`) as the hub computes them: `usage` of the same
+// task answer and `task_usage` of the same frame (`agent_hub.consumption.read.usage_totals`). The web sums nothing and
+// reads nothing more for the strip. A counter or totals older than the stored ones (`updated_at`) are ignored (frames
+// and answers may cross).
 //
 // The slice also exports `frames` (the `session` frame, `core/net/frames.ts`).
 import { isRecord } from '../../registry';
@@ -37,8 +34,23 @@ export interface UsageEntry {
   readonly usage: SessionUsage;
 }
 
+/** `task_usage` of the contracts: the task totals of the usage strip, as the hub sends them. */
+export interface TaskUsage {
+  readonly inputTokens: number;
+  readonly outputTokens: number;
+  readonly cacheTokens: number;
+  readonly valueMicroUsd: number;
+  /** Sorted by the hub; empty before the task's first counter. */
+  readonly valueBases: readonly CostBasis[];
+  /** The main session's share of its context window (0…1), null when the hub does not know it. */
+  readonly contextShare: number | null;
+  /** The task's newest counter, null before the first one. */
+  readonly updatedAt: string | null;
+}
+
 export interface UsageState {
   readonly bySession: Readonly<Record<string, UsageEntry>>;
+  readonly byTask: Readonly<Record<string, TaskUsage>>;
 }
 
 declare module '../store' {
@@ -47,7 +59,7 @@ declare module '../store' {
   }
 }
 
-export const slice: Slice<'usage'> = { name: 'usage', initial: () => ({ bySession: {} }) };
+export const slice: Slice<'usage'> = { name: 'usage', initial: () => ({ bySession: {}, byTask: {} }) };
 
 const COUNTS = [
   'requests',
@@ -79,7 +91,48 @@ export function putUsage(store: Store, task: string, session: string, usage: Ses
   store.update('usage', (state) => {
     const known = state.bySession[session];
     if (known !== undefined && Date.parse(known.usage.updated_at) > Date.parse(usage.updated_at)) return state;
-    return { bySession: { ...state.bySession, [session]: { task, usage } } };
+    return { ...state, bySession: { ...state.bySession, [session]: { task, usage } } };
+  });
+}
+
+const isTime = (value: unknown): value is string => typeof value === 'string' && Number.isFinite(Date.parse(value));
+
+/** The totals of a `task_usage` object, or null when it is malformed (then nothing is stored). */
+export function taskUsageOf(value: unknown): TaskUsage | null {
+  if (!isRecord(value)) return null;
+  const counts = ['input_tokens', 'output_tokens', 'cache_tokens', 'value_micro_usd'].map((name) => value[name]);
+  const bases = value.value_bases;
+  const share = value.context_share;
+  const updated = value.updated_at;
+  if (
+    !counts.every(isCount) ||
+    !Array.isArray(bases) ||
+    !bases.every((basis) => (COST_BASES as readonly unknown[]).includes(basis)) ||
+    !(share === null || (typeof share === 'number' && Number.isFinite(share) && share >= 0)) ||
+    !(updated === null || isTime(updated))
+  )
+    return null;
+  const [inputTokens, outputTokens, cacheTokens, valueMicroUsd] = counts as number[];
+  return {
+    inputTokens: inputTokens!,
+    outputTokens: outputTokens!,
+    cacheTokens: cacheTokens!,
+    valueMicroUsd: valueMicroUsd!,
+    valueBases: bases as CostBasis[],
+    contextShare: share,
+    updatedAt: updated,
+  };
+}
+
+/** Stores the totals of `task` (a malformed object is ignored) unless the stored ones are of a newer counter. */
+export function putTaskTotals(store: Store, task: string, value: unknown): void {
+  const totals = taskUsageOf(value);
+  if (totals === null) return;
+  store.update('usage', (state) => {
+    const known = state.byTask[task]?.updatedAt ?? null;
+    const next = totals.updatedAt;
+    if (known !== null && (next === null || Date.parse(known) > Date.parse(next))) return state;
+    return { ...state, byTask: { ...state.byTask, [task]: totals } };
   });
 }
 
@@ -97,46 +150,13 @@ export function putTaskUsage(store: Store, task: string, sessions: readonly unkn
   }
 }
 
-export interface TaskUsage {
-  readonly sessions: number;
-  readonly input: number;
-  readonly output: number;
-  readonly cache: number;
-  readonly costUsd: number;
-  /** The bases of the summed costs, in the order of `COST_BASES`. */
-  readonly bases: readonly CostBasis[];
-  /** The main session's share of its context window (0…1), null without a counter or window. */
-  readonly context: number | null;
-}
-
-/** The totals of `task` (module comment), or null while no session of it has a counter. */
-export function taskUsage(state: UsageState, task: string, mainSession: string | null): TaskUsage | null {
-  const entries = Object.values(state.bySession).filter((entry) => entry.task === task);
-  if (entries.length === 0) return null;
-  const sum = (pick: (usage: SessionUsage) => number): number =>
-    entries.reduce((total, entry) => total + pick(entry.usage), 0);
-  const bases = COST_BASES.filter((basis) => entries.some((entry) => entry.usage.cost_basis === basis));
-  const main = mainSession === null ? undefined : state.bySession[mainSession]?.usage;
-  const context =
-    main === undefined || main.context_window_tokens === 0
-      ? null
-      : main.context_used_tokens / main.context_window_tokens;
-  return {
-    sessions: entries.length,
-    input: sum((usage) => usage.input_tokens),
-    output: sum((usage) => usage.output_tokens),
-    cache: sum((usage) => usage.cache_read_tokens + usage.cache_write_tokens),
-    costUsd: sum((usage) => usage.cost_micro_usd) / 1_000_000,
-    bases,
-    context,
-  };
-}
-
-/** The frames this slice applies (`core/net/frames.ts`): `session` with a usage counter. */
+/** The frames this slice applies (`core/net/frames.ts`): `session` with a usage counter and the task's totals. */
 export const frames: Readonly<Record<string, (store: Store, data: unknown) => void>> = {
   session: (store, data) => {
-    if (!isRecord(data) || !isSessionUsage(data.usage)) return;
+    if (!isRecord(data)) return;
     const ids = sessionIds(data.session);
-    if (ids !== null) putUsage(store, ids.task, ids.session, data.usage);
+    if (ids === null) return;
+    if (isSessionUsage(data.usage)) putUsage(store, ids.task, ids.session, data.usage);
+    if (data.task_usage !== undefined) putTaskTotals(store, ids.task, data.task_usage);
   },
 };
