@@ -26,8 +26,7 @@ registration runs in one transaction:
      (`agent_hub.github.identities`: own, or - never in a private organization, ADR-113 - a company record of an org in
      which the owner is an active member, so an older runner cannot act with a company account in a private
      organization either). The person of the turn (`triggered_by`) decides nothing (KONZEPT E-58): a `triggered_by`
-     that names no active member only leaves the audit without a person; a `github.*` type without
-     `github_identity`
+     that names no active member only leaves the audit without a person; a `github.*` type without `github_identity`
      (an older runner; `github.request_connection` and `github.list_identities` act with no identity) is denied while
      the session or the task names an identity or a default of the task's workgroup or org exists, so an old runner
      never acts with another account than the chosen one;

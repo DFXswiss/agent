@@ -522,8 +522,9 @@ decision of the owner ([E-25](KONZEPT.md#e-25)); point 6 built with the orchestr
 
 The requirements of [§8](#8-reading-across-workgroups) points 1, 2 and 4–6 (KM-34); point 3 only after
 [decision D3](#decisions-for-the-orchestrator). Built by KOR-45 with way A ([ADR-089](adr/089-sessions-read-like-their-human.md));
-the intersection is evaluated only by the runner (the hub never evaluates a session read), so its cases are a runner
-test, not a shared vector.
+since [ADR-636](adr/636-the-agent-acts-as-the-agent-of-its-task.md) (E-58 point 2C) no session reads another
+workgroup. The read decision is evaluated only by the runner (the hub never evaluates a session read), so its cases
+are a runner test, not a shared vector.
 
 ### KOR-47 – Credentials of the organization
 

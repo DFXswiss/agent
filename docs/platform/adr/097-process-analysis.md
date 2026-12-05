@@ -93,7 +93,7 @@ under the read scope of ADR-089, not only to analyses (E-11: what a person may r
 session's own workgroup, with the owner's effective access, device assigned to the workgroup, within the profile's reach; otherwise `not_found`, `forbidden` or
 `unavailable` exactly as ADR-089 (an unreadable workgroup is absent, never partly visible). Organization-level rows
 (audit rows without a workgroup, the organization's billing) are not read by sessions: for people they are an admin
-view, and a figure that is not of a workgroup cannot be bound to the intersection.
+view, and a figure that is not of a workgroup cannot be bound to the read scope.
 
 | Tool | Arguments | Result |
 |---|---|---|
@@ -105,7 +105,7 @@ view, and a figure that is not of a workgroup cannot be bound to the intersectio
 - Every page is bounded (default 50, at most 200) with an opaque cursor; a period is at most 92 days (without `since`
   the last 92 days). Large audits are
   read page by page (E-19); the counts of `group_by` let the model see patterns over a whole period without paging
-  through it (per workgroup, so the intersection of rights still holds); a list never cuts silently.
+  through it (per workgroup, so the read scope still holds); a list never cuts silently.
 - The answer comes from new hub device routes with right `device:wg` (§4); the runner checks every row of the answer
   (organization and workgroup match, the contract's form) and drops the rest, as for tasks (ADR-089 §2: a hub cannot
   widen a read). An audit row's `detail` reaches the model only as at most 16 flat tokens: keys `[a-z_]{1,32}`,

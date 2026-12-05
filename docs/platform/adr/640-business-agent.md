@@ -234,8 +234,9 @@ the workgroup ([ADR-072](072-session-context-resume.md) §3).
   `inviter` (03-api.md). Hub and runner check it when the mode is switched on and at every call. The gate needs no
   person of the turn: a turn typed into the window has no identifiable typist (E-52, ADR-544: the hub relays only the
   SSH ciphertext), and PR #636 gives a typed turn the task's access, not the typist's identity. Because everyone who can
-  instruct the session in any way holds the role, the intersection of ADR-089 cannot widen: nobody without the role
-  reads figures across organizations through the agent. A writer without the role added later makes every further
+  instruct the session in any way holds the role, the agent's reads cannot widen for anyone (since ADR-636 they follow
+  the task, not the person instructing): nobody without the role reads figures across organizations through the
+  agent. A writer without the role added later makes every further
   call `forbidden` until removed. Anyone else: `forbidden`. Hub and runner check it (ADR-094 enforcement); the runner checks the
   form of every row and drops the rest (ADR-097 §3).
 - Audit: `read.session.business_figures` and `read.device.business.figures`.
@@ -361,7 +362,7 @@ member, ADR-351 §5), is not in its profile (§1; §10 D8).
 | Nothing local, everything central ([E-32](../KONZEPT.md#e-32), [E-50](../KONZEPT.md#e-50)) | mode, settings, mailbox and notes live on the platform |
 | No secrets in chat or repository | the SMTP secret stays in the mailbox record (ADR-099); the address is never written down; fixed costs are a sealed setting |
 | Text only ([E-46](../KONZEPT.md#e-46)) | notes, reports and mails are text |
-| Read scope ([§8 Punkt 5](../KONZEPT.md#k-8-b5), [ADR-089](089-sessions-read-like-their-human.md)) | unchanged; `business.figures` reads figures across organizations only while the chooser and every writer of the workgroup hold the role `operator`, so the intersection of ADR-089 cannot widen (§3.3) |
+| Read scope ([§8 Punkt 5](../KONZEPT.md#k-8-b5), [ADR-089](089-sessions-read-like-their-human.md)) | unchanged; `business.figures` reads figures across organizations only while the chooser and every writer of the workgroup hold the role `operator`, so no person learns more through the agent than the role allows (§3.3; reads follow the task since ADR-636) |
 | Urgency and quota pauses (task 01a2421b, #639) | urgency `low`; paused first, resumed by itself |
 | Content-free outside messages ([ADR-098](098-working-modes.md) §5) | unchanged for every other task and person; `report.mail` is the one written exception of [E-57](../KONZEPT.md#e-57), bound to the mode `business`, only to the owner, only once a day |
 
