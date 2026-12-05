@@ -1081,8 +1081,8 @@ GitHub identity (KOR-47, ADR-078 §§2–4): every `github.*` type except `githu
 `github_identity` (an identity record ID). Before the type's own checks the runner resolves the identity the operation
 acts with – the parameter, the session's, the task's, the workgroup's default, the organization's default, for the
 writes of a task's branch (`github.commit`, `github.push`, `github.rebase`, `github.create_branch`,
-`github.create_pull_request`, `github.merge_base`) an identity that signs and may write the repository itself (not
-only through its fork) while the own primary identity does not sign (FIX-03), the own primary identity of the acting human, the operator's account – among
+`github.create_pull_request`, `github.merge_base`) an identity that signs (a company record's GitHub App counts as one:
+GitHub signs its commits, ADR-681 section 4) and may write the repository itself (not only through its fork) while the own primary identity does not sign (FIX-03), the own primary identity of the acting human, the operator's account – among
 the identities that human may use (own records,
 company records of the task's organization, the operator's account for members of its organization). An explicit
 choice (parameter, session, task) the human may not use is `identity_forbidden` (not held); one whose record is gone or

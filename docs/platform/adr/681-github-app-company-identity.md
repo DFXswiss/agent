@@ -4,7 +4,7 @@ Status: Accepted (2026-12-05)
 
 - [KONZEPT](../KONZEPT.md): [E-50](../KONZEPT.md#e-50), [A15](../KONZEPT.md#a-15), [Idee 37](../KONZEPT.md#k-idee-37), [E-05](../KONZEPT.md#e-05)
 - Deviates from DESIGN.md: no
-- Summary: A team organization registers a GitHub App owned by its GitHub organization as its company identity; the record holds the App ID and private key, sealed for the organization's devices only; the runner mints short-lived installation tokens per repository and operation, every `github.*` type of an enabled workgroup acts as `<slug>[bot]`, commits are made without author, committer and signature so that GitHub signs them, and the acting person is the `Co-authored-by` trailer. Amends ADR-078, ADR-082 §9.14 and ADR-113 and decides the App part of ADR-370 section 6.
+- Summary: A team organization registers a GitHub App owned by its GitHub organization as its company identity; the record holds the App ID and private key, sealed for the organization's devices only; the runner mints short-lived installation tokens per repository and operation, every `github.*` type of an enabled workgroup acts as `<slug>[bot]`, commits are made without author, committer and signature so that GitHub signs them, and the acting person is the `Co-authored-by` trailer. Amends ADR-027, ADR-078, ADR-082 §9.14, ADR-084, ADR-113 and ADR-352 and decides the App part of ADR-370 section 6.
 
 (Numbered after its pull request, `adr/README.md`.)
 
@@ -131,7 +131,14 @@ bot is never counted as that human.
 - Audit: unchanged - every operation names the identity that acted (`github_identity`) and the person who triggered it
   (`triggered_by`); the web and `task operations` name an App identity by its slug.
 
-### 7. What changes for ADR-078, ADR-082, ADR-113 and ADR-370
+### 7. What changes for ADR-027, ADR-078, ADR-082, ADR-084, ADR-113, ADR-352 and ADR-370
+- ADR-027 section 1 (commits): a commit of a GitHub App record carries no SSH signature of its own; GitHub signs it.
+- ADR-084 section 4 (identity and attribution of the merge commit): with a GitHub App record the merge commit carries no
+  author, committer or own signature; GitHub signs it as `<slug>[bot]` with the acting person as `Co-authored-by`.
+- ADR-352 amendment "Signed": the keeper's merge commit of a GitHub App record carries no author, committer or
+  signature (GitHub signs it as `<slug>[bot]`, the acting person is `Co-authored-by`) and needs no signing key; a merge
+  that brings a change below `.github/workflows/` the installation lacks `workflows` for writes nothing and ends
+  `behind` with the path `.github/workflows/` and the notice `NO_WORKFLOWS`.
 - ADR-082 §9.14 (company GitHub accounts): the `next` of a GitHub App record a revoked agent wrote is `github connect
   --org <org> --app-id <app_id> --private-key <file> --identity <record>`; `--org --identity` alone applies only to the
   operator's account; the web shows that agent-tool command instead of a reconnect.
