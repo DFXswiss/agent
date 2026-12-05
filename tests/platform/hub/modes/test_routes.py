@@ -4,9 +4,11 @@ session's agent (passing on) and by a sentence through the device, and the drive
 
 from __future__ import annotations
 
+import json
 import secrets
 import uuid
 from dataclasses import replace
+from pathlib import Path
 from types import MappingProxyType
 from typing import Any
 
@@ -19,6 +21,7 @@ from tests.platform.hub.operations.support import Ops
 from tests.platform.hub.orgs.support import new_id
 from tests.platform.hub.tasks.support import audit_rows, frames
 
+NEEDS_ALL = "contracts/fixtures/api/modes-list.response/valid/needs-all.json"
 NEEDY = MappingProxyType({**catalog.CATALOG[0], "name": "needy", "needs": {"modes": ["test"], "prerequisites": []}})
 
 
@@ -73,6 +76,19 @@ def test_the_catalogue_lists_the_test_mode_only_where_configured(ops: Ops) -> No
     assert ops.scene.reader.browser.get("/v1/modes").json() == {"modes": []}
     task, _session = ops.session()
     assert _put(ops, task).status_code == 404
+
+
+def test_the_catalogue_names_every_mode_an_entry_needs(
+    ops: Ops, monkeypatch: pytest.MonkeyPatch, repo_root: Path
+) -> None:
+    """E-57: the hub computes `needs_all`; the shared fixture is what the web renders and the agent tool prints
+    (`web/tests/ui/modes.test.tsx`, `tests/platform/tool/test_modes.py`)."""
+    shared = json.loads((repo_root / NEEDS_ALL).read_text(encoding="utf-8"))
+    entries = [{key: value for key, value in item.items() if key != "needs_all"} for item in shared["modes"]]
+    monkeypatch.setattr(catalog, "CATALOG", tuple(MappingProxyType(entry) for entry in entries))
+    response = ops.scene.reader.browser.get("/v1/modes")
+    assert response.status_code == 200, response.text
+    assert response.json() == shared
 
 
 def test_a_writer_switches_a_mode_on_and_off(ops: Ops, published: MemoryPublisher) -> None:

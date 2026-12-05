@@ -2,7 +2,8 @@
 "Arbeitsweisen" and the mode chips with "Ausschalten" on the task page):
 
 - `modes list`: the catalogue this hub offers (`GET /v1/modes`), every entry and one line per mode
-  (`name  title  needs: …`);
+  (`name  title  needs: …`: every mode it needs, directly or through another, as the hub names it in `needs_all`,
+  then its prerequisites);
 - `task mode on --task --mode NAME [--mode NAME …]`: switch modes on (`PUT /v1/tasks/{task}/modes/{mode}` with `{}`,
   answer `{mode: task_mode}`), one after the other in the order given, so a mode and the modes it needs are chosen in
   one step (the needed ones first);
@@ -74,10 +75,12 @@ def _path(task: str, name: str) -> str:
 
 
 def _needs(row: Mapping[str, Any]) -> list[str]:
+    """Every mode the entry needs as the hub names it (`needs_all`, E-57: the tool computes none of it), then its
+    prerequisites (`needs.prerequisites`)."""
     needs = row.get("needs")
+    prerequisites = needs.get("prerequisites") if isinstance(needs, dict) else None
     found: list[str] = []
-    for key in ("modes", "prerequisites"):
-        value = needs.get(key) if isinstance(needs, dict) else None
+    for value in (row.get("needs_all"), prerequisites):
         found += [str(item) for item in value] if isinstance(value, list) else []
     return found
 
