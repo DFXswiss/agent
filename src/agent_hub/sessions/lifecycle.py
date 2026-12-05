@@ -4,15 +4,16 @@
 of v1, `triggered_by` = the author of the prompt it is created for, ADR-083 section 2) with its first transition and
 the audit row `session.requested`, then `place` applies the scheduler's
 decision: with a device it sets `device_id`, `estimate_ms` and `placed_at` (the hub time of the placement, from which
-the watchdog measures a placed `requested` session, `agent_hub.failover.watchdog`) and records the hint
-`session.start {session_id}` for
-that device; without one the session waits (`device_id` NULL) and the task stays `scheduling` with the scheduler's
+the watchdog measures a placed `requested` session, `agent_hub.failover.watchdog`), records the hint
+`session.start {session_id}` for that device and writes the placement log line `scheduler.placed session= device=`
+with the scheduler's reasons (`Placement.detail`, ADR-626); without one the session waits (`device_id` NULL) and the task stays `scheduling` with the scheduler's
 reason. Both end with the `session` frame and the task derivation. Callers hold the task row (`lock_task`) or have
 just created it.
 """
 
 from __future__ import annotations
 
+import logging
 from datetime import datetime
 from typing import Any
 from uuid import UUID
@@ -25,6 +26,7 @@ from agent_hub.sessions.effects import Effects
 from agent_hub.sessions.taskstate import Actor, TaskRow, audit, refresh_task
 
 Connection = psycopg.Connection[Any]
+LOG = logging.getLogger("agent_hub.scheduler")
 AGENT_KIND = "claude-code"
 START_HINT = "session.start"
 
@@ -49,6 +51,7 @@ def place(
             (decision.device_id, decision.estimate_ms, now, session_id),
         )
         effects.hint(decision.device_id, START_HINT, {"session_id": str(session_id)})
+        LOG.info("scheduler.placed session=%s device=%s %s", session_id, decision.device_id, decision.detail)
     else:
         reason = decision.reason
     effects.org_frame(task.org_id, "session", rows.session_frame(connection, session_id))
