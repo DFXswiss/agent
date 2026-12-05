@@ -5,7 +5,8 @@ Runs after the sessions step (50), so new sessions are known locally. The hub's 
 `pending_prompts` are applied by `deliver.Deliverer.apply_desired` (checked routings, rows, a wake-up of the delivery
 task); a malformed list fails the step like any malformed answer (`wire.ResponseInvalid`). The release requests come
 after the routings of the same answer, so a prompt routed to a session in the same round is an open row when the
-release decides. Before a hub sends `capacity_move` the step builds nothing and does nothing.
+release decides. Before a hub sends `capacity_move` the step builds nothing and sends nothing; it only drops, once per
+daemon, the marks of released or cut sessions a former daemon left (`sessions.moving.drop_marks`).
 """
 
 from __future__ import annotations
@@ -15,6 +16,7 @@ from agent_runner.prompts.deliver import deliverer_for
 from agent_runner.prompts.release import releaser_for
 from agent_runner.reconcile.engine import Run
 from agent_runner.registry import ReconcileStep
+from agent_runner.sessions import moving
 
 
 async def prompts_step(run: Run) -> None:
@@ -25,14 +27,30 @@ async def prompts_step(run: Run) -> None:
         await deliverer.apply_desired(run.desired)
 
 
+MARKS_CHECKED = "_moving_marks_checked"
+"""Set on the daemon's context once the step dropped the marks a former daemon left (`moving.drop_marks`)."""
+
+
 async def release_step(run: Run) -> None:
     if run.desired is None:
         return
     if run.desired.get("capacity_move") is None and release.existing(run.context) is None:
-        return  # a hub without `capacity_move` asks nothing: nothing is built, kept or sent (ADR-631 compatibility)
+        # a hub without `capacity_move` asks nothing: nothing is built, kept or sent (ADR-631 compatibility); the
+        # marks a former daemon left go once, so no session is refused for a move the hub no longer runs
+        await _drop_old_marks(run)
+        return
     releaser = releaser_for(run.context)
     if releaser is not None:
         await releaser.apply(run.desired)
+
+
+async def _drop_old_marks(run: Run) -> None:
+    deliverer = deliverer_for(run.context)
+    if getattr(run.context, MARKS_CHECKED, False) or deliverer is None:
+        return
+    async with deliverer.env.transaction() as conn:
+        await moving.drop_marks(conn, moving=False)
+    setattr(run.context, MARKS_CHECKED, True)
 
 
 STEPS = [ReconcileStep(60, "prompts", prompts_step), ReconcileStep(62, "release", release_step)]

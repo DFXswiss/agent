@@ -17,8 +17,9 @@ at}`, in the order of the desired sessions:
   record of the idle suspension is not consumed); it has no open delivery row and accepted no prompt since the
   request was read; no subagent of the task is working, resuming or starting, has an instruction waiting or accepted
   one since; the runner holds no continuation of it (`subagents.turns.kept_parents`); no operation of the task is
-  open; no work VM start of the task is in flight, no call runs in its VMs (`Calls.running`, `WorkVms.calls`) and no
-  job (also one started with `wait_seconds` 0). Otherwise `busy`.
+  open; no work VM start of the task is in flight, no call runs in its VMs (`Calls.running`, `WorkVms.calls`), none
+  ended while the decision read the task's scope (`Moves.calls_ended`, read before and under the locks) and no job
+  runs (also one started with `wait_seconds` 0). Otherwise `busy`.
 - **The cut** (`cut` true, section 6 step 3): the gate of the task closes first (`sessions.moving`, no `await` before
   it), so no work VM call, browser action or operation of the task begins during the decision. `cutting` only when
   `within_s` has not passed; the main session is `working` on the turn that the queue prompt `prompt_event_id` started
@@ -34,7 +35,9 @@ at}`, in the order of the desired sessions:
   starts; and none of the cases of section 5 (orchestrator, a terminal, a held continuation). Otherwise `busy`, and
   the gate opens again.
 - **`releasing` / `cutting`**: still under the locks, the leaving mark goes on the task's sessions first (their calls
-  and operations are refused from now on), the main session moves to `stopping` with `device_short` - the Deliverer
+  and operations are refused from now on), the main session moves to `stopping` with `device_short` and, in the same
+  transaction, gets its durable mark (`moving.mark`: the refusal holds after a restart of the daemon; the marks go
+  when the session ended or the hub sends no `capacity_move`, `moving.drop_marks` in `apply`) - the Deliverer
   refuses a session in that state, a child's instruction is an operation and refused, and a typed turn needs the
   pane, which `stopping` does not have (`terminal.requests.PANE_STATES`) -, and the item is written; then the locks
   are let go. Only after that, without any of them, a cut takes the task's starts out of the queue
@@ -70,7 +73,7 @@ from typing import Any, Protocol, cast
 from agent_runner.orchestrator import store as orchestrator_store
 from agent_runner.prompts import queue
 from agent_runner.reconcile import wire
-from agent_runner.sessions import records
+from agent_runner.sessions import moving, records
 from agent_runner.sessions.env import SessionEnv
 from agent_runner.sessions.moving import Moves, moves_of
 from agent_runner.sessions.records import LocalSession
@@ -277,6 +280,8 @@ class Releaser:
         for request in requests:
             await self.handle(request)
         await self.prune()
+        async with self.env.transaction() as conn:  # the marks of ended sessions go, all of them without a move
+            await moving.drop_marks(conn, moving=desired.get("capacity_move") is not None)
 
     async def handle(self, request: Request) -> str | None:
         """Answer one request (module docstring); the outcome, None when it gets no answer (now or again)."""
@@ -311,6 +316,7 @@ class Releaser:
     # -- between turns -------------------------------------------------------------------------------------------
 
     async def _release(self, session: LocalSession, request: Request, seen: Seen) -> str:
+        ended = self.moves.calls_ended(session.task_id)  # a call that begins and ends while `_scope` reads is seen
         scope = await self._scope(session)
         locks = await self._take(session, scope.children, scope.vms)
         if locks is None:
@@ -320,6 +326,8 @@ class Releaser:
             if isinstance(fresh, str):
                 return await self._answer(session, BUSY, fresh, requested_at=request.requested_at)
             session, children = fresh
+            if self.moves.calls_ended(session.task_id) != ended:
+                return await self._answer(session, BUSY, "workvm", requested_at=request.requested_at)
             why = await self._between_turns(session, request, seen, children, scope)
             if why is not None:
                 return await self._answer(session, BUSY, why, requested_at=request.requested_at)
@@ -569,6 +577,7 @@ class Releaser:
                 await records.advance(
                     conn, self.env.outbox, session.id, "stopping", at=self.env.at(), reason=REASON, extra=ends or None
                 )
+                await moving.mark(conn, session.id, session.task_id)  # its refusals survive a restart
         except BaseException:
             for leaving in (session, *children):
                 self.moves.leaving.pop(leaving.id, None)

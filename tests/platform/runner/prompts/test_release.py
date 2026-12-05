@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import asyncio
 import collections
+import itertools
 import threading
 import time
 import uuid
@@ -51,6 +52,8 @@ CHILD = session_id(2)
 OTHER = session_id(3)
 ASKED = "2026-12-05T10:00:00.000Z"
 """`requested_at` of the requests of these tests (the identity of a request)."""
+SEQS = itertools.count(900)
+"""Journal sequence numbers of the records these tests hand to the journal handlers."""
 
 
 @dataclass
@@ -1117,12 +1120,11 @@ def test_after_a_restart_between_the_cut_and_the_interrupt_no_call_or_operation_
 ) -> None:
     """Review 2, finding 4: the device moved the cut session to `stopping` and the runner restarted before the interrupt
     - the gate and the leaving mark of memory are gone. A work VM call and an operation of the task's sessions are
-    still refused, because the store keeps the main session `stopping` (`moving.session_ending`): the call is answered
-    `unavailable` with `MOVING`, the operation is refused and ends unregistered."""
+    still refused, because the store keeps the main session `stopping` with its mark (`moving.session_moving`): the
+    call is answered `unavailable` with `MOVING`, the operation is refused and ends unregistered. The next reconcile
+    run with `capacity_move` keeps the mark of the session that still stops."""
 
     async def body(r: R) -> None:
-        from agent_runner.workvm import journal as workvm_journal  # noqa: PLC0415
-
         await r.occupy()
         prompt = await r.turn()
         waiting = await r.waiting_request()
@@ -1139,24 +1141,57 @@ def test_after_a_restart_between_the_cut_and_the_interrupt_no_call_or_operation_
         assert (await r.local()).state == "stopping"
         fresh = moving.moves_of(r.env.context)
         assert (fresh.gated, fresh.leaving) == (set(), {})
-        setattr(r.env.context, workvm_journal.ATTRIBUTE, Calls(r.vms))
-        pending = str(uuid.uuid4())
-        body = {"pending_id": pending, "tool": "workvm_exec", "arguments": {"command": "true"}}
-        record = JournalRecord(
-            seq=901, ts="2026-11-21T12:00:01.000Z", session_id=MAIN, kind=workvm_journal.KIND, body=body
-        )
-        reader = VmJournal(r.pk.kit.session_env, await r.pk.vm(), handlers=workvm_journal.HANDLERS)
-        await reader.handle([record])
-        calls = workvm_journal.calls_for(r.env.context)
-        await asyncio.wait_for(asyncio.gather(*calls.tasks), 5)
-        assert dict(r.guest.answered)[pending] == {
+        assert await journal_call(r, "workvm_exec", {"command": "true"}) == {
             "status": "error",
             "error": {"error": "unavailable", "message": moving.MOVING},
         }
         operation = await journal_operation(r, "github.comment")
         assert operation in moving.moves_of(r.env.context).refused
+        await r.releaser.apply({"capacity_move": {"api": 1}, "sessions": []})
+        assert await marks(r) == [moving.mark_key(MAIN)]
         waiting.cancel()
         await asyncio.gather(waiting, return_exceptions=True)
+
+    go(rig, tmp_path, body)
+
+
+def test_a_persons_stop_refuses_nothing(rig: Rig, tmp_path: Path) -> None:
+    """Review of c657906c, finding 1: a main session stopping for any other reason (a person's stop, an unassigned
+    task) has no mark - its calls and operations are handled as before ADR-631, also while the hub sends
+    `capacity_move`: the call reaches the work VMs, the operation is not refused."""
+
+    async def body(r: R) -> None:
+        await r.child(state="idle")
+        await r.pk.set_state(MAIN, "stopping")
+        answer = await journal_call(r, "workvm_status", {})
+        assert answer["status"] == "ok"
+        assert await journal_call(r, "workvm_status", {}, sid=CHILD) == answer
+        assert await journal_operation(r, "github.comment") not in r.moves.refused
+        assert await journal_operation(r, "github.comment", CHILD) not in r.moves.refused
+        assert r.moves.calls_ended(TASK) == 2  # every call that ended is counted for its task
+
+    go(rig, tmp_path, body)
+
+
+def test_a_call_that_began_and_ended_while_the_release_read_its_scope_is_busy(rig: Rig, tmp_path: Path) -> None:
+    """Review of c657906c, finding 4: a call of the task that begins and ends while `_scope` awaits is no longer
+    running when the decision holds its locks; the count of ended calls, read before `_scope` and under the locks,
+    moved: `busy` (`workvm`). A call of another task that ended meanwhile is no reason."""
+
+    async def body(r: R) -> None:
+        task_vms = r.vms.task_vms
+        ended = [TASK]
+
+        async def reading(task_id: str) -> list[Any]:
+            r.moves.call_ended(ended.pop())  # a call ended while the scope was read
+            return await task_vms(task_id)
+
+        r.vms.task_vms = reading  # type: ignore[method-assign]
+        await r.ask()
+        assert (await r.answers(), r.why()) == ([(MAIN, BUSY)], ["workvm"])
+        ended.append(OTHER_TASK)
+        await r.ask(at="2026-12-05T10:00:01.000Z")
+        assert (await r.answers())[-1] == (MAIN, RELEASING)
 
     go(rig, tmp_path, body)
 
@@ -1165,18 +1200,67 @@ async def never_ends(_session_id: str) -> bool:
     return False
 
 
-def test_only_the_sessions_own_line_counts_as_ending(rig: Rig, tmp_path: Path) -> None:
-    """`moving.session_ending`: a session that is `stopping`, and a subagent of a `stopping` main session, are ending;
-    a new main session of the same task is not, while an earlier main session of the task still stops on this device
-    (the next session of a moved task may land here as well)."""
+def test_only_a_session_released_here_on_its_own_line_counts_as_moving(rig: Rig, tmp_path: Path) -> None:
+    """`moving.session_moving`: a `stopping` main session with its mark, and its subagent, are moving; without the
+    mark (a person's stop) neither is; a new main session of the same task is not, while an earlier main session of
+    the task still stops on this device (the next session of a moved task may land here as well). The marks go with
+    the session's end, and all of them when the hub sends no `capacity_move` (`drop_marks`)."""
 
     async def body(r: R) -> None:
         await r.child(state="idle")
         await r.pk.add_session(4, "idle")  # the next main session of the same task
         await r.pk.set_state(MAIN, "stopping")
+        line = (MAIN, CHILD, session_id(4), str(uuid.uuid4()))
+        found: list[list[Any]] = []
         async with r.env.pool.connection() as conn:
-            found = [await moving.session_ending(conn, sid) for sid in (MAIN, CHILD, session_id(4), str(uuid.uuid4()))]
-        assert found == [True, True, False, False]
+            found.append([await moving.session_moving(conn, sid) for sid in line])
+            await moving.mark(conn, MAIN, TASK)
+            await moving.mark(conn, MAIN, TASK)  # written once
+            found.append([await moving.session_moving(conn, sid) for sid in line])
+            await moving.drop_marks(conn, moving=True)  # it still stops: kept
+            found.append([await moving.session_moving(conn, sid) for sid in line])
+        await r.pk.set_state(MAIN, "stopped")
+        async with r.env.pool.connection() as conn:
+            found.append([await moving.session_moving(conn, sid) for sid in line])
+            await moving.drop_marks(conn, moving=True)  # it ended: dropped
+        found.append(await marks(r))
+        await r.pk.set_state(session_id(4), "stopping")
+        async with r.env.pool.connection() as conn:
+            await moving.mark(conn, session_id(4), TASK)
+            await moving.drop_marks(conn, moving=False)  # no `capacity_move`: every mark goes
+            found.append([await moving.session_moving(conn, sid) for sid in line])
+        found.append(await marks(r))
+        no, yes = [False, False, False, False], [True, True, False, False]
+        assert found == [no, yes, yes, no, [], no, []]
+
+    go(rig, tmp_path, body)
+
+
+def test_the_step_drops_the_marks_of_a_former_daemon_once_without_capacity_move(
+    rig: Rig, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A hub that no longer sends `capacity_move`: the first run of step 62 drops the marks a former daemon left, so
+    no session is refused for a move the hub no longer runs; later runs touch the store no more, and nothing is built
+    or sent."""
+    from agent_runner.prompts import reconcile as step  # noqa: PLC0415
+
+    async def body(r: R) -> None:
+        await r.pk.set_state(MAIN, "stopping")
+        async with r.env.pool.connection() as conn:
+            await moving.mark(conn, MAIN, TASK)
+        assert release.existing(r.env.context) is None  # this daemon built no releaser: no hub asked it
+        plain = SimpleNamespace(desired={"sessions": []}, context=r.env.context)
+        await step.release_step(plain)  # type: ignore[arg-type]
+        found = [await marks(r)]
+        async with r.env.pool.connection() as conn:
+            await moving.mark(conn, MAIN, TASK)
+        await step.release_step(plain)  # type: ignore[arg-type]
+        found.append(await marks(r))
+        assert found == [[], [moving.mark_key(MAIN)]]
+        assert release.existing(r.env.context) is None
+        assert await r.answers() == []
+        bare = SimpleNamespace(desired={"sessions": []}, context=SimpleNamespace(identity=None))
+        await step.release_step(bare)  # type: ignore[arg-type]  # not enrolled: no store to look at
 
     go(rig, tmp_path, body)
 
@@ -1381,6 +1465,31 @@ async def insert_operation(r: R, op_type: str, state: str, sid: str = MAIN) -> s
     return operation_id
 
 
+async def journal_call(r: R, tool: str, arguments: dict[str, Any], *, sid: str = MAIN) -> dict[str, Any]:
+    """A `workvm.call` of the session through the real journal handler and the daemon's `Calls`; its answer."""
+    from agent_runner.workvm import journal as workvm_journal  # noqa: PLC0415
+
+    if not isinstance(getattr(r.env.context, workvm_journal.ATTRIBUTE, None), Calls):
+        setattr(r.env.context, workvm_journal.ATTRIBUTE, Calls(r.vms))
+    pending = str(uuid.uuid4())
+    body = {"pending_id": pending, "tool": tool, "arguments": arguments}
+    record = JournalRecord(
+        seq=next(SEQS), ts="2026-11-21T12:00:01.000Z", session_id=sid, kind=workvm_journal.KIND, body=body
+    )
+    reader = VmJournal(r.pk.kit.session_env, await r.pk.vm(), handlers=workvm_journal.HANDLERS)
+    await reader.handle([record])
+    calls = workvm_journal.calls_for(r.env.context)
+    await asyncio.wait_for(asyncio.gather(*calls.tasks), 5)
+    return dict(r.guest.answered)[pending]
+
+
+async def marks(r: R) -> list[str]:
+    """The marks of sessions released or cut here (`moving.mark`)."""
+    async with r.env.pool.connection() as conn:
+        cur = await conn.execute("SELECT key FROM runner.sync_state WHERE key LIKE 'moving\\_%' ORDER BY key")
+        return [str(row[0]) for row in await cur.fetchall()]
+
+
 async def journal_operation(r: R, op_type: str, sid: str = MAIN) -> str:
     """An `operation.request` of the session through the real journal handler."""
     operation_id = str(uuid.uuid4())
@@ -1392,7 +1501,9 @@ async def journal_operation(r: R, op_type: str, sid: str = MAIN) -> str:
         "requested_at": "2026-11-21T12:00:00.000Z",
         "local_check": "passed",
     }
-    record = JournalRecord(seq=900, ts="2026-11-21T12:00:01.000Z", session_id=sid, kind=op_journal.KIND, body=body)
+    record = JournalRecord(
+        seq=next(SEQS), ts="2026-11-21T12:00:01.000Z", session_id=sid, kind=op_journal.KIND, body=body
+    )
     reader = VmJournal(r.pk.kit.session_env, await r.pk.vm(), handlers=op_journal.HANDLERS)
     await reader.handle([record])
     return operation_id

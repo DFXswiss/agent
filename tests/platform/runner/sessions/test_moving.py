@@ -51,6 +51,22 @@ def test_the_registry_closes_by_gate_or_leaving_mark_and_forgets_ended_sessions(
     assert moves.refuses("c", SID)
 
 
+def test_effects_and_ended_calls_are_kept_per_task_for_the_newest_tasks(monkeypatch: pytest.MonkeyPatch) -> None:
+    """`effects` keeps the newest effect per task, `ended` counts the calls that ended; beyond `REFUSED_MAX` tasks the
+    one touched longest ago goes from each."""
+    monkeypatch.setattr(moving, "REFUSED_MAX", 2)
+    moves = Moves()
+    moves.effect("a", 5.0)
+    moves.effect("a", 3.0)  # an older call that ended later: the newest time stays
+    moves.effect("b", 1.0)
+    moves.effect("a", 6.0)  # touched again: "b" is now the oldest
+    moves.effect("c", 2.0)
+    assert moves.effects == {"a": 6.0, "c": 2.0}
+    for task_id in ("a", "b", "a", "c"):
+        moves.call_ended(task_id)
+    assert [moves.calls_ended(task_id) for task_id in ("a", "b", "c")] == [2, 0, 1]
+
+
 def test_an_effect_is_a_call_that_reached_a_vm_status_and_sync_aside() -> None:
     tools = ("workvm_exec", "workvm_browse", "workvm_kill", "workvm_output", "browser_click")
     assert [effect_of(tool, True) for tool in tools] == [True] * 5

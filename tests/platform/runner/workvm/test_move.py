@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import asyncio
 import dataclasses
+from collections.abc import Awaitable, Callable
 from pathlib import Path
 from typing import Any, cast
 
@@ -141,6 +142,50 @@ def test_the_views_of_a_task_name_its_vms_starts_calls_and_jobs(world: World) ->
         True,
         True,
     ]
+
+
+def test_the_resume_of_the_main_sessions_stopped_vm_is_the_start_a_cut_takes_a_subagents_is_not(
+    world: World,
+) -> None:
+    """Review of c657906c, finding 3: the start of a stopped VM that waits for its slot names its session
+    (`request` -> `_resume`, and a call -> `_call_vm` -> `_resume`). For the main session's task VM it is a start of the
+    main session (`waiting(TASK, SESSION)`, the start a cut takes); the resume of a subagent's own stopped VM is the
+    subagent's, never the main session's. Each one ends `device_short` when it is withdrawn."""
+    working(world, (OTHER, TASK_B), (SESSION, TASK))
+    world.scripts["true"] = (b"", "exited", 0)
+    main = session(SESSION, task_id=TASK)
+    child = session(CHILD, task_id=TASK, parent_id=SESSION)
+
+    async def body(vms: WorkVms) -> list[Any]:
+        await vms.request(main, {})
+        await vms.stop((await vms.task_vms(TASK))[0], reason="idle")
+        await vms.request(child, {})  # the subagent's own VM, beside the stopped one's disk
+        own = next(vm for vm in await vms.task_vms(TASK) if vm.state != "stopped")
+        await vms.stop(own, reason="idle")
+        await vms.request(session(OTHER, task_id=TASK_B), {})  # the only slot: both stopped VMs wait for it
+        polled = await held(vms)
+        found: list[Any] = []
+        starts: list[Callable[[], Awaitable[Any]]] = [
+            lambda: vms.request(main, {}),
+            lambda: vms.call(None, main, "workvm_exec", {"command": "true", "wait_seconds": 0}),
+            lambda: vms.request(child, {}),
+        ]
+        for start in starts:
+            polled.clear()
+            pending = asyncio.ensure_future(start())
+            await asyncio.wait_for(polled.wait(), 5)
+            found.append([[w.session_id for w in vms.waiting(TASK, sid)] for sid in (SESSION, CHILD)])
+            withdrawn = await vms.withdraw(TASK, set())
+            await asyncio.wait_for(withdrawn[0].left.wait(), 5)
+            ended = (await asyncio.gather(pending, return_exceptions=True))[0]
+            found.append(getattr(ended, "code", None) or ended)
+        return found
+
+    found = world.run(body)
+    assert found[0::2] == [[[SESSION], []], [[SESSION], []], [[], [CHILD]]]
+    assert found[1] == found[5] == "device_short"
+    assert isinstance(found[3], manager.CallFailed)  # the call says its stopped VM could not start
+    assert (found[3].error, manager.WITHDRAWN in found[3].message) == ("unavailable", True)
 
 
 def test_a_withdrawn_implicit_start_is_cancelled_and_frees_its_place(world: World) -> None:
