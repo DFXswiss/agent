@@ -88,8 +88,6 @@ def world(public: str) -> dict[str, Any]:
                 "bot_id": 78,
                 "public_key": public,
             },
-            # an App whose bot user GitHub does not serve (`GET /users/<slug>[bot]` is `404`)
-            {"id": 88, "slug": "no-bot", "owner": "octo-org", "owner_type": "Organization", "public_key": public},
         ],
         "installations": [
             {"id": 31, "app_id": APP_ID, "account": "octo-org", "account_type": "Organization", "repositories": []},
@@ -205,7 +203,6 @@ def test_an_admin_connects_the_app_of_a_github_organization(
         ("other_key", ("github_app_refused", "jwt_refused")),
         ("mismatch", ("github_app_refused", "app_mismatch")),
         ("installation", ("github_app_refused", "installation_unknown")),
-        ("bot", ("github_app_refused", "bot_unknown")),
         ("error", ("github_app_refused", "response_invalid")),
         ("disconnect", ("github_app_refused", "unreachable")),
         ("outdated", ("hub_refused", "peer_outdated")),
@@ -235,8 +232,6 @@ def test_refusals_store_nothing(
         argv = ("--app-id", "999", "--client-id", CLIENT_ID)  # the JWT names the App by its client ID
     elif case == "installation":
         argv = ("--installation", "33")  # an installation of another App
-    elif case == "bot":
-        argv = ("--app-id", "88")
     elif case in ("error", "disconnect"):
         fault = {"route": "GET /app", "kind": case, "status": 500}
         assert control.request("POST", "/_double/faults", {"faults": [fault]}).status == 200
@@ -340,6 +335,11 @@ def test_answers_in_a_form_the_tool_does_not_read() -> None:
         with _answering(answer) as http, pytest.raises(PlatformError) as caught:
             githubapp._get(http, "/users/x", None, "bot_unknown")
         assert caught.value.fields == {"reason": "response_invalid"}
+    # every App has its bot user at GitHub (and in the double); a `404` of its page names the bot
+    missing = httpx.Response(404, json={"message": "Not Found"})
+    with _answering(missing) as http, pytest.raises(PlatformError) as caught:
+        githubapp._get(http, "/users/x", None, "bot_unknown")
+    assert caught.value.fields == {"reason": "bot_unknown"}
     with _answering(httpx.Response(200, json=[])) as http, pytest.raises(PlatformError) as caught:
         githubapp._object(githubapp._get(http, "/app", "jwt", "response_invalid"))
     assert caught.value.fields == {"reason": "response_invalid"}
