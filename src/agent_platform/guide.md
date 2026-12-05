@@ -422,7 +422,12 @@ main session's pane is there, this terminal is that session's real Claude Code, 
 (Claude Code runs on the platform's subscriptions, never on this computer). Who may only read the task attaches
 read-only. Until the pane is there, one line says that the session starts. Closing the window, sleep or a
 switched-off computer do not touch the task; `window open <task_id>` attaches again, also for a task created
-elsewhere; `window log <task_id>` shows the text log. The program replaces the local session of KONZEPT E-47 (the icon "DFX Agent", `local …`), which is
+elsewhere; `window log <task_id>` shows the text log. Drag an image or a file into the window, or press Ctrl+V with an
+image on this computer's clipboard (Cmd+V types nothing for an image): the window uploads it as a prompt attachment
+of the task's workgroup (sealed, `task:write` as for `task prompt --file`, at most 10 files of up to 32 MiB) and the
+pane gets the path the file has in the session's VM (`attachments/window-<id>/` of its workspace), so Claude Code sees
+an image as an image; the last row of the terminal says while it uploads or why it was refused. Only the file goes to
+the platform, never what you type. The program replaces the local session of KONZEPT E-47 (the icon "DFX Agent", `local …`), which is
 removed: `window install` removes that icon and ends its old tmux server with the Claude Code in it and its bridge,
 and says what it ended.
 

@@ -2312,6 +2312,12 @@
    "/$defs/pull_state/oneOf/0/properties/number/maximum": "integer",
    "/$defs/pull_state/oneOf/1/properties/number/maximum": "integer"
   },
+  "contracts/requests/terminal.attach.request.json": {
+   "/oneOf/1/properties/files/maxItems": "answer"
+  },
+  "contracts/requests/terminal.attach.response.json": {
+   "/oneOf/0/properties/paths/maxItems": "answer"
+  },
   "contracts/requests/vnc.open.response.json": {
    "/oneOf/0/properties/idle_seconds/maximum": "time"
   },

@@ -2161,8 +2161,9 @@ given up, the login or the browser session ended), `idle` (120 s without a recor
 
 ### 11.3b `terminal.attach` – the person's terminal on a session's pane (ADR-544, KONZEPT E-56)
 
-Root `{session, window, public_key}`, slot `window` (a reconnect of the same window replaces its former flow), no
-follow-ups, 12 hours (`requests.service.EXPIRY_BY_KIND`; `terminal/requests.py`). Sent by the person or the person's
+Root `{session, window, public_key}`, slot `window` (a reconnect of the same window replaces its former flow), 12 hours
+(`requests.service.EXPIRY_BY_KIND`; `terminal/requests.py`); follow-ups `{session, files}` while the connection lasts
+(below, files into the window). Sent by the person or the person's
 agent alike (E-49). The requester must be able to read the session's workgroup in the verified org log, and the session
 must be a main session (`depth = 0`), before the device wakes it or says anything about it (`terminal.readable`; else
 `failed no_terminal`, as for a session that is not there). The session must run on this device with its pane
@@ -2179,9 +2180,24 @@ directory `/run/sshd` made when missing), the forced command `tmux attach` to th
 with its input (killed after 5 s otherwise); final `{step:"done", reason}`. While a connection is joined the session is
 not suspended for idleness (`terminal.attached`), and its idle time counts from when the last terminal left, also for a
 connection that began and ended between two rounds of the idle suspension (`attached.touched`). Nothing of the stream is
-logged, only `runner.terminal attached|closed|failed` lines. A turn of text typed into a main session's pane (an
+logged, only `runner.terminal attached|closed|failed` lines (and, for files into the window, the lines below). A turn of text typed into a main session's pane (an
 accepted prompt the runner never delivered) is reported `working` with the reason `typed_prompt`
 (`sessions/journal.py`), which the hub does not count as a delivered prompt.
+
+Files into the window (ADR-544 section "Files into the window"; feature `terminal.files`): while the connection is
+joined, a follow-up `{session, files}` of the same owner names 1 to 10 prompt attachments of the session's workgroup
+(ADR-109 references) that the person dragged or pasted into the window. For a connection with `write` access the
+deliverer fetches, checks and opens them like the files of a prompt and imports them into
+`attachments/window-<follow-up id>/` of the workspace (`prompts.deliver.Deliverer.place_files`, the guest's
+`files/import`); the answer `{step:"files", paths}` names their paths in the session's sandbox
+(`/srv/sessions/<session>/work/...`). A reader's follow-up is `failed forbidden`, a malformed one, a file that does
+not verify or one the guest's import refuses `failed upstream_error`, a hub, VM or guest that cannot be reached
+`failed upstream_unreachable`, any other error of the device (its database, a key that does not open) `failed
+upstream_error`; one follow-up's failure never ends the connection or the next follow-ups. No answer
+to a follow-up is final (a final one ends the whole chain at the hub, and the connection with it). Logged:
+`runner.terminal files_placed count=…`, `files_refused code=…`, `files_failed error=<type>` or
+`files_unanswered code=…|error=<type>` (the hub no longer takes the answer, or it could not be sent), never a name,
+path or content.
 
 ### 11.4 GitHub connect (ADR-015)
 
