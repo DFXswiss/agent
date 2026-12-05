@@ -21,6 +21,8 @@ import { TaskListScreen } from '../../src/ui/screens/tasks/TaskListScreen';
 import { AppEnvProvider } from '../../src/ui/shell/context';
 import { TerminalStart } from '../../src/ui/task-tabs/terminal/TerminalStart';
 import { ACCENT } from '../../src/ui/task-tabs/terminal/theme';
+import { MOVE_ACTION } from '../../src/core/sessions/moves';
+import { FROM, moveRow, TO } from '../core/sessions/move-rows';
 import { sessionRow, taskRow, type TaskWorld, taskWorld } from '../core/tasks/world';
 
 afterEach(() => vi.useRealTimers());
@@ -999,6 +1001,79 @@ describe('task page', () => {
     expect(screen.queryByTestId('task.device-failure.interrupted')).toBeNull();
     expect(screen.getByTestId('task.device-failure.failover')).toHaveTextContent(
       'Continued after a device failure (from the last saved checkpoint)',
+    );
+    expect(screen.queryByTestId('task.move')).toBeNull();
+  });
+
+  it('notes a move off a device that had no room, and a cut turn repeated there (ADR-631 section 9)', async () => {
+    const t = await taskWorld();
+    const main = '0190f000-0000-7000-8000-0000000000a2';
+    const earlier = '0190f000-0000-7000-8000-0000000000a1';
+    const row = taskRow(t, { state: 'working', main_session_id: main }) as TaskRow;
+    putTasks(t.store, [row]);
+    const audit = `GET /v1/orgs/${t.org}/audit`;
+    // a move of an earlier session is no longer shown
+    let rows: unknown[] = [moveRow(1, {}, MOVE_ACTION, earlier)];
+    t.client.on(audit, () => ({ rows, next_before: null }));
+    putSession(t.store, sessionRow(t, { session_id: main, state: 'working', device_id: TO }) as never, [], 0);
+    mount(t, [{ path: '/o/:org/t/:task', element: <TaskScreen /> }], `/o/${t.org}/t/${row.task_id}?tab=chat`);
+    await waitFor(() => expect(t.client.of(audit).some((call) => call.target.includes('task.moved'))).toBe(true));
+    expect(screen.queryByTestId('task.move')).toBeNull();
+    // the move between turns that placed the current main session
+    rows = [moveRow(2, {}, MOVE_ACTION, main)];
+    act(() => putSession(t.store, sessionRow(t, { session_id: main, state: 'idle', device_id: TO }) as never, [], 0));
+    const note = await screen.findByTestId('task.move');
+    expect(note).toHaveTextContent(/^Moved to Device without a name because Device without a name had no room$/);
+    expect(note).toHaveAttribute('data-from', FROM);
+    expect(note).toHaveAttribute('data-to', TO);
+    expect(note).toHaveAttribute('data-reason', 'device_short');
+    expect(note).toHaveAttribute('data-cut', 'false');
+    // a cut turn repeated on the target: the move, not a device failure
+    rows = [moveRow(3, { cut: true }, MOVE_ACTION, main)];
+    const repeating = { session_id: main, state: 'working', device_id: TO, failover_of: earlier, cut: true };
+    act(() => putSession(t.store, sessionRow(t, repeating) as never, [], 0));
+    await waitFor(() => expect(screen.getByTestId('task.move')).toHaveAttribute('data-cut', 'true'));
+    expect(screen.getByTestId('task.move')).toHaveTextContent('the turn that waited for a work VM is repeated there');
+    expect(screen.queryByTestId('task.device-failure.failover')).toBeNull();
+  });
+
+  it('notes a repeated cut turn without device names when the audit cannot be read (ADR-631)', async () => {
+    const t = await taskWorld();
+    const row = taskRow(t, { state: 'working' }) as TaskRow;
+    putTasks(t.store, [row]);
+    const audit = `GET /v1/orgs/${t.org}/audit`;
+    t.client.on(audit, () => {
+      throw new HubError('unavailable', 503);
+    });
+    const lost = '0190f000-0000-7000-8000-0000000000b1';
+    putSession(t.store, sessionRow(t, { state: 'working', failover_of: lost, cut: true }) as never, [], 0);
+    mount(t, [{ path: '/o/:org/t/:task', element: <TaskScreen /> }], `/o/${t.org}/t/${row.task_id}?tab=chat`, 'de');
+    const note = screen.getByTestId('task.move');
+    expect(note).toHaveAttribute('data-of', lost);
+    expect(note).toHaveAttribute('data-cut', 'true');
+    expect(note).toHaveTextContent('Auf ein Gerät mit Platz verlegt, weil das vorige Gerät keinen Platz hatte');
+    expect(screen.queryByTestId('task.device-failure.failover')).toBeNull();
+    // an older hub sends no cut: a device failure as before, no move
+    act(() => putSession(t.store, sessionRow(t, { state: 'working', failover_of: lost }) as never, [], 0));
+    expect(screen.queryByTestId('task.move')).toBeNull();
+    expect(screen.getByTestId('task.device-failure.failover')).toHaveTextContent(
+      'Nach einem Geräteausfall fortgesetzt',
+    );
+  });
+
+  it('shows the move in German', async () => {
+    const t = await taskWorld();
+    const row = taskRow(t, { state: 'working' }) as TaskRow;
+    putTasks(t.store, [row]);
+    const main = row.main_session_id!;
+    t.client.on(`GET /v1/orgs/${t.org}/audit`, () => ({
+      rows: [moveRow(1, { cut: true }, MOVE_ACTION, main)],
+      next_before: null,
+    }));
+    putSession(t.store, sessionRow(t, { state: 'working' }) as never, [], 0);
+    mount(t, [{ path: '/o/:org/t/:task', element: <TaskScreen /> }], `/o/${t.org}/t/${row.task_id}?tab=chat`, 'de');
+    expect(await screen.findByTestId('task.move')).toHaveTextContent(
+      'Auf Gerät ohne Namen verlegt, weil Gerät ohne Namen keinen Platz hatte – der Durchgang',
     );
   });
 

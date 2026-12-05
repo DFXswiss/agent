@@ -1,0 +1,47 @@
+// The move of a task off a device that was short of room (ADR-631 section 9): when the hub places the next main
+// session of a released task on another device, it writes the audit row `task.moved` with the source and the target
+// device, the reason (`device_short`) and whether a cut turn is repeated there (`cut`, section 6) – metadata only
+// (`contracts/audit/task.moved.json`). The task page shows the newest move as a note ("Moved to <device> because
+// <device> had no room") while the session it names is the task's current main session. The rows come from the
+// organization's audit filtered by the action and the task (`GET /v1/orgs/{org}/audit`), as the model switch line reads
+// its rows (`core/credentials/switches.ts`); a row whose detail does not have the contract's form is left out.
+import { type AuditRow, auditTarget, isUuid, NO_FILTERS, parseAuditPage } from '../monitoring/audit';
+import type { RequestsContext } from '../requests/client';
+
+export const MOVE_ACTION = 'task.moved';
+/** The reasons of a move (`common.json#/$defs/move_reason`). */
+export const MOVE_REASONS: readonly string[] = ['device_short'];
+
+export interface TaskMove {
+  /** The next main session the move placed on `toDevice`. */
+  readonly sessionId: string | null;
+  readonly fromDevice: string;
+  readonly toDevice: string;
+  /** One of `MOVE_REASONS`. */
+  readonly reason: string;
+  /** A turn was cut on `fromDevice` and is repeated on `toDevice`. */
+  readonly cut: boolean;
+}
+
+const device = (value: unknown): value is string => typeof value === 'string' && isUuid(value);
+
+/** The move of an audit row, or null when the row is not one or its detail is malformed. */
+export function taskMove(row: AuditRow): TaskMove | null {
+  const { detail } = row;
+  if (row.action !== MOVE_ACTION || !device(detail.from_device) || !device(detail.to_device)) return null;
+  if (!MOVE_REASONS.includes(detail.reason as string) || typeof detail.cut !== 'boolean') return null;
+  return {
+    sessionId: row.session_id,
+    fromDevice: detail.from_device,
+    toDevice: detail.to_device,
+    reason: detail.reason as string,
+    cut: detail.cut,
+  };
+}
+
+/** The task's newest move, null when it has none. */
+export async function loadTaskMove(context: RequestsContext, org: string, task: string): Promise<TaskMove | null> {
+  const target = auditTarget(org, { ...NO_FILTERS, action: MOVE_ACTION, task }, null);
+  const page = parseAuditPage(await context.client.request('GET', target));
+  return page.rows.map(taskMove).find((found) => found !== null) ?? null;
+}

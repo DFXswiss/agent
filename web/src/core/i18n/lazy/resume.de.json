@@ -12,5 +12,8 @@
   "restored.golden_switch": "Auf neuer Fassung der Arbeitsgruppen-VM fortgesetzt – Dateien übernommen.",
   "interrupted": "Unterbrochen – das Gerät ist seit {time} nicht erreichbar. Die Aufgabe läuft weiter, sobald es zurück ist oder ein anderes passendes Gerät sie übernehmen kann.",
   "failover": "Nach einem Geräteausfall fortgesetzt (Stand des letzten gesicherten Checkpoints)",
+  "moved": "Auf {to} verlegt, weil {from} keinen Platz hatte",
+  "moved.cut": "Auf {to} verlegt, weil {from} keinen Platz hatte – der Durchgang, der auf eine Arbeits-VM wartete, wird dort wiederholt",
+  "moved.unnamed": "Auf ein Gerät mit Platz verlegt, weil das vorige Gerät keinen Platz hatte – der Durchgang, der auf eine Arbeits-VM wartete, wird dort wiederholt",
   "recovered": "Die Plattform hat diese Sitzung selbst neu gestartet, nachdem die vorige gescheitert war ({cause}) – automatischer Versuch {attempt}"
 }
