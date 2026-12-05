@@ -756,6 +756,9 @@ def test_a_request_asked_again_after_busy_is_a_new_one_and_answered_again(rig: R
             await r.ask()
         await r.ask(at="2026-12-05T10:01:00.000Z")
         assert await r.answers() == [(MAIN, BUSY), (MAIN, RELEASING)]
+        # each answer echoes its own request's `requested_at`, so the hub matches a late one to its request
+        echoed = [body["requested_at"] for body in await r.pk.kit.of_kind(release.ITEM)]
+        assert echoed == [ASKED, "2026-12-05T10:01:00.000Z"]
         assert r.releaser.answered == {(MAIN, "2026-12-05T10:01:00.000Z")}
         assert list(r.releaser.seen) == [(MAIN, "2026-12-05T10:01:00.000Z")]
 

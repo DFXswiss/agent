@@ -314,17 +314,17 @@ class Releaser:
         scope = await self._scope(session)
         locks = await self._take(session, scope.children, scope.vms)
         if locks is None:
-            return await self._answer(session, BUSY, "locked")
+            return await self._answer(session, BUSY, "locked", requested_at=request.requested_at)
         try:
             fresh = await self._fresh(session, scope.children)
             if isinstance(fresh, str):
-                return await self._answer(session, BUSY, fresh)
+                return await self._answer(session, BUSY, fresh, requested_at=request.requested_at)
             session, children = fresh
             why = await self._between_turns(session, request, seen, children, scope)
             if why is not None:
-                return await self._answer(session, BUSY, why)
+                return await self._answer(session, BUSY, why, requested_at=request.requested_at)
             await self._leave(session, children)
-            return await self._answer(session, RELEASING)
+            return await self._answer(session, RELEASING, requested_at=request.requested_at)
         finally:
             for lock in reversed(locks):
                 lock.release()
@@ -365,22 +365,24 @@ class Releaser:
             scope = await self._scope(session)
             locks = await self._take(session, scope.children, scope.vms)
             if locks is None:
-                return await self._answer(session, BUSY, "locked")
+                return await self._answer(session, BUSY, "locked", requested_at=request.requested_at)
             try:
                 fresh = await self._fresh(session, scope.children)
                 if isinstance(fresh, str):
-                    return await self._answer(session, BUSY, fresh)
+                    return await self._answer(session, BUSY, fresh, requested_at=request.requested_at)
                 session, children = fresh
                 why = await self._cuttable(session, request, seen, children, scope)
                 if why is not None:
-                    return await self._answer(session, BUSY, why)
+                    return await self._answer(session, BUSY, why, requested_at=request.requested_at)
                 # under the locks only `stopping` and `cutting`: the start is withdrawn after they are let go; the
                 # answer and the end name the cut prompt, so the hub repeats it also after a late answer
                 assert request.prompt_event_id is not None  # `parse_requests`: a cut always names it
                 ends = {"cut": True, "prompt_event_id": request.prompt_event_id}
                 await self._leave(session, children, ends)
                 cut = True
-                return await self._answer(session, CUTTING, prompt_event_id=request.prompt_event_id)
+                return await self._answer(
+                    session, CUTTING, prompt_event_id=request.prompt_event_id, requested_at=request.requested_at
+                )
             finally:
                 for lock in reversed(locks):
                     lock.release()
@@ -574,10 +576,17 @@ class Releaser:
             raise
 
     async def _answer(
-        self, session: LocalSession, outcome: str, why: str | None = None, *, prompt_event_id: str | None = None
+        self,
+        session: LocalSession,
+        outcome: str,
+        why: str | None = None,
+        *,
+        requested_at: str,
+        prompt_event_id: str | None = None,
     ) -> str:
-        """The item `session_release` (once per request; `cutting` names the cut prompt) and its log line."""
-        body = {"session_id": session.id, "outcome": outcome, "at": self.env.at()}
+        """The item `session_release` (once per request; it echoes the request's `requested_at`, so the hub matches a
+        late answer to its request; `cutting` names the cut prompt) and its log line."""
+        body = {"session_id": session.id, "outcome": outcome, "at": self.env.at(), "requested_at": requested_at}
         if prompt_event_id is not None:
             body["prompt_event_id"] = prompt_event_id
         async with self.env.transaction() as conn:
