@@ -52,7 +52,7 @@
   "default.clear": "Als Voreinstellung entfernen",
   "wg-default.title": "GitHub-Konto der Arbeitsgruppe",
   "wg-default.intro": "Aufgaben dieser Arbeitsgruppe nutzen dieses Firmenkonto, sofern eine Aufgabe kein anderes wählt. Wählbar sind nur Firmenkonten, die ein Admin für diese Arbeitsgruppe freigeschaltet hat.",
-  "wg-default.none": "Keine Voreinstellung (die der Organisation gilt, wenn sie hier freigeschaltet ist, sonst das eigene Konto jeder Person)",
+  "wg-default.none": "Keine Voreinstellung (die der Organisation gilt, wenn sie hier freigeschaltet ist, sonst das eigene Konto der Person, der der Task gehört, wo diese es für die Workgroup freigegeben hat)",
   "wg-default.private": "Private Organisation: Jede GitHub-Aktion nutzt das eigene Konto der Person, der der Task gehört, wo diese es für die Workgroup freigegeben hat.",
   "task.label": "GitHub-Konto",
   "task.automatic": "Automatisch",

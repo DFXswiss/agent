@@ -453,8 +453,8 @@ async def _renewed(deliverer: Any, session_id: str, refused: revocation.Refusal,
     """Continue the refused session on its valid access: the renewal sentence (or, for a model the former access did
     not cover, the model sentence; its prompt ID stable per refusal and try) with the platform's sender line, recorded
     first with the person of the interrupted turn (`acting.turn_actor`, HOT-51 point 7: the continued turn keeps that
-    person's GitHub connection), then the audit lines; True while it must be tried again (it is no longer idle, its VM
-    or guest cannot be reached now)."""
+    person for the audit; its access follows the task, KONZEPT E-58), then the audit lines; True while it must be
+    tried again (it is no longer idle, its VM or guest cannot be reached now)."""
     env: SessionEnv = deliverer.env
     async with deliverer.lock(session_id):
         async with env.transaction() as conn:

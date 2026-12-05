@@ -1,6 +1,7 @@
 # ADR-095: Main agents with names, their people and their actors
 
-Status: Accepted (2026-11-25)
+Status: Accepted (2026-11-25); section 6 amended by [ADR-636](636-the-agent-acts-as-the-agent-of-its-task.md)
+(2026-12-05, [E-58](../KONZEPT.md#e-58)): "automatic" is the task owner's released account
 
 - [KONZEPT](../KONZEPT.md): [§6](../KONZEPT.md#k-6), [Idee 31](../KONZEPT.md#k-idee-31), [E-02](../KONZEPT.md#e-02), [E-04](../KONZEPT.md#e-04), [E-19](../KONZEPT.md#e-19), [A15](../KONZEPT.md#a-15)
 - Deviates from DESIGN.md: no
@@ -132,7 +133,8 @@ contracts bundled with it, and an older one refuses an answer with fields they d
   of the situation view's (ADR-076) and is registered with that gate when it lands.
 
 ### 6. The GitHub identity is shown where the agent is
-The task's chosen identity (ADR-078 §3; "automatic" = the instructing person's own account) is shown in the agent row
+The task's chosen identity (ADR-078 §3; "automatic" = the task owner's own account where the owner released it to the workgroup,
+ADR-636) is shown in the agent row
 of the person grouping, in the agent tree (a child that acts with another identity shows its own) and in the task
 header (since KOR-47). Shared (a company account of the organization) and individual (a person's own account) are
 told apart by the record's owner kind; another person's own account that the browser cannot name is "another

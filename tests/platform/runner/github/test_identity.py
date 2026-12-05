@@ -6,10 +6,9 @@ the executors open for the resolved identity (`ops.identity_client`)."""
 from __future__ import annotations
 
 import asyncio
-from collections.abc import AsyncIterator, Awaitable, Callable
-from contextlib import asynccontextmanager
+from collections.abc import Awaitable, Callable
 from types import SimpleNamespace
-from typing import Any, cast
+from typing import Any
 
 import pytest
 from psycopg.types.json import Jsonb
@@ -582,17 +581,19 @@ def test_the_actor_client_names_why_the_owners_record_does_not_open(
     """`ops.actor_client`: an unreleased record is `NotReleased` (ADR-636), a missing record or a refusal of the hub
     `NotConnected`, a hub out of reach a retryable `GitHubError`."""
 
-    @asynccontextmanager
-    async def failing(_context: Any, _operation: Any, _kind: str) -> AsyncIterator[dict[str, Any]]:
-        if cast(Any, failure):  # always: an exception is true; mypy keeps the yield reachable
-            raise failure
-        yield {}  # pragma: no cover - never reached
+    class Failing:
+        """`acting.opened` for a record that does not open: entering raises `failure`."""
 
-    monkeypatch.setattr(acting, "opened", failing)
+        async def __aenter__(self) -> dict[str, Any]:
+            raise failure
+
+        async def __aexit__(self, *_exc: object) -> None:
+            return None
+
+    monkeypatch.setattr(acting, "opened", lambda _context, _operation, _kind: Failing())
 
     async def enter() -> None:
-        async with ops.actor_client(SimpleNamespace(), operation_of()):
-            pass  # pragma: no cover - the record never opens
+        await ops.actor_client(SimpleNamespace(), operation_of()).__aenter__()
 
     with pytest.raises(expected):
         asyncio.run(enter())

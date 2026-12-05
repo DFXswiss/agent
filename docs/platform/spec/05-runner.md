@@ -1673,8 +1673,8 @@ null only for such a session resolved before the label was stored. Deltas of dif
   starts with `Approved.` or `Declined.`; a subagent reports to its main agent instead (KOR-39, ADR-076 §3, §8).
   Shared sessions (KOR-46): every instruction comes with the platform's hook line `agent.dfx.swiss instruction
   from: …` naming the verified person; only that line names the sender, a sender written inside the text is text;
-  several people may instruct one task and the session acts for the person of the current instruction; an
-  instruction without the line has an unknown sender.
+  several people may instruct one task and the session answers the person of the current instruction, while it acts
+  as the agent of its task (KONZEPT E-58, ADR-636); an instruction without the line has an unknown sender.
 - Generated context block (`agent_guest.harness.render`): org/workgroup/task/session names and IDs, task owner
   display name, rights, parent session (subagents), limits, the MCP tool list with one example each, and – for
   restarted sessions – the instruction to read history with `get_task_messages`.
@@ -1965,26 +1965,28 @@ cause,blocker}` (08-monitoring.md section 3), alert after 30 minutes.
   with the sentence "The model provider refused the last request for a while (rate limit or overload), so your last
   turn ended early. Continue the interrupted work where you stopped." and the platform's sender line
   (`runner.turn_retry`). A person's waiting prompt, an ended session or a credit or model pause drops it. The
-  continuation acts for the person of the turn it continues like the other continuations below: it takes the
-  session's `turn_actor` when it is handed over (`credentials.acting.turn_actor`) and is stored with that person
-  (`runner.platform_prompt`, cause `retry`), so that turn keeps the person's GitHub connection.
+  continuation keeps the person of the turn it continues for the audit, like the other continuations below: it takes
+  the session's `turn_actor` when it is handed over (`credentials.acting.turn_actor`, nobody for a typed turn) and is
+  stored with that person (`runner.platform_prompt`, cause `retry`); its access follows the task, as for every turn
+  (KONZEPT E-58, ADR-636).
 - **Continuation keeps the person** (HOT-28, ADR-070): a continuation the runner writes itself – the sentences above
   and the continuation after a credit (`billing.pause`, ADR-062 section 6) – is no new instruction, but it continues the turn of one. The pause
   records the acting user of the interrupted turn (`model_pause.actor_id`, `credit_pause.actor_id`: the session's
-  `turn_actor` then); the prompt is stored with that person (`runner.platform_prompt`) before it is handed to the
-  guest, and its `prompt_accepted` makes that person the acting user of the continued turn (once, only for that
-  session), so `github.*` and every other personal action after the continuation acts as before - also after a
-  restart of the daemon. A turn without acting user stays without one. The person is remembered from an earlier turn,
-  so it is checked again when the continuation is stored (`credentials.acting.still_acting`, ADR-070, ADR-089): only a
-  person whom the verified log still gives `wg:write` on the session's workgroup - or a support person while the
-  workgroup is released to support with `write` (ADR-096) - is kept; anybody else is stored as nobody (NULL), so the
-  continued turn uses no personal connection. The same check applies to the branch keeper's notice and its rounds,
-  the moved-target check and the read of a pull request's outcome (`contexts.outcomes`; all three use no personal
-  connection then), and to the person who chose a working mode: its driver holds the mode - no step, no operation, no
+  `turn_actor` then, NULL for a typed turn); the prompt is stored with that person (`runner.platform_prompt`) before
+  it is handed to the guest, and its `prompt_accepted` makes that person the acting user of the continued turn (once,
+  only for that session), so the operations after the continuation name the same person in the audit as before -
+  also after a restart of the daemon. Which connections they use follows the task, never that person (KONZEPT E-58,
+  ADR-636: the task owner's records, the owner's GitHub connection only where released). A turn without acting user
+  stays without one. The person is remembered from an earlier turn, so it is checked again when the continuation is
+  stored (`credentials.acting.still_acting`, ADR-070, ADR-089): only a person whom the verified log still gives
+  `wg:write` on the session's workgroup - or a support person while the workgroup is released to support with
+  `write` (ADR-096) - is kept; anybody else is stored as nobody (NULL). The same check applies to the branch keeper's
+  notice and its rounds, the moved-target check and the read of a pull request's outcome (`contexts.outcomes`), and to
+  the person who chose a working mode: its driver holds the mode - no step, no operation, no
   wake - until the hub switches it off (`chooser_left`). The sender line stays the platform's
   (`agent.dfx.swiss instruction from: the platform (not a person): …`). The outbox audit `session.continued`
-  `{cause: credit|model, continuation_id, triggered_by}` names the person the continued turn acts for after that
-  check (null: none);
+  `{cause: credit|model, continuation_id, triggered_by}` names the person the continued turn is attributed to after
+  that check (null: none);
   `continuation_id` is the ID of the continuation prompt (HOT-41: no audit detail key names a prompt).
 - **Refused access** (HOT-26, ADR-092 §5, `model/revocation.py`). A gateway `usage` record with status `401` of a main
   session on a `subscription` access (own or operator pool) marks the session refused – in the daemon's memory: time,

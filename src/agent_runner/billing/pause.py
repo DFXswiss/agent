@@ -219,8 +219,8 @@ async def continue_after_credit(
 async def _continue(
     env: SessionEnv, resumer: Any, session_id: str, interrupted: bool, paused_at: datetime, *, actor_id: str | None
 ) -> None:
-    """One recorded pause whose org has credit again (step 2); the continuation acts for the person of the
-    interrupted turn (`actor_id`, `acting.continuation`, HOT-28)."""
+    """One recorded pause whose org has credit again (step 2); the continuation is attributed to the person of the
+    interrupted turn (`actor_id`, `acting.continuation`, HOT-28; for the audit only, KONZEPT E-58)."""
     async with env.transaction() as conn:
         session = await records.get(conn, session_id)
     audit = None

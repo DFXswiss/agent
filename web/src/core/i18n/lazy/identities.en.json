@@ -52,7 +52,7 @@
   "default.clear": "Remove as default",
   "wg-default.title": "GitHub account of the workgroup",
   "wg-default.intro": "Tasks of this workgroup use this company account unless a task chooses another one. Only company accounts an admin enabled for this workgroup can be chosen.",
-  "wg-default.none": "No default (the organization's default applies when it is enabled here, else each person's own account)",
+  "wg-default.none": "No default (the organization's default applies when it is enabled here, else the task owner's own account where the owner released it to the workgroup)",
   "wg-default.private": "Private organization: every GitHub action uses the task owner's own account, where the owner released it to the workgroup.",
   "task.label": "GitHub account",
   "task.automatic": "Automatic",

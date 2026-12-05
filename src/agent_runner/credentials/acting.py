@@ -184,13 +184,13 @@ def needs(op_type: str) -> str | None:
 async def prompt_accepted(
     conn: AsyncConnection[Any], session_id: str, prompt_id: str, *, typed_by: str | None = None
 ) -> None:
-    """A prompt of the session was accepted: its verified author acts in the turn (module docstring, "Turn"). A prompt
-    ID that names no stored prompt being delivered to this session (its delivery row `registered` or `typed`; this
-    observer runs before the delivery's, which marks it `accepted`) has no known author - a replayed or forged
+    """A prompt of the session was accepted: the turn is attributed to its verified author (module docstring, "Turn").
+    A prompt ID that names no stored prompt being delivered to this session (its delivery row `registered` or `typed`;
+    this observer runs before the delivery's, which marks it `accepted`) has no known author - a replayed or forged
     acceptance of an earlier prompt never brings back its author. A continuation the platform wrote for this session
-    (`continuation`, not accepted before) acts for the person of the turn it continues (module docstring). A turn of
-    text typed into the pane - a prompt ID that names neither a delivery nor a continuation of this session, the
-    `typed_prompt` of `sessions.journal.turn_reason` - acts for `typed_by`, the one person attached to write
+    (`continuation`, not accepted before) is attributed to the person of the turn it continues (module docstring). A
+    turn of text typed into the pane - a prompt ID that names neither a delivery nor a continuation of this session,
+    the `typed_prompt` of `sessions.journal.turn_reason` - is attributed to `typed_by`, the one person attached to write
     (`terminal.attached.writer`; module docstring, "Typed turn"), and marks the turn typed (`turn_typed`, migration
     `0070_session_turn_typed`) until the next turn: such a turn has no verified text of an instruction."""
     known = prompt_id if _UUID_RE.fullmatch(prompt_id) else None

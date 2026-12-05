@@ -177,8 +177,8 @@ def test_a_prompt_without_known_author_leaves_the_turn_without_acting_user(rig: 
 
 def test_a_platform_continuation_keeps_the_person_of_the_interrupted_turn(rig: Rig) -> None:
     """FIX-02: the continuation after a model rate limit (cause `retry`, no pause row) takes the session's
-    `turn_actor` and acts for the person whose turn it continues - once, only in its own session, and never over
-    another person's open turn."""
+    `turn_actor` and is attributed to the person whose turn it continues - once, only in its own session, and never
+    over another person's open turn."""
 
     async def body(env: Any) -> None:
         kit = await setup(env)
@@ -342,9 +342,10 @@ def test_a_child_session_acts_for_the_person_who_instructed_its_parent(rig: Rig)
     run(rig, body)
 
 
-def test_a_continuation_of_the_platform_acts_for_the_person_of_the_turn_it_continues(rig: Rig) -> None:
-    """HOT-28: a continuation prompt the platform stored for a session acts for the person it was stored with - once,
-    only in that session, and like any prompt it cannot make a running turn of another person that person's."""
+def test_a_continuation_of_the_platform_is_attributed_to_the_person_of_the_turn_it_continues(rig: Rig) -> None:
+    """HOT-28: a continuation prompt the platform stored for a session is attributed to the person it was stored with
+    (for the audit, KONZEPT E-58) - once, only in that session, and like any prompt it cannot make a running turn of
+    another person that person's."""
 
     async def body(env: Any) -> None:
         kit = await setup(env)

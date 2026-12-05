@@ -108,13 +108,16 @@ Decision for [E-58](../KONZEPT.md#e-58). (Numbered after its pull request, `adr/
 - **ADR-083**: the sender line names the sender for the conversation and the audit, not for rights.
 - **ADR-089 / [A11](../KONZEPT.md#a-11)**: the read scope is the own workgroup, for a process analysis too.
 - **ADR-088 section "Rights"**: the person of a child's instruction decides only `triggered_by`.
+- **ADR-095 section 6**: "automatic" shows the task owner's released account, not the instructing person's.
+- **ADR-107 decision 1**: a session counts as its task owner, not as the person of its current instruction.
 - **ADR-351**: a `person.request` asks as the task owner: the captured task is the owner's, and the owner is the one
   it may not name (`agent_hub.operations.register._asker`); before, the person of the turn owned it.
 - **ADR-352 section 3**: the branch keeper acts with the task owner's identity while the owner writes in the workgroup.
 - **ADR-097 section 7**: a process analysis reads no other workgroup, not even figures; scope `org` analyses the
   organization level from the task's workgroup, and the visibility notices no longer promise totals of other workgroups.
 - **ADR-098 section 3 / 18-working-modes.md section 3**: a typed turn never passes the quote check of `task.mode`.
-- **ADR-110 section 3**: the owner's instruction is no longer required; the release suffices.
+- **ADR-110 section 3**: the owner's instruction is no longer required; the release suffices, also for a continuation
+  of another writer's turn (`tests/platform/runner/dfxdebug/test_limits.py`).
 - **ADR-484 / ADR-544 / [E-52](../KONZEPT.md#e-52), [E-56](../KONZEPT.md#e-56)**: "a typed turn acts for nobody (no personal credential)" is replaced by
   point 5.
 
