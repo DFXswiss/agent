@@ -260,7 +260,10 @@ export function CompanyAccountsScreen() {
         <ChangeFailed org={org} error={failed} testId="company-github.failed" />
       )}
       {admin && (
-        <section className="flex flex-col gap-2 rounded border border-gray-300 p-3" data-testid="company-github.register">
+        <section
+          className="flex flex-col gap-2 rounded border border-gray-300 p-3"
+          data-testid="company-github.register"
+        >
           <h2 className="font-semibold">{t('identities.company.register.title')}</h2>
           <p className="text-sm">{t('identities.company.register.intro')}</p>
           <code className="break-all rounded bg-gray-100 p-2 text-sm" data-testid="company-github.register.command">

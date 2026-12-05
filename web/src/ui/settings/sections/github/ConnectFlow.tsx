@@ -28,7 +28,8 @@ import {
   TOKEN_URL,
   tokenInput,
 } from '../../../../core/github/connection';
-import { type PreparedRequest, requestErrorCode, type RequestView } from '../../../../core/requests/client';import { watchRequest } from '../../../../core/requests/watch';
+import { type PreparedRequest, requestErrorCode, type RequestView } from '../../../../core/requests/client';
+import { watchRequest } from '../../../../core/requests/watch';
 import { LiveRegion } from '../../../a11y/LiveRegion';
 import { useNow } from '../../../countdown/useNow';
 import { useI18n } from '../../../i18n';
@@ -362,12 +363,7 @@ export function ConnectFlow({
         </>
       )}
       {phase.kind === 'request' && (
-        <Request
-          prepared={phase.prepared}
-          method={method}
-          onConnected={onConnected}
-          onRetry={retry}
-        />
+        <Request prepared={phase.prepared} method={method} onConnected={onConnected} onRetry={retry} />
       )}
       <button type="button" className={BUTTON} onClick={onClose} data-testid="github.flow.close">
         {t('github.close')}
