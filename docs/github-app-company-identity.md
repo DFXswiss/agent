@@ -35,8 +35,12 @@ Developer settings → GitHub Apps → New GitHub App. The platform refuses an A
 | Contents | Read and write | checkouts, branches, commits, pushes, merge bases |
 | Pull requests | Read and write | pull requests, reviews, review comments |
 | Issues | Read and write | issues and comments on pull requests |
-| Commit statuses | Read and write | only if tasks post commit statuses |
+| Checks | Read-only | `github.get_checks` reads the check runs of a commit |
+| Commit statuses | Read-only | `github.get_checks` reads the combined status of a commit; Read and write only if tasks post commit statuses |
 | Workflows | Read and write | only if tasks change files under `.github/workflows/` |
+
+The runner narrows every token to the permissions the operation needs and the installation grants: an App without
+Checks and Commit statuses read cannot read the checks of a private repository.
 
 **Organization permissions** and **Account permissions**: none. Subscribe to no events.
 
