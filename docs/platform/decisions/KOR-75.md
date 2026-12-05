@@ -56,7 +56,8 @@ D8 decided, D7 and D9 open – neither is touched by this package, no access is 
    `triggered_by` as chooser, who must hold `wg:write`.
 3. **`passes_on` instead of the name `orchestrator`**: the inherited way is keyed by a catalogue flag that
    `orchestrator` will carry; the test mode carries it so the path is tested now. "A task it created" is the task
-   whose first `task.meta` event the agent authored.
+   whose first `task.meta` event the agent authored: first in the scope of the task's workgroup in the order the hub
+   received it (`scope_seq`), never by the header's `ts`, which its author chooses.
 4. **Rights loss by signal**: a chooser loses `wg:write` only through the membership log, so `log.appended` is the
    moment; no polling job.
 5. **The task row lists `modes` only when one is on**, so every existing row (and test) stays as it was.

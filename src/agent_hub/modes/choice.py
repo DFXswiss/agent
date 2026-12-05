@@ -3,8 +3,9 @@
 `person_choice`: a browser session chooses for its user (`web`); an agent of a person outside the platform for its
 user (`tool`). An agent whose pairing belongs to a session (`hub.agent.session_id`, the main orchestrator on platform
 hardware, ADR-082 section 6) is a session: `403 mode_needs_instruction` - unless it passes on a mode that its own
-task has, whose catalogue entry has `passes_on`, to a task it created itself (the task's first `task.meta` event is
-the agent's); that is recorded `inherited` with the originating task and the chooser of the originating record.
+task has, whose catalogue entry has `passes_on`, to a task it created itself (the task's first `task.meta` event in
+the scope of the task's workgroup, in the hub's receipt order `scope_seq`, is the agent's; the `ts` its author chose
+decides nothing); that is recorded `inherited` with the originating task and the chooser of the originating record.
 
 `choose`: switch on the modes a person route names (task creation with `modes`, `PUT /v1/tasks/{task}/modes/{mode}`)
 in the caller's transaction; modes named together satisfy each other's needs. `announce`: the `task` frame and
@@ -46,9 +47,12 @@ def session_of_agent(connection: Any, principal: Principal) -> UUID | None:
 
 
 def _created_by(connection: Any, task_id: UUID, agent: object) -> bool:
+    """The task's first `task.meta` in the scope of the task's own workgroup, in the order the hub received it
+    (`scope_seq`), is the agent's. The header's `ts` is the author's own value and decides nothing here."""
     row = connection.execute(
-        "SELECT author_id FROM hub.event WHERE task_id = %s AND kind = 'task.meta' ORDER BY ts, scope_seq LIMIT 1",
-        (task_id,),
+        "SELECT author_id FROM hub.event WHERE task_id = %s AND kind = 'task.meta'"
+        " AND scope_id = (SELECT wg_id FROM hub.task WHERE id = %s) ORDER BY scope_seq LIMIT 1",
+        (task_id, task_id),
     ).fetchone()
     return row is not None and row[0] == agent
 
