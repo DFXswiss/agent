@@ -5,7 +5,9 @@
 -- answered `child_elsewhere`), with the state the hub lists for it (`remote_children`) and the turn ends its device
 -- reported; it is no `runner.session` row, so the reconcile, the tick, `Turns` and the views of local children never
 -- see it. `runner.remote_child_event`: the `session.output` and `session.hook` events of such a child the inbox
--- verified, kept as received with the author's signing key (opened again only into memory), for its result and pings.
+-- verified, and its `session.status` marks naming the instruction a turn began with (`instruction_id`), kept as received
+-- with the author's signing key (opened again only into memory), for its result and pings; a turn's end belongs to the
+-- instruction of the mark below it in `scope_seq` (the child's own order).
 --
 -- On the child's device: `runner.child_params`, the verified `operation.params` events of `subagent.request` and
 -- `subagent.instruct` operations of other devices, kept as received, from which a child placed here takes its
@@ -28,8 +30,9 @@ CREATE INDEX remote_child_parent ON runner.remote_child (parent_id);
 CREATE TABLE runner.remote_child_event (
     event_id uuid PRIMARY KEY,
     session_id uuid NOT NULL REFERENCES runner.remote_child (session_id) ON DELETE CASCADE,
-    kind text NOT NULL CHECK (kind IN ('session.output', 'session.hook')),
+    kind text NOT NULL CHECK (kind IN ('session.output', 'session.hook', 'session.status')),
     turn_end text CHECK (turn_end IN ('Stop', 'StopFailure')),
+    instruction_id uuid CHECK ((kind = 'session.status') = (instruction_id IS NOT NULL)),
     scope_seq bigint NOT NULL,
     author_sig text NOT NULL,
     sealed jsonb NOT NULL,

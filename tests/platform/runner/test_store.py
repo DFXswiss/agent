@@ -468,6 +468,7 @@ TABLES = {
         "session_id",
         "kind",
         "turn_end",
+        "instruction_id",
         "scope_seq",
         "author_sig",
         "sealed",

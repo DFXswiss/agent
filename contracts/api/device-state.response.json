@@ -250,6 +250,11 @@
                 },
                 "minItems": 1,
                 "maxItems": 100
+              },
+              "jobs": {
+                "type": "boolean",
+                "const": true,
+                "description": "ADR-631 section 5, only with parent_elsewhere: the hub keeps a job of this child reported running (jobs of its session_transition); the device reports again while this differs from its own work VM jobs. Absent: none reported"
               }
             },
             "required": [

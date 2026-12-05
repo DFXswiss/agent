@@ -130,6 +130,17 @@ def busy(connection: Connection, task_id: UUID | str) -> str | None:
     return "remote_child" if cast(tuple[bool], row)[0] else None
 
 
+def with_jobs(connection: Connection, session_ids: list[str]) -> set[str]:
+    """Those of `session_ids` with a job reported running (`jobs`), listed back to the child's device as `jobs: true`,
+    so it reports again what the hub did not take."""
+    return {
+        str(row[0])
+        for row in connection.execute(
+            "SELECT session_id FROM hub.child_jobs WHERE session_id = ANY(%s::uuid[])", (session_ids,)
+        ).fetchall()
+    }
+
+
 def jobs(connection: Connection, session_id: UUID | str, running: bool, now: datetime) -> None:
     """The device of a child on another device than its parent reports whether a job runs in one of the child's work
     VMs (`jobs` of its `session_transition`; the handler checked that the child runs on the pushing device). The

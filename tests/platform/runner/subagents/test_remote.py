@@ -65,6 +65,35 @@ def listed(child: str, parent: str, child_state: str = "working", accepted: list
     return item
 
 
+async def marks(found: SKit, child: str) -> list[str]:
+    """The instructions the device marked for the child (`remote.mark_accepted`), in outbox order."""
+    found_marks = []
+    for kind, draft in await found.ops.outbox():
+        if kind != "event" or draft["header"]["kind"] != remote.MARK or draft["header"]["session"] != child:
+            continue
+        assert SCHEMAS.errors("events/session.status.json", draft["body"]) == []
+        found_marks.append(str(draft["body"]["details"]["instruction_id"]))
+    return found_marks
+
+
+def test_a_child_of_a_local_parent_and_a_prompt_that_is_no_instruction_get_no_mark(rig: Rig) -> None:
+    async def body(env: Any) -> None:
+        found = await setup(env)
+        parent = await found.parent()
+        child = uuid7()
+        op = await found.subagent(parent, child=child)
+        await found.state(child, "prompt_delivering")
+        await found.state(child, "prompt_accepted", prompt_id=op.id)
+        assert await marks(found, child) == []
+        # a placed child accepting a prompt that is none of its instructions
+        _events, placed_child, _request = await placed_here(found)
+        await found.state(placed_child, "prompt_delivering")
+        await found.state(placed_child, "prompt_accepted", prompt_id=uuid7())
+        assert await marks(found, placed_child) == []
+
+    run(rig, body)
+
+
 async def routed(found: SKit) -> list[dict[str, Any]]:
     return [body for kind, body in await found.ops.outbox() if kind == remote.ITEM]
 
@@ -114,10 +143,16 @@ class Events:
         body = {"message_id": message_id, "role": "assistant", "text": text, "turn": 1}
         await self.keep(await self.seal("session.output", session=child, ref="", body=body))
 
-    async def hook(self, child: str, event: str = "Stop") -> None:
-        await self.keep(
-            await self.seal("session.hook", session=child, ref="", body={"event": event, "decision": "none"})
-        )
+    async def hook(self, child: str, event: str = "Stop", *, seq: int | None = None) -> None:
+        sealed = await self.seal("session.hook", session=child, ref="", body={"event": event, "decision": "none"})
+        await self.keep(sealed if seq is None else dataclasses.replace(sealed, scope_seq=seq))
+
+    async def mark(self, child: str, instruction: str, *, seq: int | None = None) -> None:
+        """The child's device names the instruction its turn began with (`remote.mark_accepted`)."""
+        body = {"state": "working", "reason": remote.MARK_REASON, "details": {"instruction_id": instruction}}
+        assert SCHEMAS.errors("events/session.status.json", body) == []
+        sealed = await self.seal(remote.MARK, session=child, ref="", body=body)
+        await self.keep(sealed if seq is None else dataclasses.replace(sealed, scope_seq=seq))
 
 
 # --- the parent's device -----------------------------------------------------------------------------------------
@@ -308,6 +343,7 @@ def test_the_result_and_the_ping_of_a_remote_child_come_from_the_inbox(rig: Rig)
             return dict(answer["result"])
 
         assert await view() == {"session_id": child, "state": "working", "instruction_id": request}
+        await events.mark(child, request)
         await events.output(child, "Part one.", "msg_a")
         await events.output(child, "The change looks good.", "msg_b")
         await events.hook(child, "PreToolUse")
@@ -364,6 +400,7 @@ def test_a_ping_goes_to_no_ended_parent_and_a_failing_notifier_is_logged(rig: Ri
             raise RuntimeError("down")
 
         found.controller.notify = failing
+        await events.mark(child, request)
         await events.hook(child, "Stop")
         await found.tick()
         assert any(f"remote notify_failed child_session_id={child}" in line for line in found.lines)
@@ -406,10 +443,13 @@ def test_the_consumer_keeps_only_subagent_params_and_events_of_remote_children(r
         await events.output(local, "not a remote child", "msg_x")
         await events.output(child, "kept", "msg_y")
         await events.hook(child, "Stop")
-        assert await env.rows("SELECT kind, turn_end FROM runner.remote_child_event ORDER BY scope_seq") == [
-            ("session.output", None),
-            ("session.hook", "Stop"),
-        ]
+        await events.mark(child, _request)
+        # another status of the child is no mark
+        status = {"state": "idle", "reason": "delivery_failed", "details": {"prompt_event_id": uuid7()}}
+        await events.keep(await events.seal(remote.MARK, session=child, ref="", body=status))
+        assert await env.rows(
+            "SELECT kind, turn_end, instruction_id::text FROM runner.remote_child_event ORDER BY scope_seq"
+        ) == [("session.output", None, None), ("session.hook", "Stop", None), ("session.status", None, _request)]
 
     run(rig, body)
 
@@ -540,6 +580,8 @@ def test_an_instruction_routed_here_is_handed_over_one_per_turn_with_the_parents
         ]
         # the parent is elsewhere: no ping is sent from here
         assert found.pinged == []
+        # each accepted instruction is marked in the child's own event order, for the parent's device
+        assert await marks(found, child) == [request, first]
 
     run(rig, body)
 
@@ -659,6 +701,44 @@ def test_unreadable_kept_events_are_skipped(rig: Rig) -> None:
     run(rig, body)
 
 
+def test_a_turn_end_belongs_to_its_instruction_by_the_childs_own_order(rig: Rig) -> None:
+    """Review of #675: an end that lies before the instruction's mark in the child's order - a `Stop` that arrives here
+    before the instruction was accepted there, or a late `Stop` of the previous turn - never ends the instruction's
+    turn; only an end above its mark does."""
+
+    async def body(env: Any) -> None:
+        found = await setup(env)
+        events = Events(found)
+        parent, child, request = await placed_elsewhere(found)
+        state(found, remote_children=[listed(child, parent)])
+        # the request's turn: its end above its mark
+        await events.mark(child, request, seq=10)
+        await events.hook(child, "Stop", seq=11)
+        await found.controller.remote.tick()
+        assert [p.ping_id for p in found.pinged] == [turns.ping_id(child, request)]
+        # an instruction accepted here (the hub's listing) before anything of its turn arrived
+        op_id, task = await _instruct(found, parent, child)
+        await until(lambda: bool(found.env.clock.sleeps), "the wait for the acceptance")
+        state(found, remote_children=[listed(child, parent, accepted=[op_id])])
+        await task
+        # a `Stop` arriving now, before the instruction's mark: it is no end of the instruction's turn
+        await events.hook(child, "Stop", seq=12)
+        await found.controller.remote.tick()
+        # the mark arrives, above that `Stop`; then a late `Stop` of the previous turn (below the mark)
+        await events.mark(child, op_id, seq=14)
+        await events.hook(child, "Stop", seq=13)
+        await found.controller.remote.tick()
+        assert len(found.pinged) == 1
+        async with env.pool.connection() as conn:
+            assert (await instructions.get(conn, op_id)).ended_at is None  # type: ignore[union-attr]
+        # the instruction's own end
+        await events.hook(child, "Stop", seq=15)
+        await found.controller.remote.tick()
+        assert [p.ping_id for p in found.pinged] == [turns.ping_id(child, request), turns.ping_id(child, op_id)]
+
+    run(rig, body)
+
+
 def test_the_tick_waits_for_a_handed_over_instruction_and_an_older_hub_lists_no_state(rig: Rig) -> None:
     async def body(env: Any) -> None:
         found = await setup(env)
@@ -667,6 +747,7 @@ def test_the_tick_waits_for_a_handed_over_instruction_and_an_older_hub_lists_no_
         # an instruction still waiting for its acceptance: its turn has not begun, nothing ends it
         op_id, task = await _instruct(found, parent, child)
         await until(lambda: bool(found.env.clock.sleeps), "the wait for the acceptance")
+        await events.mark(child, request)
         await events.hook(child, "Stop")
         await found.controller.remote.tick()  # the request's turn ends
         await found.controller.remote.tick()  # the instruction waits
@@ -752,40 +833,97 @@ def test_the_device_of_a_placed_child_reports_whether_a_job_runs_for_it(rig: Rig
         from agent_runner.workvm.manager import WorkVms  # noqa: PLC0415
 
         found = await setup(env)
-        _events, child, request = await placed_here(found)
-        prompts = [{"operation_id": request, "params_event_id": uuid7(), "triggered_by": None}]
-        placed_state(found, child, prompts, "idle")
+        _events, child, _request = await placed_here(found)
+        remote_ = found.controller.remote
 
-        async def reported() -> list[dict[str, Any]]:
+        def hub_lists(jobs: bool, session: str = child) -> None:
+            entry: dict[str, Any] = {"session_id": session, "parent_elsewhere": True}
+            if jobs:
+                entry["jobs"] = True
+            state(found, sessions=[entry])
+
+        async def reported() -> list[bool]:
             items = [b for kind, b in await found.ops.outbox() if kind == "session_transition" and "jobs" in b]
             for item in items:
                 assert SCHEMAS.errors("outbox/session_transition.json", item) == []
-            return items
+            return [bool(item["jobs"]) for item in items]
 
-        # no work VM area on this daemon yet: no job; the first look reports it once
-        await found.controller.remote.report_jobs()
-        await found.controller.remote.report_jobs()
-        state_now = (await found.stored(child)).state
-        assert [(b["session_id"], b["state"], b["jobs"]) for b in await reported()] == [(child, state_now, False)]
-        # a job of the child starts and ends (the runs of the work VM manager, a stand-in without VMs)
+        # no work VM area on this daemon: no job, and the hub lists none: nothing to report
+        hub_lists(False)
+        await remote_.report_jobs()
+        assert await reported() == []
+        # a job of the child starts (the runs of the work VM manager, a stand-in without VMs): reported once while the
+        # hub's listing may still predate it
         vms = object.__new__(WorkVms)
         vms.runs = {"job-1": SimpleNamespace(identity=SimpleNamespace(session_id=child))}  # type: ignore[dict-item]
         workvm_service.install(env.context, vms)
-        await found.controller.remote.tick()
-        await found.controller.remote.tick()
-        vms.runs = {}
-        await found.controller.remote.tick()
-        assert [b["jobs"] for b in await reported()] == [False, True, False]
+        await remote_.tick()
+        await remote_.tick()
+        assert await reported() == [True]
         assert any(f"remote jobs child_session_id={child} running=1" in line for line in found.lines)
-        # an ending child reports nothing more
+        hub_lists(True)
+        await remote_.tick()
+        # the job ends; the report is refused or lost (the hub keeps listing the job): sent again after `fresh_s`
+        vms.runs = {}
+        await remote_.report_jobs()
+        await remote_.report_jobs()
+        assert await reported() == [True, False]
+        found.env.clock.now += remote_.fresh_s
+        await remote_.report_jobs()
+        assert await reported() == [True, False, False]
+        hub_lists(False)
+        await remote_.report_jobs()
+        # an ending child reports nothing more, and neither does a listed child this device has not started
         vms.runs = {"job-2": SimpleNamespace(identity=SimpleNamespace(session_id=child))}  # type: ignore[dict-item]
         await sql(env, "UPDATE runner.session SET state = 'stopping' WHERE id = %s", child)
-        await found.controller.remote.report_jobs()
-        assert [b["jobs"] for b in await reported()] == [False, True, False]
-        # a placed child this device has not started has nothing to report
-        placed_state(found, uuid7(), prompts)
-        await found.controller.remote.report_jobs()
-        assert len(await reported()) == 3
+        await remote_.report_jobs()
+        hub_lists(True, uuid7())
+        await remote_.report_jobs()
+        assert await reported() == [True, False, False]
+
+    run(rig, body)
+
+
+def test_a_jobs_report_never_restates_a_state_older_than_a_transition_before_it(rig: Rig) -> None:
+    """Review of #675: the state is read and the report enqueued under the child's row lock, the lock of every
+    transition of the session service: a transition under way is waited for and comes first."""
+
+    async def body(env: Any) -> None:
+        from agent_runner.sessions import records  # noqa: PLC0415
+        from agent_runner.workvm import service as workvm_service  # noqa: PLC0415
+        from agent_runner.workvm.manager import WorkVms  # noqa: PLC0415
+
+        found = await setup(env)
+        _events, child, _request = await placed_here(found)
+        state(found, sessions=[{"session_id": child, "parent_elsewhere": True}])
+        vms = object.__new__(WorkVms)
+        vms.runs = {"job-1": SimpleNamespace(identity=SimpleNamespace(session_id=child))}  # type: ignore[dict-item]
+        workvm_service.install(env.context, vms)
+        session_env = found.ops.kit.session_env
+        before = (await found.stored(child)).state
+        entered, hold = asyncio.Event(), asyncio.Event()
+
+        async def transition() -> None:
+            async with session_env.transaction() as conn:
+                moved = await records.advance(conn, session_env.outbox, child, "prompt_delivering", at=session_env.at())
+                assert moved is not None
+                entered.set()
+                await hold.wait()
+
+        moving = asyncio.ensure_future(transition())
+        await entered.wait()
+        report = asyncio.ensure_future(found.controller.remote.report_jobs())
+        await asyncio.sleep(0.3)
+        assert not report.done()  # it waits for the transition's row lock
+        hold.set()
+        await moving
+        await report
+        items = [b for kind, b in await found.ops.outbox() if kind == "session_transition" and b["session_id"] == child]
+        assert [(b["state"], b.get("jobs")) for b in items[-2:]] == [
+            ("prompt_delivering", None),
+            ("prompt_delivering", True),
+        ]
+        assert before != "prompt_delivering"
 
     run(rig, body)
 

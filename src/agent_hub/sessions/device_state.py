@@ -39,7 +39,8 @@
 - `restore_reports: true`, always sent: this hub reads `restored_object` of a failed `session_transition`
   (`agent_hub.contexts.start_failures`).
 - per child whose parent runs on another device (ADR-631 section 7, `agent_hub.operations.remote.placed`):
-  `parent_elsewhere: true`, and while some are open `child_prompts`, its instructions the device has not accepted yet.
+  `parent_elsewhere: true`, while some are open `child_prompts`, its instructions the device has not accepted yet, and
+  `jobs: true` while the hub keeps a job of it reported running (`agent_hub.operations.remote.with_jobs`).
 """
 
 from __future__ import annotations
@@ -80,6 +81,7 @@ def _interrupts(request: StateRequest, sessions: list[dict[str, Any]]) -> None:
 def _placed(request: StateRequest, sessions: list[dict[str, Any]]) -> None:
     """`parent_elsewhere` and `child_prompts` of each child whose parent runs on another device (module docstring)."""
     found = remote.placed(request.connection, [item["session_id"] for item in sessions if item["depth"] > 0])
+    running = remote.with_jobs(request.connection, list(found))
     for item in sessions:
         prompts_of = found.get(item["session_id"])
         if prompts_of is None:
@@ -87,6 +89,8 @@ def _placed(request: StateRequest, sessions: list[dict[str, Any]]) -> None:
         item["parent_elsewhere"] = True
         if prompts_of:
             item["child_prompts"] = prompts_of
+        if item["session_id"] in running:
+            item["jobs"] = True
 
 
 def provide(request: StateRequest) -> Mapping[str, Any]:

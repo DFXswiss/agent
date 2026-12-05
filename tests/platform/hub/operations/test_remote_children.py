@@ -225,6 +225,24 @@ def test_a_device_without_the_workgroup_key_is_never_chosen(ops: Ops, moving: No
     assert _device_of(ops, answer["child_session_id"]) == ops.device.id
 
 
+def test_a_task_with_a_dedicated_mac_keeps_its_children_on_its_device(ops: Ops, moving: None) -> None:
+    """ADR-325: the Mac is in the stock of the parent's device and steered by its runner; after `mac.release` the
+    children may go elsewhere again."""
+    task, parent = ops.session()
+    _short(ops, ops.device)
+    _capacity(ops, ops.scene.other_device, children=3)
+    mac = ops.decide(parent, "mac.request")[0]
+    ops.finish(mac)
+    answer = ops.decide(parent, SUBAGENT)[1]
+    assert _device_of(ops, answer["child_session_id"]) == ops.device.id
+    ops.hub.clock.advance(1)
+    release = ops.decide(parent, "mac.release")[0]
+    ops.finish(release)
+    answer = ops.decide(parent, SUBAGENT)[1]
+    assert _device_of(ops, answer["child_session_id"]) == ops.scene.other_device.id
+    assert task == ops.scene.sessions[parent][0]
+
+
 def test_a_pinned_task_keeps_its_children_on_its_device(ops: Ops, moving: None) -> None:
     task, parent = ops.session()
     ops.desk.execute("UPDATE hub.task SET placement_device_id = %s WHERE id = %s", ops.device.id, task)
@@ -478,8 +496,12 @@ def test_a_job_of_an_idle_remote_child_keeps_the_task(ops: Ops, moving: None) ->
     assert ops.desk.rows("SELECT count(*) FROM hub.child_jobs WHERE session_id = %s", child) == [(1,)]
     report("suspended")  # a transition without the field keeps the report
     assert busy() == "remote_child"
+    listed = {entry["session_id"]: entry for entry in _state(ops, other)["sessions"]}
+    assert listed[child]["jobs"] is True  # listed back, so the device reports again what the hub did not take
     report("suspended", jobs=False)
     assert busy() is None
+    listed = {entry["session_id"]: entry for entry in _state(ops, other)["sessions"]}
+    assert "jobs" not in listed[child]
     report("suspended", jobs=True)
     report("stopped")
     assert busy() is None  # an ended child keeps nothing

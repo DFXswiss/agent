@@ -43,6 +43,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import re
 from collections.abc import AsyncGenerator, Mapping
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime, timedelta
@@ -62,24 +63,29 @@ from agent_runner.orgs.db import session as store_session
 from agent_runner.orgs.keys import load_scope_key
 from agent_runner.sessions import records
 from agent_runner.sessions.desired import Desired
-from agent_runner.sessions.records import FINAL, START_CHAIN, time_text
+from agent_runner.sessions.events import session_event
+from agent_runner.sessions.records import FINAL, START_CHAIN, LocalSession, time_text
 from agent_runner.store.pool import reader
 from agent_runner.subagents import instructions, results
 from agent_runner.subagents.extensions import FinishedPing
+from agent_runner.sync.outbox import order_lock
 
+UUID_RE = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$")
 ITEM = "child_prompt"
 ROUTED = "routed"
 ACCEPTED = "accepted"
 REQUEST = "subagent.request"
 INSTRUCT = "subagent.instruct"
 PARAM_TYPES = frozenset({REQUEST, INSTRUCT})
-EVENT_KINDS = frozenset({"session.output", "session.hook"})
+MARK = "session.status"
+"""The kind of the mark with which the child's device names the instruction a turn of a placed child began with
+(`mark_accepted`): `{state: "working", reason: "instruction_accepted", details: {instruction_id}}`, in the child's own
+event order (the existing body of `session.status`; the web shows no row for a `working` status)."""
+MARK_REASON = "instruction_accepted"
+EVENT_KINDS = frozenset({"session.output", "session.hook", MARK})
 TURN_ENDS = frozenset({"Stop", "StopFailure"})
 ENDING = FINAL | {"stopping"}
 SUSPENDED = frozenset({"suspended", "resuming"})
-WAIT_S = 1.0
-FRESH_S = 60.0
-"""A child the hub does not list yet is not taken for ended within this time of its record (a stale desired state)."""
 KEEP_PARAMS = timedelta(days=1)
 """Kept `operation.params` events of other devices are dropped after this time."""
 PARAMS_WAIT_S = 600.0
@@ -157,6 +163,16 @@ def placed(desired: Mapping[str, Any] | None) -> dict[str, list[ChildPrompt]]:
     return found
 
 
+def with_jobs(desired: Mapping[str, Any] | None) -> set[str]:
+    """The children placed here that the hub lists with a job running (`jobs` of the child in `sessions`)."""
+    sessions = (desired or {}).get("sessions")
+    return {
+        str(item["session_id"])
+        for item in (sessions if isinstance(sessions, list) else [])
+        if isinstance(item, Mapping) and item.get("parent_elsewhere") is True and item.get("jobs") is True
+    }
+
+
 # -- the store ------------------------------------------------------------------------------------------------------
 
 
@@ -214,19 +230,37 @@ async def keep(context: Any, conn: AsyncConnection[Any], event: VerifiedEvent) -
     if child is None:
         return
     found = event.body.get("event") if event.kind == "session.hook" else None
+    details = event.body.get("details") if event.kind == MARK else None
+    named = details.get("instruction_id") if isinstance(details, Mapping) else None
+    if event.kind == MARK and not (isinstance(named, str) and UUID_RE.fullmatch(named)):
+        return  # another status of the child: no mark
     await conn.execute(
-        "INSERT INTO runner.remote_child_event (event_id, session_id, kind, turn_end, scope_seq, author_sig, sealed)"
-        " VALUES (%s, %s, %s, %s, %s, %s, %s) ON CONFLICT (event_id) DO NOTHING",
+        "INSERT INTO runner.remote_child_event (event_id, session_id, kind, turn_end, instruction_id, scope_seq,"
+        " author_sig, sealed) VALUES (%s, %s, %s, %s, %s, %s, %s, %s) ON CONFLICT (event_id) DO NOTHING",
         (
             event.event_id,
             child.session_id,
             event.kind,
             found if found in TURN_ENDS else None,
+            named,
             event.scope_seq,
             book_for(context).author_sig(event.org_id, lh, event.author),
             Jsonb(dict(event.sealed)),
         ),
     )
+
+
+async def mark_accepted(env: Any, conn: AsyncConnection[Any], session: LocalSession, prompt_id: str) -> None:
+    """On the child's device, in the journal transaction of `prompt_accepted`: a turn of a child whose parent runs on
+    another device began with the instruction `prompt_id` (an operation ID); written as the event `MARK` of the child
+    before every later event of that turn, so the parent's device matches the turn's end by the child's own order
+    (`turn_end_of`). A child of a local parent, or a prompt that is no instruction, gets none."""
+    if session.parent_id is None or await records.get(conn, session.parent_id) is not None:
+        return
+    if await instructions.get(conn, prompt_id) is None:
+        return
+    body = {"state": "working", "reason": MARK_REASON, "details": {"instruction_id": prompt_id}}
+    await session_event(conn, env.outbox, session, kind=MARK, body=body, ts=env.at())
 
 
 UNREADABLE = (CryptoError, AttributeError, KeyError, TypeError, ValueError)
@@ -284,15 +318,19 @@ async def final_text(conn: AsyncConnection[Any], storage_key: bytes, child: Remo
     return await results.text_of(_outputs(conn, storage_key, child))
 
 
-async def turn_end_after(conn: AsyncConnection[Any], child_id: str, since: datetime) -> datetime | None:
-    """The time the first end of a turn of the child arrived after `since`, None without one."""
+async def turn_end_of(conn: AsyncConnection[Any], child_id: str, instruction_id: str) -> datetime | None:
+    """When the end of the turn the child began with `instruction_id` arrived, None while it has not: the first
+    `Stop`/`StopFailure` of the child whose `scope_seq` lies above the mark naming the instruction (`mark_accepted`).
+    The child's own event order decides, never the times its events arrived here: a late end of an earlier turn lies
+    below the mark and an end before the mark belongs to an earlier turn."""
     cursor = await conn.execute(
-        "SELECT min(received_at) FROM runner.remote_child_event WHERE session_id = %s AND turn_end IS NOT NULL"
-        " AND received_at >= %s",
-        (child_id, since),
+        "SELECT e.received_at FROM runner.remote_child_event m JOIN runner.remote_child_event e"
+        " ON e.session_id = m.session_id AND e.turn_end IS NOT NULL AND e.scope_seq > m.scope_seq"
+        " WHERE m.session_id = %s AND m.instruction_id = %s ORDER BY m.scope_seq, e.scope_seq LIMIT 1",
+        (child_id, instruction_id),
     )
     row = await cursor.fetchone()
-    return None if row is None else row[0]
+    return None if row is None else cast(datetime, row[0])
 
 
 # -- the controller's part --------------------------------------------------------------------------------------------
@@ -302,15 +340,25 @@ class Remote:
     """The remote children of one daemon (module docstring); `controller` is `controller.Subagents`."""
 
     def __init__(self, controller: Any) -> None:
+        from agent_runner.subagents.controller import FRESH_S  # noqa: PLC0415 - the controller imports this module
+        from agent_runner.subagents.turns import WAIT_S  # noqa: PLC0415 - the turns import this module
+
         self.c = controller
         self.env = controller.env
+        self.fresh_s = FRESH_S
+        """A child the hub does not list (yet) is not taken for ended within this time of its record, and a `jobs`
+        report the hub does not list is sent again after it: a desired state may predate them (the controller's
+        `FRESH_S`, the same job for local children)."""
+        self.wait_s = WAIT_S
+        """The pause of an executor that waits for the hub's listing (`turns.WAIT_S`, the pause of an instruction
+        that waits for its turn)."""
         self.placing: dict[str, asyncio.Task[None]] = {}
         """The starts and hand-overs of children placed here under way, one per child."""
         self.pinged: set[str] = set()
         self.waiting: dict[str, float] = {}
         """When this device first saw a placed child whose request it could not take yet (`PARAMS_WAIT_S`)."""
-        self.jobs: dict[str, bool] = {}
-        """The `jobs` last reported per child placed here (`report_jobs`)."""
+        self.jobs: dict[str, tuple[bool, float]] = {}
+        """The `jobs` last reported per child placed here and when (`report_jobs`)."""
 
     def line(self, text: str) -> None:
         self.c.line(f"remote {text}")
@@ -338,7 +386,7 @@ class Remote:
                 raise OperationFailed("upstream_error", message=START_FAILED)
             if state != "requested":
                 return {"session_id": child.session_id}
-            await self.c.sleep(WAIT_S)
+            await self.c.sleep(self.wait_s)
 
     def _own(self, child: RemoteChild, parent: Any) -> None:
         if child.parent_id != parent.id or child.task_id != parent.task_id or child.state in ENDING:
@@ -373,7 +421,7 @@ class Remote:
                 return {"session_id": child.session_id, "instruction_id": op.id}
             if (await self._current(child.session_id)).state in ENDING:
                 raise OperationFailed("not_found", message=ENDED)
-            await self.c.sleep(WAIT_S)
+            await self.c.sleep(self.wait_s)
 
     async def stop(self, ctx: OperationContext, child: RemoteChild) -> dict[str, Any]:
         """`subagent.stop` of a remote child (module docstring)."""
@@ -383,7 +431,7 @@ class Remote:
             raise OperationFailed("not_found", message=NOT_CHILD)
         await self._route(ctx.operation.id, child.session_id, ROUTED)
         while (found := await self._current(child.session_id)).state not in ENDING:
-            await self.c.sleep(WAIT_S)
+            await self.c.sleep(self.wait_s)
         return {"session_id": child.session_id, "state": found.state if found.state in FINAL else "stopping"}
 
     async def reconcile(self, desired: Mapping[str, Any] | None) -> None:
@@ -394,7 +442,7 @@ class Remote:
         async with self.env.transaction() as conn:
             for child in await live(conn):
                 entry = listed.get(child.session_id)
-                if entry is None and (now - child.created_at).total_seconds() < FRESH_S:
+                if entry is None and (now - child.created_at).total_seconds() < self.fresh_s:
                     continue
                 state = "stopped" if entry is None else str(entry.get("state", child.state))
                 await conn.execute(
@@ -422,7 +470,7 @@ class Remote:
                 continue
             assert found.delivered_at is not None
             async with self.env.transaction() as conn:
-                ended = await turn_end_after(conn, child.session_id, found.delivered_at)
+                ended = await turn_end_of(conn, child.session_id, found.operation_id)
                 if ended is None:
                     continue
                 await instructions.accepted(conn, child.session_id, found.operation_id, found.delivered_at)
@@ -541,23 +589,33 @@ class Remote:
 
     async def report_jobs(self) -> None:
         """ADR-631 section 5: for each child placed here for a parent on another device, whether a job runs in one of
-        its work VMs (`workvm.manager.WorkVms.job_sessions`), sent to the hub with every change as `jobs` of a
-        `session_transition` of its current state; the hub counts such a child as keeping its parent's task, also while
-        it is idle. An ended or ending child reports nothing (the hub counts no ended child)."""
+        its work VMs (`workvm.manager.WorkVms.job_sessions`), sent to the hub as `jobs` of a `session_transition` of its
+        current state while it differs from what the hub lists (`jobs` of the child in `sessions`); the hub counts such
+        a child as keeping its parent's task, also while it is idle. The state is read and the item enqueued in one
+        transaction that holds the child's row under the order lock, as every transition of the session service does,
+        so the restated state is never older than a transition before it. A report the hub does not list within
+        `fresh_s` (a refused item, a lost one, a desired state that predates it) is sent again; so is one after a
+        restart, which lost the daemon's jobs. An ended or ending child reports nothing (the hub counts no ended
+        child)."""
         from agent_runner.workvm import service as workvm_service  # noqa: PLC0415 - the work VM area is optional here
 
         vms = workvm_service.existing(self.env.context)
         running = set() if vms is None else vms.job_sessions()
+        listed = with_jobs(self.env.desired)
+        now = self.env.clock()
         for child_id in placed(self.env.desired):
-            async with store_session(self.env.db) as conn:
-                child = await records.get(conn, child_id)
             jobs = child_id in running
-            if child is None or child.state in ENDING or self.jobs.get(child_id) == jobs:
-                continue  # the first look of a daemon always reports: a restart lost its jobs, maybe a reported one
-            body = {"session_id": child_id, "state": child.state, "reason": None, "at": self.env.at(), "jobs": jobs}
+            sent = self.jobs.get(child_id)
+            if jobs == (child_id in listed) or (sent is not None and sent[0] == jobs and now - sent[1] < self.fresh_s):
+                continue
             async with self.env.transaction() as conn:
+                await order_lock(conn)
+                child = await records.get(conn, child_id, lock=True)
+                if child is None or child.state in ENDING:
+                    continue
+                body = {"session_id": child_id, "state": child.state, "reason": None, "at": self.env.at(), "jobs": jobs}
                 await self.env.outbox.enqueue(conn, "session_transition", body)
-            self.jobs[child_id] = jobs
+            self.jobs[child_id] = (jobs, now)
             self.line(f"jobs child_session_id={child_id} running={int(jobs)}")
 
     async def _overdue(self, item: Desired) -> None:
