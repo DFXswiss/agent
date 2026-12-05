@@ -386,7 +386,13 @@ def test_a_merge_of_a_workflow_change_needs_the_workflows_permission(
 ) -> None:
     """GitHub refuses an App's merge of a pull request whose changes reach below `.github/workflows/` without
     `workflows: write` (ADR-681); with it the merge goes through."""
-    granted = {"id": 41, "account": "octo-org", "app_id": APP_ID, "repositories": [REPO], "permissions": {"workflows": "write"}}
+    granted = {
+        "id": 41,
+        "account": "octo-org",
+        "app_id": APP_ID,
+        "repositories": [REPO],
+        "permissions": {"workflows": "write"},
+    }
     gh = start_github({**app_seed(seed()), "installations": [*seed()["installations"], granted]})
     token = token_of(gh)
     head = gh.get(f"/repos/{REPO}/git/ref/heads/feature", token=token)["object"]["sha"]
