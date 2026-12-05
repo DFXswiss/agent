@@ -88,25 +88,29 @@ async def copy_for(
     """`workspace_copy` of a `test.run` that is handed over, None when it stays here (module docstring)."""
     if runs is None or contexts is None or not enabled(desired):
         return None
+    try:
+        return await _copy(runs, contexts, env=env, session=session, params=params)
+    except OperationFailed:
+        return None  # the export or the size failed: the local run fails the same way and says why
+    except Exception as error:  # any other failure (the scratch directory, the pack, the key, the admission, the hub)
+        contexts.line(f"handover_copy_failed session_id={session.id} error={type(error).__name__}")
+        return None
+
+
+async def _copy(
+    runs: Any, contexts: ContextEnv, *, env: Any, session: LocalSession, params: Mapping[str, Any]
+) -> dict[str, Any] | None:
     size = str(params.get("size", "standard"))
     with tempfile.TemporaryDirectory(dir=runs.workvms.deps.scratch) as scratch:
         exported, payload = Path(scratch) / "export.tar", Path(scratch) / "payload.tar"
-        try:
-            await runs.export(env, session, exported)
-            choice = await runs.choose(exported, params, size)
-        except OperationFailed:
-            return None  # the local run fails the same way
+        await runs.export(env, session, exported)
+        choice = await runs.choose(exported, params, size)
         if await runs.workvms.can_start(choice.size):
             return None
         await bulkio.run(objects.pack, payload, {"params": dict(params)}, WORKSPACE_TAR, exported)
         owner = Owner(session.org_id, session.wg_id, session.task_id, session.id)
-        try:
-            object_id = await objects.upload(contexts, owner, payload)
-        except HandoverFailed:
-            return None
-    if object_id is None:
-        return None
-    return {"object_id": object_id, "memory_mib": runs.memory_mib(choice.size)}
+        object_id = await objects.upload(contexts, owner, payload)
+    return None if object_id is None else {"object_id": object_id, "memory_mib": runs.memory_mib(choice.size)}
 
 
 async def fetch_export(contexts: ContextEnv, owner: Owner, object_id: str, exported: Path) -> dict[str, Any]:

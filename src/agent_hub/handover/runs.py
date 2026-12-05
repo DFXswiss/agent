@@ -120,6 +120,20 @@ def drop(connection: Connection, object_id: str | UUID) -> None:
     connection.execute("DELETE FROM hub.context_object WHERE id = %s AND kind = %s", (object_id, WORKSPACE))
 
 
+def sweep_orphans(connection: Connection, before: datetime) -> int:
+    """Delete the complete `workspace` objects committed before `before` that no open handed run and no booked or
+    running CI check names: their registration or handover never reached the hub, or the hub kept the run on the
+    session's device after it read the copy. The number deleted."""
+    rows = connection.execute(
+        "DELETE FROM hub.context_object o WHERE o.kind = %s AND o.state = 'complete' AND o.completed_at < %s"
+        " AND NOT EXISTS (SELECT 1 FROM hub.operation p WHERE p.handed_object = o.id AND p.state = ANY(%s))"
+        " AND NOT EXISTS (SELECT 1 FROM hub.ci_handover c WHERE c.object_id = o.id"
+        " AND c.state IN ('booked', 'running')) RETURNING o.id",
+        (WORKSPACE, before, list(OPEN)),
+    ).fetchall()
+    return len(rows)
+
+
 def ended(connection: Connection, operation: UUID) -> None:
     """The operation reached a final state: its copy goes (module docstring)."""
     row = connection.execute("SELECT handed_object FROM hub.operation WHERE id = %s", (operation,)).fetchone()

@@ -5,6 +5,7 @@ the context suites (`kit.HubContexts`); its answers to the CI handover routes st
 
 from __future__ import annotations
 
+import asyncio
 import io
 import tarfile
 from collections.abc import Mapping
@@ -126,6 +127,43 @@ def test_a_test_run_copy_keeps_files_and_modes_and_needs_the_workgroup_key(rig: 
     run(rig, body)
 
 
+def test_any_failure_of_the_copy_keeps_the_run_here(rig: Rig, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    async def body(env: Any) -> None:
+        ck, owner = await setup(env)
+        scratch = tmp_path / "scratch"
+        scratch.mkdir()
+        session = owner.bearer(ck.contexts.now())
+        params = {"kind": "unit", "command": "pytest -q"}
+
+        async def copy(runs: Any) -> Any:
+            return await handed_runs.copy_for(runs, ck.contexts, MOVE, env=None, session=session, params=params)
+
+        assert await copy(Runs(tmp_path / "missing")) is None  # the scratch directory
+        broken = Runs(scratch)
+
+        async def admission(_size: str) -> bool:
+            raise RuntimeError("admission")
+
+        broken.workvms.can_start = admission
+        assert await copy(broken) is None  # the admission's look
+
+        def pack(*_args: Any) -> None:
+            raise OSError("disk full")
+
+        monkeypatch.setattr(objects, "pack", pack)
+        assert await copy(Runs(scratch)) is None  # the pack
+        monkeypatch.undo()
+
+        async def key(*_args: Any) -> Any:
+            raise RuntimeError("store")
+
+        monkeypatch.setattr(objects, "current_key", key)
+        assert await copy(Runs(scratch)) is None  # the workgroup key
+        assert sum("handover_copy_failed" in line for line in ck.lines) == 4
+
+    run(rig, body)
+
+
 def test_a_copy_that_names_no_run_is_refused(rig: Rig, tmp_path: Path) -> None:
     async def body(env: Any) -> None:
         ck, owner = await setup(env)
@@ -231,9 +269,13 @@ class Area:
         self.refuse = refuse
         self.reports: dict[str, Any] = {}
         self.handover: Any = None
+        self.answers: dict[str, Mapping[str, Any]] = {}
 
     def handed(self, handover: str) -> bool:
         return handover in self.taken
+
+    def taken_answer(self, handover: str) -> Mapping[str, Any]:
+        return self.answers.get(handover, {"state": "queued"})
 
     def cancel_handed(self, handover: str, reason: str) -> None:
         self.cancelled.append((handover, reason))
@@ -244,6 +286,47 @@ class Area:
         self.taken[handover] = (owner, spec, archive.read_bytes())
         self.reports[handover] = report
         return True
+
+
+def test_the_target_reports_again_what_the_hub_missed_and_the_source_forgets_old_handovers(rig: Rig) -> None:
+    async def body(env: Any) -> None:
+        ck, owner = await setup(env)
+        handover = CiHandover(ck.contexts, lambda: MOVE)
+        area = Area()
+        known = "01930070-0000-7000-8000-000000000070"
+        area.taken[known] = (owner, SPEC, b"")
+        item = {"handover_id": known, "state": "booked"}
+        reports = f"/v1/device/ci-handovers/{known}/report"
+        ck.hub.answers[reports] = [{}, {}, {}]
+        await handover.reconcile({"ci_handovers": [item]}, area)  # queued here, booked there: nothing to report
+        area.answers[known] = {**ci.WAITING, "state": "running"}
+        await handover.reconcile({"ci_handovers": [item]}, area)  # the hub missed `running`
+        await handover.reconcile({"ci_handovers": [{**item, "state": "running"}]}, area)  # it knows: nothing
+        area.answers[known] = {**ci.WAITING, "state": "passed", "exit_code": 0}
+        await handover.reconcile({"ci_handovers": [{**item, "state": "running"}]}, area)  # the hub missed `ended`
+        assert ck.hub.targets.count(("POST", reports)) == 2
+        cancelled = "01930071-0000-7000-8000-000000000071"
+        early = f"/v1/device/ci-handovers/{cancelled}/report"
+        ck.hub.answers[early] = [{}]
+        booked = {"handover_id": cancelled, "state": "booked", "cancel": "superseded", "object_id": "x"}
+        await handover.reconcile({"ci_handovers": [booked]}, area)  # cancelled before it was taken: never fetched
+        assert ("POST", early) in ck.hub.targets
+        assert cancelled not in area.taken
+        # the source: a handover the hub no longer lists is forgotten; one it never listed running was never run
+        old, new = "01930072-0000-7000-8000-000000000072", "01930073-0000-7000-8000-000000000073"
+        handover.outgoing[old] = {"handover_id": old, "state": "ended", "result": None}
+        handover.outgoing[new] = {"handover_id": new, "state": "booked", "result": None}
+        handover.fresh.add(new)
+        gone = {"handover_id": new, "target_id": TARGET, "state": "gone", "result": None}
+        await handover.reconcile({"ci_handovers_out": [gone]}, area)
+        assert old not in handover.outgoing
+        assert handover.never_ran(new)
+        assert not handover.never_ran(old)
+        await handover.reconcile({"ci_handovers_out": [{**gone, "state": "running"}]}, area)
+        await handover.reconcile({"ci_handovers_out": [gone]}, area)
+        assert not handover.never_ran(new)  # it ran there: lost, not taken back
+
+    run(rig, body)
 
 
 def test_ci_handover_from_the_short_device_to_the_one_with_room(rig: Rig, tmp_path: Path) -> None:
@@ -358,7 +441,8 @@ def test_the_daemon_keeps_one_handover(rig: Rig) -> None:
         # the reconcile step: a device without a CI area reports every handed check gone at once
         gone = f"/v1/device/ci-handovers/{owner.session_id}/report"
         ck.hub.answers[gone] = [{}]
-        await step(reconcile_run(env.context, {"ci_handovers": [{"handover_id": owner.session_id}]}))
+        handed = [{"handover_id": owner.session_id}, "odd", {"handover_id": 5}]
+        await step(reconcile_run(env.context, {"ci_handovers": handed}))
         assert ("POST", gone) in ck.hub.targets
         area = Area()
         env.context.ci_area = area
@@ -366,6 +450,19 @@ def test_the_daemon_keeps_one_handover(rig: Rig) -> None:
         await step(reconcile_run(env.context, {"ci_handovers_out": [out]}))
         assert built.answer(owner.session_id) is not None
         assert area.handover is built  # the area hands its checks over from now on
+        await step(reconcile_run(env.context, {"ci_handovers_out": [out]}))  # it has it already
+        assert area.handover is built
         await step(reconcile_run(env.context, None))  # no state yet: nothing
 
     run(rig, body)
+
+
+def test_the_reconcile_step_without_a_session_service_or_a_handover(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A daemon that is not enrolled yet: no session service takes runs, no handover takes checks."""
+    from agent_runner.handover import reconcile  # noqa: PLC0415
+    from agent_runner.sessions import service  # noqa: PLC0415
+
+    monkeypatch.setattr(service, "service_for", lambda _context: None)
+    monkeypatch.setattr(reconcile, "handover_for", lambda _context: None)
+    item = {"operation_id": "x", "handover_id": "y"}
+    asyncio.run(reconcile.step(reconcile_run(SimpleNamespace(), {"handed_runs": [item], "ci_handovers": [item]})))

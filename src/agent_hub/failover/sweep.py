@@ -40,6 +40,7 @@ import psycopg
 from agent_hub.audit.chain import AUDIT_LOCK
 from agent_hub.crypto.encoding import format_time
 from agent_hub.db.pool import transaction
+from agent_hub.handover import runs
 from agent_hub.operations import dedupe
 from agent_hub.operations.steps import FINISHED_SIGNAL, OperationRef, add_transition, audit_step
 from agent_hub.outbox.handlers_operation import operation_row
@@ -181,6 +182,7 @@ def end_operations(connection: Connection, session_ids: list[UUID], now: datetim
         )
         add_transition(connection, ref.id, "failed", DEVICE_FAILED, at=now, by_id=None)
         dedupe.release(connection, ref.id)
+        runs.ended(connection, ref.id)  # ADR-631 section 8: the workspace copy of a handed run goes with it
         audit_step(connection, ref, "failed", now, actor_kind="hub", actor_id=None, error_code=DEVICE_FAILED)
         effects.org_frame(ref.org_id, "operation", operation_row(connection, ref.id))
         effects.signal(
@@ -205,23 +207,14 @@ def target(
 ) -> Placement | None:
     """The device the task moves to, None while there is none (ADR-087 section 3, points 1-2): the scheduler's
     candidates for the task without the failed device, only devices of the same organization when the failed one is
-    an organization's own, decided by `choose`."""
-    found = load.inputs(
-        connection, task.wg_id, now, online_seconds, pin=load.task_pin(connection, task.id), owner=task.owner_id
+    an organization's own (`load.elsewhere`), decided by `choose`."""
+    source = load.Source(failed.device_id, failed.kind, failed.owner_org)
+    found = load.elsewhere(
+        connection, task.wg_id, source, now, task_id=task.id, owner=task.owner_id, online_seconds=online_seconds
     )
-    others = [item for item in found.candidates if item.device_id != failed.device_id]
-    if failed.kind == "org" and others:
-        own = {
-            str(row[0])
-            for row in connection.execute(
-                "SELECT id FROM hub.device WHERE id = ANY(%s::uuid[]) AND kind = 'org' AND owner_org = %s",
-                ([item.device_id for item in others], failed.owner_org),
-            )
-        }
-        others = [item for item in others if item.device_id in own]
-    if not others:
+    if not found.candidates:
         return None
-    decision = choose(others, pinned=found.pinned)
+    decision = choose(found.candidates, pinned=found.pinned)
     return decision if isinstance(decision, Placement) else None
 
 

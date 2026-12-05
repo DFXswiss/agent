@@ -28,7 +28,9 @@ head itself) and hands the check over here:
 Only the source and the target know a handover (`404 not_found` for every other device). After a restart of either
 runner the check is gone: the source forgot it, so the controller's `result` answers `not_found`; the target reports
 `gone`, so the source answers `not_found` (decision D-14 stays open). The job `handover.expire` ends a check still
-`booked` after `KEEP` as `gone` and removes the rows that ended longer ago than `KEEP`.
+`booked` after `KEEP` and one `running` without a report after `RUNNING_MAX` as `gone` (its object goes), removes
+the rows that ended longer ago than `KEEP`, and deletes every complete `workspace` object older than `ORPHAN` that no
+open run or check names (`agent_hub.handover.runs.sweep_orphans`).
 """
 
 from __future__ import annotations
@@ -51,6 +53,12 @@ from agent_hub.sessions.taskstate import TaskRow
 
 Connection = psycopg.Connection[Any]
 KEEP = timedelta(hours=1)
+RUNNING_MAX = timedelta(hours=26)
+"""A check `running` without a report for this long is `gone`: the longest check (`agent_runner.ci.definition`,
+24 h) plus the capture of its log."""
+ORPHAN = timedelta(hours=1)
+"""A complete `workspace` object no open run or check names is deleted after this long (its registration or
+handover never reached the hub, or the hub kept the run on the session's device)."""
 OPEN = ("booked", "running")
 FINAL = frozenset({"ended", "gone"})
 ALLOWED_FROM = {
@@ -309,9 +317,15 @@ def expire(connection: Connection, now: datetime) -> int:
         " RETURNING object_id",
         (now, limit),
     ).fetchall()
-    for row in stale:
+    lost = connection.execute(
+        "UPDATE hub.ci_handover SET state = 'gone', updated_at = %s WHERE state = 'running' AND updated_at < %s"
+        " RETURNING object_id",
+        (now, now - RUNNING_MAX),
+    ).fetchall()
+    for row in [*stale, *lost]:
         runs.drop(connection, row[0])
+    orphans = runs.sweep_orphans(connection, now - ORPHAN)
     removed = connection.execute(
         "DELETE FROM hub.ci_handover WHERE state IN ('ended', 'gone') AND updated_at < %s RETURNING id", (limit,)
     ).fetchall()
-    return len(stale) + len(removed)
+    return len(stale) + len(lost) + len(removed) + orphans

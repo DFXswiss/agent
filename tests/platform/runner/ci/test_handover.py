@@ -33,6 +33,7 @@ class Handover:
         self.handed: list[tuple[HandedOwner, Mapping[str, Any], bytes, int]] = []
         self.answers: dict[str, Mapping[str, Any] | None] = {}
         self.cancelled: list[tuple[str, str]] = []
+        self.never: set[str] = set()
 
     async def hand(self, owner: HandedOwner, spec: Mapping[str, Any], archive: Path, memory_mib: int) -> str | None:
         self.handed.append((owner, spec, archive.read_bytes(), memory_mib))
@@ -40,6 +41,9 @@ class Handover:
 
     def answer(self, handover: str) -> Mapping[str, Any] | None:
         return self.answers.get(handover)
+
+    def never_ran(self, handover: str) -> bool:
+        return handover in self.never
 
     async def cancel(self, handover: str, reason: str) -> None:
         self.cancelled.append((handover, reason))
@@ -103,6 +107,29 @@ def test_a_check_that_would_not_start_is_handed_and_answered_from_the_hub(world:
     _run(world, body, spool=spool, handover=handover)
 
 
+def test_a_check_no_device_took_runs_here_after_all(world: World, spool: Path) -> None:
+    """A handed check that went from `booked` to `gone` never ran (its target has no CI area): it runs here."""
+    world.scripts[PASSING] = (TAIL, "exited", 0)
+    handover = Handover()
+
+    async def body(area: Area) -> str:
+        await _full(area)
+        check_id = (await area.handle("check", request()))["check_id"]
+        handover.answers[HANDOVER] = {"state": "passed"}  # ended there: the hub's answer counts
+        assert (await area.handle("result", {"check_id": check_id}))["state"] == "passed"
+        assert area.checks[check_id].ended_at is not None  # pruned like a local check
+        second = (await area.handle("check", request("lint")))["check_id"]
+        handover.never.add(HANDOVER)
+        assert (await area.handle("result", {"check_id": second}))["state"] in ("queued", "running")
+        task = area.checks[second].task
+        assert task is not None
+        await task
+        return str((await area.handle("result", {"check_id": second}))["state"])
+
+    assert _run(world, body, spool=spool, handover=handover) == "passed"
+    assert any(line.startswith("runner.ci check_taken_back") for line in world.logs)
+
+
 def test_a_check_without_a_device_with_room_runs_here(world: World, spool: Path) -> None:
     world.scripts[PASSING] = (TAIL, "exited", 0)
     handover = Handover(target=None)
@@ -147,6 +174,7 @@ def test_a_handed_check_runs_on_the_device_with_room_and_is_reported(world: Worl
         [found] = area.checks.values()
         assert found.task is not None
         await found.task
+        assert area.taken_answer(HANDOVER)["state"] == "passed"
         area.cancel_handed(HANDOVER, "superseded")  # it ended: nothing changes
         assert found.cancel is None
         area.cancel_handed("other", "closed")

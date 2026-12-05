@@ -98,10 +98,18 @@ def _local(row: records.Operation) -> Outcome | None:
 
 
 async def original_outcome(
-    conn: AsyncConnection[Any], storage_key: bytes, operation_id: str, *, wg_id: str, op_type: str
+    conn: AsyncConnection[Any],
+    storage_key: bytes,
+    operation_id: str,
+    *,
+    wg_id: str,
+    op_type: str,
+    author: str | None = None,
 ) -> Outcome | None:
     """Only an original of the same workgroup counts (a guest receives plaintext of its own workgroup only, 00 §3
-    B4), and a local original only of the same type; anything else the hub names is ignored."""
+    B4), and a local original only of the same type; anything else the hub names is ignored. With `author` only an
+    event that device signed counts (a `test.run` handed to it, ADR-631 section 8: no other device of the workgroup
+    can answer for it)."""
     row = await records.get(conn, operation_id)
     if row is not None and (row.wg_id != wg_id or row.type != op_type):
         return None
@@ -115,6 +123,9 @@ async def original_outcome(
     )
     stored = await cur.fetchone()
     if stored is None:
+        return None
+    header = stored[2].get("header") if isinstance(stored[2], dict) else None
+    if author is not None and (not isinstance(header, dict) or header.get("author") != author):
         return None
     body = await open_stored(conn, storage_key, str(stored[0]), stored[2], str(stored[1]))
     return None if body is None else outcome_of(body)

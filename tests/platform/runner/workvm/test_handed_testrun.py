@@ -17,7 +17,8 @@ import pytest
 from agent_runner.contexts import env as contexts_env
 from agent_runner.handover import runs as handed_runs
 from agent_runner.operations.extensions import OperationContext, OperationFailed
-from agent_runner.workvm.manager import WorkVms
+from agent_runner.workvm import testrun
+from agent_runner.workvm.manager import CallFailed, WorkVms
 
 from .kit import World, session
 from .test_testrun import ACTOR, OP_B, ctx, runs_for, world
@@ -95,3 +96,17 @@ def test_the_size_and_memory_a_handover_books(world: World) -> None:
         return runs_for(vms).memory_mib("standard")
 
     assert world.run(body) > 0
+
+
+def test_an_export_that_fails_fails_the_copy(world: World, monkeypatch: pytest.MonkeyPatch) -> None:
+    async def refused(*_args: Any) -> None:
+        raise CallFailed("workvm_unavailable", "The guest did not answer.")
+
+    monkeypatch.setattr(testrun, "export_workspace", refused)
+
+    async def body(vms: WorkVms) -> str:
+        with pytest.raises(OperationFailed) as failed:
+            await runs_for(vms).export("env", session(), Path("/nonexistent/export.tar"))
+        return failed.value.code
+
+    assert world.run(body) == "upstream_error"

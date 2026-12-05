@@ -19,14 +19,16 @@ from agent_runner.handover.reconcile import handover_for, take_runs
 from agent_runner.operations.extensions import OperationContext
 from agent_runner.operations.pipeline import Pipeline
 
-from ..reconcile.rig import Rig
+from ..reconcile.rig import DEVICE, Rig, pid
 from ..sessions.kit import ORG, TASK, WG
 from .kit import OKit, run, setup
 from .test_duplicates import remote_result
 from .test_wiring import configure
 
 PARAMS = {"kind": "unit", "command": "pytest -q", "timeout_seconds": 600}
-TARGET = "01930015-0000-7000-8000-000000000015"
+TARGET = pid(DEVICE)
+"""The device the hub hands the runs to: the author of the results the rig's hub serves."""
+FORGER = "01930015-0000-7000-8000-000000000015"
 COPY = {"object_id": "01930050-0000-7000-8000-000000000050", "memory_mib": 8192}
 RESULT = {"run_id": "tr-0123456789ab", "state": "passed", "exit_code": 0}
 
@@ -68,6 +70,16 @@ def test_a_handed_run_never_runs_here_and_answers_the_targets_result(rig: Rig) -
         await found.pipeline.process(op.id)  # still waiting: the inbox is pulled once per `REMOTE_PULL_S`
         assert (await found.op(op.id)).state == "accepted"
         assert len(found.refreshed) == 1
+
+        async def unreachable() -> object:
+            raise RuntimeError("hub")
+
+        original = found.pipeline.refresh
+        found.pipeline.refresh = unreachable
+        found.pipeline._remote_refreshed.clear()
+        await found.pipeline.process(op.id)  # a pull that fails is logged; the run keeps waiting
+        assert any(line.startswith("runner.operations refresh_failed") for line in found.lines)
+        found.pipeline.refresh = original
         remote_result(found, op.id, {"operation_id": op.id, "status": "succeeded", "result": RESULT}, label="r1")
         found.pipeline._remote_refreshed.clear()
         await found.pipeline.process(op.id)
@@ -76,6 +88,23 @@ def test_a_handed_run_never_runs_here_and_answers_the_targets_result(rig: Rig) -
         assert found.answers()[-1] == {"operation_id": op.id, "status": "succeeded", "result": RESULT}
         assert ran == []
         assert await outbox_of(found, op.id) == []  # the target reports the run, this device nothing
+
+    run(rig, body)
+
+
+def test_only_the_device_the_run_was_handed_to_answers_for_it(rig: Rig) -> None:
+    async def body(env: Any) -> None:
+        found, ran = await handed_kit(env)
+        sid = await found.session()
+        found.hub.decisions.append({"state": "accepted", "handed_to": FORGER})
+        op = await found.run(sid, "test.run", PARAMS)
+        # another device of the workgroup writes a result for the run: it is not the device the hub handed it to
+        remote_result(found, op.id, {"operation_id": op.id, "status": "succeeded", "result": RESULT}, label="r3")
+        found.pipeline._remote_refreshed.clear()
+        await found.pipeline.process(op.id)
+        waiting = await found.op(op.id)
+        assert (waiting.state, waiting.result, waiting.answer) == ("accepted", None, None)
+        assert ran == []
 
     run(rig, body)
 
@@ -215,6 +244,7 @@ def test_the_reconcile_step_takes_handed_runs_and_builds_one_handover(rig: Rig, 
         operation = uuid7()
         item = {"operation_id": operation, "session_id": uuid7(), "task_id": TASK, "wg_id": WG, "object_id": uuid7()}
         await take_runs(cast(Any, SimpleNamespace)(context=context, desired={"handed_runs": [item, "odd"]}))
+        await take_runs(cast(Any, SimpleNamespace)(context=context, desired={"handed_runs": [item]}))  # known
         await take_runs(cast(Any, SimpleNamespace)(context=context, desired={"handed_runs": []}))
         async with env.pool.connection() as conn:
             row = await (

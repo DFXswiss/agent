@@ -1186,7 +1186,9 @@ class Pipeline:
 
     async def _remote_outcome(self, op: Operation) -> results.Outcome | None:
         async with store_session(self.env.db) as conn:
-            return await results.original_outcome(conn, self.env.storage_key, op.id, wg_id=op.wg_id, op_type=op.type)
+            return await results.original_outcome(
+                conn, self.env.storage_key, op.id, wg_id=op.wg_id, op_type=op.type, author=handed_runs.handed_to(op)
+            )
 
     async def _remote(self, op: Operation) -> Operation:
         """A run the hub handed to another device: its result is that device's `operation.result` (any remote result,

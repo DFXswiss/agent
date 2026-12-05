@@ -35,6 +35,7 @@ from agent_runner.handover import objects
 from agent_runner.handover.objects import HandoverFailed, Owner
 
 HEAD = "head.tar.gz"
+ci_final = frozenset({"passed", "failed", "timed_out", "cancelled", "error"})
 PAYLOAD = "payload.tar"
 API = 1
 WAITING = {
@@ -65,6 +66,10 @@ class CiHandover:
     desired: Callable[[], Mapping[str, Any] | None]
     outgoing: dict[str, Mapping[str, Any]] = field(default_factory=dict)
     """The checks this device handed away: handover ID -> their item of `ci_handovers_out`."""
+    ran: set[str] = field(default_factory=set)
+    """Handed checks the hub listed `running` or `ended` at least once: one of them that is `gone` ran there."""
+    fresh: set[str] = field(default_factory=set)
+    """Handed checks the hub has not listed yet (kept until it does)."""
 
     def line(self, text: str) -> None:
         self.env.line(f"runner.handover {text}")
@@ -102,6 +107,7 @@ class CiHandover:
             self.line(f"kept handover_id={handover}")
             return None
         self.outgoing[handover] = {"handover_id": handover, "target_id": chosen, "state": "booked", "result": None}
+        self.fresh.add(handover)
         self.line(f"handed handover_id={handover} target_id={chosen}")
         return handover
 
@@ -113,6 +119,12 @@ class CiHandover:
         if found["state"] == "ended" and isinstance(found["result"], Mapping):
             return dict(found["result"])
         return {**WAITING, "state": "running" if found["state"] == "running" else "queued"}
+
+    def never_ran(self, handover: str) -> bool:
+        """The hub lists the handed check `gone` and never listed it running: the target never took it (it has no CI
+        area, or lost it before its VM), so the check may run here after all."""
+        found = self.outgoing.get(handover)
+        return found is not None and found["state"] == "gone" and handover not in self.ran
 
     async def cancel(self, handover: str, reason: str) -> None:
         """Forward the controller's cancel; a failure is logged (the target ends the check with its time limit)."""
@@ -131,21 +143,44 @@ class CiHandover:
 
     async def reconcile(self, desired: Mapping[str, Any], area: Any) -> None:
         """Both lists of the device state (module docstring)."""
+        listed: dict[str, Mapping[str, Any]] = {}
         for item in _items(desired.get("ci_handovers_out")):
             if isinstance(item.get("handover_id"), str):
-                self.outgoing[item["handover_id"]] = item
+                listed[item["handover_id"]] = item
+                if item.get("state") in ("running", "ended"):
+                    self.ran.add(item["handover_id"])
+        # the hub forgets a check an hour after its end: so does this device (a fresh one is kept until listed)
+        for forgotten in [found for found in self.outgoing if found not in listed and found not in self.fresh]:
+            self.outgoing.pop(forgotten, None)
+            self.ran.discard(forgotten)
+        self.fresh -= set(listed)
+        self.outgoing.update(listed)
         for item in _items(desired.get("ci_handovers")):
             handover = item.get("handover_id")
             if not isinstance(handover, str):
                 continue
             if area.handed(handover):
-                if isinstance(item.get("cancel"), str):
-                    area.cancel_handed(handover, item["cancel"])
+                await self._known(item, area)
             elif item.get("state") == "running":
                 self.line(f"gone handover_id={handover}")
                 await self.report(handover, {"state": "gone"})
+            elif isinstance(item.get("cancel"), str):  # cancelled before this device took it: nothing to fetch
+                result = {**WAITING, "state": "cancelled", "reason": item["cancel"]}
+                await self.report(handover, {"state": "ended", "result": result})
             else:
                 await self._take(item, area)
+
+    async def _known(self, item: Mapping[str, Any], area: Any) -> None:
+        """A check this device runs or ran: a listed cancel ends it, and a step the hub missed (its report failed) is
+        reported again - `ended` for a check that ended, `running` for one the hub still lists `booked`."""
+        handover = str(item["handover_id"])
+        if isinstance(item.get("cancel"), str):
+            area.cancel_handed(handover, item["cancel"])
+        answer = area.taken_answer(handover)
+        if answer["state"] in ci_final:
+            await self.report(handover, {"state": "ended", "result": dict(answer)})
+        elif answer["state"] == "running" and item.get("state") == "booked":
+            await self.report(handover, {"state": "running"})
 
     async def _take(self, item: Mapping[str, Any], area: Any) -> None:
         handover = str(item["handover_id"])

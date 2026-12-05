@@ -98,6 +98,7 @@ AREAS: dict[ModuleType, list[str]] = {
         "enroll",
         "github",
         "guestlink",
+        "handover",
         "inbox",
         "install",
         "login",

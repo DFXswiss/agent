@@ -63,7 +63,6 @@ from agent_hub.crypto.errors import CryptoError
 from agent_hub.errors import ERROR_STATUSES, HubError
 from agent_hub.events import hooks
 from agent_hub.events import notify as event_notify
-from agent_hub.handover import runs
 from agent_hub.log.events import (
     DEVICE_ASSIGNED_WG_SESSION,
     KIND_RULES,
@@ -163,7 +162,7 @@ def rotated_at(connection: Connection, scope: str, scope_id: str) -> datetime | 
 LATE_KINDS = frozenset({"test.run"})
 """Records a device may still bring for a moved session: the end of a test run it ran there (its kept log, ADR-087
 section 5) is a record of the past, not output beside the successor."""
-HANDED_KINDS = frozenset({"test.run", "operation.result"})
+HANDED_KINDS = frozenset({"test.run"})
 """What the device a `test.run` was handed to writes for the session while the run is open (ADR-631 section 8,
 `agent_hub.handover.runs.handed_session`): E7 takes that device as the session's device for these kinds."""
 
@@ -239,9 +238,11 @@ def _check(
     log, excluded = registry.log(_org_of(header))
     scope, scope_id = cast(str, header["scope"]), cast(str, header["scope_id"])
     device = session_device(connection, header) if header["kind"] in SESSION_KINDS else None
-    handed = header["kind"] in HANDED_KINDS and bool(header.get("session"))  # a workgroup event names no session
-    if handed and runs.handed_session(connection, header["session"], header["author"]):
-        device = cast(str, header["author"])  # ADR-631 section 8: the device a test run of the session was handed to
+    if device != header["author"] and header["kind"] in HANDED_KINDS and header.get("session"):
+        from agent_hub.handover import runs  # noqa: PLC0415 - the handover imports areas that import this module
+
+        if runs.handed_session(connection, header["session"], header["author"]):
+            device = cast(str, header["author"])  # ADR-631 section 8: the device a test run was handed to
     roster = support.roster(registry.platform())
     check_event_hub(
         event,

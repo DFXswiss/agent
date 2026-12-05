@@ -361,9 +361,17 @@ class Area:
         found = self._check_of(body)
         if found.handover_id is None:
             return found.answer()
+        if self.handover.never_ran(found.handover_id):  # no device took it (none with a CI area): it runs here
+            self.log(f"runner.ci check_taken_back check_id={found.check_id} handover_id={found.handover_id}")
+            found.handover_id = None
+            self._start(found)
+            return found.answer()
         answer = self.handover.answer(found.handover_id)
         if answer is None:  # the target lost it in a restart, or the hub forgot it: as a check lost here
+            found.ended_at = found.ended_at or self.clock()  # pruned with the ended checks
             raise LinkRefused("not_found")
+        if answer.get("state") in FINAL and found.ended_at is None:
+            found.ended_at = self.clock()  # pruned after `keep_s` like a local check
         return cast(Mapping[str, Any], answer)
 
     async def cancel(self, body: Mapping[str, Any]) -> Mapping[str, Any]:
@@ -419,6 +427,12 @@ class Area:
 
     def _taken(self, handover: str) -> Check | None:
         return next((found for found in self.checks.values() if found.taken_for == handover), None)
+
+    def taken_answer(self, handover: str) -> Mapping[str, Any]:
+        """The answer of a handed check this device runs (`handed` is True)."""
+        found = self._taken(handover)
+        assert found is not None
+        return found.answer()
 
     def handed(self, handover: str) -> bool:
         """This runner runs (or ran) the handed check."""
