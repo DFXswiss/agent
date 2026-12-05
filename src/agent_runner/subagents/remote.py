@@ -33,8 +33,9 @@ starting the child) or `subagent.instruct` for exactly that child.
 
 - `place` starts a listed child that is still `requested` with its request, as `start_child` does for a local child
   (`controller.Subagents.specs`, so its amender takes it), and answers step `accepted` once the start ran.
-- `hand_over` gives the child the further instructions one per turn, under the child's lock, with the sender line of
-  the parent (`turns.Turns.hand_over`), and answers step `accepted` for each.
+- `_deliver` gives the child the further instructions one per turn, under the child's lock, with the sender line of
+  the parent (`turns.Turns.hand_over_waiting`), and answers step `accepted` for each, or step `refused` with the code
+  of a hand-over that failed for good (a retryable failure is tried again at the next reconcile).
 - `report_jobs` tells the hub with every change whether a job runs in one of the child's work VMs (`jobs` of a
   `session_transition` of its current state; ADR-631 section 5: such a job runs on after the turn, and the hub counts
   the child as keeping its parent's task, also while it is idle).
@@ -144,7 +145,7 @@ class ChildPrompt:
 
 @dataclass(frozen=True)
 class _Op:
-    """What `turns.Turns.hand_over` needs of an operation: its ID (the prompt ID) and its acting user."""
+    """What `turns.Turns.hand_over_waiting` needs of an operation: its ID (the prompt ID) and its acting user."""
 
     id: str
     actor_id: str | None
