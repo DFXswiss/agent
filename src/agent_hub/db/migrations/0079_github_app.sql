@@ -11,7 +11,7 @@
 CREATE TABLE hub.github_app (
   identity_id uuid        PRIMARY KEY REFERENCES hub.credential (id) ON DELETE CASCADE,
   app_id      bigint      NOT NULL CHECK (app_id > 0),
-  slug        text        NOT NULL CHECK (slug ~ '^[a-z0-9][a-z0-9-]{0,33}$'),
+  slug        text        NOT NULL CHECK (slug ~ '^[a-z0-9][a-z0-9-]{{0,33}}$'),
   set_by      uuid        NOT NULL,
   set_at      timestamptz NOT NULL
 );
