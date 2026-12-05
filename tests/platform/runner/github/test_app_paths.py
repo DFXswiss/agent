@@ -20,7 +20,8 @@ from typing import Any
 import httpx
 import pytest
 
-from agent_runner.github import app, gitobj, keeper, merge_base, ops, rebase
+from agent_runner.github import app, gitobj, keeper, merge_base, ops, people, rebase
+from agent_runner.subagents import guest_features
 from agent_runner.github.client import GitHubClient, GitHubError, RateGate
 
 from ..credentials.identity_kit import ORG_A, identity_body, operation_of
@@ -68,15 +69,18 @@ def test_the_keepers_merge_commit_of_an_app_leaves_author_committer_and_signatur
             return httpx.Response(201, json={"sha": expected})
         return httpx.Response(201, json={"sha": E})
 
+    person = ({"name": "octo-user", "email": "101+octo-user@users.noreply.github.com"},)
+
     async def main() -> str:
         async with mock_client(answer) as client:
-            signer = keeper.Signer(BOT, f"{BOT_ID}+{BOT}@users.noreply.github.com", None)
+            signer = keeper.Signer(BOT, f"{BOT_ID}+{BOT}@users.noreply.github.com", None, person)
             return await keeper.merge_commit(client, REPO, PULL, found, signer, migrations="Renamed 0007.")
 
     assert asyncio.run(main()) == E
     [created] = [body for method, path, body in sent if path.endswith("/git/commits") and method == "POST"]
     assert created == {
-        "message": keeper.MESSAGE.format(base="main", branch="feature") + "\n\nRenamed 0007.",
+        "message": keeper.MESSAGE.format(base="main", branch="feature")
+        + "\n\nRenamed 0007.\n\nCo-authored-by: octo-user <101+octo-user@users.noreply.github.com>\n",
         "tree": expected,
         "parents": [A, B],  # the branch head, then the base tip it merges in
     }
@@ -89,12 +93,23 @@ def test_the_keepers_signer_of_an_app_is_its_bot_without_a_key(monkeypatch: pyte
     async def opened(*_args: Any) -> AsyncIterator[dict[str, Any]]:
         yield bodies.pop(0)
 
+    accounts: list[tuple[int, str] | None] = []
+
+    async def account(_context: Any, user: str) -> tuple[int, str] | None:
+        assert user == ALICE  # the acting person of the round (the stand-in's `actor_id`)
+        return accounts.pop(0)
+
     monkeypatch.setattr(ops, "identity_body", opened)
+    monkeypatch.setattr(people, "account", account)
     env: Any = SimpleNamespace(context=None)
     stand = keeper.Stand(ALICE)
-    bodies.append(app_body())
-    found = asyncio.run(keeper.signer_of(env, stand, {"identity_kind": "org"}))
-    assert found == keeper.Signer(BOT, f"{BOT_ID}+{BOT}@users.noreply.github.com", None)
+    bot = (BOT, f"{BOT_ID}+{BOT}@users.noreply.github.com")
+    person = {"name": "octo-user", "email": "101+octo-user@users.noreply.github.com"}
+    for named, trailers in (((101, "octo-user"), (person,)), (None, ()), ((BOT_ID, BOT), ())):
+        bodies.append(app_body())
+        accounts.append(named)  # her own primary identity; none; the committing account itself: no trailer
+        found = asyncio.run(keeper.signer_of(env, stand, {"identity_kind": "org"}))
+        assert found == keeper.Signer(*bot, None, trailers)
     bodies.append(app_body())  # a person's record in the App form is no App and holds no key
     assert asyncio.run(keeper.signer_of(env, stand, {"identity_kind": "user"})) is None
     assert stand.params == {}
@@ -290,3 +305,119 @@ def test_a_mint_never_waits_for_another_repository_and_one_key_mints_once() -> N
 
     asyncio.run(main())
     assert sorted(minted) == ["*", "hello", "second"]  # `hello` once for its two uses
+
+
+# --- GitHub's refusals of a mint (ADR-681 section 2) ---------------------------------------------------------
+
+NOT_ACCESSIBLE = "There is at least one repository that does not exist or is not accessible to the parent installation."
+NOT_GRANTED = "The permissions requested are not granted to this installation."
+
+
+def test_githubs_refusals_of_a_mint_are_told_apart() -> None:
+    assert app.refusal(GitHubError("not_found")) == app.REFUSED_REPOSITORY
+    assert app.refusal(GitHubError("unprocessable", message=NOT_ACCESSIBLE)) == app.REFUSED_REPOSITORY
+    assert app.refusal(GitHubError("unprocessable", message=NOT_GRANTED)) == app.REFUSED_PERMISSIONS
+    assert app.refusal(GitHubError("unprocessable", message="Validation Failed")) is None
+    assert app.refusal(GitHubError("server_error")) is None
+
+
+def installation_answers(mints: list[tuple[int, str]], permissions: list[dict[str, str]]) -> Callable[..., Any]:
+    """Answers of a listed installation 41 (its permissions, in turn) and of the mints (status and message)."""
+
+    def answer(request: httpx.Request) -> httpx.Response:
+        if request.method == "GET":
+            return httpx.Response(200, json={"id": 41, "permissions": permissions.pop(0)})
+        status, message = mints.pop(0)
+        if status == 201:
+            return httpx.Response(201, json={"token": "ghs_new", "expires_at": "2027-01-15T09:00:00Z"})
+        return httpx.Response(status, json={"message": message})
+
+    return answer
+
+
+@pytest.mark.parametrize(
+    ("mints", "outcome"),
+    [
+        # the installation granted less since it was read: fresh permissions, and the second mint passes
+        ([(422, NOT_GRANTED), (201, "")], "ghs_new"),
+        # it no longer reaches the repository, twice: not installed
+        ([(422, NOT_ACCESSIBLE), (422, NOT_ACCESSIBLE)], "not_installed"),
+        # the installation is gone, then the repository is refused: not installed
+        ([(404, "Not Found"), (422, NOT_ACCESSIBLE)], "not_installed"),
+        # the permissions are refused twice: GitHub's refusal is passed on
+        ([(422, NOT_GRANTED), (422, NOT_GRANTED)], "unprocessable"),
+        # any other 422 is no refusal of the installation: passed on at once
+        ([(422, "Validation Failed")], "unprocessable"),
+    ],
+)
+def test_a_refused_mint_drops_the_kept_installation_and_tries_once_more(
+    mints: list[tuple[int, str]], outcome: str
+) -> None:
+    found = app.app_of(app_body(installations=[{"id": 41, "account": "octo-org"}]))
+    assert found is not None
+    asked = [dict(item) for item in [{"contents": "write", "metadata": "read"}, {"contents": "read"}]]
+    queue = list(mints)
+
+    async def main() -> str:
+        tokens = app.AppTokens()
+        async with mock_client(installation_answers(queue, asked)) as client:
+            try:
+                grant = await tokens.grant(client, found, app.Scope("github.commit", REPO), 1_800_000_000.0)
+            except app.NotInstalled:
+                assert tokens.granted == {}  # dropped, so the next use reads the installation again
+                return "not_installed"
+            except GitHubError as error:
+                return error.kind
+            return grant.token
+
+    assert asyncio.run(main()) == outcome
+    assert queue == []
+
+
+def test_a_listed_installation_that_is_gone_is_not_installed() -> None:
+    found = app.app_of(app_body(installations=[{"id": 41, "account": "octo-org"}]))
+    assert found is not None
+    answers = [(404, {"message": "Not Found"}), (502, {})]
+
+    def answer(_request: httpx.Request) -> httpx.Response:
+        status, data = answers.pop(0)
+        return httpx.Response(status, json=data)
+
+    async def main() -> None:
+        async with mock_client(answer) as client:
+            with pytest.raises(app.NotInstalled) as missing:
+                await app.AppTokens().installation(client, found, REPO, 1_800_000_000.0)
+            assert (missing.value.repo, missing.value.slug) == (REPO, found.slug)
+            with pytest.raises(GitHubError) as failed:  # any other failure stays what it is
+                await app.AppTokens().installation(client, found, REPO, 1_800_000_000.0)
+            assert failed.value.kind == "server_error"
+
+    asyncio.run(main())
+
+
+# --- an older guest (ADR-681 contract change) ------------------------------------------------------------
+
+
+def test_a_guest_without_the_change_never_receives_a_bot_login(monkeypatch: pytest.MonkeyPatch) -> None:
+    """`guest_features.without_app_logins` and `answer_for`: a guest without `ADR-681.json` refuses the bot login of a
+    company account's App in `github.list_identities`, so the App is left out of its list; a guest with the change gets
+    it. Every other answer stays as it is."""
+    app_entry = {"id": "x", "login": BOT, "owner_kind": "org"}
+    person = {"id": "y", "login": "octo-user", "owner_kind": "user"}
+    listed = {"status": "succeeded", "result": {"acting_user": ALICE, "current": "x", "identities": [app_entry, person]}}
+    older = guest_features.without_app_logins(listed)
+    assert older["result"] == {"acting_user": ALICE, "current": "x", "identities": [person]}
+    other = {"status": "succeeded", "result": {"commit_sha": A}}
+    failed = {"status": "failed", "error": {"code": "not_found"}}
+    assert guest_features.without_app_logins(other) == other
+    assert guest_features.without_app_logins(failed) == failed
+    assert guest_features.APP_LOGINS.name == "ADR-681"
+    changes: dict[str, list[str]] = {"vm-old": [], "vm-new": ["ADR-681", "FIX-03", "HOT-52-waiting", "SHA256-REPOS"]}
+
+    async def current_guest(_db: Any, vm_id: str | None, version: Any = guest_features.CURRENT) -> bool:
+        return vm_id is None or guest_features.supports(("0.32.0", changes[vm_id]), version)
+
+    monkeypatch.setattr(guest_features, "current_guest", current_guest)
+    nothing: Any = None
+    assert asyncio.run(guest_features.answer_for(nothing, "vm-old", listed))["result"]["identities"] == [person]
+    assert asyncio.run(guest_features.answer_for(nothing, "vm-new", listed)) == listed

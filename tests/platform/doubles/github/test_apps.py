@@ -315,6 +315,28 @@ def test_a_public_profile_is_answered_without_a_credential(gh: Any) -> None:
     assert gh.double.failures == ["GET /user: request without credentials"]
 
 
+def test_an_installation_token_reads_only_with_its_read_permissions(gh: Any) -> None:
+    """GitHub checks the read permission of a route too (ADR-681): a token narrowed without `contents` reads no git
+    data and fetches nothing, one without `pull_requests` lists no pull request, an issue route takes either `issues`
+    or `pull_requests`, and `metadata` (the repository itself) every installation token holds."""
+    pulls = token_of(gh, {"permissions": {"pull_requests": "read"}})
+    assert gh.api("GET", f"/repos/{REPO}", token=pulls).status == 200  # metadata
+    refused = gh.api("GET", f"/repos/{REPO}/git/ref/heads/main", token=pulls)
+    assert (refused.status, refused.json()["message"]) == (403, "Resource not accessible by integration")
+    assert gh.api("GET", f"/repos/{REPO}/pulls", token=pulls).status == 200
+    assert gh.api("GET", f"/repos/{REPO}/issues/1/comments", token=pulls).status != 403  # either permission
+    contents = token_of(gh, {"permissions": {"contents": "read"}})
+    assert gh.api("GET", f"/repos/{REPO}/git/ref/heads/main", token=contents).status == 200
+    assert gh.api("GET", f"/repos/{REPO}/pulls", token=contents).status == 403
+    assert gh.api("GET", f"/repos/{REPO}/issues", token=contents).status == 403
+    assert gh.api("GET", f"/repos/{REPO}/commits/main/check-runs", token=contents).status == 403
+    assert gh.api("GET", f"/repos/{REPO}/commits/main/status", token=contents).status == 403
+    secret = base64.b64encode(f"x-access-token:{pulls}".encode()).decode()
+    fetch = {"authorization": f"Basic {secret}", "git-protocol": "version=2"}
+    fetched = gh.client.request("POST", f"/{REPO}.git/git-upload-pack", b"0000", fetch)
+    assert fetched.status == 404  # a Git fetch needs `contents` too
+
+
 def test_a_commit_of_the_app_without_author_is_signed_by_github_and_with_one_unsigned(gh: Any) -> None:
     token = token_of(gh)
     head = gh.get(f"/repos/{REPO}/git/ref/heads/main", token=token)["object"]["sha"]

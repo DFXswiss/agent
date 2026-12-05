@@ -298,6 +298,11 @@ class Token:
         """Whether this installation token holds `permission` at ``write``."""
         return (self.permissions or {}).get(permission) == "write"
 
+    def reads(self, permission: str) -> bool:
+        """Whether this installation token holds `permission` at ``read`` or ``write`` (``metadata`` always: GitHub
+        grants every installation token the repository metadata)."""
+        return permission == "metadata" or (self.permissions or {}).get(permission) in PERMISSION_LEVELS
+
     def can_write(self, repo: Repo) -> bool:
         """Whether this personal access token may write to `repo` (classic tokens: scope ``repo``, or
         ``public_repo`` for a public repository; an installation token: ``contents: write``)."""

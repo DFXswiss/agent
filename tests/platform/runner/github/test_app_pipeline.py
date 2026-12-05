@@ -276,7 +276,8 @@ def test_a_commit_of_the_app_with_another_author_or_unsigned_is_refused(
     async def body(r: R10) -> None:
         kit = Kit(r)
         company = await kit.company()
-        other = kit.hub.add(identity_body(login="other-user", user_id=102, token=OTHER_TOKEN), owner=ORG_A, kind="org")
+        operator = identity_body(login="other-user", user_id=102, token=OTHER_TOKEN, source="operator")
+        other = kit.hub.add(operator, owner=ORG_A, kind="org")  # another company record that acts (ADR-681 §7)
         sid = await kit.started()
         await kit.checkout(sid)
         kit.change(sid)

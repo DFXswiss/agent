@@ -407,9 +407,10 @@ async def _person(
             named, key = people.login_of(body), isinstance(body.get("signing_key"), dict)
             operator_token = body.get("source") == "operator"
             company_app = identity.company_app(body, str(data["identity_kind"]))
+            acts = identity.valid_body(body, str(data["identity_kind"]))  # a person's token as company account: no
     except ops.NotConnected:
         raise _unavailable() from None
-    if named is None:
+    if named is None or not acts:
         raise _unavailable()
     # the account behind the token (the acting identity was checked by the resolution, remembered per version)
     await identity.check_account(request.context, request.operation, data, version)
@@ -453,6 +454,8 @@ async def _keyed(request: PrecheckRequest, data: Mapping[str, Any], account: int
             named = people.login_of(body)
             if named is None or named[0] != account or not isinstance(body.get("signing_key"), dict):
                 return False
+            if not identity.valid_body(body, str(data["identity_kind"])):  # a person's token as company account
+                return False  # (ADR-681 section 7) lends no key: only the operator's account of an organization does
         await identity.check_account(request.context, request.operation, data, version)
     except (ops.NotConnected, CheckFailed):
         return False

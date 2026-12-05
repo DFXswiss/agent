@@ -92,8 +92,13 @@ def double_commit(github: GitHub, sha: str) -> Any:
 
 
 def bot_body(**extra: Any) -> dict[str, Any]:
-    """The body of the company account `octo-bot`."""
-    return identity_body(login="octo-bot", user_id=103, token=BOT_TOKEN, **extra)
+    """The body of the company account `octo-bot`: a token of an organization acts only as the operator's account
+    (`source:"operator"`, ADR-681 section 7), so that is its default; `source=None` leaves the source out (a person's
+    token stored as a company account, which no longer acts)."""
+    fields = {"source": "operator", **extra}
+    return identity_body(
+        login="octo-bot", user_id=103, token=BOT_TOKEN, **{k: v for k, v in fields.items() if v is not None}
+    )
 
 
 def test_own_account_with_two_co_authors(store_dsn: str, start_github: Any, tmp_path: Path) -> None:
@@ -348,10 +353,10 @@ def test_a_key_of_the_same_account_signs_when_the_committer_record_has_none(
     async def body(r: R10) -> None:
         kit = Kit(r)
         await kit.key(ORG_A)
-        other = identity_body(login="octo-bot", user_id=103, token=BOT_TOKEN, signing_key=signing_key())
+        other = bot_body(signing_key=signing_key())  # an organization's token acts as the operator's (ADR-681 §7)
         bot = kit.hub.add(other, owner=ORG_A, kind="org")
         # claims the committer's account, but its token is another account's at GitHub (`identity.check_account`)
-        claimed = identity_body(user_id=101, token=BOT_TOKEN, signing_key=signing_key())
+        claimed = identity_body(user_id=101, token=BOT_TOKEN, signing_key=signing_key(), source="operator")
         kit.hub.add(claimed, owner=ORG_A, kind="org")
         sid = await r.session()
         await choose(kit.env.pool, enabled=[], session_id=sid, task_id=TASK)  # octo-bot may not act: no preference
@@ -359,7 +364,9 @@ def test_a_key_of_the_same_account_signs_when_the_committer_record_has_none(
         kit.change(sid)
         op = await r.run(sid, "github.commit", COMMIT)
         assert refused(op) == "identity_unavailable"  # only another account has a key: refused, never unsigned
-        keyed = kit.hub.add(identity_body(signing_key=signing_key()), owner=ORG_A, kind="org")
+        keyed = kit.hub.add(identity_body(signing_key=signing_key(), source="operator"), owner=ORG_A, kind="org")
+        # a person's token stored as a company record of the same account lends no key (ADR-681 section 7)
+        kit.hub.add(identity_body(signing_key=signing_key()), owner=ORG_A, kind="org")
         kit.change(sid)
         op = await r.run(sid, "github.commit", COMMIT)
         assert op.state == "succeeded", op.answer
@@ -406,7 +413,7 @@ def test_the_own_primary_key_signs_for_a_named_record_of_the_same_account(
         kit = Kit(r)
         await kit.key(ORG_A)
         await kit.legacy(ALICE, "alice", identity_body(token=TOKEN, signing_key=signing_key()))
-        unkeyed = kit.hub.add(identity_body(), owner=ORG_A, kind="org")
+        unkeyed = kit.hub.add(identity_body(source="operator"), owner=ORG_A, kind="org")
         sid = await r.session()
         await kit.prompts(sid, ALICE)
         await kit.checkout(sid)
@@ -437,6 +444,7 @@ def test_every_refusal_of_the_commit_identity(store_dsn: str, start_github: Any,
         kit.hub.refusals[pid("hidden")] = (403, {"error": "forbidden"})
         keyed_bot = kit.hub.add(bot_body(signing_key=signing_key(BOT_SEED)), owner=ORG_A, kind="org")
         plain_bot = kit.hub.add(bot_body(), owner=ORG_A, kind="org")
+        person_token = kit.hub.add(bot_body(source=None), owner=ORG_A, kind="org")  # no company account (ADR-681)
         await kit.key(ALICE)
         second = kit.hub.add(identity_body(token=TOKEN), owner=ALICE)
         sid = await r.session()
@@ -449,6 +457,7 @@ def test_every_refusal_of_the_commit_identity(store_dsn: str, start_github: Any,
             ({"committer": pid("gone")}, "identity_unavailable", None),
             ({"author": by_member}, "identity_unavailable", None),
             ({"author": no_login}, "identity_unavailable", None),
+            ({"author": person_token}, "identity_unavailable", commit.UNAVAILABLE),  # a person's token as company
             ({"committer": no_key}, "identity_unavailable", None),
             ({"co_authors": [pid("zed")]}, "identity_forbidden", None),  # never instructed the task
             ({"co_authors": [BOB]}, "identity_unavailable", commit.NO_COAUTHOR),  # no own primary identity here

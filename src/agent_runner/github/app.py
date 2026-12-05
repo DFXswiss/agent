@@ -22,7 +22,11 @@ never written, logged or passed on):
   `repositories: [<name>]` and `permissions` - the permissions the operation's type needs (`wanted`, ADR-681 section 2)
   narrowed to what the installation grants (`narrowed`: a level the installation lacks is left out, so GitHub's own
   `403 Resource not accessible by integration` names the missing right instead of a refused minting). It is renewed
-  `TOKEN_MARGIN_S` (5 minutes) before its `expires_at`; a `401` of a request drops it (`AppTokens.drop`).
+  `TOKEN_MARGIN_S` (5 minutes) before its `expires_at`; a `401` of a request drops it (`AppTokens.drop`). GitHub's
+  refusals of a mint are told apart (`refusal`): the installation is gone or does not reach the repository (`404`, or
+  `422` "... not accessible to the parent installation") or does not grant the permissions (`422` "... not granted to
+  this installation"); either drops the kept installation and permissions (`AppTokens.forget`) and the mint is tried
+  once more with fresh ones. A listed installation GitHub answers `404` for is `NotInstalled` as well.
 - a use without a repository takes the first installation of the record, else the first of `GET /app/installations`,
   with the read permissions and no repository narrowing; `github.list_repositories` reads every installation
   (`AppTokens.every`: the record's `installations` and `GET /app/installations`, once each) with such a token of each
@@ -324,7 +328,12 @@ class AppTokens:
         owner = repo.split("/", 1)[0]
         listed = app.installation_of(owner)
         if listed is not None:
-            return listed, await self._granted(jwt, app, listed, now)
+            try:
+                return listed, await self._granted(jwt, app, listed, now)
+            except GitHubError as error:
+                if error.kind == "not_found":  # the record names an installation that is gone (uninstalled)
+                    raise NotInstalled(repo, app.slug) from None
+                raise
         key = (app.app_id, repo.lower())
         cached = self.repos.get(key)
         if cached is not None and cached[2] > now:
@@ -383,28 +392,65 @@ class AppTokens:
     ) -> Grant:
         """An installation token for the scope (module docstring); a scope without repository reads with the token of
         `installation` (default: the first one, `first`). The JWT client is only used when one must be minted or an
-        installation looked up; uses of one token key wait for each other (`locks`), no other use does."""
-        if scope.repo is None:
-            number = installation if installation is not None else await self.first(jwt, app)
-            permissions, repositories = dict(READ), None
-        else:
-            number, granted = await self.installation(jwt, app, scope.repo, now)
-            permissions = narrowed(wanted(scope.type, scope.extra), granted)
-            repositories = [scope.repo.split("/", 1)[1]]
-        name = None if repositories is None else repositories[0].lower()
-        key = (app.app_id, number, name, tuple(sorted(permissions.items())))
-        async with self.locks.setdefault(key, asyncio.Lock()):
-            cached = self.tokens.get(key)
-            if cached is not None and cached[1] - TOKEN_MARGIN_S > now:
-                return Grant(number, cached[0], cached[1])
-            try:
-                token, until = await mint(jwt, number, repositories=repositories, permissions=permissions)
-            except GitHubError as error:
-                if error.kind in ("not_found", "unprocessable") and scope.repo is not None:
+        installation looked up; uses of one token key wait for each other (`locks`), no other use does.
+
+        A refusal of the mint for a repository (`refusal`: the installation is gone or no longer reaches the
+        repository, or no longer grants the permissions read from it) drops the kept installation and permissions of
+        the repository (`forget`) and tries once more with fresh ones; refused again, the repository is `NotInstalled`
+        - or GitHub's refusal of the permissions is passed on."""
+        for again in (False, True):
+            if scope.repo is None:
+                number = installation if installation is not None else await self.first(jwt, app)
+                permissions, repositories = dict(READ), None
+            else:
+                number, granted = await self.installation(jwt, app, scope.repo, now)
+                permissions = narrowed(wanted(scope.type, scope.extra), granted)
+                repositories = [scope.repo.split("/", 1)[1]]
+            name = None if repositories is None else repositories[0].lower()
+            key = (app.app_id, number, name, tuple(sorted(permissions.items())))
+            async with self.locks.setdefault(key, asyncio.Lock()):
+                cached = self.tokens.get(key)
+                if cached is not None and cached[1] - TOKEN_MARGIN_S > now:
+                    return Grant(number, cached[0], cached[1])
+                try:
+                    token, until = await mint(jwt, number, repositories=repositories, permissions=permissions)
+                except GitHubError as error:
+                    kind = refusal(error)
+                    if scope.repo is None or kind is None:
+                        raise
+                    self.forget(app, number, scope.repo)
+                    if not again:
+                        continue
+                    if kind == REFUSED_PERMISSIONS:
+                        raise
                     raise NotInstalled(scope.repo, app.slug) from None
-                raise
-            self.tokens[key] = (token, until)
-            return Grant(number, token, until)
+                self.tokens[key] = (token, until)
+                return Grant(number, token, until)
+        raise AssertionError("unreachable: the second attempt returns or raises")  # pragma: no cover
+
+    def forget(self, app: App, number: int, repo: str) -> None:
+        """Drop the kept installation of `repo` and the kept permissions of installation `number`."""
+        self.repos.pop((app.app_id, repo.lower()), None)
+        self.granted.pop((app.app_id, number), None)
+
+
+REFUSED_REPOSITORY = "repository"
+REFUSED_PERMISSIONS = "permissions"
+NOT_ACCESSIBLE = "not accessible to the parent installation"
+NOT_GRANTED = "permissions requested are not granted"
+
+
+def refusal(error: GitHubError) -> str | None:
+    """What GitHub refused when minting a token for a repository: `REFUSED_REPOSITORY` (`404`: the installation is
+    gone; `422` "There is at least one repository that does not exist or is not accessible to the parent
+    installation."), `REFUSED_PERMISSIONS` (`422` "The permissions requested are not granted to this installation."),
+    None for any other failure."""
+    message = error.message.lower()
+    if error.kind == "not_found" or (error.kind == "unprocessable" and NOT_ACCESSIBLE in message):
+        return REFUSED_REPOSITORY
+    if error.kind == "unprocessable" and NOT_GRANTED in message:
+        return REFUSED_PERMISSIONS
+    return None
 
 
 def _installation(answer: GitHubResponse) -> tuple[int, dict[str, Any]]:

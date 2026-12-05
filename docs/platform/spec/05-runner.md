@@ -2287,7 +2287,11 @@ when it holds the same GitHub account (`user_id`), creates the primary record wh
 record (`PUT /v1/device/github-identities/{id}`). With `org_id` (only accepted by the hub from an admin of that
 organization; the device checks the admin role in the verified log again) the flow runs as for a user, but the device
 stores nothing: the final answer `{step:"done", …, body}` – end-to-end encrypted to the requesting admin – carries the
-credential body, which the admin's client seals under the org key, signs and stores. On a platform device with
+credential body. The agent tool stores only a body with `source:"operator"` (the operator's account of ADR-078
+section 7, below), sealed under the org key and signed; it refuses any other token (`github_app_refused`, reason
+`token_company`, nothing stored), and the browser stores none. The company account of a team organization is its
+GitHub App (ADR-681, `agent-platform github connect --app-id`); a person's token stored as a company record does not
+act (`github.identity.valid_body`). On a platform device with
 `OPERATOR_GITHUB_ORG` (requires `OPERATOR_GITHUB_TOKEN_FILE`; platform devices only, `config_invalid` otherwise) an
 admin's `github.connect` for that organization takes the operator's token (`source:"operator"`) instead of the device
 flow; copies for the users of `OPERATOR_GITHUB_USERS` are stored with `source:"operator"` too, and every change of that

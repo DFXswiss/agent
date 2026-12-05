@@ -316,6 +316,30 @@ WRITE_PERMISSIONS = {
     "create_issue": "issues",
     "update_issue": "issues",
 }
+READ_PERMISSIONS: dict[str, tuple[str, ...]] = {
+    "repository": ("metadata",),
+    "list_forks": ("metadata",),
+    "commit": ("contents",),
+    "tarball": ("contents",),
+    "contents": ("contents",),
+    "get_ref": ("contents",),
+    "get_blob": ("contents",),
+    "get_tree": ("contents",),
+    "get_commit": ("contents",),
+    "compare": ("contents",),
+    "list_pulls": ("pull_requests",),
+    "get_pull": ("pull_requests",),
+    "pull_files": ("pull_requests",),
+    "pull_commits": ("pull_requests",),
+    "list_reviews": ("pull_requests",),
+    "list_issues": ("issues",),
+    "get_issue": ("issues", "pull_requests"),
+    "list_comments": ("issues", "pull_requests"),
+    "list_check_runs": ("checks",),
+    "combined_status": ("statuses",),
+}
+"""Which installation permission a read route needs at ``read`` or more (ADR-681; one of them where GitHub takes
+either: an issue route also serves a pull request); ``metadata`` every installation token holds."""
 SIGNING_SCOPES = ("read:ssh_signing_key", "write:ssh_signing_key", "admin:ssh_signing_key")
 """The classic scopes of SSH signing keys, each including the ones before it."""
 JWT_ROUTES = frozenset({"app", "app_installations", "app_installation", "app_access_token", "repo_installation"})
@@ -971,6 +995,9 @@ class _Handler(DoubleHandler):
                 raise not_found()
             if needed is not None and not token.grants(needed):
                 raise Reply(403, render.error_body(403, NOT_BY_INTEGRATION))
+            readable = READ_PERMISSIONS.get(call.route.name, ())
+            if needed is None and readable and not any(token.reads(name) for name in readable):
+                raise Reply(403, render.error_body(403, NOT_BY_INTEGRATION))
             return
         self._check_policies(token, owner, repo, needed is not None)
         read_only = repo is not None and needed == "contents" and repo.key in call.the_user.readonly
@@ -1412,7 +1439,7 @@ class _Handler(DoubleHandler):
             challenge = (("www-authenticate", 'Basic realm="GitHub"'),)
             raise Reply(401, render.error_body(401, "Authentication failed"), challenge)
         reached = found.reaches(repo) if found.kind != "app" else world.installation_for(user, repo) is not None
-        if not reached:
+        if not reached or (found.kind == "installation" and not found.reads("contents")):
             raise Reply(404, render.error_body(404, "Repository not found."))
 
     # --- refs -----------------------------------------------------------------------------------------

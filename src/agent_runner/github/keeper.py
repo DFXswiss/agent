@@ -146,6 +146,7 @@ from agent_runner.crypto.ids import uuid7
 from agent_runner.errors import RunnerError
 from agent_runner.github import (
     checkout,
+    commit,
     gitobj,
     identity,
     keeper_migrations,
@@ -487,21 +488,35 @@ class Signer:
     name: str
     email: str
     seed: bytes | None
+    co_authors: tuple[dict[str, str], ...] = ()
+    """The `Co-authored-by` trailers of an App's merge commit: the acting person, as `github.commit` names them."""
+
+
+async def _person(env: SessionEnv, operation: Any, account: int) -> tuple[dict[str, str], ...]:
+    """The acting person (the stand-in's `actor_id`) as the trailer of an App's merge commit, by that person's own
+    primary identity (`people.account`, ADR-113 section 3 as ADR-681 section 4 takes it over); none without one, or
+    when it is the committing account."""
+    found = await people.account(env.context, str(operation.actor_id))
+    if found is None or found[0] == account:
+        return ()
+    return ({"name": found[1], "email": signing.noreply(*found)},)
 
 
 async def signer_of(env: SessionEnv, operation: Any, data: Mapping[str, Any]) -> Signer | None:
     """The resolved identity's login, noreply address and signing seed (no seed for a company record's App: GitHub
-    signs); None when it holds no usable key (the keeper then never merges itself: `behind`)."""
+    signs, and the acting person is its co-author, `_person`); None when it holds no usable key (the keeper then never
+    merges itself: `behind`)."""
     try:
         async with ops.identity_body(env.context, operation, data) as body:
             named, key = people.login_of(body), body.get("signing_key")
-            if named is not None and identity.company_app(body, str(data.get("identity_kind"))):
-                return Signer(named[1], signing.noreply(*named), None)
-            if named is None or not isinstance(key, dict):
+            app_record = named is not None and identity.company_app(body, str(data.get("identity_kind")))
+            if named is None or not (app_record or isinstance(key, dict)):
                 return None
-            seed = b64u_decode(key.get("seed"), signing.SEED_BYTES)
+            seed = None if app_record else b64u_decode(key.get("seed"), signing.SEED_BYTES)
     except (ops.NotConnected, CryptoError):
         return None
+    if seed is None:  # a company account's App
+        return Signer(named[1], signing.noreply(*named), None, await _person(env, operation, named[0]))
     return Signer(named[1], signing.noreply(*named), seed)
 
 
@@ -528,11 +543,13 @@ async def merge_commit(
     message = MESSAGE.format(base=pull.base_ref, branch=pull.branch) + (f"\n\n{migrations}" if migrations else "")
     parents = [pull.head_sha, pull.base_sha]
     created: dict[str, Any] = {"message": message, "tree": expected, "parents": parents}
-    if signer.seed is not None:
+    if signer.seed is None:  # a company account's App: the acting person as co-author (`commit.full_message`)
+        created["message"] = commit.full_message(message, signer.co_authors)
+    else:
         person = signing.Person(signer.name, signer.email, int(client.wall()))
         text = signing.commit_text(expected, parents, person, person, message)
         created |= {"author": person.api(), "committer": person.api(), "signature": signing.sign(signer.seed, text)}
-    # else a company account's App: no author, committer or signature, so GitHub signs it as the bot (ADR-681)
+    # an App's commit carries no author, committer or signature, so GitHub signs it as the bot (ADR-681)
     answer = await client.request("POST", f"/repos/{repo}/git/commits", body=created)
     return ops.text(ops.obj(answer.data).get("sha"), ops.SHA_RE)
 

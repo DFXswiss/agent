@@ -207,7 +207,8 @@ def test_a_writer_reads_with_the_resolved_identity_a_reader_with_the_own_primary
         # alice's primary record is `other-user` (no access to octo-org/hello); the company record is octo-user's
         await legacy(env, token=OTHER_TOKEN, login="other-user", user_id=102)
         await env.add_ck(owner=ORG_A)
-        company = hub.add(identity_body(login="octo-org"), owner=ORG_A, kind="org")
+        # a token of an organization acts as the operator's account (ADR-681 section 7)
+        company = hub.add(identity_body(login="octo-org", source="operator"), owner=ORG_A, kind="org")
         await choose(env.pool, defaults=[("wg", WG_A, company), ("wg", WG_ONE, company)])
         # alice writes the default workgroup: the workgroup's default
         writer = await ask(env, request((REPO, 1)))

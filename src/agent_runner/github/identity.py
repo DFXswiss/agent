@@ -61,10 +61,13 @@ identity's token must name the GitHub account the record says (`user_id`); anoth
 (`CHECKED`), so a record is asked once per version. A company record in the App form (ADR-681 section 2) is checked
 with `GET /app` and its JWT instead, which must name the record's `app_id` (`OTHER_APP` otherwise).
 
-**GitHub App** (ADR-681): a body acts when it holds a valid token or is the App form of a record owned by an
-organization (`valid_body`, `company_app`); a person's record in the App form never opens (`credentials.acting`). An
-App record counts as a signer of its commits (`keyed`: GitHub signs them, FIX-03), and it may write a repository when
-its installation of that repository grants `contents: write` (`may_write`, `app_writes`).
+**GitHub App** (ADR-681): a person's record acts with a valid token; a record owned by an organization acts only in
+the App form or as the operator's account (a token with `source:"operator"`) - a person's token stored as a company
+account does not act (section 7: as an explicit choice it is `github_not_connected` like a record that does not open,
+as a default it holds the operation) (`valid_body`, `company_app`); a person's record in the App form never opens
+(`credentials.acting`). An App record counts as a signer of its commits (`keyed`: GitHub signs them, FIX-03; a
+company record's token signs nothing), and it may write a repository when its installation of that repository grants
+`contents: write` (`may_write`, `app_writes`).
 
 The result (`Resolved.data()`, kept in the pre-check data) names the identity (`github_identity`, its owner and kind,
 whether it is H's primary record) and H (`acting_user`); the executors open exactly that record
@@ -284,8 +287,12 @@ def company_app(body: Mapping[str, Any], owner_kind: str) -> bool:
 
 
 def valid_body(body: Mapping[str, Any], owner_kind: str) -> bool:
-    """The body can act: a valid token, or the App form of a company record (`company_app`)."""
-    return valid_token(body) or company_app(body, owner_kind)
+    """The body can act (ADR-681 section 7): a person's record with a valid token; a record owned by an organization
+    only as its GitHub App (`company_app`) or as the operator's account (a valid token with `source:"operator"`,
+    ADR-078 section 7) - a person's token stored as a company account no longer acts."""
+    if owner_kind == ORG:
+        return company_app(body, owner_kind) or (valid_token(body) and body.get("source") == "operator")
+    return valid_token(body)
 
 
 async def opens(context: Any, operation: Any, found: Identity, *, operator: bool = False) -> bool:
@@ -417,7 +424,9 @@ async def keyed(context: Any, operation: Any, session: Any, book: OrgBook, *, li
             async with acting.opened_identity(context, operation, found) as body:
                 named = people.login_of(body)
                 # an App record signs through GitHub (ADR-681 section 4): it counts as a signer of its commits
-                signer = isinstance(body.get("signing_key"), dict) and valid_token(body)
+                # a company record signs only as its App: a token there acts only as the operator's account, which
+                # is no signer of this list (ADR-681 section 7, `valid_body`)
+                signer = isinstance(body.get("signing_key"), dict) and valid_token(body) and found.owner_kind != ORG
                 key = signer or company_app(body, found.owner_kind)
                 copy = body.get("source") == "operator"
         except CredentialUnavailable:
