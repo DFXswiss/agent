@@ -53,8 +53,9 @@ def test_company_accounts_accept_the_bot_login_of_a_github_app() -> None:
     )
     assert config["company_accounts"] == ["acme-agent[bot]", "acme-bot"]
     assert company_accounts(config) == frozenset({"acme-agent[bot]", "acme-bot"})
+    with pytest.raises(PrGuardConfigError, match=r"duplicate login 'ACME-AGENT\[bot\]'"):
+        load_pr_guard_config(json.dumps({**BASE, "company_accounts": ["acme-agent[bot]", "ACME-AGENT[bot]"]}))
     for broken in (
-        ["acme-agent[bot]", "ACME-AGENT[bot]"],
         ["[bot]"],
         ["-acme[bot]"],
         ["acme--agent[bot]"],
