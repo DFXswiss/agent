@@ -799,6 +799,42 @@ def test_a_turn_end_belongs_to_its_instruction_by_the_childs_own_order(rig: Rig)
     run(rig, body)
 
 
+def test_the_tick_closes_every_open_turn_oldest_first_when_the_channels_arrive_out_of_order(rig: Rig) -> None:
+    """Review of #675: the hub's listing (the acceptance of a later instruction) and the inbox (the child's marks and
+    ends) are two channels. When the later instruction is accepted before a tick saw the end of the earlier turn, and
+    the events arrive out of their order, each delivered instruction with a `Stop` above its own mark is still closed
+    and pinged, oldest first (as `turns.Turns.ping_earlier` for a local child)."""
+
+    async def body(env: Any) -> None:
+        found = await setup(env)
+        events = Events(found)
+        parent, child, request = await placed_elsewhere(found)
+        state(found, remote_children=[listed(child, parent)])
+        # the hub lists the next instruction accepted before any tick ran: the request's turn is still open here
+        op_id, task = await _instruct(found, parent, child)
+        await until(lambda: bool(found.env.clock.sleeps), "the wait for the acceptance")
+        state(found, remote_children=[listed(child, parent, accepted=[op_id])])
+        await task
+        # the inbox brings the second turn first - its end before its mark - and the end of the first turn last
+        await events.hook(child, "Stop", seq=13)
+        await events.mark(child, op_id, seq=12)
+        await events.mark(child, request, seq=10)
+        await events.hook(child, "Stop", seq=11)
+        await found.controller.remote.tick()
+        assert [p.ping_id for p in found.pinged] == [turns.ping_id(child, request), turns.ping_id(child, op_id)]
+        async with env.pool.connection() as conn:
+            first, second = await instructions.get(conn, request), await instructions.get(conn, op_id)
+        assert first is not None
+        assert second is not None
+        assert first.ended_at is not None
+        assert second.ended_at is not None
+        # nothing is pinged twice
+        await found.controller.remote.tick()
+        assert len(found.pinged) == 2
+
+    run(rig, body)
+
+
 def test_the_tick_waits_for_a_handed_over_instruction_and_an_older_hub_lists_no_state(rig: Rig) -> None:
     async def body(env: Any) -> None:
         found = await setup(env)

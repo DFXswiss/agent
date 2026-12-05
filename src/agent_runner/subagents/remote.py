@@ -86,7 +86,8 @@ PARAM_TYPES = frozenset({REQUEST, INSTRUCT})
 MARK = "session.status"
 """The kind of the mark with which the child's device names the instruction a turn of a placed child began with
 (`mark_accepted`): `{state: "working", reason: "instruction_accepted", details: {instruction_id}}`, in the child's own
-event order (the existing body of `session.status`; the web shows no row for a `working` status)."""
+event order (the existing body of `session.status`; the chat of the web shows no row for it,
+`web/src/core/chat/timeline.ts` `INSTRUCTION_MARK`)."""
 MARK_REASON = "instruction_accepted"
 EVENT_KINDS = frozenset({"session.output", "session.hook", MARK})
 TURN_ENDS = frozenset({"Stop", "StopFailure"})
@@ -490,17 +491,18 @@ class Remote:
         self.c.wake()
 
     async def tick(self) -> None:
-        """On the child's device the jobs of the children placed here (`report_jobs`); on the parent's device the end
-        of a remote child's turn after its newest handed-over instruction was handed over: that instruction's turn
-        ended and the parent is pinged once per daemon (module docstring)."""
+        """On the child's device the jobs of the children placed here (`report_jobs`); on the parent's device every
+        handed-over instruction of a remote child whose turn is still open and has a `Stop`/`StopFailure` above its own
+        mark (`turn_end_of`), oldest first: that instruction's turn ended and the parent is pinged once per daemon and
+        instruction (module docstring). Not only the newest: the child's device may have accepted a later instruction
+        before this device saw the end of an earlier turn - the hub's listing and the inbox are two channels - and each
+        turn is closed and pinged on its own, as `turns.Turns.ping_earlier` does for a local child."""
         await self.report_jobs()
         async with store_session(self.env.db) as conn:
-            running = await live(conn)
-            newest = await instructions.newest_delivered(conn, [child.session_id for child in running])
-        for child in running:
-            found = newest.get(child.session_id)
-            if found is None or found.ended_at is not None:
-                continue
+            running = {child.session_id: child for child in await live(conn)}
+            pending = await instructions.open_delivered(conn, list(running))
+        for found in pending:
+            child = running[found.child_session_id]
             assert found.delivered_at is not None
             async with self.env.transaction() as conn:
                 ended = await turn_end_of(conn, child.session_id, found.operation_id)

@@ -36,7 +36,7 @@ from uuid import UUID
 import psycopg
 
 from agent_hub.errors import HubError
-from agent_hub.outbox.base import ItemContext, moment, session_on_device
+from agent_hub.outbox.base import ItemContext
 from agent_hub.outbox.bodies import ChildPromptBody
 from agent_hub.sessions.derive import FINAL, STOPPING
 from agent_hub.sessions.taskstate import HUB, TaskRow, lock_task
@@ -197,8 +197,9 @@ def _stop(connection: Connection, task: TaskRow, child: SessionRow, now: datetim
 
 
 def handle(item: ItemContext, body: ChildPromptBody) -> None:
-    """The outbox item `child_prompt` (module docstring)."""
-    moment(body.at)
+    """The outbox item `child_prompt` (module docstring), after the base handler: it already checked the device time
+    and the pushing device - for `routed` the device of the operation's session, for `accepted` and `refused` the
+    device of the child (`agent_hub.outbox.handlers_child_prompt.handle`) - so this extension checks neither again."""
     if body.step == "routed":
         _routed(item, body)
     else:
@@ -208,16 +209,14 @@ def handle(item: ItemContext, body: ChildPromptBody) -> None:
 def _routed(item: ItemContext, body: ChildPromptBody) -> None:
     connection = item.connection
     row = connection.execute(
-        "SELECT o.type, o.task_id, p.device_id, c.parent_session_id = o.session_id, c.device_id = p.device_id, o.state"
+        "SELECT o.type, o.task_id, c.parent_session_id = o.session_id, c.device_id = p.device_id, o.state"
         " FROM hub.operation o JOIN hub.session p ON p.id = o.session_id JOIN hub.session c ON c.id = %s"
         " WHERE o.id = %s",
         (body.session_id, body.operation_id),
     ).fetchone()
-    if row is None:
-        raise HubError("not_found")
-    op_type, task_id, parent_device, own_child, same_device, op_state = row
-    if parent_device != item.device or not own_child:
-        raise HubError("forbidden")
+    op_type, task_id, own_child, same_device, op_state = cast(tuple[Any, ...], row)  # the base handler found both
+    if not own_child:
+        raise HubError("forbidden")  # the parent's device routes only for a child of the operation's session
     if op_type not in ROUTED or same_device or op_state not in LIVE:
         raise HubError("request_invalid")  # another type, a local child, or an operation refused or ended
     task = cast(TaskRow, lock_task(connection, task_id))
@@ -240,7 +239,7 @@ def _routed(item: ItemContext, body: ChildPromptBody) -> None:
 
 def _answered(item: ItemContext, body: ChildPromptBody) -> None:
     """Step `accepted` or `refused` of the child's device: the first answer of an instruction counts."""
-    _org, _wg, _task, session_id = session_on_device(item, body.session_id)
+    session_id = body.session_id
     refused = body.code if body.step == "refused" else None
     row = item.connection.execute(
         "UPDATE hub.child_prompt SET accepted_at = CASE WHEN refusal IS NULL AND %s::text IS NULL"

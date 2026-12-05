@@ -7,7 +7,8 @@
 //   renders the kinds it has a chat-item renderer for (`prompt`, `session.*`, `operation.*`, `workvm.*`, `test.run`,
 //   `browser.state`); of the `workvm.run` items of one job, the `test.run` items of one run and the `browser.state`
 //   items of one browser session only the latest is kept
-//   (the final one replaces the running one, `workvm.ts`);
+//   (the final one replaces the running one, `workvm.ts`); a `session.status` with the reason `instruction_accepted`
+//   (the turn mark of a subagent on another device, ADR-631 section 7) is never shown, also not in the full view;
 // - unverifiable events whose (unchecked) header names the task, as neutral rows with the code – never as content,
 //   never dropped; pending and locked events appear once the reader settled them;
 // - `session.status` system rows for the session transitions `suspended`, `stopped` and `failed` and a row when the
@@ -102,10 +103,21 @@ function timeOr(value: unknown, fallback: number): number {
 
 const isDeny = (body: unknown): boolean => isRecord(body) && body.decision === 'deny';
 
+/**
+ * The reason of the mark with which the device of a subagent placed on another device than its parent names the
+ * instruction a turn began with (ADR-631 section 7, `agent_runner.subagents.remote.MARK`): a `session.status` of the
+ * state `working` that only orders the turn ends, never a row of the chat.
+ */
+export const INSTRUCTION_MARK = 'instruction_accepted';
+
+const isMark = (kind: string, body: unknown): boolean =>
+  kind === 'session.status' && isRecord(body) && body.reason === INSTRUCTION_MARK;
+
 function eventItem(entry: EventEntry, nodes: ReadonlyMap<string, SessionNode>, full: boolean): TimelineItem | null {
   const header = entry.header!;
   const kind = header.kind as string;
   if (HIDDEN_KINDS.has(kind) || (kind === 'session.hook' && !full && !isDeny(entry.body))) return null;
+  if (isMark(kind, entry.body)) return null;
   const session = typeof header.session === 'string' && header.session !== '' ? header.session : null;
   const node = session === null ? undefined : nodes.get(session);
   return {
