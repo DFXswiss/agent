@@ -6,7 +6,7 @@ any check or registration - the hub never knows it, the session gets a retryable
 from __future__ import annotations
 
 from agent_runner.operations.extensions import OperationContext, OperationFailed, known_code
-from agent_runner.sessions.moving import MOVING, moves_of
+from agent_runner.sessions.moving import ATTRIBUTE, MOVING, mark, moves_of
 
 from ..reconcile.rig import Env, Rig
 from ..sessions.kit import TASK
@@ -70,6 +70,34 @@ def test_an_operation_recorded_before_the_gate_closed_is_refused_when_the_pipeli
         await k.pipeline.process(left)
         assert (await k.op(left)).state == "expired"
         assert (await k.run(sid, "task.set_title", {"title": "z"})).state == "succeeded"
+
+    run(rig, body)
+
+
+def test_after_a_restart_an_operation_of_a_session_released_here_is_still_not_registered(rig: Rig) -> None:
+    """Review 1 of 2c620db0: the journal's refusal lives in memory only. The operation of a main session released here
+    (`stopping` with its mark) is recorded, the daemon restarts (`Moves` empty), then the pipeline takes it up: it
+    reads the mark from the store and ends it unregistered. A session stopping for another reason (no mark) is
+    registered and runs as before."""
+
+    async def body(env: Env) -> None:
+        k = await setup(env, executors={"task.set_title": lambda _ctx: _ok()})
+        released, stopped = await k.session(1), await k.session(2)
+        async with env.pool.connection() as conn:
+            await conn.execute(
+                "UPDATE runner.session SET state = 'stopping' WHERE id = ANY(%s::uuid[])", ([released, stopped],)
+            )
+            await mark(conn, released, TASK)
+        refused = await k.request(released, "task.set_title", {"title": "x"})
+        other = await k.request(stopped, "task.set_title", {"title": "y"})
+        delattr(env.context, ATTRIBUTE)  # the daemon restarts: memory is gone, the store stays
+        await k.pipeline.process(refused)
+        await k.pipeline.process(other)
+        op = await k.op(refused)
+        assert (op.state, op.registration, op.answer is not None) == ("expired", None, True)
+        assert op.id in moves_of(env.context).refused
+        assert (await k.op(other)).state == "succeeded"
+        assert k.hub.requests != []  # only the other one was registered
 
     run(rig, body)
 
