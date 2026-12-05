@@ -82,7 +82,7 @@ An organization whose verified log the runner has not loaded counts as private (
 > guide), and `github connect --org` without `--app-id` stores only the operator's account and refuses any other token
 > (`github_app_refused`, reason `token_company`). Enablement and defaults stay as above; in a workgroup where the App is enabled and the default, every
 > `github.*` type acts as `<slug>[bot]`, and a default that cannot be read holds the operation instead of falling back
-> to the person's own account. Setup: [docs/github-app-company-identity.md](../../github-app-company-identity.md).
+> to the person's own account. Setup: `docs/github-app-company-identity.md`.
 
 ### 3. A commit of a company account
 When the author or the committer of `github.commit` is a company record:

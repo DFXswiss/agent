@@ -155,7 +155,7 @@ with it is the bot's.
   work.
 - A repository the App is not installed on cannot be written as the company; the operation names the installation as
   the next step.
-- The setup guide is [docs/github-app-company-identity.md](../../github-app-company-identity.md).
+- The setup guide is `docs/github-app-company-identity.md`.
 
 ## Alternatives considered
 - A machine user account: a user account with a long-lived token, rejected by the owner.
