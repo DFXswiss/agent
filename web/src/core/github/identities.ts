@@ -14,8 +14,9 @@
 //   browser stored the record in this sign-in, `knownLogins`); one whose newest version a revoked agent wrote (ADR-082
 //   section 9.14: a new pairing superseded the admin's agent) is marked `revokedAuthor`: the devices refuse it, so it
 //   is offered to no task, and the organization's GitHub screen says "not verifiable" with the reconnect into the same
-//   record. The result goes to the `githubIdentities` slice; the single connection of before (`connection.ts`) stays
-//   the primary record.
+//   record. A company record that holds a GitHub App carries the App's ID and slug from the hub's metadata (`app`,
+//   ADR-681) and is named by its bot login `<slug>[bot]` (`botLogin`). The result goes to the `githubIdentities` slice;
+//   the single connection of before (`connection.ts`) stays the primary record.
 // - `makePrimary`, `removeIdentity`, `setGithubDefault`, `setTaskIdentity`: `PUT /v1/github-identities/{id}/primary`,
 //   `DELETE /v1/github-identities/{id}` (`404` counts as done), `PUT /v1/github-defaults/{scope}/{scope_id}` and
 //   `PUT /v1/tasks/{task}/github-identity` (the task row in the store follows); `outdatedDevices` reads the devices of a
@@ -66,6 +67,12 @@ import { authorKey, isRevocable, KIND, verifiedStates } from './connection';
 export type OwnerKind = 'user' | 'org';
 export type DefaultScope = 'org' | 'wg';
 
+/** The public part of the GitHub App a company record holds (`github_app`, ADR-681). */
+export interface GithubApp {
+  readonly appId: number;
+  readonly slug: string;
+}
+
 /** What the hub lists of an identity (`github_identity_meta`). */
 export interface IdentityMeta {
   readonly id: string;
@@ -76,6 +83,8 @@ export interface IdentityMeta {
   readonly epoch: number;
   readonly createdAt: string;
   readonly updatedAt: string;
+  /** The GitHub App a company record holds (ADR-681); null without one or from a hub before. */
+  readonly app: GithubApp | null;
 }
 
 /** What may be shown of an opened own identity (never the token or the key seed). */
@@ -131,6 +140,19 @@ const isText = (value: unknown): value is string => typeof value === 'string';
 const isCount = (value: unknown, min: number): value is number =>
   Number.isSafeInteger(value) && (value as number) >= min;
 
+/** The slug of a GitHub App (`contracts/api/objects.json` `github_app`). */
+const SLUG = /^[a-z0-9][a-z0-9-]{0,33}$/;
+
+/** `app` of `github_identity_meta`: null, missing (a hub before ADR-681) or `{app_id, slug}`. */
+const isApp = (value: unknown): boolean =>
+  value === undefined ||
+  value === null ||
+  (isRecord(value) &&
+    Object.keys(value).length === 2 &&
+    isCount(value.app_id, 1) &&
+    isText(value.slug) &&
+    SLUG.test(value.slug));
+
 const isMeta = (value: unknown): boolean =>
   isRecord(value) &&
   isText(value.id) &&
@@ -140,7 +162,15 @@ const isMeta = (value: unknown): boolean =>
   isCount(value.version, 1) &&
   isCount(value.epoch, 1) &&
   isText(value.created_at) &&
-  isText(value.updated_at);
+  isText(value.updated_at) &&
+  isApp(value.app);
+
+/** The checked `app` of a listed identity (`isApp`). */
+const appOf = (value: unknown): GithubApp | null =>
+  isRecord(value) ? { appId: value.app_id as number, slug: value.slug as string } : null;
+
+/** The bot user a GitHub App acts as (ADR-681): `<slug>[bot]`. */
+export const botLogin = (app: GithubApp): string => `${app.slug}[bot]`;
 
 const isDefault = (value: unknown): boolean =>
   isRecord(value) &&
@@ -175,6 +205,7 @@ export async function listIdentities(context: RequestsContext): Promise<Identity
       epoch: item.epoch as number,
       createdAt: item.created_at as string,
       updatedAt: item.updated_at as string,
+      app: appOf(item.app),
     })),
     defaults: (body.defaults as Record<string, unknown>[]).map((item) => ({
       scope: item.scope as DefaultScope,
@@ -607,8 +638,8 @@ export type IdentityName =
   | { readonly kind: 'company'; readonly org: string; readonly login: string | null }
   | { readonly kind: 'other' };
 
-/** The name of identity `id`: an own login, a company account of an organization (with the login this browser saw
- *  when it stored the record), or another account. */
+/** The name of identity `id`: an own login, a company account of an organization (a GitHub App by its bot login,
+ *  ADR-681; else with the login this browser saw when it stored the record), or another account. */
 export function identityName(
   identities: readonly GithubIdentity[],
   knownLogins: Readonly<Record<string, string>>,
@@ -616,6 +647,9 @@ export function identityName(
 ): IdentityName {
   const found = identities.find((item) => item.id === id);
   if (found?.status === 'verified') return { kind: 'login', login: found.account.login };
-  if (found?.status === 'company') return { kind: 'company', org: found.ownerId, login: knownLogins[id] ?? null };
+  if (found?.status === 'company') {
+    const login = found.app !== null ? botLogin(found.app) : (knownLogins[id] ?? null);
+    return { kind: 'company', org: found.ownerId, login };
+  }
   return { kind: 'other' };
 }

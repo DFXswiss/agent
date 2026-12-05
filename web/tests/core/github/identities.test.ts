@@ -11,6 +11,7 @@ import { unwrapKey } from '../../../src/core/crypto/wrap';
 import {
   accountOf,
   automaticIdentity,
+  botLogin,
   companyBody,
   enabledWorkgroups,
   fetchIdentity,
@@ -57,11 +58,20 @@ describe('listIdentities and fetchIdentity', () => {
           epoch: 1,
           createdAt: TS,
           updatedAt: TS,
+          app: null,
         },
       ],
       defaults: [{ scope: 'org', scopeId: t.org, identityId: COMPANY, setBy: t.me.id, setAt: TS }],
       enablement: null,
     });
+    // a company record that holds a GitHub App (ADR-681); a hub before it sends no `app`
+    company(hub, COMPANY, { app: { app_id: 4242, slug: 'acme-agent' } });
+    expect((await listIdentities(t.context)).identities[0]!.app).toEqual({ appId: 4242, slug: 'acme-agent' });
+    t.client.on('GET /v1/me/github-identities', () => {
+      const listed = hub.list();
+      return { ...listed, identities: listed.identities.map(({ app: _app, ...item }) => item) };
+    });
+    expect((await listIdentities(t.context)).identities[0]!.app).toBeNull();
     // a hub of ADR-113 names the workgroups each company record is enabled for
     t.client.on('GET /v1/me/github-identities', () => ({
       ...hub.list(),
@@ -85,6 +95,12 @@ describe('listIdentities and fetchIdentity', () => {
       { identities: [null], defaults: [] },
       { identities: [], defaults: [], enablement: null },
       { identities: [], defaults: [], enablement: [{ identity_id: 'x' }] },
+      // `app` (ADR-681): an object of App ID and slug only
+      { identities: [{ ...meta, updated_at: TS, app: 'acme-agent' }], defaults: [] },
+      { identities: [{ ...meta, updated_at: TS, app: { app_id: 0, slug: 'acme' } }], defaults: [] },
+      { identities: [{ ...meta, updated_at: TS, app: { app_id: 1, slug: 'Acme Agent' } }], defaults: [] },
+      { identities: [{ ...meta, updated_at: TS, app: { app_id: 1, slug: 5 } }], defaults: [] },
+      { identities: [{ ...meta, updated_at: TS, app: { app_id: 1, slug: 'acme', name: 'x' } }], defaults: [] },
     ];
     for (const body of cases) {
       t.client.on('GET /v1/me/github-identities', () => body);
@@ -533,7 +549,15 @@ describe('rewrapOwnIdentities', () => {
 });
 
 describe('views', () => {
-  const meta = { ownerKind: 'user' as const, primary: false, version: 1, epoch: 1, createdAt: TS, updatedAt: TS };
+  const meta = {
+    ownerKind: 'user' as const,
+    primary: false,
+    version: 1,
+    epoch: 1,
+    createdAt: TS,
+    updatedAt: TS,
+    app: null,
+  };
   const account = accountOf(BODY);
   const identities: GithubIdentity[] = [
     { ...meta, id: 'c1', ownerId: 'org-1', ownerKind: 'org', status: 'company' },
@@ -583,6 +607,20 @@ describe('views', () => {
     });
     expect(identityName(identities, {}, 'u2')).toEqual({ kind: 'other' });
     expect(identityName(identities, {}, 'nope')).toEqual({ kind: 'other' });
+  });
+
+  it('names a GitHub App by its bot login (ADR-681)', () => {
+    const app = { appId: 4242, slug: 'acme-agent' };
+    expect(botLogin(app)).toBe('acme-agent[bot]');
+    const withApp: GithubIdentity[] = [
+      { ...meta, id: 'c3', ownerId: 'org-1', ownerKind: 'org', status: 'company', app },
+    ];
+    // the bot login wins over a login this browser stored for the record
+    expect(identityName(withApp, { c3: 'someone' }, 'c3')).toEqual({
+      kind: 'company',
+      org: 'org-1',
+      login: 'acme-agent[bot]',
+    });
   });
 });
 

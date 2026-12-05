@@ -7,6 +7,7 @@ import { act, fireEvent, screen, waitFor, within } from '@testing-library/react'
 import { describe, expect, it } from 'vitest';
 import { bodyJson } from '../../src/core/encoding/json';
 import { sealResponse } from '../../src/core/crypto/request';
+import { loadIdentities } from '../../src/core/github/identities';
 import { HubError } from '../../src/core/net/signedFetch';
 import { putEvents } from '../../src/core/store/slices/events';
 import { noteCompanyLogin } from '../../src/core/store/slices/githubIdentities';
@@ -268,6 +269,36 @@ describe('company accounts', () => {
     expect(within(item).getByTestId('company-github.default')).toBeVisible();
     expect(screen.queryByTestId('company-github.add')).toBeNull();
     expect(within(item).queryByTestId('company-github.remove')).toBeNull();
+  });
+
+  it('names a GitHub App by its bot and offers admins the agent tool instead of a reconnect (ADR-681)', async () => {
+    const { t, hub } = await setup();
+    company(hub, COMPANY, { app: { app_id: 4242, slug: 'acme-agent' } });
+    company(hub, SECOND);
+    companyPage(t);
+    await waitFor(() => expect(screen.getAllByTestId('company-github.item')).toHaveLength(2));
+    const [app, token] = screen.getAllByTestId('company-github.item');
+    // one label: kind, bot and organization; no second rendering of the same account
+    expect(within(app!).getByTestId('company-github.label')).toHaveTextContent(
+      'GitHub App acme-agent[bot] of the organization · connected',
+    );
+    expect(within(app!).queryByTestId('company-github.reconnect')).toBeNull();
+    expect(within(app!).getByTestId('company-github.app-key')).toHaveTextContent(
+      `agent-platform github connect --org ${t.org} --app-id 4242 --private-key <file> --identity ${COMPANY}`,
+    );
+    expect(within(app!).getByTestId('company-github.make-default')).toBeVisible();
+    expect(within(token!).getByTestId('company-github.label')).toHaveTextContent('Company account of the organization');
+    expect(within(token!).getByTestId('company-github.reconnect')).toBeVisible();
+    expect(within(token!).queryByTestId('company-github.app-key')).toBeNull();
+  });
+
+  it('shows members a GitHub App without the command for admins', async () => {
+    const { t, hub } = await setup({ member: true });
+    company(hub, COMPANY, { app: { app_id: 4242, slug: 'acme-agent' } });
+    companyPage(t);
+    const item = await screen.findByTestId('company-github.item');
+    expect(within(item).getByTestId('company-github.label')).toHaveTextContent('GitHub App acme-agent[bot]');
+    expect(within(item).queryByTestId('company-github.app-key')).toBeNull();
   });
 
   it('says "not verifiable" for an account a revoked agent wrote and keeps its reconnect (ADR-082 §9.14)', async () => {
@@ -719,6 +750,19 @@ describe('the identity of a task', () => {
     expect(screen.getByTestId('identities.name')).toHaveTextContent('acme-bot, a company account of');
     act(() => putTasks(t.store, [{ ...t.store.getState().tasks.tasks[TASK]!, github_identity: SECOND }]));
     expect(screen.getByTestId('identities.name')).toHaveTextContent('another account');
+  });
+
+  it('names a GitHub App of the task by its bot login (ADR-681)', async () => {
+    const { t, hub } = await taskPage({ github_identity: COMPANY });
+    company(hub, COMPANY, { app: { app_id: 4242, slug: 'acme-agent' } });
+    await act(async () => {
+      await loadIdentities(t.context); // the identities as the next view loads them
+    });
+    await waitFor(() =>
+      expect(screen.getByTestId('identities.name')).toHaveTextContent('acme-agent[bot], a company account of'),
+    );
+    act(() => noteCompanyLogin(t.store, COMPANY, 'someone')); // the bot login wins over a stored login
+    expect(screen.getByTestId('identities.name')).toHaveTextContent('acme-agent[bot]');
   });
 
   it('says in a private organization that the own account always acts', async () => {

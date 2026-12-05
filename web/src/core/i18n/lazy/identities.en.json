@@ -10,6 +10,8 @@
   "org.unknown": "the organization",
   "company": "Company account of {org} · connected {date}",
   "company.login": "{label} ({login})",
+  "company.app": "GitHub App {login} of {org} · connected {date}",
+  "company.app.reconnect": "An admin replaces the GitHub App's key with the agent tool: agent-platform github connect --org {org} --app-id {appId} --private-key <file> --identity {id}",
   "as": "as",
   "as-company": "a company account of {org}",
   "as-company.login": "{login}, a company account of {org}",

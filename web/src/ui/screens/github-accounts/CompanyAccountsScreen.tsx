@@ -11,7 +11,10 @@
 // uses the person's own account and offers no company account. An organization whose log is not verified yet shows
 // "being checked". An account whose newest version a revoked agent wrote (ADR-082 section 9.14) says "not verifiable":
 // the devices refuse it until an admin connects it again into the same record ("Reconnect"), and it is not offered
-// as the default (one that is the default can still be cleared).
+// as the default (one that is the default can still be cleared). A company account that holds a GitHub App (ADR-681)
+// is named "GitHub App <slug>[bot] of <org>" (`useIdentityText`); it is connected and gets a new key only through the
+// agent tool (`github connect --org --app-id`), so admins see that command instead of "Reconnect" (a device flow would
+// replace the App with a person's token).
 import { useState } from 'react';
 import { useParams } from 'react-router-dom';
 import {
@@ -199,14 +202,17 @@ export function CompanyAccountsScreen() {
                         {t(isDefault ? 'identities.default.clear' : 'identities.default.set')}
                       </button>
                     )}
-                    <button
-                      type="button"
-                      className={BUTTON}
-                      onClick={() => setOpen({ kind: 'reconnect', id: identity.id })}
-                      data-testid="company-github.reconnect"
-                    >
-                      {t('identities.reconnect')}
-                    </button>
+                    {/* a GitHub App gets a new key through the agent tool, not through a device flow (ADR-681) */}
+                    {identity.app === null && (
+                      <button
+                        type="button"
+                        className={BUTTON}
+                        onClick={() => setOpen({ kind: 'reconnect', id: identity.id })}
+                        data-testid="company-github.reconnect"
+                      >
+                        {t('identities.reconnect')}
+                      </button>
+                    )}
                     <button
                       type="button"
                       className={BUTTON}
@@ -216,6 +222,11 @@ export function CompanyAccountsScreen() {
                       {t('identities.remove')}
                     </button>
                   </div>
+                )}
+                {admin && identity.app !== null && (
+                  <p className="break-all text-sm text-gray-700" data-testid="company-github.app-key">
+                    {t('identities.company.app.reconnect', { org, appId: identity.app.appId, id: identity.id })}
+                  </p>
                 )}
                 {open?.kind === 'workgroups' && open.id === identity.id && (
                   <fieldset className="flex flex-col gap-1" data-testid="company-github.workgroups.form">

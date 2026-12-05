@@ -1,11 +1,12 @@
 // Shared parts of the GitHub identity views (ADR-078, 06-web.md section 8.1): `useIdentities` loads the user's
 // identities once per sign-in (the `githubIdentities` slice, `core/github/identities.ts`) and offers a reload;
-// `useIdentityText` names an identity – an own account by its login (and display name), a company account as
-// "Company account of <org> · connected <date>" with the login only when this browser stored it (company records are
-// sealed to the organization's devices, KM-35) – and `IdentityName` renders the name of an identity of a task. Texts
-// from GitHub (login, name) are rendered as text only.
+// `useIdentityText` names an identity – an own account by its login (and display name), a company account that holds a
+// GitHub App as "GitHub App <slug>[bot] of <org> · connected <date>" (ADR-681), any other company account as "Company
+// account of <org> · connected <date>" with the login only when this browser stored it (company records are sealed to
+// the organization's devices, KM-35) – and `IdentityName` renders the name of an identity of a task (an App by its bot
+// login). Texts from GitHub (login, name) are rendered as text only.
 import { useCallback, useEffect, useState } from 'react';
-import { type GithubIdentity, identityName, loadIdentities } from '../../../../core/github/identities';
+import { botLogin, type GithubIdentity, identityName, loadIdentities } from '../../../../core/github/identities';
 import type { GithubIdentitiesState } from '../../../../core/store/slices/githubIdentities';
 import { requestErrorCode } from '../../../../core/requests/client';
 import { useStore } from '../../../hooks/useStore';
@@ -55,6 +56,8 @@ export function useIdentityText(
     }
     if (identity.status === 'unverifiable') return t('identities.unverifiable', { code: identity.code });
     const org = orgName ?? t('identities.org.unknown');
+    if (identity.app !== null)
+      return t('identities.company.app', { login: botLogin(identity.app), org, date: date(identity.createdAt) });
     const base = t('identities.company', { org, date: date(identity.createdAt) });
     const login = knownLogins[identity.id];
     return login === undefined ? base : t('identities.company.login', { label: base, login });
