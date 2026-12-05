@@ -64,7 +64,8 @@ document differ, this document wins; §4.6 lists the spike defects that MUST NOT
   their turn; the alarm `runner.alert read_slow` above 30 s; HOT-46 -, `executor`, `metrics`, `self-check` (below), `quota`, `requests`, `catchup`, `retention` – every 10 min, batches of 5000 rows,
   §2.3; `loop-watch` – HOT-40: a stalled event loop is logged once per stall with the frames that block it,
   `runner.loop stalled seconds=<s> at=<frames>`, then `runner.loop resumed`; HOT-49: a stall above one second also
-  writes `runner.alert loop_stalled seconds=<s> at=<frames>` once per stall, 08-monitoring.md §5). A task that raises is restarted with backoff
+  writes `runner.alert loop_stalled seconds=<s> at=<frames>` once per stall, counted in
+  `agent_runner_device_loop_stalls_total`, 08-monitoring.md §5). A task that raises is restarted with backoff
   1 s → 30 s; the log line `runner.supervisor task_failed` names the place of the failure (type, closed code, errno
   name, innermost frames; never the message, `agent_runner.failplace`). More than 10 restarts in 60 s of the same task
   raise the alarm `runner.alert task_failing name=<task>` once and the task stays in its restart (30 s backoff) while
@@ -82,7 +83,11 @@ document differ, this document wins; §4.6 lists the spike defects that MUST NOT
   `threads_in_system`: the same below the 90 %; `open_files`: `EMFILE`; `open_files_in_system`: `ENFILE`; `processes`:
   `EAGAIN` of `fork`) counts `agent_runner_device_self_check_failures_total{reason}` and raises the pass alarm
   (`failplace.PassAlarm`: `runner.alert pass_failing area=selfcheck pass=probe reason=<reason>` once, `pass_recovered`
-  after three passing rounds in a row). When a limit of the process itself (`threads`, `open_files`) is
+  after three passing rounds in a row). Every round first reads the memory the process costs now
+  (`agent_runner.procmem`: its physical footprint on macOS, its resident size on Linux): above 4 GiB it counts as
+  `memory` and the probes do not run (2026-12-04: a daemon of 5.8 GiB stalled its event loop
+  on every `fork` and full garbage collection for 1.5 to 2.2 s, and operations of sessions stayed pending for a quarter
+  of an hour until a person restarted it). When a limit of the process itself (`threads`, `open_files`, `memory`) is
   still refused one minute after the first refusal, the daemon writes `runner.alert self_restart reason= failed_s=`,
   stores the restart (`runner.sync_state` key `self_restarts`, exported as `agent_runner_device_self_restarts_total
   {reason}` by every later daemon) and stops like on SIGTERM but exits 75 (`Supervisor.restart`, `runner.supervisor
@@ -196,6 +201,12 @@ There is no count of VM slots (ADR-364): admission follows the memory the host r
 - The base need covers macOS (about 1 GB), the store (1.73 GB) and the runner (0.23 GB) - about 3 GB measured, 4 GiB
   with a margin - and is the same on every device, platform and own; a Mac mini of 32 GB keeps 28 GiB for 3 VMs of
   8 GiB, the 512 GB platform device 508 GiB for 61.
+- The runner stays near its share only while its store connections give back what a large message made libpq hold:
+  libpq keeps a connection's buffers at the largest message it ever carried, and the pool hands out its connections in
+  turn, so every connection of a large pool ends up holding the largest messages of the device (2026-12-04: a pool of
+  about 550 connections, 5.8 GiB after 2 h 38 min). A connection that carried a message above 512 KiB (a statement's
+  parameters, a row) is therefore retired on its return and replaced by a fresh one (`agent_runner.store.pool`, metric
+  `agent_runner_store_connections_retired_total`); above 4 GiB the daemon restarts itself (§1.1).
 - Each VM's host share is counted by the device admission when the VM is admitted (§3.8): workgroup VMs (in the
   capacity, in flight and in a refused session's hold), work, browser and test VMs and pool entries
   (`vm.capacity.vm_footprint_mib`).

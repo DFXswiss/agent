@@ -94,7 +94,9 @@
 # for that (agent_runner_device_self_restarts_total{reason}, kept in its store
 # across restarts, so the next daemon reports it even when the exhausted one
 # could no longer write its metrics): one of them rose within 15 minutes. A
-# minute of refusals of a limit of its own process (threads, open_files) ends
+# round above 4 GiB of process memory counts as refused for memory. A
+# minute of refusals of a limit of its own process (threads, open_files,
+# memory) ends
 # the runner with exit 75 and launchd starts it again (log lines runner.alert
 # pass_failing area=selfcheck and runner.alert self_restart); threads_in_system,
 # open_files_in_system and processes are limits outside the process and only
@@ -185,6 +187,22 @@
 # about 20 minutes after such a start, long before the limit. The runner log
 # line runner.alert threads_high names the count; a restart of the daemon
 # buys time, the cause is in the code.
+#
+# agent-runner-memory-high (critical, 15m). The runner daemon process costs
+# more than 2 GiB of memory (agent_runner_process_memory_bytes: its physical
+# footprint on macOS, its resident size on Linux) for 15 minutes. A fresh
+# daemon holds about 400 MiB. On 2026-12-04 a daemon grew
+# to 5.8 GiB within 2 h 38 min; every fork of it and every full garbage
+# collection stalled its event loop for 1.5 to 2.2 s, and operations of
+# sessions stayed pending for a quarter of an hour. Above 4 GiB for a minute
+# the daemon restarts itself (reason memory of agent-runner-self-check-failed).
+#
+# agent-runner-loop-stalls (critical, 5m). The runner's event loop stalled for
+# more than one second more than 25 times within 5 minutes
+# (increase of agent_runner_device_loop_stalls_total), for 5 minutes. On
+# 2026-12-04 a runner of 5.8 GiB stalled 329 times in 25 minutes. The runner
+# log lines runner.alert loop_stalled name the blocking frames; a stall is
+# fixed in the code, a restart only helps when the process is too large.
 #
 # agent-runner-github-quota-low (warning, 0m). Less than 20 % of a GitHub
 # account's request quota is left (agent_runner_github_rate_remaining over
@@ -865,14 +883,15 @@ groups:
             agent_runner_device_self_check_failures_total or
             agent_runner_device_self_restarts_total rose within the last 15
             minutes: the runner's own check (every 15 s) was refused by the
-            system, and after one minute of refusals of a limit of its own
-            process (threads, open_files) the runner ended itself with exit 75
+            system or found the process above 4 GiB of memory, and
+            after one minute of refusals of a limit of its own process
+            (threads, open_files, memory) the runner ended itself with exit 75
             so that launchd starts it again. The restarts are kept
             in the runner's store, so the alert also sees a restart of a
             process that could no longer write its metrics. The runner log
             lines runner.alert pass_failing area=selfcheck and self_restart
             name the reason (threads, threads_in_system, open_files,
-            open_files_in_system, processes); threads_in_system,
+            open_files_in_system, processes, memory); threads_in_system,
             open_files_in_system and processes are limits outside the process
             and only raise this alert.
         data:
@@ -1513,6 +1532,118 @@ groups:
               expression: B
               conditions:
                 - evaluator: { type: gt, params: [2048] }
+                  operator: { type: and }
+                  query: { params: [C] }
+                  reducer: { type: last, params: [] }
+                  type: query
+
+      - uid: agent-runner-memory-high
+        title: Agent runner holds too much memory
+        condition: C
+        execErrState: OK
+        noDataState: OK
+        for: 15m
+        labels:
+          severity: critical
+          component: agent-platform
+        annotations:
+          summary: The runner daemon costs more than 2 GiB of memory
+          description: >-
+            agent_runner_process_memory_bytes (physical footprint on macOS,
+            resident size on Linux) is above 2 GiB for 15 minutes.
+            A fresh daemon holds about 400 MiB. A large process stalls the
+            runner's event loop on every fork and every full garbage
+            collection, and operations of sessions stay pending. Above 4 GiB
+            for a minute the runner restarts itself (runner.alert self_restart
+            reason=memory, at most three times an hour); the cause is in the
+            code.
+        data:
+          - refId: A
+            relativeTimeRange: { from: 300, to: 0 }
+            datasourceUid: prometheus
+            model:
+              refId: A
+              datasource: { type: prometheus, uid: prometheus }
+              expr: >-
+                max by (server) (agent_runner_process_memory_bytes)
+              instant: true
+              range: false
+              intervalMs: 1000
+              maxDataPoints: 43200
+          - refId: B
+            relativeTimeRange: { from: 300, to: 0 }
+            datasourceUid: __expr__
+            model:
+              refId: B
+              type: reduce
+              datasource: { type: __expr__, uid: __expr__ }
+              expression: A
+              reducer: last
+          - refId: C
+            relativeTimeRange: { from: 300, to: 0 }
+            datasourceUid: __expr__
+            model:
+              refId: C
+              type: threshold
+              datasource: { type: __expr__, uid: __expr__ }
+              expression: B
+              conditions:
+                - evaluator: { type: gt, params: [2147483648] }
+                  operator: { type: and }
+                  query: { params: [C] }
+                  reducer: { type: last, params: [] }
+                  type: query
+
+      - uid: agent-runner-loop-stalls
+        title: Agent runner event loop stalls often
+        condition: C
+        execErrState: OK
+        noDataState: OK
+        for: 5m
+        labels:
+          severity: critical
+          component: agent-platform
+        annotations:
+          summary: The runner's event loop stalled more than 25 times within 5 minutes
+          description: >-
+            increase(agent_runner_device_loop_stalls_total[5m]) is above 25
+            (more than five stalls above one second a minute) for 5 minutes.
+            Every request of every session waits during a stall. The runner
+            log lines runner.alert loop_stalled name the frames that blocked
+            the loop; look at agent_runner_process_memory_bytes as well (a
+            large process stalls on every fork).
+        data:
+          - refId: A
+            relativeTimeRange: { from: 600, to: 0 }
+            datasourceUid: prometheus
+            model:
+              refId: A
+              datasource: { type: prometheus, uid: prometheus }
+              expr: >-
+                sum by (server) (increase(agent_runner_device_loop_stalls_total[5m]))
+              instant: true
+              range: false
+              intervalMs: 1000
+              maxDataPoints: 43200
+          - refId: B
+            relativeTimeRange: { from: 600, to: 0 }
+            datasourceUid: __expr__
+            model:
+              refId: B
+              type: reduce
+              datasource: { type: __expr__, uid: __expr__ }
+              expression: A
+              reducer: last
+          - refId: C
+            relativeTimeRange: { from: 600, to: 0 }
+            datasourceUid: __expr__
+            model:
+              refId: C
+              type: threshold
+              datasource: { type: __expr__, uid: __expr__ }
+              expression: B
+              conditions:
+                - evaluator: { type: gt, params: [25] }
                   operator: { type: and }
                   query: { params: [C] }
                   reducer: { type: last, params: [] }
