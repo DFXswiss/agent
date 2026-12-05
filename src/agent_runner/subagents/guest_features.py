@@ -189,9 +189,7 @@ def without_app_logins(answer: Mapping[str, Any]) -> dict[str, Any]:
     listed = result.get("identities") if isinstance(result, dict) else None
     if isinstance(result, dict) and isinstance(listed, list):
         kept = [
-            item
-            for item in listed
-            if not (isinstance(item, dict) and str(item.get("login", "")).endswith(BOT_SUFFIX))
+            item for item in listed if not (isinstance(item, dict) and str(item.get("login", "")).endswith(BOT_SUFFIX))
         ]
         out["result"] = {**result, "identities": kept}
     return out
