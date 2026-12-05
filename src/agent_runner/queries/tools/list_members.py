@@ -1,8 +1,8 @@
 """`list_members {scope: "org" | "workgroup", workgroup_id?}` (03-api.md section 8.1, ADR-089).
 
 - `org` (organization level): every active user (`role` admin/member) and device (`role` device) of the org;
-- `workgroup` (workgroup level): the users with explicit access to the session's workgroup or to another workgroup
-  the session may read (`workgroup_id`, allowed only for this scope; `ReadScope.readable`) (`access` read/write;
+- `workgroup` (workgroup level): the users with explicit access to the session's workgroup (`workgroup_id`, allowed
+  only for this scope, names only that one; `ReadScope.readable`, ADR-636) (`access` read/write;
   default workgroup: every user writes; an admin's inherited read is not listed, it is no membership of the
   workgroup, ADR-058 section 1) and the devices assigned to it (`access` write: they author the session events of the
   workgroup).

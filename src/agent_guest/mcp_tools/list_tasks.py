@@ -11,6 +11,6 @@ from agent_guest.mcp_tools._forward import read_tool
 
 TOOL = read_tool(
     "list_tasks",
-    "Return the tasks of this session's workgroup (a session reads no other workgroup), newest first, optionally "
+    "Return the tasks of this session's workgroup (workgroup_id: only this one), newest first, optionally "
     "filtered by state; page with before.",
 )

@@ -12,6 +12,6 @@ from agent_guest.mcp_tools._forward import read_tool
 TOOL = read_tool(
     "get_usage",
     "Return the usage (requests, tokens, cost, runtime, operations) of the tasks or, with by session, of the "
-    "sessions started in a period in this session's workgroup or another workgroup you may read (workgroup_id), "
-    "newest first with the period's total on the first page; page with before.",
+    "sessions started in a period in this session's workgroup (workgroup_id: only this one), newest first "
+    "with the period's total on the first page; page with before.",
 )

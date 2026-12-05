@@ -41,6 +41,8 @@
   prints only `{status, identity_id, owner, org_id, version, login, source, signing?}`. A continued company flow
   (`--request`) needs `--org` (and `--identity`) again; the body is never printed. These options combine with each way
   of connecting: `--from-gh --org` stores the GitHub CLI login as a company account like `--token - --org`.
+  `--release-wg <wg>` (ADR-636) stores the own connection released to that workgroup as well (`release_wg`): the
+  waiting card's next step names it, so a held operation goes on with the new connection.
 - `claude login`: the relay of the web (`claude.login {mode}`): the device answers the authorization link (opened in
   the user's browser), the code the user receives goes back as a follow-up request (stdin), the device stores the
   subscription record itself.
@@ -636,6 +638,10 @@ def register(tree: Tree) -> None:
     sub.add_argument("--org", help="a company account of this organization (admins; stored for its devices only)")
     sub.add_argument("--identity", help="reconnect into this identity record (from `github accounts`)")
     sub.add_argument("--signing-key", action="store_true", help="also create and register an own SSH signing key")
+    sub.add_argument(
+        "--release-wg",
+        help="store the connection released to this workgroup as well (the agents of your tasks there act with it)",
+    )
     _flow_options(sub)
     tree.command(
         group,

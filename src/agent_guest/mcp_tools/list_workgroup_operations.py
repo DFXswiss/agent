@@ -12,7 +12,7 @@ from agent_guest.mcp_tools._forward import read_tool
 
 TOOL = read_tool(
     "list_workgroup_operations",
-    "Return the operations of every task of this session's workgroup or another workgroup you may read "
-    "(workgroup_id), newest first, optionally filtered by period, type or state, or with group_by type their counts "
+    "Return the operations of every task of this session's workgroup (workgroup_id: only this one), "
+    "newest first, optionally filtered by period, type or state, or with group_by type their counts "
     "per type, state and error code instead; page with before.",
 )

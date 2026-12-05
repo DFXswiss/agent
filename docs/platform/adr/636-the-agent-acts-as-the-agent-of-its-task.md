@@ -40,11 +40,13 @@ Decision for [E-58](../KONZEPT.md#e-58). (Numbered after its pull request, `adr/
    with `agent-platform credentials release-github --wg <wg>... | --none` (`agent_platform.creds.release_github`): the
    record, written by the device that made the connection, is opened, its release changed and sealed again as the
    owner; a version a device wrote meanwhile is never overwritten (`github_changed`). The settings section "GitHub" of
-   the web does the same with checkboxes of the owner's workgroups (`web/src/core/github/release.ts`,
-   `ui/settings/sections/github/Release.tsx`). A connection made right where an operation waits for it - the waiting
-   card of a task, the composer's offer - is stored released to that workgroup at once (`github.connect` `release_wg`,
-   `connect_store._release`), so the held operation goes on without a race against a later release. A reconnect of the
-   same GitHub account keeps the release (`github.connect_store._carry`). A person's own read on their own device
+   the web does the same with checkboxes of the owner's workgroups (`web/src/core/github/release.ts`, the release
+   control the mailboxes use, `ui/settings/sections/release/ReleaseChoice.tsx`). A connection made right where an
+   operation waits for it - the waiting card of a task, the composer's offer, `agent-platform github connect
+   --release-wg` (the card's next step in the agent tool) - is stored released to that workgroup at once
+   (`github.connect` `release_wg`, `connect_store._release`), so the held operation goes on without a race against a
+   later release. The release lives on the primary record only: a further own record stores none and counts only
+   through it. A reconnect of the same GitHub account keeps the release (`github.connect_store._carry`). A person's own read on their own device
    (`github.pull_status`, `own_read`) needs no release: no task acts there. The background reads of a task (branch
    keeper, moved target, pull-request outcomes) act with the task owner's records like its operations
    (`acting.task_owner`); before, they used the person of the last turn and did nothing without one. The hub's H2a
@@ -63,7 +65,10 @@ Decision for [E-58](../KONZEPT.md#e-58). (Numbered after its pull request, `adr/
    agent) counts as a writer of the session (`agent_runner.terminal.attached.writing`). A turn of typed text (a
    `prompt_accepted` whose prompt ID names neither a delivery nor a continuation of the session, the `typed_prompt` of
    ADR-544) gets as its acting user the one writer attached now or within `GRACE_SECONDS` (`attached.writer`; the
-   journal arrives a moment after the keys); none when no or several writers are attached. That person is named as
+   journal arrives a moment after the keys); none when no or several writers are attached. The writer is read when the
+   journal record arrives, not when the keys were pressed: a journal that arrives more than `GRACE_SECONDS` after its
+   writer left, while another person is attached to write, names that other person. The name is attribution in the
+   audit only and grants nothing (points 1-4), so the limit is accepted and stated here. That person is named as
    `triggered_by` of every operation of the turn and so as `on_behalf_of` of the hub's audit row `operation.<state>`
    (ADR-095 section 4), next to `terminal.connect {session_id, access}` of the connection itself. The name is
    attribution only: what the turn may do follows from the task (points 1-4). One thing needs a person's verified
@@ -117,7 +122,7 @@ Decision for [E-58](../KONZEPT.md#e-58). (Numbered after its pull request, `adr/
 | Point | Test |
 |---|---|
 | a typed turn runs `github.checkout` with the owner's released account; nobody's without the release | `tests/platform/runner/github/test_checkout.py`, `tests/platform/runner/github/test_acting_user.py` |
-| a typed turn runs `mail.find` and `test.run`, like a task prompt | `tests/platform/runner/operations/test_typed_turn.py`, `tests/platform/runner/mail/test_executors.py` |
+| a typed turn runs `mail.find` and `test.run`, like a task prompt, through the real executors | `tests/platform/runner/mail/test_typed_turn_mail.py`, `tests/platform/runner/workvm/test_typed_turn_testrun.py`, `tests/platform/runner/operations/test_typed_turn.py` |
 | the typed turn names the attached writer; a reader, several writers or none name nobody | `tests/platform/runner/terminal/test_writers.py`, `tests/platform/runner/operations/test_acting.py`, `test_typed_turn.py` |
 | only a person with `task:write` types (pairing `write` vs `read`) | `tests/platform/hub/stream/test_terminal_tunnel.py` (unchanged) |
 | the hub's audit row names the writer as `on_behalf_of` | `tests/platform/hub/operations/test_github_identity.py` |
@@ -128,10 +133,15 @@ Decision for [E-58](../KONZEPT.md#e-58). (Numbered after its pull request, `adr/
 | a typed turn cannot switch a mode on (`turn_typed`, migration `0070_session_turn_typed`) | `tests/platform/runner/modes/test_sentence.py`, `tests/platform/runner/operations/test_acting.py` |
 
 ## Rollout
-Runner first (it decides alone; the hub's H2a accepts the owner's identity from either runner), then the agent tool
-(`release-github`) and the web body check (a released record must open in the web). A record without `use` acts for
-no task: owners who want their own account used release it once per workgroup; until then company accounts and the
-operator's account act as before.
+Hub and runner together, in one release. The hub's H2a of before checks `github_identity` against `triggered_by`, so
+a new runner's operation that names the task owner's record in a turn of another person would be `denied
+rights_denied` there; the new H2a checks against the task owner, so an old runner's operation that names the person
+of the turn's own record (another person than the owner) is denied. A turn of the owner works with either pair. The
+web (release control, `release_wg`, the body check) and the agent tool (`release-github`, `--release-wg`) follow in
+the same release. A record without `use` acts for no task: owners who want their own account used release it once per
+workgroup (or connect from the waiting card); until then company accounts and the operator's account act as before.
+"Make primary" on another own account moves the release with the primary role only as far as the owner releases the
+new primary record; the old record's `use` counts for nothing any more.
 
 ## Deviation from DESIGN.md
 None.

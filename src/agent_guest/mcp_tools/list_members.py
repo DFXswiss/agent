@@ -24,6 +24,6 @@ def list_members(call: ToolCall) -> Any:
 TOOL = Tool(
     name="list_members",
     description="Return the members of this organization (scope org, with their role) or of this session's "
-    "workgroup or another workgroup you may read (scope workgroup, workgroup_id, with their access).",
+    "workgroup (scope workgroup, workgroup_id: only this one, with their access).",
     handler=list_members,
 )

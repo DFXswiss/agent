@@ -18,9 +18,10 @@ only for the audit (`triggered_by` of the registration, `stamp`), so every opera
 - **Release** (`released`, `opened`, `opened_identity`; KONZEPT E-58 point 1B): the owner's own `github` record opens
   for an operation only while its sealed body names the operation's workgroup in `use.wgs` (the owner sets it with
   `agent-platform credentials release-github`, like the release of a mailbox or a debug sign-in), else
-  `CredentialUnavailable("not_released")` (`NOT_RELEASED` names the remedy). The release of the owner's primary record
-  covers every other own record of the owner (`opened_identity`, `github connect --identity`); one of those may also
-  carry its own. The token never leaves this device; the
+  `CredentialUnavailable("not_released")` (`NOT_RELEASED` names the remedy). The release lives on the owner's primary
+  record only and covers every other own record of the owner (`opened_identity`, `github connect --identity`); a
+  `use` in a further record counts for nothing, so what `release-github` and the web's checkboxes show and take back
+  is the whole release. The token never leaves this device; the
   release decides whether the task's agent may act with it at all. A person's own read on their own device
   (`own_read`, `github.pull_status`) needs no release: no task acts there; neither does a copy of the operator's
   account stored as the owner's record (`source:"operator"`, ADR-053), which is no personal connection of the owner.
@@ -404,8 +405,9 @@ async def opened_identity(context: Any, operation: Acting, record: Identity) -> 
         if record.owner_kind == identities.USER:
             if operator.foreign_copy(context, record.owner, body.get("token")):
                 raise cache.CredentialUnavailable("shared")
-            if not await _primary_released(context, operation, record.owner):
-                _check_release(operation, body)
+            exempt = _own_read(operation) or body.get("source") == "operator"
+            if not exempt and not await _primary_released(context, operation, record.owner):
+                raise cache.CredentialUnavailable(NOT_RELEASED_REASON)
         yield body
 
 

@@ -8,6 +8,7 @@ from __future__ import annotations
 import base64
 import json
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
@@ -526,6 +527,23 @@ def test_own_connect_options(tool: Tool, hub: HubFake, account: User) -> None:
     )
     assert opened(hub, connected["request_id"]) == {"identity_id": identity, "signing_key": True}
     assert relay(hub).requests[connected["request_id"]]["org_id"] is None
+
+
+def test_a_connect_for_a_waiting_operation_is_released_to_its_workgroup(
+    tool: Tool, hub: HubFake, account: User
+) -> None:
+    """ADR-636: `--release-wg` (the waiting card's next step) sends `release_wg`, so the device stores the connection
+    released to that workgroup; never for a company account, and only a workgroup ID."""
+    org, wg, _device = assign_device(tool, hub, account)
+    relay(hub).script["github.connect"] = [[({"step": "done", "login": "octo", "identity_id": uuid7()}, True)]]
+    code, connected = tool.run("github", "connect", "--token", "-", "--release-wg", wg, "--wait", "5", stdin="ghp_x\n")
+    assert code == 0, connected
+    assert opened(hub, connected["request_id"]) == {"token": "ghp_x", "release_wg": wg}
+    assert identities.connect_body(SimpleNamespace(org=org, identity=None, signing_key=False, release_wg=wg)) == {
+        "org_id": org
+    }
+    code, refused = tool.run("github", "connect", "--release-wg", "default", "--wait", "5")
+    assert (code != 0, refused["error"]) == (True, "invalid_argument")
 
 
 def test_response_and_body_contracts() -> None:

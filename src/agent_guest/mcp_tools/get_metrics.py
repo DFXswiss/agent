@@ -12,5 +12,6 @@ from agent_guest.mcp_tools._forward import read_tool
 TOOL = read_tool(
     "get_metrics",
     "Return the monitoring series of one metric of a session, workgroup VM or work VM of this session's workgroup "
-    "or another workgroup you may read (workgroup_id) for a period at a step in seconds, at most 1000 points.",
+    "(workgroup_id: only this one; a session reads no other workgroup) for a period at a step in seconds, at most "
+    "1000 points.",
 )

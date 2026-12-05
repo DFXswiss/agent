@@ -250,7 +250,12 @@ def test_own_and_company_records_never_cached_are_listed_at_the_hub(store_dsn: s
         own = hub.add(identity_body(login="alice-two", user_id=201), owner=ALICE)
         company = hub.add(identity_body(login="octo-org", user_id=401), owner=ORG_A, kind="org")
         result = await listed(env, {"acting_user": ALICE})
-        assert [item["id"] for item in result["identities"]] == sorted([own, company])
-        assert sorted(hub.listed) == sorted([ALICE, ORG_A])
+        # a further own record is usable only through the owner's released primary record (ADR-636): none yet
+        assert [item["id"] for item in result["identities"]] == [company]
+        primary = make_record(identity_body(), owner=ALICE)
+        env.hub.records[(ALICE, "github")] = primary
+        result = await listed(env, {"acting_user": ALICE})
+        assert sorted(item["id"] for item in result["identities"]) == sorted([primary["header"]["id"], own, company])
+        assert sorted(hub.listed) == sorted([ALICE, ORG_A] * 2)  # both owners listed at the hub on every call
 
     run(store_dsn, body)

@@ -11,6 +11,6 @@ from agent_guest.mcp_tools._forward import read_tool
 
 TOOL = read_tool(
     "get_task_messages",
-    "Return the chat messages (prompts and outputs) of a task of this session's workgroup or of another workgroup "
-    "you may read, in order; page with after.",
+    "Return the chat messages (prompts and outputs) of a task of this session's workgroup (a session reads no other "
+    "workgroup), in order; page with after.",
 )

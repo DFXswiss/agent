@@ -195,14 +195,20 @@ def test_forged_choices_are_forbidden_and_missing_records_are_not_connected(stor
         no_key = hub.add(identity_body(), owner=ALICE, epoch=2)
         for forged in (bobs, org_b, org_z):
             assert await refused(env, {"github_identity": forged}) == "identity_forbidden"
-        for missing in (pid("unknown"), by_member, no_token, no_key):
+        for missing in (pid("unknown"), by_member, no_key):
             assert await refused(env, {"github_identity": missing}) == "github_not_connected"
+        # an own record that opens is checked against the primary record's release before its body: unreleased here
+        assert await refused(env, {"github_identity": no_token}) == "identity_unavailable"
         hub.refusals[pid("unknown")] = (400, {"error": "request_invalid"})
         assert await refused(env, {"github_identity": pid("unknown")}) == "github_not_connected"
         # the owner's own record chosen explicitly but not released to the workgroup: the remedy, not held (ADR-636)
         with pytest.raises(CheckFailed) as not_released:
             await resolve(env, {"github_identity": unreleased})
         assert (not_released.value.code, not_released.value.message) == ("identity_unavailable", acting.NOT_RELEASED)
+        # once the primary record is released, the record without a token is no usable connection
+        env.hub.records[(ALICE, "github")] = make_record(identity_body(), owner=ALICE, author="alice", version=2)
+        await cache.fetch(env.context, ALICE, "github")
+        assert await refused(env, {"github_identity": no_token}) == "github_not_connected"
         # an explicit choice that is not usable is never replaced by a default or the own record
         await choose(env.pool, session_choice=bobs)
         assert await refused(env) == "identity_forbidden"

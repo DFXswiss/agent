@@ -12,7 +12,7 @@ from agent_guest.mcp_tools._forward import read_tool
 
 TOOL = read_tool(
     "list_audit",
-    "Return the audit rows of this session's workgroup or another workgroup you may read (workgroup_id), newest "
+    "Return the audit rows of this session's workgroup (workgroup_id: only this one), newest "
     "first, optionally filtered by period, action (or a dotted group), task or session, or with group_by action "
     "their counts per action and result instead; page with before.",
 )

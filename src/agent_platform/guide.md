@@ -455,21 +455,22 @@ settings; `--none` takes the release back; a connection made in a task's waiting
 The person who instructs is named in the audit only. A session reads only its own workgroup and the organization level,
 a process analysis too.
 
-When an operation of a session needs GitHub and the task owner has no usable GitHub connection, or the connection
-does not reach the repository, the platform holds it and the chat of `task show` and `task follow` carries one event with a
+When an operation of a session needs GitHub and the task owner has no usable GitHub connection, or the connection does
+not reach the repository, the platform holds it and the chat of `task show` and `task follow` carries one event with a
 `waiting` card (`reason` `github_connection` or `github_access`, `operation_type`, `repo`, `operations`, `until_ms`,
 `status`: `open`, `done` or `expired`, `owner_id`: the person asked). If that person is your user and the card is
-`open`, its `next` is the one step: `github connect` (connect GitHub, below: `--from-gh` works without a browser), or
-for `github_access` the `action` and its link `url` (`install_app`, `approve_app`: an organisation's approval,
-`authorize_sso`, `new_token`: create a token there and store it with `--token -`, `check_access`: the account has no
-access). Tell your user the link when it needs their account at GitHub; the task goes on by itself once GitHub allows
-it. `reconnect: true` means the stored connection could not be used (expired or revoked). `task show` also gives the task's `runtime_s`, `session show`
-the session's `runtime_s` and whether the hub reaches its device (`device_reachable`), and `undelivered_control`
-(null, or `{action, at, since, reason}`: a `session stop` or `session interrupt` that has not taken effect two online
-windows of the device after the hub accepted it - `reason` `device_offline`, or `not_carried_out` while the device is
-online and the interrupted turn still runs or the stopped session has not ended). `task show` names the state of
-the task's agent as the web's tab "Details" does (`agent_state`: `working`, `waiting` for a person, `no_agent`,
-`closed`, or `unknown` while the hub has not sent its attention record) and the task's `last_change`.
+`open`, its `next` is the one step: `github connect --release-wg <wg_id>` (connect GitHub released to the task's
+workgroup, so the held operation goes on with it; below: `--from-gh` works without a browser), or for `github_access`
+the `action` and its link `url` (`install_app`, `approve_app`: an organisation's approval, `authorize_sso`, `new_token`:
+create a token there and store it with `--token -`, `check_access`: the account has no access). Tell your user the link
+when it needs their account at GitHub; the task goes on by itself once GitHub allows it. `reconnect: true` means the
+stored connection could not be used (expired or revoked). `task show` also gives the task's `runtime_s`, `session show`
+the session's `runtime_s` and whether the hub reaches its device (`device_reachable`), and `undelivered_control` (null,
+or `{action, at, since, reason}`: a `session stop` or `session interrupt` that has not taken effect two online windows
+of the device after the hub accepted it - `reason` `device_offline`, or `not_carried_out` while the device is online and
+the interrupted turn still runs or the stopped session has not ended). `task show` names the state of the task's agent
+as the web's tab "Details" does (`agent_state`: `working`, `waiting` for a person, `no_agent`, `closed`, or `unknown`
+while the hub has not sent its attention record) and the task's `last_change`.
 
 Sessions run lint, formatting and tests of private repositories as test runs (operation `test.run`, each in a fresh
 VM); the tests of a public repository run on GitHub Actions only, and the platform refuses a test run or an A38 run for
@@ -656,6 +657,7 @@ agent-platform github disconnect
 agent-platform credentials release-github --wg <wg_id>   # the agents of your tasks there act with your own account
 agent-platform github accounts             # every GitHub account: own ones, company ones, the defaults (no token)
 agent-platform github connect --identity <identity_id> --signing-key   # reconnect that account, with a signing key
+agent-platform github connect --from-gh --release-wg <wg_id>          # and release it to that workgroup at once
 agent-platform github primary --identity <identity_id>                 # the account used when nothing is chosen
 agent-platform github remove --identity <identity_id>
 agent-platform github rewrap               # further own accounts under the newest credential key (also after rotate)

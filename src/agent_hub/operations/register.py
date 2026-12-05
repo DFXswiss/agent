@@ -355,7 +355,8 @@ def _profile_allowed(connection: Connection, request: RegistrationRequest, task:
 
 def _person(connection: Connection, task: TaskRow, triggered_by: UUID | None) -> UUID | None:
     """`on_behalf_of` of the registration's audit row: its `triggered_by` while that names an active member of the
-    task's org (H2a); a refused stranger is no person the agent acted for (ADR-095 section 4)."""
+    task's org; otherwise nobody (ADR-095 section 4). Since ADR-636 that is no refusal: the person of the turn is named
+    for the audit only."""
     if triggered_by is None or not identities.is_member(connection, task.org_id, triggered_by):
         return None
     return triggered_by

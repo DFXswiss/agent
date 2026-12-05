@@ -678,8 +678,9 @@ WG_WAITING = "01930001-0000-7000-8000-0000000000cc"
 
 def test_a_connection_made_for_a_waiting_operation_is_released_to_its_workgroup(store_dsn: str, gh: GitHub) -> None:
     """ADR-636 (`release_wg`): the waiting card's connect stores the connection released to the task's workgroup, so
-    the held operation goes on with it - added to a release a reconnect carries over, sorted, never twice, at most
-    `MAX_RELEASE` workgroups; a named record and a new record of another account take it as well."""
+    the held operation goes on with it - added to the primary record's release, which a reconnect carries over, sorted,
+    never twice, at most `MAX_RELEASE` workgroups. A further record (another account, or a named one) stores no release
+    of its own: the primary record's release is the one `release-github` and the web show and take back."""
 
     async def body(env: Env) -> None:
         (first,) = await connect(env, {"token": OCTO_REPO, "release_wg": WG_WAITING})
@@ -690,9 +691,9 @@ def test_a_connection_made_for_a_waiting_operation_is_released_to_its_workgroup(
         await connect(env, {"token": OCTO_REPO, "release_wg": WG_WAITING})
         assert (await primary_body(env))["use"] == {"wgs": sorted([WG_WAITING, kit.RELEASED_WG])}
         (added,) = await connect(env, {"token": OTHER, "release_wg": WG_WAITING})
-        assert hub(env).opened(added["identity_id"])["use"] == {"wgs": [WG_WAITING]}
+        assert "use" not in hub(env).opened(added["identity_id"])
         await connect(env, {"token": OTHER, "identity_id": added["identity_id"], "release_wg": kit.RELEASED_WG})
-        assert hub(env).opened(added["identity_id"])["use"] == {"wgs": sorted([WG_WAITING, kit.RELEASED_WG])}
+        assert "use" not in hub(env).opened(added["identity_id"])
         await connect(env, {"token": OCTO_REPO, "identity_id": primary(env)["header"]["id"]})
         assert (await primary_body(env))["use"] == {"wgs": sorted([WG_WAITING, kit.RELEASED_WG])}
 
@@ -766,9 +767,8 @@ def test_a_named_record_carries_its_key_only_when_it_opens_for_the_same_account(
         assert stored["token"] == OTHER
         assert (stored.get("signing_key") == SIGNING) is kept
         assert ("signing_key" in stored) is kept
-        # the owner's release goes with the key: the same account keeps it, nothing else does (ADR-636)
-        assert (stored.get("use") == previous["use"]) is kept
-        assert ("use" in stored) is kept
+        # the owner's release lives on the primary record only: a further record keeps none (ADR-636)
+        assert "use" not in stored
         assert SCHEMAS.errors("credentials/github.json", stored) == []
 
     run(store_dsn, gh, body)

@@ -5,8 +5,10 @@ The typed turn goes through the real journal: the guest's `session.state prompt_
 delivery, no continuation) while bob's terminal connection is paired with `write` (`terminal.attached.writing`), then
 the `operation.request` records of the turn, the pipeline's checks (the real pre-check of `test.run`), the hub's
 registration and the executors. Bob is named as `triggered_by`, nothing is refused for want of a person; with nobody
-attached the same steps run without a name. The GitHub step of a typed turn runs against the GitHub double in
-`github/test_checkout.py`, `mail.find` with the real mail executor in `mail/test_executors.py`.
+attached the same steps run without a name. Here the executors only record what reached them; the same journal runs
+the real executors end to end in `github/test_checkout.py` (`github.checkout` against the GitHub double),
+`mail/test_typed_turn_mail.py` (`mail.find` against the mail double) and `workvm/test_typed_turn_testrun.py`
+(`test.run` on the fake work VMs).
 """
 
 from __future__ import annotations
