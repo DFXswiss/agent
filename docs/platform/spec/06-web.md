@@ -1478,8 +1478,8 @@ Anyone else gets the neutral "not available" page (§12.6); the hub refuses them
   organizations with explicit access (and those it is released to already); "Save the release" opens the primary
   record, replaces its sealed `use {wgs}` and stores it again as the user with `expected_version` (one retry after a
   concurrent write; `core/github/release.ts`). The agents of the user's tasks act with the account only in the checked
-  workgroups. A connect from a task's waiting card or the composer's offer sends `release_wg` (the task's resp. the
-  composer's workgroup), so that connection acts there at once.
+  workgroups. A connect from a task's waiting card sends `release_wg` (the task's workgroup) and the card says so before
+  anything is connected, so that connection acts there at once.
 - **Store an existing token (KOR-25):** paste field for an existing GitHub token (GitHub CLI login, personal access
   token); it leaves the browser only HPKE-encrypted to the device in the device request `github.connect` `{token}`;
   the device checks and stores it (`05-runner.md` §11.4). Afterwards "Connected as `<login>`" with the origin (device

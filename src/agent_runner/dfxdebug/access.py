@@ -37,7 +37,6 @@ KIND = "dfx_debug"
 PRINTABLE_RE = re.compile(r"[!-~]{1,4096}")
 API_URL_RE = re.compile(r"https://[A-Za-z0-9.-]{1,253}(:[0-9]{1,5})?(/[A-Za-z0-9._~-]{1,64}){0,8}")
 STORE = "agent-platform credentials set-dfx-debug"
-OWNER_UNKNOWN = "The owner of this task is not known on this device, so no DFX debug sign-in may be used."
 MISSING = (
     f"The task owner has no DFX debug sign-in on the platform. The owner stores it with {STORE} (signature on standard"
     " input) and releases it to this workgroup with --release."
@@ -85,7 +84,7 @@ async def signin_for(context: Any, operation: Any, session: Any) -> SignIn:
     """The sign-in this operation may use (module docstring); `CheckFailed` otherwise."""
     owner = session.owner_id
     if owner is None:
-        raise CheckFailed("rights_denied", message=OWNER_UNKNOWN)
+        raise CheckFailed("rights_denied", message=acting.OWNER_UNKNOWN)
     try:
         async with store_session(context.pool) as conn:
             cached = await cache.cached(conn, owner, KIND)

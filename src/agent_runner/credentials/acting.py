@@ -130,8 +130,13 @@ NOT_RELEASED_REASON = "not_released"
 RELEASE_COMMAND = "agent-platform credentials release-github --wg <workgroup id>"
 NOT_RELEASED = (
     "The task owner's own GitHub connection is not released to this workgroup, so the task's agent may not act with"
-    f" it. The task owner releases it with {RELEASE_COMMAND}; until then only a company account enabled for this"
-    " workgroup or the operator's account acts (`github.list_identities`)."
+    " it. The task owner releases it in the web (Settings, GitHub: the workgroups where the agents of your tasks act)"
+    f" or with {RELEASE_COMMAND}; until then only a company account enabled for this workgroup or the operator's"
+    " account acts (`github.list_identities`)."
+)
+OWNER_UNKNOWN = (
+    "The owner of this task is not known on this device, so none of the owner's records may be used (a GitHub"
+    " connection, the DFX debug sign-in). Nothing was sent."
 )
 TURN_ACTOR = "(SELECT s.turn_actor FROM runner.session s WHERE s.id = %s)"
 """SQL of the acting user of a session's turn (parameter: the session ID), recorded with a pause."""

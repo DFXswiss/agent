@@ -42,8 +42,8 @@ Decision for [E-58](../KONZEPT.md#e-58). (Numbered after its pull request, `adr/
    owner; a version a device wrote meanwhile is never overwritten (`github_changed`). The settings section "GitHub" of
    the web does the same with checkboxes of the owner's workgroups (`web/src/core/github/release.ts`, the release
    control the mailboxes use, `ui/settings/sections/release/ReleaseChoice.tsx`). A connection made right where an
-   operation waits for it - the waiting card of a task, the composer's offer, `agent-platform github connect
-   --release-wg` (the card's next step in the agent tool) - is stored released to that workgroup at once
+   operation waits for it - the waiting card of a task (which says so before anything is connected), `agent-platform
+   github connect --release-wg` (the card's next step in the agent tool) - is stored released to that workgroup at once
    (`github.connect` `release_wg`, `connect_store._release`), so the held operation goes on without a race against a
    later release. The release lives on the primary record only: a further own record stores none and counts only
    through it. A reconnect of the same GitHub account keeps the release (`github.connect_store._carry`). A person's own read on their own device
@@ -133,15 +133,20 @@ Decision for [E-58](../KONZEPT.md#e-58). (Numbered after its pull request, `adr/
 | a typed turn cannot switch a mode on (`turn_typed`, migration `0070_session_turn_typed`) | `tests/platform/runner/modes/test_sentence.py`, `tests/platform/runner/operations/test_acting.py` |
 
 ## Rollout
-Hub and runner together, in one release. The hub's H2a of before checks `github_identity` against `triggered_by`, so
-a new runner's operation that names the task owner's record in a turn of another person would be `denied
-rights_denied` there; the new H2a checks against the task owner, so an old runner's operation that names the person
-of the turn's own record (another person than the owner) is denied. A turn of the owner works with either pair. The
-web (release control, `release_wg`, the body check) and the agent tool (`release-github`, `--release-wg`) follow in
-the same release. A record without `use` acts for no task: owners who want their own account used release it once per
-workgroup (or connect from the waiting card); until then company accounts and the operator's account act as before.
-"Make primary" on another own account moves the release with the primary role only as far as the owner releases the
-new primary record; the old record's `use` counts for nothing any more.
+Hub and runner together, in one release. The hub's H2a of before checks `github_identity` against `triggered_by`, so a
+new runner's operation that names the task owner's record in a turn of another person would be `denied rights_denied`
+there; the new H2a checks against the task owner, so an old runner's operation that names the person of the turn's own
+record (another person than the owner) is denied. A turn of the owner works with either pair. The web (release control,
+`release_wg`, the body check) and the agent tool (`release-github`, `--release-wg`) follow in the same release. Every
+existing personal connection carries no `use`, so right after the rollout the owner's own account acts for no task: in a
+team organization company accounts enabled for the workgroup and the operator's account act as before; in a private
+organization, where only the owner's own record may act (ADR-113), every `github.*` step is refused
+`identity_unavailable` - not held, so no waiting card appears - until the owner releases the connection once per
+workgroup. The refusal names the remedy (the web's GitHub settings or `agent-platform credentials release-github`).
+Older readers of a `github` body check a strict key list: an agent tool and a cached web client of before show a
+released record as unverifiable (`params_invalid`) until they are updated, which the same release does. "Make primary"
+on another own account moves the release with the primary role only as far as the owner releases the new primary record;
+the old record's `use` counts for nothing any more.
 
 ## Deviation from DESIGN.md
 None.

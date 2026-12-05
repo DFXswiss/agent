@@ -99,5 +99,6 @@
   "release.save": "Freigabe speichern",
   "release.saved": "Gespeichert.",
   "release.failed": "Speichern fehlgeschlagen: {reason}",
-  "release.workgroup": "{workgroup} ({org})"
+  "release.workgroup": "{workgroup} ({org})",
+  "connect.release-note": "Wenn du hier verbindest, gibst du deine eigenen GitHub-Konten auch für die Workgroup dieses Tasks frei: Die Agenten deiner Tasks handeln dort damit. Unter Einstellungen, GitHub siehst und änderst du die Freigabe."
 }

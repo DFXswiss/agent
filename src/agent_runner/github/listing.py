@@ -3,7 +3,7 @@
 be named as co-authors.
 
 The human is the task owner (`credentials.acting.identity_user`, KONZEPT E-58, ADR-636), whoever started the turn; a
-session whose owner is not known is refused `identity_forbidden` (`identity.OWNER_UNKNOWN`).
+session whose owner is not known is refused `identity_forbidden` (`acting.OWNER_UNKNOWN`).
 
 Pre-check (`check`, no connection needed, refuses only a session without a known owner): the task owner
 (`acting_user`) and the identity the resolution picks now (`identity.resolve`; its data, so the registration names
@@ -54,7 +54,7 @@ MAX_ENTRIES = 100
 async def check(request: PrecheckRequest) -> PrecheckResult:
     user = acting.identity_user(request.operation)
     if user is None:
-        raise CheckFailed("identity_forbidden", message=identity.OWNER_UNKNOWN)
+        raise CheckFailed("identity_forbidden", message=acting.OWNER_UNKNOWN)
     try:
         found = await identity.resolve(request)
     except (CheckFailed, HubTransportError):
@@ -109,7 +109,7 @@ async def _named(ctx: OperationContext, user: str, identity_id: str, accounts: s
 async def execute(ctx: OperationContext) -> dict[str, Any]:
     session, user = ctx.session, acting.identity_user(ctx.operation)
     if user is None:
-        raise OperationFailed("identity_forbidden", message=identity.OWNER_UNKNOWN)
+        raise OperationFailed("identity_forbidden", message=acting.OWNER_UNKNOWN)
     current = ctx.data.get("github_identity")
     book = await identity.loaded(ctx.context)
     # FIX-03: every owner's list is read at the hub on each call, so a record added since the cache was filled is

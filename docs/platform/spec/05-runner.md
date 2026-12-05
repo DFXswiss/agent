@@ -2288,7 +2288,7 @@ account; the boundary stays the workgroup's allow-list, checked formally and aud
 (`identity_id`: reconnect a listed account of the requesting user); without it the device updates the primary record
 when it holds the same GitHub account (`user_id`), creates the primary record when there is none and otherwise adds a
 record (`PUT /v1/device/github-identities/{id}`). `release_wg` (ADR-636: a connection made in the waiting card of a
-task or the composer's offer) adds that workgroup to the stored record's release `use.wgs`, next to the release a
+task or with `agent-platform github connect --release-wg`) adds that workgroup to the stored record's release `use.wgs`, next to the release a
 reconnect of the same account carries over (`connect_store._release`, at most 50 workgroups). With `org_id` (only accepted by the hub from an admin of that
 organization; the device checks the admin role in the verified log again) the flow runs as for a user, but the device
 stores nothing: the final answer `{step:"done", …, body}` – end-to-end encrypted to the requesting admin – carries the

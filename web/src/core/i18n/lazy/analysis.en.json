@@ -1,7 +1,7 @@
 {
   "button": "Optimize processes",
   "title": "Optimize processes",
-  "intro": "An analysis task reads usage, audit, operations and metrics of the workgroups you may read and proposes improvements. It changes nothing.",
+  "intro": "An analysis task reads usage, audit, operations and metrics of its own workgroup and the organization level and proposes improvements. It changes nothing.",
   "wg": "Workgroup",
   "period": "Period",
   "period.1": "Last 24 hours",

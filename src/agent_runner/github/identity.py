@@ -1,12 +1,12 @@
 """The GitHub identity an operation acts with (KOR-47, ADR-078 sections 2 and 3; 03-api.md section 9; 05-runner.md
 section 12 step 3).
 
-The human H of ADR-078 is the **task owner** (KONZEPT E-58, ADR-636; `credentials.acting.identity_user`): the agent
-acts as the agent of its task, so the identity follows from the task, its workgroup and organization, never from the
-person whose prompt or typed text started the turn. H's own records act only while H released them to the session's
-workgroup (`acting.released`); an unreleased own record is skipped like a missing one, and when nothing else acts the
-operation is refused `identity_unavailable` with the remedy (`acting.NOT_RELEASED`, not held). A session whose owner
-is not known acts with no identity (`identity_forbidden`, `OWNER_UNKNOWN`). Every opening of a record goes through
+The human H of ADR-078 is the **task owner** (KONZEPT E-58, ADR-636; `credentials.acting.identity_user`): the agent acts
+as the agent of its task, so the identity follows from the task, its workgroup and organization, never from the person
+whose prompt or typed text started the turn. H's own records act only while H released them to the session's workgroup
+(`acting.released`); an unreleased own record is skipped like a missing one, and when nothing else acts the operation is
+refused `identity_unavailable` with the remedy (`acting.NOT_RELEASED`, not held). A session whose owner is not known
+acts with no identity (`identity_forbidden`, `acting.OWNER_UNKNOWN`). Every opening of a record goes through
 `credentials.acting` (`acting.opened`, `acting.opened_identity`).
 
 **Usable** (`usable`): for an operation of a task in organization O and workgroup W, an identity record is usable by H
@@ -101,9 +101,6 @@ FORBIDDEN = (
     "The GitHub identity may not be used for this task (another person's account than the task owner's, or a company"
     " account not enabled for this workgroup). Next step: choose another GitHub account or Automatic for the task on"
     " its page, or ask an admin of the organization to enable the company account for this workgroup."
-)
-OWNER_UNKNOWN = (
-    "The owner of this task is not known on this device, so no GitHub identity may be used. Nothing was sent to GitHub."
 )
 HUB_FAILED = "The GitHub identity could not be read from the hub."
 OTHER_ACCOUNT = "The GitHub identity's token belongs to another GitHub account than the identity; connect it again."
@@ -548,7 +545,7 @@ async def resolve(request: PrecheckRequest) -> Resolved:
     context, operation, session = request.context, request.operation, request.session
     user = acting.identity_user(operation)
     if user is None:
-        raise CheckFailed("identity_forbidden", message=OWNER_UNKNOWN)
+        raise CheckFailed("identity_forbidden", message=acting.OWNER_UNKNOWN)
     async with store_session(context.pool) as conn:
         picked = await selection.choices(conn, session)
         wg_default, org_default = await selection.defaults(conn, session.org_id, session.wg_id)

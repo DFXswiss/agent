@@ -145,6 +145,10 @@ describe('waiting card', () => {
     );
     expect(within(card).getByTestId('github.connect')).toHaveTextContent('Connect GitHub');
     expect(within(card).getByTestId('github.token')).toHaveTextContent('Use an existing token');
+    // a connect here is released to the task's workgroup (ADR-636): the card says so before anything is connected
+    expect(within(card).getByTestId('github.release-note')).toHaveTextContent(
+      "releases your own GitHub accounts to this task's workgroup",
+    );
     // the state was unknown: loaded once, nothing stored → no "connect again"
     await waitFor(() => expect(t.store.getState().github.status).toBe('disconnected'));
     expect(within(card).queryByTestId('waiting.reconnect')).toBeNull();

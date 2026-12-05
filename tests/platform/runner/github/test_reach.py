@@ -503,9 +503,7 @@ def test_a_write_github_refuses_at_execution_names_the_step(
         failed = await fails(env, "github.comment", {"repo": OWN, "number": 1, "body": "Done."})
         assert (failed.code, failed.retryable) == ("repo_not_accessible", False)
         assert failed.message is not None
-        assert failed.message.startswith(
-            f"The GitHub connection of the person who gave this instruction does not reach {OWN}."
-        )
+        assert failed.message.startswith(f"The GitHub connection of the task owner does not reach {OWN}.")
 
     with_env(store_dsn, github, body, token=APP)
 

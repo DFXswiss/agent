@@ -13,7 +13,7 @@ from typing import Any
 import pytest
 
 from agent_guest.schema import SchemaSet
-from agent_runner.credentials import identities
+from agent_runner.credentials import acting, identities
 from agent_runner.crypto.encoding import b64u_encode
 from agent_runner.github import identity, listing, people
 from agent_runner.github.executors import EXECUTORS
@@ -158,10 +158,10 @@ def test_without_any_identity_the_list_is_empty_and_current_is_null(store_dsn: s
         }
         with pytest.raises(CheckFailed) as no_owner:
             await PRECHECKS["github.list_identities"](request(env, None))
-        assert (no_owner.value.code, no_owner.value.message) == ("identity_forbidden", identity.OWNER_UNKNOWN)
+        assert (no_owner.value.code, no_owner.value.message) == ("identity_forbidden", acting.OWNER_UNKNOWN)
         with pytest.raises(OperationFailed) as failed:
             await listed(env, {}, None)
-        assert (failed.value.code, failed.value.message) == ("identity_forbidden", identity.OWNER_UNKNOWN)
+        assert (failed.value.code, failed.value.message) == ("identity_forbidden", acting.OWNER_UNKNOWN)
         env.hub.tamper.append("bad_signature")  # the hub cannot be asked for the own record
         assert (await PRECHECKS["github.list_identities"](request(env))).data == {"acting_user": ALICE}
         # a forbidden task choice: nothing applies now

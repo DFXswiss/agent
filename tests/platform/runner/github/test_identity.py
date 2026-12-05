@@ -172,7 +172,7 @@ def test_without_a_task_owner_nothing_is_resolved_and_the_hub_is_not_asked(store
         asked = len(env.hub.requests)
         with pytest.raises(CheckFailed) as failed:
             await resolve(env, actor=None)
-        assert (failed.value.code, failed.value.message) == ("identity_forbidden", identity.OWNER_UNKNOWN)
+        assert (failed.value.code, failed.value.message) == ("identity_forbidden", acting.OWNER_UNKNOWN)
         assert len(env.hub.requests) == asked
         assert hub.asked == []
 

@@ -70,28 +70,28 @@ CLASSIC_SCOPES = "repo,workflow"
 
 MESSAGES = {
     "connect": (
-        "The GitHub connection of the person who gave this instruction does not reach {repo}. Next step for that"
-        " person: connect GitHub again with full repository access (Settings, GitHub, Connect GitHub)."
+        "The GitHub connection of the task owner does not reach {repo}. Next step for the task owner"
+        ": connect GitHub again with full repository access (Settings, GitHub, Connect GitHub)."
     ),
     "install_app": (
         "The GitHub App is not installed for {owner}, so the connection does not reach {repo}. Next step for the"
-        " person who gave this instruction: install the app for {owner} (or request it): {url}"
+        " task owner: install the app for {owner} (or request it): {url}"
     ),
     "approve_app": (
         "The organisation {owner} restricts access by OAuth Apps, so the connection does not reach {repo}. Next step"
-        " for the person who gave this instruction: request (or, as an owner, grant) the approval: {url}"
+        " for the task owner: request (or, as an owner, grant) the approval: {url}"
     ),
     "authorize_sso": (
-        "The organisation {owner} requires SAML single sign-on for {repo}. Next step for the person who gave this"
-        " instruction: authorise the GitHub connection for {owner}: {url}"
+        "The organisation {owner} requires SAML single sign-on for {repo}. Next step for the task owner"
+        ": authorise the GitHub connection for {owner}: {url}"
     ),
     "new_token": (
-        "The GitHub token of the person who gave this instruction does not reach {repo}. Next step for that person:"
+        "The GitHub token of the task owner does not reach {repo}. Next step for the task owner:"
         " create a token that reaches {owner} and store it (Settings, GitHub, Use an existing token): {url}"
     ),
     "check_access": (
-        "The GitHub account of the person who gave this instruction has no access to {repo} (or it does not exist)."
-        " Next step for that person: open {url} and ask its owner for access, or connect another GitHub account."
+        "The GitHub account of the task owner has no access to {repo} (or it does not exist)."
+        " Next step for the task owner: open {url} and ask its owner for access, or connect another GitHub account."
     ),
 }
 

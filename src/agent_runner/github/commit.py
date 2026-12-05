@@ -492,6 +492,16 @@ async def account_signer(
     return signer
 
 
+async def _turn_person(conn: Any, request: PrecheckRequest) -> str | None:
+    """The person of the turn (`operation.actor_id`), who instructed the task as well: named, never asked for access.
+    The writer of a typed turn is only the person attached when the journal arrived (ADR-636 point 5, a guess for the
+    audit), so a trailer that GitHub shows for good never names that person on its own: None then."""
+    person = request.operation.actor_id
+    if person is None or await acting.typed_turn(conn, request.session.id):
+        return None
+    return str(person)
+
+
 async def commit_identity(request: PrecheckRequest) -> dict[str, Any]:
     """Author, committer, co-authors and signing of the commit (module docstring); `CheckFailed` otherwise."""
     params, resolved = request.params, identity.current()
@@ -499,10 +509,8 @@ async def commit_identity(request: PrecheckRequest) -> dict[str, Any]:
     committer = await _person(request, book, params.get("committer"), resolved)
     author = committer if "author" not in params else await _person(request, book, params["author"], resolved)
     company = _company(author, committer, params.get("signing"))
-    # the person of the turn (`operation.actor_id`; for a typed turn the attached writer, ADR-636) instructed the task
-    # as well: named, never asked for access
-    person = request.operation.actor_id
     async with store_session(request.context.pool) as conn:
+        person = await _turn_person(conn, request)
         humans = [*await acting.instructors(conn, request.session.task_id), *([person] if person else [])]
     named = list(params.get("co_authors", []))
     if company and person:  # the person of the turn first, once (ADR-113 section 3)
