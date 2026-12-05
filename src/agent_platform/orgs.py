@@ -23,7 +23,7 @@ from agent_platform.hub import anon_request, segment
 from agent_runner.crypto import agent as agent_crypto
 from agent_runner.crypto import identity as identity_format
 from agent_runner.crypto import invite as invite_format
-from agent_runner.crypto.encoding import b64u_decode, b64u_encode, body_json, format_time, parse_time
+from agent_runner.crypto.encoding import b64u_decode, b64u_encode, body_json, format_time
 from agent_runner.crypto.errors import CryptoError
 from agent_runner.crypto.event import new_header, seal_event
 from agent_runner.crypto.ids import is_uuid7, uuid7
@@ -204,54 +204,69 @@ def org_show(account: Account, org: str) -> dict[str, Any]:
     }
 
 
+# The statuses of `GET /v1/orgs/{org}/invites` the inviter's list shows (the hub's `status`; revoked and expired ones
+# are not listed).
+SHOWN_STATUSES = ("open", "opened", "registered", "settled", "accepted")
+
+
+def log_confirms(state: OrgState, row: Mapping[str, Any]) -> bool:
+    """The zero-trust check of a hub row against the verified log (the one thing the client still checks itself; the
+    status is the hub's): the log knows the invitation with the row's kind; `accepted` only with the log's `accept`
+    and, where the log still names the principal it admitted, that principal as `accepted_by`; an open status only
+    while the log has neither revoked nor accepted it, and `settled` only with an `accepted_by` that is an active user
+    member of the log (the hub's status and `accepted_by` are trusted only within this membership check). A row the
+    log does not confirm is not shown (a hub ahead of the read log, or a lie)."""
+    inv = state.invites.get(str(row.get("invite_id")))
+    if inv is None or inv.kind != row.get("kind"):
+        return False
+    if row.get("status") == "accepted":
+        if inv.accepted_seq is None:
+            return False
+        joined = next((p.id for p in state.principals.values() if p.joined_seq == inv.accepted_seq), None)
+        return joined is None or joined == row.get("accepted_by")
+    if inv.revoked_seq is not None or inv.accepted_seq is not None:
+        return False
+    if row.get("status") != "settled":
+        return True
+    by = row.get("accepted_by")
+    member = state.member(by) if isinstance(by, str) else None
+    return member is not None and member.kind == "user"
+
+
 def invite_states(account: Account, org: str, state: OrgState, names: Names | None = None) -> list[dict[str, Any]]:
-    """The user invitations with their state for the inviter (KOR-36): `open` (not opened yet as far as the hub
-    knows), `opened` (someone looked the link up), `registered` (a new account was created with it, the join is still
-    missing), `settled` (that account is a member now, admitted directly: the invitation is no longer needed,
-    ADR-073; `registered_user` names it) or `accepted`, with the name an admin gave the invitation (`name`, null
-    without one). Listed are only invitations the verified log knows, not revoked and not expired (accepted ones
-    until their expiry, so that "did they accept?" is answered); an open one must also be open in the hub's list,
-    which is otherwise a hint for `opened`, `registered` and `settled` only (03-api.md section 4.2; `opened_at` and
-    `registered_user` are missing on older hubs)."""
+    """The user invitations with the hub's `status` for the inviter (KOR-36, 03-api.md section 4.2): `open` (not
+    opened yet), `opened` (someone looked the link up), `registered` (a new account was created with it, the join is
+    still missing), `settled` (that account is a member now, admitted directly: the invitation is no longer needed,
+    ADR-073; `registered_user` names it) or `accepted` (`accepted_by` names the member), with the name an admin gave
+    the invitation (`name`, null without one), newest first by the log's seq. Revoked and expired invitations are not
+    listed (accepted ones stay until their expiry, so that "did they accept?" is answered); a row the verified log
+    does not confirm is left out (`log_confirms`)."""
     names = account.names(org) if names is None else names
     answer = account.call("GET", f"/v1/orgs/{segment(org)}/invites")
-    rows = {str(row.get("invite_id")): row for row in answer.get("invites", []) if isinstance(row, dict)}
-    now = datetime.now(UTC)
-    joined = {p.joined_seq: p.id for p in state.principals.values()}
-    found: list[dict[str, Any]] = []
-    for inv in sorted(state.invites.values(), key=lambda item: -item.seq):
-        if inv.kind != "user" or inv.revoked_seq is not None or parse_time(inv.expires) <= now:
+    found: list[tuple[int, dict[str, Any]]] = []
+    for row in answer.get("invites", []):
+        if not isinstance(row, dict) or row.get("kind") != "user" or row.get("status") not in SHOWN_STATUSES:
             continue
-        row = rows.get(inv.invite_id, {})
-        # an open invitation the hub does not list as open (used, revoked, unknown) is not shown (as in the web client)
-        if inv.accepted_seq is None and row.get("state") != "open":
+        if not log_confirms(state, row):
             continue
-        opened = row.get("opened_at")
-        registered = row.get("registered_user")
-        member = state.member(registered) if isinstance(registered, str) else None
-        settled = inv.accepted_seq is None and member is not None and member.kind == "user"
-        if inv.accepted_seq is not None:
-            status = "accepted"
-        elif settled:
-            # the account that registered with it was admitted directly: no longer needed (ADR-073)
-            status = "settled"
-        elif row.get("registered") is True:
-            status = "registered"
-        else:
-            status = "opened" if opened is not None else "open"
+        inv = state.invites[str(row["invite_id"])]
+        status = row["status"]
         found.append(
-            {
-                "invite_id": inv.invite_id,
-                "role": inv.role,
-                "expires": inv.expires,
-                "status": status,
-                "opened_at": opened,
-                "accepted_by": None if inv.accepted_seq is None else joined.get(inv.accepted_seq),
-                "registered_user": registered if settled else None,
-                "name": names.invitations.get(inv.invite_id, {}).get("name"),
-            }
+            (
+                inv.seq,
+                {
+                    "invite_id": inv.invite_id,
+                    "role": inv.role,
+                    "expires": inv.expires,
+                    "status": status,
+                    "opened_at": row.get("opened_at"),
+                    "accepted_by": row.get("accepted_by") if status == "accepted" else None,
+                    "registered_user": row.get("accepted_by") if status == "settled" else None,
+                    "name": names.invitations.get(inv.invite_id, {}).get("name"),
+                },
+            )
         )
-    return found
+    return [item for _seq, item in sorted(found, key=lambda pair: -pair[0])]
 
 
 # --- org create ---

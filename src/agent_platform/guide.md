@@ -581,7 +581,7 @@ content). `key: waiting` means another user's client has to hand the key over: i
 agent-platform member list --org <org_id>                        # "inherited": an admin reads every workgroup
 agent-platform member role --org <org_id> --user <user_id> --role admin
 agent-platform member remove --org <org_id> --user <user_id>     # changes the keys: the person reads nothing new
-agent-platform org show --org <org_id>                           # also the invitations: open, opened, registered, settled, accepted
+agent-platform org show --org <org_id>                           # also the invitations with the hub's status: open, opened, registered, settled, accepted
 agent-platform org invitees [--org <org_id>]                     # who registered through your platform invitations
 agent-platform org admit --org <org_id> --user <account_code> --name "<name>" [--role admin] [--wg <wg_id>:read]  # adds at once
 printf '%s' "<invitation link>" | agent-platform org join         # accept an invitation to an organization
@@ -820,7 +820,7 @@ agent-platform passkey add                                       # opens the set
 agent-platform recovery new                                      # a new recovery code, printed once (secret_fields)
 agent-platform agents list                                       # your connected AI agents (--org: main agents of tasks)
 agent-platform agents revoke --id <agent_id>                     # or --all; revoking yourself ends your access
-agent-platform platform invite [--expires-hours 72]              # a platform invitation (inviters; anybody when open)
+agent-platform platform invite [--expires-hours 72]              # a platform invitation (inviters; anybody when open); the hub sets expires_at
 agent-platform platform settings                                 # switches, organizations using the shared pool of DFX, your roles
 agent-platform platform fleet                                    # every device and VM (platform admins), no names
 agent-platform platform list

@@ -1283,8 +1283,12 @@ of its VM and **"Watch live"**, which opens the session's **Browser** tab. The o
     sealed in the package, rule E-28). Result screen shows link `<origin>/invite#<code>` and the code, with copy buttons
     and a warning to transmit confidentially; the code is not shown again. The invitations list shows each user
     invitation's state – "Not opened yet", "Link opened – not joined yet", "Account created – not joined yet" (with
-    revoke), and "Accepted – <name> is a member" until it expires; acceptance comes from the verified log, opened and
-    registered from the hub's list (`03-api.md` §4.2, KOR-36).
+    revoke), and "Accepted – <name> is a member" until it expires; the state is the hub's `status` with `accepted_by`
+    (`03-api.md` §4.2, KOR-36), the browser computes none of its own. Its one own check is zero trust against the
+    verified log: a row is shown only when the log knows the invitation with that kind, "accepted" only with the log's
+    `accept` (and the member that accept admitted, where the log names it), an open state only while the log has
+    neither revoked nor accepted it, "settled" only when `accepted_by` is an active user member of the log; any other
+    row is left out.
   - **Add an existing account (ADR-060):** the account code the person sees in its settings (or one of the accounts
     registered through the admin's own platform invitations), role, workgroups, one button. The identity is checked
     against the platform log before the button is enabled (`core/org/admit.ts`); the person does nothing and finds the
@@ -1392,7 +1396,7 @@ Without a switch by hand the VM stays on its version; a switch continues the ses
 ### 7.4 Platform invitations (`/platform/invites`, `platform:inviter`)
 
 Shown to users with the role `inviter` and, while the root-signed switch `open_platform_invites` is on, to every user
-(both read from the verified platform log, ADR-079); a user without the role sees only its own invitations. Create (code generated client-side, `POST /v1/platform/invites` with `invite_id` and expiry), show link/code once,
+(both read from the verified platform log, ADR-079); a user without the role sees only its own invitations. Create (code generated client-side, `POST /v1/platform/invites` with `invite_id` and the validity in hours; the hub sets the expiry by its own clock), show link/code once,
 list open/used/revoked/expired (windowed, newest first, paged with "Load more", §7.1), revoke.
 
 ### 7.5 Org switcher

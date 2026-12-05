@@ -4,6 +4,9 @@ Status: Accepted (2026-11-24; draft reviewed with fresh context before it was bu
 Changed 2026-12-03 by [ADR-484](484-cloud-task-window.md): rank 1 reads the self rule as ADR-082 defines it,
 `ref == acting(author)`, so a `member.profile` an agent with its own identity writes for its user is the user's own
 name (the newest own profile wins); both readers, web and agent tool, filed or dropped it before.
+Changed 2026-12-04 (`contracts/changes/INVITE-STATUS.md`): the hub computes whether an invitation is settled (its
+`status` `settled` with `accepted_by` in `GET /v1/orgs/{org}/invites`, point 4); web and agent tool show it and no
+longer derive it from `registered_user` and their log.
 
 - [KONZEPT](../KONZEPT.md): [§5](../KONZEPT.md#k-5), [E-18](../KONZEPT.md#e-18), [E-19](../KONZEPT.md#e-19)
 - Deviates from DESIGN.md: no
@@ -56,7 +59,7 @@ sees them in plaintext ([§5 point 2](../KONZEPT.md#k-5-b2)).
    in the tool). The invitation list shows "Invitation for <name>" ("Invitation without a name" with "Enter name" for
    older ones). The hub's invitation list also returns `registered_user` (the account that registered with the
    invitation; the hub stores it already; admins only). An open invitation whose registered account is a member of
-   the org now is shown as settled ("<name> is a member now – this invitation is no longer needed") with "Close
+   the org now is settled – the hub's `status` says so (`03-api.md` §4.2) – and is shown as settled ("<name> is a member now – this invitation is no longer needed") with "Close
    invitation", and the admitting client closes the invitations the hub names for **exactly the admitted account**
    right after the `admit` (web and agent tool), so it settles itself.
 5. **Agent tool** ([E-04](../KONZEPT.md#e-04)): `org admit --name` (required), `org invite --name`, `org member-name
@@ -81,8 +84,10 @@ name; the ciphertext size reveals the name's length as for `member.profile`.
 - **Hub.** It cannot forge a name (signature, E5, `subject` at `lh`). It can withhold events (the list then says "Name
   not known yet" or shows an older provisional name of a current admin – a denial or a stale name, never an invented
   one), and it can withhold the member's own profile so that opening the org writes the own name again (copied from
-  another org). `registered_user` is the hub's word: a lying hub can make the admitting client revoke another open
-  invitation (a denial it can cause anyway) or show a false "settled" line; it cannot admit anyone.
+  another org). Clients trust the hub's `status` and `accepted_by` only within a membership check: a `settled` row is
+  shown only when `accepted_by` is an active user member of their verified log. A lying hub can still name the wrong
+  member for an invitation – make the admitting client revoke another open invitation (a denial it can cause anyway)
+  or show a "settled" line naming another real member – but never a non-member; it cannot admit anyone.
 
 ## Consequences
 - Contracts: kind `member.name` (matrix, body schema, header check `subject`), audit detail kind, optional
