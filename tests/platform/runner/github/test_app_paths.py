@@ -78,7 +78,7 @@ def test_the_keepers_merge_commit_of_an_app_leaves_author_committer_and_signatur
     assert created == {
         "message": keeper.MESSAGE.format(base="main", branch="feature") + "\n\nRenamed 0007.",
         "tree": expected,
-        "parents": [A, C],
+        "parents": [A, B],  # the branch head, then the base tip it merges in
     }
 
 

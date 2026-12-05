@@ -21,9 +21,9 @@ from agent_doubles.github.server import GitHubDouble
 
 KEY = rsa.generate_private_key(public_exponent=65537, key_size=2048)
 PEM = KEY.private_bytes(serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8, serialization.NoEncryption())
-PUBLIC = (
-    KEY.public_key().public_bytes(serialization.Encoding.PEM, serialization.PublicFormat.SubjectPublicKeyInfo).decode()
-)
+PUBLIC = KEY.public_key().public_bytes(
+    serialization.Encoding.PEM, serialization.PublicFormat.SubjectPublicKeyInfo
+).decode()
 REPO = "probe-org/probe"
 OTHER = "probe-org/other"
 NOW = 1_800_000_000.0
@@ -156,10 +156,11 @@ def test_a_pull_request_answered_without_its_user(double: GitHubDouble) -> None:
 
 
 def test_refused_requests(double: GitHubDouble) -> None:
+    sender = senders(double.url)
     with pytest.raises(RuntimeError, match=r"GET /repos/probe-org/none/installation: HTTP 404"):
-        run(senders(double.url), "probe-org/none", app_id=88, key_pem=PEM, other_repo=OTHER, co_author=PERSON)
-    with pytest.raises(RuntimeError, match=r"GET /app: HTTP 401"):
-        run(senders(double.url), REPO, app_id=99, key_pem=PEM, other_repo=OTHER, co_author=PERSON)
+        run(sender, "probe-org/none", app_id=88, key_pem=PEM, other_repo=OTHER, co_author=PERSON, now=lambda: NOW)
+    with pytest.raises(RuntimeError, match=r"GET /app: HTTP 401"):  # no App 99: the JWT does not decode
+        run(sender, REPO, app_id=99, key_pem=PEM, other_repo=OTHER, co_author=PERSON, now=lambda: NOW)
 
 
 def test_command_line(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
