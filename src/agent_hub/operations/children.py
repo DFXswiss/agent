@@ -17,6 +17,14 @@ is the operation's (ADR-083 section 2); its `agent_profile` the resolved snapsho
 (ADR-094 section 1; NULL: the child works with its parent's rights). The model of the child is chosen by the runner
 (the parent's access kind, or the `model_id` the runner allowed). The caller holds the task row (lock order of
 `agent_hub.sessions.taskstate`).
+
+Behind the hub switch `AGENT_HUB_CAPACITY_MOVE` (ADR-631 section 7) the child's device is chosen by
+`agent_hub.operations.placement.device_for` under the audit lock the registration holds, which books it there until
+that device reports its start: the parent's device while it is not short and has room, else a device with room. A child
+placed on another device gets no VM of its parent's, its `subagent.request` is recorded as its first instruction
+(`agent_hub.operations.remote.record_start`), the hint `session.start` goes to its device and the hint `reconcile` to
+its parent's, whose device state lists it in `remote_children`; the audit row keeps naming the parent's device, which
+reported the request.
 """
 
 from __future__ import annotations
@@ -30,12 +38,14 @@ import psycopg
 
 from agent_hub.audit.agents import agent_kind
 from agent_hub.crypto.ids import uuid7
+from agent_hub.operations import placement, remote
 from agent_hub.profiles.model import Profile
 from agent_hub.profiles.store import snapshot
 from agent_hub.sessions import rows
 from agent_hub.sessions.effects import Effects
 from agent_hub.sessions.lifecycle import AGENT_KIND, START_HINT
 from agent_hub.sessions.taskstate import Actor, TaskRow, audit, refresh_task
+from agent_hub.usage import binding
 
 Connection = psycopg.Connection[Any]
 
@@ -67,9 +77,16 @@ def create_child(
     github_identity: str | None = None,
     triggered_by: UUID | None = None,
     agent_profile: Profile | None = None,
+    capacity_move: bool = False,
 ) -> UUID:
     """Create the child session of an accepted `subagent.request` (module docstring); its ID."""
     child = UUID(uuid7(int(now.timestamp() * 1000)))
+    device = (
+        placement.device_for(connection, task, parent.device_id, now, binding.online_window())
+        if capacity_move
+        else parent.device_id
+    )
+    elsewhere = device != parent.device_id
     connection.execute(
         "INSERT INTO hub.session (id, task_id, org_id, wg_id, owner_id, device_id, vm_id, parent_session_id,"
         " origin_operation_id, depth, state, agent_kind, created_at, triggered_by, github_identity, agent_profile)"
@@ -81,8 +98,8 @@ def create_child(
             task.org_id,
             task.wg_id,
             task.owner_id,
-            parent.device_id,
-            parent.vm_id,
+            device,
+            None if elsewhere else parent.vm_id,
             parent.id,
             operation_id,
             parent.depth + 1,
@@ -111,7 +128,11 @@ def create_child(
         target=("session", child),
         on_behalf_of=triggered_by,
     )
-    effects.hint(parent.device_id, START_HINT, {"session_id": str(child)})
+    if elsewhere:
+        # ADR-631 section 7: the request is the child's first instruction there; the parent's device learns of it
+        remote.record_start(connection, child, operation_id, now)
+        effects.hint(parent.device_id, remote.RECONCILE_HINT, {})
+    effects.hint(device, START_HINT, {"session_id": str(child)})
     effects.org_frame(task.org_id, "session", rows.session_frame(connection, child))
     refresh_task(connection, task, now, Actor("device", parent.device_id), effects)
     return child

@@ -458,6 +458,9 @@
    "LIST_MAX": "page",
    "TRANSITIONS_MAX": "page"
   },
+  "src/agent_hub/operations/remote.py": {
+   "LIST_MAX": "answer"
+  },
   "src/agent_hub/orgs/admit.py": {
    "MAX_DETAIL_DEVICES": "answer"
   },

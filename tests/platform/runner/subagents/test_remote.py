@@ -1,0 +1,1085 @@
+"""U-RUN-subagents (ADR-631 section 7, implementation step 4): children on another device than their parent.
+
+The parent's device side runs the real pipeline against the contract-checking hub of the RUN-07 kit, whose decision
+names `child_elsewhere`; the hub's device state is set on the session environment (`desired`) as the hub of this step
+lists it. The child's device side gets the parent's `operation.params` and the child's events sealed by this rig's
+device and handed to the real inbox consumer (`remote.keep`), as the inbox hands over every verified event.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import dataclasses
+from pathlib import Path
+from types import SimpleNamespace
+from typing import Any
+
+import pytest
+
+from agent_guest.schema import SchemaSet
+from agent_runner.crypto.ids import uuid7
+from agent_runner.inbox.dispatch import VerifiedEvent
+from agent_runner.operations import register
+from agent_runner.operations.extensions import OperationFailed
+from agent_runner.sessions.desired import Desired
+from agent_runner.subagents import consumers, instructions, remote, turns
+from agent_runner.sync.outbox import event_draft
+
+from ..operations.kit import pull
+from ..reconcile.rig import Rig
+from ..sessions.kit import OWNER
+from ..sessions.kit import desired as main_desired
+from ..settle import until
+from .kit import ORG, PROMPT, PURPOSE, TASK, WG, Book, SKit, run
+from .kit import setup as kit_setup
+from .test_turns import TurnGuest, controls, settle_turn, turn_ends
+
+SCHEMAS = SchemaSet(Path(__file__).resolve().parents[4] / "contracts")
+TS = "2026-11-21T12:00:02.000Z"
+ELSEWHERE_PARENT = "0193003a-0000-7000-8000-00000000003a"
+"""A parent session that runs on another device (the child's device knows it only from the hub)."""
+
+
+async def setup(env: Any) -> SKit:
+    return await kit_setup(env, guest=TurnGuest())
+
+
+async def sql(env: Any, query: str, *params: object) -> None:
+    async with env.pool.connection() as conn:
+        await conn.execute(query, params)
+
+
+def guest(found: SKit) -> TurnGuest:
+    assert isinstance(found.guest, TurnGuest)
+    return found.guest
+
+
+def state(found: SKit, **fields: Any) -> None:
+    """The hub's device state of this step (only what the area reads)."""
+    found.ops.kit.session_env.desired = {"sessions": [], "remote_children": [], **fields}
+
+
+def listed(child: str, parent: str, child_state: str = "working", accepted: list[str] | None = None) -> dict[str, Any]:
+    item: dict[str, Any] = {"session_id": child, "parent_session_id": parent, "state": child_state}
+    if accepted:
+        item["accepted"] = accepted
+    return item
+
+
+async def marks(found: SKit, child: str) -> list[str]:
+    """The instructions the device marked for the child (`remote.mark_accepted`), in outbox order."""
+    found_marks = []
+    for kind, draft in await found.ops.outbox():
+        if kind != "event" or draft["header"]["kind"] != remote.MARK or draft["header"]["session"] != child:
+            continue
+        assert SCHEMAS.errors("events/session.status.json", draft["body"]) == []
+        found_marks.append(str(draft["body"]["details"]["instruction_id"]))
+    return found_marks
+
+
+def test_a_child_of_a_local_parent_and_a_prompt_that_is_no_instruction_get_no_mark(rig: Rig) -> None:
+    async def body(env: Any) -> None:
+        found = await setup(env)
+        parent = await found.parent()
+        child = uuid7()
+        op = await found.subagent(parent, child=child)
+        await found.state(child, "prompt_delivering")
+        await found.state(child, "prompt_accepted", prompt_id=op.id)
+        assert await marks(found, child) == []
+        # a placed child accepting a prompt that is none of its instructions
+        _events, placed_child, _request = await placed_here(found)
+        await found.state(placed_child, "prompt_delivering")
+        await found.state(placed_child, "prompt_accepted", prompt_id=uuid7())
+        assert await marks(found, placed_child) == []
+
+    run(rig, body)
+
+
+async def routed(found: SKit) -> list[dict[str, Any]]:
+    return [body for kind, body in await found.ops.outbox() if kind == remote.ITEM]
+
+
+async def placed_elsewhere(found: SKit) -> tuple[str, str, str]:
+    """A parent of this device and its child the hub placed on another device: `(parent, child, request)`."""
+    parent = await found.parent()
+    child = uuid7()
+    state(found, remote_children=[listed(child, parent, "agent_starting")])  # its device started it
+    op = await found.subagent(
+        parent, child=child, decision={"state": "accepted", "child_session_id": child, "child_elsewhere": True}
+    )
+    assert (op.state, op.result) == ("succeeded", {"session_id": child})
+    return parent, child, op.id
+
+
+@dataclasses.dataclass
+class Events:
+    found: SKit
+    seq: int = 0
+
+    async def seal(self, kind: str, *, session: str, ref: str, body: dict[str, Any], task: str = TASK) -> VerifiedEvent:
+        draft = event_draft(
+            id=uuid7(), org=ORG, scope="wg", scope_id=WG, wg=WG, task=task, session=session, kind=kind, ts=TS,
+            body=body, ref=ref,
+        )  # fmt: skip
+        async with self.found.env.pool.connection() as conn:
+            sealed = await self.found.env.sync.pusher.sealer.seal(conn, draft)
+        assert sealed is not None
+        header = sealed["header"]
+        assert isinstance(header, dict)
+        self.seq += 1
+        return VerifiedEvent(ORG, "wg", WG, self.seq, TS, header, body, sealed)
+
+    async def keep(self, event: VerifiedEvent) -> None:
+        async with self.found.env.pool.connection() as conn, conn.transaction():
+            await remote.keep(self.found.env.context, conn, event)
+
+    async def params(self, op_id: str, op_type: str, params: dict[str, Any], *, parent: str) -> str:
+        """The parent's `operation.params` of an operation, kept by the inbox; its event ID."""
+        body = {"operation_id": op_id, "type": op_type, "params": params}
+        event = await self.seal("operation.params", session=parent, ref=op_id, body=body)
+        await self.keep(event)
+        return event.event_id
+
+    async def output(self, child: str, text: str, message_id: str) -> None:
+        body = {"message_id": message_id, "role": "assistant", "text": text, "turn": 1}
+        await self.keep(await self.seal("session.output", session=child, ref="", body=body))
+
+    async def hook(self, child: str, event: str = "Stop", *, seq: int | None = None) -> None:
+        sealed = await self.seal("session.hook", session=child, ref="", body={"event": event, "decision": "none"})
+        await self.keep(sealed if seq is None else dataclasses.replace(sealed, scope_seq=seq))
+
+    async def mark(self, child: str, instruction: str, *, seq: int | None = None) -> None:
+        """The child's device names the instruction its turn began with (`remote.mark_accepted`)."""
+        body = {"state": "working", "reason": remote.MARK_REASON, "details": {"instruction_id": instruction}}
+        assert SCHEMAS.errors("events/session.status.json", body) == []
+        sealed = await self.seal(remote.MARK, session=child, ref="", body=body)
+        await self.keep(sealed if seq is None else dataclasses.replace(sealed, scope_seq=seq))
+
+
+# --- the parent's device -----------------------------------------------------------------------------------------
+
+
+def test_a_child_placed_elsewhere_is_recorded_and_not_started_here(rig: Rig) -> None:
+    async def body(env: Any) -> None:
+        found = await setup(env)
+        parent, child, request = await placed_elsewhere(found)
+        assert await env.rows("SELECT id FROM runner.session WHERE id = %s", child) == []
+        assert [name for name, _value in found.guest.calls if name == "create_session"] == []
+        async with env.pool.connection() as conn:
+            row = await remote.get(conn, child)
+            first = await instructions.get(conn, request)
+        assert row is not None
+        assert (row.parent_id, row.task_id, row.operation_id, row.state) == (parent, TASK, request, "requested")
+        assert first is not None
+        assert first.delivered_at is not None
+        assert any(f"remote placed child_session_id={child}" in line for line in found.lines)
+        # a repeated execution answers the same and records nothing twice
+        op = await found.ops.op(request)
+        assert (await found.controller.start_child(_ctx(found, op, await found.stored(parent)))) == {
+            "session_id": child
+        }
+        assert await env.rows("SELECT count(*) FROM runner.remote_child") == [(1,)]
+
+    run(rig, body)
+
+
+def _ctx(found: SKit, op: Any, session: Any) -> Any:
+    from agent_runner.operations.extensions import OperationContext  # noqa: PLC0415
+
+    return OperationContext(found.env.context, op, session, op.params, {}, 2, found.ops.kit.session_env)
+
+
+def test_reconcile_and_tick_leave_a_remote_child_alone_and_follow_its_listed_state(rig: Rig) -> None:
+    async def body(env: Any) -> None:
+        found = await setup(env)
+        parent, child, _request = await placed_elsewhere(found)
+        wanted = [main_desired(1, session_id=parent, state="working")]
+        state(found, remote_children=[listed(child, parent, "working")])
+        await found.controller.reconcile(wanted, Book())
+        await found.tick()
+        found.env.clock.now += 3600
+        await found.tick()
+        assert controls(found) == []  # never stopped or suspended here
+        async with env.pool.connection() as conn:
+            assert (await remote.get(conn, child)).state == "working"  # type: ignore[union-attr]
+        state(found, remote_children=[listed(child, parent, "suspended")])
+        await found.controller.reconcile(wanted, Book())
+        async with env.pool.connection() as conn:
+            assert (await remote.get(conn, child)).state == "suspended"  # type: ignore[union-attr]
+        # a child no longer listed has ended, once it is older than a stale desired state could be
+        state(found)
+        await found.controller.reconcile(wanted, Book())
+        async with env.pool.connection() as conn:
+            assert (await remote.get(conn, child)).state == "suspended"  # type: ignore[union-attr]
+        await sql(env, "UPDATE runner.remote_child SET created_at = created_at - interval '2 days'")
+        await found.controller.reconcile(wanted, Book())
+        async with env.pool.connection() as conn:
+            gone = await remote.get(conn, child)
+        assert gone is not None
+        assert (gone.state, gone.ended_at is not None) == ("stopped", True)
+        # an ended child stays ended
+        state(found, remote_children=[listed(child, parent, "working")])
+        await found.controller.reconcile(wanted, Book())
+        async with env.pool.connection() as conn:
+            assert (await remote.get(conn, child)).state == "stopped"  # type: ignore[union-attr]
+
+    run(rig, body)
+
+
+async def _instruct(found: SKit, parent: str, child: str, op_type: str = "subagent.instruct") -> tuple[str, Any]:
+    params = (
+        {"session_id": child, "prompt": "Check the tests too."}
+        if op_type.endswith("instruct")
+        else {"session_id": child}
+    )
+    op_id = await found.ops.request(parent, op_type, params)
+    return op_id, asyncio.ensure_future(found.ops.pipeline.process(op_id))
+
+
+def test_an_instruction_to_a_remote_child_goes_through_the_hub_and_completes_once(rig: Rig) -> None:
+    async def body(env: Any) -> None:
+        found = await setup(env)
+        parent, child, request = await placed_elsewhere(found)
+        state(found, remote_children=[listed(child, parent)])
+        op_id, task = await _instruct(found, parent, child)
+
+        async def routed_once() -> bool:
+            return any(item["operation_id"] == op_id for item in await routed(found))
+
+        await until(routed_once, "the routed instruction")
+        (item,) = [item for item in await routed(found) if item["operation_id"] == op_id]
+        assert (item["session_id"], item["step"]) == (child, "routed")
+        assert SCHEMAS.errors("outbox/child_prompt.json", item) == []
+        assert not task.done()  # it waits for the child's device
+        state(found, remote_children=[listed(child, parent, accepted=[op_id])])
+        await task
+        op = await found.ops.op(op_id)
+        assert (op.state, op.result) == ("succeeded", {"session_id": child, "instruction_id": op_id})
+        async with env.pool.connection() as conn:
+            mine = await instructions.get(conn, op_id)
+        assert mine is not None
+        assert mine.delivered_at is not None
+        # no guest of this device was asked
+        assert guest(found).registered() == []
+        assert len([item for item in await routed(found) if item["operation_id"] == op_id]) == 1
+        assert request != op_id
+
+    run(rig, body)
+
+
+def test_an_instruction_to_an_ended_or_foreign_remote_child_fails_not_found(rig: Rig) -> None:
+    async def body(env: Any) -> None:
+        found = await setup(env)
+        parent, child, _request = await placed_elsewhere(found)
+        state(found, remote_children=[listed(child, parent)])
+        op_id, task = await _instruct(found, parent, child)
+        await until(lambda: bool(found.env.clock.sleeps), "the wait for the acceptance")
+        await sql(env, "UPDATE runner.remote_child SET state = 'stopping'")
+        await task
+        op = await found.ops.op(op_id)
+        assert (op.state, op.error_code) == ("failed", "not_found")
+        # another session of the task is no parent of it, and an ended child takes no instruction
+        other = await found.ops.session(2)
+        op = await found.ops.run(other, "subagent.instruct", {"session_id": child, "prompt": "x"})
+        assert (op.state, op.error_code) == ("failed", "not_found")
+        op = await found.ops.run(parent, "subagent.instruct", {"session_id": child, "prompt": "x"})
+        assert (op.state, op.error_code) == ("failed", "not_found")
+        # the executor itself refuses an ended child (it may end between the pre-check and the execution)
+        ctx = _ctx(found, await found.ops.op(op_id), await found.stored(parent))
+        with pytest.raises(OperationFailed):
+            await found.controller.remote.instruct(ctx, await _row(found, child), "x")
+
+    run(rig, body)
+
+
+def test_a_stop_of_a_remote_child_goes_through_the_hub(rig: Rig) -> None:
+    async def body(env: Any) -> None:
+        found = await setup(env)
+        parent, child, _request = await placed_elsewhere(found)
+        op_id, task = await _instruct(found, parent, child, "subagent.stop")
+
+        async def stop_routed() -> bool:
+            return any(item["operation_id"] == op_id for item in await routed(found))
+
+        await until(stop_routed, "the routed stop")
+        state(found, remote_children=[listed(child, parent, "stopping")])
+        await found.controller.remote.reconcile(found.ops.kit.session_env.desired)
+        await task
+        op = await found.ops.op(op_id)
+        assert (op.state, op.result) == ("succeeded", {"session_id": child, "state": "stopping"})
+        state(found, remote_children=[listed(child, parent, "stopped")])
+        await found.controller.remote.reconcile(found.ops.kit.session_env.desired)
+        # an ended child is refused before the registration, like a local one
+        op = await found.ops.run(parent, "subagent.stop", {"session_id": child})
+        assert op.answer is not None
+        assert op.answer["error"]["code"] == "not_found"
+        # a stop executed again after the child ended answers its end; another session's stop is refused
+        done = await found.ops.op(op_id)
+        assert await found.controller.turns.stop(_ctx(found, done, await found.stored(parent))) == {
+            "session_id": child,
+            "state": "stopped",
+        }
+        other = await found.ops.session(2)
+        with pytest.raises(OperationFailed):
+            await found.controller.turns.stop(_ctx(found, done, await found.stored(other)))
+        await sql(env, "UPDATE runner.remote_child SET state = 'working', ended_at = NULL")
+        with pytest.raises(OperationFailed):
+            await found.controller.turns.stop(_ctx(found, done, await found.stored(other)))
+
+    run(rig, body)
+
+
+def test_the_result_and_the_ping_of_a_remote_child_come_from_the_inbox(rig: Rig) -> None:
+    async def body(env: Any) -> None:
+        found = await setup(env)
+        events = Events(found)
+        parent, child, request = await placed_elsewhere(found)
+        state(found, remote_children=[listed(child, parent)])
+        await found.controller.reconcile([main_desired(1, session_id=parent, state="working")], Book())
+
+        async def view() -> dict[str, Any]:
+            answer = await found.read(parent, {"session_id": child})
+            assert answer["status"] == "ok", answer
+            assert SCHEMAS.errors("mcp/tools/get_subagent_result.output.json", answer["result"]) == []
+            return dict(answer["result"])
+
+        assert await view() == {"session_id": child, "state": "working", "instruction_id": request}
+        await events.mark(child, request)
+        await events.output(child, "Part one.", "msg_a")
+        await events.output(child, "The change looks good.", "msg_b")
+        await events.hook(child, "PreToolUse")
+        await found.tick()
+        assert found.pinged == []  # no end of a turn yet
+        await events.hook(child, "Stop")
+        await found.tick()
+        await found.tick()
+        assert [(p.parent_session_id, p.child_session_id, p.ping_id) for p in found.pinged] == [
+            (parent, child, turns.ping_id(child, request))
+        ]
+        answer = await view()
+        assert answer == {
+            "session_id": child,
+            "state": "idle",
+            "final_text": "The change looks good.",
+            "finished_at": answer["finished_at"],
+            "instruction_id": request,
+        }
+        # another session's read of it is refused like a read of a foreign child
+        other = await found.ops.session(2)
+        refused = await found.read(other, {"session_id": child})
+        assert refused["status"] != "ok"
+        # its end as the hub lists it
+        state(found, remote_children=[listed(child, parent, "suspended")])
+        await found.controller.remote.reconcile(found.ops.kit.session_env.desired)
+        assert (await view())["state"] == "suspended"
+        state(found, remote_children=[listed(child, parent, "stopping")])
+        await found.controller.remote.reconcile(found.ops.kit.session_env.desired)
+        assert await view() == {"session_id": child, "state": "stopping"}
+        state(found, remote_children=[listed(child, parent, "stopped")])
+        await found.controller.remote.reconcile(found.ops.kit.session_env.desired)
+        stopped = await view()
+        assert (stopped["state"], stopped["final_text"], stopped["instruction_id"]) == (
+            "stopped",
+            "The change looks good.",
+            request,
+        )
+        await sql(env, "UPDATE runner.remote_child SET state = 'failed'")
+        failed = await view()
+        assert (failed["state"], "final_text" in failed) == ("failed", False)
+        # the turn's ping, then the end's, once, with the ID of the newest instruction (as a local child's end)
+        assert [p.ping_id for p in found.pinged] == [turns.ping_id(child, request)] * 2
+        await found.controller.remote.reconcile(found.ops.kit.session_env.desired)
+        assert len(found.pinged) == 2
+
+    run(rig, body)
+
+
+def test_a_remote_child_without_an_instruction_pings_its_end_with_the_id_per_child(rig: Rig) -> None:
+    async def body(env: Any) -> None:
+        from agent_runner.subagents.controller import ping_id as child_ping_id  # noqa: PLC0415
+
+        found = await setup(env)
+        parent, child, _request = await placed_elsewhere(found)
+        await sql(env, "DELETE FROM runner.subagent_instruction WHERE child_session_id = %s", child)
+        state(found, remote_children=[listed(child, parent, "failed")])
+        await found.controller.remote.reconcile(found.ops.kit.session_env.desired)
+        assert [p.ping_id for p in found.pinged] == [child_ping_id(child)]
+
+    run(rig, body)
+
+
+def test_a_ping_goes_to_no_ended_parent_and_a_failing_notifier_is_logged(rig: Rig) -> None:
+    async def body(env: Any) -> None:
+        found = await setup(env)
+        events = Events(found)
+        parent, child, request = await placed_elsewhere(found)
+
+        async def failing(_context: Any, _ping: Any) -> None:
+            raise RuntimeError("down")
+
+        found.controller.notify = failing
+        await events.mark(child, request)
+        await events.hook(child, "Stop")
+        await found.tick()
+        assert any(f"remote notify_failed child_session_id={child}" in line for line in found.lines)
+        # the instruction's turn ended once; a second tick pings nothing more
+        async with env.pool.connection() as conn:
+            assert (await instructions.get(conn, request)).ended_at is not None  # type: ignore[union-attr]
+        found.controller.notify = None
+        await found.controller.remote._ping(await _row(found, child), "again", request)
+        await sql(env, "UPDATE runner.session SET state = 'stopped' WHERE id = %s", parent)
+        found.controller.remote.pinged.clear()
+        pinged: list[Any] = []
+
+        async def record(_context: Any, ping: Any) -> None:
+            pinged.append(ping)
+
+        found.controller.notify = record
+        await found.controller.remote._ping(await _row(found, child), "again", request)
+        assert pinged == []
+
+    run(rig, body)
+
+
+async def _row(found: SKit, child: str) -> remote.RemoteChild:
+    async with found.env.pool.connection() as conn:
+        row = await remote.get(conn, child)
+    assert row is not None
+    return row
+
+
+def test_the_consumer_keeps_only_subagent_params_and_events_of_remote_children(rig: Rig) -> None:
+    async def body(env: Any) -> None:
+        found = await setup(env)
+        events = Events(found)
+        parent, child, _request = await placed_elsewhere(found)
+        assert [consumer.name for consumer in consumers.CONSUMERS] == ["subagents.remote"]
+        await events.params(uuid7(), "github.comment", {"repo": "a/b"}, parent=parent)
+        kept = await events.params(uuid7(), "subagent.instruct", {"session_id": child, "prompt": "x"}, parent=parent)
+        assert await env.rows("SELECT event_id::text FROM runner.child_params") == [(kept,)]
+        local = await found.parent(3)
+        await events.output(local, "not a remote child", "msg_x")
+        await events.output(child, "kept", "msg_y")
+        await events.hook(child, "Stop")
+        await events.mark(child, _request)
+        # another status of the child is no mark
+        status = {"state": "idle", "reason": "delivery_failed", "details": {"prompt_event_id": uuid7()}}
+        await events.keep(await events.seal(remote.MARK, session=child, ref="", body=status))
+        assert await env.rows(
+            "SELECT kind, turn_end, instruction_id::text FROM runner.remote_child_event ORDER BY scope_seq"
+        ) == [("session.output", None, None), ("session.hook", "Stop", None), ("session.status", None, _request)]
+
+    run(rig, body)
+
+
+# --- the child's device ------------------------------------------------------------------------------------------
+
+
+def placed_desired(child: str, state_: str = "requested") -> Desired:
+    return main_desired(1, session_id=child, parent_session_id=ELSEWHERE_PARENT, depth=1, state=state_)
+
+
+def placed_state(found: SKit, child: str, prompts: list[dict[str, Any]], state_: str = "requested") -> list[Desired]:
+    state(found, sessions=[{"session_id": child, "parent_elsewhere": True, "child_prompts": prompts}])
+    return [placed_desired(child, state_)]
+
+
+async def placed_here(found: SKit) -> tuple[Events, str, str]:
+    """A child the hub placed on this device for a parent on another device, started with its request."""
+    events = Events(found)
+    child, request = uuid7(), uuid7()
+    params = {"purpose": PURPOSE, "prompt": PROMPT}
+    event = await events.params(request, "subagent.request", params, parent=ELSEWHERE_PARENT)
+    prompts = [{"operation_id": request, "params_event_id": event, "triggered_by": OWNER}]
+    await found.controller.reconcile(placed_state(found, child, prompts), Book())
+    await asyncio.wait([found.controller.remote.placing[child]])
+    await found.service.idle()
+    return events, child, request
+
+
+def test_a_child_placed_here_starts_with_its_listed_request_and_answers_its_acceptance(rig: Rig) -> None:
+    async def body(env: Any) -> None:
+        found = await setup(env)
+        _events, child, request = await placed_here(found)
+        stored = await found.stored(child)
+        assert (stored.parent_id, stored.depth, stored.task_id) == (ELSEWHERE_PARENT, 1, TASK)
+        (created,) = [value for name, value in found.guest.calls if name == "create_session"]
+        assert created["initial_prompt"] == {
+            "prompt_id": request,
+            "text": f"Purpose: {PURPOSE}\n\n{PROMPT}",
+            "speaker": f"agent.dfx.swiss instruction from: your parent session (session {ELSEWHERE_PARENT}), which"
+            f" works on an instruction of an unnamed member (member {OWNER}). This text was written by that session,"
+            " not by a person.",
+        }
+        assert [(item["operation_id"], item["step"]) for item in await routed(found)] == [(request, "accepted")]
+        assert any(f"remote started child_session_id={child}" in line for line in found.lines)
+        # listed again before the hub saw the acceptance: answered again, never started twice
+        event = (await env.rows("SELECT event_id::text FROM runner.child_params WHERE operation_id = %s", request))[0][
+            0
+        ]
+        prompts = [{"operation_id": request, "params_event_id": event, "triggered_by": OWNER}]
+        await found.controller.reconcile(placed_state(found, child, prompts, "working"), Book())
+        await asyncio.wait([found.controller.remote.placing[child]])
+        assert len([1 for name, _v in found.guest.calls if name == "create_session"]) == 1
+        assert [(item["operation_id"], item["step"]) for item in await routed(found)] == [(request, "accepted")] * 2
+        # nothing listed for a running child: nothing to hand over
+        done = found.controller.remote.placing[child]
+        await found.controller.reconcile(placed_state(found, child, [], "idle"), Book())
+        assert found.controller.remote.placing[child] is done
+        # a placed child this device does not know and that is no longer `requested` is the reconcile's as before
+        lost = uuid7()
+        await found.controller.reconcile(placed_state(found, lost, [], "working"), Book())
+        assert lost not in found.controller.remote.placing
+
+    run(rig, body)
+
+
+def test_a_child_placed_here_waits_for_its_request_and_takes_only_its_parents(rig: Rig) -> None:
+    async def body(env: Any) -> None:
+        found = await setup(env)
+        events = Events(found)
+        child, request = uuid7(), uuid7()
+        prompts = [{"operation_id": request, "params_event_id": uuid7(), "triggered_by": None}]
+        # the event has not arrived: nothing starts, nothing is taken for an orphan
+        await found.controller.reconcile(placed_state(found, child, prompts), Book())
+        await asyncio.wait([found.controller.remote.placing[child]])
+        assert await env.rows("SELECT id FROM runner.session WHERE id = %s", child) == []
+        # an event of another parent, or another event than the listed one, is never taken
+        other = await events.params(request, "subagent.request", {"purpose": "p", "prompt": "q"}, parent=uuid7())
+        prompts = [{"operation_id": request, "params_event_id": other, "triggered_by": None}]
+        await found.controller.reconcile(placed_state(found, child, prompts), Book())
+        await asyncio.wait([found.controller.remote.placing[child]])
+        assert await env.rows("SELECT id FROM runner.session WHERE id = %s", child) == []
+        assert await routed(found) == []
+
+    run(rig, body)
+
+
+def test_an_instruction_routed_here_is_handed_over_one_per_turn_with_the_parents_line(rig: Rig) -> None:
+    async def body(env: Any) -> None:
+        found = await setup(env)
+        events, child, request = await placed_here(found)
+        await found.state(child, "prompt_delivering")
+        await found.state(child, "prompt_accepted", prompt_id=request)
+        first, second = uuid7(), uuid7()
+        one = await events.params(
+            first, "subagent.instruct", {"session_id": child, "prompt": "One."}, parent=ELSEWHERE_PARENT
+        )
+        two = await events.params(
+            second, "subagent.instruct", {"session_id": child, "prompt": "Two."}, parent=ELSEWHERE_PARENT
+        )
+        prompts: list[dict[str, Any]] = [
+            {"operation_id": first, "params_event_id": one, "triggered_by": OWNER},
+            {"operation_id": second, "params_event_id": two, "triggered_by": None},
+        ]
+        wanted = placed_state(found, child, prompts, "working")
+        await found.controller.reconcile(wanted, Book())
+        placing = found.controller.remote.placing[child]
+        # the child works on its request: nothing is handed over before that turn ended
+        await asyncio.sleep(0)
+        assert guest(found).registered() == []
+        await turn_ends(found, child)
+        await settle_turn(found)
+        await until(lambda: len(guest(found).registered()) == 1, "the first instruction")
+        ((sid, prompt_id, text, line),) = guest(found).registered()
+        assert (sid, prompt_id, text) == (child, first, "One.")
+        assert line is not None
+        assert line.startswith(f"agent.dfx.swiss instruction from: your parent session (session {ELSEWHERE_PARENT})")
+        assert not placing.done()  # the second waits for the first one's turn
+        await found.state(child, "prompt_accepted", prompt_id=first)
+        await turn_ends(found, child)
+        await settle_turn(found)
+        await asyncio.wait([placing])
+        assert [prompt_id for _sid, prompt_id, _text, _line in guest(found).registered()] == [first, second]
+        assert [(item["operation_id"], item["step"]) for item in await routed(found)] == [
+            (request, "accepted"),
+            (first, "accepted"),
+            (second, "accepted"),
+        ]
+        # the parent is elsewhere: no ping is sent from here
+        assert found.pinged == []
+        # each accepted instruction is marked in the child's own event order, for the parent's device
+        assert await marks(found, child) == [request, first]
+
+    run(rig, body)
+
+
+def test_an_instruction_routed_here_for_another_child_is_not_taken(rig: Rig) -> None:
+    async def body(env: Any) -> None:
+        found = await setup(env)
+        events, child, _request = await placed_here(found)
+        op = uuid7()
+        event = await events.params(
+            op, "subagent.instruct", {"session_id": uuid7(), "prompt": "x"}, parent=ELSEWHERE_PARENT
+        )
+        prompts = [{"operation_id": op, "params_event_id": event, "triggered_by": None}]
+        await found.controller.reconcile(placed_state(found, child, prompts, "idle"), Book())
+        await asyncio.wait([found.controller.remote.placing[child]])
+        assert guest(found).registered() == []
+        assert [item["operation_id"] for item in await routed(found)] == [_request]
+
+    run(rig, body)
+
+
+def test_a_hand_over_is_retried_only_when_it_may_succeed_and_refused_for_good_otherwise(rig: Rig) -> None:
+    """Review of #675: a retryable failure (the guest cannot be reached) is tried again at the next reconcile; a
+    failure that can never succeed (the child ended) answers step `refused` with its code, so the parent's operation
+    fails and the hub's `busy` lets go; the later instructions are still handed over."""
+
+    async def body(env: Any) -> None:
+        from agent_runner.guestlink.errors import GuestUnreachable  # noqa: PLC0415
+
+        found = await setup(env)
+        events, child, request = await placed_here(found)
+        await found.state(child, "prompt_delivering")
+        await found.state(child, "prompt_accepted", prompt_id=request)
+        await turn_ends(found, child)
+        await settle_turn(found)
+        op, later = uuid7(), uuid7()
+        event = await events.params(
+            op, "subagent.instruct", {"session_id": child, "prompt": "x"}, parent=ELSEWHERE_PARENT
+        )
+        prompts = [{"operation_id": op, "params_event_id": event, "triggered_by": None}]
+        guest(found).prompt_errors.append(GuestUnreachable("x"))
+        await found.controller.reconcile(placed_state(found, child, prompts, "idle"), Book())
+        await asyncio.wait([found.controller.remote.placing[child]])
+        retried = f"remote hand_over_failed child_session_id={child} code=upstream_error retryable=1"
+        assert any(retried in line for line in found.lines)
+        assert [item["step"] for item in await routed(found)] == ["accepted"]  # only the request's
+        # the child ends before the next try: refused for good, with the code; a later instruction is answered too
+        two = await events.params(
+            later, "subagent.instruct", {"session_id": child, "prompt": "y"}, parent=ELSEWHERE_PARENT
+        )
+        prompts.append({"operation_id": later, "params_event_id": two, "triggered_by": None})
+        await sql(env, "UPDATE runner.session SET state = 'stopping' WHERE id = %s", child)
+        await found.controller.reconcile(placed_state(found, child, prompts, "working"), Book())
+        await asyncio.wait([found.controller.remote.placing[child]])
+        answered = [(item["operation_id"], item["step"], item.get("code")) for item in await routed(found)]
+        assert answered[1:] == [(op, "refused", "not_found"), (later, "refused", "not_found")]
+        for item in await routed(found):
+            assert SCHEMAS.errors("outbox/child_prompt.json", item) == []
+
+    run(rig, body)
+
+
+def test_an_instruction_the_childs_device_refused_fails_with_its_code(rig: Rig) -> None:
+    async def body(env: Any) -> None:
+        found = await setup(env)
+        parent, child, _request = await placed_elsewhere(found)
+        state(found, remote_children=[listed(child, parent)])
+        op_id, task = await _instruct(found, parent, child)
+        await until(lambda: bool(found.env.clock.sleeps), "the wait for the acceptance")
+        refused = {**listed(child, parent), "refused": [{"operation_id": op_id, "code": "not_found"}]}
+        state(found, remote_children=[refused])
+        await task
+        op = await found.ops.op(op_id)
+        assert (op.state, op.error_code) == ("failed", "not_found")
+        assert op.answer is not None
+        assert op.answer["error"]["message"] == remote.REFUSED
+
+    run(rig, body)
+
+
+def test_a_child_placed_here_takes_its_requested_model_and_starts_once_at_a_time(rig: Rig) -> None:
+    async def body(env: Any) -> None:
+        found = await setup(env)
+        events = Events(found)
+        child, request = uuid7(), uuid7()
+        model = "deepseek/deepseek-v4.1-flash-1017"
+        params = {"purpose": PURPOSE, "prompt": PROMPT, "model_id": model}
+        event = await events.params(request, "subagent.request", params, parent=ELSEWHERE_PARENT)
+        prompts = [remote.ChildPrompt(request, event, None)]
+        item = main_desired(
+            1, session_id=child, parent_session_id=ELSEWHERE_PARENT, depth=1, model_access_pref="platform"
+        )
+        found.controller.remote.place(item, prompts, known=False)
+        first = found.controller.remote.placing[child]
+        found.controller.remote.place(item, prompts, known=False)  # a start under way is not started again
+        assert found.controller.remote.placing[child] is first
+        await asyncio.wait([first])
+        await found.service.idle()
+        (created,) = [value for name, value in found.guest.calls if name == "create_session"]
+        assert created["model"]["model_id"] == model
+
+    run(rig, body)
+
+
+def test_a_start_that_records_nothing_is_not_accepted_and_a_child_without_prompts_waits(rig: Rig) -> None:
+    async def body(env: Any) -> None:
+        found = await setup(env)
+        events = Events(found)
+        child, request = uuid7(), uuid7()
+        event = await events.params(
+            request, "subagent.request", {"purpose": "p", "prompt": "q"}, parent=ELSEWHERE_PARENT
+        )
+        item = placed_desired(child)
+        # nothing listed: the hub saw the acceptance before; nothing to start from
+        found.controller.remote.place(item, [], known=False)
+        await asyncio.wait([found.controller.remote.placing[child]])
+        # a start that records no session (it never ran): not accepted, so the hub lists it again
+        found.service.schedule_start = lambda desired: False  # type: ignore[method-assign]
+        found.controller.remote.place(item, [remote.ChildPrompt(request, event, None)], known=False)
+        await asyncio.wait([found.controller.remote.placing[child]])
+        assert await routed(found) == []
+        assert child not in found.controller.specs
+        # a hand-over or start under way ends with the controller
+        found.controller.remote.placing[child] = asyncio.ensure_future(asyncio.sleep(3600))
+        await found.controller.remote.close()
+        assert found.controller.remote.placing[child].cancelled()
+
+    run(rig, body)
+
+
+def test_unreadable_kept_events_are_skipped(rig: Rig) -> None:
+    async def body(env: Any) -> None:
+        found = await setup(env)
+        events = Events(found)
+        parent, child, request = await placed_elsewhere(found)
+        # one message: its parts are read to the end
+        await events.output(child, "Only answer.", "msg_a")
+        row = await _row(found, child)
+        async with env.pool.connection() as conn:
+            assert await remote.final_text(conn, env.sync.storage_key, row) == "Only answer."
+        # a kept output that no longer opens is skipped
+        await events.output(child, "Newer answer.", "msg_b")
+        await sql(
+            env,
+            "UPDATE runner.remote_child_event SET author_sig = 'AAAA' WHERE scope_seq = (SELECT max(scope_seq)"
+            " FROM runner.remote_child_event)",
+        )
+        async with env.pool.connection() as conn:
+            assert await remote.final_text(conn, env.sync.storage_key, row) == "Only answer."
+        # kept params that no longer open are no instruction
+        op = uuid7()
+        event = await events.params(op, "subagent.instruct", {"session_id": child, "prompt": "x"}, parent=parent)
+        await sql(env, "UPDATE runner.child_params SET author_sig = 'AAAA' WHERE operation_id = %s", op)
+        async with env.pool.connection() as conn:
+            prompt = remote.ChildPrompt(op, event, None)
+            assert await remote.params(conn, env.sync.storage_key, prompt, child_id=child, parent_id=parent) is None
+        assert request != op
+
+    run(rig, body)
+
+
+def test_a_turn_end_belongs_to_its_instruction_by_the_childs_own_order(rig: Rig) -> None:
+    """Review of #675: an end that lies before the instruction's mark in the child's order - a `Stop` that arrives here
+    before the instruction was accepted there, or a late `Stop` of the previous turn - never ends the instruction's
+    turn; only an end above its mark does."""
+
+    async def body(env: Any) -> None:
+        found = await setup(env)
+        events = Events(found)
+        parent, child, request = await placed_elsewhere(found)
+        state(found, remote_children=[listed(child, parent)])
+        # the request's turn: its end above its mark
+        await events.mark(child, request, seq=10)
+        await events.hook(child, "Stop", seq=11)
+        await found.controller.remote.tick()
+        assert [p.ping_id for p in found.pinged] == [turns.ping_id(child, request)]
+        # an instruction accepted here (the hub's listing) before anything of its turn arrived
+        op_id, task = await _instruct(found, parent, child)
+        await until(lambda: bool(found.env.clock.sleeps), "the wait for the acceptance")
+        state(found, remote_children=[listed(child, parent, accepted=[op_id])])
+        await task
+        # a `Stop` arriving now, before the instruction's mark: it is no end of the instruction's turn
+        await events.hook(child, "Stop", seq=12)
+        await found.controller.remote.tick()
+        # the mark arrives, above that `Stop`; then a late `Stop` of the previous turn (below the mark)
+        await events.mark(child, op_id, seq=14)
+        await events.hook(child, "Stop", seq=13)
+        await found.controller.remote.tick()
+        assert len(found.pinged) == 1
+        async with env.pool.connection() as conn:
+            assert (await instructions.get(conn, op_id)).ended_at is None  # type: ignore[union-attr]
+        # the instruction's own end
+        await events.hook(child, "Stop", seq=15)
+        await found.controller.remote.tick()
+        assert [p.ping_id for p in found.pinged] == [turns.ping_id(child, request), turns.ping_id(child, op_id)]
+
+    run(rig, body)
+
+
+def test_the_tick_closes_every_open_turn_oldest_first_when_the_channels_arrive_out_of_order(rig: Rig) -> None:
+    """Review of #675: the hub's listing (the acceptance of a later instruction) and the inbox (the child's marks and
+    ends) are two channels. When the later instruction is accepted before a tick saw the end of the earlier turn, and
+    the events arrive out of their order, each delivered instruction with a `Stop` above its own mark is still closed
+    and pinged, oldest first (as `turns.Turns.ping_earlier` for a local child)."""
+
+    async def body(env: Any) -> None:
+        found = await setup(env)
+        events = Events(found)
+        parent, child, request = await placed_elsewhere(found)
+        state(found, remote_children=[listed(child, parent)])
+        # the hub lists the next instruction accepted before any tick ran: the request's turn is still open here
+        op_id, task = await _instruct(found, parent, child)
+        await until(lambda: bool(found.env.clock.sleeps), "the wait for the acceptance")
+        state(found, remote_children=[listed(child, parent, accepted=[op_id])])
+        await task
+        # the inbox brings the second turn first - its end before its mark - and the end of the first turn last
+        await events.hook(child, "Stop", seq=13)
+        await events.mark(child, op_id, seq=12)
+        await events.mark(child, request, seq=10)
+        await events.hook(child, "Stop", seq=11)
+        await found.controller.remote.tick()
+        assert [p.ping_id for p in found.pinged] == [turns.ping_id(child, request), turns.ping_id(child, op_id)]
+        async with env.pool.connection() as conn:
+            first, second = await instructions.get(conn, request), await instructions.get(conn, op_id)
+        assert first is not None
+        assert second is not None
+        assert first.ended_at is not None
+        assert second.ended_at is not None
+        # nothing is pinged twice
+        await found.controller.remote.tick()
+        assert len(found.pinged) == 2
+
+    run(rig, body)
+
+
+def test_the_tick_waits_for_a_handed_over_instruction_and_an_older_hub_lists_no_state(rig: Rig) -> None:
+    async def body(env: Any) -> None:
+        found = await setup(env)
+        events = Events(found)
+        parent, child, request = await placed_elsewhere(found)
+        # an instruction still waiting for its acceptance: its turn has not begun, nothing ends it
+        op_id, task = await _instruct(found, parent, child)
+        await until(lambda: bool(found.env.clock.sleeps), "the wait for the acceptance")
+        await events.mark(child, request)
+        await events.hook(child, "Stop")
+        await found.controller.remote.tick()  # the request's turn ends
+        await found.controller.remote.tick()  # the instruction waits
+        assert [p.ping_id for p in found.pinged] == [turns.ping_id(child, request)]
+        # an older hub lists the child without its state: it keeps the one it had
+        state(found, remote_children=[{"session_id": child, "parent_session_id": parent, "accepted": [op_id]}])
+        await found.controller.remote.reconcile(found.ops.kit.session_env.desired)
+        await task
+        assert (await _row(found, child)).state == "requested"
+        # a remote child without any instruction is left alone by the tick
+        await sql(env, "DELETE FROM runner.subagent_instruction WHERE child_session_id = %s", child)
+        await found.controller.remote.tick()
+        assert len(found.pinged) == 1
+
+    run(rig, body)
+
+
+def test_a_request_waits_for_the_start_and_fails_with_the_reason_of_a_child_that_never_started(rig: Rig) -> None:
+    async def body(env: Any) -> None:
+        found = await setup(env)
+        parent = await found.parent()
+        child, failed = uuid7(), uuid7()
+        elsewhere = {"state": "accepted", "child_session_id": child, "child_elsewhere": True}
+        # still `requested` at the hub: the request waits; the hub lists it started: it succeeds
+        state(found, remote_children=[listed(child, parent, "requested")])
+        found.env.clock.on_sleep = lambda _s: state(found, remote_children=[listed(child, parent, "agent_starting")])
+        op = await found.subagent(parent, child=child, decision=elsewhere)
+        assert (op.state, op.result) == ("succeeded", {"session_id": child})
+        # the child's device failed it (`agent_start_failed` after `PARAMS_WAIT_S`): the request fails with the reason
+        found.env.clock.on_sleep = None
+        state(found, remote_children=[listed(failed, parent, "failed")])
+        op = await found.subagent(
+            parent, child=failed, decision={"state": "accepted", "child_session_id": failed, "child_elsewhere": True}
+        )
+        assert (op.state, op.error_code) == ("failed", "upstream_error")
+        assert op.answer is not None
+        assert op.answer["error"]["message"] == remote.START_FAILED
+        assert any(f"remote start_failed child_session_id={failed} state=failed" in line for line in found.lines)
+        # an end the reconcile recorded (the hub no longer lists it) fails it as well
+        gone = uuid7()
+        state(found)
+        found.env.clock.on_sleep = lambda _s: asyncio.ensure_future(
+            sql(env, "UPDATE runner.remote_child SET state = 'stopped', ended_at = now() WHERE session_id = %s", gone)
+        )
+        op = await found.subagent(
+            parent, child=gone, decision={"state": "accepted", "child_session_id": gone, "child_elsewhere": True}
+        )
+        found.env.clock.on_sleep = None
+        assert (op.state, op.error_code) == ("failed", "upstream_error")
+
+    run(rig, body)
+
+
+def test_a_placed_child_whose_request_never_arrives_fails_after_the_bound(rig: Rig) -> None:
+    async def body(env: Any) -> None:
+        found = await setup(env)
+        child, request = uuid7(), uuid7()
+        prompts = [{"operation_id": request, "params_event_id": uuid7(), "triggered_by": None}]
+        wanted = placed_state(found, child, prompts)
+        await found.controller.reconcile(wanted, Book())
+        await asyncio.wait([found.controller.remote.placing[child]])
+        # the inbox has not pulled since the child was listed: the event may still come, the clock does not run
+        found.env.clock.now += remote.PARAMS_WAIT_S + 1
+        await found.controller.reconcile(wanted, Book())
+        await asyncio.wait([found.controller.remote.placing[child]])
+        assert child not in found.controller.remote.waiting
+        # a pull that leaves the workgroup's scope drained (the hub has nothing of it left): now the clock starts
+        await pull(env)
+        await found.controller.reconcile(wanted, Book())
+        await asyncio.wait([found.controller.remote.placing[child]])
+        assert child in found.controller.remote.waiting
+        found.env.clock.now += remote.PARAMS_WAIT_S - 1
+        await found.controller.reconcile(wanted, Book())
+        await asyncio.wait([found.controller.remote.placing[child]])
+        assert await env.rows("SELECT id FROM runner.session WHERE id = %s", child) == []
+        found.env.clock.now += 1
+        await found.controller.reconcile(wanted, Book())
+        await asyncio.wait([found.controller.remote.placing[child]])
+        # failed like a child this device never started: the hub releases the booking and fails the parent's request
+        assert ("failed", "agent_start_failed") in await found.ops.kit.transitions(child)
+        assert any(f"remote request_missing child_session_id={child}" in line for line in found.lines)
+        assert child not in found.controller.remote.waiting
+        assert await routed(found) == []
+
+    run(rig, body)
+
+
+def test_a_placed_child_fails_after_the_ceiling_when_its_scope_never_drains(rig: Rig) -> None:
+    async def body(env: Any) -> None:
+        found = await setup(env)
+        child, request = uuid7(), uuid7()
+        prompts = [{"operation_id": request, "params_event_id": uuid7(), "triggered_by": None}]
+        wanted = placed_state(found, child, prompts)
+        await found.controller.reconcile(wanted, Book())
+        await asyncio.wait([found.controller.remote.placing[child]])
+        assert child in found.controller.remote.sighted
+        # no pull ever drains the workgroup's scope: the 600 s wait never starts, the ceiling still runs
+        found.env.clock.now += remote.PARAMS_CEILING_S - 1
+        await found.controller.reconcile(wanted, Book())
+        await asyncio.wait([found.controller.remote.placing[child]])
+        assert child not in found.controller.remote.waiting
+        assert ("failed", "agent_start_failed") not in await found.ops.kit.transitions(child)
+        found.env.clock.now += 1
+        await found.controller.reconcile(wanted, Book())
+        await asyncio.wait([found.controller.remote.placing[child]])
+        assert ("failed", "agent_start_failed") in await found.ops.kit.transitions(child)
+        line = f"remote request_missing child_session_id={child} waited_s={remote.PARAMS_CEILING_S:g}"
+        assert any(line in entry for entry in found.lines)
+        assert child not in found.controller.remote.sighted
+
+    run(rig, body)
+
+
+def test_the_device_of_a_placed_child_reports_whether_a_job_runs_for_it(rig: Rig) -> None:
+    """ADR-631 section 5: `jobs` of the child's `session_transition`, with every change (`report_jobs`)."""
+
+    async def body(env: Any) -> None:
+        from agent_runner.workvm import service as workvm_service  # noqa: PLC0415
+        from agent_runner.workvm.manager import WorkVms  # noqa: PLC0415
+
+        found = await setup(env)
+        _events, child, _request = await placed_here(found)
+        remote_ = found.controller.remote
+
+        def hub_lists(jobs: bool, session: str = child) -> None:
+            entry: dict[str, Any] = {"session_id": session, "parent_elsewhere": True}
+            if jobs:
+                entry["jobs"] = True
+            state(found, sessions=[entry])
+
+        async def reported() -> list[bool]:
+            items = [b for kind, b in await found.ops.outbox() if kind == "session_transition" and "jobs" in b]
+            for item in items:
+                assert SCHEMAS.errors("outbox/session_transition.json", item) == []
+            return [bool(item["jobs"]) for item in items]
+
+        # no work VM area on this daemon: no job, and the hub lists none: nothing to report
+        hub_lists(False)
+        await remote_.report_jobs()
+        assert await reported() == []
+        # a job of the child starts (the runs of the work VM manager, a stand-in without VMs): reported once while the
+        # hub's listing may still predate it
+        vms = object.__new__(WorkVms)
+        vms.runs = {"job-1": SimpleNamespace(identity=SimpleNamespace(session_id=child))}  # type: ignore[dict-item]
+        workvm_service.install(env.context, vms)
+        await remote_.tick()
+        await remote_.tick()
+        assert await reported() == [True]
+        assert any(f"remote jobs child_session_id={child} running=1" in line for line in found.lines)
+        hub_lists(True)
+        await remote_.tick()
+        # the job ends; the report is refused or lost (the hub keeps listing the job): sent again after `fresh_s`
+        vms.runs = {}
+        await remote_.report_jobs()
+        await remote_.report_jobs()
+        assert await reported() == [True, False]
+        found.env.clock.now += remote_.fresh_s
+        await remote_.report_jobs()
+        assert await reported() == [True, False, False]
+        hub_lists(False)
+        await remote_.report_jobs()
+        # an ending child reports nothing more, and neither does a listed child this device has not started
+        vms.runs = {"job-2": SimpleNamespace(identity=SimpleNamespace(session_id=child))}  # type: ignore[dict-item]
+        await sql(env, "UPDATE runner.session SET state = 'stopping' WHERE id = %s", child)
+        await remote_.report_jobs()
+        hub_lists(True, uuid7())
+        await remote_.report_jobs()
+        assert await reported() == [True, False, False]
+
+    run(rig, body)
+
+
+def test_a_jobs_report_never_restates_a_state_older_than_a_transition_before_it(rig: Rig) -> None:
+    """Review of #675: the state is read and the report enqueued under the child's row lock, the lock of every
+    transition of the session service: a transition under way is waited for and comes first."""
+
+    async def body(env: Any) -> None:
+        from agent_runner.sessions import records  # noqa: PLC0415
+        from agent_runner.workvm import service as workvm_service  # noqa: PLC0415
+        from agent_runner.workvm.manager import WorkVms  # noqa: PLC0415
+
+        found = await setup(env)
+        _events, child, _request = await placed_here(found)
+        state(found, sessions=[{"session_id": child, "parent_elsewhere": True}])
+        vms = object.__new__(WorkVms)
+        vms.runs = {"job-1": SimpleNamespace(identity=SimpleNamespace(session_id=child))}  # type: ignore[dict-item]
+        workvm_service.install(env.context, vms)
+        session_env = found.ops.kit.session_env
+        before = (await found.stored(child)).state
+        entered, hold = asyncio.Event(), asyncio.Event()
+
+        async def transition() -> None:
+            async with session_env.transaction() as conn:
+                moved = await records.advance(conn, session_env.outbox, child, "prompt_delivering", at=session_env.at())
+                assert moved is not None
+                entered.set()
+                await hold.wait()
+
+        moving = asyncio.ensure_future(transition())
+        await entered.wait()
+        report = asyncio.ensure_future(found.controller.remote.report_jobs())
+        await asyncio.sleep(0.3)
+        assert not report.done()  # it waits for the transition's row lock
+        hold.set()
+        await moving
+        await report
+        items = [b for kind, b in await found.ops.outbox() if kind == "session_transition" and b["session_id"] == child]
+        assert [(b["state"], b.get("jobs")) for b in items[-2:]] == [
+            ("prompt_delivering", None),
+            ("prompt_delivering", True),
+        ]
+        assert before != "prompt_delivering"
+
+    run(rig, body)
+
+
+# --- the hub's answer ----------------------------------------------------------------------------------------------
+
+
+def test_the_registration_answer_names_a_child_elsewhere_only_with_true_and_a_child() -> None:
+    child = uuid7()
+    decision = register.parse_decision({"state": "accepted", "child_session_id": child, "child_elsewhere": True})
+    assert (decision.child_session_id, decision.child_elsewhere) == (child, True)
+    assert register.parse_decision({"state": "accepted", "child_session_id": child}).child_elsewhere is False
+    for wrong in (
+        {"state": "accepted", "child_session_id": child, "child_elsewhere": False},
+        {"state": "accepted", "child_elsewhere": True},
+    ):
+        with pytest.raises(ValueError, match="decision"):
+            register.parse_decision(wrong)
+
+
+def test_the_listings_of_the_device_state() -> None:
+    assert remote.listing(None) == {}
+    assert remote.listing({"remote_children": "junk"}) == {}
+    assert remote.placed({"sessions": "junk"}) == {}
+    assert remote.placed(
+        {"sessions": [{"session_id": "a"}, {"session_id": "b", "parent_elsewhere": True}, "junk"]}
+    ) == {"b": []}

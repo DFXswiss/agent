@@ -45,8 +45,8 @@ async def in_flight(conn: AsyncConnection[Any], task_id: str) -> int:
 
 
 async def counts(conn: AsyncConnection[Any], task_id: str) -> tuple[int, int]:
-    """`(running, total)` children of the task known on this device, the accepted ones not started yet included;
-    running = not ended and not `suspended` (ADR-088 section 2)."""
+    """`(running, total)` children of the task known on this device, the accepted ones not started yet and those on
+    another device included; running = not ended and not `suspended` (ADR-088 section 2)."""
     cur = await conn.execute(
         "SELECT count(*) FILTER (WHERE state <> ALL(%s)), count(*) FROM runner.session"
         " WHERE task_id = %s AND depth > 0",
@@ -54,8 +54,15 @@ async def counts(conn: AsyncConnection[Any], task_id: str) -> tuple[int, int]:
     )
     row = await cur.fetchone()
     assert row is not None
+    # the children the hub placed on another device (ADR-631 section 7, `remote.py`) count as well
+    cur = await conn.execute(
+        "SELECT count(*) FILTER (WHERE state <> ALL(%s)), count(*) FROM runner.remote_child WHERE task_id = %s",
+        (sorted(FINAL | {"suspended"}), task_id),
+    )
+    placed = await cur.fetchone()
+    assert placed is not None
     pending = await in_flight(conn, task_id)
-    return int(row[0]) + pending, int(row[1]) + pending
+    return int(row[0]) + int(placed[0]) + pending, int(row[1]) + int(placed[1]) + pending
 
 
 async def busy_tasks(conn: AsyncConnection[Any]) -> set[str]:

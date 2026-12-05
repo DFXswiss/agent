@@ -114,6 +114,33 @@ async def newest(conn: AsyncConnection[Any], children: list[str]) -> dict[str, I
     return {row["child_session_id"]: Instruction(**row) for row in await cursor.fetchall()}
 
 
+async def newest_delivered(conn: AsyncConnection[Any], children: list[str]) -> dict[str, Instruction]:
+    """The newest handed-over instruction of each of `children` that has one (a child on another device, whose
+    instruction counts as handed over once its device accepted it, ADR-631 section 7)."""
+    cursor = conn.cursor(row_factory=dict_row)
+    await cursor.execute(
+        f"SELECT DISTINCT ON (i.child_session_id) {COLUMNS} FROM runner.subagent_instruction i"
+        " WHERE i.child_session_id = ANY(%s::uuid[]) AND i.delivered_at IS NOT NULL"
+        " ORDER BY i.child_session_id, i.created_at DESC, i.operation_id DESC",
+        (children,),
+    )
+    return {row["child_session_id"]: Instruction(**row) for row in await cursor.fetchall()}
+
+
+async def open_delivered(conn: AsyncConnection[Any], children: list[str]) -> list[Instruction]:
+    """The handed-over instructions of `children` whose turn has not ended, oldest first per child (a child on another
+    device, ADR-631 section 7: its device may accept a later instruction before this device saw the end of an earlier
+    turn)."""
+    cursor = conn.cursor(row_factory=dict_row)
+    await cursor.execute(
+        f"SELECT {COLUMNS} FROM runner.subagent_instruction i WHERE i.child_session_id = ANY(%s::uuid[])"
+        " AND i.delivered_at IS NOT NULL AND i.ended_at IS NULL"
+        " ORDER BY i.child_session_id, i.created_at, i.operation_id",
+        (children,),
+    )
+    return [Instruction(**row) for row in await cursor.fetchall()]
+
+
 async def ended_before_newest(conn: AsyncConnection[Any], children: list[str], since: datetime) -> list[Instruction]:
     """The instructions of `children` whose turn ended at or after `since` and that are not their child's newest one
     (a later instruction followed quickly), oldest first."""
