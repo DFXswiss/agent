@@ -51,7 +51,11 @@ def _pem(key: Any) -> str:
 
 @pytest.fixture(scope="module")
 def keys() -> dict[str, Any]:
-    """The App's RSA key, another RSA key and an EC key (generated for the test run, never stored)."""
+    return generate_keys()
+
+
+def generate_keys() -> dict[str, Any]:
+    """The App's RSA key with its public key, another RSA key and an EC key (generated for the run, never stored)."""
     app, other = (rsa.generate_private_key(public_exponent=65537, key_size=2048) for _ in range(2))
     public = app.public_key().public_bytes(serialization.Encoding.PEM, serialization.PublicFormat.SubjectPublicKeyInfo)
     curve = ec.generate_private_key(ec.SECP256R1()).private_bytes(
