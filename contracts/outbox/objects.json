@@ -4195,7 +4195,7 @@
               "$ref": "../common.json#/$defs/uuid"
             },
             "outcome": {
-              "type": "string",
+              "$ref": "../common.json#/$defs/release_outcome",
               "enum": [
                 "releasing",
                 "busy"
@@ -4219,7 +4219,7 @@
               "$ref": "../common.json#/$defs/uuid"
             },
             "outcome": {
-              "type": "string",
+              "$ref": "../common.json#/$defs/release_outcome",
               "const": "cutting"
             },
             "prompt_event_id": {

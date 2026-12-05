@@ -52,7 +52,8 @@ at}`, in the order of the desired sessions:
   controller ends the children of an ended parent), its work VMs as `session_ended` and its final checkpoint as at
   every end (the observers of the guest's `stopped`). The leaving mark of a session goes once it ended.
 
-Each request is answered once (`answered`, per session until the hub lists no request for it); a request whose
+Each request is answered once (`answered`, keyed by the session and the request's `requested_at`, its identity: a
+request the hub asks again after `busy` or a timeout is a new one and is answered again); a request whose
 session this daemon does not run, or that ended or is ending, gets no answer (the hub's `RELEASE_TIMEOUT` ends it).
 """
 
@@ -60,6 +61,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import re
 from collections.abc import Awaitable, Callable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
@@ -83,7 +85,8 @@ REASON = "device_short"
 MOVE_REASONS = frozenset({REASON})
 """`contracts/common.json#/$defs/move_reason`."""
 RELEASING, CUTTING, BUSY = "releasing", "cutting", "busy"
-RELEASE_KEYS = frozenset({"reason", "within_s", "cut", "prompt_event_id"})
+RELEASE_KEYS = frozenset({"reason", "within_s", "cut", "prompt_event_id", "requested_at"})
+_TIME_RE = re.compile(r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$")
 WITHIN_MAX = 3600
 RELEASABLE = frozenset({"idle", "suspended"})
 """States of a main session that is between its turns."""
@@ -125,6 +128,13 @@ class Request:
     within_s: int
     cut: bool
     prompt_event_id: str | None
+    requested_at: str
+    """The hub's time of the request: its identity. The hub asks again after `busy` or a timeout with a new one."""
+
+    @property
+    def key(self) -> tuple[str, str]:
+        """Which request this is: the session and the hub's time of the request (answered once each)."""
+        return (self.session_id, self.requested_at)
 
 
 @dataclass(frozen=True)
@@ -155,7 +165,9 @@ def parse_requests(desired: Mapping[str, Any]) -> list[Request]:
         if data.get("release") is None:
             continue
         body = wire.obj(data["release"], "sessions")
-        reason, within, cut, prompt = (body.get(key) for key in ("reason", "within_s", "cut", "prompt_event_id"))
+        reason, within, cut, prompt, requested = (
+            body.get(key) for key in ("reason", "within_s", "cut", "prompt_event_id", "requested_at")
+        )
         valid = (
             set(body) <= RELEASE_KEYS
             and reason in MOVE_REASONS
@@ -163,6 +175,8 @@ def parse_requests(desired: Mapping[str, Any]) -> list[Request]:
             and 1 <= within <= WITHIN_MAX
             and type(cut) is bool
             and (prompt is None) != cut
+            and isinstance(requested, str)
+            and _TIME_RE.fullmatch(requested) is not None
         )
         if not valid:
             raise wire.ResponseInvalid("sessions")
@@ -173,14 +187,24 @@ def parse_requests(desired: Mapping[str, Any]) -> list[Request]:
                 within_s=cast(int, within),
                 cut=bool(cut),
                 prompt_event_id=None if prompt is None else wire.uuid_text(prompt, "sessions"),
+                requested_at=cast(str, requested),
             )
         )
     return found
 
 
+WAITERS = "_waiters"
+"""The attribute of `asyncio.Lock` that holds its waiters (CPython 3.11-3.14, `asyncio.mixins`/`locks`). asyncio has no
+public way to ask whether a released lock is already promised to a waiter; `_free` reads it, and
+`tests/platform/runner/prompts/test_release.py` fails loudly when a Python version drops or renames it."""
+
+
 def _free(lock: asyncio.Lock) -> bool:
-    """Neither held nor about to be taken by a waiter: `acquire` takes it without yielding."""
-    waiters = getattr(lock, "_waiters", None) or ()
+    """Neither held nor about to be taken by a waiter: `acquire` takes it without yielding. A lock without the
+    attribute `WAITERS` (a Python that changed it) counts as busy - the decision never waits on a guess."""
+    if not hasattr(lock, WAITERS):
+        return False
+    waiters = getattr(lock, WAITERS) or ()
     return not lock.locked() and all(waiter.cancelled() for waiter in waiters)
 
 
@@ -205,8 +229,11 @@ class Releaser:
         self.calls = calls
         """The daemon's `workvm.journal.Calls` (`running` per session)."""
         self.end = end or self._stop
-        self.seen: dict[str, Seen] = {}
-        self.answered: set[str] = set()
+        self.seen: dict[tuple[str, str], Seen] = {}
+        """Per request (`Request.key`) when this daemon first read it."""
+        self.answered: set[tuple[str, str]] = set()
+        """The requests answered (`Request.key`): a request the hub asks again after `busy` or a timeout is a new
+        one and is answered again."""
         self.ending: set[asyncio.Task[None]] = set()
 
     def line(self, text: str) -> None:
@@ -221,9 +248,9 @@ class Releaser:
     async def apply(self, desired: Mapping[str, Any]) -> None:
         """Reconcile step 62: every request of the device state once, then the marks of ended sessions go."""
         requests = parse_requests(desired)
-        wanted = {request.session_id for request in requests}
-        for session_id in [known for known in self.seen if known not in wanted]:
-            del self.seen[session_id]
+        wanted = {request.key for request in requests}
+        for key in [known for known in self.seen if known not in wanted]:
+            del self.seen[key]
         self.answered &= wanted
         for request in requests:
             await self.handle(request)
@@ -231,20 +258,21 @@ class Releaser:
 
     async def handle(self, request: Request) -> str | None:
         """Answer one request (module docstring); the outcome, None when it gets no answer (now or again)."""
-        if request.session_id in self.answered:
+        if request.key in self.answered:
             return None
         async with self.env.transaction() as conn:
             session = await records.get(conn, request.session_id)
         if session is None or session.depth != 0 or session.state in ENDING:
             return None
-        seen = self.seen.setdefault(session.id, Seen(self.env.clock(), self.env.wall(), attached.attaches(session.id)))
+        seen = self.seen.setdefault(request.key, Seen(self.env.clock(), self.env.wall(), attached.attaches(session.id)))
         outcome = await (self._cut(session, request, seen) if request.cut else self._release(session, request, seen))
-        self.answered.add(session.id)
+        self.answered.add(request.key)
         return outcome
 
     async def prune(self) -> None:
-        """The leaving marks and turns of sessions that ended here (or are gone from the store) go."""
-        known = set(self.moves.leaving) | set(self.moves.turns)
+        """What moves keep per session goes when the session ended here (or is gone from the store): the leaving
+        marks, turns and end fields."""
+        known = set(self.moves.leaving) | set(self.moves.turns) | set(self.moves.ends)
         if not known:
             return
         async with self.env.transaction() as conn:

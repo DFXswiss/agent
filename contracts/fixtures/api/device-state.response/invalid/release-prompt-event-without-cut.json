@@ -32,7 +32,8 @@
         "reason": "device_short",
         "within_s": 60,
         "cut": false,
-        "prompt_event_id": "01930031-0000-7000-8000-000000000031"
+        "prompt_event_id": "01930031-0000-7000-8000-000000000031",
+        "requested_at": "2026-11-21T11:59:30.000Z"
       }
     },
     {

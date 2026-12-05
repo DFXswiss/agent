@@ -26,6 +26,10 @@ CASES: list[tuple[type[BaseModel], str, str]] = [
     (SessionTransitionBody, "session_transition", "valid/stopping-device-short-cut.json"),
     (SessionTransitionBody, "session_transition", "invalid/cut-on-working.json"),
     (SessionTransitionBody, "session_transition", "invalid/cut-other-reason.json"),
+    # the other rules of `SessionTransitionBody._optional_fields`, which this change extended
+    (SessionTransitionBody, "session_transition", "valid/failed-restored-object.json"),
+    (SessionTransitionBody, "session_transition", "invalid/failed-with-wait-until.json"),
+    (SessionTransitionBody, "session_transition", "invalid/restored-object-not-failed.json"),
 ]
 
 

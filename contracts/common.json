@@ -328,7 +328,7 @@
       "description": "why the hub moves a task off its device while that device works (ADR-631 section 1): device_short - the device is over its bound and a work VM start of it waits, while another device has room. The reasons of the release request and of the audit row task.moved; each is also a session failure reason, with which the device ends a released session stopping and stopped (as device_failed for a failed device)"
     },
     "release_request": {
-      "description": "the hub's request to release a main session for a move (ADR-631 sections 3 and 6): reason, within_s - the seconds after the device read the request within which it may still answer releasing or cutting (the hub's RELEASE_TIMEOUT), cut - the session's turn waits for a work VM start and may be cut and repeated on the target (section 6) instead of a release between turns; prompt_event_id - with cut only and required there: the queue prompt the hub will deliver again (its redeliver_event_id), which must have started the running turn",
+      "description": "the hub's request to release a main session for a move (ADR-631 sections 3 and 6): reason, within_s - the seconds after the device read the request within which it may still answer releasing or cutting (the hub's RELEASE_TIMEOUT), cut - the session's turn waits for a work VM start and may be cut and repeated on the target (section 6) instead of a release between turns; prompt_event_id - with cut only and required there: the queue prompt the hub will deliver again (its redeliver_event_id), which must have started the running turn; requested_at - the hub's time of the request, which identifies it (the device answers each request once)",
       "oneOf": [
         {
           "type": "object",
@@ -344,12 +344,17 @@
             "cut": {
               "type": "boolean",
               "const": false
+            },
+            "requested_at": {
+              "$ref": "#/$defs/time",
+              "description": "the hub's time of this request: its identity - a request asked again after busy or a timeout is a new one, answered again"
             }
           },
           "required": [
             "reason",
             "within_s",
-            "cut"
+            "cut",
+            "requested_at"
           ],
           "additionalProperties": false
         },
@@ -370,13 +375,18 @@
             },
             "prompt_event_id": {
               "$ref": "#/$defs/uuid"
+            },
+            "requested_at": {
+              "$ref": "#/$defs/time",
+              "description": "the hub's time of this request: its identity - a request asked again after busy or a timeout is a new one, answered again"
             }
           },
           "required": [
             "reason",
             "within_s",
             "cut",
-            "prompt_event_id"
+            "prompt_event_id",
+            "requested_at"
           ],
           "additionalProperties": false
         }

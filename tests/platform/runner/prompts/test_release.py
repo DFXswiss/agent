@@ -9,6 +9,7 @@ real session stop against the fake guest; the hub is the rig's contract-checking
 from __future__ import annotations
 
 import asyncio
+import collections
 import threading
 import time
 import uuid
@@ -16,7 +17,7 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
 from types import SimpleNamespace
-from typing import Any
+from typing import Any, cast
 
 import pytest
 
@@ -35,6 +36,7 @@ from agent_runner.terminal import attached
 from agent_runner.terminal.requests import PANE_STATES
 from agent_runner.workvm import manager
 from agent_runner.workvm import records as vm_records
+from agent_runner.workvm.browser import Browsers, BrowserSettings
 from agent_runner.workvm.journal import Calls
 from agent_runner.workvm.manager import WorkVms
 
@@ -47,6 +49,8 @@ OTHER_TASK = "01930004-0000-7000-8000-000000000002"
 MAIN = session_id(1)
 CHILD = session_id(2)
 OTHER = session_id(3)
+ASKED = "2026-12-05T10:00:00.000Z"
+"""`requested_at` of the requests of these tests (the identity of a request)."""
 
 
 @dataclass
@@ -108,8 +112,10 @@ class R:
     def why(self) -> list[str]:
         return [line.split(" why=")[1] for line in self.pk.lines if " outcome=busy why=" in line]
 
-    async def ask(self, sid: str = MAIN, *, cut: bool = False, prompt: str | None = None, within: int = 60) -> None:
-        body: dict[str, Any] = {"reason": "device_short", "within_s": within, "cut": cut}
+    async def ask(
+        self, sid: str = MAIN, *, cut: bool = False, prompt: str | None = None, within: int = 60, at: str = ASKED
+    ) -> None:
+        body: dict[str, Any] = {"reason": "device_short", "within_s": within, "cut": cut, "requested_at": at}
         if prompt is not None:
             body["prompt_event_id"] = prompt
         await self.releaser.apply({"capacity_move": {"api": 1}, "sessions": [{"session_id": sid, "release": body}]})
@@ -189,13 +195,13 @@ def test_requests_are_read_only_from_a_hub_that_sends_capacity_move() -> None:
     with its prompt for a cut; a malformed one fails the step (`prompt_event_id` goes with `cut` only, the reason is
     closed, `within_s` 1-3600, no other key)."""
     sid, prompt = str(uuid.UUID(int=1)), str(uuid.UUID(int=2))
-    plain = {"reason": "device_short", "within_s": 60, "cut": False}
-    cut = {"reason": "device_short", "within_s": 60, "cut": True, "prompt_event_id": prompt}
+    plain = {"reason": "device_short", "within_s": 60, "cut": False, "requested_at": ASKED}
+    cut = {"reason": "device_short", "within_s": 60, "cut": True, "prompt_event_id": prompt, "requested_at": ASKED}
     assert parse_requests({"sessions": [{"session_id": sid, "release": plain}]}) == []
     sessions = [{"session_id": sid, "release": plain}, {"session_id": prompt}, {"session_id": prompt, "release": cut}]
     assert parse_requests({"capacity_move": {"api": 1}, "sessions": sessions}) == [
-        Request(sid, "device_short", 60, False, None),
-        Request(prompt, "device_short", 60, True, prompt),
+        Request(sid, "device_short", 60, False, None, ASKED),
+        Request(prompt, "device_short", 60, True, prompt, ASKED),
     ]
     for wrong in (
         {**plain, "prompt_event_id": prompt},
@@ -206,6 +212,9 @@ def test_requests_are_read_only_from_a_hub_that_sends_capacity_move() -> None:
         {**plain, "within_s": True},
         {**plain, "cut": 1},
         {**plain, "target": sid},
+        {key: value for key, value in plain.items() if key != "requested_at"},
+        {**plain, "requested_at": "2026-12-05"},
+        {**plain, "requested_at": 7},
     ):
         with pytest.raises(ResponseInvalid):
             parse_requests({"capacity_move": {"api": 1}, "sessions": [{"session_id": sid, "release": wrong}]})
@@ -314,7 +323,7 @@ def test_a_session_that_is_not_free_between_turns_is_busy(rig: Rig, tmp_path: Pa
             holding = attached.held(MAIN)
             holding.__enter__()
         elif case == "terminal_since":
-            r.releaser.seen[MAIN] = Seen(r.env.clock(), time.time(), attached.attaches(MAIN))
+            r.releaser.seen[(MAIN, ASKED)] = Seen(r.env.clock(), time.time(), attached.attaches(MAIN))
             with attached.held(MAIN):
                 pass
         elif case == "open_row":
@@ -329,7 +338,7 @@ def test_a_session_that_is_not_free_between_turns_is_busy(rig: Rig, tmp_path: Pa
                 str(uuid.uuid4()),
             )
         elif case == "accepted_since":
-            r.releaser.seen[MAIN] = Seen(r.env.clock(), time.time() - 60, 0)
+            r.releaser.seen[(MAIN, ASKED)] = Seen(r.env.clock(), time.time() - 60, 0)
             event_id = add_prompt(r.env, 1, "accepted")
             await pull(r.env)
             await r.pk.route(MAIN, 1, event_id)
@@ -361,7 +370,7 @@ def test_a_session_that_is_not_free_between_turns_is_busy(rig: Rig, tmp_path: Pa
         elif case == "state":
             await r.pk.set_state(MAIN, "working")
         else:
-            r.releaser.seen[MAIN] = Seen(r.env.clock() - 61, time.time(), 0)
+            r.releaser.seen[(MAIN, ASKED)] = Seen(r.env.clock() - 61, time.time(), 0)
         await r.ask()
         if holding is not None:
             holding.__exit__(None, None, None)
@@ -381,7 +390,7 @@ def test_the_decision_does_not_consume_the_record_of_attaches_the_idle_suspensio
     read) and the idle suspension still sees the attach afterwards (`attached.touched`)."""
 
     async def body(r: R) -> None:
-        r.releaser.seen[MAIN] = Seen(r.env.clock(), time.time(), attached.attaches(MAIN))
+        r.releaser.seen[(MAIN, ASKED)] = Seen(r.env.clock(), time.time(), attached.attaches(MAIN))
         with attached.held(MAIN):
             pass
         await r.ask()
@@ -583,7 +592,7 @@ def test_a_turn_that_is_not_free_to_cut_is_busy_and_the_gate_opens_again(  # noq
         elif case == "locked":
             await r.pk.deliverer.lock(MAIN).acquire()
         elif case == "late":
-            r.releaser.seen[MAIN] = Seen(r.env.clock() - 61, time.time(), 0)
+            r.releaser.seen[(MAIN, ASKED)] = Seen(r.env.clock() - 61, time.time(), 0)
         if case == "platform_prompt":
             platform = str(uuid.uuid4())
             await r.sql(
@@ -678,6 +687,123 @@ def test_a_cut_is_busy_with_a_follow_up_a_job_or_a_call_that_reached_a_vm(
         await asyncio.gather(waiting, return_exceptions=True)
 
     go(rig, tmp_path, body, slots=1 if case in ("open_row", "handed") else 2)
+
+
+class BrowserClock:
+    def __init__(self) -> None:
+        self.now = 0.0
+
+    def __call__(self) -> float:
+        self.now += 0.01
+        return self.now
+
+
+class BrowserLive:
+    def stop(self, _session_id: str) -> None:
+        return None
+
+
+@pytest.mark.parametrize("tool", ["workvm_browse", "workvm_kill", "browser_snapshot"])
+def test_a_cut_is_busy_after_a_browse_a_kill_or_a_browser_action_that_reached_its_vm(
+    rig: Rig, tmp_path: Path, tool: str
+) -> None:
+    """ADR-631 section 6 step 2, through the real calls (`Calls.spawn`): a `workvm_browse` and a `workvm_kill` that
+    `WorkVms._tool` ran in the task VM, and an action of the platform browser that `Browsers._act` sent to the session's
+    browser VM, each count as an effect of the turn, so the turn is not cut."""
+
+    async def body(r: R) -> None:
+        await r.occupy()
+        prompt = await r.turn()
+        browsers = Browsers(
+            workvms=r.vms, settings=BrowserSettings(), clock=BrowserClock(), live=cast(Any, BrowserLive())
+        )
+        calls = Calls(r.vms, browsers)
+        arguments: dict[str, Any] = {"snapshot": True}
+        if tool == "workvm_browse":
+            arguments = {"url": "https://example.test/"}
+        elif tool == "workvm_kill":
+            r.world.helper.jobs["j-000000000001"] = Job(command="sleep 600")
+            arguments = {"job_id": "j-000000000001"}
+        if tool != "browser_snapshot":
+            await r.vms.request(await r.local(), {})  # the task VM takes the second slot
+        call = calls.spawn(
+            r.pk.kit.session_env, await r.pk.vm(), await r.local(), pending_id=str(uuid.uuid4()), tool=tool,
+            arguments=arguments,
+        )  # fmt: skip
+        assert call is not None
+        await asyncio.wait_for(call, 10)
+        assert r.guest.answered[-1][1]["status"] == "ok", r.guest.answered[-1]
+        assert TASK in r.moves.effects
+        r.world.helper.jobs.clear()
+        await r.child(state="idle")
+        waiting = await r.waiting_request(CHILD if tool != "browser_snapshot" else MAIN)
+        await asyncio.wait_for(r.ask(cut=True, prompt=prompt), 5)
+        assert (await r.answers(), r.why()) == ([(MAIN, BUSY)], ["effect"])
+        waiting.cancel()
+        await asyncio.gather(waiting, return_exceptions=True)
+
+    go(rig, tmp_path, body, slots=2)
+
+
+def test_a_request_asked_again_after_busy_is_a_new_one_and_answered_again(rig: Rig, tmp_path: Path) -> None:
+    """The device answers each request once, by its identity (`requested_at`): the same request listed again gets no
+    second answer; the hub's new request after `busy` (a new `requested_at`) is answered again - here `releasing`, since
+    the terminal that kept the session has left."""
+
+    async def body(r: R) -> None:
+        with attached.held(MAIN):
+            await r.ask()
+            await r.ask()
+        await r.ask(at="2026-12-05T10:01:00.000Z")
+        assert await r.answers() == [(MAIN, BUSY), (MAIN, RELEASING)]
+        assert r.releaser.answered == {(MAIN, "2026-12-05T10:01:00.000Z")}
+        assert list(r.releaser.seen) == [(MAIN, "2026-12-05T10:01:00.000Z")]
+
+    go(rig, tmp_path, body)
+
+
+def test_free_reads_the_waiters_of_an_asyncio_lock_and_takes_an_unknown_lock_for_busy() -> None:
+    """`_free` relies on `asyncio.Lock._waiters` (`release.WAITERS`): this fails loudly when a Python version drops or
+    renames it. A released lock already promised to a waiter is not free; a lock without the attribute counts as
+    busy, so the decision never waits on a guess."""
+
+    async def main() -> list[bool]:
+        lock = asyncio.Lock()
+        found = [hasattr(lock, release.WAITERS), release._free(lock)]
+        await lock.acquire()
+        waiter = asyncio.ensure_future(lock.acquire())
+        await asyncio.sleep(0)
+        found.append(isinstance(getattr(lock, release.WAITERS), collections.deque))
+        lock.release()  # promised to the waiter, not taken by it yet
+        found.append(release._free(lock))
+        await waiter
+        lock.release()
+        found.append(release._free(lock))
+        return found
+
+    assert asyncio.run(main()) == [True, True, True, False, True]
+    assert release._free(cast(asyncio.Lock, SimpleNamespace(locked=lambda: False))) is False
+
+
+def test_the_attach_counts_of_ended_sessions_go_with_the_idle_round(rig: Rig, tmp_path: Path) -> None:
+    """`terminal.attached.ATTACHES` keeps a count per main session for the release decision; the idle suspension's
+    round drops the count of a session that ended and keeps it while a terminal is still attached to it (it goes in a
+    later round), and the count of a live session stays."""
+
+    async def body(r: R) -> None:
+        await r.pk.add_session(4, "idle")
+        live, ended = MAIN, session_id(4)
+        for sid in (live, ended):
+            with attached.held(sid):
+                pass
+        await r.pk.set_state(ended, "stopped")
+        with attached.held(ended):
+            await r.pk.deliverer.suspend_idle()
+            assert attached.counted() == {live, ended}
+        await r.pk.deliverer.suspend_idle()
+        assert attached.counted() == {live}
+
+    go(rig, tmp_path, body)
 
 
 def test_a_turn_whose_only_call_was_answered_starting_is_cut_and_its_implicit_start_cancelled(
@@ -975,12 +1101,12 @@ def test_a_device_without_work_vms_or_subagents_decides_as_well(rig: Rig, tmp_pa
     async def body(r: R) -> None:
         bare = Releaser(r.pk.kit.session_env, deliverer=r.pk.deliverer, turns=None, workvms=None, calls=Calls(None))
         prompt = await r.turn()
-        await bare.handle(Request(MAIN, "device_short", 60, True, prompt))
+        await bare.handle(Request(MAIN, "device_short", 60, True, prompt, ASKED))
         assert r.why() == ["no_start"]
         await r.pk.journal(MAIN, state="idle")
-        await bare.handle(Request(OTHER, "device_short", 60, False, None))
+        await bare.handle(Request(OTHER, "device_short", 60, False, None, ASKED))
         bare.answered.clear()
-        await bare.handle(Request(MAIN, "device_short", 60, False, None))
+        await bare.handle(Request(MAIN, "device_short", 60, False, None, ASKED))
         await bare.settle()
         assert await r.answers() == [(MAIN, BUSY), (MAIN, RELEASING)]
 
@@ -1001,6 +1127,9 @@ def test_the_releaser_is_built_once_per_daemon_and_the_step_skips_a_state_withou
         monkeypatch.setattr(service, "workvms_for", lambda _context: r.vms)
         monkeypatch.setattr(workvm_journal, "calls_for", lambda _context: r.calls)
         monkeypatch.setattr(controller, "controller_for", lambda _context: None)
+        # a hub without `capacity_move`: the step builds nothing (an older hub asks nothing, nothing is sent)
+        await step.release_step(SimpleNamespace(desired={"sessions": []}, context=r.env.context))  # type: ignore[arg-type]
+        assert release.existing(r.env.context) is None
         built = release.releaser_for(r.env.context)
         assert built is not None
         assert release.releaser_for(r.env.context) is built
@@ -1018,6 +1147,10 @@ def test_the_releaser_is_built_once_per_daemon_and_the_step_skips_a_state_withou
         assert release.releaser_for(bare) is None
         assert [item.order for item in step.STEPS] == [60, 62]
         await step.release_step(SimpleNamespace(desired={"sessions": []}, context=bare))  # type: ignore[arg-type]
+        # a hub with `capacity_move` while the device is not enrolled: no releaser, nothing done
+        asking = {"capacity_move": {"api": 1}, "sessions": []}
+        await step.release_step(SimpleNamespace(desired=asking, context=bare))  # type: ignore[arg-type]
+        assert release.existing(bare) is None
 
     go(rig, tmp_path, body)
 

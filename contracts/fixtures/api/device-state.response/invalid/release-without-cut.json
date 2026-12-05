@@ -30,7 +30,8 @@
       "model_id_pref": null,
       "release": {
         "reason": "device_short",
-        "within_s": 60
+        "within_s": 60,
+        "requested_at": "2026-11-21T11:59:30.000Z"
       }
     },
     {
