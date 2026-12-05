@@ -304,6 +304,9 @@ class Waiter:
     """Its kind in the device's admission (`work`, or `ci` for a CI VM)."""
     task_id: str | None = None
     """The task the VM is for (the VM start queue of the device sample, VM-QUEUE); None for a login VM."""
+    session_id: str | None = None
+    """The session whose request or call waits (a cut takes only its main session's start, ADR-631 section 6); None
+    for a login VM and a start without one."""
     cpus: int | None = None
     """The vCPUs of the size it asked for."""
     reason: str | None = None
@@ -695,7 +698,7 @@ class WorkVms:
             existing = None
         if existing is not None and existing.state == "stopped":
             self._check_credit(session)
-            existing = await self._resume(existing)
+            existing = await self._resume(existing, session.id)
         key = ("session", session.id) if scope == "session" else ("task", session.task_id)
         if existing is not None:
             vm = await self.ensure_running(existing)
@@ -882,7 +885,13 @@ class WorkVms:
             )
 
         memory_mib, disk_gib = SIZES[size][1], SIZES[size][2]
-        waiter = Waiter(secrets.token_hex(8), kind=kind, task_id=_task_of(session.task_id), cpus=SIZES[size][0])
+        waiter = Waiter(
+            secrets.token_hex(8),
+            kind=kind,
+            task_id=_task_of(session.task_id),
+            session_id=session.id,
+            cpus=SIZES[size][0],
+        )
 
         async def attempt() -> WorkVm | None:
             """A ready pool entry (`running`, standard size only), else a free slot with RAM and disk: the row
@@ -1785,7 +1794,7 @@ class WorkVms:
         self.deps.log(f"runner.workvm stopped workvm_id={vm.id} reason={reason}")
         return True
 
-    async def _resume(self, vm: WorkVm) -> WorkVm | None:
+    async def _resume(self, vm: WorkVm, session_id: str | None = None) -> WorkVm | None:
         """Start a stopped VM again with its disk (what the session installed is still there) through the queue: in
         its own slot - the one whose Lima home holds its disk - once that slot is free and its RAM fits (a ready pool
         entry in that slot gives it back). The VM that is not stopped any more when its turn comes is returned as it
@@ -1793,7 +1802,14 @@ class WorkVms:
         a new VM) - unless it failed for a transient reason of a busy device: then it stays stopped with its disk and
         `upstream_error` is raised (`_start_stopped`, HOT-42). Raises `timeout` when the slot did not become free
         within `WORKVM_QUEUE_SECONDS`; the VM stays stopped with its disk."""
-        waiter = Waiter(secrets.token_hex(8), slot=vm.slot, workvm_id=vm.id, task_id=_task_of(vm.task_id), cpus=vm.cpus)
+        waiter = Waiter(
+            secrets.token_hex(8),
+            slot=vm.slot,
+            workvm_id=vm.id,
+            task_id=_task_of(vm.task_id),
+            session_id=session_id,
+            cpus=vm.cpus,
+        )
 
         async def attempt() -> WorkVm | None:
             while True:
@@ -2164,9 +2180,15 @@ class WorkVms:
             key == ("task", task_id) or (key[0] == "session" and key[1] in session_ids) for key in self.starting
         )
 
-    def waiting(self, task_id: str) -> list[Waiter]:
-        """The requests of the task that wait in the queue for their slot (not granted yet)."""
-        return [waiter for waiter in self.queue if waiter.task_id == task_id and not waiter.granted]
+    def waiting(self, task_id: str, session_id: str | None = None) -> list[Waiter]:
+        """The requests of the task that wait in the queue for their slot (not granted yet); with `session_id` only
+        those of that session - a `workvm.request`, `browser.open`, the implicit start of a call or the start of its
+        stopped VM (a cut takes only the main session's own start, ADR-631 section 6)."""
+        return [
+            waiter
+            for waiter in self.queue
+            if waiter.task_id == task_id and not waiter.granted and session_id in (None, waiter.session_id)
+        ]
 
     def booting(self, task_id: str) -> bool:
         """A request of the task that got its slot and clones or boots now: it no longer waits."""
@@ -2548,7 +2570,7 @@ class WorkVms:
             if self.deps.exhausted(session.org_id):
                 raise CallFailed("unavailable", NO_CREDIT)
             try:
-                vm = await self._resume(vm)
+                vm = await self._resume(vm, session.id)
             except OperationFailed as failed:
                 raise CallFailed("unavailable", f"The stopped work VM could not start yet: {failed.message}") from None
         start = self._in_flight(session, vm)

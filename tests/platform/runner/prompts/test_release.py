@@ -1026,6 +1026,200 @@ def test_the_guests_report_of_the_end_names_the_move_when_it_comes_first(rig: Ri
     go(rig, tmp_path, body)
 
 
+def test_a_cut_judges_the_sessions_as_they_are_under_the_locks(rig: Rig, tmp_path: Path) -> None:
+    """Review 2, race 1 for a cut: a subagent of the task started between the first read and the locks; the locks do
+    not cover it, so the cut answers `busy` (`scope`) and the gate opens again."""
+
+    async def body(r: R) -> None:
+        await r.occupy()
+        prompt = await r.turn()
+        waiting = await r.waiting_request()
+        scope = r.releaser._scope
+
+        async def meanwhile(session: Any) -> Any:
+            found = await scope(session)
+            await r.child(state="requested")
+            return found
+
+        r.releaser._scope = meanwhile  # type: ignore[method-assign]
+        await r.ask(cut=True, prompt=prompt)
+        assert (await r.answers(), r.why(), r.moves.gated) == ([(MAIN, BUSY)], ["scope"], set())
+        waiting.cancel()
+        await asyncio.gather(waiting, return_exceptions=True)
+
+    go(rig, tmp_path, body)
+
+
+@pytest.mark.parametrize("race", ["turn_began", "subagent_started", "prompt_accepted", "session_ended"])
+def test_the_decision_judges_the_sessions_as_they_are_under_the_locks(rig: Rig, tmp_path: Path, race: str) -> None:
+    """Review 2, race 1: between the first read of the request and the locks, the main session began a turn, a
+    subagent of the task started, or the session accepted a prompt. Under the locks the main session and its subagents
+    are read again (`_fresh`) and 'accepted since' is compared on the store's clock with the store time taken when the
+    request was first seen: each answers `busy`, nothing is released."""
+
+    async def body(r: R) -> None:
+        scope = r.releaser._scope
+
+        async def meanwhile(session: Any) -> Any:
+            found = await scope(session)
+            if race == "turn_began":
+                await r.pk.journal(MAIN, state="prompt_accepted", prompt_id=str(uuid.uuid4()))
+            elif race == "subagent_started":
+                await r.child(state="requested")
+            elif race == "session_ended":
+                await r.pk.set_state(MAIN, "stopped")
+            else:
+                event_id = add_prompt(r.env, 1, "meanwhile")
+                await pull(r.env)
+                await r.pk.route(MAIN, 1, event_id)
+                await r.sql("UPDATE runner.prompt_delivery SET state = 'accepted' WHERE event_id = %s", event_id)
+            return found
+
+        r.releaser._scope = meanwhile  # type: ignore[method-assign]
+        await r.ask()
+        expected = {
+            "turn_began": "state",
+            "subagent_started": "scope",
+            "prompt_accepted": "prompt",
+            "session_ended": "state",
+        }[race]
+        assert (await r.answers(), r.why()) == ([(MAIN, BUSY)], [expected])
+        assert r.moves.leaving == {}
+
+    go(rig, tmp_path, body)
+
+
+def test_a_turn_that_ended_is_never_cut(rig: Rig, tmp_path: Path) -> None:
+    """Review 2, race 2: the turn of `prompt_event_id` ended (`idle`) and the hub, which has not seen it yet, asks for
+    the cut while the store still says `working` (a report on its way): the journal forgot the turn when it ended, so
+    the decision finds no running turn of that prompt and answers `busy`."""
+
+    async def body(r: R) -> None:
+        await r.occupy()
+        prompt = await r.turn()
+        await r.pk.journal(MAIN, state="idle")
+        assert MAIN not in r.moves.turns
+        await r.pk.set_state(MAIN, "working")
+        waiting = await r.waiting_request()
+        await r.ask(cut=True, prompt=prompt)
+        assert (await r.answers(), r.why()) == ([(MAIN, BUSY)], ["turn"])
+        waiting.cancel()
+        await asyncio.gather(waiting, return_exceptions=True)
+
+    go(rig, tmp_path, body)
+
+
+def test_after_a_restart_between_the_cut_and_the_interrupt_no_call_or_operation_goes_through(
+    rig: Rig, tmp_path: Path
+) -> None:
+    """Review 2, finding 4: the device moved the cut session to `stopping` and the runner restarted before the interrupt
+    - the gate and the leaving mark of memory are gone. A work VM call and an operation of the task's sessions are
+    still refused, because the store keeps the main session `stopping` (`moving.session_ending`): the call is answered
+    `unavailable` with `MOVING`, the operation is refused and ends unregistered."""
+
+    async def body(r: R) -> None:
+        from agent_runner.workvm import journal as workvm_journal  # noqa: PLC0415
+
+        await r.occupy()
+        prompt = await r.turn()
+        waiting = await r.waiting_request()
+        answer = r.releaser._answer
+
+        async def restart_after_cutting(session: Any, outcome: str, why: str | None = None, **named: Any) -> str:
+            written = await answer(session, outcome, why, **named)
+            delattr(r.env.context, moving.ATTRIBUTE)  # the daemon restarts: memory is gone, the store stays
+            return written
+
+        r.releaser._answer = restart_after_cutting  # type: ignore[method-assign]
+        r.releaser.end = never_ends  # the end and the interrupt do not come before the restart
+        await r.ask(cut=True, prompt=prompt)
+        assert (await r.local()).state == "stopping"
+        fresh = moving.moves_of(r.env.context)
+        assert (fresh.gated, fresh.leaving) == (set(), {})
+        setattr(r.env.context, workvm_journal.ATTRIBUTE, Calls(r.vms))
+        pending = str(uuid.uuid4())
+        body = {"pending_id": pending, "tool": "workvm_exec", "arguments": {"command": "true"}}
+        record = JournalRecord(
+            seq=901, ts="2026-11-21T12:00:01.000Z", session_id=MAIN, kind=workvm_journal.KIND, body=body
+        )
+        reader = VmJournal(r.pk.kit.session_env, await r.pk.vm(), handlers=workvm_journal.HANDLERS)
+        await reader.handle([record])
+        calls = workvm_journal.calls_for(r.env.context)
+        await asyncio.wait_for(asyncio.gather(*calls.tasks), 5)
+        assert dict(r.guest.answered)[pending] == {
+            "status": "error",
+            "error": {"error": "unavailable", "message": moving.MOVING},
+        }
+        operation = await journal_operation(r, "github.comment")
+        assert operation in moving.moves_of(r.env.context).refused
+        waiting.cancel()
+        await asyncio.gather(waiting, return_exceptions=True)
+
+    go(rig, tmp_path, body)
+
+
+async def never_ends(_session_id: str) -> bool:
+    return False
+
+
+def test_only_the_sessions_own_line_counts_as_ending(rig: Rig, tmp_path: Path) -> None:
+    """`moving.session_ending`: a session that is `stopping`, and a subagent of a `stopping` main session, are ending;
+    a new main session of the same task is not, while an earlier main session of the task still stops on this device
+    (the next session of a moved task may land here as well)."""
+
+    async def body(r: R) -> None:
+        await r.child(state="idle")
+        await r.pk.add_session(4, "idle")  # the next main session of the same task
+        await r.pk.set_state(MAIN, "stopping")
+        async with r.env.pool.connection() as conn:
+            found = [await moving.session_ending(conn, sid) for sid in (MAIN, CHILD, session_id(4), str(uuid.uuid4()))]
+        assert found == [True, True, False, False]
+
+    go(rig, tmp_path, body)
+
+
+def test_a_cut_takes_only_a_start_of_the_main_sessions_turn(rig: Rig, tmp_path: Path) -> None:
+    """Non-blocking finding of review 2: only a start of the main session waits for the cut - its task scope, its own
+    scope or its own request. A subagent's start waiting in the queue is no start of the turn: `no_start`."""
+
+    async def body(r: R) -> None:
+        await r.occupy()
+        prompt = await r.turn()
+        await r.child(state="idle")
+        waiting = await r.waiting_request(CHILD)
+        assert [waiter.session_id for waiter in r.vms.waiting(TASK)] == [CHILD]
+        await r.ask(cut=True, prompt=prompt)
+        assert (await r.answers(), r.why()) == ([(MAIN, BUSY)], ["no_start"])
+        waiting.cancel()
+        await asyncio.gather(waiting, return_exceptions=True)
+
+    go(rig, tmp_path, body)
+
+
+def test_the_jobs_are_read_before_the_locks_and_a_slow_answer_is_busy(
+    rig: Rig, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Non-blocking finding of review 2: the decision asks the VMs for their jobs before it takes any lock, with a
+    bound (`JOBS_S`); a VM that does not answer in time counts as a running job (`busy`), and no lock was held while
+    it was asked."""
+
+    async def body(r: R) -> None:
+        await r.vms.request(await r.local(), {})
+        held: list[bool] = []
+
+        async def slow(_vms: Any) -> bool:
+            held.append(r.pk.deliverer.lock(MAIN).locked())
+            await asyncio.sleep(1)
+            return False
+
+        monkeypatch.setattr(release, "JOBS_S", 0.01)
+        monkeypatch.setattr(r.vms, "jobs_running", slow)
+        await r.ask()
+        assert (await r.answers(), r.why(), held) == ([(MAIN, BUSY)], ["workvm"], [False])
+
+    go(rig, tmp_path, body)
+
+
 def test_the_journal_remembers_the_turn_of_a_main_session_only(rig: Rig, tmp_path: Path) -> None:
     """The guest's `prompt_accepted` of a main session is its running turn (prompt, reason, store time); a subagent's
     turns come from its main agent and are never cut, so none is kept for it."""
@@ -1053,7 +1247,7 @@ def test_the_cut_of_a_turn_ends_even_without_a_withdrawn_request_leaving_in_time
     async def body(r: R) -> None:
         await r.occupy()
         prompt = await r.turn()
-        r.vms.queue.append(manager.Waiter("stuck", task_id=TASK))
+        r.vms.queue.append(manager.Waiter("stuck", task_id=TASK, session_id=MAIN))
         monkeypatch.setattr(release, "WITHDRAW_S", 0.01)
         await r.ask(cut=True, prompt=prompt)
         await r.releaser.settle()

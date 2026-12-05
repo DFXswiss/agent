@@ -14,10 +14,12 @@ A session whose rights profile does not allow the type a tool stands for (`workv
 `browser.open` for the browser tools; ADR-094 section 3) gets the tool error `forbidden` with the profile's sentence
 before anything starts.
 
-A move of the task (ADR-631, `sessions.moving`): while a cut decision has closed the task's gate, or while the session
-leaves with a released or cut main session, a call gets the tool error `unavailable` with `moving.MOVING` (nothing
-runs). A call is counted in `running` the moment it is taken, and one that reached a VM (`moving.reached`) is
-recorded as an effect of its task.
+A move of the task (ADR-631, `sessions.moving`): while a cut decision has closed the task's gate, while the session
+leaves with a released or cut main session, or while the session or its main session is stored `stopping` (which a
+restart of the daemon keeps, `moving.session_ending`), a call gets the tool error `unavailable` with `moving.MOVING`
+(nothing runs).
+A call is counted in `running` the moment it is taken, and one that reached a VM (`moving.reached`) is recorded as an
+effect of its task.
 
 A body that is not `{pending_id, tool, arguments}` with a UUID, a known tool and valid arguments (`RULES`, and the
 combinations of `COMBINED`) is refused
@@ -42,7 +44,7 @@ from agent_runner.mac.service import macs_for
 from agent_runner.operations.journal import storable
 from agent_runner.profiles import check as profile_check
 from agent_runner.sessions.journal import JournalRecordInvalid
-from agent_runner.sessions.moving import MOVING, effect_of, moves_of, watch
+from agent_runner.sessions.moving import MOVING, effect_of, moves_of, session_ending, watch
 from agent_runner.sessions.records import LocalSession
 from agent_runner.vm.records import VmRow
 from agent_runner.workvm.browser import Browsers
@@ -298,7 +300,11 @@ class Calls:
         tool: str,
         arguments: Mapping[str, Any],
         refused: str | None = None,
+        ending: bool = False,
     ) -> asyncio.Task[None] | None:
+        """Answer one call in the background (`ending`: the session or its main session is stored `stopping`, read by
+        the journal handler, `moving.session_ending` - the call is refused like one the gate or the leaving mark
+        refuses)."""
         if pending_id in self.answered:
             return None
         self.answered[pending_id] = None
@@ -307,7 +313,7 @@ class Calls:
         # the move of the task (ADR-631): the gate of a cut decision or the leaving mark refuses the call, and a call
         # that begins is counted at once - both without an await, so a decision sees every call that began
         moves = moves_of(env.context)
-        moved = refused is None and moves.closed(session.task_id, session.id)
+        moved = refused is None and (ending or moves.closed(session.task_id, session.id))
         self.running[session.id] = self.running.get(session.id, 0) + 1
         crowded = self.running[session.id] > MAX_CALLS_PER_SESSION
         task = asyncio.ensure_future(
@@ -436,8 +442,16 @@ async def workvm_call(journal: Any, conn: AsyncConnection[Any], record: JournalR
         return
     pending_id, tool, arguments = parse(record.body)
     refused = await profile_check.tool(conn, session, tool, machine(tool, arguments))
+    ending = await session_ending(conn, session.id)  # from the store: also right after a restart (ADR-631)
     calls_for(journal.env.context).spawn(
-        journal.env, journal.vm, session, pending_id=pending_id, tool=tool, arguments=arguments, refused=refused
+        journal.env,
+        journal.vm,
+        session,
+        pending_id=pending_id,
+        tool=tool,
+        arguments=arguments,
+        refused=refused,
+        ending=ending,
     )
 
 

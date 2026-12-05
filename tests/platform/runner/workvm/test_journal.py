@@ -22,6 +22,7 @@ from agent_runner.guestlink.client import JournalRecord
 from agent_runner.guestlink.errors import GuestError
 from agent_runner.mac.manager import NO_STOCK
 from agent_runner.sessions.journal import JournalRecordInvalid
+from agent_runner.sessions.moving import MOVING
 from agent_runner.sessions.records import LocalSession
 from agent_runner.vm.records import VmRow
 from agent_runner.workvm import journal
@@ -745,6 +746,7 @@ def test_handler_answers_the_call_of_an_own_session(monkeypatch: pytest.MonkeyPa
     monkeypatch.setattr(journal, "workvms_for", lambda context: workvms)
     # the profile check itself: tests/platform/runner/profiles
     monkeypatch.setattr(journal, "profile_check", SimpleNamespace(tool=_no_profile))
+    monkeypatch.setattr(journal, "session_ending", _not_ending)  # the store read itself: tests/platform/runner/prompts
     env = FakeEnv()
     target = FakeJournal(env, session())
     entry = record(body("workvm_output", {"job_id": JOB}))
@@ -780,6 +782,7 @@ def test_handler_gives_the_profile_check_the_machine_target_only(
 
     monkeypatch.setattr(journal, "workvms_for", lambda context: FakeWorkVms())
     monkeypatch.setattr(journal, "profile_check", SimpleNamespace(tool=check))
+    monkeypatch.setattr(journal, "session_ending", _not_ending)
     env = FakeEnv()
 
     async def run() -> None:
@@ -806,3 +809,31 @@ def test_handler_refuses_an_invalid_body(monkeypatch: pytest.MonkeyPatch) -> Non
     target = FakeJournal(FakeEnv(), session())
     with pytest.raises(JournalRecordInvalid):
         asyncio.run(journal.workvm_call(target, cast(Any, None), record(body("workvm_exec", {}))))
+
+
+async def _not_ending(_conn: Any, _session_id: str) -> bool:
+    return False
+
+
+def test_handler_refuses_the_call_of_a_task_whose_main_session_is_stopping(monkeypatch: pytest.MonkeyPatch) -> None:
+    """ADR-631, review 2: a call of a session that is, or whose main session is, stored `stopping`
+    (`moving.session_ending`, which a restart of the daemon keeps) is answered `unavailable` with `MOVING`; nothing
+    reaches the work VMs."""
+    workvms = FakeWorkVms()
+    monkeypatch.setattr(journal, "workvms_for", lambda context: workvms)
+    monkeypatch.setattr(journal, "profile_check", SimpleNamespace(tool=_no_profile))
+
+    async def ending(_conn: Any, session_id: str) -> bool:
+        return session_id == SESSION_A
+
+    monkeypatch.setattr(journal, "session_ending", ending)
+    env = FakeEnv()
+    target = FakeJournal(env, session())
+
+    async def run() -> None:
+        await journal.HANDLERS[journal.KIND](target, cast(Any, None), record(body("workvm_output", {"job_id": JOB})))
+        await settle(journal.calls_for(env.context))
+
+    asyncio.run(run())
+    assert workvms.calls == []
+    assert env.answers == [(PENDING, {"status": "error", "error": {"error": "unavailable", "message": MOVING}})]

@@ -249,6 +249,9 @@ async def _turn_began(
     moves_of(journal.env.context).turn_began(session.id, prompt_id, kind, float(row[0]))
 
 
+TURN_ENDS = frozenset({"idle", "suspended", "stopping", "stopped", "failed"})
+"""States a main session's turn ends with: its turn is forgotten (`sessions.moving.Moves.turns`), so a turn that
+ended is never taken for the running one of a cut."""
 MOVED_END = "device_short"
 """The reason of the `stopped` transition of a main session released or cut for a move (ADR-631 sections 3 and 6),
 also when the guest's report of the end comes before the device's own (`sessions.moving.Moves.ends`)."""
@@ -279,6 +282,9 @@ async def _apply_state(journal: Any, conn: AsyncConnection[Any], session: LocalS
             reason = kind or reason
             if session.depth == 0:
                 await _turn_began(journal, conn, session, record.body.get("prompt_id"), kind)
+        elif session.depth == 0 and target in TURN_ENDS:
+            # the turn ended: it is never cut (ADR-631 section 6), only the next one that begins
+            moves_of(journal.env.context).turns.pop(session.id, None)
         outbox = journal.env.outbox
         if target == "failed":
             assert reason is not None

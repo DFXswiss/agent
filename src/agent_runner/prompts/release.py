@@ -115,6 +115,9 @@ READ_TYPES = frozenset(
 )
 """The operation types of class `read` (`contracts/ops/classes.json`, a test compares them): no effect outside the
 platform. Every other type - also one this list does not know - is an effect."""
+JOBS_S = 5.0
+"""How long the decision asks the task's work VMs for their jobs before it takes its locks; no answer in time is
+`busy` (nothing is ended on a guess)."""
 WITHDRAW_S = 10.0
 """How long a cut waits for the withdrawn requests to leave the queue (they leave at their next look, at once)."""
 
@@ -139,11 +142,22 @@ class Request:
 
 @dataclass(frozen=True)
 class Seen:
-    """When this daemon first read a request: its clock, the wall time and the attaches of the session then."""
+    """When this daemon first read a request: its clock (for `within_s`), the store's time (Unix seconds; every time it
+    is compared with is a store time as well) and the attaches of the session then."""
 
     clock: float
-    wall: float
+    store_at: float
     attaches: int
+
+
+@dataclass(frozen=True)
+class Scope:
+    """What the decision reads before it takes its locks: the other live sessions of the task here, the task's work
+    VMs and whether a job runs in one of them (read with a bound, `JOBS_S`; no lock is held meanwhile)."""
+
+    children: list[LocalSession]
+    vms: list[Any]
+    jobs: bool
 
 
 class Locks(Protocol):
@@ -191,6 +205,14 @@ def parse_requests(desired: Mapping[str, Any]) -> list[Request]:
             )
         )
     return found
+
+
+async def _store_now(conn: Any) -> float:
+    """The store's time (Unix seconds): the clock of `accepted_at` and the delivery rows the decision compares with."""
+    cur = await conn.execute("SELECT extract(epoch FROM clock_timestamp())::float8")
+    row = await cur.fetchone()
+    assert row is not None
+    return float(row[0])
 
 
 WAITERS = "_waiters"
@@ -262,9 +284,11 @@ class Releaser:
             return None
         async with self.env.transaction() as conn:
             session = await records.get(conn, request.session_id)
-        if session is None or session.depth != 0 or session.state in ENDING:
-            return None
-        seen = self.seen.setdefault(request.key, Seen(self.env.clock(), self.env.wall(), attached.attaches(session.id)))
+            if session is None or session.depth != 0 or session.state in ENDING:
+                return None
+            if request.key not in self.seen:  # a new request: read now, on the store's clock
+                self.seen[request.key] = Seen(self.env.clock(), await _store_now(conn), attached.attaches(session.id))
+        seen = self.seen[request.key]
         outcome = await (self._cut(session, request, seen) if request.cut else self._release(session, request, seen))
         self.answered.add(request.key)
         return outcome
@@ -287,12 +311,16 @@ class Releaser:
     # -- between turns -------------------------------------------------------------------------------------------
 
     async def _release(self, session: LocalSession, request: Request, seen: Seen) -> str:
-        children, vms = await self._scope(session)
-        locks = await self._take(session, children, vms)
+        scope = await self._scope(session)
+        locks = await self._take(session, scope.children, scope.vms)
         if locks is None:
             return await self._answer(session, BUSY, "locked")
         try:
-            why = await self._between_turns(session, request, seen, children, vms)
+            fresh = await self._fresh(session, scope.children)
+            if isinstance(fresh, str):
+                return await self._answer(session, BUSY, fresh)
+            session, children = fresh
+            why = await self._between_turns(session, request, seen, children, scope)
             if why is not None:
                 return await self._answer(session, BUSY, why)
             await self._leave(session, children)
@@ -303,9 +331,10 @@ class Releaser:
             self._end_later(session)
 
     async def _between_turns(  # noqa: PLR0911 - one return per reason
-        self, session: LocalSession, request: Request, seen: Seen, children: list[LocalSession], vms: list[Any]
+        self, session: LocalSession, request: Request, seen: Seen, children: list[LocalSession], scope: Scope
     ) -> str | None:
-        """Why the session cannot be released now (module docstring), None when it can."""
+        """Why the session cannot be released now (module docstring), None when it can; `session` and `children` as
+        read again under the locks (`_fresh`)."""
         sid, ids = session.id, [child.id for child in children]
         if (why := self._common(session, request, seen)) is not None:
             return why
@@ -316,8 +345,8 @@ class Releaser:
                 return "orchestrator"
             if sid in await queue.sessions_with_open_rows(conn):
                 return "prompt"
-            accepted = await queue.last_accepted(conn, sid)
-            if accepted is not None and accepted.timestamp() >= seen.wall:
+            accepted = await queue.last_accepted(conn, sid)  # a store time, as `seen.store_at`
+            if accepted is not None and accepted.timestamp() >= seen.store_at:
                 return "prompt"
             if any(child.state in TURNING for child in children) or await self._instructed(conn, ids, seen):
                 return "subagent"
@@ -325,7 +354,7 @@ class Releaser:
                 return "kept"
             if await self._open_operations(conn, session.task_id):
                 return "operation"
-        return await self._workvm_busy(session, ids, vms, cut=False)
+        return await self._workvm_busy(session, ids, scope, cut=False)
 
     # -- the cut -------------------------------------------------------------------------------------------------
 
@@ -333,12 +362,16 @@ class Releaser:
         self.moves.gated.add(session.task_id)  # the gate first: no await before it
         cut = False
         try:
-            children, vms = await self._scope(session)
-            locks = await self._take(session, children, vms)
+            scope = await self._scope(session)
+            locks = await self._take(session, scope.children, scope.vms)
             if locks is None:
                 return await self._answer(session, BUSY, "locked")
             try:
-                why = await self._cuttable(session, request, seen, children, vms)
+                fresh = await self._fresh(session, scope.children)
+                if isinstance(fresh, str):
+                    return await self._answer(session, BUSY, fresh)
+                session, children = fresh
+                why = await self._cuttable(session, request, seen, children, scope)
                 if why is not None:
                     return await self._answer(session, BUSY, why)
                 # under the locks only `stopping` and `cutting`: the start is withdrawn after they are let go; the
@@ -357,9 +390,10 @@ class Releaser:
                 self.moves.gated.discard(session.task_id)  # `busy`: the task's calls and operations go on
 
     async def _cuttable(  # noqa: PLR0911 - one return per reason
-        self, session: LocalSession, request: Request, seen: Seen, children: list[LocalSession], vms: list[Any]
+        self, session: LocalSession, request: Request, seen: Seen, children: list[LocalSession], scope: Scope
     ) -> str | None:
-        """Why the turn cannot be cut now (module docstring), None when it can."""
+        """Why the turn cannot be cut now (module docstring), None when it can; `session` and `children` as read again
+        under the locks (`_fresh`)."""
         sid, task_id, ids = session.id, session.task_id, [child.id for child in children]
         if (why := self._common(session, request, seen)) is not None:
             return why
@@ -385,12 +419,11 @@ class Releaser:
                 return "operation"
         if self.moves.effects.get(task_id, float("-inf")) >= turn.at:
             return "effect"
-        if self.workvms is None or not self.workvms.waiting(task_id) or self.workvms.booting(task_id):
+        # only a start of the main session's running turn waits: its task scope, its own scope, its executing
+        # `workvm.request`/`browser.open` (a subagent's start is never the reason of a cut)
+        if self.workvms is None or not self.workvms.waiting(task_id, sid) or self.workvms.booting(task_id):
             return "no_start"
-        if (busy := await self._workvm_busy(session, ids, vms, cut=True)) is not None:
-            return busy
-        # a job of the task's or a subagent's VM (also one started with `wait_seconds` 0) would end with the cut
-        return "workvm" if await self.workvms.jobs_running(vms) else None
+        return await self._workvm_busy(session, ids, scope, cut=True)
 
     async def _cutting(self, session: LocalSession, session_ids: set[str]) -> None:
         """The cut after the decision's locks were let go (the session is `stopping`, `cutting` is written, the gate
@@ -412,13 +445,36 @@ class Releaser:
             return "terminal"
         return None
 
-    async def _scope(self, session: LocalSession) -> tuple[list[LocalSession], list[Any]]:
-        """The other live sessions of the task on this device and the task's work VMs."""
+    async def _scope(self, session: LocalSession) -> Scope:
+        """Before the locks (`Scope`): the other live sessions of the task here, the task's work VMs (also those of its
+        subagents) and their jobs - asked with the bound `JOBS_S`, no answer in time counts as a running job."""
         async with self.env.transaction() as conn:
             local = await records.listed(conn)
         children = [other for other in local if other.task_id == session.task_id and other.id != session.id]
         vms = [] if self.workvms is None else await self.workvms.task_vms(session.task_id)
-        return children, vms
+        jobs = False
+        if vms:
+            try:
+                jobs = await asyncio.wait_for(self.workvms.jobs_running(vms), JOBS_S)
+            except TimeoutError:
+                jobs = True
+        return Scope(children, vms, jobs)
+
+    async def _fresh(
+        self, session: LocalSession, children: list[LocalSession]
+    ) -> tuple[LocalSession, list[LocalSession]] | str:
+        """Under the locks: the main session and the task's other sessions read again, in one transaction, so the
+        decision judges their states as they are now - a turn that began or a subagent that started since `_scope`.
+        A session that ended meanwhile is `state`; a subagent the locks do not cover (it started since) is `scope`."""
+        async with self.env.transaction() as conn:
+            current = await records.get(conn, session.id)
+            local = await records.listed(conn)
+        if current is None or current.state in ENDING:
+            return "state"
+        others = [other for other in local if other.task_id == session.task_id and other.id != session.id]
+        if {other.id for other in others} != {child.id for child in children}:
+            return "scope"
+        return current, others
 
     async def _take(
         self, session: LocalSession, children: list[LocalSession], vms: list[Any]
@@ -436,19 +492,19 @@ class Releaser:
             await lock.acquire()
         return locks
 
-    async def _workvm_busy(self, session: LocalSession, ids: Sequence[str], vms: list[Any], *, cut: bool) -> str | None:
-        """Calls, starts and jobs of the task's work VMs; a cut's own waiting start is no reason (`_cuttable`)."""
+    async def _workvm_busy(self, session: LocalSession, ids: Sequence[str], scope: Scope, *, cut: bool) -> str | None:
+        """Calls, starts and jobs of the task's work VMs: the calls in progress checked again under the locks, the jobs
+        as `_scope` read them (also one started with `wait_seconds` 0, also in a subagent's VM); a cut's own waiting
+        start is no reason (`_cuttable`)."""
         if any(self.calls.running.get(sid, 0) for sid in (session.id, *ids)):
             return "workvm"
         if self.workvms is None:
             return None
-        if self.workvms.calls_in(vms):
+        if self.workvms.calls_in(scope.vms):
             return "workvm"
         if not cut and self.workvms.in_flight(session.task_id, {session.id, *ids}):
             return "workvm"
-        if not cut and await self.workvms.jobs_running(vms):
-            return "workvm"
-        return None
+        return "workvm" if scope.jobs else None
 
     async def _instructed(self, conn: Any, child_ids: list[str], seen: Seen) -> bool:
         """An instruction to a subagent waits to be handed over or to be accepted, or was accepted since the request
@@ -458,7 +514,7 @@ class Releaser:
         cur = await conn.execute(
             "SELECT 1 FROM runner.subagent_instruction i WHERE i.child_session_id = ANY(%s::uuid[])"
             f" AND ((i.accepted_at IS NULL AND {instructions.LIVE}) OR i.accepted_at >= %s) LIMIT 1",
-            (child_ids, datetime.fromtimestamp(seen.wall, UTC)),
+            (child_ids, datetime.fromtimestamp(seen.store_at, UTC)),
         )
         return await cur.fetchone() is not None
 

@@ -135,6 +135,22 @@ def effect_of(tool: str, reached_vm: bool) -> bool:
     return reached_vm and tool not in NO_EFFECT_TOOLS
 
 
+async def session_ending(conn: Any, session_id: str) -> bool:
+    """Whether the session or one of its ancestors (its main session) is stored `stopping` - released or cut, or
+    stopped for another reason: the session starts no call and no operation any more. Read from the store, so it holds
+    after a restart of the daemon, when `Moves` - the gate and the leaving mark - started empty (ADR-631 section 6
+    step 3). Only the session's own line counts: an earlier main session of the same task that is still stopping does
+    not hold back the next one."""
+    cur = await conn.execute(
+        "WITH RECURSIVE line(id, parent_id, state) AS ("
+        " SELECT id, parent_id, state FROM runner.session WHERE id = %s"
+        " UNION ALL SELECT s.id, s.parent_id, s.state FROM runner.session s JOIN line ON s.id = line.parent_id)"
+        " SELECT 1 FROM line WHERE state = 'stopping' LIMIT 1",
+        (session_id,),
+    )
+    return await cur.fetchone() is not None
+
+
 def moves_of(context: Any) -> Moves:
     """The daemon's registry (created on first use); a context that takes no attribute (None in a bare test) gets a
     fresh one that closes nothing."""
