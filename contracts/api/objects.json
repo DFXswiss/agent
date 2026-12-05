@@ -2304,7 +2304,7 @@
           "$ref": "../common.json#/$defs/time"
         },
         "app": {
-          "description": "the GitHub App a company record holds (ADR-681): its App ID and slug (the bot user is <slug>[bot]); null for a record without",
+          "description": "the GitHub App a company record holds (ADR-681): its App ID and slug (the bot user is <slug>[bot]); null for a record without; missing from a hub before ADR-681 (a client reads missing as null; this hub always sends it)",
           "oneOf": [
             {
               "$ref": "#/$defs/github_app"
@@ -2323,8 +2323,7 @@
         "version",
         "epoch",
         "created_at",
-        "updated_at",
-        "app"
+        "updated_at"
       ],
       "additionalProperties": false,
       "description": "metadata of a GitHub identity (a github credential record, ADR-078); never the login or token"

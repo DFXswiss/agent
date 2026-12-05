@@ -17,9 +17,9 @@ import pytest
 
 from agent_doubles.github.server import GitHubDouble
 from agent_platform.githubapp import API_ENV
+from tests.platform.runner.credentials.kit import github_port
+from tests.platform.tool.test_githubapp import APP_ID, BOT, BOT_ID, SLUG, generate_keys, world
 
-from ...runner.credentials.kit import github_port
-from ..test_githubapp import APP_ID, BOT, BOT_ID, SLUG, generate_keys, world
 from .support import RealHub, pair, person, run_ok
 from .test_identities_realhub import COMPANY, connect, device_reads
 

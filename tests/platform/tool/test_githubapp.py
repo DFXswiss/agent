@@ -25,8 +25,8 @@ from agent_platform import githubapp, identities
 from agent_platform.credentials import valid_body, valid_github
 from agent_platform.errors import PlatformError
 from agent_runner.crypto.ids import uuid7
+from tests.platform.runner.credentials.kit import github_port
 
-from ..runner.credentials.kit import github_port
 from .conftest import Tool
 from .fakes.identities import state_of
 from .fakes.sessions import add_operation, add_session
