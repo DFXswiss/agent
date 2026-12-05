@@ -12,6 +12,8 @@
   - `GET /repos/{owner}/{repo}/pulls` (`pull_requests: read`): the open pull requests (`pulls`), as given;
   - `GET /repos/{owner}/{repo}/pulls/{number}/files` (`pull_requests: read`): the files of `pull_files`, as given (one
     page; HOT-54);
+  - `GET /repos/{owner}/{repo}/issues/{number}/comments` (`pull_requests: read`, as GitHub grants it for a pull
+    request): the comments of `comments`, as given (one page; spec 16 section 18.6);
   - `GET /repos/{owner}/{repo}/contents/{path}?ref=<sha or branch>` (`contents: read`): a file of `files`
     base64-encoded, else the listing of a directory of `directories` (`[{name, path, type: "file"}]`), else `404`;
   - `GET /repos/{owner}/{repo}/git/blobs/{sha}` (`contents: read`): a blob of `blobs` base64-encoded, else `404`
@@ -21,8 +23,8 @@
     one is `400`);
   - `POST /repos/{owner}/{repo}/statuses/{sha}` (`statuses: write`): the status is kept in `statuses`, `201`.
 
-`faults` lists one-shot answers by route key (`token`, `pulls`, `contents`, `blobs`, `tarball`, `statuses`, or a
-path):
+`faults` lists one-shot answers by route key (`token`, `pulls`, `comments`, `contents`, `blobs`, `tarball`,
+`statuses`, or a path):
 `(status, body)` returned once instead of the normal answer (e.g. `(500, {...})`, `(200, "not json")`). Every request
 is journaled as `(method, path)`.
 """
@@ -41,6 +43,7 @@ TOKEN = re.compile(r"/app/installations/(\d+)/access_tokens")
 REPO = r"/repos/([^/]+/[^/]+)"
 PULLS = re.compile(REPO + r"/pulls")
 PULL_FILES = re.compile(REPO + r"/pulls/(\d+)/files")
+COMMENTS = re.compile(REPO + r"/issues/(\d+)/comments")
 CONTENTS = re.compile(REPO + r"/contents/(.+)")
 TARBALL = re.compile(REPO + r"/tarball/([0-9a-f]{40}|[0-9a-f]{64})")
 BLOBS = re.compile(REPO + r"/git/blobs/([0-9a-f]{40}|[0-9a-f]{64})")
@@ -83,6 +86,8 @@ class CiGitHub:
     """`(repo, ref, path) -> file names` of a directory."""
     pull_files: dict[tuple[str, int], list[Any]] = field(default_factory=dict)
     """`(repo, number) -> [file objects]` of `GET .../pulls/{number}/files`."""
+    comments: dict[tuple[str, int], list[Any]] = field(default_factory=dict)
+    """`(repo, number) -> [issue comment objects]` of `GET .../issues/{number}/comments` (spec 16 section 18.6)."""
     archives: dict[tuple[str, str], bytes] = field(default_factory=dict)
     """`(repo, sha) -> tar.gz`."""
     blobs: dict[tuple[str, str], bytes] = field(default_factory=dict)
@@ -203,6 +208,7 @@ class CiGitHub:
         routes: list[tuple[str, re.Pattern[str], str, str, str]] = [
             ("GET", PULLS, "pulls", "pull_requests", "read"),
             ("GET", PULL_FILES, "files", "pull_requests", "read"),
+            ("GET", COMMENTS, "comments", "pull_requests", "read"),
             ("GET", CONTENTS, "contents", "contents", "read"),
             ("GET", BLOBS, "blobs", "contents", "read"),
             ("GET", TARBALL, "tarball", "contents", "read"),
@@ -223,6 +229,8 @@ class CiGitHub:
                 return self._json(200, self.pulls.get(repo, []))
             if key == "files":
                 return self._json(200, self.pull_files.get((repo, int(match.group(2))), []))
+            if key == "comments":
+                return self._json(200, self.comments.get((repo, int(match.group(2))), []))
             if key == "contents":
                 ref = parse_qs(query).get("ref", [""])[0]
                 content = self.files.get((repo, ref, match.group(2)))

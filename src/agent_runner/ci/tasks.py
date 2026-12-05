@@ -29,6 +29,7 @@ from typing import Any
 
 from agent_runner.ci.area import Area
 from agent_runner.ci.link import serve
+from agent_runner.ci.links import HubPulls
 from agent_runner.ci.repos import repo_name
 from agent_runner.registry import TaskSpec
 from agent_runner.workvm.service import Capturer, browsers_of, workvms_for
@@ -90,6 +91,17 @@ def _line(context: Any, text: str) -> None:
     context.log.flush()
 
 
+def pulls_for(context: Any, env: Any) -> HubPulls | None:
+    """The hub's pull-request links of the device's workgroups (`ci.links`, spec 16 section 18.6); None while the
+    device is not enrolled (then only this device's records count)."""
+    from agent_runner.contexts.env import contexts_for  # noqa: PLC0415 - the context area imports the session service
+
+    contexts = contexts_for(context)
+    if contexts is None:
+        return None
+    return HubPulls(contexts.hub, env.db, env.storage_key, env.book, lambda text: _line(context, text))
+
+
 async def run_ci(context: Any) -> None:
     found = settings(context.config.home)
     if found is None:
@@ -120,6 +132,7 @@ async def run_ci(context: Any) -> None:
         capture=Capturer(context, workvms.deps.shell_for),
         browsers=browsers_of(context, workvms),
         env=env,
+        pulls=pulls_for(context, env),
     )
     server = await serve(found.socket, area.handle, gid=found.gid, failed=failed)
     _line(context, "runner.ci listening")

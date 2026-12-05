@@ -123,6 +123,58 @@ def test_a_failed_archive_leaves_no_file(tmp_path: Path) -> None:
     assert not target.exists()
 
 
+def test_the_review_1_comment_of_the_head_is_judged_by_the_guard_s_own_check(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Spec 16 section 18.6: a comment whose machine block names the head goes to `check_comment` as posted by its
+    author at its time; it counts as the first run on that head without a reason. The guard's reads go through the
+    app's token (`GuardApi`) from its worker thread."""
+    from agent_cli.a38_errors import GuardError  # noqa: PLC0415
+    from agent_cli.a38_review import CommentCheck  # noqa: PLC0415
+    from agent_runner.ci import github as module  # noqa: PLC0415
+    from agent_runner.github.client import GitHubError  # noqa: PLC0415
+    from agent_runner.github.a38 import Transient  # noqa: PLC0415
+
+    from ..workvm.kit import review_body  # noqa: PLC0415
+
+    double = _github()
+    app = _app(double)
+    repository = config().repositories[0]
+    checked: list[tuple[str, int, str, int, str]] = []
+    verdicts: list[Any] = []
+
+    def check_comment(api: Any, *, repo: str, number: int, body: str, poster_id: int, posted_at: str) -> CommentCheck:
+        status, _data, _headers = api.request("GET", f"/repos/{repo}/pulls/{number}")
+        assert status == 404  # the double has no single pull request; the read went through the app's token
+        checked.append((repo, number, body, poster_id, posted_at))
+        verdict = verdicts.pop(0)
+        if isinstance(verdict, Exception):
+            raise verdict
+        return verdict
+
+    monkeypatch.setattr(module, "check_comment", check_comment)
+    comment = {"body": review_body(SHA), "user": {"id": 77}, "created_at": "2026-12-05T12:00:00Z"}
+    double.comments[(REPO, 7)] = [
+        "not an object",
+        {"body": review_body(SHA), "user": "x", "created_at": "2026-12-05T12:00:00Z"},
+        {"body": review_body("b" * 40), "user": {"id": 77}, "created_at": "2026-12-05T12:00:00Z"},  # another head
+        {"body": "no machine block", "user": {"id": 77}, "created_at": "2026-12-05T12:00:00Z"},
+        comment,
+    ]
+    first = CommentCheck([], "first", SHA)
+    verdicts += [CommentCheck(["not the author"], "first", SHA)]
+    assert asyncio.run(app.first_review(repository, 7, SHA)) is False
+    assert checked == [(REPO, 7, review_body(SHA), 77, "2026-12-05T12:00:00Z")]
+    for verdict in (CommentCheck([], "second", SHA, "clear"), CommentCheck([], "first", "b" * 40), GuardError("x")):
+        verdicts.append(verdict)
+        assert asyncio.run(app.first_review(repository, 7, SHA)) is False
+    verdicts.append(first)
+    assert asyncio.run(app.first_review(repository, 7, SHA)) is True
+    verdicts.append(Transient(GitHubError("rate_limited", status=429, retryable=True)))
+    with pytest.raises(GitHubUnavailable, match="rate_limited"):
+        asyncio.run(app.first_review(repository, 7, SHA))
+    assert asyncio.run(app.first_review(repository, 8, SHA)) is False  # no comments
+    assert ("GET", f"/repos/{REPO}/issues/7/comments") in double.journal
+
+
 def test_a_status_is_written_on_the_head() -> None:
     double = _github()
     app = _app(double)

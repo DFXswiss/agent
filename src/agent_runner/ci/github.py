@@ -12,6 +12,13 @@ JWT and the tokens are never written anywhere and never leave the controller.
   (mode 0640), at most `ARCHIVE_MAX` bytes;
 - `status`: `POST /repos/{repo}/statuses/<sha>` with `state` (`pending`, `success`, `failure`, `error`), `context`,
   `description` (cut to 140 characters) and the optional `target_url`;
+- `first_review` (spec 16 section 18.6): `GET /repos/{repo}/issues/{number}/comments`; a comment whose A38 machine
+  block names exactly the head (`full_suite.declared_head`) is given to the A38 guard's own check
+  (`agent_cli.a38_review.check_comment`, the check `github.comment` runs before it posts a review), taken as posted by
+  its author at its time, through the app's token (`github.a38.GuardApi`). It counts when the guard would count it as
+  the first run on that head (`run` first, no reason, `head` the head): the defect-free Review 1 comment, whichever
+  device posted it. A rate limit or server failure of the guard's reads is `GitHubUnavailable`; a fact the guard could
+  not read leaves that comment uncounted for now;
 - `series`, `listing`, `changes`, `blob`, `released` (HOT-54, ADR-504 sections 6 and 7, `migrations.MigrationGate`):
   the base's `.agent/migrations.json` with its `.agent/migration-ids.json`, the file names of a directory on the base,
   the files of a pull request, the content of one of them (`GET /repos/{repo}/git/blobs/<sha>`, `merge_base.blob`) and
@@ -41,10 +48,14 @@ import httpx
 from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import padding, rsa
 
+from agent_cli.a38_errors import GuardError
+from agent_cli.a38_review import check_comment
 from agent_runner.ci.definition import PATH
 from agent_runner.ci.repos import DEFAULT_API, CiConfig, Repository
 from agent_runner.github import gitobj, merge_base, migration_numbers, quota
+from agent_runner.github.a38 import GuardApi, Transient
 from agent_runner.github.client import GitHubClient, GitHubError, RateGate
+from agent_runner.workvm import full_suite
 
 SHA = gitobj.OID_RE
 REF = re.compile(r"[A-Za-z0-9._/-]{1,255}")
@@ -54,6 +65,8 @@ TOKEN_MARGIN_S = 300.0
 ARCHIVE_MAX = 2 * 1024**3
 DESCRIPTION_MAX = 140
 STATES = frozenset({"pending", "success", "failure", "error"})
+COMMENT_PAGES = 10
+"""At most 1000 comments of a pull request are read for its Review 1 comment."""
 
 
 class GitHubUnavailable(Exception):
@@ -84,6 +97,17 @@ def app_jwt(client_id: str, key_pem: bytes, now: float) -> str:
     payload = _b64(json.dumps(claims, separators=(",", ":")).encode())
     signature = key.sign(f"{header}.{payload}".encode(), padding.PKCS1v15(), hashes.SHA256())
     return f"{header}.{payload}.{_b64(signature)}"
+
+
+def _comment(item: object) -> tuple[str, int, str] | None:
+    """`(body, author ID, created_at)` of an issue comment, None when it does not fit."""
+    if not isinstance(item, dict):
+        return None
+    body, user, created = item.get("body"), item.get("user"), item.get("created_at")
+    poster = user.get("id") if isinstance(user, dict) else None
+    if not isinstance(body, str) or not isinstance(created, str) or not isinstance(poster, int):
+        return None
+    return body, poster, created
 
 
 def web_url(api_url: str) -> str:
@@ -233,6 +257,39 @@ class AppGitHub:
             await client.request("POST", f"/repos/{repository.repo}/statuses/{sha}", body=body)
 
         await self._call(repository, post)
+
+    async def first_review(self, repository: Repository, number: int, sha: str) -> bool:
+        """Whether a comment of pull request `number` is the defect-free Review 1 of `sha` as the A38 guard counts it
+        (module docstring, spec 16 section 18.6)."""
+
+        async def read(client: GitHubClient) -> bool:
+            items = await client.items(f"/repos/{repository.repo}/issues/{number}/comments", max_pages=COMMENT_PAGES)
+            loop = asyncio.get_running_loop()
+            for item in items:
+                comment = _comment(item)
+                if comment is None or full_suite.declared_head(comment[0]) != sha:
+                    continue
+                body, poster, posted_at = comment
+                try:
+                    verdict = await asyncio.to_thread(
+                        check_comment,
+                        GuardApi(client, loop),
+                        repo=repository.repo,
+                        number=number,
+                        body=body,
+                        poster_id=poster,
+                        posted_at=posted_at,
+                    )
+                except Transient as transient:
+                    raise transient.error from None
+                except GuardError:
+                    continue  # the guard could not read a fact: this comment does not count now
+                if not verdict.reasons and verdict.run == "first" and verdict.head == sha:
+                    return True
+            return False
+
+        found: bool = await self._call(repository, read)
+        return found
 
     async def series(self, repository: Repository, ref: str) -> tuple[migration_numbers.Series, ...]:
         found: tuple[migration_numbers.Series, ...] = await self._call(

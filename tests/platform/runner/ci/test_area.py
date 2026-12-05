@@ -15,7 +15,7 @@ import pytest
 from psycopg.types.json import Jsonb
 
 from agent_runner.admission import CI
-from agent_runner.ci.area import UNPACK_SCRIPT, Area, bearer
+from agent_runner.ci.area import UNPACK_SCRIPT, Area, bearer, owner_of
 from agent_runner.ci.link import LinkRefused
 from agent_runner.operations.extensions import OperationFailed
 from agent_runner.store.migrate import migrate
@@ -139,6 +139,30 @@ def test_a_pull_request_counts_only_when_a_session_of_the_device_created_it(worl
             await area.handle("format_disk", {})
 
     _run(world, body)
+
+
+def test_a_pull_request_another_devices_session_created_comes_from_the_hub(world: World) -> None:
+    """Spec 16 section 18.6: the device's own record first, else the hub's link (`ci.links.HubPulls`)."""
+    other = {"org_id": ORG, "wg_id": WG, "task_id": PR_TASK, "session_id": "0193000c-0000-7000-8000-0000000000e4"}
+    asked: list[tuple[str, int]] = []
+
+    class Pulls:
+        async def find(self, repo: str, number: int) -> Any:
+            asked.append((repo, number))
+            if number == 9:
+                raise LinkRefused("hub_unavailable")
+            return owner_of(other) if number == 8 else None
+
+    async def body(area: Area, _audits: list[Mapping[str, Any]]) -> None:
+        await _pull_operation(area, REPO, 7)
+        assert (await area.handle("pull", {"repo": REPO, "number": 7}))["owner"] == OWNER
+        assert (await area.handle("pull", {"repo": REPO, "number": 8}))["owner"] == other
+        assert (await area.handle("pull", {"repo": REPO, "number": 10}))["owner"] is None
+        with pytest.raises(LinkRefused, match="hub_unavailable"):
+            await area.handle("pull", {"repo": REPO, "number": 9})
+
+    _run(world, body, pulls=Pulls())
+    assert asked == [(REPO, 8), (REPO, 10), (REPO, 9)]  # the device's own record needs no hub
 
 
 async def _review_comment(

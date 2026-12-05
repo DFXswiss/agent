@@ -1,0 +1,118 @@
+"""The owner of a pull request a session of another device created (spec 16 section 18.6, decisions D-12 and D-13).
+
+Every runner registers each pull request its sessions create at the hub (`contexts.prlinks`): an opaque tag
+`HMAC(pk_e, {number, repo})` and a sealed body under the workgroup key `WK_e` whose additional data binds the
+workgroup, epoch, tag, the task and the origin `device:<session_id>` (04-crypto.md section 4.11a). The hub sets the
+task and session of such a link itself from the registering device's own session and can neither compute a tag nor
+move a link. `HubPulls.find(repo, number)` reads that link back on any device of the workgroup:
+
+1. for every workgroup the device is assigned to (`OrgBook.assignments`) and every epoch of it whose key the device
+   holds (`runner.scope_key`, newest first) it computes the tag and asks `GET /v1/device/pr-links/{wg}/{epoch}/{tag}`;
+2. a link counts only when a session registered it (`session_id` set, `linked_by` empty: a person's link is no
+   creation by the platform, D-12) and its sealed body opens with that epoch's key under the origin
+   `device:<session_id>` and the row's task, and names exactly this repository and number (`open_pr_link` recomputes
+   the tag). A link without a body (registered by an older runner) authenticates no task and does not count;
+3. the owner is the workgroup's organization (from the verified logs of `OrgBook.assignments`), the workgroup, the
+   task and the session: the session bears the runtime of the checks (D-13), wherever it runs.
+
+`404 not_found` of the hub is "no link under this tag"; any other refusal or a transport failure ends the lookup with
+`LinkRefused("hub_unavailable")`, so the controller asks again on its next poll instead of refusing the pull request.
+A found owner is kept per repository and number (a link never moves); nothing negative is kept here, the controller
+asks once per head. Log lines carry IDs and codes only, never the repository.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Callable
+from dataclasses import dataclass, field
+from typing import Any, Protocol, cast
+
+from agent_runner.ci.area import Owner
+from agent_runner.ci.link import LinkRefused
+from agent_runner.crypto import context as crypto
+from agent_runner.crypto.errors import CryptoError
+from agent_runner.orgs.keys import load_scope_key
+from agent_runner.sync.http import HubRefusal, HubTransportError
+
+TARGET = "/v1/device/pr-links/{wg}/{epoch}/{tag}"
+
+
+class Hub(Protocol):
+    async def request(self, method: str, target: str, body: object | None = None) -> dict[str, object]: ...
+
+
+class Book(Protocol):
+    def assignments(self) -> list[tuple[str, str]]: ...
+
+
+@dataclass
+class HubPulls:
+    """The hub's links of the device's workgroups (module docstring)."""
+
+    hub: Hub
+    db: Any
+    storage_key: bytes
+    book: Book
+    log: Callable[[str], None]
+    found: dict[tuple[str, int], Owner] = field(default_factory=dict)
+
+    async def _keys(self, wg: str) -> list[tuple[int, bytes]]:
+        async with self.db.connection() as conn:
+            cursor = await conn.execute(
+                "SELECT epoch FROM runner.scope_key WHERE scope = 'wg' AND scope_id = %s ORDER BY epoch DESC", (wg,)
+            )
+            epochs = [int(row[0]) for row in await cursor.fetchall()]
+            keys: list[tuple[int, bytes]] = []
+            for epoch in epochs:  # each slot was just listed, so its key is there
+                keys.append((epoch, cast(bytes, await load_scope_key(conn, self.storage_key, "wg", wg, epoch))))
+            return keys
+
+    async def _row(self, wg: str, epoch: int, tag: str) -> dict[str, object] | None:
+        try:
+            return await self.hub.request("GET", TARGET.format(wg=wg, epoch=epoch, tag=tag))
+        except HubRefusal as refused:
+            if refused.code == "not_found":
+                return None
+            self.log(f"runner.ci pull_lookup_failed code={refused.code}")
+        except HubTransportError as failed:
+            self.log(f"runner.ci pull_lookup_failed {failed.describe()}")
+        raise LinkRefused("hub_unavailable")
+
+    def _owner(self, row: dict[str, object], scope: tuple[str, str, int], key: bytes, tag: str) -> Owner | None:
+        org, wg, epoch = scope
+        task, session, sealed = row.get("task_id"), row.get("session_id"), row.get("sealed")
+        if not isinstance(task, str) or not isinstance(session, str) or row.get("linked_by") is not None:
+            return None  # a person's link (D-12) or a row that does not fit
+        try:
+            crypto.open_pr_link(
+                crypto.pr_link_body_key(key),
+                crypto.pr_link_key(key),
+                wg_id=wg,
+                epoch=epoch,
+                tag=tag,
+                task_id=task,
+                origin=f"device:{session}",
+                sealed=sealed,
+            )
+        except CryptoError as refused:
+            self.log(f"runner.ci pull_link_refused wg_id={wg} epoch={epoch} code={refused.code}")
+            return None
+        return Owner(org, wg, task, session)
+
+    async def find(self, repo: str, number: int) -> Owner | None:
+        """The owner of pull request `number` of `repo` that a session of the workgroup created (module docstring)."""
+        pull = (repo.lower(), number)
+        if pull in self.found:
+            return self.found[pull]
+        for org, wg in self.book.assignments():
+            for epoch, key in await self._keys(wg):
+                tag = crypto.pr_link_tag(crypto.pr_link_key(key), *pull)
+                row = await self._row(wg, epoch, tag)
+                if row is None:
+                    continue
+                owner = self._owner(row, (org, wg, epoch), key, tag)
+                if owner is not None:
+                    self.found[pull] = owner
+                    self.log(f"runner.ci pull_found source=hub task_id={owner.task_id} session_id={owner.session_id}")
+                    return owner
+        return None
