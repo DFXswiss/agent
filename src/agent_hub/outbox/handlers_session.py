@@ -13,7 +13,7 @@ its device and workgroup (`handlers_vm.link_session_vm`). `wait_until` and `dfx_
 `suspended` transition of reason `model_quota_exhausted` only.
 
 ADR-631: the `stopping` and `stopped` with `device_short` of a cut session name the cut turn's prompt
-(`prompt_event_id`, recorded by `apply`). Before the push takes any lock (`prepare`, called by
+(`prompt_event_id`, recorded by `apply`). Before the push takes the audit lock (`prepare`, called by
 `agent_hub.outbox.process`), the room of a task with `move_after_turn` whose session reports `idle` is computed while
 the gate of the push is on (`agent_hub.capacity.rebalance.prepare_after_turn`), and for a `stopped` or `failed` the
 room of the next session of a session a move released (`prompts.move_plan`), so the transition only re-reads the
@@ -38,8 +38,9 @@ MOVE = "move"
 
 
 def prepare(push: PushContext, items: Sequence[RawItem]) -> None:
-    """Before the push takes any lock (`agent_hub.outbox.process`, ahead of its event phase and of every item, as an
-    earlier item of the same push may hold the audit lock already): the rooms its session transitions need (module
+    """Before the push takes the audit lock (`agent_hub.outbox.process`, ahead of its event phase and of every item, as
+    an earlier item of the same push may hold the audit lock already; the push's own row of `hub.device_stream` is
+    locked by then): the rooms its session transitions need (module
     docstring), by kind and session in `push.rooms`. Only for sessions of the pushing device; an item whose body is
     not a transition is left to its handler's check."""
     for raw in items:

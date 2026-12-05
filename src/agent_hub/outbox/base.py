@@ -52,7 +52,7 @@ class PushContext:
     online_seconds: int = 30
     """`AGENT_HUB_DEVICE_ONLINE_SECONDS` (the room of a move counts online devices only)."""
     rooms: dict[tuple[str, str], Any] = field(default_factory=dict)
-    """ADR-631 section 1: the rooms the push's session transitions need, computed before the push takes any lock
+    """ADR-631 section 1: the rooms the push's session transitions need, computed before the push takes the audit lock
     (`agent_hub.outbox.handlers_session.prepare`), by kind and session."""
 
     def view(self) -> DeviceView:

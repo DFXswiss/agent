@@ -1587,6 +1587,22 @@ def test_old_samples_still_book_the_room_of_a_task(moves: Moves) -> None:
         assert room.need_mib(connection, second, moves.now()) == 4096 + 4096
 
 
+def test_a_stale_queue_of_an_offline_device_books_nothing(moves: Moves) -> None:
+    """An old VM-QUEUE row of a device that went offline still names a start of the task: `need_mib` counts only
+    fresh queues (`monitoring.vm_queue.queues`, `stale`), so the row does not keep the task off `B`, which has room
+    for its work VM alone."""
+    task, session = moves.task()
+    gone = moves.device()
+    moves.desk.offline(gone)
+    moves.queue(gone, task, ts=moves.now() - timedelta(hours=6))
+    moves.desk.online(moves.room, {**ROOM, "memory_free_mib": 6000})
+    moves.make_short()
+    with moves.desk.hub.pool.connection() as connection:
+        assert room.need_mib(connection, task, moves.now()) == 4096
+    assert moves.run() == 1
+    assert moves.mark(session).target == moves.room.id
+
+
 def test_two_hub_processes_never_book_the_same_room(moves: Moves) -> None:
     """Both compute the room before the lock and see `B` free; the second one re-reads the bookings under the audit
     lock and finds no room any more."""
