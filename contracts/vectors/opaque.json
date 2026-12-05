@@ -1,0 +1,445 @@
+{
+  "about": "OPAQUE-3DH (RFC 9807) of 04-crypto.md section 4.17 with fixed randomness (seeds of ChaCha20 in the binding): states and messages in the serialisation of opaque-ke; the KSF cross-checked with pyca Argon2id; KEK_pw, KEK_pp, the password and passphrase slots, bind_key and bind of section 3; the handle normalisation. Passwords enter OPAQUE as the UTF-8 of their NFC form.",
+  "bind": {
+    "bind": "pUyU9Kxx_dlARzj1vIZqqqLEu2j0whzeUcizkA1WC-o",
+    "bind_key": "wgavQkro74p6sTIcunOh0-m5fxkg2wbvRc56ZGLepZA",
+    "ceremony_id": "01a1ee56-5e00-70de-bd5e-7f829178a6c6",
+    "session_key": "-Uay56yCRSqph9Ncxl8mSNW_dR6pQncmSWmjAgzksFRMZ7N2ZDPrGSIuEw8lvGpXlwkscJoop6KMt-Ry2OSj0A",
+    "session_pub": "BNKlrlVIl-V1iaWs6VSybgbYzoXic3KMeUhqriI0W6DC-fnYCI2v18-MsVxcBROaI2v3B3SBYDCgSG0cVivBpYM",
+    "text": "YWdlbnQuZGZ4LnN3aXNzL3YxL3Nlc3Npb24tYmluZAB7ImNlcmVtb255IjoiMDFhMWVlNTYtNWUwMC03MGRlLWJkNWUtN2Y4MjkxNzhhNmM2Iiwic2Vzc2lvbl9wdWIiOiJCTktscmxWSWwtVjFpYVdzNlZTeWJnYll6b1hpYzNLTWVVaHFyaUkwVzZEQy1mbllDSTJ2MTgtTXNWeGNCUk9hSTJ2M0IzU0JZRENnU0cwY1ZpdkJwWU0ifQ"
+  },
+  "fake": {
+    "client_identity": "YWdlbnQuZGZ4LnN3aXNzL3YxL29wYXF1ZS1jaWQAcGFzc3dvcmQAbm9ib2R5QGV4YW1wbGUub3Jn",
+    "client_seed": "1FxlsBoS-AHYyOdgOaBIxDUCapabohLRDBw1jUnOeCs",
+    "credential_identifier": "YWdlbnQuZGZ4LnN3aXNzL3YxL29wYXF1ZS1jaWQAcGFzc3dvcmQAbm9ib2R5QGV4YW1wbGUub3Jn",
+    "ke1": "oOoMGmd5QcYcAQqZSNmc-fLqZcnQf_55zd1wyXrxVHWacekqZ3Fw-kL98yUrqjp13DkMulFBQDW2UErZivBYxnbIa0sd0lmv8cKXIo0QsTaHESNrlKdmAqH4_fKflMFf",
+    "ke2": "bsEcuQHMJ4TAaMDyGLRcckcuitvJlGUjyba56u6_ewYqLRS9yljHhWtBIHzKGm9N-pbvVQD9whuPae-tqEtMBc2j_tzkueG07QXoavJM16wl3LzL1RHkp4bX0xxvkzd4LKbiqOn8h2BItz7AW9g_VcomUdF2BDPr7m8xQHLrsiDvfC1erBA2FVAyB1wO-XFlUe578-TkKU48ALjGhIojUFA6MbyI6ttFwwIL9G6u2XSugZV10x072gaDsNF95fdXXUVX1yTiWNjqPRpSZIjGebGwrdZkq90C6BR4C9WvTLYGcpoURTsbvQRzeX91QChnzmej8xb0yzmHoDCmAmlgbBPixFFjCfNItVofzvBqBeuEN27QvrXuCjKjGkBaPY0ZdN1iIY4rZSoSiFuuKrJnO9N6VCpGmHvNKoNEXcr2RkI",
+    "server_seed": "m-0-5WLDnm1U5PfSM3gQIk9iju-nFzMo-1r6T32byK4",
+    "state": "w_l_3M8hiGlsiXqXnN9aNVesgmJrw9T_7KzuC4HVagWg6gwaZ3lBxhwBCplI2Zz58uplydB__nnN3XDJevFUdZpx6SpncXD6Qv3zJSuqOnXcOQy6UUFANbZQStmK8FjGdshrSx3SWa_xwpcijRCxNocRI2uUp2YCofj98p-UwV-1Sx6f3-dg3i_v_P6Jkoq_iCTckEqlVl7zhhhvLKKkC5px6SpncXD6Qv3zJSuqOnXcOQy6UUFANbZQStmK8FjG"
+  },
+  "handles": [
+    {
+      "handle": "alice.example@example.org",
+      "text": "  Alice.Example@Example.ORG　"
+    },
+    {
+      "handle": "bob@example.com",
+      "text": "\tBOB@Example.COM\n"
+    },
+    {
+      "handle": "café@bücher.example",
+      "text": "﻿café@bücher.example"
+    },
+    {
+      "handle": "a@b.c",
+      "text": "a@b.c"
+    },
+    {
+      "handle": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx@example.org",
+      "text": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx@example.org"
+    }
+  ],
+  "invalid": [
+    {
+      "args": {
+        "text": ""
+      },
+      "error": "header_invalid",
+      "name": "handle_empty",
+      "op": "normalize_handle"
+    },
+    {
+      "args": {
+        "text": "  　"
+      },
+      "error": "header_invalid",
+      "name": "handle_only_space",
+      "op": "normalize_handle"
+    },
+    {
+      "args": {
+        "text": "alice.example.org"
+      },
+      "error": "header_invalid",
+      "name": "handle_no_at",
+      "op": "normalize_handle"
+    },
+    {
+      "args": {
+        "text": "a@b@example.org"
+      },
+      "error": "header_invalid",
+      "name": "handle_two_at",
+      "op": "normalize_handle"
+    },
+    {
+      "args": {
+        "text": "@example.org"
+      },
+      "error": "header_invalid",
+      "name": "handle_empty_local",
+      "op": "normalize_handle"
+    },
+    {
+      "args": {
+        "text": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx@example.org"
+      },
+      "error": "header_invalid",
+      "name": "handle_local_65_bytes",
+      "op": "normalize_handle"
+    },
+    {
+      "args": {
+        "text": "a@b."
+      },
+      "error": "header_invalid",
+      "name": "handle_domain_too_short",
+      "op": "normalize_handle"
+    },
+    {
+      "args": {
+        "text": "a@example"
+      },
+      "error": "header_invalid",
+      "name": "handle_domain_without_dot",
+      "op": "normalize_handle"
+    },
+    {
+      "args": {
+        "text": "a@.example"
+      },
+      "error": "header_invalid",
+      "name": "handle_domain_dot_first",
+      "op": "normalize_handle"
+    },
+    {
+      "args": {
+        "text": "a@example."
+      },
+      "error": "header_invalid",
+      "name": "handle_domain_dot_last",
+      "op": "normalize_handle"
+    },
+    {
+      "args": {
+        "text": "alice @example.org"
+      },
+      "error": "header_invalid",
+      "name": "handle_inner_space",
+      "op": "normalize_handle"
+    },
+    {
+      "args": {
+        "text": "alice x@example.org"
+      },
+      "error": "header_invalid",
+      "name": "handle_inner_no_break_space",
+      "op": "normalize_handle"
+    },
+    {
+      "args": {
+        "text": "ali\u0001ce@example.org"
+      },
+      "error": "header_invalid",
+      "name": "handle_control_char",
+      "op": "normalize_handle"
+    },
+    {
+      "args": {
+        "text": "alice@example.org"
+      },
+      "error": "header_invalid",
+      "name": "handle_delete_char",
+      "op": "normalize_handle"
+    },
+    {
+      "args": {
+        "text": "a@bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb.org"
+      },
+      "error": "header_invalid",
+      "name": "handle_handle_255_bytes",
+      "op": "normalize_handle"
+    },
+    {
+      "args": {
+        "text": 7
+      },
+      "error": "header_invalid",
+      "name": "handle_not_text",
+      "op": "normalize_handle"
+    },
+    {
+      "args": {
+        "kind": "registration_request",
+        "text": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+      },
+      "error": "header_invalid",
+      "name": "message_registration_request_short",
+      "op": "opaque_message"
+    },
+    {
+      "args": {
+        "kind": "registration_response",
+        "text": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+      },
+      "error": "header_invalid",
+      "name": "message_registration_response_short",
+      "op": "opaque_message"
+    },
+    {
+      "args": {
+        "kind": "registration_record",
+        "text": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+      },
+      "error": "header_invalid",
+      "name": "message_registration_record_short",
+      "op": "opaque_message"
+    },
+    {
+      "args": {
+        "kind": "ke1",
+        "text": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+      },
+      "error": "header_invalid",
+      "name": "message_ke1_short",
+      "op": "opaque_message"
+    },
+    {
+      "args": {
+        "kind": "ke2",
+        "text": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+      },
+      "error": "header_invalid",
+      "name": "message_ke2_short",
+      "op": "opaque_message"
+    },
+    {
+      "args": {
+        "kind": "ke3",
+        "text": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+      },
+      "error": "header_invalid",
+      "name": "message_ke3_short",
+      "op": "opaque_message"
+    },
+    {
+      "args": {
+        "kind": "ke2",
+        "text": "KjPuR_btsk7Zw4zIkPAKBRIgGEGzMw00Ydk2TNzFl3haNmecFiogu4plXGwQh1g7aRxx2IOXnzLSgf2MNwd0DNG7Om6w2_uOOV5zIT_wP6LXrt_rHzDTciGyL9XBJnzVszT8-XgE9Rxxs7A01Btixh7YkzLuLtsRfWiUwvlDZF-fdDP9gnoKUxQ9vWNqrEcV83jJ4c0acv-q6TyeoLoP1RI1d-j0ENO4KQbhRYS24BhkEGcFErEqlpK-ayu-GB9y7bxuJTdjL_raAhbYzuoCNYpQ-0viBMCWoE6WrMOOdKwS25h9p1sfGNYXs-YT8m_xk-5tpnx2PBwLKID1NsKsEp9ywHOwDyLVxTWo7rj-SEQN5B3FCFP3iwBakCav6HVCdg8vitKusnljb1VAmheex0mr06i1t60xYoCsYU1_TBI="
+      },
+      "error": "header_invalid",
+      "name": "message_ke2_padded",
+      "op": "opaque_message"
+    },
+    {
+      "args": {
+        "client_identity": "YWdlbnQuZGZ4LnN3aXNzL3YxL29wYXF1ZS1jaWQAcGFzc3dvcmQAYWxpY2UuZXhhbXBsZUBleGFtcGxlLm9yZw",
+        "ke2": "KjPuR_btsk7Zw4zIkPAKBRIgGEGzMw00Ydk2TNzFl3haNmecFiogu4plXGwQh1g7aRxx2IOXnzLSgf2MNwd0DNG7Om6w2_uOOV5zIT_wP6LXrt_rHzDTciGyL9XBJnzVszT8-XgE9Rxxs7A01Btixh7YkzLuLtsRfWiUwvlDZF-fdDP9gnoKUxQ9vWNqrEcV83jJ4c0acv-q6TyeoLoP1RI1d-j0ENO4KQbhRYS24BhkEGcFErEqlpK-ayu-GB9y7bxuJTdjL_raAhbYzuoCNYpQ-0viBMCWoE6WrMOOdKwS25h9p1sfGNYXs-YT8m_xk-5tpnx2PBwLKID1NsKsEp9ywHOwDyLVxTWo7rj-SEQN5B3FCFP3iwBakCav6HVCdg8vitKusnljb1VAmheex0mr06i1t60xYoCsYU1_TBI",
+        "password": "Grüne Wiese am See, 7 Birken und 1 Uhu!",
+        "state": "ByU-em2Fdb7YRoRnvAKa-zA7PnCprtg3mMxlv68RHQmCXv6ayeXz_YP2H7w26HW14Yu2UAWzAdb6-TdcT89PN0i45K05TOzbIMunnII9PKlr9R9uIzmY02pVtw6IAGHqJHLLd_5z23pvfi9fJ3-S3j12Mtpy_QY2VYkH2RtOIw4KYUREm817ljzoPQLvZ_KSVEyQqX3jhfZSud7CWW1_AUi45K05TOzbIMunnII9PKlr9R9uIzmY02pVtw6IAGHq"
+      },
+      "error": "decrypt_failed",
+      "name": "login_wrong_password",
+      "op": "client_login_finish"
+    },
+    {
+      "args": {
+        "client_identity": "YWdlbnQuZGZ4LnN3aXNzL3YxL29wYXF1ZS1jaWQAcGFzc3dvcmQAYWxpY2UuZXhhbXBsZUBleGFtcGxlLm9yZw",
+        "ke2": "KjPuR_btsk7Zw4zIkPAKBRIgGEGzMw00Ydk2TNzFl3haNmecFiogu4plXGwQh1g7aRxx2IOXnzLSgf2MNwd0DNG7Om6w2_uOOV5zIT_wP6LXrt_rHzDTciGyL9XBJnzVszT8-XgE9Rxxs7A01Btixh7YkzLuLtsRfWiUwvlDZF-fdDP9gnoKUxQ9vWNqrEcV83jJ4c0acv-q6TyeoLoP1RI1d-j0ENO4KQbhRYS24BhkEGcFErEqlpK-ayu-GB9y7bxuJTdjL_raAhbYzuoCNYpQ-0viBMCWoE6WrMOOdKwS25h9p1sfGNYXs-YT8m_xk-5tpnx2PBwLKID1NsKsEp9ywHOwDyLVxTWo7rj-SEQN5B3FCFP3iwBakCav6HVCdg8vitKusnljb1VAmheex0mr06i1t60xYoCsYU1_TBI",
+        "password": "Grune Wiese am See, 7 Birken und 1 Uhu",
+        "state": "ByU-em2Fdb7YRoRnvAKa-zA7PnCprtg3mMxlv68RHQmCXv6ayeXz_YP2H7w26HW14Yu2UAWzAdb6-TdcT89PN0i45K05TOzbIMunnII9PKlr9R9uIzmY02pVtw6IAGHqJHLLd_5z23pvfi9fJ3-S3j12Mtpy_QY2VYkH2RtOIw4KYUREm817ljzoPQLvZ_KSVEyQqX3jhfZSud7CWW1_AUi45K05TOzbIMunnII9PKlr9R9uIzmY02pVtw6IAGHq"
+      },
+      "error": "decrypt_failed",
+      "name": "login_password_not_nfc_equal",
+      "op": "client_login_finish"
+    },
+    {
+      "args": {
+        "client_identity": "YWdlbnQuZGZ4LnN3aXNzL3YxL29wYXF1ZS1jaWQAcGFzc3dvcmQAZXZlQGV4YW1wbGUub3Jn",
+        "ke2": "KjPuR_btsk7Zw4zIkPAKBRIgGEGzMw00Ydk2TNzFl3haNmecFiogu4plXGwQh1g7aRxx2IOXnzLSgf2MNwd0DNG7Om6w2_uOOV5zIT_wP6LXrt_rHzDTciGyL9XBJnzVszT8-XgE9Rxxs7A01Btixh7YkzLuLtsRfWiUwvlDZF-fdDP9gnoKUxQ9vWNqrEcV83jJ4c0acv-q6TyeoLoP1RI1d-j0ENO4KQbhRYS24BhkEGcFErEqlpK-ayu-GB9y7bxuJTdjL_raAhbYzuoCNYpQ-0viBMCWoE6WrMOOdKwS25h9p1sfGNYXs-YT8m_xk-5tpnx2PBwLKID1NsKsEp9ywHOwDyLVxTWo7rj-SEQN5B3FCFP3iwBakCav6HVCdg8vitKusnljb1VAmheex0mr06i1t60xYoCsYU1_TBI",
+        "password": "Grüne Wiese am See, 7 Birken und 1 Uhu",
+        "state": "ByU-em2Fdb7YRoRnvAKa-zA7PnCprtg3mMxlv68RHQmCXv6ayeXz_YP2H7w26HW14Yu2UAWzAdb6-TdcT89PN0i45K05TOzbIMunnII9PKlr9R9uIzmY02pVtw6IAGHqJHLLd_5z23pvfi9fJ3-S3j12Mtpy_QY2VYkH2RtOIw4KYUREm817ljzoPQLvZ_KSVEyQqX3jhfZSud7CWW1_AUi45K05TOzbIMunnII9PKlr9R9uIzmY02pVtw6IAGHq"
+      },
+      "error": "decrypt_failed",
+      "name": "login_other_client_identity",
+      "op": "client_login_finish"
+    },
+    {
+      "args": {
+        "client_identity": "YWdlbnQuZGZ4LnN3aXNzL3YxL29wYXF1ZS1jaWQAcGFzc3dvcmQAbm9ib2R5QGV4YW1wbGUub3Jn",
+        "ke2": "bsEcuQHMJ4TAaMDyGLRcckcuitvJlGUjyba56u6_ewYqLRS9yljHhWtBIHzKGm9N-pbvVQD9whuPae-tqEtMBc2j_tzkueG07QXoavJM16wl3LzL1RHkp4bX0xxvkzd4LKbiqOn8h2BItz7AW9g_VcomUdF2BDPr7m8xQHLrsiDvfC1erBA2FVAyB1wO-XFlUe578-TkKU48ALjGhIojUFA6MbyI6ttFwwIL9G6u2XSugZV10x072gaDsNF95fdXXUVX1yTiWNjqPRpSZIjGebGwrdZkq90C6BR4C9WvTLYGcpoURTsbvQRzeX91QChnzmej8xb0yzmHoDCmAmlgbBPixFFjCfNItVofzvBqBeuEN27QvrXuCjKjGkBaPY0ZdN1iIY4rZSoSiFuuKrJnO9N6VCpGmHvNKoNEXcr2RkI",
+        "password": "Grüne Wiese am See, 7 Birken und 1 Uhu",
+        "state": "w_l_3M8hiGlsiXqXnN9aNVesgmJrw9T_7KzuC4HVagWg6gwaZ3lBxhwBCplI2Zz58uplydB__nnN3XDJevFUdZpx6SpncXD6Qv3zJSuqOnXcOQy6UUFANbZQStmK8FjGdshrSx3SWa_xwpcijRCxNocRI2uUp2YCofj98p-UwV-1Sx6f3-dg3i_v_P6Jkoq_iCTckEqlVl7zhhhvLKKkC5px6SpncXD6Qv3zJSuqOnXcOQy6UUFANbZQStmK8FjG"
+      },
+      "error": "decrypt_failed",
+      "name": "login_unknown_identity_fake_answer",
+      "op": "client_login_finish"
+    },
+    {
+      "args": {
+        "client_identity": "YWdlbnQuZGZ4LnN3aXNzL3YxL29wYXF1ZS1jaWQAcGFzc3dvcmQAYWxpY2UuZXhhbXBsZUBleGFtcGxlLm9yZw",
+        "ke2": "KjPuR_btsk7Zw4zIkPAKBRIgGEGzMw00Ydk2TNzFl3haNmecFiogu4plXGwQh1g7aRxx2IOXnzLSgf2MNwd0DNG7Om6w2_uOOV5zIT_wP6LXrt_rHzDTciGyL9XBJnzVszT8-XgE9Rxxs7A01Btixh7YkzLuLtsRfWiUwvlDZF-fdDP9gnoKUxQ9vWNqrEcV83jJ4c0acv-q6TyeoLoP1RI1d-j0ENO4KQbhRYS24BhkEGcFErEqlpK-ayu-GB9y7bxuJTdjL_raAhbYzuoCNYpQ-0viBMCWoE6WrMOOdKwS25h9p1sfGNYXs-YT8m_xk-5tpnx2PBwLKID1NsKsEp9ywHOwDyLVxTWo7rj-SEQN5B3FCFP3iwBakCav6HVCdg8vitKusnljb1VAmheex0mr06i1t60xYoCsYU1",
+        "password": "Grüne Wiese am See, 7 Birken und 1 Uhu",
+        "state": "ByU-em2Fdb7YRoRnvAKa-zA7PnCprtg3mMxlv68RHQmCXv6ayeXz_YP2H7w26HW14Yu2UAWzAdb6-TdcT89PN0i45K05TOzbIMunnII9PKlr9R9uIzmY02pVtw6IAGHqJHLLd_5z23pvfi9fJ3-S3j12Mtpy_QY2VYkH2RtOIw4KYUREm817ljzoPQLvZ_KSVEyQqX3jhfZSud7CWW1_AUi45K05TOzbIMunnII9PKlr9R9uIzmY02pVtw6IAGHq"
+      },
+      "error": "header_invalid",
+      "name": "login_ke2_truncated",
+      "op": "client_login_finish"
+    },
+    {
+      "args": {
+        "export_key": "apHtkgVGmIxjCevlUZ1TdyvU_tgW7GLjnarNnIsLANA",
+        "user_id": "01a1ee56-5e00-77be-8cf3-1f27bb0e92a2"
+      },
+      "error": "header_invalid",
+      "name": "kek_password_short_export_key",
+      "op": "kek_password"
+    },
+    {
+      "args": {
+        "credential_id": "",
+        "export_key": "h8iG2FB_-z9WPpCtwmem6tTXIgbjh3fmR-wELmDnCELM4NU5nxlJJ0GkTCKYzMEqlsPpgwoTU4bKExLSQgisbA",
+        "user_id": "01a1ee56-5e00-77be-8cf3-1f27bb0e92a2"
+      },
+      "error": "header_invalid",
+      "name": "kek_passphrase_empty_credential",
+      "op": "kek_passphrase"
+    },
+    {
+      "args": {
+        "kek": "wpF4Fpx8lggnjCVoFgWQLnw5JyswT05TgJqGvIxYvlk",
+        "sealed": "LsdalokoiJDdIYNRLM_0Ht_srsqrWGSBiZmXYR0_VVoVUouQaikA6lpYRiqL-YhkhypBn6G56r-cTCLQX8hxYqa8UxWzDrVoQ_6zFwxvZUCTkBZTWeMsKuwerBSR9LhI5ErLTQvqgucE_wvRMpJMijKKTnJCvInVgS2Emq-mzf4lpLHpKxXjuuWuPA",
+        "slot": "password",
+        "user_id": "01a1ee56-5e00-7476-87e0-4918c293c341"
+      },
+      "error": "decrypt_failed",
+      "name": "password_slot_other_user",
+      "op": "open_bundle"
+    },
+    {
+      "args": {
+        "kek": "wpF4Fpx8lggnjCVoFgWQLnw5JyswT05TgJqGvIxYvlk",
+        "sealed": "LsdalokoiJDdIYNRLM_0Ht_srsqrWGSBiZmXYR0_VVoVUouQaikA6lpYRiqL-YhkhypBn6G56r-cTCLQX8hxYqa8UxWzDrVoQ_6zFwxvZUCTkBZTWeMsKuwerBSR9LhI5ErLTQvqgucE_wvRMpJMijKKTnJCvInVgS2Emq-mzf4lpLHpKxXjuuWuPA",
+        "slot": "passphrase:gIOVI1vQ08USJku9X97zxg",
+        "user_id": "01a1ee56-5e00-77be-8cf3-1f27bb0e92a2"
+      },
+      "error": "decrypt_failed",
+      "name": "password_slot_as_passphrase_slot",
+      "op": "open_bundle"
+    },
+    {
+      "args": {
+        "kek": "wpF4Fpx8lggnjCVoFgWQLnw5JyswT05TgJqGvIxYvlk",
+        "sealed": "guCz03m77jLgmDW5QFpPPhbPa-QBmZodmEEKVljTZlaF_3q6FcpHeAozSsz2y66AOPRH9VQp8BAkhcdo-zF-Js3kZxuBgwNhUAjqhDsojKUoqYjz_4bfXbwfhyRZR0-Fjka5aayvf_Y9XmTsM63hMek8dvSbcAJCSIh5cHyGx3WIXnpBab1Y-7Wzwg",
+        "slot": "passphrase:gIOVI1vQ08USJku9X97zxg",
+        "user_id": "01a1ee56-5e00-77be-8cf3-1f27bb0e92a2"
+      },
+      "error": "decrypt_failed",
+      "name": "passphrase_slot_other_kek",
+      "op": "open_bundle"
+    }
+  ],
+  "ksf": [
+    {
+      "input": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+      "output": "4jg0bjRVn_X8KS5Kirz0j9UxS0-H1sBT-p576LUGUQHSbLvbyxcHpDtUYx0JR_Mydk9l8vhQTfcxuFsbO4dYjw"
+    },
+    {
+      "input": "xNyZMs0cmhXHfX8JhApKFIQrl6bU3W_dG4KTi_V_wpEdCkUOuTB_AUyz5HfV9FdXaetxFwR7hLOH1AjoDoolmQ",
+      "output": "4f_XUsmiBU4l0XvZHK4ZAEG440RlwKVEitxxhCzu-OFXeUhsQ6S1LSatV74RKIMe3niRNw9j5sk29jNtQEZXvA"
+    }
+  ],
+  "passphrase": {
+    "bundle": {
+      "kek": "G7A33hcFGyBmcRVh4zPlx1wT0tgsXyf8bCkBNhZbqPQ",
+      "nonce": "guCz03m77jLgmDW5",
+      "sealed": "guCz03m77jLgmDW5QFpPPhbPa-QBmZodmEEKVljTZlaF_3q6FcpHeAozSsz2y66AOPRH9VQp8BAkhcdo-zF-Js3kZxuBgwNhUAjqhDsojKUoqYjz_4bfXbwfhyRZR0-Fjka5aayvf_Y9XmTsM63hMek8dvSbcAJCSIh5cHyGx3WIXnpBab1Y-7Wzwg",
+      "slot": "passphrase:gIOVI1vQ08USJku9X97zxg"
+    },
+    "client_identity": "YWdlbnQuZGZ4LnN3aXNzL3YxL29wYXF1ZS1jaWQAcGFzc3BocmFzZQBnSU9WSTF2UTA4VVNKa3U5WDk3enhn",
+    "credential_id": "gIOVI1vQ08USJku9X97zxg",
+    "kek": "G7A33hcFGyBmcRVh4zPlx1wT0tgsXyf8bCkBNhZbqPQ",
+    "login": {
+      "client_seed": "W6pyt7DD1twDe7sBHN5Dl1SQAXZboF3wM9ts05NZqYo",
+      "export_key": "h8iG2FB_-z9WPpCtwmem6tTXIgbjh3fmR-wELmDnCELM4NU5nxlJJ0GkTCKYzMEqlsPpgwoTU4bKExLSQgisbA",
+      "ke1": "sF45Ld6Ir__ySKhtC5cbpSJAZoXTaGwO207HLK3Tq1SFHGDin_mXT0tlNAiQvn0xlm6YmFevHeHvHlfGhttzcFx0bSSgWoA1giWF7mDXgkuqbaGwyn-Es9O_pFJP5xlm",
+      "ke2": "VGqj6NTo0wjJWT6gZnuumXtxLFpVWdyvzgh-2sBj1SMWwXasBqVgUgz1Bu-hCJbvrFZwnXK8SHvrnqH5J0x9SioxHQ8IPGimsVV90YGInyGvz9nWsX4fn5NY20nM-5E82zjj-cLqmIyWKPmVhQH4Da4_CoeHgaUMwHiSeY6DE2PYmRJYhxCECFJfPPXQ1E2ZIxnxUTJ_U5Bevn4zFIPhhIjXR-V9kfSs5XkF5s92qetQtyNTwMy7RYT--2_8E5_cccJlgSmOJUP0PHtQGBfjHBSXwcTzJJBMMEs5sobcnJGoRgcdsB3yydvoOlOsUbDHmt8M-l1zYYmmTEyrunjER6mMqGt329cgf5BNVz1Ngc887TDAC9_cnuK1Ftan-rgKIgy85ROuLfLYBo8IQX75u8IDJH1lFBXLoKGLI_TU8Uw",
+      "ke3": "ijSCDzmsFqj-o6X-w1vGCnWLj28759IbnF5rW-8ts3uxbwwBUDyITx-bOGEvYffpVJr-bi1XEDk00nNEqINeUA",
+      "server_seed": "Gn0xZk5GvbPksSPe6sN3BoDZi39Y9qvXmnninufyg1k",
+      "server_state": "g2NQ6WyBDTeN-tha_0Np3tWVS4kGJuPM9-ZO0-sqkOLUGeHUkThdL6YLdh0cJdvMDZockti_ls5ijdhH48ps84o0gg85rBao_qOl_sNbxgp1i49vO-fSG5xea1vvLbN7sW8MAVA8iE8fmzhhL2H36VSa_m4tVxA5NNJzRKiDXlA",
+      "session_key": "g2NQ6WyBDTeN-tha_0Np3tWVS4kGJuPM9-ZO0-sqkOLUGeHUkThdL6YLdh0cJdvMDZockti_ls5ijdhH48ps8w",
+      "state": "QikZo9KHApi2UI8b1Zqv4uV1TDEBGf_-8lm8MPQBkgSwXjkt3oiv__JIqG0LlxulIkBmhdNobA7bTscsrdOrVIUcYOKf-ZdPS2U0CJC-fTGWbpiYV68d4e8eV8aG23NwXHRtJKBagDWCJYXuYNeCS6ptobDKf4Sz07-kUk_nGWbJLeeStURohIBvvNyLBllNnKcN0sD5gt-88lCbL3eWAIUcYOKf-ZdPS2U0CJC-fTGWbpiYV68d4e8eV8aG23Nw"
+    },
+    "passphrase": "korb-ufer-nebel-kamin-stern",
+    "registration": {
+      "export_key": "h8iG2FB_-z9WPpCtwmem6tTXIgbjh3fmR-wELmDnCELM4NU5nxlJJ0GkTCKYzMEqlsPpgwoTU4bKExLSQgisbA",
+      "finish_seed": "uISiJ2gVyrMonv532iIEl4es-evnIjOKexTHUN1nLT0",
+      "record": "VJcRl7MhLMvp5lEg6azATDfeW2G0GOtMX0GPeuniAXJPYp6r8k7L3yCo0y9_q4vDU12wGJf2E5jpRclAEWCfHOZlHshRrMVe9JmSEUkWC4XinaqeHJGGSv9mnxqGzJLtLhwZAWieP9EIpNuaidgaywa8Xv855M44apudRHfeSCO-oar-sPfnX15nI0i4Sr0ZUtb8SSw1GkUmcQnkv0nxfM5Ij-vo0_AA1AG7BWGpaHWHoBGqkcv7_2jZw5wq1y9f",
+      "record_id": "01a1ee56-5e00-7ffb-9f07-7fce0899d67e",
+      "record_identifier": "YWdlbnQuZGZ4LnN3aXNzL3YxL29wYXF1ZS1yaWQAMDFhMWVlNTYtNWUwMC03ZmZiLTlmMDctN2ZjZTA4OTlkNjdl",
+      "request": "NtB76UJS1VEaalAElWZqf92n2xQCfzLKYJCZQc1iiSQ",
+      "response": "0I7ne1s_vD-yUMnKaAFyHtnHLaSsr_JiWgMHP7_nXga6UMuPCrnDwZKIROTenZ3an1VvVUIY-CV7R3P8-r14Mw",
+      "start_seed": "7J99AsX3SdvctAH5-a1Bim3LkJwgE-bIXqNXEIjp_ug",
+      "state": "b43wlDOGoLTOuBzRJh0XAPFGJpy6rB7IDzZxjb8r_Aw20HvpQlLVURpqUASVZmp_3afbFAJ_MspgkJlBzWKJJA"
+    },
+    "user_id": "01a1ee56-5e00-77be-8cf3-1f27bb0e92a2"
+  },
+  "password": {
+    "bundle": {
+      "kek": "wpF4Fpx8lggnjCVoFgWQLnw5JyswT05TgJqGvIxYvlk",
+      "nonce": "LsdalokoiJDdIYNR",
+      "sealed": "LsdalokoiJDdIYNRLM_0Ht_srsqrWGSBiZmXYR0_VVoVUouQaikA6lpYRiqL-YhkhypBn6G56r-cTCLQX8hxYqa8UxWzDrVoQ_6zFwxvZUCTkBZTWeMsKuwerBSR9LhI5ErLTQvqgucE_wvRMpJMijKKTnJCvInVgS2Emq-mzf4lpLHpKxXjuuWuPA",
+      "slot": "password"
+    },
+    "client_identity": "YWdlbnQuZGZ4LnN3aXNzL3YxL29wYXF1ZS1jaWQAcGFzc3dvcmQAYWxpY2UuZXhhbXBsZUBleGFtcGxlLm9yZw",
+    "handle": "alice.example@example.org",
+    "handle_text": "  Alice.Example@Example.ORG　",
+    "kek": "wpF4Fpx8lggnjCVoFgWQLnw5JyswT05TgJqGvIxYvlk",
+    "login": {
+      "client_seed": "kzBwAA-nwws07IZq-9xtePJ-clDYE9KsD-pmRdx3MxE",
+      "export_key": "apHtkgVGmIxjCevlUZ1TdyvU_tgW7GLjnarNnIsLANDP8ZYBE60U_BDFqOoUJ5Y1XdFN-mHEBtV3LKvAbf1BPQ",
+      "ke1": "gl7-msnl8_2D9h-8Nuh1teGLtlAFswHW-vk3XE_PTzdIuOStOUzs2yDLp5yCPTypa_UfbiM5mNNqVbcOiABh6iRyy3f-c9t6b34vXyd_kt49djLacv0GNlWJB9kbTiMO",
+      "ke2": "KjPuR_btsk7Zw4zIkPAKBRIgGEGzMw00Ydk2TNzFl3haNmecFiogu4plXGwQh1g7aRxx2IOXnzLSgf2MNwd0DNG7Om6w2_uOOV5zIT_wP6LXrt_rHzDTciGyL9XBJnzVszT8-XgE9Rxxs7A01Btixh7YkzLuLtsRfWiUwvlDZF-fdDP9gnoKUxQ9vWNqrEcV83jJ4c0acv-q6TyeoLoP1RI1d-j0ENO4KQbhRYS24BhkEGcFErEqlpK-ayu-GB9y7bxuJTdjL_raAhbYzuoCNYpQ-0viBMCWoE6WrMOOdKwS25h9p1sfGNYXs-YT8m_xk-5tpnx2PBwLKID1NsKsEp9ywHOwDyLVxTWo7rj-SEQN5B3FCFP3iwBakCav6HVCdg8vitKusnljb1VAmheex0mr06i1t60xYoCsYU1_TBI",
+      "ke3": "AKoWAK50LQEpFiDej4VX14N4S47XzHoBlDlCEQ1Z9NSJCs8CDWwhtuL9TQOlH5rUw_bpKzdJDKoz72X_Vz4hAA",
+      "server_seed": "X8Ph9mO5bLAArUv4VBxsaYp0INElOvdYMlwYgDhwshQ",
+      "server_state": "-Uay56yCRSqph9Ncxl8mSNW_dR6pQncmSWmjAgzksFRMZ7N2ZDPrGSIuEw8lvGpXlwkscJoop6KMt-Ry2OSj0ACqFgCudC0BKRYg3o-FV9eDeEuO18x6AZQ5QhENWfTUiQrPAg1sIbbi_U0DpR-a1MP26Ss3SQyqM-9l_1c-IQA",
+      "session_key": "-Uay56yCRSqph9Ncxl8mSNW_dR6pQncmSWmjAgzksFRMZ7N2ZDPrGSIuEw8lvGpXlwkscJoop6KMt-Ry2OSj0A",
+      "state": "ByU-em2Fdb7YRoRnvAKa-zA7PnCprtg3mMxlv68RHQmCXv6ayeXz_YP2H7w26HW14Yu2UAWzAdb6-TdcT89PN0i45K05TOzbIMunnII9PKlr9R9uIzmY02pVtw6IAGHqJHLLd_5z23pvfi9fJ3-S3j12Mtpy_QY2VYkH2RtOIw4KYUREm817ljzoPQLvZ_KSVEyQqX3jhfZSud7CWW1_AUi45K05TOzbIMunnII9PKlr9R9uIzmY02pVtw6IAGHq"
+    },
+    "password": "Grüne Wiese am See, 7 Birken und 1 Uhu",
+    "registration": {
+      "export_key": "apHtkgVGmIxjCevlUZ1TdyvU_tgW7GLjnarNnIsLANDP8ZYBE60U_BDFqOoUJ5Y1XdFN-mHEBtV3LKvAbf1BPQ",
+      "finish_seed": "KVbQpvA_QdMYI1Hpu40k2e2f5Q6UFi5an9hcs8McJrQ",
+      "record": "Iq5MlUmWZy3R92onGG0e2an4x5jOfhizOR8wn_XmZXzsWG48ztlwhVzWtE3d89e3bgI2fhyMb3PCAqzHdIX2N5G1W0ugAnl1SyEVkDC0Nl9575C_YwgHAzLiyWOhIDK1VMJuAcPCXgxeS09UrW0v26HLKrcoz3bWbTl4Vm63PLobUpZARYfW8VYw53UCyPK5qthE784tnf4JZWBYoxfEslfuh-Ih6GmaIal_ZoJQizarpCQKcubz3g6PdZgTjVyO",
+      "record_id": "01a1ee56-5e00-723b-a89e-26daded41b7a",
+      "record_identifier": "YWdlbnQuZGZ4LnN3aXNzL3YxL29wYXF1ZS1yaWQAMDFhMWVlNTYtNWUwMC03MjNiLWE4OWUtMjZkYWRlZDQxYjdh",
+      "request": "YCogKzxi0VvEOLiGi9yApsFbnRm0HgoDA_uoZ9s8uEM",
+      "response": "BCurs0ICijxrKDz4mkvWJ8RZJsULfZUned_Qqh1auSi6UMuPCrnDwZKIROTenZ3an1VvVUIY-CV7R3P8-r14Mw",
+      "start_seed": "48JS7990Hr9SqIY8rqEh4ldZZSDKUqLCRAu4ielBKqQ",
+      "state": "kMpoRTGy5jp_cbzLhmUTYuu1z6z5IBcaVroxxArSnAFgKiArPGLRW8Q4uIaL3ICmwVudGbQeCgMD-6hn2zy4Qw"
+    },
+    "user_id": "01a1ee56-5e00-77be-8cf3-1f27bb0e92a2"
+  },
+  "profile": {
+    "context": "",
+    "ksf": {
+      "m": 65536,
+      "p": 4,
+      "t": 3
+    },
+    "server_identity": "agent.dfx.swiss/v1/opaque-server",
+    "wire_bytes": {
+      "ke1": 96,
+      "ke2": 320,
+      "ke3": 64,
+      "registration_record": 192,
+      "registration_request": 32,
+      "registration_response": 64
+    }
+  },
+  "setup": {
+    "public_key": "ulDLjwq5w8GSiETk3p2d2p9Vb1VCGPgle0dz_Pq9eDM",
+    "seed": "FB4YdH00eyuwfVBnrGVwrfHAEr8Q5ZOI-Wxv61c_fHY",
+    "setup": "2NXErli8-bv-ZyBFypx7T5q6kC1hoNQMPttytCxjYfgsoSDh__iCD_iGGsHH0JUTVgyPGScBj1ppgVTk6KoBA_JyfESTZ--hGh0zDNCHzGMAQlvPY2PLWhIXK-jgXe4PNDHb4HdbgvB4RLuyyxqf-Xrxn40bsE-7rpKx5jB5cS0"
+  }
+}

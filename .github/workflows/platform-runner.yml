@@ -21,10 +21,30 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
+  # The repository's own OPAQUE binding (native/opaque, 04-crypto.md section 1), built once from the pinned Cargo.lock
+  # with the runner image's Rust toolchain; every shard installs the wheel instead of compiling it.
+  opaque-wheel:
+    runs-on: ubuntu-latest
+    timeout-minutes: 6
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+      - run: python -m pip wheel --no-deps --wheel-dir dist ./native/opaque
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: opaque-wheel
+          path: dist/*.whl
+          if-no-files-found: error
+
   runner:
     # Measured on 4 CPUs with six shards and the PostgreSQL server: 4.2 to 7 minutes of tests per shard (36 minutes in
     # all) plus about 2.5 minutes of setup; twelve shards keep every job at about 5 to 6 minutes, within its 7.
     name: platform tests ${{ matrix.shard }}/12
+    needs: opaque-wheel
     runs-on: ubuntu-latest
     timeout-minutes: 7
     strategy:
@@ -71,6 +91,11 @@ jobs:
       - name: PostgreSQL binaries for the ephemeral test clusters
         run: find /usr/lib/postgresql -mindepth 2 -maxdepth 2 -name bin | sort -V | tail -1 >> "$GITHUB_PATH"
       - run: pip install -e ".[platform,platform-test,login]"
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: opaque-wheel
+          path: dist
+      - run: pip install --no-index --no-deps dist/agent_opaque-*.whl
       # Headless Chromium for the mailbox-automation suites of the runner (RUN-13, Playwright for Python).
       - run: python -m playwright install --with-deps chromium
       - run: >-

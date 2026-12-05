@@ -1,0 +1,357 @@
+{
+  "about": "The method-add signature of 04-crypto.md section 4.18: method_sig of the identity over P||'method-add\\0'||canonical({bundle, kind, material, method, slot, user}) for every kind (with the pop of an access key), one negative vector per bound field, and the proof text of an access key.",
+  "access_key": {
+    "kem": "tXts3kllC4fK_YXWDcXI7bwkD_KSc9dEm8QHYppL8gA",
+    "sig": "TbX37q-WIirW3EvbsSEhyAD8S_WlUNRqXEZviT_urQA"
+  },
+  "identity": {
+    "kem": "X3xkD9W588YXHe8sKzDPPiJcr3BuchqsjAfFoDHl2W8",
+    "sig": "_jNpGaQpRaS7ZkH4Bu52MhohzN6qVCUWFHj0uZ_VzNk",
+    "user_id": "01a1ee56-5e00-77be-8cf3-1f27bb0e92a2"
+  },
+  "invalid": [
+    {
+      "args": {
+        "bundle_hash": "NUziocquVs_mMWw3wmK-xeXjL49vVwRL4jvqzykci4U",
+        "kind": "password",
+        "material_hash": "sB104pHytdFXnlDRSLRsh2NNE3dWlWa244UPROZdd_E",
+        "method_id": "01a1ee56-5e00-785f-aefe-1e0f7ca3ca62",
+        "signature": "69uyTMjA0QUUhdL6BEJd1gfyjuNEzRKBlwkebUvTuJgJE7gGcP79UUzB5rFCMth9WSwuNhkBSlifr3CjWPCgAQ",
+        "signer": "_jNpGaQpRaS7ZkH4Bu52MhohzN6qVCUWFHj0uZ_VzNk",
+        "slot": "password",
+        "user_id": "01a1ee56-5e00-77be-8cf3-1f27bb0e92a2"
+      },
+      "error": "signature_invalid",
+      "name": "method_other_bundle",
+      "op": "verify_method"
+    },
+    {
+      "args": {
+        "bundle_hash": "b29zrIZDEu2UjB0SsUsTiWXAsXOH1VOT63CqzIIbCe0",
+        "kind": "key",
+        "material_hash": "sB104pHytdFXnlDRSLRsh2NNE3dWlWa244UPROZdd_E",
+        "method_id": "01a1ee56-5e00-785f-aefe-1e0f7ca3ca62",
+        "signature": "69uyTMjA0QUUhdL6BEJd1gfyjuNEzRKBlwkebUvTuJgJE7gGcP79UUzB5rFCMth9WSwuNhkBSlifr3CjWPCgAQ",
+        "signer": "_jNpGaQpRaS7ZkH4Bu52MhohzN6qVCUWFHj0uZ_VzNk",
+        "slot": "key:01a1ee56-5e00-7cb9-a80b-e0acc1e56362",
+        "user_id": "01a1ee56-5e00-77be-8cf3-1f27bb0e92a2"
+      },
+      "error": "signature_invalid",
+      "name": "method_other_kind_same_slot",
+      "op": "verify_method"
+    },
+    {
+      "args": {
+        "bundle_hash": "b29zrIZDEu2UjB0SsUsTiWXAsXOH1VOT63CqzIIbCe0",
+        "kind": "password",
+        "material_hash": "NUziocquVs_mMWw3wmK-xeXjL49vVwRL4jvqzykci4U",
+        "method_id": "01a1ee56-5e00-785f-aefe-1e0f7ca3ca62",
+        "signature": "69uyTMjA0QUUhdL6BEJd1gfyjuNEzRKBlwkebUvTuJgJE7gGcP79UUzB5rFCMth9WSwuNhkBSlifr3CjWPCgAQ",
+        "signer": "_jNpGaQpRaS7ZkH4Bu52MhohzN6qVCUWFHj0uZ_VzNk",
+        "slot": "password",
+        "user_id": "01a1ee56-5e00-77be-8cf3-1f27bb0e92a2"
+      },
+      "error": "signature_invalid",
+      "name": "method_other_material",
+      "op": "verify_method"
+    },
+    {
+      "args": {
+        "bundle_hash": "b29zrIZDEu2UjB0SsUsTiWXAsXOH1VOT63CqzIIbCe0",
+        "kind": "password",
+        "material_hash": "sB104pHytdFXnlDRSLRsh2NNE3dWlWa244UPROZdd_E",
+        "method_id": "01a1ee56-5e00-7655-8022-ac19f6aa0c55",
+        "signature": "69uyTMjA0QUUhdL6BEJd1gfyjuNEzRKBlwkebUvTuJgJE7gGcP79UUzB5rFCMth9WSwuNhkBSlifr3CjWPCgAQ",
+        "signer": "_jNpGaQpRaS7ZkH4Bu52MhohzN6qVCUWFHj0uZ_VzNk",
+        "slot": "password",
+        "user_id": "01a1ee56-5e00-77be-8cf3-1f27bb0e92a2"
+      },
+      "error": "signature_invalid",
+      "name": "method_other_method",
+      "op": "verify_method"
+    },
+    {
+      "args": {
+        "bundle_hash": "b29zrIZDEu2UjB0SsUsTiWXAsXOH1VOT63CqzIIbCe0",
+        "kind": "passphrase",
+        "material_hash": "sB104pHytdFXnlDRSLRsh2NNE3dWlWa244UPROZdd_E",
+        "method_id": "01a1ee56-5e00-785f-aefe-1e0f7ca3ca62",
+        "signature": "69uyTMjA0QUUhdL6BEJd1gfyjuNEzRKBlwkebUvTuJgJE7gGcP79UUzB5rFCMth9WSwuNhkBSlifr3CjWPCgAQ",
+        "signer": "_jNpGaQpRaS7ZkH4Bu52MhohzN6qVCUWFHj0uZ_VzNk",
+        "slot": "passphrase:gIOVI1vQ08USJku9X97zxg",
+        "user_id": "01a1ee56-5e00-77be-8cf3-1f27bb0e92a2"
+      },
+      "error": "signature_invalid",
+      "name": "method_other_slot",
+      "op": "verify_method"
+    },
+    {
+      "args": {
+        "bundle_hash": "b29zrIZDEu2UjB0SsUsTiWXAsXOH1VOT63CqzIIbCe0",
+        "kind": "password",
+        "material_hash": "sB104pHytdFXnlDRSLRsh2NNE3dWlWa244UPROZdd_E",
+        "method_id": "01a1ee56-5e00-785f-aefe-1e0f7ca3ca62",
+        "signature": "69uyTMjA0QUUhdL6BEJd1gfyjuNEzRKBlwkebUvTuJgJE7gGcP79UUzB5rFCMth9WSwuNhkBSlifr3CjWPCgAQ",
+        "signer": "_jNpGaQpRaS7ZkH4Bu52MhohzN6qVCUWFHj0uZ_VzNk",
+        "slot": "password",
+        "user_id": "01a1ee56-5e00-7476-87e0-4918c293c341"
+      },
+      "error": "signature_invalid",
+      "name": "method_other_user",
+      "op": "verify_method"
+    },
+    {
+      "args": {
+        "bundle_hash": "b29zrIZDEu2UjB0SsUsTiWXAsXOH1VOT63CqzIIbCe0",
+        "kind": "password",
+        "material_hash": "sB104pHytdFXnlDRSLRsh2NNE3dWlWa244UPROZdd_E",
+        "method_id": "01a1ee56-5e00-785f-aefe-1e0f7ca3ca62",
+        "signature": "69uyTMjA0QUUhdL6BEJd1gfyjuNEzRKBlwkebUvTuJgJE7gGcP79UUzB5rFCMth9WSwuNhkBSlifr3CjWPCgAQ",
+        "signer": "HqhesIzFfr14TTaobMwxl16StxDy22-ONU9cVOKo5OQ",
+        "slot": "password",
+        "user_id": "01a1ee56-5e00-77be-8cf3-1f27bb0e92a2"
+      },
+      "error": "signature_invalid",
+      "name": "method_signed_by_other_identity",
+      "op": "verify_method"
+    },
+    {
+      "args": {
+        "bundle_hash": "b29zrIZDEu2UjB0SsUsTiWXAsXOH1VOT63CqzIIbCe0",
+        "kind": "password",
+        "material_hash": "sB104pHytdFXnlDRSLRsh2NNE3dWlWa244UPROZdd_E",
+        "method_id": "01a1ee56-5e00-785f-aefe-1e0f7ca3ca62",
+        "signature": "69uyTMjA0QUUhdL6BEJd1gfyjuNEzRKBlwkebUvTuJgJE7gGcP79UUzB5rFCMth9WSwuNhkBSlifr3CjWPCgAQ",
+        "signer": "_jNpGaQpRaS7ZkH4Bu52MhohzN6qVCUWFHj0uZ_VzNk",
+        "slot": "recovery",
+        "user_id": "01a1ee56-5e00-77be-8cf3-1f27bb0e92a2"
+      },
+      "error": "header_invalid",
+      "name": "method_slot_of_other_kind",
+      "op": "verify_method"
+    },
+    {
+      "args": {
+        "bundle_hash": "b29zrIZDEu2UjB0SsUsTiWXAsXOH1VOT63CqzIIbCe0",
+        "kind": "email",
+        "material_hash": "sB104pHytdFXnlDRSLRsh2NNE3dWlWa244UPROZdd_E",
+        "method_id": "01a1ee56-5e00-785f-aefe-1e0f7ca3ca62",
+        "signature": "69uyTMjA0QUUhdL6BEJd1gfyjuNEzRKBlwkebUvTuJgJE7gGcP79UUzB5rFCMth9WSwuNhkBSlifr3CjWPCgAQ",
+        "signer": "_jNpGaQpRaS7ZkH4Bu52MhohzN6qVCUWFHj0uZ_VzNk",
+        "slot": "password",
+        "user_id": "01a1ee56-5e00-77be-8cf3-1f27bb0e92a2"
+      },
+      "error": "header_invalid",
+      "name": "method_unknown_kind",
+      "op": "verify_method"
+    },
+    {
+      "args": {
+        "bundle_hash": "YbEhoZBiJ7xN67Y0q_fu6tWZIOzKU704_YDvEM5btt4",
+        "kind": "recovery",
+        "material_hash": "qD3N6d6L2rXi2NwCLQigXG_AyMlDiodLOUbR6AFpOeU",
+        "method_id": "01a1ee56-5e00-7655-8022-ac19f6aa0c55",
+        "signature": "OlfbU8zHiJ1th6eOjbYR6GaPFhEtNFhJiK_-xqbhmNK9ynmNqphhQzDISbp_ecZHIeJdQmZ3dVyhx2ReHZ2_Bw",
+        "signer": "_jNpGaQpRaS7ZkH4Bu52MhohzN6qVCUWFHj0uZ_VzNk",
+        "slot": "recovery",
+        "user_id": "01a1ee56-5e00-77be-8cf3-1f27bb0e92a2"
+      },
+      "error": "header_invalid",
+      "name": "method_recovery_with_method_id",
+      "op": "verify_method"
+    },
+    {
+      "args": {
+        "bundle_hash": "b29zrIZDEu2UjB0SsUsTiWXAsXOH1VOT63CqzIIbCe0",
+        "kind": "password",
+        "material_hash": "sB104pHytdFXnlDRSLRsh2NNE3dWlWa244UPROZdd_E",
+        "method_id": "",
+        "signature": "69uyTMjA0QUUhdL6BEJd1gfyjuNEzRKBlwkebUvTuJgJE7gGcP79UUzB5rFCMth9WSwuNhkBSlifr3CjWPCgAQ",
+        "signer": "_jNpGaQpRaS7ZkH4Bu52MhohzN6qVCUWFHj0uZ_VzNk",
+        "slot": "password",
+        "user_id": "01a1ee56-5e00-77be-8cf3-1f27bb0e92a2"
+      },
+      "error": "header_invalid",
+      "name": "method_password_without_method_id",
+      "op": "verify_method"
+    },
+    {
+      "args": {
+        "bundle_hash": "AAAA",
+        "kind": "password",
+        "material_hash": "sB104pHytdFXnlDRSLRsh2NNE3dWlWa244UPROZdd_E",
+        "method_id": "01a1ee56-5e00-785f-aefe-1e0f7ca3ca62",
+        "signature": "69uyTMjA0QUUhdL6BEJd1gfyjuNEzRKBlwkebUvTuJgJE7gGcP79UUzB5rFCMth9WSwuNhkBSlifr3CjWPCgAQ",
+        "signer": "_jNpGaQpRaS7ZkH4Bu52MhohzN6qVCUWFHj0uZ_VzNk",
+        "slot": "password",
+        "user_id": "01a1ee56-5e00-77be-8cf3-1f27bb0e92a2"
+      },
+      "error": "header_invalid",
+      "name": "method_short_bundle_hash",
+      "op": "verify_method"
+    },
+    {
+      "args": {
+        "kind": "password",
+        "material": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+      },
+      "error": "header_invalid",
+      "name": "material_password_record_191_bytes",
+      "op": "material_hash"
+    },
+    {
+      "args": {
+        "kind": "passphrase",
+        "material": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+      },
+      "error": "header_invalid",
+      "name": "material_passphrase_without_passkey",
+      "op": "material_hash"
+    },
+    {
+      "args": {
+        "ceremony_id": "01a1ee56-5e00-7509-89ea-7dbb8cd4ed5d",
+        "challenge": "IIVPpxovn32jOefsJcc950I_EbwNRnGm6haw20ZYGvc",
+        "key_id": "01a1ee56-5e00-7cb9-a80b-e0acc1e56362",
+        "signature": "UvZbD8a1TUlNq8O-dlZeut84sDn9Dpc7uAvqY7X32EnWXOAYZbnSe2LnbEW1lyBkmp4uf7FT6DLXesNKP2w4CA",
+        "signer": "TbX37q-WIirW3EvbsSEhyAD8S_WlUNRqXEZviT_urQA",
+        "user_id": "01a1ee56-5e00-77be-8cf3-1f27bb0e92a2"
+      },
+      "error": "signature_invalid",
+      "name": "proof_other_ceremony",
+      "op": "verify_method_proof"
+    },
+    {
+      "args": {
+        "ceremony_id": "01a1ee56-5e00-709c-84df-c9d5e4a267ad",
+        "challenge": "ZRPHVoLhtAJoWGiKDYtulpdBzBYEh5IsG9iQgXefYLU",
+        "key_id": "01a1ee56-5e00-7cb9-a80b-e0acc1e56362",
+        "signature": "UvZbD8a1TUlNq8O-dlZeut84sDn9Dpc7uAvqY7X32EnWXOAYZbnSe2LnbEW1lyBkmp4uf7FT6DLXesNKP2w4CA",
+        "signer": "TbX37q-WIirW3EvbsSEhyAD8S_WlUNRqXEZviT_urQA",
+        "user_id": "01a1ee56-5e00-77be-8cf3-1f27bb0e92a2"
+      },
+      "error": "signature_invalid",
+      "name": "proof_other_challenge",
+      "op": "verify_method_proof"
+    },
+    {
+      "args": {
+        "ceremony_id": "01a1ee56-5e00-709c-84df-c9d5e4a267ad",
+        "challenge": "IIVPpxovn32jOefsJcc950I_EbwNRnGm6haw20ZYGvc",
+        "key_id": "01a1ee56-5e00-70b3-8aae-99c3ec62344d",
+        "signature": "UvZbD8a1TUlNq8O-dlZeut84sDn9Dpc7uAvqY7X32EnWXOAYZbnSe2LnbEW1lyBkmp4uf7FT6DLXesNKP2w4CA",
+        "signer": "TbX37q-WIirW3EvbsSEhyAD8S_WlUNRqXEZviT_urQA",
+        "user_id": "01a1ee56-5e00-77be-8cf3-1f27bb0e92a2"
+      },
+      "error": "signature_invalid",
+      "name": "proof_other_key_id",
+      "op": "verify_method_proof"
+    },
+    {
+      "args": {
+        "ceremony_id": "01a1ee56-5e00-709c-84df-c9d5e4a267ad",
+        "challenge": "IIVPpxovn32jOefsJcc950I_EbwNRnGm6haw20ZYGvc",
+        "key_id": "01a1ee56-5e00-7cb9-a80b-e0acc1e56362",
+        "signature": "UvZbD8a1TUlNq8O-dlZeut84sDn9Dpc7uAvqY7X32EnWXOAYZbnSe2LnbEW1lyBkmp4uf7FT6DLXesNKP2w4CA",
+        "signer": "TbX37q-WIirW3EvbsSEhyAD8S_WlUNRqXEZviT_urQA",
+        "user_id": "01a1ee56-5e00-7476-87e0-4918c293c341"
+      },
+      "error": "signature_invalid",
+      "name": "proof_other_user",
+      "op": "verify_method_proof"
+    },
+    {
+      "args": {
+        "ceremony_id": "01a1ee56-5e00-709c-84df-c9d5e4a267ad",
+        "challenge": "IIVPpxovn32jOefsJcc950I_EbwNRnGm6haw20ZYGvc",
+        "key_id": "01a1ee56-5e00-7cb9-a80b-e0acc1e56362",
+        "signature": "UvZbD8a1TUlNq8O-dlZeut84sDn9Dpc7uAvqY7X32EnWXOAYZbnSe2LnbEW1lyBkmp4uf7FT6DLXesNKP2w4CA",
+        "signer": "_jNpGaQpRaS7ZkH4Bu52MhohzN6qVCUWFHj0uZ_VzNk",
+        "user_id": "01a1ee56-5e00-77be-8cf3-1f27bb0e92a2"
+      },
+      "error": "signature_invalid",
+      "name": "proof_signed_by_identity",
+      "op": "verify_method_proof"
+    }
+  ],
+  "material_bytes": {
+    "key": 64,
+    "passkey": 65,
+    "passphrase": 257,
+    "password": 192,
+    "recovery": 16
+  },
+  "methods": [
+    {
+      "bundle_ct": "u7u_KfwzlOOLpW-NzqA6CZH0TaSr-AVEJjxScQ0MCjoOmUQPPVtpkncyvWvXOJjiMJZa9zk8OvvaAdadnVVFaUBHIxq8qIA8BbkGP4ptihfvX-OKjbAfqOYHxO53DZSmjPw7IcMVtRJJZCjtlgI0ePCpNIy8jmYVK-8xGjP1BO0mdwyPN8gRfUaBeQ",
+      "bundle_hash": "-0E1Zucp7w9HMAIDE7sTS7BpUWHCfKpy6RpmbJ6oVRg",
+      "kind": "passkey",
+      "material": "BCvVlHJqTcHTXe_t_9dr2fHs2NWTRu-iVGWKkMThR-lXoZFKk9SJbS4kPxhi_j6bG-X_qezhO38sv9NuD5eohYA",
+      "material_hash": "OOK6-Y8ZLr0gJrtHJ4jc5TWzzYmBL4BuYXhszPI3fjs",
+      "method_id": "01a1ee56-5e00-7fbd-baf8-cfb4534a9190",
+      "method_sig": "Hl5HNKIxrDFWaZYgcRathuuYEERiyJcBXJTH4zRb_eUUN7kI8BJ2GVlhO_JvPOL9tDn414XLkE7mz3PB4BT1Cw",
+      "slot": "passkey:gIOVI1vQ08USJku9X97zxg",
+      "text": "YWdlbnQuZGZ4LnN3aXNzL3YxL21ldGhvZC1hZGQAeyJidW5kbGUiOiItMEUxWnVjcDd3OUhNQUlERTdzVFM3QnBVV0hDZktweTZScG1iSjZvVlJnIiwia2luZCI6InBhc3NrZXkiLCJtYXRlcmlhbCI6Ik9PSzYtWThaTHIwZ0pydEhKNGpjNVRXenpZbUJMNEJ1WVhoc3pQSTNmanMiLCJtZXRob2QiOiIwMWExZWU1Ni01ZTAwLTdmYmQtYmFmOC1jZmI0NTM0YTkxOTAiLCJzbG90IjoicGFzc2tleTpnSU9WSTF2UTA4VVNKa3U5WDk3enhnIiwidXNlciI6IjAxYTFlZTU2LTVlMDAtNzdiZS04Y2YzLTFmMjdiYjBlOTJhMiJ9",
+      "user_id": "01a1ee56-5e00-77be-8cf3-1f27bb0e92a2"
+    },
+    {
+      "bundle_ct": "lQrRx2WHVnnY6RtUD5qXd1ufY8t_iTZroCe6eckULyuVuLMB498AENrmmhTZBGzrJ4seg84U40mZGU9S8ZBLGGoRfiq1hrLpn8Oi23px67zY45KASOjr7kxGjYl75nWa7usPHfoRd1FhI82Ugvz_8uwskqvP0D-kaX3rqBQrcxkO-D-sxH7KhO-r9w",
+      "bundle_hash": "tnGokLiRMsgug8iRqnRlpXQv8-IU5YQ2r5Sbo46m4ZM",
+      "kind": "passphrase",
+      "material": "BCvVlHJqTcHTXe_t_9dr2fHs2NWTRu-iVGWKkMThR-lXoZFKk9SJbS4kPxhi_j6bG-X_qezhO38sv9NuD5eohYBUlxGXsyEsy-nmUSDprMBMN95bYbQY60xfQY966eIBck9inqvyTsvfIKjTL3-ri8NTXbAYl_YTmOlFyUARYJ8c5mUeyFGsxV70mZIRSRYLheKdqp4ckYZK_2afGobMku0uHBkBaJ4_0Qik25qJ2BrLBrxe_znkzjhqm51Ed95II76hqv6w9-dfXmcjSLhKvRlS1vxJLDUaRSZxCeS_SfF8zkiP6-jT8ADUAbsFYalodYegEaqRy_v_aNnDnCrXL18",
+      "material_hash": "WtKfCvWE9_TrIaU2HKvUlKstOT5ZCi9Z0EisMCvcKYQ",
+      "method_id": "01a1ee56-5e00-7fbd-baf8-cfb4534a9190",
+      "method_sig": "h6epvihCZ4uENDe41BSyzJ6Tqt5CK1mk6NIYieZpf1-yHD95u9GIkoEfegpHImlQBl01qjSKdvv6xj6Y50u7Bw",
+      "slot": "passphrase:gIOVI1vQ08USJku9X97zxg",
+      "text": "YWdlbnQuZGZ4LnN3aXNzL3YxL21ldGhvZC1hZGQAeyJidW5kbGUiOiJ0bkdva0xpUk1zZ3VnOGlScW5SbHBYUXY4LUlVNVlRMnI1U2JvNDZtNFpNIiwia2luZCI6InBhc3NwaHJhc2UiLCJtYXRlcmlhbCI6Ild0S2ZDdldFOV9UcklhVTJIS3ZVbEtzdE9UNVpDaTlaMEVpc01DdmNLWVEiLCJtZXRob2QiOiIwMWExZWU1Ni01ZTAwLTdmYmQtYmFmOC1jZmI0NTM0YTkxOTAiLCJzbG90IjoicGFzc3BocmFzZTpnSU9WSTF2UTA4VVNKa3U5WDk3enhnIiwidXNlciI6IjAxYTFlZTU2LTVlMDAtNzdiZS04Y2YzLTFmMjdiYjBlOTJhMiJ9",
+      "user_id": "01a1ee56-5e00-77be-8cf3-1f27bb0e92a2"
+    },
+    {
+      "bundle_ct": "_x2-AAUEHOAJ4ak09CKvqj6YnPDBS2N7IJOV4euEvMCZaFUqk3C4BGecPfMC2DzvPKKuyBAUX6J7jszu9ptEnEhKn0kX8Eh1-xV3uDdY20LLIhnUDT_nPvTCbfOtHKBevklLxswlXwJe8jj8k2cuKDsXyrRTKZOb5ayzaMKTXq8TBwkPdIwOi_m1ig",
+      "bundle_hash": "b29zrIZDEu2UjB0SsUsTiWXAsXOH1VOT63CqzIIbCe0",
+      "kind": "password",
+      "material": "Iq5MlUmWZy3R92onGG0e2an4x5jOfhizOR8wn_XmZXzsWG48ztlwhVzWtE3d89e3bgI2fhyMb3PCAqzHdIX2N5G1W0ugAnl1SyEVkDC0Nl9575C_YwgHAzLiyWOhIDK1VMJuAcPCXgxeS09UrW0v26HLKrcoz3bWbTl4Vm63PLobUpZARYfW8VYw53UCyPK5qthE784tnf4JZWBYoxfEslfuh-Ih6GmaIal_ZoJQizarpCQKcubz3g6PdZgTjVyO",
+      "material_hash": "sB104pHytdFXnlDRSLRsh2NNE3dWlWa244UPROZdd_E",
+      "method_id": "01a1ee56-5e00-785f-aefe-1e0f7ca3ca62",
+      "method_sig": "69uyTMjA0QUUhdL6BEJd1gfyjuNEzRKBlwkebUvTuJgJE7gGcP79UUzB5rFCMth9WSwuNhkBSlifr3CjWPCgAQ",
+      "slot": "password",
+      "text": "YWdlbnQuZGZ4LnN3aXNzL3YxL21ldGhvZC1hZGQAeyJidW5kbGUiOiJiMjl6cklaREV1MlVqQjBTc1VzVGlXWEFzWE9IMVZPVDYzQ3F6SUliQ2UwIiwia2luZCI6InBhc3N3b3JkIiwibWF0ZXJpYWwiOiJzQjEwNHBIeXRkRlhubERSU0xSc2gyTk5FM2RXbFdhMjQ0VVBST1pkZF9FIiwibWV0aG9kIjoiMDFhMWVlNTYtNWUwMC03ODVmLWFlZmUtMWUwZjdjYTNjYTYyIiwic2xvdCI6InBhc3N3b3JkIiwidXNlciI6IjAxYTFlZTU2LTVlMDAtNzdiZS04Y2YzLTFmMjdiYjBlOTJhMiJ9",
+      "user_id": "01a1ee56-5e00-77be-8cf3-1f27bb0e92a2"
+    },
+    {
+      "bundle_ct": "GepQTp7AIWiGIuFb9jOuPI4WaQUz5vNy7cXex-ud_DGVuYMXveybczeICq8JGthIw3tObvMr1rv817oSM8s7ZZJYR_t5npwIzCXu1_XIwfVeI7ViIwPOVnobDNSVGnjC7Cb8NH-MlA5Hrw5S_n373V1msTMl6caO70-E0ntOdHkSTpSdrVcm40-Df0_kJF8CY6smNOejH94ueXXAugqy",
+      "bundle_hash": "CW0okRw5fafFRUKBkktNnJpOkByR4hJ1jva2HxitGiY",
+      "kind": "key",
+      "material": "tXts3kllC4fK_YXWDcXI7bwkD_KSc9dEm8QHYppL8gBNtffur5YiKtbcS9uxISHIAPxL9aVQ1GpcRm-JP-6tAA",
+      "material_hash": "ER0fITp9UCuxz7iRRHgKziJ3bMvlm2RuVyxRngmltrk",
+      "method_id": "01a1ee56-5e00-7cb9-a80b-e0acc1e56362",
+      "method_sig": "3Fbhg6pwKvK3qL_8hyKY-E9ykZcGFj_7wQqNAl3JNrrW4XemBuG9-G2AVc_jOqHARMCqa7sY71Q-2Mob6IZDBw",
+      "pop": "3oLqeQAMeGJdQ_ktYGcR4-p_4gEY56qmEg0B2s0lqKvEkhkuSOdFM-4tnv5iD7FzFafBUudRgkDVbWXA3bttCg",
+      "slot": "key:01a1ee56-5e00-7cb9-a80b-e0acc1e56362",
+      "text": "YWdlbnQuZGZ4LnN3aXNzL3YxL21ldGhvZC1hZGQAeyJidW5kbGUiOiJDVzBva1J3NWZhZkZSVUtCa2t0Tm5KcE9rQnlSNGhKMWp2YTJIeGl0R2lZIiwia2luZCI6ImtleSIsIm1hdGVyaWFsIjoiRVIwZklUcDlVQ3V4ejdpUlJIZ0t6aUozYk12bG0yUnVWeXhSbmdtbHRyayIsIm1ldGhvZCI6IjAxYTFlZTU2LTVlMDAtN2NiOS1hODBiLWUwYWNjMWU1NjM2MiIsInNsb3QiOiJrZXk6MDFhMWVlNTYtNWUwMC03Y2I5LWE4MGItZTBhY2MxZTU2MzYyIiwidXNlciI6IjAxYTFlZTU2LTVlMDAtNzdiZS04Y2YzLTFmMjdiYjBlOTJhMiJ9",
+      "user_id": "01a1ee56-5e00-77be-8cf3-1f27bb0e92a2"
+    },
+    {
+      "bundle_ct": "qxhMag2P_Q7K1m-fzNDIna9pXNiuPTbALAnjeZ2AEOZ8JCiOxQVbVB6sgre43ZFJPgl1BCYPzdIcqw3tMeQzrLwHmFtsvcKEJQc7OuSWeXtM02s14aHScydq16Hf4lBsHhYDMi1Lrr1JcAxFHKClFLWFtJcTINupzxsbVmn93lF5Iqsa-jUSEOwleg",
+      "bundle_hash": "YbEhoZBiJ7xN67Y0q_fu6tWZIOzKU704_YDvEM5btt4",
+      "kind": "recovery",
+      "material": "Lkr0tgFRNQ5NNnW7bU4Qmg",
+      "material_hash": "qD3N6d6L2rXi2NwCLQigXG_AyMlDiodLOUbR6AFpOeU",
+      "method_id": "",
+      "method_sig": "OlfbU8zHiJ1th6eOjbYR6GaPFhEtNFhJiK_-xqbhmNK9ynmNqphhQzDISbp_ecZHIeJdQmZ3dVyhx2ReHZ2_Bw",
+      "slot": "recovery",
+      "text": "YWdlbnQuZGZ4LnN3aXNzL3YxL21ldGhvZC1hZGQAeyJidW5kbGUiOiJZYkVob1pCaUo3eE42N1kwcV9mdTZ0V1pJT3pLVTcwNF9ZRHZFTTVidHQ0Iiwia2luZCI6InJlY292ZXJ5IiwibWF0ZXJpYWwiOiJxRDNONmQ2TDJyWGkyTndDTFFpZ1hHX0F5TWxEaW9kTE9VYlI2QUZwT2VVIiwibWV0aG9kIjoiIiwic2xvdCI6InJlY292ZXJ5IiwidXNlciI6IjAxYTFlZTU2LTVlMDAtNzdiZS04Y2YzLTFmMjdiYjBlOTJhMiJ9",
+      "user_id": "01a1ee56-5e00-77be-8cf3-1f27bb0e92a2"
+    }
+  ],
+  "proof": {
+    "ceremony_id": "01a1ee56-5e00-709c-84df-c9d5e4a267ad",
+    "challenge": "IIVPpxovn32jOefsJcc950I_EbwNRnGm6haw20ZYGvc",
+    "key_id": "01a1ee56-5e00-7cb9-a80b-e0acc1e56362",
+    "sig": "UvZbD8a1TUlNq8O-dlZeut84sDn9Dpc7uAvqY7X32EnWXOAYZbnSe2LnbEW1lyBkmp4uf7FT6DLXesNKP2w4CA",
+    "text": "YWdlbnQuZGZ4LnN3aXNzL3YxL21ldGhvZC1wcm9vZgB7ImNlcmVtb255IjoiMDFhMWVlNTYtNWUwMC03MDljLTg0ZGYtYzlkNWU0YTI2N2FkIiwiY2hhbGxlbmdlIjoiSUlWUHB4b3ZuMzJqT2Vmc0pjYzk1MElfRWJ3TlJuR202aGF3MjBaWUd2YyIsImtleV9pZCI6IjAxYTFlZTU2LTVlMDAtN2NiOS1hODBiLWUwYWNjMWU1NjM2MiIsInVzZXIiOiIwMWExZWU1Ni01ZTAwLTc3YmUtOGNmMy0xZjI3YmIwZTkyYTIifQ",
+    "user_id": "01a1ee56-5e00-77be-8cf3-1f27bb0e92a2"
+  },
+  "recovery_code": "I7F_A-GQZDjZGm-Quk7k5w",
+  "recovery_id": "Lkr0tgFRNQ5NNnW7bU4Qmg"
+}
