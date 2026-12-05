@@ -4,7 +4,8 @@
 -- the child's device accepted it (step `accepted`; a stop is accepted by the hub when it stops the child) or the code
 -- with which it refused it for good (step `refused`). The rows go with their operation or session.
 --
--- Additive: the previous hub code starts on this schema and never reads the tables; it refuses the item kind.
+-- Additive: the previous hub code starts on this schema and never reads the tables (the item kind's receipts come
+-- with `0079_child_prompt_item`).
 CREATE TABLE hub.child_prompt (
   operation_id uuid PRIMARY KEY REFERENCES hub.operation (id) ON DELETE CASCADE,
   session_id uuid NOT NULL REFERENCES hub.session (id) ON DELETE CASCADE,
@@ -24,9 +25,3 @@ CREATE TABLE hub.child_jobs (
   reported_at timestamptz NOT NULL
 );
 GRANT SELECT, INSERT, UPDATE, DELETE ON hub.child_jobs TO {writer};
-
-ALTER TABLE hub.outbox_receipt DROP CONSTRAINT outbox_receipt_item_kind_check;
-ALTER TABLE hub.outbox_receipt ADD CONSTRAINT outbox_receipt_item_kind_check CHECK (item_kind IN (
-  'event', 'session_transition', 'vm_state', 'operation_transition', 'usage', 'quota', 'metrics', 'audit', 'wrap',
-  'runtime', 'operator_quota', 'dfx_key_state', 'dfx_key_issued', 'dfx_key_usage', 'session_wait',
-  'session_release', 'child_prompt'));

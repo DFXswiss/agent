@@ -13,7 +13,7 @@
 -- `subagent.instruct` operations of other devices, kept as received, from which a child placed here takes its
 -- instructions once the hub lists them (`child_prompts`).
 --
--- `runner.outbox` accepts the item `child_prompt`.
+-- `runner.outbox` accepts the item `child_prompt` since `0071_child_prompt_item`.
 CREATE TABLE runner.remote_child (
     session_id uuid PRIMARY KEY,
     parent_id uuid NOT NULL,
@@ -49,13 +49,4 @@ CREATE TABLE runner.child_params (
     author_sig text NOT NULL,
     sealed jsonb NOT NULL,
     kept_at timestamptz NOT NULL DEFAULT now()
-);
-
-ALTER TABLE runner.outbox DROP CONSTRAINT outbox_item_kind_check;
-ALTER TABLE runner.outbox ADD CONSTRAINT outbox_item_kind_check CHECK (
-    item_kind IN (
-        'event', 'session_transition', 'vm_state', 'operation_transition', 'usage', 'quota', 'metrics',
-        'audit', 'wrap', 'runtime', 'operator_quota', 'dfx_key_state', 'dfx_key_issued', 'dfx_key_usage',
-        'session_wait', 'session_release', 'child_prompt'
-    )
 );

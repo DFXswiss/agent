@@ -1510,6 +1510,9 @@
   "contracts/api/device-browser-live.response.json": {
    "/properties/kbps/maximum": "size"
   },
+  "contracts/api/device-ci-handovers-post.request.json": {
+   "/properties/memory_mib/maximum": "integer"
+  },
   "contracts/api/device-github-identities-list.response.json": {
    "/properties/identities/maxItems": "open"
   },
@@ -1518,6 +1521,9 @@
   },
   "contracts/api/device-mailboxes-list.response.json": {
    "/properties/mailboxes/maxItems": "answer"
+  },
+  "contracts/api/device-operations.request.json": {
+   "/oneOf/0/properties/workspace_copy/properties/memory_mib/maximum": "integer"
   },
   "contracts/api/device-outbox.request.json": {
    "/properties/items/maxItems": "answer"
@@ -1543,6 +1549,8 @@
   "contracts/api/device-state.response.json": {
    "/oneOf/1/properties/task_modes/properties/tasks/additionalProperties/maxItems": "answer",
    "/oneOf/1/properties/assigned/maxItems": "answer",
+   "/oneOf/1/properties/ci_handovers/maxItems": "answer",
+   "/oneOf/1/properties/ci_handovers_out/maxItems": "answer",
    "/oneOf/1/properties/credentials_changed/maxItems": "answer",
    "/oneOf/1/properties/delivered_prompt_event_ids/additionalProperties/maxItems": "answer",
    "/oneOf/1/properties/dfx_key_held/maxItems": "answer",
@@ -1935,6 +1943,9 @@
   "contracts/audit/billing.fx_set.json": {
    "/properties/chf_per_usd_e8/maximum": "integer"
   },
+  "contracts/audit/ci.handover.json": {
+   "/properties/memory_mib/maximum": "integer"
+  },
   "contracts/audit/ci.job.json": {
    "/properties/duration_ms/anyOf/0/maximum": "integer"
   },
@@ -2007,7 +2018,8 @@
    "/$defs/log_manifest/properties/size/maximum": "integer",
    "/$defs/log_manifest/properties/stored/maximum": "integer",
    "/$defs/positive/maximum": "integer",
-   "/$defs/release_request/properties/within_s/maximum": "time",
+   "/$defs/release_request/oneOf/0/properties/within_s/maximum": "time",
+   "/$defs/release_request/oneOf/1/properties/within_s/maximum": "time",
    "/$defs/seq/maximum": "integer",
    "/$defs/vm_upgrade/properties/holds/maxItems": "answer",
    "/$defs/vm_upgrade/properties/sessions/maxItems": "answer"

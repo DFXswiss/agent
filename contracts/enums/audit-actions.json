@@ -450,6 +450,18 @@
       "group": "runner"
     },
     {
+      "action": "ci.handover",
+      "group": "runner"
+    },
+    {
+      "action": "ci.handover_reported",
+      "group": "runner"
+    },
+    {
+      "action": "ci.handover_cancelled",
+      "group": "runner"
+    },
+    {
       "action": "outbox.rejected",
       "group": "outbox"
     },

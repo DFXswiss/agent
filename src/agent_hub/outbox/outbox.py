@@ -9,9 +9,9 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 
-from agent_hub.operations import remote
 from agent_hub.outbox import (
     handlers_audit,
+    handlers_child_prompt,
     handlers_event,
     handlers_metrics,
     handlers_operation,
@@ -31,5 +31,5 @@ HANDLERS: Mapping[str, Handler] = {
     "audit": handlers_audit.handle,
     "wrap": handlers_wrap.handle,
     "session_release": handlers_release.handle,
-    "child_prompt": remote.handle,  # ADR-631 section 7: the instructions of a child on another device
+    "child_prompt": handlers_child_prompt.handle,
 }

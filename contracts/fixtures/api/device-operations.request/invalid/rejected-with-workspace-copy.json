@@ -32,6 +32,7 @@
   },
   "error_code": "branch_protected",
   "workspace_copy": {
-    "object_id": "01930050-0000-7000-8000-000000000050"
+    "object_id": "01930050-0000-7000-8000-000000000050",
+    "memory_mib": 8192
   }
 }
