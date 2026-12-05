@@ -1247,7 +1247,8 @@ condition of stage 2. A job that is not taken is not acquired and stays at GitHu
   hub's hint `handover_room` that another device would take the check now (ADR-631 §8). The controller acquires a
   job only while this holds (§6.6: no job without capacity); a check the area refuses with `handover_deferred` (the
   hub took no handover after all) stays queued, and the hint no longer counts for its size until it comes on again
-  or 5 minutes passed (`DEFER_S`).
+  or 5 minutes passed (`DEFER_S`). The area asks the hub (`POST /v1/device/ci-handovers/room`, no write) before
+  it uploads a check, so a refusal costs no upload.
 - `vm`: `WorkVms.obtain(scope=ci, kind=ci)`; the row names the job's task, workgroup, organization and the session
   that bears its runtime. An organization without credit gets none (`credit_exhausted`).
 - `run`: the runner starts as a job of the VM's job helper; the JIT configuration goes on standard input into

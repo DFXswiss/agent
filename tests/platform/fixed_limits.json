@@ -1510,6 +1510,9 @@
   "contracts/api/device-ci-handovers-post.request.json": {
    "/properties/memory_mib/maximum": "integer"
   },
+  "contracts/api/device-ci-handovers-room.request.json": {
+   "/properties/memory_mib/maximum": "integer"
+  },
   "contracts/api/device-github-identities-list.response.json": {
    "/properties/identities/maxItems": "open"
   },

@@ -342,6 +342,7 @@ def test_ci_handover_from_the_short_device_to_the_one_with_room(rig: Rig, tmp_pa
         assert handover.available()
         desired["handover_room"] = True
         assert handover.room()
+        ck.hub.answers["/v1/device/ci-handovers/room"] = [{"room": True}, {"room": True}]
         ck.hub.answers["/v1/device/ci-handovers"] = [{"target": None, "replayed": False}]
         assert await handover.hand(owner, SPEC, archive, 8192) is None  # no device with room: it stays here
         ck.hub.answers["/v1/device/ci-handovers"] = [{"target": TARGET, "replayed": False}]
@@ -388,6 +389,33 @@ def test_ci_handover_from_the_short_device_to_the_one_with_room(rig: Rig, tmp_pa
     run(rig, body)
 
 
+def test_a_check_the_hub_would_not_take_uploads_nothing(rig: Rig, tmp_path: Path) -> None:
+    async def body(env: Any) -> None:
+        ck, owner = await setup(env)
+        handover = CiHandover(ck.contexts, lambda: MOVE)
+        archive = head(tmp_path / "in.tar.gz")
+        uploaded = len(ck.store.committed)
+        asked: list[object] = []
+        original = ck.hub.request
+
+        async def recording(method: str, target: str, body: object | None = None) -> dict[str, object]:
+            asked.append((method, target, body))
+            return await original(method, target, body)
+
+        ck.hub.request = recording  # type: ignore[method-assign]
+        ck.hub.answers["/v1/device/ci-handovers/room"] = [{"room": False}, {"odd": True}]
+        assert await handover.hand(owner, SPEC, archive, 8192) is None  # the hub would take none
+        assert await handover.hand(owner, SPEC, archive, 4096) is None  # an answer without `room` is no room
+        assert len(ck.store.committed) == uploaded  # nothing packed or uploaded
+        room = "/v1/device/ci-handovers/room"
+        assert asked == [
+            ("POST", room, {"session_id": owner.session_id, "memory_mib": 8192}),
+            ("POST", room, {"session_id": owner.session_id, "memory_mib": 4096}),
+        ]
+
+    run(rig, body)
+
+
 def test_the_room_hint_counts_each_time_it_comes_on() -> None:
     """`room_epoch` ends the CI area's back-off after a refused handover (`agent_runner.ci.area.DEFER_S`): it counts a
     hint that came on again, also when only the device state saw it, never a hint read twice."""
@@ -416,6 +444,11 @@ def test_ci_handover_failures_keep_the_check_or_end_it(rig: Rig, tmp_path: Path)
         ck, owner = await setup(env)
         handover = CiHandover(ck.contexts, lambda: MOVE)
         archive = head(tmp_path / "in.tar.gz")
+        uploaded = len(ck.store.committed)
+        ck.hub.errors.append(transport_error())
+        assert await handover.hand(owner, SPEC, archive, 8192) is None  # the room request failed: nothing uploaded
+        assert len(ck.store.committed) == uploaded
+        ck.hub.answers["/v1/device/ci-handovers/room"] = [{"room": True}] * 3
         ck.store.refuse["put"] = (503, "unavailable")
         assert await handover.hand(owner, SPEC, archive, 8192) is None  # the upload failed
         del ck.store.refuse["put"]

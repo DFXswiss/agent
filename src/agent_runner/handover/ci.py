@@ -1,15 +1,17 @@
 """A CI check of a device short of room runs on a device with room (`ci.handover`, ADR-631 section 8).
 
 **Source** (the device the CI controller asks, `agent_runner.ci.area.Area.check`): when the hub sends `capacity_move`
-and the device's admission would not start the check's VM now, `hand` packs the controller's head archive with the
-check (`objects.pack`: `spec.json`, `head.tar.gz`), uploads it as a sealed object of the owner's session
-(`objects.upload`) and asks the hub for a device with room (`POST /v1/device/ci-handovers`). With a `target` the check
-is handed: the area answers the controller's `result` from `answer` - the state and result the hub lists in
-`ci_handovers_out` of the device state, kept by `reconcile` - and forwards its `cancel` (`cancel`, `POST
-/v1/device/ci-handovers/{handover}/cancel`). Without one, or when anything fails before the hub booked a device, the
-check runs here as today (the hub deleted the object). `gone` (the target lost the check in a restart) and a handover
-the hub forgot answer `not_found`, as a check this runner lost in a restart does: the controller marks the status
-`error` (decision D-14 stays open). The controller sets the commit status itself, as for every check.
+and the device's admission would not start the check's VM now, `hand` first asks the hub whether a device would take
+it (`has_room`, `POST /v1/device/ci-handovers/room`: no write, no audit row of its own; a refusal uploads nothing),
+then packs the controller's head archive with the check (`objects.pack`: `spec.json`, `head.tar.gz`), uploads it as a
+sealed object of the owner's session (`objects.upload`) and asks the hub for a device with room (`POST
+/v1/device/ci-handovers`). With a `target` the check is handed: the area answers the controller's `result` from
+`answer` - the state and result the hub lists in `ci_handovers_out` of the device state, kept by `reconcile` - and
+forwards its `cancel` (`cancel`, `POST /v1/device/ci-handovers/{handover}/cancel`). Without one, or when anything
+fails before the hub booked a device, the check stays queued (the hub deleted the object). `gone` (the target lost
+the check in a restart) and a handover the hub forgot answer `not_found`, as a check this runner lost in a restart
+does: the controller marks the status `error` (decision D-14 stays open). The controller sets the commit status
+itself, as for every check.
 
 **Target** (`reconcile`, every reconcile of the device state): each check of `ci_handovers` this runner does not run yet
 is fetched (`objects.fetch`), unpacked into the scratch directory and run by the area like a local check (`Area.take`),
@@ -83,8 +85,8 @@ class CiHandover:
 
     async def hand(self, owner: Owner, spec: Mapping[str, Any], archive: Path, memory_mib: int) -> str | None:
         """Hand the check over (module docstring); the handover ID, None when it stays here."""
-        if not enabled(self.desired()):
-            return None
+        if not enabled(self.desired()) or not await self.has_room(owner, memory_mib):
+            return None  # nothing packed, uploaded, booked or deleted
         payload = self.env.scratch / f"handover-{uuid7()}.tar"
         try:
             await bulkio.run(objects.pack, payload, spec, HEAD, archive)
@@ -115,6 +117,21 @@ class CiHandover:
         self.fresh.add(handover)
         self.line(f"handed handover_id={handover} target_id={chosen}")
         return handover
+
+    async def has_room(self, owner: Owner, memory_mib: int) -> bool:
+        """Ask the hub before the upload (`POST /v1/device/ci-handovers/room`): the same plan as the handover for the
+        owner's session, without a write and without an audit row of its own (the hub's windowed generic row of
+        ADR-063 only). A refusal or a failure keeps the check queued."""
+        body = {"session_id": owner.session_id, "memory_mib": memory_mib}
+        try:
+            answer = await self.env.hub.request("POST", "/v1/device/ci-handovers/room", body)
+        except Exception as error:
+            self.line(f"room_failed session_id={owner.session_id} error={type(error).__name__}")
+            return False
+        if answer.get("room") is not True:
+            self.line(f"no_room session_id={owner.session_id}")
+            return False
+        return True
 
     def answer(self, handover: str) -> Mapping[str, Any] | None:
         """The controller's `result` of a handed check; None for one that is gone or unknown (`not_found`)."""

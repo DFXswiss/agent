@@ -3,6 +3,7 @@
 | Route | Right |
 |---|---|
 | `POST /v1/device/ci-handovers` | `device:session` |
+| `POST /v1/device/ci-handovers/room` | `device:session` |
 | `POST /v1/device/ci-handovers/{handover}/report` | `device:session` |
 | `POST /v1/device/ci-handovers/{handover}/cancel` | `device:session` |
 
@@ -45,6 +46,16 @@ async def post_handover(context: Context, principal: ActiveDevice, body: checks.
         context,
         principal,
         lambda connection, view, device: checks.hand(connection, view, device, body, gate=gate, now=now),
+    )
+
+
+@router.post("/v1/device/ci-handovers/room", auth="device", right="device:session")
+async def post_room(context: Context, principal: ActiveDevice, body: checks.RoomRequest) -> dict[str, Any]:
+    now, gate = context.clock(), runs.gate(context.config)
+    return await _work(
+        context,
+        principal,
+        lambda connection, view, device: checks.room(connection, view, device, body, gate=gate, now=now),
     )
 
 

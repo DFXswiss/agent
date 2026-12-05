@@ -6,6 +6,12 @@ pull request (`pull`) as today, seals the controller's head archive together wit
 `workspace` of the owner's session (only the controller holds a GitHub credential, so the target never fetches the
 head itself) and hands the check over here:
 
+- **`room`** (`POST /v1/device/ci-handovers/room`, `device:session`): before it uploads anything, the runner asks
+  whether `hand` would book a device now for the owner's session and the check's RAM - the same session checks and
+  the same plan, the bookings read without the lock. Nothing is written and no audit row of its own appended (the
+  request pipeline's generic row of ADR-063 is windowed: repeats are counted), so a device that is refused again and
+  again costs no upload, no `ci.handover` row and no delete. The answer is a hint like `handover_room`; `hand`
+  decides.
 - **`hand`** (`POST /v1/device/ci-handovers`, `device:session`): the owner's session runs on the calling device in a
   workgroup it is assigned to (`404 not_found` / `403 forbidden`), the object is a complete `workspace` object of that
   session by that device (`400 request_invalid` at `/object_id`). While the hub runs with `AGENT_HUB_CAPACITY_MOVE=1`
@@ -80,6 +86,13 @@ class HandRequest(Strict):
     handover_id: Uuid7
     session_id: Uuid7
     object_id: Uuid7
+    memory_mib: Annotated[int, Field(ge=1, le=runs.MEMORY_MAX_MIB)]
+
+
+class RoomRequest(Strict):
+    """Body of `POST /v1/device/ci-handovers/room` (`contracts/api/device-ci-handovers-room.request.json`)."""
+
+    session_id: Uuid7
     memory_mib: Annotated[int, Field(ge=1, le=runs.MEMORY_MAX_MIB)]
 
 
@@ -186,6 +199,17 @@ def _audit(
             detail=detail,
         ),
     )
+
+
+def room(
+    connection: Connection, view: DeviceView, device: UUID, request: RoomRequest, *, gate: runs.Gate, now: datetime
+) -> dict[str, Any]:
+    """`room` of the module docstring: `{room}` - `hand` would book a device now (the same plan and the bookings read
+    now, without the lock). It writes nothing and appends no audit row of its own (`unchanged`)."""
+    task = _session(connection, view, device, request.session_id)
+    found = runs.plan(connection, gate, task, device, memory_mib=request.memory_mib, now=now, kinds=target.CI_KINDS)
+    unchanged()
+    return {"room": target.pick(connection, found) is not None}
 
 
 def hand(

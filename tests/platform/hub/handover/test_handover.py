@@ -585,6 +585,12 @@ def test_the_room_hint_takes_the_inputs_of_the_handover(scene: Scene) -> None:
     assert "handover_room" not in scene.state(scene.short)  # no room for the largest CI size
     scene.desk.online(scene.room, ROOM)
     assert scene.state(scene.short)["handover_room"] is True
+    scene.desk.execute("UPDATE hub.device SET kind = 'platform', owner_org = NULL WHERE id = %s", scene.room.id)
+    assert "handover_room" not in scene.state(scene.short)  # S is an organization's own: only its devices count
+    scene.desk.execute(
+        "UPDATE hub.device SET kind = 'org', owner_org = %s WHERE id = %s", scene.desk.org, scene.room.id
+    )
+    assert scene.state(scene.short)["handover_room"] is True
     assert scene.check(session, scene.copy(task, session))[1]["target"] == scene.room.id  # 8192 of 40000 booked
     assert "handover_room" not in scene.state(scene.short)  # the booking leaves less than the largest size
     scene.desk.execute("UPDATE hub.ci_handover SET state = 'running'")  # it started: the booking ends
@@ -597,6 +603,42 @@ def test_the_room_hint_takes_the_inputs_of_the_handover(scene: Scene) -> None:
         scene.now(),
     )
     assert "handover_room" not in scene.state(scene.short)  # the workgroup's tasks are placed on S itself
+
+
+def test_the_room_request_answers_like_the_handover_and_writes_nothing(scene: Scene) -> None:
+    """`POST /v1/device/ci-handovers/room`: the plan of the handover for the owner's session, no write and no audit row
+    of its own."""
+    task, session = scene.session()
+
+    def room(memory_mib: int = 8192, device: Actor | None = None, session_id: str = session) -> Any:
+        body = {"session_id": session_id, "memory_mib": memory_mib}
+        return scene.fleet.client(device or scene.short).post("/v1/device/ci-handovers/room", json=body)
+
+    def audits() -> Any:
+        return scene.desk.rows("SELECT action, result FROM hub.audit ORDER BY seq")
+
+    before = audits()
+    assert room().json() == {"room": True}
+    assert room(40000).json() == {"room": True}
+    assert room(40001).json() == {"room": False}  # more than B has free
+    assert room(device=scene.room).status_code == 403  # the session runs on S
+    assert room(session_id=new_id()).status_code == 404
+    scene.desk.execute("UPDATE hub.task SET placement_device_id = %s WHERE id = %s", scene.short.id, task)
+    assert room().json() == {"room": False}  # the task is placed on S: the handover would refuse it as well
+    scene.desk.execute("UPDATE hub.task SET placement_device_id = NULL WHERE id = %s", task)
+    scene.desk.execute("DELETE FROM hub.device_vm_queue WHERE device_id = %s", scene.short.id)
+    assert room().json() == {"room": False}  # not short
+    scene.queue(scene.short)
+    gate(scene.desk, False)
+    assert room().json() == {"room": False}  # the gate is off
+    gate(scene.desk, True)
+    # the route writes no row of its own; the pipeline's generic rows of ADR-063 are windowed: one `request.write` for
+    # seven answers, one `request.refused` per refusal
+    generic = [("request.write", "ok"), ("request.refused", "denied"), ("request.refused", "denied")]
+    assert audits()[len(before) :] == generic
+    assert not scene.desk.rows("SELECT 1 FROM hub.ci_handover")  # and nothing was booked
+    sealed = scene.copy(task, session)  # the handover agrees with the last answer
+    assert scene.check(session, sealed)[1]["target"] == scene.room.id
 
 
 def test_where_hint_and_decision_disagree_the_handover_is_refused(scene: Scene) -> None:
