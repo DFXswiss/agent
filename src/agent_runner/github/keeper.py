@@ -20,8 +20,9 @@ safe point to a prompt that arrived (`Deliverer.wanted`, an open delivery, any p
 then the round does nothing for the candidate (`skipped reason=prompt_waiting`) and the next round tries again:
 
 1. the identity: the ADR-078 resolution of an operation of the task (`github.identity.resolve`), with the task owner's
-   records as every operation of the task (`credentials.acting.task_owner`, KONZEPT E-58, ADR-636; the person of the
-   last turn plays no part); an unknown owner, or no usable identity, is a round without action; the workgroup's
+   records as every operation of the task while the owner still writes in the session's workgroup
+   (`credentials.acting.writing_owner`, KONZEPT E-58, ADR-636; the person of the last turn plays no part); an unknown
+   owner, one who no longer writes there, or no usable identity, is a round without action; the workgroup's
    repository list and protected branches apply (`operations.settings`);
 2. a base tip seen before for the pull request (`Seen`, in memory) is checked with one `GET /git/ref` only (after a
    quiet round, step 4a, also the branch head: two): unchanged means nothing to do. Otherwise `GET /pulls/{n}`:
@@ -812,7 +813,9 @@ async def notify(deliverer: Any, session_id: str, notice_id: str, text: str) -> 
     try:
         async with _switch(deliverer, session_id, None):
             async with env.transaction() as conn:
-                actor = await acting.turn_actor(conn, session_id)
+                actor = await acting.still_acting(
+                    env.context, conn, session_id, await acting.turn_actor(conn, session_id)
+                )
                 await acting.continuation(conn, session_id=session_id, prompt_id=notice_id, actor_id=actor, cause=CAUSE)
             async with await env.client(row) as guest:
                 await speaker.register(
@@ -975,11 +978,11 @@ async def keep(deliverer: Any, item: Candidate) -> str | None:
         raise Skip("github_waiting")  # held steps of persons ask GitHub first after the reset (HOT-52)
     async with env.transaction() as conn:
         session = await records.get(conn, item.session_id)
+        owner = None if session is None else await acting.writing_owner(env.context, conn, session)
     if session is None or session.state not in ACTIVE:
         return None
-    owner = acting.task_owner(session)
     if owner is None:
-        raise Skip("no_owner")
+        raise Skip("no_owner")  # unknown, or no longer writing in the workgroup: nobody's records act
     operation, data, settings = await _client_data(env, session, owner)
     if not settings.allows(item.repo):
         raise Skip("repo_not_allowed")

@@ -84,6 +84,51 @@ Decision for [E-56](../KONZEPT.md#e-56). (Numbered after its pull request, `adr/
    `window install` (no tmux is installed any more: the computer only needs `ssh`). The two panes of ADR-484, the tmux
    server of the windows, `window input` and `window list` are gone. Feature `terminal` of the runner: the window asks
    only a device that announced it and says otherwise that the device runs an older runner.
+10. **Files into the window** (changed 2026-12-04, pull request #634; [E-56](../KONZEPT.md#e-56), Nachtrag
+    2026-12-04): see the section of that name below.
+
+## Files into the window
+The owner dragged a screenshot into the window and Claude Code in the VM answered that it cannot open the Mac path
+(`/var/folders/.../Bildschirmfoto ....png`): the path exists only on the Mac, and Cmd+V of an image does nothing
+because Claude Code reads the VM's clipboard. Asked whether dragging and pasting images should simply work, the owner
+said "ja". Now:
+
+1. **Where the keys are looked at.** For a device that announces `terminal.files`, the window starts `ssh` on a pseudo
+   terminal of its own (`agent_platform.ptyrelay`: raw mode once `ssh` put its pseudo terminal into raw mode, so Ctrl-C
+   interrupts a connection that is still being set up as before; resize; the window's own lines on the last row) and
+   passes the person's keys through `agent_platform.windowfiles.Filter` before they go to `ssh`. A drag in macOS
+   Terminal types the files' paths, shell-escaped or quoted, followed by a space, inside the bracketed-paste markers
+   (Claude Code asks for them, tmux passes that on) or as one read of plain text. A paste whose whole text is one or
+   more absolute paths of regular files on this computer is a drag; anything else goes on unchanged, also a path that
+   does not exist, a directory, text around a path, a path typed key by key and the first plain read after the window
+   waited for an upload or the clipboard (the keys typed meanwhile arrive in it together). For another device nothing changes:
+   `ssh` runs on the terminal itself.
+2. **Pasting an image: Ctrl+V.** Cmd+V of an image types nothing in Terminal, so nothing of it reaches the window.
+   Claude Code's own key for pasting an image is Ctrl+V; it reaches the window as the byte 0x16. With an image on the
+   Mac's clipboard (`osascript`, `the clipboard as «class PNGf»`) the window writes it to a private temporary file
+   (`clipboard-<time>.png`, removed after the upload) and handles it like a dragged file; without one the 0x16 goes on
+   unchanged.
+3. **The way to the VM: a follow-up of the window's own request.** Of the two ways - the attachment delivered into the
+   workspace, or a new device request - the simplest that keeps the rights and the sealing is the first one on the
+   request that is already open: the files are sealed under the workgroup key and uploaded as prompt attachments
+   (`agent_platform.attachments`, ADR-109: the hub sees ciphertext, checks `task:write` as for `task prompt --file`,
+   and the same limits apply: at most 10 files, none empty or above 32 MiB), then named in a follow-up
+   `{session, files}` of the connection's `terminal.attach` request (sealed to the device, signed by the person). No
+   request kind, no hub route and no migration is added; the hub accepts a follow-up only while the root is active. The
+   device answers it for a connection with `write` access only: `Deliverer.place_files` fetches, checks and opens the
+   files like the files of a prompt and imports them into `attachments/window-<follow-up id>/` of the workspace (the
+   guest's `files/import`); the answer `{step: "files", paths}` names their paths in the session's sandbox. A reader's
+   follow-up is `failed forbidden`. No answer to a follow-up is `final`: the hub ends the whole chain on a final
+   response, and the connection with it.
+4. **The pane** gets those paths instead of the Mac paths as one bracketed paste, so Claude Code takes an image as an
+   image and another file by its path. While the upload runs, the window says so on the last row; a refusal (too many,
+   too large, unreadable, a reader's window, no answer within 120 s, a temporary file this computer cannot write) is
+   one plain line there, cut to the terminal's width and starting with "Nothing was put into the session.", in the
+   words of the window's other failures (`window.problem`, `errors`), and nothing is typed. Keys typed meanwhile wait
+   and follow in their order; should the filter fail unexpectedly, the keys go on as typed.
+5. **Unrecorded (E-46).** Only the files go through the attachment path. The terminal's bytes are passed on, looked at
+   only on the person's computer for a drag or Ctrl+V, and stored or sent nowhere else; the device logs the number of
+   files placed, never a name or content.
 
 ## Security reasoning
 - **Who can connect:** only somebody whose request the hub stored (signed by the person or the person's agent, for a
@@ -118,6 +163,11 @@ Decision for [E-56](../KONZEPT.md#e-56). (Numbered after its pull request, `adr/
   guest ends any mode before it types a prompt or an interrupt (`agent_guest.delivery.TmuxPane.leave_mode`).
 - **Keys:** a connection's private key exists only on the person's computer for the time of the connection; a stolen
   one is worthless afterwards (its `sshd` is gone). The host key never leaves the VM unsealed.
+- **Files into the window:** a file reaches the session only after the person's own drag or Ctrl+V; the upload needs
+  `task:write` at the hub and the placement a `write` connection at the device, so a reader places nothing. The file
+  travels sealed under the workgroup key (as a prompt's), the device opens it with the key of the session's workgroup
+  (a file of another workgroup does not open) and imports it with the guest's import rules into the session's own
+  workspace. The paths typed into the pane hold no space, quote or control character (checked by the window).
 - **The Lima user's new sudo rule** allows exactly `/usr/local/sbin/agent-guest-attach.sh`, which takes only the closed
   forms of `agent_guest.attach` (UUID, `read`/`write`, an Ed25519 public line) and refuses everything else.
 
@@ -135,8 +185,11 @@ Decision for [E-56](../KONZEPT.md#e-56). (Numbered after its pull request, `adr/
   text that is stored nowhere, so E-56 needs no exception. Storing or recording stays forbidden.
 - **ADR-106**: its relay and records also carry terminal tunnels.
 - **REVIEW.md "Text only (E-46)"** reads "records or stores" since 2026-12-04, so the window needs no exception there;
-  `tests/platform/test_text_only.py` stays green (no recorder, no `pipe-pane`; nothing of the person's connection is captured, piped or stored - the existing
-  `capture-pane` of the prompt delivery reads the input box to check a delivery and stores nothing).
+  `tests/platform/test_text_only.py` stays green (no recorder, no `pipe-pane`; nothing of the person's connection is
+  captured or stored by the platform - the existing `capture-pane` of the prompt delivery reads the input box to check
+  a delivery and stores nothing). Since the section "Files into the window", the window on the person's own computer
+  passes the connection through a pseudo terminal of its own and looks at the keys on the way, only for a drag or
+  Ctrl+V; it stores and sends none of them, only the file goes through the attachment path.
 
 ## Acceptance
 | Point | How | Test |
@@ -148,6 +201,10 @@ Decision for [E-56](../KONZEPT.md#e-56). (Numbered after its pull request, `adr/
 | the device end | `agent_runner.terminal` | `tests/platform/runner/terminal/test_requests.py` |
 | the window and the tool's bridge | `agent_platform.window`, `agent_platform.terminal` | `tests/platform/tool/test_window.py`, `tests/platform/tool/test_terminal.py` |
 | a session without a first prompt; typed turns; no suspension while attached | `start`, watchdog, `turn_reason`, `attached` | the hub's tasks, failover and sessions suites, the runner's prompts and sessions suites |
+| files into the window: a drag and Ctrl+V found in the keys with real paths and quoting, the rest unchanged | `windowfiles.Filter`, `ptyrelay.Relay` (a real pseudo terminal) | `tests/platform/tool/test_windowfiles.py` |
+| the upload as attachments and the follow-up, against the hub double (follow-ups only while the root is active, as the hub) | `windowfiles.Place`, `terminal.attach` with `wg` | `tests/platform/tool/test_windowfiles.py`, `tests/platform/tool/fakes/relay.py` |
+| the device places the files in the workspace, a reader places nothing, no answer is final | `terminal.files`, `Deliverer.place_files` | `tests/platform/runner/terminal/test_requests.py`, `tests/platform/runner/prompts/test_window_files.py` |
+| a dragged PNG reaches the pane as a VM path and the file there is byte-identical | real: `ssh`, the window's pseudo terminal and filter, the tool's upload, the hub's attachment and device-request routes, the device end, `AttachmentFetcher`, the guest's file import, `sshd`, tmux; stood in for: the request service's hand-off of the follow-up, the database part of `place_files` and the reading of the answer (each covered by the suites above) | `test_terminal_e2e.py::test_a_dragged_png_reaches_the_pane_as_a_path_in_the_vm` (root, Linux) |
 
 The end-to-end test needs root, `sshd`, `ssh` and tmux on Linux, so the ordinary CI run skips it. It was run as root
 in an Ubuntu 24.04 container on 2026-12-04: it passed (key to echo: median 15.9 ms, 95th percentile 26.3 ms, the
@@ -159,7 +216,8 @@ Hub first (migration `0077_terminal_attach`: the request kind; the routes; `star
 the watchdog), then the runners (feature `terminal`, the handler, `typed_prompt`) and the next guest golden (the helper,
 its sudo rule), then the agent tool (`agent-platform` on the person's Mac; `window install` once more is not needed,
 the desktop program keeps calling `window new`). An older runner does not announce `terminal`: the window says so and
-waits.
+waits. Files into the window: the runners first (feature `terminal.files`, the follow-up), then the agent tool; with a
+runner that does not announce it, the window passes every key on unchanged, as before.
 
 ## Alternatives considered
 - **Our own screen stream (pull request #537)**: a terminal renderer and a key protocol of our own - what the owner

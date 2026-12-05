@@ -241,8 +241,9 @@ There is no count of VM slots (ADR-364): admission follows the memory the host r
 ### 1.5 Reused legacy code (read-only imports, `00-overview.md` §5)
 
 Imported: `agent_cli.pg` (cluster lifecycle), `agent_cli.keys.request_text`/`response_text` (signed requests and
-response verification), `agent_cli.account_login.newest_magic_link` (called with a `Mailbox` value built from the
-decrypted `mailbox` credential). Copied and adapted (new code under the 100 % gate): the usage parsers
+response verification), `agent_cli.account_login` (its `Mailbox` value, built from the decrypted `mailbox` credential,
+and its message helpers, read by the runner's own sign-in mail reader `login/mailcode.py`, §11.3; the legacy
+`newest_magic_link` is not called). Copied and adapted (new code under the 100 % gate): the usage parsers
 `windows_snapshot`/`spend_snapshot` with the explicit window mapping of `00-overview.md` §5. Patterns
 copied with attribution: key-file writing, atomic 0600 writes, gapless `origin_seq` under advisory lock,
 capped reconnect backoff, supervisor restart limits, env allow-list from `spikes/model-access/claude_run.py`.
@@ -1425,8 +1426,10 @@ processed (a child: its inherited stamp), for a work VM the acting user when it 
 
 **Served by (ADR-103 §1).** To a hub whose device state has `subscriptions.api >= 2`, `usage` items carry
 `subscription_id` (`model.served`): the record of a shared pool entry `sub-<id>`, the cached primary record of the
-session's owner for the own subscription, null for a token file of the operator, for a session once provisioned from
-the pool whose binding ended, and for any other access. Deltas of different subscriptions are not merged.
+session's owner for the own subscription, null for a token file of the operator and for any other access. A pool
+session whose binding the renewal dropped (it is not live any more) still names the entry its stored access key names
+(`runner.session.model_label` `operator`, `model_key` `operator:<entry>`; ADR-103 §5), so its last requests are kept;
+null only for such a session resolved before the label was stored. Deltas of different subscriptions are not merged.
 
 ### 6.3 Control, idle, resume, stop
 
@@ -1635,7 +1638,9 @@ the pool whose binding ended, and for any other access. Deltas of different subs
 - What became of them (`contexts.outcomes`, HOT-53, runner migration `0054_pull_outcomes`): every 300 s the device
   reads the state of the pull requests whose task is not completed - a merged or closed one never again, an open one at
   most every 15 minutes and 20 per round, never while a session of its task works - with the identity the task's
-  operations would use (ADR-078), and reports the ended ones to `POST /v1/device/pr-outcomes`; the hub's answer per
+  operations would use (ADR-078) - only while the person it acts for still writes in the session's workgroup
+  (`credentials.acting.still_acting`; else that read is skipped as `actor_gone`) -, and reports the ended ones to
+  `POST /v1/device/pr-outcomes`; the hub's answer per
   task (`runner.pr_outcome.task_state`) ends the reports of a completed or closed task. The first rounds after the
   update reach every pull request the device ever registered (the one-time catch-up).
 
@@ -1780,7 +1785,12 @@ settings and the task's consent (§10.7, ADR-081).
   A renewal carries `max(own charges journaled above journal_through, old spent + observed − new spent)`; a new day or
   no budget clears it (KOR-03, KOR-10).
 - Streams responses unchanged (`read1` 64 KiB); parses SSE `message_start`/`message_delta` for usage and, for
-  OpenRouter, `usage.cost` and `provider`; non-stream JSON `usage`. Writes journal `usage` per request. An error
+  OpenRouter, `usage.cost` and `provider`; non-stream JSON `usage`. Writes journal `usage` per request. When the
+  session stops reading a `platform` answer, the gateway reads the rest of it from the provider for its usage and
+  cost, so the request is charged against the budget and recorded however the session consumed it (the provider
+  finishes that answer instead of stopping it). The request keeps its model-request slot until the answer ended,
+  also while the rest is read on, and its `usage` record is taken also when the session stopped meanwhile. An
+  error
   answer of the provider whose message says the subscription does not cover the requested model ("Usage credits are
   required for this model", "not included in your plan", …) adds `refusal: "model_not_in_plan"` (HOT-26, §10.7).
 - OpenRouter provider allow-list (catalog `providers_allowed`, empty = any): a `provider` outside the list is
@@ -1912,6 +1922,13 @@ cause,blocker}` (08-monitoring.md section 3), alert after 30 minutes.
   bound since that reading and 2 points per older bound session; a file without a reading starts from the mean of the
   known ones and counts 10 points per session bound to it (ADR-081 §3) -, then fewest bound sessions, unused
   longest, name. Deterministic: stored limits, latest snapshots, bindings and settings only.
+- **The hosted orchestrator** (ADR-320, change of 2026-12-04; `model.hosted`): a main session whose effective profile
+  is the built-in `orchestrator` in the private organization of its owner (the owner its only active user member,
+  `orgs.book.private_refusal`) has one
+  step only - the operator pool for the first organization of the verified logs where the owner is an active user
+  member and the pool serves it; never the owner's own subscription or API key and never `platform`. The renewal and
+  the used-up check judge its binding for that organization (`hosted.org_for`). Without such an organization the
+  session walks the preference's steps like every other.
 - **Wait.** No allowed access left: `until` = the earliest release of the skipped accesses (an own credential that
   cannot be used right now: `now + 300 s`), `choice` = a `dfx` access would be available but the crossing rule bars it
   (never while the organization's credit is exhausted). Without any release time (only blocked files): `failed`
@@ -1957,9 +1974,17 @@ cause,blocker}` (08-monitoring.md section 3), alert after 30 minutes.
   `turn_actor` then); the prompt is stored with that person (`runner.platform_prompt`) before it is handed to the
   guest, and its `prompt_accepted` makes that person the acting user of the continued turn (once, only for that
   session), so `github.*` and every other personal action after the continuation acts as before - also after a
-  restart of the daemon. A turn without acting user stays without one. The sender line stays the platform's
+  restart of the daemon. A turn without acting user stays without one. The person is remembered from an earlier turn,
+  so it is checked again when the continuation is stored (`credentials.acting.still_acting`, ADR-070, ADR-089): only a
+  person whom the verified log still gives `wg:write` on the session's workgroup - or a support person while the
+  workgroup is released to support with `write` (ADR-096) - is kept; anybody else is stored as nobody (NULL), so the
+  continued turn uses no personal connection. The same check applies to the branch keeper's notice and its rounds,
+  the moved-target check and the read of a pull request's outcome (`contexts.outcomes`; all three use no personal
+  connection then), and to the person who chose a working mode: its driver holds the mode - no step, no operation, no
+  wake - until the hub switches it off (`chooser_left`). The sender line stays the platform's
   (`agent.dfx.swiss instruction from: the platform (not a person): …`). The outbox audit `session.continued`
-  `{cause: credit|model, continuation_id, triggered_by}` names the person taken over (null: none);
+  `{cause: credit|model, continuation_id, triggered_by}` names the person the continued turn acts for after that
+  check (null: none);
   `continuation_id` is the ID of the continuation prompt (HOT-41: no audit detail key names a prompt).
 - **Refused access** (HOT-26, ADR-092 §5, `model/revocation.py`). A gateway `usage` record with status `401` of a main
   session on a `subscription` access (own or operator pool) marks the session refused – in the daemon's memory: time,
@@ -2121,8 +2146,17 @@ KOR-73, ADR-100. Same PTY start; instead of step 3 the runner drives the provide
   runner waits `page_timeout` for another page (`unknown_page` otherwise). Once the address was sent, a check widget
   left in the page that is invisible or solved by its own answer blocks nothing: the page is `check_email`; a
   challenge title, stage or heading and any visible unsolved widget stay `challenge`.
-- **Mail:** INBOX + spam folder, sender filter, ≤ 1 MiB, newest first, poll 5 s, ≤ 10 min; the sign-in link
-  (`https://` only), else – when the page has a code input – the six-digit code of the mail.
+- **Mail:** INBOX only (never the spam folder); a mail counts only when its single `From` header holds one `@` and
+  one address (never the display name), written in the header as it is, at exactly the provider's sender domain
+  (`mail.anthropic.com`), and the mail server received it
+  after the address was sent (its `INTERNALDATE`, never the `Date` header; at most `DATE_SLACK_SECONDS` = 5 s earlier
+  counts as after, the tolerance for the mail server's clock against the device's, as the legacy poll allows); logins
+  that share a mailbox take turns until `mail_turn_hold` (11 s: twice that tolerance and 1 s for the whole seconds)
+  after the mail read (ADR-100 §2), so while the two clocks differ by less than 5 s either way the window never
+  reaches back to the mail the previous login took; ≤ 1 MiB, newest first, poll 5 s, ≤ 10 min;
+  the sign-in link (`https://` only), else – when the page has a code input – the six-digit code of the mail.
+- **Account:** the login is stored for the address the automation signed in with; a full login whose program reports
+  no address or another address ends `token_invalid` and stores nothing.
 - **Registration:** `account {name, birth_date?, consents?}` of the root (never stored or logged): name and date of
   birth are filled, only boxes whose consent was given are ticked (`account_missing`, `consent_missing` otherwise).
 - **Check for humans** (never circumvented): responses `verify {frame, image}` – the sandbox's picture, sealed to the
@@ -2161,8 +2195,9 @@ given up, the login or the browser session ended), `idle` (120 s without a recor
 
 ### 11.3b `terminal.attach` – the person's terminal on a session's pane (ADR-544, KONZEPT E-56)
 
-Root `{session, window, public_key}`, slot `window` (a reconnect of the same window replaces its former flow), no
-follow-ups, 12 hours (`requests.service.EXPIRY_BY_KIND`; `terminal/requests.py`). Sent by the person or the person's
+Root `{session, window, public_key}`, slot `window` (a reconnect of the same window replaces its former flow), 12 hours
+(`requests.service.EXPIRY_BY_KIND`; `terminal/requests.py`); follow-ups `{session, files}` while the connection lasts
+(below, files into the window). Sent by the person or the person's
 agent alike (E-49). The requester must be able to read the session's workgroup in the verified org log, and the session
 must be a main session (`depth = 0`), before the device wakes it or says anything about it (`terminal.readable`; else
 `failed no_terminal`, as for a session that is not there). The session must run on this device with its pane
@@ -2179,12 +2214,27 @@ directory `/run/sshd` made when missing), the forced command `tmux attach` to th
 with its input (killed after 5 s otherwise); final `{step:"done", reason}`. While a connection is joined the session is
 not suspended for idleness (`terminal.attached`), and its idle time counts from when the last terminal left, also for a
 connection that began and ended between two rounds of the idle suspension (`attached.touched`). Nothing of the stream is
-logged, only `runner.terminal attached|closed|failed` lines. A turn of text typed into a main session's pane (an
+logged, only `runner.terminal attached|closed|failed` lines (and, for files into the window, the lines below). A turn of text typed into a main session's pane (an
 accepted prompt the runner never delivered) is reported `working` with the reason `typed_prompt`
 (`sessions/journal.py`), which the hub does not count as a delivered prompt. Such a turn acts as the agent of the task
 like every turn (KONZEPT E-58, ADR-636); its acting user, for the audit only, is the one person attached to write
 (`terminal.attached.writer`: a connection paired with `write`, its verified requester; none when no or several writers
 are attached).
+
+Files into the window (ADR-544 section "Files into the window"; feature `terminal.files`): while the connection is
+joined, a follow-up `{session, files}` of the same owner names 1 to 10 prompt attachments of the session's workgroup
+(ADR-109 references) that the person dragged or pasted into the window. For a connection with `write` access the
+deliverer fetches, checks and opens them like the files of a prompt and imports them into
+`attachments/window-<follow-up id>/` of the workspace (`prompts.deliver.Deliverer.place_files`, the guest's
+`files/import`); the answer `{step:"files", paths}` names their paths in the session's sandbox
+(`/srv/sessions/<session>/work/...`). A reader's follow-up is `failed forbidden`, a malformed one, a file that does
+not verify or one the guest's import refuses `failed upstream_error`, a hub, VM or guest that cannot be reached
+`failed upstream_unreachable`, any other error of the device (its database, a key that does not open) `failed
+upstream_error`; one follow-up's failure never ends the connection or the next follow-ups. No answer
+to a follow-up is final (a final one ends the whole chain at the hub, and the connection with it). Logged:
+`runner.terminal files_placed count=…`, `files_refused code=…`, `files_failed error=<type>` or
+`files_unanswered code=…|error=<type>` (the hub no longer takes the answer, or it could not be sent), never a name,
+path or content.
 
 ### 11.4 GitHub connect (ADR-015)
 
@@ -2314,7 +2364,8 @@ environment, `BROWSER` capture helper (so the device never opens a browser), PTY
 - **Login.** After the code the program must end with status 0 within `token_wait`. The runner reads
   `$CLAUDE_CONFIG_DIR/.credentials.json` (`claudeAiOauth`; regular file of the runner account, not a link, ≤ 64 KiB)
   and the address of `.claude.json` (`oauthAccount.emailAddress`, optional). Missing or malformed → `token_invalid`;
-  `scopes` without `user:profile` and `user:inference` → `scope_missing`. The record gets `{token, refresh_token,
+  `scopes` without `user:profile` and `user:inference` → `scope_missing`; after the automation of §11.3 or §11.7, no
+  reported address or one other than the one it signed in with → `token_invalid`. The record gets `{token, refresh_token,
   expires_at, scopes, subscription_type?, rate_limit_tier?, email, kind:"oauth_login"}` plus the kept `name`, `note`,
   `use` (no `relogin`). The tokens never reach a log, a response or a guest (sessions get `token` only, §10.1).
 
@@ -2325,7 +2376,8 @@ person - when it is not measurable or will not be soon (§10.6a) and the platfor
 (KOR-73), else the owner's single mailbox of §11.3 (`login/unattended.py`). It runs the full login of §11.6 with
 `--email` (the record's address, else the mailbox's) and the automation of §11.3 in the login's own sandbox (§11.3,
 `LOGIN_SANDBOX`), types the code and writes the login as the record's next version without a request (the measuring
-device may write the record, ADR-092 §2; `name`, `note`, `use` and `mailbox` stay, `relogin` goes). A check for humans
+device may write the record, ADR-092 §2; `name`, `note`, `use` and `mailbox` stay, `relogin` goes) - never a login for
+which the program reports no address or another address than the one it signed in with (§11.6, `token_invalid`). A check for humans
 is never answered: the login gives up at once (`human_check`) and the owner is asked (§10.6a); the owner's next
 `claude.login` (`extended`) starts a new check and shows it - also when the provider's check has run out meanwhile.
 Every other failure (`LOGIN_AUTOMATION` off, no sandbox, an unknown page, no mail in time, the program, the write) is

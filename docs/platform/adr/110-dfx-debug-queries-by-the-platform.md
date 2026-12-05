@@ -54,9 +54,10 @@ A query uses the sign-in only when, at the pre-check and again at the execution:
 - the session belongs to a task of the sign-in's owner (`session.owner_id`), and the person whose instruction
   started the turn is that owner (`operation.actor_id`): another writer of a shared task and a turn of unknown origin
   use nobody's sign-in (`rights_denied`). A continuation the platform writes itself for an interrupted turn (HOT-28,
-  `credentials.acting`) acts for the person of the turn it continues: a continuation of the owner's own turn counts as
-  the owner's instruction and uses the sign-in; a continuation of another person's turn, or of a turn without a
-  person, does not;
+  `credentials.acting`) acts for the person of the turn it continues while that person still writes in the session's
+  workgroup (`credentials.acting.still_acting`, ADR-070 addendum): a continuation of the owner's own turn counts as
+  the owner's instruction and uses the sign-in; a continuation of another person's turn, of a turn without a person,
+  or of an owner who no longer writes in the workgroup does not;
 - the owner's record verifies and opens on the device (`not_found` otherwise, naming the command that stores it);
 - its **sealed** release names the session's workgroup and the owner has explicit `read` or `write` access to that
   workgroup on the verified membership log now (`rights_denied` otherwise, naming the release command).

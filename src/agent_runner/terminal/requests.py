@@ -30,12 +30,24 @@ tool made for this one connection.
    tunnel goes (`closed`), no window joined in time (`unpaired`), the request's time runs out (`timeout`, twelve
    hours, `requests.service.EXPIRY_BY_KIND`), a record did not open (`broken`) or the hub could not be reached
    (`unreachable`). The `sshd` ends with its standard input; the final response `{step: "done", reason}` names why.
-6. While a connection paired with `write` runs, its person (`flow.user`: the verified requester, the person also for a
+6. Files into the window (ADR-544 section "Files into the window"): while the connection lasts, a follow-up
+   `{session, files}` of the same person names files the window uploaded as prompt attachments of the session's
+   workgroup (a file the person dragged or pasted into the window). For a connection with `write` access, the
+   deliverer fetches, checks and opens them and imports them into `attachments/window-<follow-up id>/` of the
+   workspace (`prompts.deliver.Deliverer.place_files`); the answer `{step: "files", paths}` names their paths in the
+   session's sandbox, which the window types into the pane. A follow-up of a reader is `failed` `forbidden`, a
+   malformed one, a file that does not verify or one the guest's import refuses `upstream_error`, a hub, VM or guest
+   that cannot be reached `upstream_unreachable`, any other error (the device's database, a key that does not open)
+   `upstream_error`. No answer to a follow-up is final: a final one would end the whole chain at the hub, and the
+   connection with it.
+7. While a connection paired with `write` runs, its person (`flow.user`: the verified requester, the person also for a
    request of the person's agent) counts as a writer of the session (`terminal.attached.writing`): the audit names
    that person for a turn of text typed into the pane (`credentials.acting`, KONZEPT E-58, ADR-636). What the turn
    may do follows from the task alone, as for every prompt. A reader never counts.
 
-Nothing of the connection is stored or logged but its start and end (`runner.terminal` lines, without content).
+Nothing of the connection is stored or logged but its start and end and, for files, their number or the code or error
+type of a refusal or of an answer that could not be sent (`runner.terminal` lines `attached`, `closed`, `failed`,
+`files_placed`, `files_refused`, `files_failed`, `files_unanswered`; no name, path or content).
 """
 
 from __future__ import annotations
@@ -52,11 +64,16 @@ from typing import Any
 from websockets.exceptions import WebSocketException
 
 from agent_guest.attach import ACCESS, KEY_RE
+from agent_runner.crypto import attachment as crypto_attachment
 from agent_runner.crypto.encoding import b64u_encode
+from agent_runner.crypto.errors import CryptoError
+from agent_runner.errors import RunnerError
+from agent_runner.guestlink.errors import GuestRefused
 from agent_runner.orgs.book import book_for
 from agent_runner.orgs.db import session as org_session
-from agent_runner.prompts import deliver
-from agent_runner.requests.service import Flow
+from agent_runner.prompts import attachments, deliver
+from agent_runner.prompts.verify import PromptRefused
+from agent_runner.requests.service import Flow, FollowUp, RequestClosed
 from agent_runner.sessions import records
 from agent_runner.subagents import guest_features
 from agent_runner.sync.ws import websocket_connect
@@ -87,6 +104,9 @@ Wake = Callable[[Any, str], Awaitable[object]]
 Readable = Callable[[Any, str, str], Awaitable[bool]]
 Shell = Callable[[Any, str, Sequence[str], float], Awaitable[tuple[int, bytes]]]
 Spawn = Callable[[Any, str, Sequence[str]], Awaitable[Any]]
+Place = Callable[[Any, str, str, Sequence[Mapping[str, Any]]], Awaitable[list[str]]]
+WINDOW_FILES = "window-{request}"
+"""The workspace directory below `attachments/` of the files of one follow-up (module docstring, 6)."""
 
 
 def _line(flow: Flow, text: str) -> None:
@@ -126,6 +146,15 @@ async def wake(context: Any, session_id: str) -> object:
     """Resume a suspended main session without a prompt (`prompts.deliver.Deliverer.wake_session`); its outcome."""
     found = deliver.existing(context)
     return None if found is None else await found.wake_session(session_id)
+
+
+async def place(context: Any, session_id: str, directory: str, refs: Sequence[Mapping[str, Any]]) -> list[str]:
+    """The files of `refs` in `directory` of the session's workspace (`prompts.deliver.Deliverer.place_files`); their
+    paths in the session's sandbox. `RunnerError` while this daemon has no deliverer."""
+    found = deliver.existing(context)
+    if found is None:
+        raise RunnerError(attachments.UNAVAILABLE)
+    return await found.place_files(session_id, directory, refs)
 
 
 async def ready(flow: Flow, session: str, opts: TerminalOptions) -> str | None:
@@ -199,6 +228,7 @@ class TerminalOptions:
     readable: Readable = readable
     shell: Shell = vm_shell
     spawn: Spawn = vm_spawn
+    place: Place = place
 
 
 def options(context: Any) -> TerminalOptions:
@@ -274,21 +304,76 @@ async def _join(flow: Flow, opts: TerminalOptions, vm: str, *, args: list[str], 
     process = await opts.spawn(flow.context, vm, ["sshd", *args])
     _line(flow, f"attached access={args[1]}")
     spliced = asyncio.ensure_future(splice(process.stdout, process.stdin, socket, tunnel))
+    serving = asyncio.ensure_future(files(flow, args[0], args[1], opts))
     try:
-        # no idle suspension while the person is on the pane; a writer is the person a typed turn acts for (ADR-636)
+        # no idle suspension while the person is on the pane; a writer is the person the audit names for a typed turn
         with attached.held(args[0]), _writer(args[0], args[1], flow.user):
             done = await first_done(spliced, timeout=flow.remaining() - MARGIN_SECONDS)
         return CLOSED[spliced.result()] if spliced in done else "timeout"
     finally:
         spliced.cancel()
-        await asyncio.gather(spliced, return_exceptions=True)
+        serving.cancel()
+        await asyncio.gather(spliced, serving, return_exceptions=True)
         await _end(process)
 
 
 def _writer(session: str, access: str, user: str) -> contextlib.AbstractContextManager[None]:
     """`attached.writing` for a connection the hub paired with `write` access; nothing for a reader (module docstring,
-    6)."""
+    7)."""
     return attached.writing(session, user) if access == "write" else contextlib.nullcontext()
+
+
+def files_of(body: Mapping[str, object], session: str) -> list[dict[str, object]] | None:
+    """The references of a well-formed follow-up `{session, files}` for `session` (module docstring, 6), else None."""
+    if set(body) != {"session", "files"} or body.get("session") != session or not body.get("files"):
+        return None
+    try:
+        return crypto_attachment.check_refs(body["files"])
+    except CryptoError:
+        return None
+
+
+async def files(flow: Flow, session: str, access: str, opts: TerminalOptions) -> None:
+    """Answer the window's follow-ups while the connection lasts (module docstring, 6). Every follow-up gets an answer
+    while the hub takes one: an unexpected error (the device's database, a key that does not open) fails that
+    follow-up (`upstream_error`, logged by its type); an answer that cannot be sent is logged by its code or type.
+    Neither ends the connection or the next follow-ups."""
+    while (follow := await flow.wait_follow_up(flow.remaining())) is not None:
+        try:
+            answer = await _placed(flow, follow, session, access, opts)
+        except Exception as error:
+            # one follow-up's failure ends neither the connection nor the next follow-ups
+            _line(flow, f"files_failed error={type(error).__name__}")
+            answer = {"step": "failed", "code": "upstream_error"}
+        try:
+            await flow.respond(answer, to=follow)  # never final: that would end the chain and the connection
+        except RequestClosed as closed:
+            _line(flow, f"files_unanswered code={closed.code}")
+        except Exception as error:
+            # the answer could not be sealed or its number stored (the device's database): the next follow-ups go on
+            _line(flow, f"files_unanswered error={type(error).__name__}")
+
+
+async def _placed(flow: Flow, follow: FollowUp, session: str, access: str, opts: TerminalOptions) -> dict[str, object]:
+    """The answer to one follow-up: the paths of its files once they are in the workspace, or why not."""
+    refs = files_of(follow.request.body, session)
+    if refs is None:
+        code = "upstream_error"
+    elif access != "write":
+        code = "forbidden"  # a reader's window types nothing into the pane, and places nothing either
+    else:
+        directory = f"{attachments.ROOT}/{WINDOW_FILES.format(request=follow.request.id)}"
+        try:
+            paths = await opts.place(flow.context, session, directory, refs)
+        except (PromptRefused, GuestRefused):
+            code = "upstream_error"  # a file that does not verify, or the guest's import refused it
+        except RunnerError:
+            code = "upstream_unreachable"  # the hub, the VM or its guest cannot be reached (also a `GuestError`)
+        else:
+            _line(flow, f"files_placed count={len(paths)}")
+            return {"step": "files", "paths": paths}
+    _line(flow, f"files_refused code={code}")
+    return {"step": "failed", "code": code}
 
 
 async def _end(process: Any) -> None:

@@ -14,10 +14,11 @@ this device, also of tasks that ended long ago - the one-time catch-up the owner
 2. **reads**, sparing GitHub (HOT-52): a pull request already `merged` or `closed` is never read again; an open or
    unread one at most every `RECHECK`, never while a session of its task works on this device, and at most
    `READS_PER_ROUND` per round (oldest check first). One `GET /repos/{repo}/pulls/{number}` with the identity the task's
-   operations use (ADR-078 resolution with a stand-in read of the task, whose owner's released records it may open -
-   KONZEPT E-58, ADR-636 -, within the workgroup's repository list). `merged` with `merged_at`, `closed` with
-   `closed_at`, else `open`; a refused or failed read is retried after `RECHECK` (logged with its kind, never with
-   repository or number);
+   operations use (ADR-078 resolution with a stand-in read of the task, whose owner's released records it may open while
+   the owner still writes in the session's workgroup - KONZEPT E-58, ADR-636, `credentials.acting.writing_owner`; else
+   the read is `owner_gone` and nobody's connection is used -, within the workgroup's repository list). `merged` with
+   `merged_at`, `closed` with `closed_at`, else `open`; a refused or failed read is retried after `RECHECK` (logged with
+   its kind, never with repository or number);
 3. **report**: the pull requests that ended, as `{session_id, epoch, tag, outcome, at}` in pages of `PAGE` items. A
    link registered before the runner kept its epoch and tag is named under every epoch of the workgroup the device
    holds; the hub answers `found` for the one it knows, which is kept. The hub's answer per task is stored for every
@@ -136,11 +137,14 @@ async def _read(env: ContextEnv, pull: Pull) -> tuple[str, datetime | None]:
     async with sessions.transaction() as conn:
         session = await records.get(conn, pull.session_id)
         settings = await workgroup_settings.load(conn, sessions.storage_key, pull.wg_id)
+        owner = None if session is None else await acting.writing_owner(sessions.context, conn, session)
     if session is None:
         raise Unread("session")
     if not settings.allows(pull.repo):
         raise Unread("repo_not_allowed")
-    operation = cast(Any, Reader(acting.task_owner(session), session.wg_id))
+    if owner is None and session.owner_id is not None:
+        raise Unread("owner_gone")  # the task owner no longer writes in the session's workgroup
+    operation = cast(Any, Reader(owner, session.wg_id))
     try:
         found = await identity.resolve(PrecheckRequest(sessions.context, operation, session, settings, {}))
         async with ops.identity_client(sessions.context, operation, found.data()) as client:

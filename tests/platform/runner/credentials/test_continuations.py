@@ -26,6 +26,45 @@ def test_a_prompt_reaches_a_guest_only_through_the_speaker() -> None:
 
 def test_every_platform_prompt_records_the_person_of_its_turn() -> None:
     writers = {name: text for name, text in _modules().items() if "speaker.PLATFORM_" in text}
-    assert sorted(writers) == ["billing/pause.py", "github/keeper.py", "model/fallback.py", "model/retry.py"]
+    assert sorted(writers) == [
+        "billing/pause.py",
+        "github/keeper.py",
+        "github/moved_target.py",
+        "model/fallback.py",
+        "model/retry.py",
+    ]
     for name, text in writers.items():
         assert "acting.continuation(" in text, name
+
+
+def test_every_continuation_checks_that_its_person_still_writes_in_the_workgroup() -> None:
+    """ADR-070, ADR-089: the person a continuation is stored with is remembered from an earlier turn, a pause or the
+    choice of a mode; each caller passes it through `acting.still_acting` first (`credentials/acting.py`)."""
+    callers = {name: text for name, text in _modules().items() if "acting.continuation(" in text}
+    assert sorted(callers) == [
+        "billing/pause.py",
+        "github/keeper.py",
+        "github/moved_target.py",
+        "model/fallback.py",
+        "model/retry.py",
+        "modes/drivers.py",
+    ]
+    for name, text in callers.items():
+        assert text.count("acting.still_acting(") >= text.count("acting.continuation("), name
+
+
+def test_every_background_use_of_the_last_turns_person_checks_it() -> None:
+    """The person of a session's last turn stays after `idle`; a module outside `credentials` that reads it to name it
+    for a continuation checks it with `acting.still_acting`. Background GitHub work no longer reads it at all: it acts
+    with the task owner's records (`acting.writing_owner`, ADR-636)."""
+    readers = {
+        name: text for name, text in _modules().items() if "turn_actor" in text and not name.startswith("credentials/")
+    }
+    assert sorted(readers) == [
+        "github/keeper.py",
+        "github/moved_target.py",
+        "model/fallback.py",
+        "model/retry.py",
+    ]
+    for name, text in readers.items():
+        assert "acting.still_acting(" in text, name

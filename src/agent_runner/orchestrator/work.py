@@ -44,11 +44,11 @@ from agent_runner.crypto import agent as agent_format
 from agent_runner.crypto import fields
 from agent_runner.crypto.encoding import b64u_decode
 from agent_runner.crypto.errors import CryptoError
-from agent_runner.crypto.log.state import USER
 from agent_runner.errors import RunnerError
 from agent_runner.guestlink.errors import GuestError
 from agent_runner.orchestrator import store
 from agent_runner.orchestrator.env import OrchestratorEnv
+from agent_runner.orgs.book import private_refusal
 from agent_runner.sessions import records
 from agent_runner.sessions.records import LocalSession
 from agent_runner.sync.http import HubRefusal, HubTransportError
@@ -100,16 +100,7 @@ def _shape(session: LocalSession) -> str | None:
 def _org(env: OrchestratorEnv, session: LocalSession) -> str | None:
     if env.book.org_device:
         return "not_platform"
-    log = env.book.log(session.org_id)
-    if log is None:
-        return "org_not_acting"
-    if not log.state.private:
-        return "not_private"
-    owner = None if session.owner_id is None else log.state.member(session.owner_id)
-    if owner is None or owner.kind != USER:
-        return "owner_unknown"
-    users = [found.id for found in log.state.principals.values() if found.kind == USER and found.active]
-    return None if users == [owner.id] else "not_sole_user"
+    return private_refusal(env.book, session.org_id, session.owner_id)
 
 
 def org_reason(env: OrchestratorEnv, session: LocalSession) -> str | None:
