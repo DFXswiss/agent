@@ -1561,7 +1561,8 @@ the pool whose binding ended, and for any other access. Deltas of different subs
   route) or any other refusal (`quota_exceeded`, …) keeps the object local (`refused`); `404` after accepted chunks
   or a commit refused for missing chunks (the hub expired the upload) makes the checkpoint due again as a new object.
   Tables `runner.context_session`, `runner.context_object`, `runner.context_pr_link` (migration `0017_context.sql`).
-  KOR-43 (migration `0022_test_runs.sql`): `runner.context_object.kind` (`context`, `log`), `runner.test_run` (one row
+  KOR-43 (migration `0022_test_runs.sql`): `runner.context_object.kind` (`context`, `log`; the workspace copy of a
+  handed test run or CI check, ADR-631 §8, is uploaded with the hub's object kind `workspace`, 13-work-vm.md §12.2a), `runner.test_run` (one row
   per test run, 13-work-vm.md §12.2), `runner.workvm` scope `run` and the teardown reasons `run_ended`,
   `credit_exhausted`, `session_paused`.
 - Restore (request amender `contexts.restore`, also for a resume whose VM changed; the session's `vm_id` changes only
@@ -1702,7 +1703,8 @@ registry of what a move closes is `agent_runner.sessions.moving`.
   checkpoint and repeats the cut prompt (§6.6).
 - **A child on another device** (ADR-631 §7): §13. The parent's device cannot see its turn, so the hub keeps the
   parent's task - no release, no cut - while such a child is listed in a state other than `idle`, `suspended` or
-  final, or has a routed instruction its device has not accepted yet.
+  final, has a routed instruction its device has not accepted yet, or runs a job: the child's device reports `jobs`
+  with the child's `session_transition` (03-api.md §6.1) whenever a job starts or ends in one of its work VMs.
 - **Test runs and CI checks of a short device** run on a device with room (13-work-vm.md §12.2a, 16-ci-runners.md
   §18.1 step 5).
 

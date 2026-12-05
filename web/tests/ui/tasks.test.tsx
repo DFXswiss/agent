@@ -6,6 +6,7 @@ import type { ReactNode } from 'react';
 import { createMemoryRouter, RouterProvider } from 'react-router-dom';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createI18n } from '../../src/core/i18n';
+import { applyFrame, frameHandlers } from '../../src/core/net/frames';
 import { HubError } from '../../src/core/net/signedFetch';
 import { setOnline } from '../../src/core/store/slices/connection';
 import { putEvents } from '../../src/core/store/slices/events';
@@ -1035,6 +1036,17 @@ describe('task page', () => {
     await waitFor(() => expect(screen.getByTestId('task.move')).toHaveAttribute('data-cut', 'true'));
     expect(screen.getByTestId('task.move')).toHaveTextContent('the turn that waited for a work VM is repeated there');
     expect(screen.queryByTestId('task.device-failure.failover')).toBeNull();
+    // a reconnect reloads the note without a state change (live reload)
+    const moved = () => t.client.of(audit).filter((call) => call.target.includes('task.moved')).length;
+    const before = moved();
+    rows = [moveRow(4, { from_device: TO, to_device: FROM }, MOVE_ACTION, main)];
+    act(() => {
+      applyFrame(t.store, 'hello', { heads: {}, hub_time: '2026-12-04T17:00:00Z' }, 0, frameHandlers());
+    });
+    await waitFor(() => expect(screen.getByTestId('task.move')).toHaveAttribute('data-from', TO));
+    expect(moved()).toBeGreaterThan(before);
+    expect(screen.getByTestId('task.move')).toHaveAttribute('data-to', FROM);
+    expect(screen.getByTestId('task.move')).toHaveAttribute('data-cut', 'false');
   });
 
   it('notes a repeated cut turn without device names when the audit cannot be read (ADR-631)', async () => {
