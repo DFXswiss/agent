@@ -52,6 +52,7 @@ RESTING = ("idle", "suspended", "stopped", "failed")
 CONTROL_HINT = "session.control"
 RECONCILE_HINT = "reconcile"
 ELSEWHERE = "c.device_id IS DISTINCT FROM p.device_id"
+"""SQL over a child `c` and its parent `p`: the child runs on another device than its parent."""
 LIVE = ("accepted", "executing")
 """States of an operation whose instruction may still be routed, listed or answered (not refused, not ended)."""
 LIVE_SQL = "('accepted', 'executing')"
@@ -59,7 +60,6 @@ OPEN_SQL = "(r.accepted_at IS NULL AND r.refusal IS NULL)"
 """SQL over `hub.child_prompt r`: neither accepted nor refused by the child's device."""
 LIST_MAX = 100
 """At most this many instructions per child in `child_prompts`, `accepted` and `refused` (the contract's maxItems)."""
-"""SQL over a child `c` and its parent `p`: the child runs on another device than its parent."""
 
 
 def elsewhere(connection: Connection, child_id: UUID | str) -> bool:
@@ -134,13 +134,16 @@ def listing(connection: Connection, device_id: UUID, now: datetime) -> list[dict
 
 
 def busy(connection: Connection, task_id: UUID | str) -> str | None:
-    """`remote_child` while a child of the task on another device works, holds an instruction its device has not
-    accepted yet, or - also when it is idle or suspended - has a job running in one of its work VMs (`jobs`; ADR-631
-    section 5: a move would end it), None otherwise: the task may move as far as its remote children go."""
+    """`remote_child` while a child of the task on another device works, holds an instruction its device has neither
+    accepted nor refused and whose operation is live (`accepted` or `executing`: one the parent's device already
+    completed or that failed keeps nothing), or - also when it is idle or suspended - has a job running in one of its
+    work VMs (`jobs`; ADR-631 section 5: a move would end it), None otherwise: the task may move as far as its remote
+    children go."""
     row = connection.execute(
         "SELECT EXISTS (SELECT 1 FROM hub.session c JOIN hub.session p ON p.id = c.parent_session_id"
         f" WHERE c.task_id = %s AND {ELSEWHERE} AND (c.state <> ALL(%s) OR (c.state NOT IN ('stopped', 'failed')"
-        f" AND (EXISTS (SELECT 1 FROM hub.child_prompt r WHERE r.session_id = c.id AND {OPEN_SQL})"
+        " AND (EXISTS (SELECT 1 FROM hub.child_prompt r JOIN hub.operation o ON o.id = r.operation_id"
+        f" WHERE r.session_id = c.id AND {OPEN_SQL} AND o.state IN {LIVE_SQL})"
         " OR EXISTS (SELECT 1 FROM hub.child_jobs j WHERE j.session_id = c.id)))))",
         (task_id, list(RESTING)),
     ).fetchone()

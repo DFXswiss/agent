@@ -447,6 +447,12 @@ def test_a_working_remote_child_or_an_unaccepted_instruction_keeps_the_task(ops:
     assert busy() == "remote_child"
     _route(ops, instruct, child, "accepted", other)
     assert busy() is None
+    # an unanswered instruction keeps the task only while its operation is live
+    pending = ops.decide(parent, "subagent.instruct")[0]
+    _route(ops, pending, child)
+    assert busy() == "remote_child"
+    ops.finish(pending, "failed")
+    assert busy() is None
     # a child on the parent's device is the device's to judge
     _capacity(ops, ops.device, children=3)
     ops.desk.execute("DELETE FROM hub.device_vm_queue")

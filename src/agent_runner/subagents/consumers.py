@@ -3,8 +3,9 @@
 The inbox checked E1-E5 (the author device assigned to the workgroup at `lh`) and decrypted the event. The consumer
 keeps, as received with the author's verified signing key (`remote.keep`): the `operation.params` of every
 `subagent.request` and `subagent.instruct` (a child the hub places here takes its instructions from them), and the
-`session.output` and `session.hook` events of a remote child of this device (its result and the end of its turns).
-Everything else of these kinds is left to the other consumers.
+`session.output`, `session.hook` and `session.status` events of a remote child of this device (its result, the end of
+its turns, and the `session.status` marks with which the child's device names the instruction each turn began with,
+`remote.mark_accepted`). Everything else of these kinds is left to the other consumers.
 """
 
 from __future__ import annotations

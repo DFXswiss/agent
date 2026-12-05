@@ -895,6 +895,32 @@ def test_a_placed_child_whose_request_never_arrives_fails_after_the_bound(rig: R
     run(rig, body)
 
 
+def test_a_placed_child_fails_after_the_ceiling_when_its_scope_never_drains(rig: Rig) -> None:
+    async def body(env: Any) -> None:
+        found = await setup(env)
+        child, request = uuid7(), uuid7()
+        prompts = [{"operation_id": request, "params_event_id": uuid7(), "triggered_by": None}]
+        wanted = placed_state(found, child, prompts)
+        await found.controller.reconcile(wanted, Book())
+        await asyncio.wait([found.controller.remote.placing[child]])
+        assert child in found.controller.remote.sighted
+        # no pull ever drains the workgroup's scope: the 600 s wait never starts, the ceiling still runs
+        found.env.clock.now += remote.PARAMS_CEILING_S - 1
+        await found.controller.reconcile(wanted, Book())
+        await asyncio.wait([found.controller.remote.placing[child]])
+        assert child not in found.controller.remote.waiting
+        assert ("failed", "agent_start_failed") not in await found.ops.kit.transitions(child)
+        found.env.clock.now += 1
+        await found.controller.reconcile(wanted, Book())
+        await asyncio.wait([found.controller.remote.placing[child]])
+        assert ("failed", "agent_start_failed") in await found.ops.kit.transitions(child)
+        line = f"remote request_missing child_session_id={child} waited_s={remote.PARAMS_CEILING_S:g}"
+        assert any(line in entry for entry in found.lines)
+        assert child not in found.controller.remote.sighted
+
+    run(rig, body)
+
+
 def test_the_device_of_a_placed_child_reports_whether_a_job_runs_for_it(rig: Rig) -> None:
     """ADR-631 section 5: `jobs` of the child's `session_transition`, with every change (`report_jobs`)."""
 

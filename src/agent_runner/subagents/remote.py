@@ -11,15 +11,19 @@ never stop, suspend, read or report it.
   instruction (`turns.Turns.record_request`).
 - `subagent.instruct` (`instruct`): the instruction is recorded, routed to the hub (outbox item `child_prompt`, step
   `routed`) and waits until the hub lists it as accepted by the child's device (`remote_children[].accepted` of the
-  device state); then it counts as handed over and the result is `{session_id, instruction_id}` - once. A child that
-  ended meanwhile fails it `not_found`.
+  device state); then it counts as handed over and the result is `{session_id, instruction_id}` - once. When the
+  child's device refuses it (step `refused` with its code, listed in `remote_children[].refused`), the operation fails
+  with that code (`REFUSED`); a child that ended meanwhile fails it `not_found`.
 - `subagent.stop` (`stop`): routed the same way; the hub stops the child; the result is `{session_id, state}` once the
   hub lists it `stopping` or ended.
-- The state of each child comes from `remote_children` (`reconcile`); a child no longer listed is ended. Its
-  `session.output` and `session.hook` events reach this device through the inbox (`keep`, the consumer of this area)
-  and are kept as received; the end of a turn (`Stop`/`StopFailure`) after the newest instruction was handed over ends
-  that instruction's turn and pings the parent `subagent.finished` with the ping ID of the instruction (`tick`).
-  `get_subagent_result` (`view`) answers like for a local child, the final text opened from the kept outputs.
+- The state of each child comes from `remote_children` (`reconcile`); a child no longer listed is ended, and an
+  instruction whose turn had not ended yet gets its `subagent.finished` ping then, with its stable ping ID. Its
+  `session.output`, `session.hook` and `session.status` events reach this device through the inbox (`keep`, the
+  consumer of this area) and are kept as received, in the child's event order (`scope_seq`). The child's device marks
+  the start of each instruction's turn with a `session.status` event (`MARK`, `mark_accepted`); the first
+  `Stop`/`StopFailure` after that mark ends that instruction's turn (`turn_end_of`) and pings the parent
+  `subagent.finished` with the ping ID of the instruction (`tick`). `get_subagent_result` (`view`) answers like for a
+  local child, the final text opened from the kept outputs of that turn.
 
 **On the child's device** the hub lists the child with `parent_elsewhere` and its instructions not accepted yet
 (`child_prompts`). Their text is the parent's sealed `operation.params` event, which the inbox keeps
@@ -93,7 +97,14 @@ PARAMS_WAIT_S = 600.0
 """How long the device of a child placed for a parent on another device waits for the parent's `operation.params` of
 the request (the inbox normally has it within seconds; 600 s is the hub's own bound for a session that does not move,
 `agent_hub.failover.watchdog`): then it fails the child `agent_start_failed` (`ORPHAN_REASON`), which releases the
-hub's booking and fails the parent's `subagent.request`."""
+hub's booking and fails the parent's `subagent.request`. Its clock starts only once a pull after the first sight drained
+the workgroup's scope (`inbox.pull.Inbox.drained`), so a device that catches up on a long inbox never fails a child
+whose request is still on its way."""
+PARAMS_CEILING_S = 6 * PARAMS_WAIT_S
+"""The outer bound from the first sight of such a child, whether or not the scope ever drained: a scope that never
+drains - its store refuses every page (blocked), or the hub keeps answering `more` - would otherwise keep the child
+`requested`, the hub's booking held and the parent's request open for good. 3600 s is six times `PARAMS_WAIT_S`: room
+for a long catching-up before the 600 s wait, and short enough that the parent learns of the failure within the hour."""
 NOT_CHILD = "The session is no running subagent of this session."
 REFUSED = "The device of the subagent cannot hand the instruction over (the subagent ended, or its guest refused it)."
 START_FAILED = (
@@ -362,6 +373,8 @@ class Remote:
         self.first_pull: dict[str, int] = {}
         """The inbox's pull count when this device first saw such a child: its clock starts once a later pull drained
         the workgroup's scope (`inbox.pull.Inbox.drained`)."""
+        self.sighted: dict[str, float] = {}
+        """When this device first saw such a child (the start of `PARAMS_CEILING_S`)."""
         self.jobs: dict[str, tuple[bool, float]] = {}
         """The `jobs` last reported per child placed here and when (`report_jobs`)."""
 
@@ -571,8 +584,7 @@ class Remote:
         if first is None or found is None or found["type"] != REQUEST:
             await self._overdue(item)
             return
-        self.waiting.pop(item.session_id, None)
-        self.first_pull.pop(item.session_id, None)
+        self._forget(item.session_id)
         desired = item
         model = found.get("model_id")
         if isinstance(model, str) and model:
@@ -644,22 +656,33 @@ class Remote:
 
     async def _overdue(self, item: Desired) -> None:
         """A listed child whose request this device cannot take (not arrived, or not its parent's): after
-        `PARAMS_WAIT_S` since it first saw the child it fails it like a child it never started (`agent_start_failed`,
-        `controller.Subagents.orphan`), so nothing hangs: the hub releases the booking and the parent's request
-        fails."""
+        `PARAMS_WAIT_S` after a pull since its first sight drained the workgroup's scope, or after `PARAMS_CEILING_S`
+        since its first sight when the scope never drains, it fails it like a child it never started
+        (`agent_start_failed`, `controller.Subagents.orphan`), so nothing hangs: the hub releases the booking and the
+        parent's request fails."""
         from agent_runner.inbox.pull import inbox_for  # noqa: PLC0415 - the inbox discovers this area's consumer
 
+        now = self.env.clock()
+        sighted = self.sighted.setdefault(item.session_id, now)
         inbox = inbox_for(self.env.context)
         first = self.first_pull.setdefault(item.session_id, -1 if inbox is None else inbox.started)
-        if inbox is None or inbox.drained.get(item.wg_id, 0) <= first:
+        if now - sighted >= PARAMS_CEILING_S:
+            waited = PARAMS_CEILING_S  # the scope never drained: the outer bound ends the wait
+        elif inbox is None or inbox.drained.get(item.wg_id, 0) <= first:
             return  # the inbox has not reached the workgroup's head since the child was listed: the event may come
-        seen = self.waiting.setdefault(item.session_id, self.env.clock())
-        if self.env.clock() - seen < PARAMS_WAIT_S:
+        elif now - self.waiting.setdefault(item.session_id, now) < PARAMS_WAIT_S:
             return
-        self.waiting.pop(item.session_id, None)
-        self.first_pull.pop(item.session_id, None)
-        self.line(f"request_missing child_session_id={item.session_id} waited_s={PARAMS_WAIT_S:g}")
+        else:
+            waited = PARAMS_WAIT_S
+        self._forget(item.session_id)
+        self.line(f"request_missing child_session_id={item.session_id} waited_s={waited:g}")
         await self.c.orphan(item)
+
+    def _forget(self, child_id: str) -> None:
+        """Drop the clocks of a placed child whose request was taken or that was failed."""
+        self.waiting.pop(child_id, None)
+        self.first_pull.pop(child_id, None)
+        self.sighted.pop(child_id, None)
 
     async def _deliver(self, item: Desired, prompts: list[ChildPrompt]) -> None:
         parent_id = cast(str, item.parent_session_id)

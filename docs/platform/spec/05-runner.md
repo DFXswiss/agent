@@ -2593,16 +2593,22 @@ A new need of sessions is checked against this rule before a VM tool is offered 
   it as `runner.remote_child`, not as a session row, so nothing of the above reaches it there
   (`subagents/remote.py`): the request succeeds with `{session_id}` once the hub lists the child started, and fails
   (`upstream_error`, naming `agent_start_failed`) when it is listed `failed` or ended - the child's device fails a
-  placed child whose request event has not arrived after `PARAMS_WAIT_S` (600 s) with `agent_start_failed`, which also
-  ends its booking at the hub; `subagent.instruct` and `subagent.stop`
-  pass the same pre-check against the child's state at the hub (`remote_children`) and are routed through the hub
-  (outbox item `child_prompt`, step `routed`); an instruction succeeds once the hub lists it accepted by the child's
-  device, a stop once the hub lists the child `stopping` or ended; the child's `session.output`/`session.hook` events
-  come through the inbox, end its turns, ping the parent and answer `get_subagent_result` as above. The child's device
-  starts a child listed with `parent_elsewhere` from its listed request and hands over its listed instructions one per
-  turn with the parent's sender line, each read from the parent's `operation.params` and answered with step
-  `accepted`; from then on it is a child like any other there. It ends with its parent: the hub lists it `stopping`
-  when the parent ends.
+  placed child whose request event it cannot take with `agent_start_failed`, which also ends its booking at the hub:
+  `PARAMS_WAIT_S` (600 s) after a pull since it first saw the child drained the workgroup's inbox scope (no `more`, not
+  blocked), or at the latest `PARAMS_CEILING_S` (3600 s) after it first saw the child when that scope never drains;
+  `subagent.instruct` and `subagent.stop` pass the same pre-check against the child's state at the hub
+  (`remote_children`) and are routed through the hub (outbox item `child_prompt`, step `routed`); an instruction
+  succeeds once the hub lists it accepted by the child's device and fails with the code of a step `refused` of that
+  device (`remote_children[].refused`), a stop succeeds once the hub lists the child `stopping` or ended. The child's
+  `session.output`, `session.hook` and `session.status` events come through the inbox: the child's device marks the
+  start of each instruction's turn with a `session.status` event (`working`, reason `instruction_accepted`, its
+  `instruction_id`), and the first `Stop`/`StopFailure` after that mark in the child's event order ends that
+  instruction's turn, pings the parent and answers `get_subagent_result` as above; a child that ends before pings
+  the parent for its open instruction. The child's device starts a child listed with `parent_elsewhere` from its
+  listed request and hands over its listed instructions one per turn with the parent's sender line, each read from the
+  parent's `operation.params` and answered with step `accepted`, or with step `refused` and the code when the hand-over
+  fails for good (a retryable failure is tried again at the next reconcile); from then on it is a child like any other
+  there. It ends with its parent: the hub lists it `stopping` when the parent ends.
 
 ### 13.1 Rights profiles (KOR-51, ADR-094 §3)
 
