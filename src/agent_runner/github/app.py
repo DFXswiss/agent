@@ -354,9 +354,9 @@ class AppTokens:
         if not items:
             raise GitHubError("not_found", status=answer.status)  # the App is installed nowhere
         number = items[0].get("id") if isinstance(items[0], dict) else None
-        if not _positive(number):
+        if not isinstance(number, int) or not _positive(number):
             raise GitHubError("invalid_response", status=answer.status)
-        return int(number)  # type: ignore[arg-type]
+        return number
 
     async def grant(self, jwt: GitHubClient, app: App, scope: Scope, now: float) -> Grant:
         """An installation token for the scope (module docstring); the JWT client is only used when one must be
@@ -387,9 +387,9 @@ def _installation(answer: GitHubResponse) -> tuple[int, dict[str, Any]]:
     data = answer.data
     number = data.get("id") if isinstance(data, dict) else None
     permissions = data.get("permissions") if isinstance(data, dict) else None
-    if not _positive(number) or not isinstance(permissions, dict):
+    if not isinstance(number, int) or not _positive(number) or not isinstance(permissions, dict):
         raise GitHubError("invalid_response", status=answer.status)
-    return int(number), dict(permissions)  # type: ignore[arg-type]
+    return number, dict(permissions)
 
 
 ATTRIBUTE = "app_tokens"
