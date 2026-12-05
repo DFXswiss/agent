@@ -1,5 +1,5 @@
-// U-WEB-audit-filters: the filter state (URL query, hub query, time filter), rows, pages, the verification and the
-// event links of the audit view (06-web.md section 9.2, 03-api.md section 4.11).
+// U-WEB-audit-filters: the filter state (URL query and the hub's query with the time window), rows, pages, the
+// verification and the event links of the audit view (06-web.md section 9.2, 03-api.md section 4.11).
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
@@ -12,15 +12,12 @@ import {
   auditTarget,
   eventLink,
   filterQuery,
-  hubQuery,
-  inTime,
   agentMarker,
   isAuditRow,
   NO_FILTERS,
   parseAuditPage,
   parseFilters,
   parseVerify,
-  pastRange,
 } from '../../../src/core/monitoring/audit';
 import { HubError } from '../../../src/core/net/signedFetch';
 import { auditRow, DEV, iso, ORG, S1, T0, TASK, WG } from './fixtures';
@@ -64,32 +61,23 @@ describe('filter state', () => {
     expect(parseFilters(new URLSearchParams({ action: 'a'.repeat(97) })).action).toBeNull();
   });
 
-  it('writes the URL query and the hub query without the time filter', () => {
+  it('writes the URL query with the time window as header times', () => {
     const filters = { ...NO_FILTERS, action: 'log', task: TASK, from: T0, to: T0 + 1000 };
     expect(filterQuery(filters)).toBe(
       `action=log&task=${TASK}&from=${encodeURIComponent(iso(T0))}&to=${encodeURIComponent(iso(T0 + 1000))}`,
     );
     expect(parseFilters(new URLSearchParams(filterQuery(filters)))).toEqual(filters);
-    expect(hubQuery(filters)).toBe(`action=log&task=${TASK}`);
     expect(filterQuery(NO_FILTERS)).toBe('');
   });
 
-  it('builds the page requests', () => {
+  it('builds the page requests with every filter: the hub applies the time window (rule E-57)', () => {
     expect(auditTarget(ORG, NO_FILTERS, null)).toBe(`/v1/orgs/${ORG}/audit?limit=${AUDIT_PAGE}`);
     expect(auditTarget(ORG, { ...NO_FILTERS, wg: WG }, 'cursor')).toBe(
       `/v1/orgs/${ORG}/audit?wg=${WG}&limit=${AUDIT_PAGE}&before=cursor`,
     );
-  });
-
-  it('applies the time filter and knows when paging cannot reach it', () => {
-    const rows = [auditRow(3, T0 + 2000), auditRow(2, T0 + 1000), auditRow(1, T0)];
-    const filters = { ...NO_FILTERS, from: T0 + 1000, to: T0 + 1500 };
-    expect(rows.map((row) => inTime(row, filters))).toEqual([false, true, false]);
-    expect(rows.every((row) => inTime(row, NO_FILTERS))).toBe(true);
-    expect(pastRange(rows, filters)).toBe(true);
-    expect(pastRange(rows.slice(0, 2), filters)).toBe(false);
-    expect(pastRange([], filters)).toBe(false);
-    expect(pastRange(rows, NO_FILTERS)).toBe(false);
+    expect(auditTarget(ORG, { ...NO_FILTERS, from: T0, to: T0 + 999 }, null)).toBe(
+      `/v1/orgs/${ORG}/audit?from=${encodeURIComponent(iso(T0))}&to=${encodeURIComponent(iso(T0 + 999))}&limit=${AUDIT_PAGE}`,
+    );
   });
 });
 

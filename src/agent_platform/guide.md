@@ -814,6 +814,7 @@ agent-platform billing --org <org_id>                            # credit balanc
 agent-platform monitoring --org <org_id>
 agent-platform audit                                             # your user's security activity
 agent-platform audit --org <org_id> [--verify]                   # the org's audit log and its chain check
+agent-platform audit --org <org_id> --from 2026-12-01T00:00:00Z --to 2026-12-01T23:59:59.999Z   # a time window
 agent-platform passkey list
 agent-platform passkey remove --id <credential_id>
 agent-platform passkey add                                       # opens the settings page: your user adds it
@@ -827,6 +828,10 @@ agent-platform platform list
 agent-platform platform revoke --id <invite_id>
 agent-platform security                                          # checks the web build against its manifest
 ```
+
+`audit --from`/`--to` (ISO-8601 with a time zone, each optional, both inclusive) is a time window the hub applies,
+for the org audit and for your user's own: the rows you get are the ones the web's audit view shows for the same
+window.
 
 Claude subscriptions (rule E-31): each subscription has its own login on a platform device, is measured and renewed
 there and never comes to a computer of your user. `subscriptions add` answers the authorization link in `next`: your

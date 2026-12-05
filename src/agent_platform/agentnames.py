@@ -9,7 +9,8 @@ agent names, 06-web.md section 4.0a).
   never an older one (ADR-095 section 2, as titles in 06-web.md section 1). A title that is locked or does not verify
   is no title (the name is then derived from the empty title: `Agent`).
 - A main agent is shown as `<name> #<number>`; the audit prints its actor as "Main agent <name> #42 on behalf of
-  <person>" or "Subagent #42.1 of <name> #42 on behalf of <person>", "(no single person)" without a person.
+  <person>" or "Subagent #42.1 of <name> #42 on behalf of <person>", "(no single person)" without a person, with the
+  handles the hub sends in the audit page's `actors` (rule E-57; the tool builds none there).
 - `checked_name` is the client-side check of a new name as the web client runs it: white space at both ends removed,
   then 1-80 characters without any line break (also U+000B, U+000C, U+0085, U+2028 and U+2029).
 """
@@ -141,13 +142,17 @@ def handle(number: object, path: object = None) -> str | None:
     return f"#{number}" if not isinstance(path, str) else f"#{number}.{path}"
 
 
-def shown(name: AgentName, number: object) -> str | None:
-    """A main agent as people see it: `<name> #<number>` (the handle alone for an unverifiable name, the name alone
-    without a number)."""
-    found = handle(number)
+def labeled(name: AgentName, found: str | None) -> str | None:
+    """A main agent as people see it: `<name> <handle>` (the handle alone for an unverifiable name, the name alone
+    without a handle)."""
     if found is None:
         return name.name
     return found if name.name is None else f"{name.name} {found}"
+
+
+def shown(name: AgentName, number: object) -> str | None:
+    """A main agent of a task row as people see it: `<name> #<number>` (`labeled`)."""
+    return labeled(name, handle(number))
 
 
 def agent_fields(names: Mapping[str, AgentName], row: Mapping[str, Any]) -> dict[str, Any]:
@@ -162,10 +167,10 @@ def agent_fields(names: Mapping[str, AgentName], row: Mapping[str, Any]) -> dict
 
 
 def actor_text(kind: str, agent: Mapping[str, Any], main: str | None, person: str | None) -> str:
-    """The audit actor of a `main_agent`/`subagent` row (module docstring); `main` is the shown main agent."""
-    number = agent.get("number")
-    main_text = main if main is not None else str(handle(number))
+    """The audit actor of a `main_agent`/`subagent` row (module docstring) with the handles the hub computed
+    (`handle`, `main_handle` of `audit_agent`, rule E-57); `main` is the shown main agent (else its handle)."""
+    main_text = main if main is not None else str(agent["main_handle"])
     behalf = f"on behalf of {person}" if person is not None else "(no single person)"
     if kind == "main_agent":
         return f"Main agent {main_text} {behalf}"
-    return f"Subagent {handle(number, agent.get('agent_path'))} of {main_text} {behalf}"
+    return f"Subagent {agent['handle']} of {main_text} {behalf}"

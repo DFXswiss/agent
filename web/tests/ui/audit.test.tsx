@@ -2,6 +2,8 @@
 // targets, details and event links; the filters (URL state, validation, apply, reset, a URL from elsewhere), paging,
 // load and error states; the chain verification for admins only; the task tab with the task fixed – in jsdom against
 // the org world.
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { describe, expect, it } from 'vitest';
 import { fromLocalInput, localInput, MAX_ROWS, PAGE, WINDOW } from '../../src/ui/screens/audit/AuditView';
@@ -161,8 +163,10 @@ describe('audit view', () => {
     const { w, wg } = await world();
     w.client.on(`GET /v1/orgs/${w.org}/audit`, () => ({ rows: rowsOf(w, wg), next_before: null }));
     const { router } = mountScreen(w, `?from=${encodeURIComponent(iso(T0 + 6500))}`);
-    // the time filter is the client's: rows before `from` are not shown
-    await waitFor(() => expect(screen.getAllByTestId('audit.row').map((n) => n.dataset.seq)).toEqual(['9', '8', '7']));
+    // the hub applies the time window (rule E-57): the view sends it and shows the rows the hub answers
+    expect(await screen.findAllByTestId('audit.row')).toHaveLength(5);
+    const sent = new URL(w.client.of(`GET /v1/orgs/${w.org}/audit`)[0]!.target, 'http://x').searchParams;
+    expect(sent.get('from')).toBe(iso(T0 + 6500));
     expect((screen.getByTestId('audit.filter.from') as HTMLInputElement).value).toBe(localInput(T0 + 6000));
     const field = (name: string) => screen.getByTestId(`audit.filter.${name}`);
     fireEvent.change(field('action'), { target: { value: 'Not Valid' } });
@@ -190,9 +194,11 @@ describe('audit view', () => {
       session: SESSION,
       to: iso(T0 + 9999),
     });
-    const last = w.client.of(`GET /v1/orgs/${w.org}/audit`).at(-1)!;
-    expect(last.target).toContain('action=operation');
-    expect(last.target).not.toContain('to=');
+    await waitFor(() =>
+      expect(w.client.of(`GET /v1/orgs/${w.org}/audit`).at(-1)!.target).toContain('action=operation'),
+    );
+    const last = new URL(w.client.of(`GET /v1/orgs/${w.org}/audit`).at(-1)!.target, 'http://x').searchParams;
+    expect([last.get('from'), last.get('to')]).toEqual([null, iso(T0 + 9999)]);
     // a URL from elsewhere replaces the draft
     await act(async () => {
       await router.navigate(`/o/${w.org}/audit?action=log`);
@@ -282,25 +288,6 @@ describe('audit view', () => {
       expect(params.get('task')).toBeNull();
       expect(params.get('kinds')).toBe('task.meta');
     }
-  });
-
-  it('offers "Load more" while a time filter hides every loaded row', async () => {
-    const { w, wg } = await world();
-    let seq = 1000;
-    let inRange = false;
-    w.client.on(`GET /v1/orgs/${w.org}/audit`, () => {
-      seq -= 1;
-      const at = inRange ? T0 : T0 + 50_000;
-      return { rows: [auditRow(seq, at, { wg_id: wg })], next_before: `c${seq}` };
-    });
-    mountScreen(w, `?to=${encodeURIComponent(iso(T0 + 1000))}`);
-    const more = await screen.findByTestId('audit.more');
-    expect(screen.getByTestId('audit.empty')).toBeInTheDocument();
-    expect(screen.queryByTestId('audit.rows')).toBeNull();
-    inRange = true;
-    fireEvent.click(more);
-    expect(await screen.findAllByTestId('audit.row')).toHaveLength(1);
-    expect(screen.queryByTestId('audit.empty')).toBeNull();
   });
 
   it('marks rows written by an agent: the name of an own agent, else "by agent" (11-agent-access.md section 7)', async () => {
@@ -406,6 +393,27 @@ describe('agent actors (ADR-095 section 4)', () => {
   const OTHER = '01930000-0000-7000-8000-00000000e014';
   const UNREAD = '01930000-0000-7000-8000-00000000e015';
   const TASK3 = '01930000-0000-7000-8000-00000000c003';
+  const handles = (main: string, handle = main) => ({ handle, main_handle: main });
+
+  it('shows the handles of the shared fixture as the agent tool prints them (rule E-57)', async () => {
+    // contracts/fixtures/api/org-audit.response/valid/agent-handles.json: the hub test checks that the hub produces
+    // it, tests/platform/tool/test_mainagents.py prints the same texts from it
+    const file = join(
+      import.meta.dirname,
+      '../../../contracts/fixtures/api/org-audit.response/valid/agent-handles.json',
+    );
+    const fixture = JSON.parse(readFileSync(file, 'utf8')) as { rows: { seq: number; org_id: string }[] };
+    const { w } = await world();
+    w.client.on(`GET /v1/orgs/${w.org}/audit`, () => fixture);
+    mountScreen(w);
+    expect(await screen.findAllByTestId('audit.row')).toHaveLength(3);
+    const texts = fixture.rows.map((item) => within(row(item.seq)).getByTestId('audit.row.actor').textContent);
+    expect(texts).toEqual([
+      'Main agent #42 (no single person)',
+      'Subagent #42.1 of #42 (no single person)',
+      'Subagent #42.1.2 of #42 (no single person)',
+    ]);
+  });
 
   it('names the main agent and the subagent on behalf of a person, with the name when it is known', async () => {
     const { w, wg } = await world();
@@ -448,10 +456,10 @@ describe('agent actors (ADR-095 section 4)', () => {
       ],
       next_before: null,
       actors: {
-        [MAIN]: { task_id: TASK, number: 42, agent_path: null, parent_session_id: null },
-        [SUB]: { task_id: TASK, number: 42, agent_path: '1', parent_session_id: MAIN },
-        [OTHER]: { task_id: TASK2, number: 43, agent_path: null, parent_session_id: null },
-        [UNREAD]: { task_id: TASK3, number: 44, agent_path: null, parent_session_id: null },
+        [MAIN]: { task_id: TASK, number: 42, agent_path: null, parent_session_id: null, ...handles('#42') },
+        [SUB]: { task_id: TASK, number: 42, agent_path: '1', parent_session_id: MAIN, ...handles('#42', '#42.1') },
+        [OTHER]: { task_id: TASK2, number: 43, agent_path: null, parent_session_id: null, ...handles('#43') },
+        [UNREAD]: { task_id: TASK3, number: 44, agent_path: null, parent_session_id: null, ...handles('#44') },
       },
     }));
     mountScreen(w);
