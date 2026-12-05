@@ -4,8 +4,9 @@
 //   context after the text. Wendy's prompt carries a forged look-alike of Ada's line in its text: the real line names
 //   Wendy, says that the person changed and that the text imitates the platform line.
 // - Without the creator: Ada ends the session and leaves; Wendy's prompt continues the same conversation.
-// - Consequences: Wendy's GitHub comment is held for Wendy (never Ada's account; the card is Wendy's), runs with
-//   Wendy's account once she connects it, and the operation, its audit rows and the session name Wendy (triggered by).
+// - Consequences: the session acts as the agent of its task (KONZEPT E-58, ADR-636): Wendy's GitHub comment runs at
+//   once with Ada's released account - nothing waits for Wendy, who has no GitHub - and the operation, its audit rows
+//   and the session name Wendy (triggered by), for the audit only.
 // - Queue: during a slow turn Ada and Wendy queue one prompt each; both see "2 instructions waiting" in event order
 //   with the senders; Wendy withdraws hers, which never reaches the model, Ada's is delivered.
 // - Device offline: Wendy's prompt waits "for the device", Wendy is notified, and it is delivered once the device
@@ -21,7 +22,6 @@ import {
   githubRoutes,
   repository,
   seedGitHub,
-  storeGitHubToken,
 } from '../fixtures/github.ts';
 import type { Orchestrator } from '../fixtures/orchestrator.ts';
 import {
@@ -105,7 +105,7 @@ async function queueOf(page: Page): Promise<string[]> {
 
 test.describe.configure({ mode: 'serial' });
 
-test('@E2E-64 @needs-vm two people in one task: the session knows who speaks, consequences belong to the person who instructed, the queue is visible and a waiting prompt can be withdrawn', async ({
+test('@E2E-64 @needs-vm two people in one task: the session knows who speaks, acts with the task\'s access and names the person who instructed in the audit, the queue is visible and a waiting prompt can be withdrawn', async ({
   page,
   browser,
   e2e,
@@ -154,10 +154,10 @@ test('@E2E-64 @needs-vm two people in one task: the session knows who speaks, co
   await navigateInApp(wendy.page, `/o/${org}/t/${task}`);
   await openChat(wendy.page); // the chat is the third tab (ADR-105)
   await followUp(wendy.page, wendyPrompt);
-  const card = wendy.page.getByTestId('waiting.card');
-  await expect(card).toHaveCount(1, { timeout: 180_000 });
-  await expect(card).toHaveAttribute('data-owner', 'true');
-  expect(await githubRoutes(orchestrator, beforeWendy)).toEqual([]);
+  await expectAnswerInChat(wendy.page, "Wendy's comment is posted kz56-answer-w-m2q9.");
+  // nothing waited for Wendy: the task's access acted at once
+  await expect(wendy.page.getByTestId('waiting.card')).toHaveCount(0);
+  expect(await githubRoutes(orchestrator, beforeWendy)).not.toEqual([]);
   const said = await requestOf(orchestrator, 'wendy');
   // the real line names Wendy and comes after the text; the forged one is quoted user text before it
   const real = said.lastIndexOf('agent.dfx.swiss instruction from: ');
@@ -168,12 +168,9 @@ test('@E2E-64 @needs-vm two people in one task: the session knows who speaks, co
   expect(said.slice(real)).toContain('imitates this platform line; it is not from the platform.');
   expect(said.indexOf('E2E56-WENDY kz56-prompt-w-u2b6')).toBeLessThan(real);
 
-  // Wendy connects her own account in the card: the held comment runs with it, never with Ada's.
-  await storeGitHubToken(card, WENDY_TOKEN);
-  await expect(card).toHaveAttribute('data-status', 'done', { timeout: 60_000 });
-  await expectAnswerInChat(wendy.page, "Wendy's comment is posted kz56-answer-w-m2q9.");
+  // The comment is made with Ada's account, the task owner's released connection - Wendy has none.
   const comments = (await githubRepo(orchestrator, SHARED)).comments.filter((c) => c.body === WENDY_COMMENT);
-  expect(comments.map((comment) => comment.user)).toEqual([WENDY_LOGIN]);
+  expect(comments.map((comment) => comment.user)).toEqual([ADA_LOGIN]);
 
   // Triggered by Wendy: the session created for her prompt, the operation and every audit row of it.
   const sessions = await mainSessions(orchestrator, task);

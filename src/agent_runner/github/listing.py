@@ -1,11 +1,11 @@
 """`github.list_identities` (KOR-47, ADR-078 section 3; 03-api.md section 9; `contracts/ops/objects.json`
-`result_github_list_identities`): which GitHub identities the human the session works for may use in this task, which
-one applies now and which humans may be named as co-authors.
+`result_github_list_identities`): which GitHub identities the task may use, which one applies now and which humans may
+be named as co-authors.
 
-The human is the operation's acting user (`credentials.acting`, HOT-14); an operation without one is refused
-`github_not_connected` like every `github.*` type (the pipeline rejects it before).
+The human is the task owner (`credentials.acting.identity_user`, KONZEPT E-58, ADR-636), whoever started the turn; a
+session whose owner is not known is refused `identity_forbidden` (`acting.OWNER_UNKNOWN`).
 
-Pre-check (`check`, no connection needed, refuses only an operation without acting user): the acting user
+Pre-check (`check`, no connection needed, refuses only a session without a known owner): the task owner
 (`acting_user`) and the identity the resolution picks now (`identity.resolve`; its data, so the registration names
 it); none when nothing resolves or the hub cannot be asked.
 
@@ -13,16 +13,16 @@ Executor (`execute`; its only GitHub requests are the account checks of keyed re
 version, FIX-03):
 
 - `acting_user`, `current` (the identity of the pre-check, null when none);
-- `identities`: every identity the device knows that the acting user may use (`identity.usable`) and that opens with
-  a valid login (`credentials.acting`): the user's own primary record, the records named by the session's and task's
-  choice and by the workgroup's and organization's default, and every cached identity record. The records of the
-  acting user, the task organization and the operator organization (`identity.signer_owners`) are listed at the hub
-  on **every** call (`identity.keyed` with `listed`, FIX-03): before, an owner was listed only while nothing of it was
-  cached, so a record added later (a company account connected with a signing key) stayed missing until the owner's
-  `credentials` hint reached the device. `source` says why it is usable (`own`, `task_org`, `operator`), `signing`
-  whether its commits are signed: the body holds a signing key, or a record of the same GitHub account that the user
-  may use holds one whose token is that account's (FIX-02, `commit.account_signer`). In a private organization this
-  is the user's own records only (`identity.usable`, ADR-113);
+- `identities`: every identity the device knows that the task owner may use (`identity.usable`) and that opens with a
+  valid login (`credentials.acting`): the owner's own primary record while released to the workgroup, the records named
+  by the session's and task's choice and by the workgroup's and organization's default, and every cached identity
+  record. The records of the task owner, the task organization and the operator organization (`identity.signer_owners`)
+  are listed at the hub on **every** call (`identity.keyed` with `listed`, FIX-03): before, an owner was listed only
+  while nothing of it was cached, so a record added later (a company account connected with a signing key) stayed
+  missing until the owner's `credentials` hint reached the device. `source` says why it is usable (`own`, `task_org`,
+  `operator`), `signing` whether its commits are signed: the body holds a signing key, or a record of the same GitHub
+  account that the user may use holds one whose token is that account's (FIX-02, `commit.account_signer`). In a private
+  organization this is the user's own records only (`identity.usable`, ADR-113);
 - `co_authors`: every author of a delivered prompt of the task stored on this device (`acting.instructors`; the task
   owner through the prompt that created the task) whose own primary identity is no copy of the operator's account
   (`people.account`: login and account ID only, never the token), with its login.
@@ -52,9 +52,9 @@ MAX_ENTRIES = 100
 
 
 async def check(request: PrecheckRequest) -> PrecheckResult:
-    user = request.operation.actor_id
+    user = acting.identity_user(request.operation)
     if user is None:
-        raise CheckFailed("github_not_connected", message=acting.NO_ACTOR)
+        raise CheckFailed("identity_forbidden", message=acting.OWNER_UNKNOWN)
     try:
         found = await identity.resolve(request)
     except (CheckFailed, HubTransportError):
@@ -107,9 +107,9 @@ async def _named(ctx: OperationContext, user: str, identity_id: str, accounts: s
 
 
 async def execute(ctx: OperationContext) -> dict[str, Any]:
-    session, user = ctx.session, ctx.operation.actor_id
+    session, user = ctx.session, acting.identity_user(ctx.operation)
     if user is None:
-        raise OperationFailed("github_not_connected", message=acting.NO_ACTOR)
+        raise OperationFailed("identity_forbidden", message=acting.OWNER_UNKNOWN)
     current = ctx.data.get("github_identity")
     book = await identity.loaded(ctx.context)
     # FIX-03: every owner's list is read at the hub on each call, so a record added since the cache was filled is

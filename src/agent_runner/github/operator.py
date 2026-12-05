@@ -7,7 +7,8 @@ connection is never shared, so more than one is `config_invalid`, HOT-14). A `gi
 of the verified request header, so nobody can trigger it for another user - stores this token as the user's `github`
 credential at once with `source:"operator"` (`approved`, `device_flow.connect`); every other user keeps the device
 flow. Like every `github` credential, the stored token can be opened by the user (browser) and by the devices holding
-the user's `CK`, and operations use it only for that user's own instructions (`credentials.acting`, ADR-053). A
+the user's `CK`, and operations use it only in that user's own tasks; it needs no release, because it is the
+operator's account and no personal connection of the user (`credentials.acting`, ADR-053, ADR-636). A
 company `github.connect` of an admin for `OPERATOR_GITHUB_ORG` answers with this token as the organization's
 credential body (`for_org`, KOR-47, ADR-078 section 7); the organization's members use it as a company account.
 

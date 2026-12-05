@@ -1,6 +1,7 @@
 # ADR-110: Sessions query the DFX production database through the debug endpoint with the platform's operation `dfx.debug` – the owner's sealed debug sign-in, released to workgroups, used by the device itself, read only
 
-Status: Proposed (2026-11-27)
+Status: Proposed (2026-11-27); amended by [ADR-636](636-the-agent-acts-as-the-agent-of-its-task.md) (2026-12-05, [E-58](../KONZEPT.md#e-58) point 3A): the release
+to a workgroup suffices, every turn of the owner's task uses it, not only the owner's own instructions
 
 - [KONZEPT](../KONZEPT.md): [§10 Punkt 3](../KONZEPT.md#k-10-b3), [E-05](../KONZEPT.md#e-05), [E-19](../KONZEPT.md#e-19), [E-31](../KONZEPT.md#e-31)
 - Deviates from DESIGN.md: no
@@ -50,13 +51,11 @@ signature nor the address nor the token reaches a session, a VM, an event, a log
 
 ### 3. Who may use it (E-31, A15)
 A query uses the sign-in only when, at the pre-check and again at the execution:
-- the session belongs to a task of the sign-in's owner (`session.owner_id`), and the person whose instruction
-  started the turn is that owner (`operation.actor_id`): another writer of a shared task and a turn of unknown origin
-  use nobody's sign-in (`rights_denied`). A continuation the platform writes itself for an interrupted turn (HOT-28,
-  `credentials.acting`) acts for the person of the turn it continues while that person still writes in the session's
-  workgroup (`credentials.acting.still_acting`, ADR-070 addendum): a continuation of the owner's own turn counts as
-  the owner's instruction and uses the sign-in; a continuation of another person's turn, of a turn without a person,
-  or of an owner who no longer writes in the workgroup does not;
+- the session belongs to a task of the sign-in's owner (`session.owner_id`; `rights_denied` when the owner is not
+  known). Who started the turn plays no part (KONZEPT E-58 point 3A, ADR-636, which replaces the earlier rule that
+  only the owner's own instruction used the sign-in): a prompt of any writer of the task, a typed turn and a
+  continuation of the platform use the owner's released sign-in alike, and the release below is the owner's consent;
+  the person of the turn is named in the audit (`operation.actor_id`) only;
 - the owner's record verifies and opens on the device (`not_found` otherwise, naming the command that stores it);
 - its **sealed** release names the session's workgroup and the owner has explicit `read` or `write` access to that
   workgroup on the verified membership log now (`rights_denied` otherwise, naming the release command).

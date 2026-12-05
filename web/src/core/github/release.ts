@@ -1,0 +1,83 @@
+// The release of the user's own GitHub connection to workgroups (KONZEPT E-58 point 1B, ADR-636; twin of the agent
+// tool's `agent-platform credentials release-github`). The agent of a task acts with the task owner's own connection
+// only in the workgroups the owner released it to, like a mailbox (ADR-099 section 3); nothing released = it acts for
+// no task, and only company accounts enabled for the workgroup or the operator's account act there.
+//
+// - `releaseGithub`: the primary `github` record (`GET /v1/me/credentials/github`) is verified and opened like the
+//   settings section opens it (`connection.openGithubBody`), its release `use {wgs}` replaced (none: the body has no
+//   `use`) and the body sealed again under the newest own `CK` as the user (version + 1), `PUT
+//   /v1/me/credentials/github` with `expected_version`. The token is never asked for again and leaves this function
+//   only sealed. A version a device wrote meanwhile (`version_conflict`, `epoch_stale`) is opened and changed once
+//   more, never overwritten with the older body; a second conflict is `version_conflict`. No record is `not_found`.
+//   Afterwards the settings state is read again (`loadGithub`).
+import { bodyJson } from '../encoding/json';
+import { formatTime } from '../encoding/time';
+import { newHeader, sealCredential } from '../crypto/credential';
+import { listOwnKeys } from '../credentials/records';
+import { HubError } from '../net/signedFetch';
+import { isRecord } from '../registry';
+import { isUuid7 } from '../encoding/ids';
+import { RequestError, type RequestsContext } from '../requests/client';
+import { KIND, loadGithub, openGithubBody } from './connection';
+
+/** At most this many workgroups (`contracts/credentials/github.json` `use.wgs`). */
+export const MAX_GITHUB_WGS = 50;
+
+const CONCURRENT = new Set(['version_conflict', 'epoch_stale']);
+
+function refuse(code: string): never {
+  throw new RequestError(code);
+}
+
+/** The release as stored: distinct, sorted workgroup IDs (module comment). */
+export function releaseOf(wgs: readonly string[]): string[] {
+  const found = [...new Set(wgs)].sort();
+  if (found.length > MAX_GITHUB_WGS || !found.every((wg) => isUuid7(wg))) refuse('invalid_argument');
+  return found;
+}
+
+async function releaseOnce(context: RequestsContext, wgs: readonly string[]): Promise<boolean> {
+  const { userId, identity } = context.store.getState().me;
+  if (userId === null || identity === null) refuse('unauthorized');
+  let answer: unknown;
+  try {
+    answer = await context.client.request('GET', `/v1/me/credentials/${KIND}`);
+  } catch (error) {
+    if (error instanceof HubError && error.code === 'not_found') refuse('not_found');
+    throw error;
+  }
+  const { header, body } = await openGithubBody(context, isRecord(answer) ? answer.record : null);
+  const next: Record<string, unknown> = { ...body };
+  delete next.use;
+  if (wgs.length > 0) next.use = { wgs: [...wgs] };
+  const latest = (await listOwnKeys(context, userId, identity)).keys[0] ?? refuse('epoch_stale');
+  const version = header.version as number;
+  const record = await sealCredential(
+    latest.key,
+    newHeader({
+      id: header.id as string,
+      owner: userId,
+      kind: KIND,
+      version: version + 1,
+      epoch: latest.epoch,
+      author: userId,
+      ts: formatTime(context.now()),
+    }),
+    bodyJson(next),
+    identity.sig.privateKey,
+  );
+  try {
+    await context.client.request('PUT', `/v1/me/credentials/${KIND}`, { body: { record, expected_version: version } });
+    return true;
+  } catch (error) {
+    if (error instanceof HubError && CONCURRENT.has(error.code)) return false;
+    throw error;
+  }
+}
+
+/** Releases the own GitHub connection to exactly the workgroups `wgs` (none: to no workgroup); module comment. */
+export async function releaseGithub(context: RequestsContext, wgs: readonly string[]): Promise<void> {
+  const release = releaseOf(wgs);
+  if (!(await releaseOnce(context, release)) && !(await releaseOnce(context, release))) refuse('version_conflict');
+  await loadGithub(context);
+}

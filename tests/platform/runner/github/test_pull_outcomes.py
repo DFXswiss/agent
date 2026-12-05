@@ -22,6 +22,7 @@ from agent_runner.contexts.cache import Cache
 from agent_runner.contexts.env import ContextEnv
 from agent_runner.crypto import context as crypto
 from agent_runner.crypto.ids import uuid7
+from agent_runner.github import identity, ops
 from agent_runner.github.client import GitHubError
 from agent_runner.orgs.keys import load_scope_key
 from agent_runner.sync.http import HubRefusal, HubTransportError
@@ -265,9 +266,9 @@ def test_what_cannot_be_read_is_logged_and_tried_again(store_dsn: str, start_git
         assert any(f"pr_outcome_unread operation_id={missing} reason=github_not_found" in line for line in r.ok.lines)
         async with r.ok.env.pool.connection() as conn:
             await conn.execute("UPDATE runner.pr_outcome SET checked_at = NULL")
-            await conn.execute("UPDATE runner.session SET turn_actor = NULL WHERE id = %s", (sid,))
-        assert await outcomes.round(env) == 0  # nobody to read it for
-        assert any("reason=identity_github_not_connected" in line for line in r.ok.lines)
+            await conn.execute("UPDATE runner.session SET credential_owner = NULL WHERE id = %s", (sid,))
+        assert await outcomes.round(env) == 0  # no owner whose identities it may use (ADR-636)
+        assert any("reason=identity_identity_forbidden" in line for line in r.ok.lines)
         await r.ok.settings(["octo-org/second"])
         async with r.ok.env.pool.connection() as conn:
             await conn.execute("UPDATE runner.pr_outcome SET checked_at = NULL")
@@ -283,11 +284,11 @@ def test_what_cannot_be_read_is_logged_and_tried_again(store_dsn: str, start_git
     run10(store_dsn, github, tmp_path, body)
 
 
-def test_a_pull_request_of_a_person_who_left_is_read_for_nobody(
+def test_a_pull_request_of_an_owner_who_left_is_read_for_nobody(
     store_dsn: str, start_github: Any, tmp_path: Path
 ) -> None:
-    """The person who opened the pull request was removed from the organization: their connection is not used, the
-    read is `actor_gone` and GitHub is not asked."""
+    """The task owner (who also opened the pull request) was removed from the organization: the owner's connection is
+    not used, the read is `owner_gone` and GitHub is not asked (ADR-636)."""
     github = start_github(world=world())
     hub = Hub()
 
@@ -300,9 +301,33 @@ def test_a_pull_request_of_a_person_who_left_is_read_for_nobody(
         log.add("remove", "bob", subject=pid("alice"))
         await verify_world(r.ok.env)
         assert await outcomes.round(contexts(r, hub, tmp_path)) == 0
-        assert any("pr_outcome_unread" in line and "reason=actor_gone" in line for line in r.ok.lines)
+        assert any("pr_outcome_unread" in line and "reason=owner_gone" in line for line in r.ok.lines)
         assert reads(github) == 0
         assert hub.sent == []
+
+    run10(store_dsn, github, tmp_path, body)
+
+
+@pytest.mark.parametrize("failure", [HubTransportError("hub_unreachable"), ops.NotConnected()])
+def test_a_hub_away_or_an_identity_that_no_longer_opens_is_tried_again(
+    store_dsn: str, start_github: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, failure: Exception
+) -> None:
+    """The resolution needs the hub, and the resolved record must still open when the client is made: either failing
+    is `identity` and the read is tried again after `RECHECK` (no GitHub request)."""
+    github = start_github(world=world())
+
+    async def body(r: R10) -> None:
+        sid = await r.session()
+        await session_state(r, sid, "idle")
+        await opened(r, sid)
+
+        async def fails(*_args: Any) -> Any:
+            raise failure
+
+        monkeypatch.setattr(identity, "resolve", fails)
+        assert await outcomes.round(contexts(r, Hub(), tmp_path)) == 0
+        assert any("pr_outcome_unread" in line and "reason=identity " in line + " " for line in r.ok.lines)
+        assert reads(github) == 0
 
     run10(store_dsn, github, tmp_path, body)
 
@@ -374,7 +399,7 @@ def test_due_takes_the_oldest_checks_first_and_bounds_a_round() -> None:
     now = datetime(2026, 12, 1, 12, tzinfo=UTC)
 
     def pull(n: int, *, checked: datetime | None = None, outcome: str | None = None, busy: bool = False) -> Any:
-        return outcomes.Pull(f"op{n}", "s", "t", "w", REPO, n, None, outcome, None, checked, None, None, busy)
+        return outcomes.Pull(f"op{n}", "s", "t", "w", REPO, n, outcome, None, checked, None, None, busy)
 
     items = [
         pull(1, checked=now - timedelta(minutes=20)),

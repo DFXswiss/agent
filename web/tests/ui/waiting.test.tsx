@@ -119,6 +119,7 @@ const connected = (t: TaskWorld, createdAt: string) =>
       createdAt,
       version: 1,
       revocable: false,
+      wgs: [],
     }),
   );
 
@@ -144,6 +145,10 @@ describe('waiting card', () => {
     );
     expect(within(card).getByTestId('github.connect')).toHaveTextContent('Connect GitHub');
     expect(within(card).getByTestId('github.token')).toHaveTextContent('Use an existing token');
+    // a connect here is released to the task's workgroup (ADR-636): the card says so before anything is connected
+    expect(within(card).getByTestId('github.release-note')).toHaveTextContent(
+      "releases your own GitHub accounts to this task's workgroup",
+    );
     // the state was unknown: loaded once, nothing stored → no "connect again"
     await waitFor(() => expect(t.store.getState().github.status).toBe('disconnected'));
     expect(within(card).queryByTestId('waiting.reconnect')).toBeNull();
@@ -197,7 +202,7 @@ describe('waiting card', () => {
     expect(screen.getByTestId('waiting.other')).toHaveTextContent('Waiting for Ada to connect GitHub.');
   });
 
-  it('asks only the person who gave the instruction, never the owner for someone else (HOT-14)', async () => {
+  it('asks only its addressee, the task owner since ADR-636; others see whom it waits for', async () => {
     const t = await page({ member: true, owner: 'me' });
     // my task, but Ada asked for the operation: the card asks Ada, I only see whom it waits for
     put(t, entry(t, 'session.status', waiting({ for_user: t.ada.id })));
@@ -205,7 +210,7 @@ describe('waiting card', () => {
     expect(card).toHaveAttribute('data-owner', 'false');
     expect(within(card).queryByTestId('github.ways')).toBeNull();
     expect(within(card).getByTestId('waiting.other')).toHaveTextContent(
-      'Waiting for the person who gave the instruction to connect GitHub.',
+      'Waiting for the task owner to connect GitHub.',
     );
     // my own connection does not end it: the operation will run with Ada's, not mine
     connected(t, ago(0));

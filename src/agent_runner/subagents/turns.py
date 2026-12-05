@@ -115,6 +115,13 @@ def own_child(child: LocalSession | None, parent: LocalSession) -> LocalSession:
     return child
 
 
+def _passed_on(operation: Any) -> str | None:
+    """The person a child's instruction carries (the acting user of its turns): the person of the parent's turn, but
+    nobody when that turn was typed into the pane - its writer is a guess for the audit (ADR-636 point 5) and is not
+    passed on, so a child never names that person, e.g. as the first co-author of a commit."""
+    return None if getattr(operation, "actor_typed", False) else operation.actor_id
+
+
 class Turns:
     def __init__(self, controller: Any) -> None:
         self.c = controller
@@ -162,7 +169,7 @@ class Turns:
                 operation_id=operation.id,
                 child_id=child_id,
                 parent_id=parent_id,
-                actor_id=operation.actor_id,
+                actor_id=_passed_on(operation),
                 created_at=operation.created_at,
                 delivered_at=operation.created_at,
             )
@@ -177,7 +184,7 @@ class Turns:
                 operation_id=op.id,
                 child_id=child_id,
                 parent_id=parent.id,
-                actor_id=op.actor_id,
+                actor_id=_passed_on(op),
                 created_at=op.created_at,
             )
         while True:

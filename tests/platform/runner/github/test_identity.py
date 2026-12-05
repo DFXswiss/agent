@@ -20,6 +20,7 @@ from agent_runner.github.op_prechecks import PRECHECKS
 from agent_runner.operations.extensions import CheckFailed, PrecheckRequest, PrecheckResult
 from agent_runner.operations.settings import DEFAULTS
 from agent_runner.orgs.book import book_for
+from agent_runner.sync.http import HubRefusal, HubTransportError
 
 from ..credentials.identity_kit import (
     ORG_A,
@@ -32,7 +33,7 @@ from ..credentials.identity_kit import (
     session_of,
     two_orgs,
 )
-from ..credentials.kit import ALICE, BOB, Env, kit_env, make_record, pid
+from ..credentials.kit import ALICE, BOB, RELEASED_WG, Env, kit_env, make_record, pid
 from .conftest import OTHER_TOKEN, REPO, TOKEN, GitHub
 
 ZED = pid("zed")
@@ -49,13 +50,18 @@ def run(dsn: str, body: Body, github: GitHub | None = None, *, private: bool = F
     asyncio.run(main())
 
 
-def request_of(env: Env, actor: str | None = ALICE, params: dict[str, Any] | None = None, **kw: Any) -> PrecheckRequest:
+def request_of(
+    env: Env, actor: str | None = ALICE, params: dict[str, Any] | None = None, owner: str | None = None, **kw: Any
+) -> PrecheckRequest:
     session: Any = session_of(**kw)
-    return PrecheckRequest(env.context, operation_of(actor), session, DEFAULTS, params or {})
+    return PrecheckRequest(env.context, operation_of(actor, owner=owner), session, DEFAULTS, params or {})
 
 
-async def resolve(env: Env, params: dict[str, Any] | None = None, actor: str | None = ALICE) -> identity.Resolved:
-    return await identity.resolve(request_of(env, actor, params))
+async def resolve(
+    env: Env, params: dict[str, Any] | None = None, actor: str | None = ALICE, owner: str | None = None
+) -> identity.Resolved:
+    """The resolution for an operation of `actor`'s turn in a task of `owner` (default: the actor's own task)."""
+    return await identity.resolve(request_of(env, actor, params, owner))
 
 
 async def refused(env: Env, params: dict[str, Any] | None = None, actor: str | None = ALICE) -> str:
@@ -154,14 +160,18 @@ def test_the_resolution_takes_parameter_session_task_defaults_primary_operator_i
     run(store_dsn, body)
 
 
-def test_without_acting_user_nothing_is_resolved_and_the_hub_is_not_asked(store_dsn: str) -> None:
+def test_without_a_task_owner_nothing_is_resolved_and_the_hub_is_not_asked(store_dsn: str) -> None:
+    """ADR-636: the task owner names the identities; a session without a known owner resolves none. A turn without
+    a known person (a typed turn of nobody attached, prompts of two people) resolves the owner's identity as any."""
+
     async def body(env: Env, hub: IdentityHub) -> None:
         await legacy(env)  # the owner is connected
+        assert (await resolve(env, actor=None, owner=ALICE)).acting_user == ALICE
         await choose(env.pool, task_choice=pid("chosen"))
         asked = len(env.hub.requests)
         with pytest.raises(CheckFailed) as failed:
             await resolve(env, actor=None)
-        assert (failed.value.code, failed.value.message) == ("github_not_connected", acting.NO_ACTOR)
+        assert (failed.value.code, failed.value.message) == ("identity_forbidden", acting.OWNER_UNKNOWN)
         assert len(env.hub.requests) == asked
         assert hub.asked == []
 
@@ -170,7 +180,7 @@ def test_without_acting_user_nothing_is_resolved_and_the_hub_is_not_asked(store_
 
 def test_forged_choices_are_forbidden_and_missing_records_are_not_connected(store_dsn: str) -> None:
     async def body(env: Env, hub: IdentityHub) -> None:
-        await legacy(env)
+        await legacy(env, use=None)  # alice's primary record released nowhere: it covers no other own record
         await env.add_ck(owner=BOB)
         await env.add_ck(owner=ORG_A)
         await env.add_ck(owner=ORG_B)
@@ -179,14 +189,25 @@ def test_forged_choices_are_forbidden_and_missing_records_are_not_connected(stor
         org_z = hub.add(identity_body(login="z-org"), owner=ORG_Z, kind="org", author="zed")
         hub.refusals[org_z] = (403, {"error": "forbidden"})  # this device is no reader of org z
         by_member = hub.add(identity_body(), owner=ORG_A, kind="org", author="bob")
-        no_token = hub.add({"login": "octo-user", "user_id": 101}, owner=ALICE)
+        no_token = hub.add({"login": "octo-user", "user_id": 101, "use": {"wgs": [RELEASED_WG]}}, owner=ALICE)
+        unreleased = hub.add(identity_body(use=None), owner=ALICE)
         no_key = hub.add(identity_body(), owner=ALICE, epoch=2)
         for forged in (bobs, org_b, org_z):
             assert await refused(env, {"github_identity": forged}) == "identity_forbidden"
-        for missing in (pid("unknown"), by_member, no_token, no_key):
+        for missing in (pid("unknown"), by_member, no_key):
             assert await refused(env, {"github_identity": missing}) == "github_not_connected"
+        # an own record that opens is checked against the primary record's release before its body: unreleased here
+        assert await refused(env, {"github_identity": no_token}) == "identity_unavailable"
         hub.refusals[pid("unknown")] = (400, {"error": "request_invalid"})
         assert await refused(env, {"github_identity": pid("unknown")}) == "github_not_connected"
+        # the owner's own record chosen explicitly but not released to the workgroup: the remedy, not held (ADR-636)
+        with pytest.raises(CheckFailed) as not_released:
+            await resolve(env, {"github_identity": unreleased})
+        assert (not_released.value.code, not_released.value.message) == ("identity_unavailable", acting.NOT_RELEASED)
+        # once the primary record is released, the record without a token is no usable connection
+        env.hub.records[(ALICE, "github")] = make_record(identity_body(), owner=ALICE, author="alice", version=2)
+        await cache.fetch(env.context, ALICE, "github")
+        assert await refused(env, {"github_identity": no_token}) == "github_not_connected"
         # an explicit choice that is not usable is never replaced by a default or the own record
         await choose(env.pool, session_choice=bobs)
         assert await refused(env) == "identity_forbidden"
@@ -545,6 +566,39 @@ def test_identity_client_opens_exactly_the_resolved_record_for_the_acting_user(s
     run(store_dsn, body)
 
 
+@pytest.mark.parametrize(
+    ("failure", "expected"),
+    [
+        (cache.CredentialUnavailable(acting.NOT_RELEASED_REASON), ops.NotReleased),
+        (cache.CredentialUnavailable("missing"), ops.NotConnected),
+        (HubRefusal(403, "forbidden"), ops.NotConnected),
+        (HubTransportError("hub_unreachable"), GitHubError),
+    ],
+)
+def test_the_actor_client_names_why_the_owners_record_does_not_open(
+    monkeypatch: pytest.MonkeyPatch, failure: Exception, expected: type[Exception]
+) -> None:
+    """`ops.actor_client`: an unreleased record is `NotReleased` (ADR-636), a missing record or a refusal of the hub
+    `NotConnected`, a hub out of reach a retryable `GitHubError`."""
+
+    class Failing:
+        """`acting.opened` for a record that does not open: entering raises `failure`."""
+
+        async def __aenter__(self) -> dict[str, Any]:
+            raise failure
+
+        async def __aexit__(self, *_exc: object) -> None:
+            return None
+
+    monkeypatch.setattr(acting, "opened", lambda _context, _operation, _kind: Failing())
+
+    async def enter() -> None:
+        await ops.actor_client(SimpleNamespace(), operation_of()).__aenter__()
+
+    with pytest.raises(expected):
+        asyncio.run(enter())
+
+
 def test_a_resolved_record_that_goes_away_before_use_is_not_connected(store_dsn: str, github: GitHub) -> None:
     async def body(env: Env, hub: IdentityHub) -> None:
         gone = identity.Resolved(pid("gone"), ORG_A, "org", False, "task_org", ALICE)
@@ -623,7 +677,8 @@ def test_the_not_reader_message_names_the_explicit_confirmation_as_repair() -> N
     message = identity.NOT_READER
     assert '`agent-platform org catch-up --org <org_id> --trust "<org name>"`' in message
     assert "Settings > Connected agents > Organizations to confirm" in message
-    assert "also not your own as an admin" in message
+    assert "an admin's inherited read does not count" in message
+    assert message.startswith("The task owner's own GitHub connection")  # the owner's, whoever instructs (ADR-636)
     assert "rotate --force" not in message
     assert "use the agent tool once" not in message
 

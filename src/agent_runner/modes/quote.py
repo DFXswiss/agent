@@ -6,8 +6,10 @@ prompt that was accepted into this main session and whose verified author is the
 whose instruction started the turn, `credentials.acting`), and compares with white space collapsed and case folded
 (`fold`). The text is opened only into memory (`prompts.verify.open_text`), as when it was delivered. A child session
 has no instruction of a person (its prompts are its parent's instructions), a turn of several persons has no acting
-user, and a prompt that can no longer be opened (pruned, unreadable) proves nothing: each is `False`. Text from files,
-tool results, comments or the model's own idea never passes, because only the person's signed prompt is compared.
+user, a turn of text typed into the pane has no verified instruction text (`credentials.acting.typed_turn`; the typed
+text is stored nowhere, KONZEPT E-46 and E-58, ADR-636 - an older prompt of the same person would prove nothing about
+this turn), and a prompt that can no longer be opened (pruned, unreadable) proves nothing: each is `False`. Text from
+files, tool results, comments or the model's own idea never passes, because only the person's signed prompt is compared.
 """
 
 from __future__ import annotations
@@ -16,6 +18,7 @@ from typing import Any
 
 from psycopg import AsyncConnection
 
+from agent_runner.credentials import acting
 from agent_runner.prompts import queue
 from agent_runner.prompts.verify import PromptRefused, open_text
 from agent_runner.sessions.records import LocalSession
@@ -34,6 +37,8 @@ async def instructed(
     """Whether `quote` is part of the acting person's verified instruction of the current turn (module docstring)."""
     wanted = fold(quote)
     if session.depth > 0 or actor is None or len(wanted) < MIN_QUOTE:
+        return False
+    if await acting.typed_turn(conn, session.id):
         return False
     cursor = await conn.execute(
         "SELECT e.event_id::text FROM runner.prompt_event e JOIN runner.prompt_delivery d ON d.event_id = e.event_id"

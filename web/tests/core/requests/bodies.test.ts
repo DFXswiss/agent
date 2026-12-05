@@ -37,6 +37,10 @@ describe('validRequestBody', () => {
     expect(validRequestBody('github.connect', {}, true)).toBe(false);
     expect(validRequestBody('github.connect', { a: 1 }, false)).toBe(false);
     expect(validRequestBody('github.connect', { token: 'ghp_x' }, false)).toBe(true);
+    expect(validRequestBody('github.connect', { release_wg: '0190f000-0000-7000-8000-0000000000e1' }, false)).toBe(
+      true,
+    );
+    expect(validRequestBody('github.connect', { release_wg: 'default' }, false)).toBe(false);
     expect(validRequestBody('github.connect', { token: 'ghp_x' }, true)).toBe(false);
     expect(validRequestBody('github.connect', { token: '' }, false)).toBe(false);
     expect(validRequestBody('github.connect', { token: 'a b' }, false)).toBe(false);
@@ -181,6 +185,10 @@ describe('GitHub identities (KOR-47)', () => {
     expect(isGithubBody(BODY)).toBe(true);
     expect(isGithubBody({ ...BODY, source: 'operator', name: 'Octo Cat', signing_key: KEY })).toBe(true);
     expect(isGithubBody({ ...BODY, signing_key: { ...KEY, github_key_id: 9 } })).toBe(true);
+    // the owner's release to workgroups (ADR-636)
+    const wg = '01930001-0000-7000-8000-0000000000aa';
+    expect(isGithubBody({ ...BODY, use: { wgs: [wg] } })).toBe(true);
+    expect(isGithubBody({ ...BODY, use: { wgs: [] } })).toBe(true);
     for (const bad of [
       null,
       { ...BODY, extra: 1 },
@@ -197,6 +205,20 @@ describe('GitHub identities (KOR-47)', () => {
       { ...BODY, signing_key: { ...KEY, public: 'ssh-rsa AAAA' } },
       { ...BODY, signing_key: { ...KEY, github_key_id: 0 } },
       { ...BODY, signing_key: { ...KEY, extra: 1 } },
+      { ...BODY, use: 'all' },
+      { ...BODY, use: { wgs: ['01930001-0000-7000-8000-0000000000aa'], all: true } },
+      { ...BODY, use: { wgs: 'x' } },
+      { ...BODY, use: { wgs: ['no-uuid'] } },
+      { ...BODY, use: { wgs: ['01930001-0000-7000-8000-0000000000aa', '01930001-0000-7000-8000-0000000000aa'] } },
+      {
+        ...BODY,
+        use: {
+          wgs: Array.from(
+            { length: 51 },
+            (_, n) => `01930001-0000-7000-8000-0000000001${n.toString(16).padStart(2, '0')}`,
+          ),
+        },
+      },
     ]) {
       expect(isGithubBody(bad)).toBe(false);
     }

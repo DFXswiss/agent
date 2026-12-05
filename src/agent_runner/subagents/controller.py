@@ -45,8 +45,9 @@
   pings recently ended children again; the guest recognises the ID; of a full child the ID of its newest
   instruction, `turns.ping_id`); without one the end is logged.
 - **Reads** (`spawn_query`, the `platform.query` journal handler): every forwarded read of a tool with a provider is
-  answered by the registered `QueryTool` with the instructing human the journal handler captured when the read arrived
-  (ADR-089 section 1), recorded as `read.session.<tool>` audit (naming the workgroup read and that human,
+  answered by the registered `QueryTool` with the person of the turn the journal handler captured when the read arrived
+  (ADR-089 section 1; for the audit only, ADR-636), recorded as `read.session.<tool>` audit (naming the workgroup read
+  and that person,
   `read_wg_id`/`triggered_by`) and - when the tool checked the arguments - as `platform.read` event, then answered to
   the guest - once per pending call, at most `MAX_READS_PER_SESSION` at a time per session: a further read waits up to
   `PLACE_WAIT_S` for a place (a read with `wait_seconds` then waits that much less) and only then is refused
@@ -649,11 +650,9 @@ class Subagents:
             else:
                 checked: Mapping[str, Any] | None = None
                 try:
-                    reach, profile = await profile_check.read_profile(
-                        reader(self.env.db), session.id, session.parent_id
-                    )
+                    reach = await profile_check.reach(reader(self.env.db), session.id, session.parent_id)
                     asked = _shortened(arguments, waited)
-                    call = QueryCall(self.env.context, session, tool_name, asked, actor_id, reach, profile)
+                    call = QueryCall(self.env.context, session, tool_name, asked, actor_id, reach)
                     refused = profile_check.read_refusal(reach, tool_name, arguments)
                     outcome = refused if refused is not None else await self.tools[tool_name](call)
                 except Exception as exc:
@@ -758,10 +757,10 @@ class Subagents:
 
         The event's `ref` is the read target (04-crypto.md section 4.3: the hub refuses an empty one), the audited
         target ID - a UUID, as the header contract requires: the tools name checked IDs or scope IDs, else the session.
-        The audit detail also names the workgroup read (`read_wg_id`, null on the organization level) and the
-        instructing human (`triggered_by`, null when unknown; ADR-089 section 4). Written on the read lane
-        (`SessionEnv.read_transaction`, HOT-40): a read never waits for a connection of the writers; when the write
-        fails the read is answered all the same (`query_audit_failed`).
+        The audit detail also names the workgroup read (`read_wg_id`, null on the organization level) and the person of
+        the turn (`triggered_by`, null when unknown; ADR-089 section 4, for the audit only, ADR-636). Written on the
+        read lane (`SessionEnv.read_transaction`, HOT-40): a read never waits for a connection of the writers; when the
+        write fails the read is answered all the same (`query_audit_failed`).
         """
         at = self.env.at()
         target = outcome.target_id or session.id

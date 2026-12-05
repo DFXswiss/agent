@@ -528,7 +528,7 @@ describe('which account writes (ADR-113)', () => {
     const select = await screen.findByTestId('composer.identity');
     expect(within(select).getAllByRole('option')).toHaveLength(2); // Automatic and the own account
     expect(screen.getByTestId('composer.identity.private')).toHaveTextContent(
-      'always use the own GitHub account of the person who gives the instruction',
+      "always use the task owner's own GitHub account, where the owner released it to the workgroup",
     );
   });
 
@@ -723,7 +723,9 @@ describe('the identity of a task', () => {
 
   it('says in a private organization that the own account always acts', async () => {
     await taskPage({ github_identity: null }, { private: true });
-    expect(await screen.findByTestId('task.identity.private')).toHaveTextContent('always use the own GitHub account');
+    expect(await screen.findByTestId('task.identity.private')).toHaveTextContent(
+      "always use the task owner's own GitHub account",
+    );
     expect(screen.getByTestId('task.identity.own')).toBeVisible();
   });
 

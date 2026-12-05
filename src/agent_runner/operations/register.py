@@ -15,7 +15,7 @@ steps 4-5; 04-crypto.md sections 4.10 and 5.12; ADR-012).
   `invalid.type` (a guest-rejected request may name anything; the params event keeps the exact type);
 - `requested_at` of the journal record when it is a contract time, else the device time;
 - `triggered_by` (KOR-47, ADR-078 sections 2 and 6): the acting user stamped at the receipt (`operation.actor_id`,
-  `credentials.acting`, HOT-14); left out without one;
+  `credentials.acting`, HOT-14), for the audit only (KONZEPT E-58, ADR-636); left out without one;
 - `github_identity`: for `github.*` types the identity the pre-check resolved, for `subagent.request` the child
   session's identity of its parameter (`attribution`); left out without one;
 - `child_profile` (KOR-51, ADR-094 section 3): for `subagent.request` the profile its parameter `profile` names, as
@@ -26,7 +26,7 @@ steps 4-5; 04-crypto.md sections 4.10 and 5.12; ADR-012).
   sealed by this device. The hub's answer names the task (`request_task_id`, `Decision.request_task_id`).
 
 `attribution(context, session, operation, params)` runs after the pre-checks of every operation: for
-`subagent.request` with `github_identity`, the check that the acting user may use that identity
+`subagent.request` with `github_identity`, the check that the task (its owner, ADR-636) may use that identity
 (`github.identity.usable`; `identity_forbidden` otherwise, also when the hub refuses the record with `403`; a record
 that is gone or refused is `identity_unavailable`).
 
@@ -48,7 +48,7 @@ from typing import Any
 
 from psycopg import AsyncConnection
 
-from agent_runner.credentials import identities
+from agent_runner.credentials import acting, identities
 from agent_runner.credentials.cache import RecordRefused
 from agent_runner.crypto.errors import CryptoError
 from agent_runner.crypto.ids import uuid7
@@ -117,7 +117,7 @@ async def attribution(context: Any, session: Any, operation: Operation, params: 
     chosen = params.get("github_identity")
     if operation.type != "subagent.request" or chosen is None:
         return {}
-    user = operation.actor_id
+    user = acting.identity_user(operation)
     if user is None:
         raise identity.forbidden()
     try:

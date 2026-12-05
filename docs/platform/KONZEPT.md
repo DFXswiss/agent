@@ -1337,7 +1337,8 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   ein tippbares Terminal im Browser, Tasten wie Esc, Umschalt+Tab oder Pfeiltasten und Slash-Befehle sind jetzt
   erlaubt, entstehen aber erst, wenn der Auftraggeber sie beauftragt. Unberührt bleiben, weil sie eigene Regeln sind:
   wer in einen Task schreiben darf (Rechte), der signierte Nachweis, wer was über die Plattform geschrieben hat
-  (Prompts bleiben signierte Ereignisse, ein getippter Turn handelt für niemanden: keine persönlichen Zugangsdaten),
+  (Prompts bleiben signierte Ereignisse; geändert durch [E-58](#e-58): ein getippter Turn handelt wie jeder Turn als
+  Agent des Tasks, die tippende Person wird nur im Audit genannt),
   die Verschlüsselung gegenüber dem Hub und [E-46](#e-46) (nur Text: nichts von Bildschirm, Terminal oder Video wird
   aufgezeichnet oder gespeichert; die Live-Übertragung des Fensters von [E-56](#e-56) ist nach der Klarstellung vom
   2026-12-04 erlaubt).
@@ -1621,13 +1622,15 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   Klarstellung zu [E-46](#e-46) vom 2026-12-04** (verboten sind nur Aufzeichnen und Speichern): Die Bytes des Terminals gehen live und Ende-zu-Ende verschlüsselt zwischen
   dem `ssh` der Person und dem `sshd` der VM hin und her; gespeichert, aufgezeichnet oder protokolliert wird davon
   nichts (kein `pipe-pane`, kein Abgreifen der Verbindung durch die Plattform, nichts in Gast, Runner, Hub, Checkpoints, Sicherungen oder Web; zum Fenster auf dem Rechner der Person siehe den Nachtrag vom 2026-12-04), die
-  Session wird weiter in Textform protokolliert. Folgt [E-52](#e-52) (Tippen ins Terminal ist erlaubt; ein getippter
-  Turn handelt für niemanden) und [E-49](#e-49) (das Fenster ist das Agentenwerkzeug der Person: was die Person darf,
+  Session wird weiter in Textform protokolliert. Folgt [E-52](#e-52) (Tippen ins Terminal ist erlaubt; der getippte
+  Turn handelt seit [E-58](#e-58) als Agent des Tasks) und [E-49](#e-49) (das Fenster ist das Agentenwerkzeug der Person: was die Person darf,
   darf es), [E-50](#e-50) (die Schlüssel einer Verbindung entstehen für sie und vergehen mit ihr; nichts liegt nur auf
   einem Gerät) und [§10](#k-10) (die Person bekommt keine Shell in der VM, nur die Pane von Claude Code).
 - **Umsetzung:** gebaut – [ADR-544](adr/544-window-ssh-tmux-attach.md): Gerätanfrage `terminal.attach`, der Tunnel
   des Hubs (das Relais der VNC-Tunnel von [ADR-106](adr/106-vnc-when-a-human-is-needed.md)), je Verbindung ein
   `sshd -i` in der VM mit erzwungenem `tmux attach`, `window new` mit einer Hauptsession ohne ersten Prompt.
+  **Geändert durch [E-58](#e-58):** ein getippter Turn handelt nicht mehr für niemanden, sondern wie jeder Turn als
+  Agent des Tasks.
 - **Nachtrag 2026-12-04 – Bilder und Dateien ins Fenster:** Nachdem Claude Code in der Cloud einen ins Fenster
   gezogenen Bildschirmfoto-Pfad des Macs nicht öffnen konnte, wurde dem Auftraggeber erklärt: „Claude läuft nicht auf
   deinem Mac, sondern in der Cloud, und kann deshalb deine Bilder nicht sehen, wenn du sie ins Fenster ziehst ... Soll
@@ -1700,6 +1703,51 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
 - **Umsetzung:** gebaut – [ADR-655](adr/655-full-suite-after-review-1.md): Grund des Guards, Halt von
   `agent a38 run` und `agent a38 job` in `workvm_exec` und `test.run`, Halt der CI-Prüfungen eines Heads.
 
+<a id="e-58"></a>
+
+### E-58 – Der Agent einer Session handelt als Agent seines Tasks, nicht für die Person, die den Turn anstösst
+
+- **Datum:** 2026-12-04 (Entscheid der drei Freigabe-Fragen am 2026-12-05)
+- **Regel:** Der Agent einer Session handelt als Agent seines Tasks. Welche Plattformoperationen er nutzen darf
+  (GitHub, Postfächer, Testläufe und jede andere Operation) und mit welchen Verbindungen und Identitäten, folgt aus dem
+  Task, seiner Workgroup und seiner Organisation – nie aus der Person, deren Prompt oder getippter Text den Turn
+  angestossen hat, und nie „für niemanden“. Ein im Fenster getippter Turn, ein Prompt irgendeiner Person mit
+  Schreibrecht auf den Task und eine Fortsetzung, die die Plattform selbst startet, haben denselben Zugang. Die
+  anstossende Person wird nur noch im Audit genannt (bei einem getippten Turn die schreibend angehängte Person, deren
+  verifizierte SSH-Verbindung die Tasten trug). Tippen darf weiter nur, wer in den Task schreiben darf. Wo eine Regel
+  ohne Person das private Geheimnis einer Person anderen geben würde, gilt (Entscheid 2026-12-05):
+  1. **(1B) Persönliche GitHub-Verbindung:** Der Task handelt mit dem eigenen GitHub-Konto seines Besitzers nur, wenn
+     der Besitzer es für die Workgroup freigegeben hat (wie ein Postfach); ohne Freigabe handeln nur Firmenkonten der
+     Organisation bzw. das Betreiberkonto. Das persönliche Konto einer anderen Person nutzt ein Task nie.
+  2. **(2C) Lesen anderer Workgroups:** Eine Session liest nur ihre eigene Workgroup und die Ebene der Organisation.
+     Das gilt auch für die Prozessanalyse ([ADR-097](adr/097-process-analysis.md)): sie liest keine Kennzahlen
+     anderer Workgroups mehr; der Umfang „Organisation“ analysiert die Ebene der Organisation aus der Workgroup des
+     Tasks.
+  3. **(3A) DFX-Debug-Anmeldung:** Jeder Turn eines Tasks des Besitzers der Anmeldung darf sie nutzen; die Freigabe an
+     die Workgroup genügt.
+- **Wortlaut:** Im Fenster ([E-56](#e-56)) tippte der Auftraggeber Aufträge; Claude Code antwortete, die Plattform
+  lehne `github.checkout` und andere Operationen ab, weil „Deine Nachricht hat keinen bestätigten Absender“. Auf die
+  Frage, ob Getipptes als Text der angehängten Person zählen soll:
+  > ich verstehe nicht warum das nicht funktioniert, ein agent braucht doch zugriff auf diese dinge, das soll nicht auf mich begrenzt sein
+
+  Auf den Vorschlag, den getippten Turn der angehängten Person zuzurechnen:
+  > Nee, das verstehe ich immer noch nicht. Also wenn ich einen Agent habe, dann agiert er ja autonom. Der prüft irgendwelche Sachen, recherchiert, baut Commits, der baut das ja von sich aus. Da muss ich nichts prompten oder so.
+
+  > Ja, das ist komplett falsch. Also der Agent arbeitet als Agent und die Person, die die Session angestossen hat, ist egal. Das hast du falsch gebaut so.
+
+  Auf die Frage nach den drei Stellen, an denen ohne Person der Zugang einer Person an andere ginge (persönliche
+  GitHub-Verbindung, Lesen anderer Workgroups, DFX-Debug-Anmeldung), mit den Optionen und der Empfehlung „1B 2C 3A“:
+  > 1B 2C 3A. Bitte so umsetzen und den PR #636 fertigstellen.
+- **Bezug:** **ändert [E-52](#e-52)** („ein getippter Turn handelt für niemanden: keine persönlichen Zugangsdaten“)
+  und den gleichen Satz in [E-56](#e-56); **entscheidet [A11](#a-11)** (Lesen über Workgroups: Besitzer **und**
+  anweisende Person – jetzt nur die eigene Workgroup) und **ersetzt den GitHub-Satz von [A15](#a-15)** („GitHub-Aktionen
+  laufen nur mit Identitäten, die der Anweisende nutzen darf“); die Folgen einer Anweisung gehören dem Menschen nur
+  noch im Audit („ausgelöst durch“). Ändert die darauf beruhenden Teile von ADR-070 (persönliche Verbindung des
+  Anweisenden), ADR-078 Abschnitt 2, ADR-083, ADR-089, ADR-097 Abschnitt 7, ADR-110 Abschnitt 3, ADR-484 und ADR-544.
+  Unverändert: wer in einen Task schreiben darf, der signierte Nachweis der Prompts über die Plattform,
+  [E-46](#e-46) (nichts vom Terminal wird gespeichert).
+- **Umsetzung:** gebaut – [ADR-636](adr/636-the-agent-acts-as-the-agent-of-its-task.md).
+
 ## Teil C – Auslegungen, bis der Auftraggeber anders entscheidet
 
 **Dies sind Auslegungen, keine Entscheide des Auftraggebers.** Sie lösen Widersprüche zwischen Konzept und Regeln und
@@ -1754,7 +1802,8 @@ anders entscheidet; dahinter steht die Rangfolge (die jüngere ausdrückliche Au
 <a id="a-11"></a>
 - **A11 – Lesen über Workgroups:** Eine Session liest so weit, wie **sowohl** der Besitzer der Aufgabe **als auch**
   der Mensch lesen darf, dessen Anweisung sie gerade bearbeitet ([§8 Punkt 5](#k-8-b5), [Idee 43](#k-idee-43)).
-  Fremde Workgroups ohne Recht bleiben unsichtbar („Keine pauschale Einsicht in fremde Workgroups“).
+  Fremde Workgroups ohne Recht bleiben unsichtbar („Keine pauschale Einsicht in fremde Workgroups“). Entschieden durch
+  [E-58](#e-58) (2026-12-05, Punkt 2C): Eine Session liest nur ihre eigene Workgroup und die Ebene der Organisation.
 <a id="a-12"></a>
 - **A12 – Support:** „DFX-Support“ ([Idee 29](#k-idee-29)) sind Menschen mit einer Plattformrolle – ein eigener
   Prinzipal, der eine Workgroup nur nach deren Freigabe liest oder schreibt. Das Ausführungsgerät ist Technik, kein
@@ -1770,7 +1819,9 @@ anders entscheidet; dahinter steht die Rangfolge (die jüngere ausdrückliche Au
 - **A15 – Gemeinsame Sessions:** Jede Anweisung trägt den verifizierten Menschen, der sie gegeben hat, und ihre
   Folgen gehören ihm: Jede Operation daraus nennt ihn im Audit („ausgelöst durch“), der Verbrauch wird weiter der
   Organization belastet ([Idee 36](#k-idee-36), [Idee 37](#k-idee-37)). GitHub-Aktionen laufen nur mit
-  Identitäten, die der Anweisende nutzen darf ([§9 Punkt 3](#k-9-b3)).
+  Identitäten, die der Anweisende nutzen darf ([§9 Punkt 3](#k-9-b3)). Entschieden durch [E-58](#e-58): der Agent
+  handelt als Agent seines Tasks; GitHub-Aktionen laufen mit den Identitäten des Tasks und mit dem freigegebenen
+  eigenen Konto seines Besitzers, der anweisende Mensch wird nur im Audit genannt.
 <a id="a-16"></a>
 - **A16 – Mittelbare Ausführung:** Workflow-Dateien im Ziel-Repository werden nicht gesperrt; ein Workflow läuft mit
   den Rechten, die der verbundene GitHub-Account dort hat ([E-08](#e-08), [E-11](#e-11), [§9 Punkt 5](#k-9-b5)).

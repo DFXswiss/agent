@@ -60,31 +60,31 @@ KEEP = frozenset({"not_found", "conflict", "unprocessable"})
 MESSAGES = {
     "no_forks": (
         "The GitHub account {login} may only read {repo} (its rights there: {rights}), has no fork of it, and {repo}"
-        " does not allow forks, so the platform can write neither to it nor through a fork. Next step for the person"
-        " who gave this instruction: ask an owner of {repo} to give {login} write access or to allow forks ({url}),"
+        " does not allow forks, so the platform can write neither to it nor through a fork. Next step for the task"
+        " owner: ask an owner of {repo} to give {login} write access or to allow forks ({url}),"
         " then request the operation again."
     ),
     "fork_refused": (
         "The GitHub account {login} may only read {repo} (its rights there: {rights}), and GitHub refused to create a"
-        " fork of it for {login}. Next step for the person who gave this instruction: ask an owner of {repo} to give"
+        " fork of it for {login}. Next step for the task owner: ask an owner of {repo} to give"
         " {login} write access or to allow forks ({url}), then request the operation again."
     ),
     "fork_read_only": (
         "The GitHub account {login} may only read {repo} (its rights there: {rights}), and the connection may not write"
-        " its fork {fork} either. Next step for the person who gave this instruction: give the GitHub connection write"
+        " its fork {fork} either. Next step for the task owner: give the GitHub connection write"
         " access to {fork}, or ask an owner of {repo} to give {login} write access ({url}), then request the operation"
         " again."
     ),
     "fork_unreachable": (
         "The GitHub account {login} may only read {repo} (its rights there: {rights}), so the platform writes through"
         " its fork {fork}, and the GitHub connection cannot read that fork (GitHub's answer: {status}). Next step for"
-        " the person who gave this instruction: give the GitHub connection access to {fork} ({fork_url}), then request"
+        " the task owner: give the GitHub connection access to {fork} ({fork_url}), then request"
         " the operation again."
     ),
     "lookup_failed": (
         "The GitHub account {login} may only read {repo} (its rights there: {rights}), so the platform writes through"
         " its fork, and the search for that fork failed (GitHub's answer to {request}: {status}). Next step: request"
-        " the operation again; if it fails the same way, the person who gave this instruction checks the forks of"
+        " the operation again; if it fails the same way, the task owner checks the forks of"
         " {repo} ({url}/forks) and reports this message to the maintainers of the platform."
     ),
 }

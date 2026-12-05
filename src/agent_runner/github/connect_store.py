@@ -16,8 +16,12 @@ request, and returns the record ID of the identity it filled:
   expected_version: 0, request_id}`.
 
 A reconnect of the same GitHub account (`user_id`) without a new signing key carries the replaced version's
-`signing_key` over (it stays registered at GitHub and usable); a body with a new key replaces it, another account
-takes nothing over, and a version that does not verify or open on this device carries nothing.
+`signing_key` over (it stays registered at GitHub and usable); a body with a new key replaces it. Another account
+takes nothing over, and a version that does not verify or open on this device carries nothing. The owner's release to
+workgroups (`use`, ADR-636) lives on the primary record only (it covers every own record, `credentials.acting`): a
+write of the primary record carries it over for the same account, and `release_wg` (a connection made for an operation
+that waits for it) is added to it, so it acts in that task's workgroup at once (`_release`, at most `MAX_RELEASE`
+workgroups, the bound of `contracts/credentials/github.json`). A further record never stores a `use`.
 
 An identity record is sealed like `cache.put` seals the primary one: under the newest `CK` epoch of `U` this device
 holds (`key_missing` without one), author this device, version = current + 1; `409 version_conflict` reads the
@@ -48,6 +52,7 @@ from agent_runner.sync.http import HubRefusal, HubTransportError
 from agent_runner.sync.runtime import SyncRuntime
 
 KIND = "github"
+MAX_RELEASE = 50
 
 
 def _target(identity_id: str) -> str:
@@ -115,14 +120,17 @@ async def _opened_identity(flow: Flow, record: object) -> dict[str, Any] | None:
     return body if isinstance(body, dict) else None
 
 
-def _carry(body: dict[str, Any], previous: Mapping[str, Any] | None) -> None:
-    """A reconnect of the same GitHub account without a new signing key keeps the previous version's key (it stays
-    registered at GitHub); a body with a new key, or another account, takes nothing over."""
-    if "signing_key" in body or previous is None or previous.get("user_id") != body["user_id"]:
+def _carry(body: dict[str, Any], previous: Mapping[str, Any] | None, *, primary: bool) -> None:
+    """A reconnect of the same GitHub account keeps the previous version's signing key unless the body brings a new
+    one (it stays registered at GitHub), and - for the primary record - the owner's release (`use`, ADR-636); another
+    account takes nothing over. A further record never keeps a `use` (module docstring)."""
+    body.pop("use", None)
+    if previous is None or previous.get("user_id") != body["user_id"]:
         return
-    key = previous.get("signing_key")
-    if key is not None:
-        body["signing_key"] = key
+    for field in ("signing_key", "use") if primary else ("signing_key",):
+        kept = previous.get(field)
+        if field not in body and kept is not None:
+            body[field] = kept
 
 
 async def _key(flow: Flow, sync: SyncRuntime) -> tuple[int, bytes]:
@@ -188,11 +196,11 @@ async def _put_primary(flow: Flow, body: Mapping[str, object]) -> str:
 
 
 async def _primary_body(flow: Flow) -> dict[str, Any] | None:
-    """`user_id` and `signing_key` of the user's primary record, None when it cannot be read or opened."""
+    """`user_id`, `signing_key` and `use` of the user's primary record, None when it cannot be read or opened."""
     try:
         await _again(flow, lambda: cache.fetch(flow.context, flow.user, KIND), "read")
         async with cache.opened(flow.context, flow.user, KIND) as opened:
-            return {key: opened[key] for key in ("user_id", "signing_key") if key in opened}
+            return {key: opened[key] for key in ("user_id", "signing_key", "use") if key in opened}
     except (RecordRefused, CredentialUnavailable):
         return None
 
@@ -202,27 +210,52 @@ def _account(previous: Mapping[str, Any] | None) -> int | None:
     return found if isinstance(found, int) and not isinstance(found, bool) else None
 
 
-async def store(flow: Flow, body: dict[str, Any], identity_id: str | None, *, replace_primary: bool = False) -> str:
+def _release(body: dict[str, Any], release_wg: str | None) -> None:
+    """Add `release_wg` to the body's release (`use.wgs`, ADR-636): the connection made for a waiting operation acts
+    in that task's workgroup at once. The release keeps at most `MAX_RELEASE` workgroups; one beyond is not added."""
+    if release_wg is None:
+        return
+    use = body.get("use")
+    wgs = [wg for wg in use.get("wgs", []) if isinstance(wg, str)] if isinstance(use, dict) else []
+    if release_wg not in wgs and len(wgs) < MAX_RELEASE:
+        wgs.append(release_wg)
+    body["use"] = {"wgs": sorted(wgs)}  # never empty: it holds release_wg or MAX_RELEASE others
+
+
+async def store(
+    flow: Flow,
+    body: dict[str, Any],
+    identity_id: str | None,
+    *,
+    replace_primary: bool = False,
+    release_wg: str | None = None,
+) -> str:
     """Store `body` for the requesting user (module docstring); the record ID of the identity. `replace_primary`
     (the operator's copy for a user of `OPERATOR_GITHUB_USERS`) always writes the primary record, as before KOR-47.
-    The signing key of the version replaced is carried over into `body` (`_carry`)."""
+    The signing key of the version replaced is carried over into `body` (`_carry`); a write of the primary record also
+    keeps its release and adds `release_wg` to it (`_release`), a further record stores none (module docstring)."""
     primary_version, primary_id = await _again(flow, lambda: cache.current_slot(flow.context, flow.user, KIND), "read")
     if identity_id is not None:
         if primary_version > 0 and identity_id == primary_id:
-            _carry(body, await _primary_body(flow))
+            _carry(body, await _primary_body(flow), primary=True)
+            _release(body, release_wg)
             return await _put_primary(flow, body)
         found = await identity_record(flow, identity_id)
         if found is None:
             raise CredentialUnavailable("missing")
-        _carry(body, await _opened_identity(flow, found[1]))
+        _carry(body, await _opened_identity(flow, found[1]), primary=False)
         await put_identity(flow, identity_id, body, found[0])
         return identity_id
     if primary_version == 0:
+        _carry(body, None, primary=True)
+        _release(body, release_wg)
         return await _put_primary(flow, body)
     previous = await _primary_body(flow)
     if replace_primary or _account(previous) in (None, body["user_id"]):
-        _carry(body, previous)
+        _carry(body, previous, primary=True)
+        _release(body, release_wg)
         return await _put_primary(flow, body)
     created = uuid7()
+    _carry(body, None, primary=False)
     await put_identity(flow, created, body, 0)
     return created

@@ -577,13 +577,18 @@ def connected_company(account: Account, args: Any, found: dict[str, Any]) -> dic
 
 def connect_body(args: Any) -> dict[str, Any]:
     """The `github.connect` request options: the company account's organization, the own record to reconnect (a
-    company record is chosen by this client, not by the device) and the signing key."""
+    company record is chosen by this client, not by the device), the signing key and the workgroup the stored own
+    connection is released to as well (`release_wg`, ADR-636; not for a company account)."""
     body: dict[str, Any] = {}
     identity = None if args.identity is None else uuid_argument(args.identity)
+    release = getattr(args, "release_wg", None)
     if args.org is not None:
         body["org_id"] = uuid_argument(args.org)
-    elif identity is not None:
-        body["identity_id"] = identity
+    else:
+        if identity is not None:
+            body["identity_id"] = identity
+        if release is not None:
+            body["release_wg"] = uuid_argument(release)
     if args.signing_key:
         body["signing_key"] = True
     return body
