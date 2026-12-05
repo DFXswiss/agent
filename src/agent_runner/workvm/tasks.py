@@ -6,8 +6,10 @@ idle pass of the platform browser sessions (`browser_idle`) and of the work VMs 
 slot back), the pressure pass (idle work VMs give way while the host's really free memory is below the reserve,
 ADR-364), the slot pass (the slots against the instances Lima lists and the sessions, ADR-059 addendum 4), the sweep
 of failed deletions and orphan instances, and the warm pool refill. A volume of the slot homes that does not hang at
-its mount point is logged at the start (`volume_missing`, HOT-25); no work VM is offered until it does. The task ends
-at once on a device without work VMs."""
+its mount point is logged at the start (`volume_missing`, HOT-25); no work VM is offered until it does. Every round
+first looks at the volume (`volume_pass`: mounted back when it was unmounted, the alarm while it stays away), and no
+pass that stops or deletes VMs (slot pass, reconciliation, idle pass, pressure pass, sweep) changes anything while it is
+away (`WorkVms._volume_away`). The task ends at once on a device without work VMs."""
 
 from __future__ import annotations
 
@@ -64,6 +66,7 @@ async def run_workvm(context: Any) -> None:
             await _round(workvms, "reconcile", workvms.reconcile(await workvms.left_over()))
             if _reconciled(workvms):  # the pass runs no more: its alarm, if any, ends with it
                 workvms.alarm.clear("reconcile")
+        await _round(workvms, "volume_pass", workvms.volume_pass())
         await _round(workvms, "guard_pass", workvms.guard_pass())
         await _round(workvms, "browser_idle_pass", browsers.idle_pass())
         await _round(workvms, "idle_pass", workvms.idle_pass())

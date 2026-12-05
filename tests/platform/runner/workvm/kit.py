@@ -428,6 +428,8 @@ class World:
     emit_error: Exception | None = None
     now: datetime = START
     boundary: bool = True
+    volume: bool = True
+    """`Deps.volume_ok`: the volume of the slot homes hangs at its mount point."""
     holds: bool | None = None
     """`Deps.boundary_holds` (None: not given, `boundary` decides for the running VMs too)."""
     free_mib: int = 1_000_000
@@ -491,6 +493,9 @@ class World:
         async def boundary_holds() -> bool:
             return bool(world.holds)
 
+        async def volume_ok() -> bool:
+            return world.volume
+
         async def free_memory_mib() -> int:
             return world.free_mib
 
@@ -521,6 +526,7 @@ class World:
             base_for=base_for,
             boundary_ok=boundary_ok,
             boundary_holds=None if self.holds is None else boundary_holds,
+            volume_ok=volume_ok,
             free_memory_mib=free_memory_mib,
             log=self.logs.append,
             sleep=sleep,

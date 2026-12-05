@@ -256,7 +256,9 @@ def test_install_creates_everything(fake: FakeMachine, cli: Callable[..., tuple[
     assert (accounts.DSCL, ".", "-create", f"{DS_USERS}/wvm00", "UniqueID", "602") in fake.calls
     assert (accounts.DSCL, ".", "-create", f"{DS_USERS}/wvm01", "UniqueID", "603") in fake.calls
     assert fake.files[accounts.WRAPPER_PATH] == (accounts.wrapper_script(["wvm00", "wvm01"]), 0o755)
-    assert fake.files[accounts.SUDOERS_PATH] == (accounts.sudoers("runner", ["wvm00", "wvm01"]), 0o440)
+    # the daemon may mount the volume back by its UUID (bug of 2026-12-04)
+    rule = accounts.sudoers("runner", ["wvm00", "wvm01"], volume_commands=volume.daemon_commands(VOLUME_UUID))
+    assert fake.files[accounts.SUDOERS_PATH] == (rule, 0o440)
     slots = [firewall.Slot(0, "wvm00", 602, 47200), firewall.Slot(1, "wvm01", 603, 47201)]
     assert fake.files[firewall.ANCHOR_PATH] == (firewall.render(slots, None, 500), 0o644)
     assert fake.files[firewall.WATCH_PATH][1] == 0o755

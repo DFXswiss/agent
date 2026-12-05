@@ -23,7 +23,7 @@ time, lifetime, capacity, monitoring; (c) browser and web search; (d) web views,
 | Type | Params | Result | Dedupe |
 |---|---|---|---|
 | `workvm.request` | `{size?: "standard"\|"large"\|"xlarge", scope?: "task"\|"session", command?, cwd?}` | `{workvm_id, state, scope, size, cpus, memory_mib, disk_gib, created, ready_ms, resources?}` | none (idempotent: an existing VM of the scope that is large enough is returned with `created:false`) |
-| `workvm.release` | `{scope?: "task"\|"session"}` | `{released, workvm_id?}` | none (idempotent: nothing to release is `released:false`) |
+| `workvm.release` | `{scope?: "task"\|"session"}` | `{released, workvm_id?, in_use?}` | none (idempotent: nothing to release is `released:false`) |
 | `test.run` (KOR-43, §12) | `{kind, command, cwd?, timeout_seconds?, size?}` | `{run_id, state, exit_code, duration_ms, ready_ms, summary, log, tail, reason, resources?}` (`resources` is absent only for a run an older runner began and this one ended after a restart, and for a guest before 0.25.0) | none at the hub; the runner joins a run of the same session on the same workspace while it runs (§12) |
 | `browser.open` / `browser.close` (KOR-44, §13) | `{url?, idle_seconds?}` / `{}` | `{browser_id, created, state, workvm_id, ready_ms, idle_seconds, url, title}` / `{closed, browser_id, actions, reason}` | none (idempotent per session, §13.1) |
 
@@ -45,7 +45,15 @@ time, lifetime, capacity, monitoring; (c) browser and web search; (d) web views,
 - Capacity (§7): when the VM does not fit now the executor waits in a FIFO queue up to
   `WORKVM_QUEUE_SECONDS` (default 900 s; the MCP call answers `pending` after 20 s, the `operation.finished` ping
   follows); then `timeout` (`retryable:true`).
-- `workvm.release` deletes the VM (`limactl delete -f`), its jobs and its mirror.
+- `workvm.release` deletes the VM (`limactl delete -f`), its jobs and its mirror. A subagent's release reaches only
+  its own `session` VM, whatever `scope` it names (it never works in the task VM). The task VM stays while another
+  session holds it - a job of another live session, a tool call in progress, or a job the runner did not start
+  (one from before its restart) while another live main session of the task exists; checked under the VM's lock -
+  and the answer is `{released: false, workvm_id, in_use: true}` (log `runner.workvm release_refused ...
+  cause=in_use holders=<n>`); a guest without the change `WORKVM-RELEASE-IN-USE` gets it without `in_use`. A job still
+  running when its VM is deleted or stopped ends
+  `lost`; its `workvm_output` / `workvm_kill` answer `not_found` naming the VM, the reason and, for a release, the
+  releasing session (log `runner.workvm job_lost job_id= workvm_id= action= reason= [by=]`).
 - Audit: the operation record itself (`op.registered`, transitions) – request, release; the runner adds the hub
   transition reason `workvm.deleted` when it deletes a VM on its own (task closed, orphan).
 
@@ -305,8 +313,20 @@ state file while it waits and asks systemd once, for its answer.
   hangs elsewhere, mounts it back (`diskutil mount -mountPoint`); it never adds a second volume. Running `install`
   again is the update step of an existing installation; `uninstall` removes the entry with the volume (HOT-25). The
   daemon (unprivileged) offers no work VM while the volume `AgentWorkVM` (found by name in `diskutil list`, checked
-  at most once a minute) does not hang at `/var/agent-workvm` and logs `runner.workvm volume_missing` at the start;
-  `doctor` fails `workvm_volume` `missing`/`not_mounted`/`unreadable` (warn `fstab_missing` while the entry for this
+  once a minute while it is in place, every 10 s while it is away) does not hang at `/var/agent-workvm` and logs
+  `runner.workvm volume_missing` at the start.
+  Every round of its task it looks at the volume and mounts it back itself when it was unmounted while the device
+  runs: the sudoers rule of `install` lets the runner account run as root exactly `diskutil unmount <UUID>` and
+  `diskutil mount -mountPoint /var/agent-workvm <UUID>` (log `runner.workvm volume_remounted` /
+  `volume_remount_failed`); while it stays away the alarm goes up once (`runner.alert workvm_volume
+  problem=<missing|not_mounted|unreadable>`, audit row `runner.alert` with target kind `workvm_volume`) and
+  `volume_restored` ends it; the gauge `agent_runner_workvm_volume_ok` is 0 meanwhile and the rule
+  `agent-runner-workvm-volume` fires after 2 minutes. No pass that stops or deletes VMs changes anything meanwhile -
+  the slot pass, the start reconciliation (`slot_pass_held` / `reconcile_held cause=volume_not_in_place`), the idle
+  pass, the pressure pass and the sweep: without the slot homes every VM would look gone, a job list fails and a
+  deletion counts as done. One look at a time mounts (a lock: waiting starts and the daemon round never mount twice); a failed
+  mount is logged once per absence, and a start waits up to 90 s for it before it answers
+  `workvm_unavailable` with a sentence that names the volume (log `runner.workvm unavailable cause=volume`). `doctor` fails `workvm_volume` `missing`/`not_mounted`/`unreadable` (warn `fstab_missing` while the entry for this
   volume's UUID is not the only one for the path); `workvm status` prints `runner.workvm.volume name=AgentWorkVM mountpoint=<where it hangs|-> ok=yes|no`.
 - A slot whose home is missing has no Lima home and therefore no instance: the runner then lists no instance there
   and counts a deletion as done, so a work VM left from before the restart is marked deleted and the daemon task never
@@ -319,7 +339,8 @@ state file while it waits and asks systemd once, for its answer.
   only a real directory directly below `$LIMA_HOME`, never one with a `lima.yaml`, never through a symbolic link - and
   answers `removed` or `absent`; the runner never touches a slot home itself (HOT-59);
   `/etc/sudoers.d/agent-runner-workvm` allows exactly that wrapper as the slot accounts and, as root, the five
-  read-only `pfctl` commands of the boundary check.
+  read-only `pfctl` commands of the boundary check and the two `diskutil` commands that mount the volume of the slot
+  homes back by its UUID (HOT-25 addendum 2026-12-04).
 - Each slot has a pinned Lima SSH port `WORKVM_SSH_PORT_BASE + slot` (default base 47200, `ssh.localPort` in the
   instance). A work VM of a slot always lives in that slot's Lima home; a slot holds at most one work VM that is not
   stopped (stopped VMs keep their disks there and start again only in that slot, 05-runner.md §3.7).

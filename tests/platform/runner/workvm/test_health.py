@@ -132,6 +132,23 @@ def test_the_boundary_is_a_device_metric(world: World) -> None:
     assert world.run(lambda vms: vms.slot_state()).boundary_ok is True
 
 
+def test_the_volume_is_a_device_metric(world: World) -> None:
+    """HOT-25 (2026-12-04): `agent_runner_workvm_volume_ok` is 0 while the volume of the slot homes is away (the alert
+    rule `agent-runner-workvm-volume` fires on it); a device without slots reports 1 (no volume to look at)."""
+    from agent_runner.metrics import textfile  # noqa: PLC0415
+
+    world.volume = False
+    state = world.run(lambda vms: vms.slot_state())
+    assert state.volume_ok is False
+    found = {metric.name: metric for metric in textfile._workvm_slots(_Snapshot(state))}  # type: ignore[arg-type]
+    assert found["agent_runner_workvm_volume_ok"].samples == [((), 0)]
+    world.volume = True
+    assert world.run(lambda vms: vms.slot_state()).volume_ok is True
+    world.settings = manager.Settings(**{**world.settings.__dict__, "slots": 0})
+    world.volume = False
+    assert world.run(lambda vms: vms.slot_state()).volume_ok is True
+
+
 class _Snapshot:
     def __init__(self, slots: manager.SlotState) -> None:
         self.workvm_slots = slots
