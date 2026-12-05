@@ -23,7 +23,11 @@ The hub keeps no prompt table: everything is derived from rows it already has.
 - **Next session.** When the device itself ends the newest main session of an open task (`stopped`, not after a
   user's "Stop", audit `session.control`) after it delivered a prompt, while prompts are pending there, `carry_over`
   creates the next main session at once, placed by the scheduler, which delivers them. A session the user ended
-  starts nothing: its prompts wait for the next follow-up, whose new main session delivers them first.
+  starts nothing: its prompts wait for the next follow-up, whose new main session delivers them first. **A move**
+  (ADR-631 section 3 step 4): `carry_over` also creates the next main session after every end of a session a move
+  released - the device's `device_short`, the watchdog's and a device failure's end of such a session -, also without
+  a delivered prompt, on the stored target with its room checked again, and after a cut with the cut turn's prompt
+  first.
 - **Delivery.** A session enters `working` exactly when Claude Code accepted a prompt (the UserPromptSubmit hook,
   05-runner.md section 6.1 step 7 and 6.2 step 4), and prompts of one session are delivered strictly in event order. A
   prompt the guest refused (outbox audit item `session.prompt_refused`, 05-runner.md section 6.2 step 3) is consumed as
@@ -55,12 +59,14 @@ from uuid import UUID
 import psycopg
 
 from agent_hub.agents.store import acting_user
+from agent_hub.capacity import room
 from agent_hub.crypto.ids import uuid7
 from agent_hub.scheduler import load
+from agent_hub.scheduler.core import Decision, Placement
 from agent_hub.sessions.derive import DEVICE_FAILED, STOPPED, STOPPING
 from agent_hub.sessions.effects import Effects
 from agent_hub.sessions.lifecycle import create_main_session
-from agent_hub.sessions.taskstate import HUB, TaskRow
+from agent_hub.sessions.taskstate import HUB, TaskRow, audit
 from agent_hub.usage import binding
 
 Connection = psycopg.Connection[Any]
@@ -83,9 +89,22 @@ TYPED_TURN = "typed_prompt"
 """The reason of a `working` transition that text typed straight into the session's pane started (KONZEPT E-52, the
 person's window of E-56, `agent_runner.sessions.journal`): no prompt of the queue was delivered with it."""
 UNCOUNTED_TURNS = (PLATFORM_TURN, TYPED_TURN)
-RETRY_REASONS = (RETRY_REASON, MODEL_RETRY_REASON, DEVICE_FAILED, RECOVERY_REASON)
+MOVE_REASON = "device_short"
+"""The reason with which a device ends a session it released so that its task moves (ADR-631 section 3)."""
+HELD_FOR_MOVE = "(release_requested_at IS NOT NULL AND release_closed_at IS NULL)"
+"""SQL over a `hub.session` row that has not begun to end: its mark `release_requested` is open, so the hub holds its
+prompts back (`agent_hub.capacity.marks`, ADR-631 section 3 step 1)."""
+MOVE_COOLDOWN = timedelta(minutes=30)
+"""ADR-631 section 2: the job's cooldown between turns after a move (`agent_hub.capacity.marks.MOVE_COOLDOWN`), and
+how long the end of a released session that created no next session stays a pending move for the next follow-up
+(`pending_move`): a follow-up later than this after that end is placed by the scheduler as today and writes no
+`task.moved`."""
+MOVED = "task.moved"
+"""The audit row of a next session a move placed on another device (ADR-631 section 9)."""
+RETRY_REASONS = (RETRY_REASON, MODEL_RETRY_REASON, DEVICE_FAILED, RECOVERY_REASON, MOVE_REASON)
 """First-transition reasons of a main session that takes over the undelivered prompts of the one before it, also when
-that one `failed`: the hub's attempts and the successor after a device failure (ADR-087 section 3)."""
+that one `failed`: the hub's attempts, the successor after a device failure (ADR-087 section 3) and the next session
+of a task that moved off a device short of room (ADR-631 section 3 step 4)."""
 
 
 @dataclass(frozen=True)
@@ -136,8 +155,9 @@ class Main:
     """The hub's next attempt after a refusal for lack of capacity (`agent_hub.sessions.retry`) or after the owner
     connected model access (`agent_hub.sessions.model_retry`, ADR-079)."""
     redeliver: str | None = None
-    """The prompt the hub hands to its successor again after a device failure (`session.redeliver_event_id`, ADR-087
-    section 3): before the undelivered ones."""
+    """The prompt the hub hands to its successor again (`session.redeliver_event_id`): the turn a device failure
+    interrupted (ADR-087 section 3) or the turn the device cut to free room for a move (`record_cut`, ADR-631 section
+    3); before the undelivered ones."""
 
 
 def main_sessions(connection: Connection, task_ids: Sequence[UUID | str]) -> dict[str, list[Main]]:
@@ -161,17 +181,25 @@ def main_sessions(connection: Connection, task_ids: Sequence[UUID | str]) -> dic
 def route(prompts: Sequence[Prompt], sessions: Sequence[Main], task_id: str) -> list[Routed]:
     """Split the prompts of one task among its main sessions (module docstring)."""
     routed: list[Routed] = []
-    carried: tuple[Prompt, ...] = ()
+    handed: tuple[Prompt, ...] = ()
     for index, main in enumerate(sessions):
         follower = sessions[index + 1] if index + 1 < len(sessions) else None
         until = None if follower is None else follower.created_at
         own = [p for p in prompts if p.received_at >= main.created_at and (until is None or p.received_at < until)]
-        mine = [*carried, *own]
+        mine = [*handed, *own]
         item = Routed(task_id, main.session_id, tuple(mine[: main.done]), tuple(mine[main.done :]))
         routed.append(item)
-        again = tuple(prompt for prompt in item.delivered if prompt.event_id == main.redeliver)
-        carried = (*again, *item.pending) if main.state in CARRIED or (follower is not None and follower.retry) else ()
+        handed = (
+            carried(item, main.redeliver) if main.state in CARRIED or (follower is not None and follower.retry) else ()
+        )
     return routed
+
+
+def carried(ended: Routed, redeliver: str | None) -> tuple[Prompt, ...]:
+    """The list an ended main session hands to its next one (`route`, `carry_over`): the delivered prompt named by its
+    `redeliver_event_id` first (a turn interrupted by a device failure, or cut on a device short of room), then its
+    undelivered prompts in event order."""
+    return (*(prompt for prompt in ended.delivered if prompt.event_id == redeliver), *ended.pending)
 
 
 def routing(connection: Connection, task_ids: Sequence[UUID | str]) -> dict[str, Routed]:
@@ -228,25 +256,34 @@ def first_author(connection: Connection, pending: Sequence[Prompt]) -> UUID:
     return acting_user(connection, UUID(str(pending[0].author_id)))
 
 
-def device_pending(connection: Connection, device_id: UUID | str) -> list[str]:
+def _not_held(gate: bool) -> str:
+    """The condition that leaves out a session held back for a move: only while the gate of ADR-631 is on
+    (`AGENT_HUB_CAPACITY_MOVE`); with the gate off an open mark holds nothing back."""
+    return f" AND NOT {HELD_FOR_MOVE}" if gate else ""
+
+
+def device_pending(connection: Connection, device_id: UUID | str, *, gate: bool = False) -> list[str]:
     """The event IDs of the prompts pending at a device: those of its main sessions that are neither `stopping` nor
-    ended, in session and event order (as `pending_prompts` of `GET /v1/device/state` lists them)."""
+    ended nor, with the gate on, held back for a move (`HELD_FOR_MOVE`), in session and event order (as
+    `pending_prompts` of `GET /v1/device/state` lists them)."""
     sessions = connection.execute(
         "SELECT id, task_id FROM hub.session WHERE device_id = %s AND depth = 0"
-        " AND state NOT IN ('stopping', 'stopped', 'failed') ORDER BY created_at, id",
+        f" AND state NOT IN ('stopping', 'stopped', 'failed'){_not_held(gate)} ORDER BY created_at, id",
         (device_id,),
     ).fetchall()
     found = routing(connection, sorted({str(row[1]) for row in sessions}))
     return [prompt.event_id for row in sessions for prompt in found[str(row[0])].pending]
 
 
-def device_holder(connection: Connection, device_id: UUID | str, task_id: UUID | str, event_id: str) -> str | None:
+def device_holder(
+    connection: Connection, device_id: UUID | str, task_id: UUID | str, event_id: str, *, gate: bool = False
+) -> str | None:
     """The main session of the device that holds the prompt undelivered now (it is pending there and the session is
-    neither `stopping` nor ended: exactly when `GET /v1/device/state` lists it in that device's `pending_prompts`),
-    None otherwise."""
+    neither `stopping` nor ended nor, with the gate on, held back for a move: exactly when `GET /v1/device/state` lists
+    it in that device's `pending_prompts`), None otherwise."""
     sessions = connection.execute(
         "SELECT id FROM hub.session WHERE device_id = %s AND task_id = %s AND depth = 0"
-        " AND state NOT IN ('stopping', 'stopped', 'failed') ORDER BY created_at, id",
+        f" AND state NOT IN ('stopping', 'stopped', 'failed'){_not_held(gate)} ORDER BY created_at, id",
         (device_id, task_id),
     ).fetchall()
     found = routing(connection, [task_id])
@@ -266,14 +303,195 @@ def session_of(connection: Connection, task_id: UUID | str, received_at: datetim
     return None if row is None else str(row[0])
 
 
-def carry_over(connection: Connection, task: TaskRow, session_id: UUID | str, now: datetime, effects: Effects) -> None:
-    """After the device ended main session `session_id` of the locked task `stopped`: the next main session when the
-    ended one is the newest, the task is open, no user asked to stop it, it delivered a prompt (it ran; a
-    session the device ends during its start, e.g. after an unassignment, never restarts itself, so a device that keeps
-    refusing a workgroup cannot cause a chain of sessions) and prompts are pending there (module docstring, "Next
-    session"); the session is placed by the scheduler like a follow-up's."""
-    if task.state == "closed":
+@dataclass(frozen=True)
+class Released:
+    """What a move left on an ended main session (ADR-631, `agent_hub.capacity.marks`): the device it ran on, the
+    stored target while its mark was still open at the end, and the prompt of a cut turn the device answered
+    `cutting` for."""
+
+    device_id: str
+    target: str | None
+    cut_prompt: str | None
+
+
+def record_cut(connection: Connection, session_id: UUID | str, prompt_event_id: str) -> None:
+    """The device cut the session's waiting turn (ADR-631 section 6 step 3): its answer `cutting`, its
+    `stopping`/`device_short` transition and its `stopped`/`device_short` end name the turn's prompt. The hub takes
+    `cut` and the prompt from there, not from its own mark (`release_outcome` `cutting`, `release_cut`,
+    `release_event_id`), also after its timeout cleared the mark; `released` and `carry_over` read them at the end. A
+    session the hub never asked to release keeps no mark."""
+    connection.execute(
+        "UPDATE hub.session SET release_outcome = 'cutting', release_cut = true, release_event_id = %s"
+        " WHERE id = %s AND release_requested_at IS NOT NULL",
+        (prompt_event_id, session_id),
+    )
+
+
+def released(connection: Connection, session_id: UUID | str, now: datetime) -> Released | None:
+    """The move of an ended session, None when no move released it: it carried an open release mark, was `stopping`
+    with `device_short`, ended with `device_short`, or its device answered `releasing`/`cutting` (also late, after the
+    mark was cleared). An open mark is cleared now (ADR-631 section 3 step 4)."""
+    row = cast(
+        tuple[Any, ...],
+        connection.execute(
+            f"SELECT s.device_id, {HELD_FOR_MOVE}, s.release_target, s.release_outcome, s.release_event_id,"
+            " s.state_reason = %s OR EXISTS (SELECT 1 FROM hub.session_transition t WHERE t.session_id = s.id"
+            " AND t.reason = %s) FROM hub.session s WHERE s.id = %s",
+            (MOVE_REASON, MOVE_REASON, session_id),
+        ).fetchone(),
+    )
+    device_id, marked, target, outcome, prompt, short = row
+    if not (marked or short or outcome in ("releasing", "cutting")):
+        return None
+    if marked:
+        connection.execute("UPDATE hub.session SET release_closed_at = %s WHERE id = %s", (now, session_id))
+    return Released(
+        str(device_id),
+        str(target) if marked and target is not None else None,
+        str(prompt) if outcome == "cutting" and prompt is not None else None,
+    )
+
+
+def pending_move(connection: Connection, session_id: UUID | str, now: datetime) -> Released | None:
+    """An ended main session a move released whose end created no next session (no prompt was waiting, ADR-631
+    section 4) and that ended within `MOVE_COOLDOWN` before `now`: the device it left and its stored target
+    (`release_target`, kept after the mark was cleared); None for every other session, and for one that ended earlier
+    (its follow-up is placed by the scheduler as today and writes no `task.moved`). The next follow-up places its new
+    main session like the end would have (`moved_to`)."""
+    row = connection.execute(
+        "SELECT s.device_id, s.release_target FROM hub.session s WHERE s.id = %s AND s.state IN ('stopped', 'failed')"
+        " AND s.ended_at > %s"
+        " AND (s.state_reason = %s OR s.release_outcome IN ('releasing', 'cutting') OR EXISTS (SELECT 1"
+        " FROM hub.session_transition t WHERE t.session_id = s.id AND t.reason = %s))"
+        " AND NOT EXISTS (SELECT 1 FROM hub.session n WHERE n.moved_from = s.id)",
+        (session_id, now - MOVE_COOLDOWN, MOVE_REASON, MOVE_REASON),
+    ).fetchone()
+    if row is None:
+        return None
+    return Released(str(row[0]), None if row[1] is None else str(row[1]), None)
+
+
+def move_plan(connection: Connection, session_id: UUID | str | None, now: datetime) -> room.Plan | None:
+    """Before the locks (ADR-631 section 1): the room of the task of main session `session_id` when a move may have
+    released it - it carries a release mark or a transition with `device_short` and has not ended, or ended within
+    `MOVE_COOLDOWN` -, for `moved_to` under the locks, which then only re-reads the bookings (`room.pick`); None for
+    every other session. Called by the device's end (`agent_hub.outbox.handlers_session`), the sweep, the watchdog and
+    the follow-up (`agent_hub.tasks.service.add_prompt`, `task_move_plan`)."""
+    if session_id is None:
+        return None
+    row = connection.execute(
+        "SELECT t.id, t.org_id, t.wg_id, t.owner_id, t.state, t.state_reason, s.device_id FROM hub.session s"
+        " JOIN hub.task t ON t.id = s.task_id WHERE s.id = %s AND s.depth = 0 AND s.device_id IS NOT NULL"
+        " AND (s.ended_at IS NULL OR s.ended_at > %s) AND (s.release_requested_at IS NOT NULL OR EXISTS (SELECT 1"
+        " FROM hub.session_transition x WHERE x.session_id = s.id AND x.reason = %s))",
+        (session_id, now - MOVE_COOLDOWN, MOVE_REASON),
+    ).fetchone()
+    if row is None:
+        return None
+    source = room.device(connection, row[6], now)
+    return room.plan(connection, TaskRow(*row[:6]), source, now, binding.online_window())
+
+
+def task_move_plan(connection: Connection, task_id: UUID | str, now: datetime) -> room.Plan | None:
+    """`move_plan` of the task's newest main session, read without a lock."""
+    row = connection.execute(
+        "SELECT id FROM hub.session WHERE task_id = %s AND depth = 0 ORDER BY created_at DESC, id DESC LIMIT 1",
+        (task_id,),
+    ).fetchone()
+    return move_plan(connection, None if row is None else row[0], now)
+
+
+def moved_row(
+    connection: Connection,
+    task: TaskRow,
+    move: Released,
+    to_device: str,
+    *,
+    ended: UUID | str,
+    now: datetime,
+    cut: bool,
+) -> None:
+    """The audit row `task.moved {from_device, to_device, reason, cut}` of the released session `ended` (ADR-631
+    section 9; the task page shows the newest row of the task) and the job's cooldown (`task.moved_at`): once per
+    released session and target, none when the target is the device it left."""
+    if to_device == move.device_id:
         return
+    found = connection.execute(
+        "SELECT EXISTS (SELECT 1 FROM hub.audit WHERE task_id = %s AND action = %s AND session_id = %s"
+        " AND detail->>'to_device' = %s)",
+        (task.id, MOVED, ended, to_device),
+    ).fetchone()
+    if bool(cast(tuple[bool], found)[0]):
+        return
+    connection.execute("UPDATE hub.task SET moved_at = %s WHERE id = %s", (now, task.id))
+    audit(
+        connection,
+        HUB,
+        MOVED,
+        task,
+        now,
+        detail={"from_device": move.device_id, "to_device": to_device, "reason": MOVE_REASON, "cut": cut},
+        session_id=UUID(str(ended)),
+        device_id=UUID(to_device),
+    )
+
+
+def moved_to(
+    connection: Connection, task: TaskRow, move: Released, now: datetime, *, plan: room.Plan | None = None
+) -> Decision:
+    """Where the next session of a moved task goes: the stored target after checking its room again (as `sweep.move`
+    places a successor on the device `target` chose), else the next device with room (`agent_hub.capacity.room`), else
+    the scheduler as today. `plan` is the room computed before the locks (`move_plan`); under them only the bookings
+    are read again (`room.pick`). Without a plan of this task and device (a caller with none, such as a test that
+    applies a transition directly) the room is computed here."""
+    online = binding.online_window()
+    if plan is None or plan.task_id != str(task.id) or plan.source != move.device_id:
+        plan = room.plan(connection, task, room.device(connection, move.device_id, now), now, online)
+    found = room.pick(connection, plan, now, prefer=move.target)
+    if found is not None:
+        return found
+    return load.decide(connection, task.wg_id, now, online, pin=load.task_pin(connection, task.id), owner=task.owner_id)
+
+
+def carry_over(
+    connection: Connection,
+    task: TaskRow,
+    session_id: UUID | str,
+    now: datetime,
+    effects: Effects,
+    *,
+    by_device: bool = True,
+    create: bool = True,
+    plan: room.Plan | None = None,
+) -> UUID | None:
+    """After main session `session_id` of the locked task ended: the next main session (module docstring, "Next
+    session"); its ID, None when none is due. At most one per end: it runs once per end, under the task's lock.
+
+    Guards: none for a closed task, after a user asked to stop the session (`session.control` `stop`), when the ended
+    session is not the task's newest main session, or when the caller created a successor already (`create` False).
+
+    - **An end by the device** (`by_device`, a `stopped` it reported): when the session delivered a prompt (it ran; a
+      session the device ends during its start, e.g. after an unassignment, never restarts itself, so a device that
+      keeps refusing a workgroup cannot cause a chain of sessions) and prompts are pending there; the scheduler places
+      the session like a follow-up's.
+    - **The end of a session a move released** (`released`; ADR-631 section 3 step 4) - also the watchdog's end and a
+      device failure's end of such a session, which pass `by_device` False: its mark is cleared; for an end with `cut`
+      the cut turn's prompt is set as the session's `redeliver_event_id` before routing; and the next session is
+      created whenever the carried list (`carried`: that prompt, then the undelivered ones) is not empty - also when the
+      session never delivered a prompt, and for a plain cut with nothing else pending. After a cut it continues the cut
+      session (`failover_of`; read as `cut`, `derive.failover_cut_sql`). It is placed on the stored target with its
+      room checked again, else on the next device with room, else by the scheduler (`moved_to`, with the room `plan`
+      its caller computed before the locks, `move_plan`), with the first
+      transition's reason `device_short` and `moved_from`. Every such end writes the audit row `task.moved` once
+      (`moved_row`, with the job's cooldown `task.moved_at`), so the task page shows the move: to the device the next
+      session is placed on; without a next session to the stored target, where the next follow-up places it first;
+      without both, the next follow-up writes it with the device it placed the session on (`pending_move`,
+      `follow_up`).
+    Every next session is created after the end and after the last carried prompt, with `triggered_by` the author of
+    the first carried one, so `resume_from` names the ended session and its restore waits for the final checkpoint."""
+    move = released(connection, session_id, now)
+    if task.state == "closed" or not create:
+        return None
     newest = cast(
         tuple[UUID],
         connection.execute(
@@ -289,20 +507,38 @@ def carry_over(connection: Connection, task: TaskRow, session_id: UUID | str, no
             (session_id,),
         ).fetchone(),
     )[0]
-    if str(newest[0]) != str(session_id) or held:
-        return
+    if str(newest[0]) != str(session_id) or held or (move is None and not by_device):
+        return None
+    if move is not None and move.cut_prompt is not None:
+        # an end with `cut`: the prompt to deliver again is set before routing (ADR-631 section 3 step 4)
+        connection.execute(
+            "UPDATE hub.session SET redeliver_event_id = %s WHERE id = %s", (move.cut_prompt, session_id)
+        )
     ended = routing(connection, [task.id])[str(session_id)]
-    if not ended.pending or not ended.delivered:
-        return
-    # after every prompt of the task (all of them belong to the ended session, the newest), so they stay carried ones
-    created = max(now, ended.pending[-1].received_at + TICK)
-    decision = load.decide(
-        connection,
-        task.wg_id,
-        created,
-        binding.online_window(),
-        pin=load.task_pin(connection, task.id),
-        owner=task.owner_id,
+    takes = carried(ended, None if move is None else move.cut_prompt)
+    if move is not None and not takes:
+        # no next session (section 4): the move is shown now when the target is stored, else when the next follow-up
+        # places the new main session (`pending_move`, `agent_hub.tasks.service.add_prompt`)
+        if move.target is not None:
+            moved_row(connection, task, move, move.target, ended=session_id, now=now, cut=False)
+        return None
+    if not takes or (move is None and not ended.delivered):
+        return None
+    again = takes[: len(takes) - len(ended.pending)]
+    # after every carried prompt of the task (all of them belong to the ended session, the newest), so they stay
+    # carried ones; `triggered_by` is the author of the first carried one
+    created = max(now, *(prompt.received_at + TICK for prompt in takes))
+    decision = (
+        moved_to(connection, task, move, created, plan=plan)
+        if move is not None
+        else load.decide(
+            connection,
+            task.wg_id,
+            created,
+            binding.online_window(),
+            pin=load.task_pin(connection, task.id),
+            owner=task.owner_id,
+        )
     )
     new_id = UUID(uuid7(int(created.timestamp() * 1000)))
     create_main_session(
@@ -313,5 +549,48 @@ def carry_over(connection: Connection, task: TaskRow, session_id: UUID | str, no
         created,
         actor=HUB,
         effects=effects,
-        triggered_by=first_author(connection, ended.pending),
+        reason=None if move is None else MOVE_REASON,
+        triggered_by=first_author(connection, takes),
     )
+    if move is not None:
+        _moved(connection, task, move, decision, now=created, ended=session_id, session_id=new_id, cut=bool(again))
+    return new_id
+
+
+def _moved(
+    connection: Connection,
+    task: TaskRow,
+    move: Released,
+    decision: Decision,
+    *,
+    now: datetime,
+    ended: UUID | str,
+    session_id: UUID,
+    cut: bool,
+) -> None:
+    """The marks of the next session `session_id` of a moved task after the end of `ended` (`carry_over`, or the next
+    follow-up after an end without one), and `task.moved` with the job's cooldown when it left the device
+    (`moved_row`)."""
+    connection.execute(
+        "UPDATE hub.session SET moved_from = %s, failover_of = CASE WHEN %s THEN %s::uuid END WHERE id = %s",
+        (ended, cut, ended, session_id),
+    )
+    if isinstance(decision, Placement):
+        moved_row(connection, task, move, decision.device_id, ended=ended, now=now, cut=cut)
+
+
+def follow_up(
+    connection: Connection,
+    task: TaskRow,
+    move: Released,
+    decision: Decision,
+    *,
+    now: datetime,
+    ended: UUID | str,
+    session_id: UUID,
+) -> None:
+    """The new main session `session_id` a follow-up created by `decision` (`moved_to`) after the end of `ended`,
+    which a move released and whose end created no next session (`pending_move`): it continues the move
+    (`moved_from`), and `task.moved` names the device it was placed on unless that row exists already (the end wrote it
+    with the stored target, where `moved_to` places it first)."""
+    _moved(connection, task, move, decision, now=now, ended=ended, session_id=session_id, cut=False)

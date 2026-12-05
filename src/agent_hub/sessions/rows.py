@@ -30,6 +30,8 @@ sessions reported (`session.draft_missing_since`) plus `NO_PR_AFTER`; the task l
 It is left out while none is reported, for a closed task (the mark steers a task that is still open) and while the
 task has a linked pull request that is open or merged (a `pr_link` whose `outcome` is not `closed`). The time needs
 no write when it passes, so a session that stops writing before the limit is marked as well.
+`cut` (ADR-631 section 6 step 4): with `failover_of`, it names a session whose turn was cut on a device short of room,
+so this session repeats it after a move, not after a device failure.
 """
 
 from __future__ import annotations
@@ -41,6 +43,7 @@ from uuid import UUID
 import psycopg
 
 from agent_hub.crypto.encoding import format_time
+from agent_hub.sessions.derive import failover_cut_sql
 
 Connection = psycopg.Connection[Any]
 NO_PR_AFTER = timedelta(minutes=10)
@@ -123,6 +126,7 @@ SESSION_FIELDS = (
     "triggered_by",
     "interrupted_at",
     "failover_of",
+    "cut",
     "agent_profile",
     "agent_path",
     "recovery_of",
@@ -134,7 +138,8 @@ SESSION_COLUMNS = (
     " state_reason, model_access, model_id, agent_kind, agent_version, estimate_ms, created_at, ready_at,"
     " first_working_at, ended_at, context_restore, context_reason, github_identity, triggered_by,"
     " CASE WHEN interruption_ended_at IS NULL OR interruption_ended_at < interrupted_at THEN interrupted_at END,"
-    " failover_of, agent_profile, agent_path, recovery_of, recovery_cause, recovery_attempt"
+    f" failover_of, {failover_cut_sql('hub.session.failover_of')}, agent_profile, agent_path, recovery_of,"
+    " recovery_cause, recovery_attempt"
 )
 USAGE_FIELDS = (
     "requests",
