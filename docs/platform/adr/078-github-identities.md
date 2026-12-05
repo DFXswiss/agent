@@ -99,6 +99,10 @@ runner computes for the signed object (the byte-exact form of the signed commit)
 > owned by the organization's GitHub organization instead of a token (`source:"app"`, `login` `<slug>[bot]`, `app
 > {app_id, client_id?, slug, private_key, installations}`, no `token`, no `signing_key`). It is sealed and written
 > exactly as above; the hub additionally learns `app {app_id, slug}`. A person's own record never holds that form.
+> An admin registers it only with the agent tool (`github connect --org <org> --app-id <id> --private-key <file>`); the
+> browser connects no company account. A `github.connect` for an organization (the device-flow or token way above)
+> stores only the operator's account of section 7 (`source:"operator"`); any other token is refused
+> (`github_app_refused`, reason `token_company`) and nothing is stored, so a person's token is never a company account.
 - **Rotation of a user's `CK`.** The rotation must contain the primary records as before; non-primary `github`
   records that an old browser does not know may be left out and keep their epoch, and a current client re-seals them
   under the new epoch at once (rewrap job). A removed device can thus read such a record until it is re-sealed –

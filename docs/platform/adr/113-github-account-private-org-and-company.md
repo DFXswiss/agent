@@ -78,7 +78,9 @@ An organization whose verified log the runner has not loaded counts as private (
 > **Amended by [ADR-681](681-github-app-company-identity.md) (2026-12-05):** the company account of a team
 > organization is a GitHub App owned by its GitHub organization (`agent-platform github connect --org <org> --app-id
 > <id> --private-key <file>`), not the token of a person's GitHub user account; the records of that kind were removed
-> on 2026-12-05. Enablement and defaults stay as above; in a workgroup where the App is enabled and the default, every
+> on 2026-12-05. The web's company accounts screen registers none (it names the agent-tool command and the setup
+> guide), and `github connect --org` without `--app-id` stores only the operator's account and refuses any other token
+> (`github_app_refused`, reason `token_company`). Enablement and defaults stay as above; in a workgroup where the App is enabled and the default, every
 > `github.*` type acts as `<slug>[bot]`, and a default that cannot be read holds the operation instead of falling back
 > to the person's own account. Setup: [docs/github-app-company-identity.md](../../github-app-company-identity.md).
 

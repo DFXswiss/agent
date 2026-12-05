@@ -49,7 +49,10 @@ organization and workgroup, commit author, committer, co-authors and signature. 
      identity, status).
 5. **Contract after review:** the device returns the body of a company account to the admin's client (end-to-end
    encrypted to that admin) instead of storing it, and `github.connect` may name the record to fill
-   (`identity_id`).
+   (`identity_id`). (Since [ADR-681](../adr/681-github-app-company-identity.md), 2026-12-05, that answered body is
+   stored only when it is the operator's account; any other token is refused, `github_app_refused`, and a team
+   organization's company account is its GitHub App, registered with `github connect --org --app-id`; the browser
+   connects no company account.)
 
 ## Stage b
 6. **Company accounts are readable by devices only** (key model KM-35, KOR-54 decision 7): the `cred` scope of the
