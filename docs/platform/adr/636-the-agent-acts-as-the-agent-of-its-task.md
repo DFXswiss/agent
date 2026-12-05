@@ -66,7 +66,11 @@ Decision for [E-58](../KONZEPT.md#e-58). (Numbered after its pull request, `adr/
    journal arrives a moment after the keys); none when no or several writers are attached. That person is named as
    `triggered_by` of every operation of the turn and so as `on_behalf_of` of the hub's audit row `operation.<state>`
    (ADR-095 section 4), next to `terminal.connect {session_id, access}` of the connection itself. The name is
-   attribution only: what the turn may do follows from the task (points 1-4).
+   attribution only: what the turn may do follows from the task (points 1-4). One thing needs a person's verified
+   words and so stays closed to a typed turn: switching a working mode on (`task.mode`, ADR-098 section 3) quotes the
+   instruction of the turn, and typed text is stored nowhere (E-46). `prompt_accepted` marks such a turn
+   (`runner.session.turn_typed`, runner migration `0070_session_turn_typed`; set for the open turn until `idle`) and
+   `modes.quote.instructed` refuses it `mode_not_instructed`.
 6. **The sender line** (`agent_runner.prompts.speaker.PERSON`) no longer says "GitHub and other personal actions of
    this turn act as this person" but "You act as the agent of this task: its operations use the task's access,
    whoever instructs it". `RULES.md` says the same ("Who instructs you") and describes the read scope of point 3.
@@ -96,6 +100,7 @@ Decision for [E-58](../KONZEPT.md#e-58). (Numbered after its pull request, `adr/
 - **ADR-352 section 3**: the branch keeper acts with the task owner's identity while the owner writes in the workgroup.
 - **ADR-097 section 7**: a process analysis reads no other workgroup, not even figures; scope `org` analyses the
   organization level from the task's workgroup, and the visibility notices no longer promise totals of other workgroups.
+- **ADR-098 section 3 / 18-working-modes.md section 3**: a typed turn never passes the quote check of `task.mode`.
 - **ADR-110 section 3**: the owner's instruction is no longer required; the release suffices.
 - **ADR-484 / ADR-544 / [E-52](../KONZEPT.md#e-52), [E-56](../KONZEPT.md#e-56)**: "a typed turn acts for nobody (no personal credential)" is replaced by
   point 5.
@@ -119,6 +124,8 @@ Decision for [E-58](../KONZEPT.md#e-58). (Numbered after its pull request, `adr/
 | reads: own workgroup only, an analysis too | `tests/platform/runner/queries/test_cross_workgroup.py`, `test_analysis.py` |
 | DFX debug with the release, whoever instructs | `tests/platform/runner/dfxdebug/test_executors.py` |
 | `release-github`, the release kept on reconnect, the body forms | `tests/platform/tool/test_github_release.py`, `tests/platform/runner/github/test_connect_identities.py`, `web/tests/core/requests/bodies.test.ts` |
+| the web release, `release_wg` of a connect from a waiting card | `web/tests/core/github/release.test.ts`, `web/tests/ui/github.test.tsx`, `tests/platform/runner/github/test_connect_identities.py` |
+| a typed turn cannot switch a mode on (`turn_typed`, migration `0070_session_turn_typed`) | `tests/platform/runner/modes/test_sentence.py`, `tests/platform/runner/operations/test_acting.py` |
 
 ## Rollout
 Runner first (it decides alone; the hub's H2a accepts the owner's identity from either runner), then the agent tool

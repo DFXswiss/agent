@@ -217,8 +217,7 @@ def _release(body: dict[str, Any], release_wg: str | None) -> None:
     wgs = [wg for wg in use.get("wgs", []) if isinstance(wg, str)] if isinstance(use, dict) else []
     if release_wg not in wgs and len(wgs) < MAX_RELEASE:
         wgs.append(release_wg)
-    if wgs:
-        body["use"] = {"wgs": sorted(wgs)}
+    body["use"] = {"wgs": sorted(wgs)}  # never empty: it holds release_wg or MAX_RELEASE others
 
 
 async def store(

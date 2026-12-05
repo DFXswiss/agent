@@ -6,9 +6,10 @@ the executors open for the resolved identity (`ops.identity_client`)."""
 from __future__ import annotations
 
 import asyncio
-from collections.abc import Awaitable, Callable
+from collections.abc import AsyncIterator, Awaitable, Callable
+from contextlib import asynccontextmanager
 from types import SimpleNamespace
-from typing import Any
+from typing import Any, cast
 
 import pytest
 from psycopg.types.json import Jsonb
@@ -20,6 +21,7 @@ from agent_runner.github.op_prechecks import PRECHECKS
 from agent_runner.operations.extensions import CheckFailed, PrecheckRequest, PrecheckResult
 from agent_runner.operations.settings import DEFAULTS
 from agent_runner.orgs.book import book_for
+from agent_runner.sync.http import HubRefusal, HubTransportError
 
 from ..credentials.identity_kit import (
     ORG_A,
@@ -557,6 +559,37 @@ def test_identity_client_opens_exactly_the_resolved_record_for_the_acting_user(s
         assert unreachable.value.retryable
 
     run(store_dsn, body)
+
+
+@pytest.mark.parametrize(
+    ("failure", "expected"),
+    [
+        (cache.CredentialUnavailable(acting.NOT_RELEASED_REASON), ops.NotReleased),
+        (cache.CredentialUnavailable("missing"), ops.NotConnected),
+        (HubRefusal(403, "forbidden"), ops.NotConnected),
+        (HubTransportError("hub_unreachable"), GitHubError),
+    ],
+)
+def test_the_actor_client_names_why_the_owners_record_does_not_open(
+    monkeypatch: pytest.MonkeyPatch, failure: Exception, expected: type[Exception]
+) -> None:
+    """`ops.actor_client`: an unreleased record is `NotReleased` (ADR-636), a missing record or a refusal of the hub
+    `NotConnected`, a hub out of reach a retryable `GitHubError`."""
+
+    @asynccontextmanager
+    async def failing(_context: Any, _operation: Any, _kind: str) -> AsyncIterator[dict[str, Any]]:
+        if cast(Any, failure):  # always: an exception is true; mypy keeps the yield reachable
+            raise failure
+        yield {}  # pragma: no cover - never reached
+
+    monkeypatch.setattr(acting, "opened", failing)
+
+    async def enter() -> None:
+        async with ops.actor_client(SimpleNamespace(), operation_of()):
+            pass  # pragma: no cover - the record never opens
+
+    with pytest.raises(expected):
+        asyncio.run(enter())
 
 
 def test_a_resolved_record_that_goes_away_before_use_is_not_connected(store_dsn: str, github: GitHub) -> None:

@@ -650,11 +650,9 @@ class Subagents:
             else:
                 checked: Mapping[str, Any] | None = None
                 try:
-                    reach, profile = await profile_check.read_profile(
-                        reader(self.env.db), session.id, session.parent_id
-                    )
+                    reach = await profile_check.reach(reader(self.env.db), session.id, session.parent_id)
                     asked = _shortened(arguments, waited)
-                    call = QueryCall(self.env.context, session, tool_name, asked, actor_id, reach, profile)
+                    call = QueryCall(self.env.context, session, tool_name, asked, actor_id, reach)
                     refused = profile_check.read_refusal(reach, tool_name, arguments)
                     outcome = refused if refused is not None else await self.tools[tool_name](call)
                 except Exception as exc:

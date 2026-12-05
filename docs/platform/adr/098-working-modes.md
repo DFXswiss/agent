@@ -2,7 +2,9 @@
 
 Status: Accepted (2026-11-26, KOR-72; design only, built by the packages named in §9; the draft was reviewed by two
 reviewers with fresh context – conformity with the concept, completeness of the inventory – and their findings are
-worked in)
+worked in); amended by [ADR-636](636-the-agent-acts-as-the-agent-of-its-task.md) (2026-12-05,
+[E-58](../KONZEPT.md#e-58)): a turn of text typed into the session's window has no verified instruction to quote, so it
+never switches a mode on (`runner.session.turn_typed`)
 
 - [KONZEPT](../KONZEPT.md): [E-32](../KONZEPT.md#e-32), [§10](../KONZEPT.md#k-10), [Idee 34](../KONZEPT.md#k-idee-34)
 - Deviates from DESIGN.md: no

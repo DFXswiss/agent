@@ -195,7 +195,6 @@ MANDATORY = [
     "You read only this workgroup and the organization level: another workgroup is analysed by a process analysis in"
     " that workgroup.",
     "becomes readable by every reader of this workgroup",
-    "an admin of the organization can assign the device to it",
     # ADR-088 section 1: a subagent keeps running until its main agent stops it, one instruction per turn
     "give it follow-up instructions with `subagent.instruct` and end it with `subagent.stop`",
     "it answers your newest instruction",
