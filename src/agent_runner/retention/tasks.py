@@ -8,9 +8,10 @@ Every `INTERVAL_S` (and once after the start) it deletes, in batches of its own 
 - merge preparations and workspace digests older than seven days (`github.merge_prep.prune`, KOR-48);
 - git trees of repository directories untouched for 30 days (`contexts.gittree.prune`, HOT-37).
 
-Other tables bound themselves (`runner.ping`: rows of sessions ended an hour ago, RUN-14) or are small per object
-(profiles, settings, sessions). A failing round is logged (`runner.retention failed error=<type>`) and tried again at
-the next interval.
+Other tables bound themselves (`runner.ping`: rows of sessions ended an hour ago, RUN-14; `runner.terminal_writer`:
+rows a day after their end once no typed turn's window reaches them, `terminal.writers`, ADR-680) or are small per
+object (profiles, settings, sessions). A failing round is logged (`runner.retention failed error=<type>`) and tried
+again at the next interval.
 """
 
 from __future__ import annotations

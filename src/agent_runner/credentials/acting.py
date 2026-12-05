@@ -36,7 +36,10 @@ keeps it so).
   window, so it can only make the turn nobody's. Two or more persons, nobody (text typed by another way, such as a
   test hook), a person whose terminal had ended or attached only afterwards, or a person who no longer writes there:
   nobody (NULL), as before. A prompt ID that is no UUID or names a prompt of another session is audited as a typed
-  turn of nobody and moves no window. The rule of the open turn above applies unchanged.
+  turn of nobody and moves no window. While a prompt the guest typed into the pane is not accepted (a delivery
+  `typed`, one `failed` in the window, a prompt the platform wrote in the window), a typed turn is nobody's too: the
+  guest refuses such text as typed text only for a while (`agent_guest.delivery.WITHDRAWN_SECONDS`), and Claude Code
+  may submit it later under a fresh prompt ID. The rule of the open turn above applies unchanged.
   Each typed turn becomes the audit row `session.typed_turn {triggered_by, writers}` (`typed_turn`, written by the
   observer): the person it acts for after all of it, and how many persons held a `write` terminal in its window -
   never its text.
@@ -191,11 +194,15 @@ class Held:
     """The `write` terminals of a typed turn (`typed_writers`): every person who held one in the turn's window
     (`window`) and those of them whose connection had started by the acceptance and was open when the runner took it
     or ended at most `PRESENT_SKEW` before (`present`), each once, sorted; `foreign` when the prompt ID is no UUID or
-    names a prompt of another session (a forged or misrouted acceptance: nobody acts in it, and it moves no window)."""
+    names a prompt of another session (a forged or misrouted acceptance: nobody acts in it, and it moves no window);
+    `unsettled` while the guest typed a prompt into this session's pane that was not accepted (a delivery `typed`, one
+    `failed` in the window, a prompt the platform wrote in the window and not accepted): Claude Code may submit its
+    text later as typed text, which then is nobody's (ADR-680 decision 3)."""
 
     window: list[str]
     present: list[str]
     foreign: bool
+    unsettled: bool = False
 
 
 def guest_time(value: object) -> datetime | None:
@@ -219,15 +226,20 @@ async def typed_writers(
     another session is `foreign`. None for every other acceptance (a delivered or platform prompt of this session, no
     main session here)."""
     known = prompt_id if _UUID_RE.fullmatch(prompt_id) else None
+    start = f"COALESCE(s.accepted_at - interval '{TYPED_MARGIN}', '-infinity'::timestamptz)"
     cursor = await conn.execute(
         "SELECT COALESCE(array_agg(DISTINCT w.user_id::text ORDER BY w.user_id::text) FILTER (WHERE w.user_id IS NOT"
-        f" NULL AND {writers.ENDED} >= COALESCE(s.accepted_at - interval '{TYPED_MARGIN}', '-infinity'::timestamptz)),"
-        " '{}'), COALESCE(array_agg(DISTINCT w.user_id::text ORDER BY w.user_id::text) FILTER (WHERE w.user_id IS NOT"
+        f" NULL AND {writers.ENDED} >= {start}), '{{}}'),"
+        " COALESCE(array_agg(DISTINCT w.user_id::text ORDER BY w.user_id::text) FILTER (WHERE w.user_id IS NOT"
         f" NULL AND {writers.ENDED} >= now() - interval '{PRESENT_SKEW}' AND w.attached_at <="
         f" LEAST(%(accepted)s::timestamptz, now()) + interval '{CLOCK_SKEW}'), '{{}}'),"
         " EXISTS (SELECT 1 FROM runner.prompt_event e WHERE e.event_id = %(prompt)s)"
         " OR EXISTS (SELECT 1 FROM runner.prompt_delivery d WHERE d.event_id = %(prompt)s)"
-        " OR EXISTS (SELECT 1 FROM runner.platform_prompt p WHERE p.prompt_id = %(prompt)s)"
+        " OR EXISTS (SELECT 1 FROM runner.platform_prompt p WHERE p.prompt_id = %(prompt)s),"
+        " EXISTS (SELECT 1 FROM runner.prompt_delivery d WHERE d.session_id = s.id AND (d.state = 'typed'"
+        f" OR (d.state = 'failed' AND d.updated_at >= {start})))"
+        " OR EXISTS (SELECT 1 FROM runner.platform_prompt p WHERE p.session_id = s.id AND p.accepted_at IS NULL"
+        f" AND p.created_at >= {start})"
         " FROM runner.session s LEFT JOIN runner.terminal_writer w ON w.session_id = s.id"
         " WHERE s.id = %(session)s AND s.depth = 0"
         " AND NOT EXISTS (SELECT 1 FROM runner.prompt_delivery d WHERE d.event_id = %(prompt)s AND d.session_id = s.id)"
@@ -238,7 +250,7 @@ async def typed_writers(
     found = await cursor.fetchone()
     if found is None:
         return None
-    return Held(window=list(found[0]), present=list(found[1]), foreign=known is None or found[2])
+    return Held(window=list(found[0]), present=list(found[1]), foreign=known is None or found[2], unsettled=found[3])
 
 
 async def prompt_accepted(
@@ -259,7 +271,8 @@ async def prompt_accepted(
     held = await typed_writers(conn, session_id, prompt_id, accepted)
     typed_actor = None
     # exactly one person in the window, and that person - nobody else - was there at the acceptance
-    if held is not None and not held.foreign and len(held.window) == 1 and held.window == held.present:
+    named = held is not None and not held.foreign and not held.unsettled
+    if named and held is not None and len(held.window) == 1 and held.window == held.present:
         typed_actor = None if context is None else await still_acting(context, conn, session_id, held.window[0])
     cursor = await conn.execute(
         "UPDATE runner.session s SET turn_actor = CASE WHEN s.turn_open AND s.turn_actor IS DISTINCT FROM a.author"

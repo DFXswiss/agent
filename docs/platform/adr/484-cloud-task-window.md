@@ -206,7 +206,8 @@ the old web an attempt to write to a local session is refused by the hub). Then 
 person's Mac, then `window install`, which ends what the local session left there. The runner (its sync codes drop the
 local-session errors `input_forbidden`, `session_ended` and `session_local`, its records add the failure reason
 `local_session_removed`) and the guest (E-52: the hook accepts text typed into the
-pane as a turn without author, `agent_guest/prompts.py`, `delivery.py`, `policy.py`; a new guest contract version) go
+pane as a turn without author - acting for the one person attached writing since [E-58](../KONZEPT.md#e-58) -,
+`agent_guest/prompts.py`, `delivery.py`, `policy.py`; a new guest contract version) go
 out with the next runner release and the next guest golden; until then an old guest still refuses typed text, which
 breaks nothing. Since 2026-12-03 the web app changes too (its reader of names takes a profile an agent wrote
 for its person): a web deployment.

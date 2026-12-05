@@ -654,7 +654,8 @@
    "RESTORE_FAILURES_MAX": "retry"
   },
   "src/agent_runner/credentials/acting.py": {
-   "MAX_ACCOUNT_ID": "integer"
+   "MAX_ACCOUNT_ID": "integer",
+   "MAX_WRITERS": "answer"
   },
   "src/agent_runner/crypto/agent.py": {
    "LABEL_TEXT_MAX": "size",
@@ -1920,6 +1921,9 @@
   "contracts/api/wraps-post.request.json": {
    "/properties/wraps/maxItems": "answer"
   },
+  "contracts/audit/session.typed_turn.json": {
+   "/properties/writers/maximum": "answer"
+  },
   "contracts/audit/task.mode_on.json": {
    "/properties/version/maximum": "integer"
   },
@@ -2267,6 +2271,7 @@
    "/$defs/result_workvm_request/properties/memory_mib/maximum": "size"
   },
   "contracts/outbox/objects.json": {
+   "/$defs/body_audit/oneOf/33/properties/detail/properties/writers/maximum": "answer",
    "/$defs/metric_sample/properties/cpus/maximum": "integer",
    "/$defs/metric_sample/properties/mem_alarms/maxItems": "answer",
    "/$defs/psi_percent/anyOf/0/maximum": "integer",

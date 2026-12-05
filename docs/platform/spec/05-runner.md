@@ -2233,7 +2233,8 @@ person's connection had attached by the guest's `at` of the acceptance (10 s for
 window but is never named) and was open when the runner took the acceptance or ended at most two minutes before, and
 the verified log still gives that person `wg:write` on the workgroup (`credentials.acting.still_acting`); otherwise
 for nobody. A typed turn whose prompt ID is no UUID or names a prompt of another session acts for nobody and moves no
-window. The rule of the open turn applies as for prompts (§12).
+window; so does every typed turn while a prompt the guest typed into the pane is not accepted (a delivery `typed`,
+one `failed` in the window, a prompt the platform wrote in the window): Claude Code may submit its text later. The rule of the open turn applies as for prompts (§12).
 Each typed turn writes the outbox audit `session.typed_turn {triggered_by, writers}` (never its text).
 
 Files into the window (ADR-544 section "Files into the window"; feature `terminal.files`): while the connection is

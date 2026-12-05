@@ -288,6 +288,37 @@ def test_an_acceptance_that_names_a_prompt_of_another_session_acts_for_nobody(st
     scenario(store_dsn, body)
 
 
+@pytest.mark.parametrize("unsettled", ["typed", "failed", "platform"])
+def test_text_of_a_prompt_the_guest_typed_is_never_the_writers(store_dsn: str, unsettled: str) -> None:
+    """Review 1 of #680, pass 4: the guest typed a prompt into the pane (a person's delivery, or a prompt the platform
+    wrote) that was not accepted; Claude Code may submit its text later, after the guest stopped refusing it as typed
+    text, under a fresh prompt ID. Such a typed turn is nobody's, even with alice alone on the pane; once the prompt is
+    settled, alice's typed turns are hers again."""
+
+    async def body(kit: OKit) -> None:
+        sid = await kit.session(actor=None)
+        await write(kit, sid, ALICE)
+        prompt = uuid7()
+        async with kit.env.pool.connection() as conn:
+            if unsettled == "platform":
+                await acting.continuation(conn, session_id=sid, prompt_id=prompt, actor_id=BOB, cause="model")
+            else:
+                await conn.execute(
+                    "INSERT INTO runner.prompt_delivery (event_id, session_id, state) VALUES (%s, %s, %s)",
+                    (prompt, sid, unsettled),
+                )
+        await typed(kit, sid)
+        assert await actor(kit, sid) == (None, True)
+        async with kit.env.pool.connection() as conn:  # settled: accepted, or the failure lies before the window
+            await conn.execute("UPDATE runner.prompt_delivery SET state = 'accepted' WHERE event_id = %s", (prompt,))
+            await conn.execute("UPDATE runner.platform_prompt SET accepted_at = now() WHERE prompt_id = %s", (prompt,))
+        await typed(kit, sid)
+        assert await actor(kit, sid) == (ALICE, True)
+        assert await typed_rows(kit) == [{"triggered_by": None, "writers": 1}, {"triggered_by": ALICE, "writers": 1}]
+
+    scenario(store_dsn, body)
+
+
 def test_a_prompt_of_the_platform_does_not_move_the_window(store_dsn: str) -> None:
     async def body(kit: OKit) -> None:
         sid = await kit.session(actor=None)
