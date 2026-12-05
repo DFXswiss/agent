@@ -367,6 +367,19 @@ stopped the session. Refusals in a row for the same prompts (sessions refused be
 (`capacity_exhausted`) and is not placed before `AGENT_HUB_REFUSAL_HOLD_SECONDS` (default 60, `session.not_before`)
 – the task never fails for want of capacity (ADR-075 §7). The attempt resumes from the last session that
 ran, on whichever device (§4.6.3; a refused session never ran an agent).
+**Full device** (ADR-075 addendum 11): a device with the capacity warning (below) and no free slot after the
+workgroup's pending sessions' new VMs and no ready pool VM is *full*. Its VMs of the workgroup with room count only at
+level 4 (after a refusal only a running one), so every device with room goes first; the estimate stays that of the
+VM's own level. A full device on which a session of the workgroup failed during its start for a cause of the platform
+(`stalled`, `sandbox_failed`, `vm_start_failed`, `guest_unreachable`, `agent_start_failed`, `vm_set_aside`, before it
+ever worked) within the last 600 s, with no session of the workgroup working there since, takes no session of the
+workgroup: it goes elsewhere or waits `scheduling` (`capacity_exhausted`; `placement_full` for a chosen device).
+**Moving a waiting session** (job `scheduler.move`, every 15 s): the newest main session of an open task that is still
+`requested` on its device (no VM, never worked, not interrupted, holding an undelivered prompt), placed there 180 s or
+more ago, whose device is full now, whose task has no chosen device, no other live session and no work VM sample in the last 300 s, is ended by the hub
+`failed` with `capacity_exhausted` when another device of the workgroup takes it at levels 1-3; the refusal attempt
+above carries its prompts there and the device gets the hint `reconcile`. Without such a device it stays in its
+device's queue and the hub logs `placement_waiting` with the device.
 Capacity warning: the device carries `capacity_low:true` in all device lists (UI badge) when its CPU or its memory is
 short by the runner's own rule (`contracts/changes/DEVICE-CPU.md`): the CPU load over the admission's bound
 (`cpu_load_pct > cpu_load_max_pct`) or less than 10 % of the RAM above the reserve free for a new VM

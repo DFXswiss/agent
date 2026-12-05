@@ -24,6 +24,14 @@ Refusals for lack of capacity (KOR-14, ADR-049; a session the device ended `fail
   signal, so a waiting attempt is then placed by the 15 s sweep;
 - `Candidate.refused`: the newest session of the workgroup on the device was refused (no later session of the
   workgroup was placed there), so a stopped VM of the workgroup does not exempt it from needing a free slot.
+- `Candidate.start_failed`: a session of the workgroup on the device ended `failed` before it ever worked, with a
+  start failure of the platform (`START_FAILURES`: the guest refused the sandbox, e.g. with 503 on an overloaded VM,
+  the hub's watchdog ended the start `stalled`, ...), less than `START_FAILED_SECONDS` ago, and no session of the
+  workgroup began to work there after it (sessions still waiting there do not end it: on a full device with a queue
+  the newest session is usually one that waits). Such a failure is not
+  a refusal (the runner never said it was full), but on a full device it is the same: the scheduler gives the device
+  no session of the workgroup while it stays full (`agent_hub.scheduler.core`). The window bounds it, so a device
+  whose VMs drain without a slot freeing up is asked again.
 
 A chosen device (`Pin`, ADR-075 section 6) restricts the candidates to it while it is one; a chosen VM that is no
 longer a live VM there counts as not chosen. Without any candidate the decision is `no_device`, or
@@ -78,6 +86,19 @@ OCCUPYING = (
     "stopping",
 )
 """Session states that take a place on a VM (the runner's `ACTIVE_SESSION_STATES`; not `suspended`)."""
+START_FAILURES = (
+    "stalled",
+    "sandbox_failed",
+    "vm_start_failed",
+    "guest_unreachable",
+    "agent_start_failed",
+    "vm_set_aside",
+)
+"""Failure reasons of a start that the platform caused (a subset of `agent_hub.sessions.recovery.CAUSES`, kept so by a
+test; not imported from there, which would close an import cycle through `agent_hub.sessions.prompts`): with
+`first_working_at` unset they make a full device count as `Candidate.start_failed`."""
+START_FAILED_SECONDS = 600
+"""How long a start failure keeps a full device from the workgroup's sessions (module docstring)."""
 
 
 @dataclass(frozen=True)
@@ -141,7 +162,11 @@ def _rows(connection: Connection, wg_id: UUID | str, now: datetime, online_secon
         " AND e.scope_id = a.wg_id))"
         " AND EXISTS (SELECT 1 FROM hub.key_wrap k WHERE k.scope = 'org' AND k.scope_id = w.org_id"
         " AND k.recipient_id = d.id AND k.epoch = (SELECT max(e.epoch) FROM hub.scope_epoch e WHERE e.scope = 'org'"
-        " AND e.scope_id = w.org_id)), d.kind, w.org_id, COALESCE(a.wg_id = ANY(p.inbox_drained), false)"
+        " AND e.scope_id = w.org_id)), d.kind, w.org_id, COALESCE(a.wg_id = ANY(p.inbox_drained), false),"
+        " EXISTS (SELECT 1 FROM hub.session r WHERE r.device_id = d.id AND r.wg_id = a.wg_id AND r.state = 'failed'"
+        " AND r.state_reason = ANY(%s) AND r.first_working_at IS NULL AND r.ended_at > %s"
+        " AND NOT EXISTS (SELECT 1 FROM hub.session x WHERE x.device_id = d.id AND x.wg_id = a.wg_id"
+        " AND x.first_working_at > r.ended_at))"
         " FROM hub.wg_device a JOIN hub.wg w ON w.id = a.wg_id"
         " JOIN hub.org_member m ON m.org_id = w.org_id AND m.principal_id = a.device_id AND m.removed_seq IS NULL"
         " JOIN hub.device d ON d.id = a.device_id AND d.state = 'active'"
@@ -152,7 +177,14 @@ def _rows(connection: Connection, wg_id: UUID | str, now: datetime, online_secon
         " AND NOT (NOT (SELECT g.platform_access FROM hub.org g WHERE g.id = w.org_id)"
         f" AND {self_joined('w.org_id', 'd.id')})"
         " ORDER BY d.id",
-        (online_after(now, online_seconds), online_seconds, list(OCCUPYING), wg_id),
+        (
+            online_after(now, online_seconds),
+            online_seconds,
+            list(OCCUPYING),
+            list(START_FAILURES),
+            now - timedelta(seconds=START_FAILED_SECONDS),
+            wg_id,
+        ),
     ).fetchall()
 
 
@@ -173,6 +205,7 @@ def candidates(connection: Connection, wg_id: UUID | str, now: datetime, online_
             org_only=bool(row[6]),
             unpaid=unpaid and row[8] == "platform",
             catching_up=not row[10],
+            start_failed=bool(row[11]),
         )
         for row in found
     ]

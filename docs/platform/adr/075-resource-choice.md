@@ -293,6 +293,39 @@ counts as "no limit" (the behaviour before this ADR).
 > - Not chosen: stopping or moving the sessions of the VM (it would end running work), a fixed list of closed VMs in the
 >   runner's configuration (it would need a restart and outlive the VM), and a second placement rule for closed VMs
 >   beside the rule of a full preferred VM.
+>
+> **Addendum 11 (2026-12-04): a full device gives way to a device of the workgroup with room.** Finding on 2026-12-04
+> in the DFX workgroup, served by three platform devices: one had 0 of 28 slots free, 101 sessions and the capacity
+> warning, another 36 of 59 free; about 30 tasks sat in `scheduling`/`starting`, and re-prompted tasks landed on the
+> full device again. Causes in the hub: (a) a current runner reports no `sessions_per_vm`, so a running VM of the
+> workgroup has unbounded room (§3) and its device is level 1 whatever its free slots - only a refusal
+> (`capacity_exhausted`) made it need a slot; (b) the starts there did not fail with `capacity_exhausted`: the
+> overloaded guest answered 503 (`sandbox_failed`) or the watchdog ended them `stalled` (ADR-371), which marked nothing
+> on the device, so the hub's next attempt went through the same choice; (c) only sessions without a device are ever
+> re-placed, so a session placed on the full device waited in its queue until the watchdog's 20 minutes.
+>
+> - **Full device** (`agent_hub.scheduler.core`, `Fit.full`): the capacity warning and no free slot after the pending
+>   sessions' new VMs and no ready pool VM. Its VMs of the workgroup with room count only as level 4 (`LAST_RESORT`;
+>   after a refusal only a running one, as before), so any device with room goes first; the estimate stays that of the
+>   VM's own level. Alone it is still asked: a VM may have room for a session while the host has none for a VM.
+> - **A start failure on a full device** (`Candidate.start_failed`, `agent_hub.scheduler.load`): a session of the
+>   workgroup failed there before it ever worked with `stalled`, `sandbox_failed`, `vm_start_failed`,
+>   `guest_unreachable`, `agent_start_failed` or `vm_set_aside` within `START_FAILED_SECONDS` (600 s), and none of the
+>   workgroup worked there since: the full device takes no session of the workgroup. The session goes elsewhere or
+>   waits `scheduling` with `capacity_exhausted` (`placement_full` for a chosen device). The window bounds it: a device
+>   whose VMs drain without a slot freeing up is asked again.
+> - **Moving a waiting session** (`agent_hub.scheduler.move`, job `scheduler.move`): a newest main session still
+>   `requested` on its device, placed there `MOVE_SECONDS` (180 s) or more ago, whose device is full now, with no VM,
+>   never worked, holding a prompt, whose task has
+>   no chosen device, no other live session and no work VM that reported within 300 s, is ended by the hub `failed`
+>   with `capacity_exhausted` when another device takes it at levels 1-3; the refusal attempt of §7 carries its
+>   prompts there. A session in `vm_assigning` or later is never moved (its VM may be starting; the watchdog bounds
+>   it), nor one of a task a person placed. Without a device with room it stays in its queue and the hub logs
+>   `placement_waiting` with the device and `reason=device_full`.
+> - Not chosen: moving sessions that hold a VM or have worked (it would end work), a new task reason for `starting`
+>   (the contract has reasons only for `scheduling`; the wait in place is named in the log and the session's device is
+>   shown with the task), and refusing every session of a full device (a single full device would then stop serving its
+>   workgroup although its VMs may still have room).
 
 ### 2. Capacity report (runner → hub, additive)
 The `capacity` object of the heartbeat gains optional counters: `cpus`, `memory_total_mib`, `disk_free_mib`,

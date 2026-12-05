@@ -147,7 +147,7 @@ TABLE: list[tuple[str, list[Candidate], str, int | None]] = [
     ("after a refusal a running VM is the last resort", [dev(A, free=0, vm="running", refused=True)], A, 2500),
     (
         "after a refusal the last resort loses to any other level",
-        [dev(A, free=0, vm="running", refused=True), dev(B, free=0, vm="stopped")],
+        [dev(A, free=0, vm="running", refused=True), dev(B, free=1, vm="stopped")],
         B,
         6500,
     ),
