@@ -241,8 +241,9 @@ There is no count of VM slots (ADR-364): admission follows the memory the host r
 ### 1.5 Reused legacy code (read-only imports, `00-overview.md` §5)
 
 Imported: `agent_cli.pg` (cluster lifecycle), `agent_cli.keys.request_text`/`response_text` (signed requests and
-response verification), `agent_cli.account_login.newest_magic_link` (called with a `Mailbox` value built from the
-decrypted `mailbox` credential). Copied and adapted (new code under the 100 % gate): the usage parsers
+response verification), `agent_cli.account_login` (its `Mailbox` value, built from the decrypted `mailbox` credential,
+and its message helpers, read by the runner's own sign-in mail reader `login/mailcode.py`, §11.3; the legacy
+`newest_magic_link` is not called). Copied and adapted (new code under the 100 % gate): the usage parsers
 `windows_snapshot`/`spend_snapshot` with the explicit window mapping of `00-overview.md` §5. Patterns
 copied with attribution: key-file writing, atomic 0600 writes, gapless `origin_seq` under advisory lock,
 capped reconnect backoff, supervisor restart limits, env allow-list from `spikes/model-access/claude_run.py`.
@@ -2135,8 +2136,17 @@ KOR-73, ADR-100. Same PTY start; instead of step 3 the runner drives the provide
   runner waits `page_timeout` for another page (`unknown_page` otherwise). Once the address was sent, a check widget
   left in the page that is invisible or solved by its own answer blocks nothing: the page is `check_email`; a
   challenge title, stage or heading and any visible unsolved widget stay `challenge`.
-- **Mail:** INBOX + spam folder, sender filter, ≤ 1 MiB, newest first, poll 5 s, ≤ 10 min; the sign-in link
-  (`https://` only), else – when the page has a code input – the six-digit code of the mail.
+- **Mail:** INBOX only (never the spam folder); a mail counts only when its single `From` header holds one `@` and
+  one address (never the display name), written in the header as it is, at exactly the provider's sender domain
+  (`mail.anthropic.com`), and the mail server received it
+  after the address was sent (its `INTERNALDATE`, never the `Date` header; at most `DATE_SLACK_SECONDS` = 5 s earlier
+  counts as after, the tolerance for the mail server's clock against the device's, as the legacy poll allows); logins
+  that share a mailbox take turns until `mail_turn_hold` (11 s: twice that tolerance and 1 s for the whole seconds)
+  after the mail read (ADR-100 §2), so while the two clocks differ by less than 5 s either way the window never
+  reaches back to the mail the previous login took; ≤ 1 MiB, newest first, poll 5 s, ≤ 10 min;
+  the sign-in link (`https://` only), else – when the page has a code input – the six-digit code of the mail.
+- **Account:** the login is stored for the address the automation signed in with; a full login whose program reports
+  no address or another address ends `token_invalid` and stores nothing.
 - **Registration:** `account {name, birth_date?, consents?}` of the root (never stored or logged): name and date of
   birth are filled, only boxes whose consent was given are ticked (`account_missing`, `consent_missing` otherwise).
 - **Check for humans** (never circumvented): responses `verify {frame, image}` – the sandbox's picture, sealed to the
@@ -2341,7 +2351,8 @@ environment, `BROWSER` capture helper (so the device never opens a browser), PTY
 - **Login.** After the code the program must end with status 0 within `token_wait`. The runner reads
   `$CLAUDE_CONFIG_DIR/.credentials.json` (`claudeAiOauth`; regular file of the runner account, not a link, ≤ 64 KiB)
   and the address of `.claude.json` (`oauthAccount.emailAddress`, optional). Missing or malformed → `token_invalid`;
-  `scopes` without `user:profile` and `user:inference` → `scope_missing`. The record gets `{token, refresh_token,
+  `scopes` without `user:profile` and `user:inference` → `scope_missing`; after the automation of §11.3 or §11.7, no
+  reported address or one other than the one it signed in with → `token_invalid`. The record gets `{token, refresh_token,
   expires_at, scopes, subscription_type?, rate_limit_tier?, email, kind:"oauth_login"}` plus the kept `name`, `note`,
   `use` (no `relogin`). The tokens never reach a log, a response or a guest (sessions get `token` only, §10.1).
 
@@ -2352,7 +2363,8 @@ person - when it is not measurable or will not be soon (§10.6a) and the platfor
 (KOR-73), else the owner's single mailbox of §11.3 (`login/unattended.py`). It runs the full login of §11.6 with
 `--email` (the record's address, else the mailbox's) and the automation of §11.3 in the login's own sandbox (§11.3,
 `LOGIN_SANDBOX`), types the code and writes the login as the record's next version without a request (the measuring
-device may write the record, ADR-092 §2; `name`, `note`, `use` and `mailbox` stay, `relogin` goes). A check for humans
+device may write the record, ADR-092 §2; `name`, `note`, `use` and `mailbox` stay, `relogin` goes) - never a login for
+which the program reports no address or another address than the one it signed in with (§11.6, `token_invalid`). A check for humans
 is never answered: the login gives up at once (`human_check`) and the owner is asked (§10.6a); the owner's next
 `claude.login` (`extended`) starts a new check and shows it - also when the provider's check has run out meanwhile.
 Every other failure (`LOGIN_AUTOMATION` off, no sandbox, an unknown page, no mail in time, the program, the write) is
