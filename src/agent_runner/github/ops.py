@@ -2,18 +2,17 @@
 
 - `client_of(context, body, label)`: the client of an opened body; its rate gate is the GitHub account's
   (`quota_owner`, HOT-52), so every record of one account shares one quota.
-- `actor_client(context, operation)`: a client with the token of the operation's **acting user** - the person whose
-  instruction started the turn (`credentials.acting`, the only place that decides it and opens the credential;
-  HOT-14, ADR-070, replacing the task owner's credential of ADR-015) - decrypted from the credential cache only for
-  the duration of the block.
+- `actor_client(context, operation)`: a client with the token of the **task owner**'s own primary record while it is
+  released to the workgroup (`credentials.acting`, KONZEPT E-58, ADR-636; the only place that decides it and opens the
+  credential; HOT-14, ADR-070) - decrypted from the credential cache only for the duration of the block.
 - `identity_body(context, operation, data)` / `identity_client(context, operation, data)`: the body of, and a client
-  with the token of, the GitHub identity a pre-check resolved for the acting user (`identity.Resolved.data()` in the
-  pre-check data, KOR-47, ADR-078), opened through `credentials.acting` as well: the acting user's primary record
-  (its record ID must still be the resolved one: a primary record changed in between is not used), any other record
-  by its ID (`acting.opened_identity`; a personal record only of the acting user). `data_client` takes the resolved
-  identity when the data names one, else the acting user's primary record (`actor_client`).
-- No acting user, no cached or fetchable record, a record that does not open or a body without a usable token is
-  `NotConnected`; a hub that cannot be asked for a missing record is `GitHubError("unreachable")` (retryable).
+  with the token of, the GitHub identity a pre-check resolved for the task (`identity.Resolved.data()` in the pre-check
+  data, KOR-47, ADR-078), opened through `credentials.acting` as well: the task owner's primary record (its record ID
+  must still be the resolved one: a primary record changed in between is not used), any other record by its ID
+  (`acting.opened_identity`; a personal record only of the task owner, released). `data_client` takes the resolved
+  identity when the data names one, else the task owner's primary record (`actor_client`).
+- No task owner, no release, no cached or fetchable record, a record that does not open or a body without a usable
+  token is `NotConnected`; a hub that cannot be asked for a missing record is `GitHubError("unreachable")` (retryable).
 - `executor(body)`: a `403` that refuses access (SAML single sign-on, an organisation's restriction, a right the token
   lacks) is `repo_not_accessible` with the one next step in its message (`reach`, KOR-65); everything else is
 - `failure(error, not_found=...)`: the operation failure of a `GitHubError`: `401` -> `github_not_connected`, `404`
@@ -52,18 +51,18 @@ TIME_RE = re.compile(
 MAX_GITHUB_ID = 9_007_199_254_740_991
 MAX_NUMBER = 2_147_483_647
 NOT_CONNECTED = (
-    "The GitHub connection of the person who gave this instruction is missing or was refused; that person must"
-    " connect GitHub again."
+    "The task owner's GitHub connection is missing or was refused; the task owner must connect GitHub again (and"
+    " release it to this workgroup)."
 )
 ISSUES_DISABLED = "Issues are disabled in this repository."
 SSO_REQUIRED = (
-    "The organisation of the repository requires SSO authorisation of the GitHub token; the person who gave this "
-    "instruction must authorise the token for the organisation at GitHub."
+    "The organisation of the repository requires SSO authorisation of the GitHub token; the owner of the "
+    "task's GitHub identity must authorise the token for the organisation at GitHub."
 )
 
 
 class NotConnected(Exception):
-    """The acting user has no usable GitHub credential on this device."""
+    """The task owner has no usable (released) GitHub credential on this device."""
 
 
 def quota_owner(body: Mapping[str, Any], label: str) -> str:
@@ -95,7 +94,7 @@ async def actor_client(context: Any, operation: Operation) -> AsyncIterator[GitH
     try:
         async with (
             acting.opened(context, operation, "github") as body,
-            client_of(context, body, str(operation.actor_id)) as client,
+            client_of(context, body, str(acting.identity_user(operation))) as client,
         ):
             yield client
     except (CredentialUnavailable, HubRefusal):
@@ -111,7 +110,7 @@ async def _body(context: Any, operation: Operation, data: Mapping[str, Any]) -> 
         async with acting.opened(context, operation, "github") as body:
             async with session(context.pool) as conn:
                 current = await acting.primary_record_id(conn, operation)
-            if (current, operation.actor_id) != (identity_id, owner):
+            if (current, acting.identity_user(operation)) != (identity_id, owner):
                 raise NotConnected
             yield body
         return

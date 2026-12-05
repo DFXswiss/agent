@@ -16,8 +16,9 @@ request, and returns the record ID of the identity it filled:
   expected_version: 0, request_id}`.
 
 A reconnect of the same GitHub account (`user_id`) without a new signing key carries the replaced version's
-`signing_key` over (it stays registered at GitHub and usable); a body with a new key replaces it, another account
-takes nothing over, and a version that does not verify or open on this device carries nothing.
+`signing_key` over (it stays registered at GitHub and usable); a body with a new key replaces it. The owner's release
+to workgroups (`use`, ADR-636) is carried over the same way for the same account. Another account takes nothing over,
+and a version that does not verify or open on this device carries nothing.
 
 An identity record is sealed like `cache.put` seals the primary one: under the newest `CK` epoch of `U` this device
 holds (`key_missing` without one), author this device, version = current + 1; `409 version_conflict` reads the
@@ -116,13 +117,15 @@ async def _opened_identity(flow: Flow, record: object) -> dict[str, Any] | None:
 
 
 def _carry(body: dict[str, Any], previous: Mapping[str, Any] | None) -> None:
-    """A reconnect of the same GitHub account without a new signing key keeps the previous version's key (it stays
-    registered at GitHub); a body with a new key, or another account, takes nothing over."""
-    if "signing_key" in body or previous is None or previous.get("user_id") != body["user_id"]:
+    """A reconnect of the same GitHub account keeps the previous version's signing key unless the body brings a new
+    one (it stays registered at GitHub), and the owner's release (`use`, ADR-636); another account takes nothing
+    over."""
+    if previous is None or previous.get("user_id") != body["user_id"]:
         return
-    key = previous.get("signing_key")
-    if key is not None:
-        body["signing_key"] = key
+    for field in ("signing_key", "use"):
+        kept = previous.get(field)
+        if field not in body and kept is not None:
+            body[field] = kept
 
 
 async def _key(flow: Flow, sync: SyncRuntime) -> tuple[int, bytes]:
@@ -188,11 +191,11 @@ async def _put_primary(flow: Flow, body: Mapping[str, object]) -> str:
 
 
 async def _primary_body(flow: Flow) -> dict[str, Any] | None:
-    """`user_id` and `signing_key` of the user's primary record, None when it cannot be read or opened."""
+    """`user_id`, `signing_key` and `use` of the user's primary record, None when it cannot be read or opened."""
     try:
         await _again(flow, lambda: cache.fetch(flow.context, flow.user, KIND), "read")
         async with cache.opened(flow.context, flow.user, KIND) as opened:
-            return {key: opened[key] for key in ("user_id", "signing_key") if key in opened}
+            return {key: opened[key] for key in ("user_id", "signing_key", "use") if key in opened}
     except (RecordRefused, CredentialUnavailable):
         return None
 

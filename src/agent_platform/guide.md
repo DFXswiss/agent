@@ -442,8 +442,15 @@ first. Inside a platform session the hub refuses the switch (`mode_needs_instruc
 `task.mode` with a quote of the person's instruction switches a mode on. Modes have no settings yet. In a chat program
 the tool `set_task_mode` (`task_id`, `mode`, `on`) does the same as `task mode on|off`.
 
-When an operation of a session needs GitHub and your user has no usable GitHub connection, or the connection does not
-reach the repository, the platform holds it and the chat of `task show` and `task follow` carries one event with a
+A session's agent acts as the agent of its task, whoever instructs it (a prompt of any writer, text typed into its
+window, a continuation of the platform): its GitHub steps act with the task's identities - a company account enabled
+for the workgroup, the operator's account, and the task owner's own GitHub connection only in the workgroups the owner
+released it to (`agent-platform credentials release-github --wg <wg_id>`; `--none` takes the release back). The person
+who instructs is named in the audit only. A session reads only its own workgroup (a process analysis also the
+figures of others).
+
+When an operation of a session needs GitHub and the task owner has no usable GitHub connection, or the connection
+does not reach the repository, the platform holds it and the chat of `task show` and `task follow` carries one event with a
 `waiting` card (`reason` `github_connection` or `github_access`, `operation_type`, `repo`, `operations`, `until_ms`,
 `status`: `open`, `done` or `expired`, `owner_id`: the person asked). If that person is your user and the card is
 `open`, its `next` is the one step: `github connect` (connect GitHub, below: `--from-gh` works without a browser), or
@@ -638,6 +645,7 @@ agent-platform github connect              # opens GitHub's device page for your
 agent-platform github connect --request <request_id> --wait 120  # until done
 printf '%s' "$GITHUB_TOKEN" | agent-platform github connect --token -  # an existing token instead (see below)
 agent-platform github disconnect
+agent-platform credentials release-github --wg <wg_id>   # the agents of your tasks there act with your own account
 agent-platform github accounts             # every GitHub account: own ones, company ones, the defaults (no token)
 agent-platform github connect --identity <identity_id> --signing-key   # reconnect that account, with a signing key
 agent-platform github primary --identity <identity_id>                 # the account used when nothing is chosen

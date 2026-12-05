@@ -49,7 +49,7 @@ SOURCES = ("device_flow", "token", "operator")
 """How a GitHub connection was made: the GitHub App's device flow, an existing token (KOR-25) or the operator's token
 stored as an organization's account (KOR-47); records written before carry no `source` and came from the device
 flow."""
-GITHUB_OPTIONAL = frozenset({"source", "name", "signing_key"})
+GITHUB_OPTIONAL = frozenset({"source", "name", "signing_key", "use"})
 
 Guard = Callable[[Mapping[str, Any], object, Mapping[str, Any] | None], dict[str, Any] | None]
 """`guard(new body, stored record or None, stored body or None)`: a result to return instead of writing, or None."""
@@ -109,7 +109,8 @@ def revocable(body: dict[str, Any]) -> bool:
 
 
 def valid_github(body: dict[str, Any]) -> bool:
-    """A `github` body (one GitHub identity, ADR-078): `source`, `name` and `signing_key` are optional."""
+    """A `github` body (one GitHub identity, ADR-078): `source`, `name`, `signing_key` and the release `use`
+    (ADR-636) are optional."""
     return (
         set(body) - GITHUB_OPTIONAL == {"token", "login", "user_id", "scopes", "created_at"}
         and _text(body["token"], PRINTABLE_RE)
@@ -119,12 +120,14 @@ def valid_github(body: dict[str, Any]) -> bool:
         and body.get("source", SOURCES[0]) in SOURCES
         and ("name" not in body or _text(body["name"], NAME_RE))
         and ("signing_key" not in body or _signing_key(body["signing_key"]))
+        and ("use" not in body or valid_release(body["use"]))
         and _time(body["created_at"])
     )
 
 
 def valid_release(value: object) -> bool:
-    """`use` of a mailbox body: `{wgs}`, distinct workgroup IDs (ADR-099 section 3)."""
+    """`use` of a mailbox, debug sign-in or GitHub body: `{wgs}`, distinct workgroup IDs (ADR-099 section 3,
+    ADR-110, ADR-636)."""
     if not isinstance(value, dict) or set(value) != {"wgs"}:
         return False
     wgs = value["wgs"]

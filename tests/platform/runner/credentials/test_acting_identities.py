@@ -54,12 +54,20 @@ def test_identity_records_open_only_for_the_acting_user_and_never_as_a_foreign_c
         async with acting.opened_identity(env.context, operation_of(BOB), company) as body_:
             assert body_["login"] == "octo-org"  # a company record is no personal connection
         reasons = []
-        for operation, record in ((operation_of(None), own), (operation_of(BOB), own)):
+        for operation, record in ((operation_of(None), own), (operation_of(BOB), own)):  # no owner; bob's own task
             with pytest.raises(CredentialUnavailable) as refused:
                 async with acting.opened_identity(env.context, operation, record):
                     pass
             reasons.append(refused.value.reason)
-        assert reasons == ["no_actor", "not_actor"]
+        assert reasons == ["no_owner", "not_owner"]
+        # the owner's own record that is not released to the operation's workgroup does not open (ADR-636)
+        with pytest.raises(CredentialUnavailable) as unreleased:
+            async with acting.opened_identity(env.context, operation_of(wg=pid("a/wg/elsewhere")), own):
+                pass
+        assert unreleased.value.reason == acting.NOT_RELEASED_REASON
+        # the person of the turn plays no part: bob's turn in alice's task opens alice's released record
+        async with acting.opened_identity(env.context, operation_of(BOB, owner=ALICE), own) as body_:
+            assert body_["login"] == "octo-user"
         with pytest.raises(ValueError, match="personal connection"):
             async with acting.opened_identity(env.context, operation_of(op_type="task.set_title"), own):
                 pass

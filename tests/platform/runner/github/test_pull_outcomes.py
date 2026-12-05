@@ -263,9 +263,9 @@ def test_what_cannot_be_read_is_logged_and_tried_again(store_dsn: str, start_git
         assert any(f"pr_outcome_unread operation_id={missing} reason=github_not_found" in line for line in r.ok.lines)
         async with r.ok.env.pool.connection() as conn:
             await conn.execute("UPDATE runner.pr_outcome SET checked_at = NULL")
-            await conn.execute("UPDATE runner.session SET turn_actor = NULL WHERE id = %s", (sid,))
-        assert await outcomes.round(env) == 0  # nobody to read it for
-        assert any("reason=identity_github_not_connected" in line for line in r.ok.lines)
+            await conn.execute("UPDATE runner.session SET credential_owner = NULL WHERE id = %s", (sid,))
+        assert await outcomes.round(env) == 0  # no owner whose identities it may use (ADR-636)
+        assert any("reason=identity_identity_forbidden" in line for line in r.ok.lines)
         await r.ok.settings(["octo-org/second"])
         async with r.ok.env.pool.connection() as conn:
             await conn.execute("UPDATE runner.pr_outcome SET checked_at = NULL")
@@ -348,7 +348,7 @@ def test_due_takes_the_oldest_checks_first_and_bounds_a_round() -> None:
     now = datetime(2026, 12, 1, 12, tzinfo=UTC)
 
     def pull(n: int, *, checked: datetime | None = None, outcome: str | None = None, busy: bool = False) -> Any:
-        return outcomes.Pull(f"op{n}", "s", "t", "w", REPO, n, None, outcome, None, checked, None, None, busy)
+        return outcomes.Pull(f"op{n}", "s", "t", "w", REPO, n, outcome, None, checked, None, None, busy)
 
     items = [
         pull(1, checked=now - timedelta(minutes=20)),

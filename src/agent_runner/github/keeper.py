@@ -19,10 +19,10 @@ ref update, the workspace import and the notice - and only when nobody waits for
 safe point to a prompt that arrived (`Deliverer.wanted`, an open delivery, any prompt since the export: `_marker`);
 then the round does nothing for the candidate (`skipped reason=prompt_waiting`) and the next round tries again:
 
-1. the identity: the ADR-078 resolution of an operation of the task (`github.identity.resolve`) whose acting user is
-   the person of the session's last turn (`credentials.acting.turn_actor`, as for the continuations of HOT-28);
-   none, or no usable identity, is a round without action; the workgroup's repository list and protected branches
-   apply (`operations.settings`);
+1. the identity: the ADR-078 resolution of an operation of the task (`github.identity.resolve`), with the task owner's
+   records as every operation of the task (`credentials.acting.task_owner`, KONZEPT E-58, ADR-636; the person of the
+   last turn plays no part); an unknown owner, or no usable identity, is a round without action; the workgroup's
+   repository list and protected branches apply (`operations.settings`);
 2. a base tip seen before for the pull request (`Seen`, in memory) is checked with one `GET /git/ref` only (after a
    quiet round, step 4a, also the branch head: two): unchanged means nothing to do. Otherwise `GET /pulls/{n}`:
    open, not merged, head in the same repository; the base tip from its ref and the merge base (`merge_base._tip`,
@@ -306,9 +306,11 @@ class Row:
 
 @dataclass(frozen=True)
 class Stand:
-    """The stand-in operation of the identity resolution (module docstring, step 1)."""
+    """The stand-in operation of the identity resolution (module docstring, step 1): an operation of the task in its
+    workgroup (`credentials.acting.Acting`)."""
 
-    actor_id: str
+    owner_id: str
+    wg_id: str
     type: str = STAND_IN_TYPE
     id: str = pull_status.NIL
 
@@ -952,11 +954,11 @@ async def _hand_over(
 
 
 async def _client_data(
-    env: SessionEnv, session: LocalSession, actor: str
+    env: SessionEnv, session: LocalSession, owner: str
 ) -> tuple[Any, dict[str, Any], WorkgroupSettings]:
     async with env.transaction() as conn:
         settings = await workgroup_settings.load(conn, env.storage_key, session.wg_id)
-    operation = cast(Any, Stand(actor))
+    operation = cast(Any, Stand(owner, session.wg_id))
     try:
         found = await identity.resolve(PrecheckRequest(env.context, operation, session, settings, {}))
     except (CheckFailed, HubTransportError):
@@ -973,12 +975,12 @@ async def keep(deliverer: Any, item: Candidate) -> str | None:
         raise Skip("github_waiting")  # held steps of persons ask GitHub first after the reset (HOT-52)
     async with env.transaction() as conn:
         session = await records.get(conn, item.session_id)
-        actor = None if session is None else await acting.turn_actor(conn, item.session_id)
     if session is None or session.state not in ACTIVE:
         return None
-    if actor is None:
-        raise Skip("no_actor")
-    operation, data, settings = await _client_data(env, session, actor)
+    owner = acting.task_owner(session)
+    if owner is None:
+        raise Skip("no_owner")
+    operation, data, settings = await _client_data(env, session, owner)
     if not settings.allows(item.repo):
         raise Skip("repo_not_allowed")
     caller = quota.CALLER.set(("keeper", item.session_id))

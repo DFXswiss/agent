@@ -41,31 +41,31 @@ Pre-check (before the dedupe tag, so the snapshot decides the dedupe fields):
 
 Commit identity (KOR-47, ADR-078 sections 4 and 5; checked first, before the repository, `commit_identity`): the
 pre-check runs after the resolution of the acting identity (`identity.resolved`). `committer` (an identity ID, default
-the acting identity) and `author` (default the committer) must each be usable by the acting user (`identity.usable`;
-`identity_forbidden`, also when the hub refuses the record with `403`); a record that is gone, refused or does not open
-with a valid `login` and `user_id` is `identity_unavailable`, and so is a token GitHub names another account for
-(`GET /user`, `identity.check_account`). `co_authors` (user IDs; duplicates are refused by the formal checks) must
+the acting identity) and `author` (default the committer) must each be usable by the task owner (`identity.usable`,
+ADR-636; `identity_forbidden`, also when the hub refuses the record with `403`); a record that is gone, refused or does
+not open with a valid `login` and `user_id` is `identity_unavailable`, and so is a token GitHub names another account
+for (`GET /user`, `identity.check_account`). `co_authors` (user IDs; duplicates are refused by the formal checks) must
 each be a human who instructed the task (the author of a delivered prompt stored here, `credentials.acting.
-instructors`; else `identity_forbidden`) with an own primary identity that is no copy of the operator's account
-(`people.account`, login and account ID only; else `identity_unavailable`). A commit is **always signed** (FIX-03):
-with the committer identity's own key, or else (FIX-02, `account_signer`) the key of another record of the **same
-account** the acting user may use - the acting user's primary record or a cached own or company record - whose key is
-registered at that account, so GitHub verifies the commit. Without any such key the commit is refused
+instructors`, or the person of the turn; else `identity_forbidden`) with an own primary identity that is no copy of the
+operator's account (`people.account`, login and account ID only; else `identity_unavailable`). A commit is **always
+signed** (FIX-03): with the committer identity's own key, or else (FIX-02, `account_signer`) the key of another record
+of the **same account** the task owner may use - the owner's primary record or a cached own or company record - whose
+key is registered at that account, so GitHub verifies the commit. Without any such key the commit is refused
 `identity_unavailable` (`NO_KEY`), never left unsigned. `signing:"none"` leaves it unsigned only while the workgroup's
 settings allow unsigned commits (`unsigned_commits`, default false), else it is `identity_forbidden`
 (`UNSIGNED_POLICY`). Both refusals name the next step: for `none` with a committer whose commits are signed, to leave
-`none` out (`KEEP_SIGNED`); otherwise (`_next_step`) the record to commit with instead - one the acting user may act
-with that holds a signing key and may write the repository (`identity.keyed_writer`; itself first, else through its
-fork) - or what a person can do. The
-signer is the record whose key signs. The data keeps author and committer as `{name: login, email:
-<id>+<login>@users.noreply.github.com}`, the co-authors likewise, the signing choice and the committer identity
+`none` out (`KEEP_SIGNED`); otherwise (`_next_step`) the record to commit with instead - one the task owner may act with
+that holds a signing key and may write the repository (`identity.keyed_writer`; itself first, else through its fork) -
+or what a person can do. The signer is the record whose key signs. The data keeps author and committer as `{name: login,
+email: <id>+<login>@users.noreply.github.com}`, the co-authors likewise, the signing choice and the committer identity
 (`signer`, to open its key at execution); never a token or key.
 
 **Commit of a company account** (ADR-113 section 3): when the author or the committer is a company record (owner an
 organization), author and committer must be the same record (`identity_forbidden`), the commit is signed with a key
 of that account - the record's own or, as above (FIX-02), another record's of the same account (`signing:"none"` is
-`identity_forbidden` whatever the workgroup allows; without any such key `identity_unavailable`), and the acting
-user - the person who gave the instruction - is the first co-author, once, whether `co_authors` names that person or
+`identity_forbidden` whatever the workgroup allows; without any such key `identity_unavailable`), and the person of
+the turn (`operation.actor_id`: the author of its prompt, or the attached writer of a typed turn, ADR-636) is the
+first co-author, once, whether `co_authors` names that person or
 not (`Co-authored-by: <login> <noreply address>` of that person's own primary identity, `people.account`). A person
 without such an identity - none at all, only a copy of the operator's account, or one of the same GitHub account as
 the committer - is left out of the trailers, and the commit goes on: the commit is the company account's either way,
@@ -499,17 +499,20 @@ async def commit_identity(request: PrecheckRequest) -> dict[str, Any]:
     committer = await _person(request, book, params.get("committer"), resolved)
     author = committer if "author" not in params else await _person(request, book, params["author"], resolved)
     company = _company(author, committer, params.get("signing"))
+    # the person of the turn (`operation.actor_id`; for a typed turn the attached writer, ADR-636) instructed the task
+    # as well: named, never asked for access
+    person = request.operation.actor_id
     async with store_session(request.context.pool) as conn:
-        humans = await acting.instructors(conn, request.session.task_id)
+        humans = [*await acting.instructors(conn, request.session.task_id), *([person] if person else [])]
     named = list(params.get("co_authors", []))
-    if company:  # the person who gave the instruction first, once (ADR-113 section 3)
-        named = [resolved.acting_user, *(human for human in named if human != resolved.acting_user)]
+    if company and person:  # the person of the turn first, once (ADR-113 section 3)
+        named = [person, *(human for human in named if human != person)]
     co_authors = []
     for human in named:
-        if human not in humans:  # the acting user is always one: the author of the turn's prompt
+        if human not in humans:
             raise CheckFailed("identity_forbidden", message=NOT_INSTRUCTING)
         found = await people.account(request.context, human)
-        if company and human == resolved.acting_user:
+        if company and human == person:
             # named when the person has an own account apart from the committing one; never a refusal (module
             # docstring): the commit is the company account's either way
             if found is None or found[0] == committer["account"]:

@@ -13,7 +13,7 @@ from typing import Any
 import pytest
 
 from agent_guest.schema import SchemaSet
-from agent_runner.credentials import acting, identities
+from agent_runner.credentials import identities
 from agent_runner.crypto.encoding import b64u_encode
 from agent_runner.github import identity, listing, people
 from agent_runner.github.executors import EXECUTORS
@@ -60,9 +60,11 @@ async def legacy(env: Env, owner: str, author: str, **body: Any) -> str:
     return str(record["header"]["id"])
 
 
-def request(env: Env, actor: str | None = ALICE) -> PrecheckRequest:
+def request(env: Env, actor: str | None = ALICE, owner: str | None = None) -> PrecheckRequest:
     session: Any = session_of()
-    return PrecheckRequest(env.context, operation_of(actor, "github.list_identities"), session, DEFAULTS, {})
+    return PrecheckRequest(
+        env.context, operation_of(actor, "github.list_identities", owner=owner), session, DEFAULTS, {}
+    )
 
 
 async def listed(env: Env, data: dict[str, Any], actor: str | None = ALICE) -> dict[str, Any]:
@@ -150,12 +152,16 @@ def test_without_any_identity_the_list_is_empty_and_current_is_null(store_dsn: s
             "identities": [],
             "co_authors": [],
         }
-        with pytest.raises(CheckFailed) as no_actor:
+        # a turn without a known person lists the task's identities all the same (ADR-636)
+        assert (await PRECHECKS["github.list_identities"](request(env, None, owner=ALICE))).data == {
+            "acting_user": ALICE
+        }
+        with pytest.raises(CheckFailed) as no_owner:
             await PRECHECKS["github.list_identities"](request(env, None))
-        assert (no_actor.value.code, no_actor.value.message) == ("github_not_connected", acting.NO_ACTOR)
+        assert (no_owner.value.code, no_owner.value.message) == ("identity_forbidden", identity.OWNER_UNKNOWN)
         with pytest.raises(OperationFailed) as failed:
             await listed(env, {}, None)
-        assert failed.value.code == "github_not_connected"
+        assert (failed.value.code, failed.value.message) == ("identity_forbidden", identity.OWNER_UNKNOWN)
         env.hub.tamper.append("bad_signature")  # the hub cannot be asked for the own record
         assert (await PRECHECKS["github.list_identities"](request(env))).data == {"acting_user": ALICE}
         # a forbidden task choice: nothing applies now

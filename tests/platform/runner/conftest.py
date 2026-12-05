@@ -247,8 +247,8 @@ def root_key() -> str:
 @pytest.fixture(autouse=True)
 def _no_terminal_left_attached() -> Iterator[None]:
     """`agent_runner.terminal.attached` is process state: every test starts and ends without an attached terminal."""
-    attached.COUNTS.clear()
-    attached.SEEN.clear()
+    for state in (attached.COUNTS, attached.SEEN, attached.WRITERS, attached.LEFT):
+        state.clear()
     yield
-    attached.COUNTS.clear()
-    attached.SEEN.clear()
+    for state in (attached.COUNTS, attached.SEEN, attached.WRITERS, attached.LEFT):
+        state.clear()

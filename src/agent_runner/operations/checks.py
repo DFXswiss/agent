@@ -21,9 +21,9 @@ booleans; the guest's `local_check:"passed"` is only a hint) and adds the rules 
    not `github.list_repositories` and `github.request_connection`; without a list every repository passes, KOR-30);
 4. protected branches (`branch_protected`): the branch of `create_branch`, `commit`, `push` and the head of a pull
    request;
-5. a GitHub identity may be available for the acting user (`github_not_connected`, every `github.*` type but
-   `github.list_identities`; `credentials.acting`; which identity, and whether the acting user may use it, the
-   pre-check decides, KOR-47);
+5. a GitHub identity may be available for the task (`github_not_connected`, every `github.*` type but
+   `github.list_identities`; `credentials.acting`: the task owner's records, ADR-636; which identity, and whether the
+   task may use it, the pre-check decides, KOR-47);
 6. `github.push`: the commit was created by an earlier `github.commit` of this task (`not_found`); `github.rebase`:
    an `expected_sha` was created by this task (`not_found`; its pre-check proves the branch head is such a commit);
 7. `subagent.request`: `model_id` is allowed by the model catalog for at least one access kind
@@ -55,7 +55,7 @@ from agent_runner.profiles.model import NAME_RE as PROFILE_NAME_RE
 from agent_runner.sessions.records import LocalSession
 
 MAX_POINTERS = 32
-NOT_CONNECTED = "The person who gave this instruction has not connected GitHub."
+NOT_CONNECTED = "The task owner has not connected GitHub, and no company account acts for this workgroup."
 MAX_NUMBER = 2_147_483_647
 _MODEL_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:/@+-]{0,127}$")
 _UUID_RE = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$")
@@ -519,7 +519,7 @@ class CheckRequest:
     settings: WorkgroupSettings
     catalog: Catalog
     connected: bool
-    """A GitHub identity may be available for the acting user on this device (`github.identity.available`); the
+    """A GitHub identity may be available for the task on this device (`github.identity.available`); the
     pre-check's resolution decides which one (KOR-47)."""
     task_commits: frozenset[str]
     """Commit SHAs the task created: its succeeded `github.commit` operations and the heads its `github.rebase`

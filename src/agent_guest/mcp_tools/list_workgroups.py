@@ -10,6 +10,6 @@ from agent_guest.mcp_tools._forward import read_tool
 
 TOOL = read_tool(
     "list_workgroups",
-    "Return the workgroups of this organization with this session's access to each (null: not readable; another "
-    "workgroup is readable when the task owner and the person instructing you may both read it).",
+    "Return the workgroups of this organization with this session's access to each (null: not readable; a session "
+    "reads only its own workgroup, a process analysis also the figures of the workgroups its task owner may read).",
 )

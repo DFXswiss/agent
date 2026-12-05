@@ -25,6 +25,7 @@ from agent_runner.registry import ROOT_PACKAGE
 from agent_runner.sessions.consume import VmJournal
 from agent_runner.sessions.extensions import state_observers
 from agent_runner.sessions.journal import HANDLERS as SESSION_HANDLERS
+from agent_runner.terminal import attached
 
 from ..credentials.kit import ALICE, BOB
 from ..reconcile.rig import Rig
@@ -230,21 +231,48 @@ def test_a_platform_continuation_keeps_the_person_of_the_interrupted_turn(rig: R
     run(rig, body)
 
 
-def test_the_cause_of_a_missing_acting_user_is_named(rig: Rig) -> None:
+def test_a_typed_turn_names_the_one_writer_attached_to_its_pane(rig: Rig) -> None:
+    """KONZEPT E-58, ADR-636: a turn of text typed into the pane (a `prompt_accepted` whose ID names neither a
+    delivery nor a continuation of the session) gets as its acting user - for the audit only - the one person attached
+    to write (`terminal.attached.writer`); nobody when no writer, only a reader or several writers are attached. A
+    delivered prompt keeps its verified author, whoever is attached."""
+
     async def body(env: Any) -> None:
         kit = await setup(env)
         turns = Turns(kit, await kit.session(actor=None))
         async with env.pool.connection() as conn:
-            await conn.execute("UPDATE runner.session SET turn_open = false WHERE id = %s", (turns.sid,))
-            assert await acting.unknown_cause(conn, turns.sid) == "turn_open=false last_prompt=none"
-            assert await acting.unknown_cause(conn, uuid7()) == "turn_open=unknown last_prompt=none"
-        alice = await turns.prompt(ALICE)
-        await turns.accepted(alice)
-        async with env.pool.connection() as conn:
-            await conn.execute("UPDATE runner.prompt_delivery SET state = 'accepted' WHERE event_id = %s", (alice,))
-            assert await acting.unknown_cause(conn, turns.sid) == "turn_open=true last_prompt=author"
-            await conn.execute("UPDATE runner.prompt_event SET author_id = NULL WHERE event_id = %s", (alice,))
-            assert await acting.unknown_cause(conn, turns.sid) == "turn_open=true last_prompt=no_author"
+            await conn.execute("UPDATE runner.session SET turn_open = false")
+
+        async def typed() -> tuple[str | None, bool]:
+            await turns.accepted(uuid7())
+            found = await turns.turn()
+            await turns.idle()
+            return found
+
+        assert await typed() == (None, True)  # nobody attached
+        with attached.held(turns.sid):  # a reader's connection: held, never a writer
+            assert await typed() == (None, True)
+        with attached.writing(turns.sid, BOB):
+            assert await typed() == (BOB, True)
+            await turns.accepted(uuid7())
+            assert await turns.request() == BOB  # the operations of the typed turn name bob
+            await turns.idle()
+            # a delivered prompt of alice keeps alice while bob is attached
+            await turns.accepted(await turns.prompt(ALICE))
+            assert await turns.turn() == (ALICE, True)
+            await turns.idle()
+            with attached.writing(turns.sid, ALICE):  # two writers: nobody can be named
+                assert await typed() == (None, True)
+        assert await typed() == (None, True)  # both left a moment ago: still two who may have typed
+        clock = attached.CLOCK
+        try:
+            attached.CLOCK = lambda: clock() + attached.GRACE_SECONDS + 1
+            assert await typed() == (None, True)  # long gone: nobody
+            with attached.writing(turns.sid, BOB):
+                pass
+            assert await typed() == (BOB, True)  # bob left a moment ago: still the one who typed (GRACE_SECONDS)
+        finally:
+            attached.CLOCK = clock
 
     run(rig, body)
 

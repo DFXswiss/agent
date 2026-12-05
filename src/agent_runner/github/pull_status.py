@@ -104,6 +104,14 @@ class Reader:
     actor_id: str
     type: str = READ_TYPE
     id: str = NIL
+    own_read: bool = True
+    """A person's own read on their own device: no task acts, so no release is needed (`credentials.acting`)."""
+
+    @property
+    def owner_id(self) -> str:
+        """The person whose identities the read uses (`credentials.acting.identity_user`): the requester, who reads
+        for themselves."""
+        return self.actor_id
 
 
 @dataclass(frozen=True)

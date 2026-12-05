@@ -656,6 +656,21 @@ SEED = new_seed()
 SIGNING = {"alg": "ssh-ed25519", "seed": b64u_encode(SEED), "public": public_line(SEED, ""), "github_key_id": 7}
 
 
+def test_a_reconnect_of_the_same_account_keeps_its_release(store_dsn: str, gh: GitHub) -> None:
+    """ADR-636: the owner's release of the primary record (`use`) survives a reconnect of the same GitHub account; a
+    record of another account starts without one."""
+
+    async def body(env: Env) -> None:
+        env.hub.records[(ALICE, "github")] = make_record(kit.github_body(token=OCTO))
+        await cache.fetch(env.context, ALICE, "github")
+        await connect(env, {"token": OCTO_REPO})
+        assert (await primary_body(env))["use"] == {"wgs": [kit.RELEASED_WG]}
+        (added,) = await connect(env, {"token": OTHER})
+        assert "use" not in hub(env).opened(added["identity_id"])
+
+    run(store_dsn, gh, body)
+
+
 def test_a_reconnect_of_the_same_account_keeps_its_signing_key(store_dsn: str, gh: GitHub) -> None:
     async def body(env: Env) -> None:
         (first,) = await connect(env, {"token": OCTO, "signing_key": True})
@@ -710,6 +725,9 @@ def test_a_named_record_carries_its_key_only_when_it_opens_for_the_same_account(
         assert stored["token"] == OTHER
         assert (stored.get("signing_key") == SIGNING) is kept
         assert ("signing_key" in stored) is kept
+        # the owner's release goes with the key: the same account keeps it, nothing else does (ADR-636)
+        assert (stored.get("use") == previous["use"]) is kept
+        assert ("use" in stored) is kept
         assert SCHEMAS.errors("credentials/github.json", stored) == []
 
     run(store_dsn, gh, body)

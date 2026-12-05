@@ -30,6 +30,10 @@ tool made for this one connection.
    tunnel goes (`closed`), no window joined in time (`unpaired`), the request's time runs out (`timeout`, twelve
    hours, `requests.service.EXPIRY_BY_KIND`), a record did not open (`broken`) or the hub could not be reached
    (`unreachable`). The `sshd` ends with its standard input; the final response `{step: "done", reason}` names why.
+6. While a connection paired with `write` runs, its person (`flow.user`: the verified requester, the person also for a
+   request of the person's agent) counts as a writer of the session (`terminal.attached.writing`): the audit names
+   that person for a turn of text typed into the pane (`credentials.acting`, KONZEPT E-58, ADR-636). What the turn
+   may do follows from the task alone, as for every prompt. A reader never counts.
 
 Nothing of the connection is stored or logged but its start and end (`runner.terminal` lines, without content).
 """
@@ -271,13 +275,20 @@ async def _join(flow: Flow, opts: TerminalOptions, vm: str, *, args: list[str], 
     _line(flow, f"attached access={args[1]}")
     spliced = asyncio.ensure_future(splice(process.stdout, process.stdin, socket, tunnel))
     try:
-        with attached.held(args[0]):  # no idle suspension while the person is on the pane
+        # no idle suspension while the person is on the pane; a writer is the person a typed turn acts for (ADR-636)
+        with attached.held(args[0]), _writer(args[0], args[1], flow.user):
             done = await first_done(spliced, timeout=flow.remaining() - MARGIN_SECONDS)
         return CLOSED[spliced.result()] if spliced in done else "timeout"
     finally:
         spliced.cancel()
         await asyncio.gather(spliced, return_exceptions=True)
         await _end(process)
+
+
+def _writer(session: str, access: str, user: str) -> contextlib.AbstractContextManager[None]:
+    """`attached.writing` for a connection the hub paired with `write` access; nothing for a reader (module docstring,
+    6)."""
+    return attached.writing(session, user) if access == "write" else contextlib.nullcontext()
 
 
 async def _end(process: Any) -> None:

@@ -13,11 +13,11 @@ this device, also of tasks that ended long ago - the one-time catch-up the owner
    yet (`runner.pr_outcome`);
 2. **reads**, sparing GitHub (HOT-52): a pull request already `merged` or `closed` is never read again; an open or
    unread one at most every `RECHECK`, never while a session of its task works on this device, and at most
-   `READS_PER_ROUND` per round (oldest check first). One `GET /repos/{repo}/pulls/{number}` with the identity the
-   task's operations would use for the person who opened it (ADR-078 resolution with a stand-in read of the
-   operation's acting user, or of the person of the session's last turn for an operation without one, within the
-   workgroup's repository list). `merged` with `merged_at`, `closed` with `closed_at`, else `open`; a refused or
-   failed read is retried after `RECHECK` (logged with its kind, never with repository or number);
+   `READS_PER_ROUND` per round (oldest check first). One `GET /repos/{repo}/pulls/{number}` with the identity the task's
+   operations use (ADR-078 resolution with a stand-in read of the task, whose owner's released records it may open -
+   KONZEPT E-58, ADR-636 -, within the workgroup's repository list). `merged` with `merged_at`, `closed` with
+   `closed_at`, else `open`; a refused or failed read is retried after `RECHECK` (logged with its kind, never with
+   repository or number);
 3. **report**: the pull requests that ended, as `{session_id, epoch, tag, outcome, at}` in pages of `PAGE` items. A
    link registered before the runner kept its epoch and tag is named under every epoch of the workgroup the device
    holds; the hub answers `found` for the one it knows, which is kept. The hub's answer per task is stored for every
@@ -37,6 +37,7 @@ from psycopg import AsyncConnection
 from psycopg.rows import dict_row
 
 from agent_runner.contexts.env import ContextEnv
+from agent_runner.credentials import acting
 from agent_runner.crypto import context as crypto
 from agent_runner.github import identity, ops
 from agent_runner.github.client import GitHubError
@@ -61,7 +62,6 @@ WORKING = (*records.START_CHAIN, "resuming", "working")
 WORK = (
     "SELECT o.id::text AS operation_id, o.session_id::text AS session_id, o.task_id::text AS task_id,"
     " o.wg_id::text AS wg_id, o.params->>'repo' AS repo, (o.result->>'number')::bigint AS number,"
-    " COALESCE(o.actor_id, (SELECT t.turn_actor FROM runner.session t WHERE t.id = o.session_id))::text AS actor_id,"
     " p.outcome, p.outcome_at, p.checked_at,"
     " COALESCE(p.epoch, l.epoch) AS epoch, COALESCE(p.tag, l.tag) AS tag,"
     " EXISTS (SELECT 1 FROM runner.session s WHERE s.task_id = o.task_id AND s.state = ANY(%s)) AS busy"
@@ -83,7 +83,6 @@ class Pull:
     wg_id: str
     repo: str
     number: int
-    actor_id: str | None
     outcome: str | None
     outcome_at: datetime | None
     checked_at: datetime | None
@@ -94,9 +93,11 @@ class Pull:
 
 @dataclass(frozen=True)
 class Reader:
-    """The stand-in operation of the identity resolution: a read of pull requests by the person who opened it."""
+    """The stand-in operation of the identity resolution: a read of pull requests of the task in its workgroup
+    (`credentials.acting.Acting`)."""
 
-    actor_id: str | None
+    owner_id: str | None
+    wg_id: str
     type: str = READ_TYPE
     id: str = NIL
 
@@ -139,7 +140,7 @@ async def _read(env: ContextEnv, pull: Pull) -> tuple[str, datetime | None]:
         raise Unread("session")
     if not settings.allows(pull.repo):
         raise Unread("repo_not_allowed")
-    operation = cast(Any, Reader(pull.actor_id))
+    operation = cast(Any, Reader(acting.task_owner(session), session.wg_id))
     try:
         found = await identity.resolve(PrecheckRequest(sessions.context, operation, session, settings, {}))
         async with ops.identity_client(sessions.context, operation, found.data()) as client:

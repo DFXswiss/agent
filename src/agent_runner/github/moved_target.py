@@ -578,13 +578,12 @@ async def conflicted(client: GitHubClient, items: Iterable[keeper.Candidate]) ->
 async def _github(deliverer: Any, session: LocalSession, items: list[keeper.Candidate]) -> tuple[str, str]:
     """`conflicted` with the identity the keeper uses for the session; `UNKNOWN` when it cannot be asked now."""
     env: SessionEnv = deliverer.env
-    async with env.transaction() as conn:
-        actor = await acting.turn_actor(conn, session.id)
-    if actor is None:
+    owner = acting.task_owner(session)
+    if owner is None:
         return UNKNOWN, ""
     caller = quota.CALLER.set(("keeper", session.id))
     try:
-        operation, data, settings = await keeper._client_data(env, session, actor)
+        operation, data, settings = await keeper._client_data(env, session, owner)
         allowed = [item for item in items if settings.allows(item.repo)]
         async with ops.identity_client(env.context, operation, data) as client:
             if client.low():

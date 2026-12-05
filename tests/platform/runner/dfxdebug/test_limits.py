@@ -152,7 +152,9 @@ def test_refused_queries_never_count_also_while_they_wait_for_the_hub(
     async def body(kit: OKit, api: DfxApi, served: dict[str, Any]) -> None:
         release(served, [WG])
         owner = await kit.session()
-        writer = await kit.session(2, actor=BOB)  # a co-writer's turn: the access check refuses it
+        writer = await kit.session(2, actor=BOB)  # a co-writer's turn: the access check refuses it - here for no owner
+        async with kit.env.pool.connection() as conn:
+            await conn.execute("UPDATE runner.session SET credential_owner = NULL WHERE id = %s", (writer,))
         many = limits.MAX_PER_MINUTE + limits.MAX_RUNNING
         # refused by the guest: journaled with its local error, the hub has not decided yet
         for _ in range(many):

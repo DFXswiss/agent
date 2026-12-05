@@ -128,6 +128,8 @@ export interface GithubBody {
   readonly created_at: string;
   readonly name?: string;
   readonly signing_key?: SigningKey;
+  /** The owner's release to workgroups whose task sessions may act with it (ADR-636). */
+  readonly use?: { readonly wgs: readonly string[] };
 }
 
 /** The sandbox's picture of a check for humans (`verify`, KOR-73). */
@@ -199,10 +201,20 @@ const isSigningKey = (value: unknown): value is SigningKey =>
   matches(value.public, SSH_PUBLIC_RE) &&
   (value.github_key_id === undefined || isPositive(value.github_key_id));
 
-/** The body exactly as `contracts/credentials/github.json` allows it (`source`, `name`, `signing_key` optional). */
+/** The release `use` of a `github` body (ADR-636): distinct workgroup IDs, at most 50. */
+const isGithubRelease = (value: unknown): boolean =>
+  isRecord(value) &&
+  keysAre(value, ['wgs']) &&
+  Array.isArray(value.wgs) &&
+  value.wgs.length <= 50 &&
+  value.wgs.every((wg) => isUuid7(wg)) &&
+  new Set(value.wgs).size === value.wgs.length;
+
+/** The body exactly as `contracts/credentials/github.json` allows it (`source`, `name`, `signing_key` and the release
+ *  `use` of ADR-636 optional). */
 export const isGithubBody = (value: unknown): value is GithubBody =>
   isRecord(value) &&
-  keysAre(value, ['token', 'login', 'user_id', 'scopes', 'created_at'], ['source', 'name', 'signing_key']) &&
+  keysAre(value, ['token', 'login', 'user_id', 'scopes', 'created_at'], ['source', 'name', 'signing_key', 'use']) &&
   matches(value.token, TOKEN_RE) &&
   matches(value.login, LOGIN_RE) &&
   isPositive(value.user_id) &&
@@ -210,7 +222,8 @@ export const isGithubBody = (value: unknown): value is GithubBody =>
   (value.source === undefined || (SOURCES as readonly unknown[]).includes(value.source)) &&
   typeof value.created_at === 'string' &&
   (value.name === undefined || matches(value.name, NAME_RE)) &&
-  (value.signing_key === undefined || isSigningKey(value.signing_key));
+  (value.signing_key === undefined || isSigningKey(value.signing_key)) &&
+  (value.use === undefined || isGithubRelease(value.use));
 
 export const optionalUuid = (value: unknown): boolean => value === undefined || isUuid7(value);
 

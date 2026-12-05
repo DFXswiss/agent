@@ -21,11 +21,12 @@ registration runs in one transaction:
    - H1 the session has not ended (`stopped`/`failed`) and its task is not closed - else `denied` (`rights_denied`);
    - `local_check: "rejected"` - `rejected` with the runner's error code, without H2-H6;
    - H2 the task owner (the actor) has `wg:write` on the workgroup now - else `denied` (`rights_denied`);
-   - H2a the GitHub identity (ADR-078 sections 2, 3 and 6; else `denied` with `rights_denied`): `triggered_by` names
-     an active member of the task's org; `github_identity` names an existing `github` record that the acting human
-     (`triggered_by`, else the task owner) may use in the hub's lenient form (`agent_hub.github.identities`: own, or -
-     never in a private organization, ADR-113 - a company record of an org in which the human is an active member, so
-     an older runner cannot act with a company account in a private organization either); a `github.*` type without
+   - H2a the GitHub identity (ADR-078 sections 2, 3 and 6 as amended by ADR-636; else `denied` with `rights_denied`):
+     `github_identity` names an existing `github` record that the task owner may use in the hub's lenient form
+     (`agent_hub.github.identities`: own, or - never in a private organization, ADR-113 - a company record of an org in
+     which the owner is an active member, so an older runner cannot act with a company account in a private
+     organization either). The person of the turn (`triggered_by`) decides nothing (KONZEPT E-58): a `triggered_by`
+     that names no active member only leaves the audit without a person; a `github.*` type without
      `github_identity`
      (an older runner; `github.request_connection` and `github.list_identities` act with no identity) is denied while
      the session or the task names an identity or a default of the task's workgroup or org exists, so an old runner
@@ -326,11 +327,8 @@ def _limits(
 
 def _identity_allowed(connection: Connection, request: RegistrationRequest, task: TaskRow) -> bool:
     """H2a (module docstring)."""
-    if request.triggered_by is not None and not identities.is_member(connection, task.org_id, request.triggered_by):
-        return False
     if request.github_identity is not None:
-        human = request.triggered_by or task.owner_id
-        return identities.usable_by(connection, request.github_identity, human, org_id=task.org_id)
+        return identities.usable_by(connection, request.github_identity, task.owner_id, org_id=task.org_id)
     if not request.type.startswith(GITHUB_PREFIX) or request.type in IDENTITY_FREE:
         return True
     chosen = cast(

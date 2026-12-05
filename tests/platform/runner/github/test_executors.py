@@ -25,7 +25,7 @@ from agent_runner.operations.extensions import CheckFailed, OperationContext, Op
 from agent_runner.operations.settings import DEFAULTS
 
 from ..credentials.identity_kit import session_of
-from ..credentials.kit import ALICE, Env, github_body, kit_env, make_record
+from ..credentials.kit import ALICE, RELEASED_WG, Env, github_body, kit_env, make_record
 from ..sync.fakehub import CONTRACTS
 from .conftest import OTHER_TOKEN, REPO, TOKEN, GitHub
 
@@ -36,7 +36,13 @@ Executor = Callable[[OperationContext], Awaitable[dict[str, Any]]]
 def context_for(env: Env, params: dict[str, Any], **kw: Any) -> OperationContext:
     return OperationContext(
         context=env.context,
-        operation=SimpleNamespace(id=uuid7(), type="github.test", actor_id=kw.get("owner", ALICE)),  # type: ignore[arg-type]
+        operation=SimpleNamespace(
+            id=uuid7(),
+            type="github.test",
+            actor_id=kw.get("owner", ALICE),
+            owner_id=kw.get("owner", ALICE),
+            wg_id=RELEASED_WG,
+        ),  # type: ignore[arg-type]
         session=SimpleNamespace(owner_id=kw.get("owner", ALICE)),  # type: ignore[arg-type]
         params=params,
         data=kw.get("data", {}),
@@ -477,7 +483,7 @@ def precheck_request(env: Env, op_type: str, params: dict[str, Any], owner: str 
     )
     return PrecheckRequest(
         context=env.context,
-        operation=SimpleNamespace(id=uuid7(), type=op_type, actor_id=owner),  # type: ignore[arg-type]
+        operation=SimpleNamespace(id=uuid7(), type=op_type, actor_id=owner, owner_id=owner, wg_id=RELEASED_WG),  # type: ignore[arg-type]
         session=session_of(owner),  # type: ignore[arg-type]
         settings=settings,
         params=params,
@@ -523,8 +529,8 @@ def test_prechecks_check_connection_and_repository_access(store_dsn: str, github
         rule = [f"GET /repos/{REPO}/contents/{path}" for path in text_gate.CONTRIBUTING]
         assert github.paths() == ["GET /user"] + [f"GET /repos/{REPO}"] * 3 + rule + [f"GET /repos/{REPO}"]
         assert await refused(env, "github.comment", {"repo": "octo-org/hidden"}) == "repo_not_accessible"
-        assert await refused(env, "github.comment", {"repo": REPO}, owner=None) == "github_not_connected"
-        assert await refused(env, "github.list_repositories", {}, owner=None) == "github_not_connected"
+        assert await refused(env, "github.comment", {"repo": REPO}, owner=None) == "identity_forbidden"
+        assert await refused(env, "github.list_repositories", {}, owner=None) == "identity_forbidden"
         github.faults({"route": "GET /repos/{owner}/{repo}", "kind": "error", "status": 503, "times": 1})
         assert await refused(env, "github.comment", {"repo": REPO}) == "upstream_error"
         env.hub.records[(ALICE, "github")] = make_record(github_body(token=OTHER_TOKEN + "-revoked"), version=2)

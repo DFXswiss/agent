@@ -33,6 +33,7 @@ per type) and calls `repo_access` first, so every `github.*` type gets the same 
 
 from __future__ import annotations
 
+from agent_runner.credentials import acting
 from agent_runner.github import fork, identity, ops, reach
 from agent_runner.github.client import GitHubClient, GitHubError
 from agent_runner.operations.extensions import CheckFailed, PrecheckRequest, PrecheckResult
@@ -58,7 +59,7 @@ async def verified_connection(request: PrecheckRequest) -> PrecheckResult:
             answer = await client.request("GET", "/user")
     except ops.NotConnected:
         # held only while the connection may still reach this device (`identity.waiting_helps`)
-        user = request.operation.actor_id
+        user = acting.identity_user(request.operation)
         if user is None or await identity.waiting_helps(request.context, user):
             raise identity.not_connected() from None
         raise identity.not_reader() from None
