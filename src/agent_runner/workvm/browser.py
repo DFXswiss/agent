@@ -47,6 +47,7 @@ from urllib.parse import parse_qsl, quote_plus, urlencode, urlsplit, urlunsplit
 from agent_runner.encoding import b64u_encode
 from agent_runner.errors import RunnerError
 from agent_runner.operations.extensions import OperationContext, OperationFailed
+from agent_runner.sessions import moving
 from agent_runner.sessions.records import LocalSession
 from agent_runner.vm.lima import EXIT_TIMEOUT
 from agent_runner.workvm import browser_records as rows
@@ -333,6 +334,7 @@ class Browsers:
         seq = await rows.next_seq(self.db, row.browser_id, self.now())
         if seq is None:
             raise CallFailed("unavailable", CLOSED_TEXT)
+        moving.reached()  # the action goes to the browser VM: it counts for the bound of a cut (ADR-631 section 6)
         try:
             answer, file = await self._perform(
                 env, session, row, vm, seq, tool=tool, arguments=arguments, restarted=restarted

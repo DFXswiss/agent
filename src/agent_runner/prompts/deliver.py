@@ -18,7 +18,9 @@
   earlier stored prompt of its task that is not routed yet (a lost hint), so it is not overtaken. A routed prompt
   older than one the task already handed to a guest is stale and refused (`prompt_stale`); a prompt of a final row
   is never delivered again - except the interrupted instruction of a lost session, routed to its successor named in
-  the device state's `failovers` (ADR-087 section 3.4, `queue.route`) -; a write never reopens a final row (the
+  the device state's `failovers` (ADR-087 section 3.4, `queue.route`), and the instruction of a turn cut for a move,
+  routed to the next session of an entry with `cut`, on this device or another (ADR-631 section 6 step 4) -; a write
+  never reopens a final row (the
   journal may end a row at any time).
 - **Queue of the hub** (ADR-083 section 3, `prompt_queue` of the device state, `hub_queue.py`): `via_agent` (also
   from the `prompt` hint) is kept with the routed rows in the routing's transaction (`queue.mark_via_agent`); every
@@ -775,6 +777,8 @@ class Deliverer:
             }
         # a person's terminal is or was on its pane (KONZEPT E-56): nobody suspends it, and its idle time restarts
         on_pane = attached.touched()
+        # the attach counts the release decision reads (`prompts.release`) go with their main session
+        attached.forget(attached.counted() - {session.id for session in local})
         idle = {session.id: session for session in local if session.state in SUSPENDABLE}
         for session_id in list(self.idle_since):
             if session_id not in idle:

@@ -93,13 +93,19 @@ async def kept_parents(conn: Any) -> set[str]:
     platform interrupted and continues by itself - an open, `interrupted` credit pause (`billing.pause`) or model pause
     (`model.pauses`), or a continuation after a retryable model error that is still due (`runner.turn_retry`,
     `model.retry`)."""
-    prompted = await queue.sessions_with_open_rows(conn)
-    continued = await conn.execute(
+    return {*await queue.sessions_with_open_rows(conn), *await continued(conn)}
+
+
+async def continued(conn: Any) -> set[str]:
+    """The sessions whose turn the platform interrupted and continues by itself (part of `kept_parents`; also what
+    keeps a turn from being cut for a move, ADR-631 section 5): an open, `interrupted` credit or model pause, or a
+    continuation after a retryable model error that is still due."""
+    rows = await conn.execute(
         "SELECT session_id::text FROM runner.credit_pause WHERE resumed_at IS NULL AND interrupted"
         " UNION SELECT session_id::text FROM runner.turn_retry WHERE continued_at IS NULL"
     )
     model = [pause.session_id for pause in await model_pauses.open_pauses(conn) if pause.interrupted]
-    return {*prompted, *(str(row[0]) for row in await continued.fetchall()), *model}
+    return {*(str(row[0]) for row in await rows.fetchall()), *model}
 
 
 def own_child(child: LocalSession | None, parent: LocalSession) -> LocalSession:
