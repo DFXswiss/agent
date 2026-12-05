@@ -152,6 +152,49 @@ def test_new_fields_need_a_device_that_runs_logins_side_by_side(tool: Tool, hub:
     assert refused.value.fields["hub_error"] == "forbidden"
 
 
+PURPOSE = Path(__file__).resolve().parents[3] / "contracts/fixtures/api/me-devices.response/valid/purpose.json"
+"""The answer the hub's test produces (`tests/platform/hub/requests/test_purposes.py`)."""
+DEVICE, OTHER = "01930014-0000-7000-8000-000000000014", "01930015-0000-7000-8000-000000000015"
+HOME = "01930002-0000-7000-8000-000000000002"
+
+
+def test_the_login_goes_to_the_device_the_hub_prefers(monkeypatch: pytest.MonkeyPatch) -> None:
+    """E-57: the device of the shared fixture the hub's test produces - its `preferred` device and its `can`."""
+    answer: Json = json.loads(PURPOSE.read_text())
+    asked: list[str] = []
+
+    class Stub:
+        def call(self, method: str, path: str) -> Json:
+            asked.append(path)
+            return answer
+
+        def me(self) -> Json:
+            return {"orgs": [{"org_id": ORG, "default_wg": HOME, "private": True}]}
+
+    keys = (b"k" * 32, b"s" * 32)
+    monkeypatch.setattr(devicereq, "device_keys", lambda _account, device: keys if device == DEVICE else None)
+    stub: Any = Stub()
+    assert subscriptions._device(stub, None) == (DEVICE, keys, True)
+    assert asked == [f"/v1/me/devices?purpose=subscription_login&wg={HOME}"]
+    assert subscriptions._device(stub, None, parallel=True)[0] == DEVICE
+    assert asked[-1].startswith("/v1/me/devices?purpose=subscription_parallel&")
+    assert subscriptions._device(stub, DEVICE) == (DEVICE, keys, True)
+    # a named device that cannot serve the login: an older runner, an unknown one, one without a screen
+    for named, screen in ((OTHER, False), (uuid7(), False), (DEVICE, True)):
+        with pytest.raises(PlatformError) as refused:
+            subscriptions._device(stub, named, screen=screen)
+        assert refused.value.fields["reason"] == "device_outdated"
+    assert asked[-1].startswith("/v1/me/devices?purpose=subscription_screen&")
+    monkeypatch.setattr(devicereq, "device_keys", lambda _account, _device: None)  # the logs do not confirm it
+    with pytest.raises(PlatformError) as unconfirmed:
+        subscriptions._device(stub, None)
+    assert unconfirmed.value.fields["reason"] == "device_outdated"
+    answer.update(devices=[], preferred=None)  # no device at all
+    with pytest.raises(PlatformError) as missing:
+        subscriptions._device(stub, None)
+    assert (missing.value.code, missing.value.fields["reason"]) == ("no_device", "device_not_assigned")
+
+
 def _forbidden(_method: str, _path: str, _body: object = None) -> Json:
     raise PlatformError("hub_refused", hub_error="forbidden")
 

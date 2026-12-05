@@ -55,3 +55,15 @@ up to 15 minutes and needs a new error code in the closed list).
 
 ## Deviation from DESIGN.md
 None.
+
+## Change note (2026-12-04, rule E-57): the hub chooses the device of a purpose
+
+Among the eligible devices of decision 2, which one a device request goes to was chosen by each client with its own
+rule (the web client: online, of the default workgroup, by ID; the agent tool: online, by ID, for a login side by
+side first, for a pull-status read the task's device in any organization). Following the owner's rule E-57 the hub
+computes it once: every row of `GET /v1/me/devices` names what its device `can` serve from its announced features
+(the old-runner rule of KOR-65 included), and `?purpose=…[&org=][&wg=][&task=]` orders the rows for the purpose and
+names the `preferred` device (`agent_hub.requests.purposes`, 03-api.md §4.1). The web client and the agent tool take
+it; they keep only their check of the device's keys against the verified logs, and do not use a preferred device
+those logs do not confirm. Where the two rules differed the web client's visible choice was kept (the default
+workgroup before the device ID, only an online device preselected).

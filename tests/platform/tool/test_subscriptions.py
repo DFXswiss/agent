@@ -342,8 +342,8 @@ def test_malformed_and_refused_records_end_with_their_code(
     state_of(hub).refuse_put = True
     assert tool.run("subscriptions", "rename", "--id", kept, "--name", "x")[1]["hub_error"] == "forbidden"
     assert len(state_of(hub).puts) == 1
-    # a device the verified logs give no keys for is skipped
-    monkeypatch.setattr(subscriptions, "device_keys", lambda _account, _device: None)
+    # a device the verified logs give no keys for is not used, also when the hub prefers it
+    monkeypatch.setattr(devicereq, "device_keys", lambda _account, _device: None)
     assert tool.run("subscriptions", "add", "--name", "x")[1]["reason"] == "device_outdated"
 
 

@@ -324,18 +324,37 @@ describe('prepareRequest and submitRequest', () => {
 describe('eligibleDevices', () => {
   it('lists the hub devices and refuses malformed lists', async () => {
     const t = await taskWorld();
-    const item = { device_id: 'd', kind: 'platform', org_id: t.org, wg_ids: [t.wg], online: true, last_seen_at: null };
+    const item = {
+      device_id: 'd',
+      kind: 'platform',
+      org_id: t.org,
+      wg_ids: [t.wg],
+      online: true,
+      last_seen_at: null,
+      can: ['github_sign_in'],
+    };
     t.client.on('GET /v1/me/devices', () => ({ devices: [item] }));
     expect(await eligibleDevices(t.context)).toEqual([item]);
+    t.client.on('GET /v1/me/devices', () => ({
+      devices: [{ ...item, features: ['github.ways'], can: [], in_wg: true }],
+    }));
+    expect(await eligibleDevices(t.context)).toEqual([{ ...item, features: ['github.ways'], can: [], in_wg: true }]);
+    const { can: _can, ...before } = item; // the form before E-57: no `can`
     for (const bad of [
       null,
       { devices: null },
       { devices: [{ ...item, wg_ids: [1] }] },
       { devices: [{ ...item, last_seen_at: 1 }] },
+      { devices: [{ ...item, can: 'x' }] },
+      { devices: [{ ...item, in_wg: 1 }] },
+      { devices: [{ ...item, features: [1] }] },
     ]) {
       t.client.on('GET /v1/me/devices', () => bad);
       await expect(eligibleDevices(t.context)).rejects.toMatchObject({ code: 'unavailable' });
     }
+    // straight from a hub before E-57 (no double that adds `can`): refused
+    const older = { ...t.context, client: { request: async () => ({ devices: [before] }) } };
+    await expect(eligibleDevices(older)).rejects.toMatchObject({ code: 'unavailable' });
   });
 });
 
