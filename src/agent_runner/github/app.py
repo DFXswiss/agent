@@ -1,0 +1,410 @@
+"""The GitHub App as company identity (ADR-681 section 2) and the App JWT of the CI controller (spec 16 section 18.4).
+
+**JWT.** `app_jwt(issuer, key_pem, now)` signs a short App JWT: RS256 with the App's RSA private key (PEM), `iat` 60 s
+back for clock skew, `exp` 9 minutes ahead (GitHub allows at most 10), `iss` the App's client ID when the record names
+one, else its App ID as text (`App.issuer`). The CI controller (`agent_runner.ci.github`, `agent_runner.ci.setup`) and
+the company identity share it, and `mint` exchanges a JWT for an installation token.
+
+**The App form of a `github` record** (`contracts/credentials/github.json#/$defs/app_form`): `source: "app"`, `login`
+`<slug>[bot]`, `user_id` of the bot user, `app {app_id, client_id?, slug, private_key, installations[{id, account}]}`;
+no `token`, no `signing_key`. `app_of(body)` reads it (None for any other body or a body that does not fit); only a
+record owned by an organization may use it (`identity.usable_body`).
+
+**Installation tokens** (`AppTokens`, one per daemon on its `GitHubSettings`, `tokens_for`, kept in memory only and never
+written, logged or passed on):
+
+- the installation of a repository: the record's `installations` entry of the repository's owner (case-insensitive
+  login), else `GET /repos/{owner}/{name}/installation` with the JWT; its granted `permissions` come with that answer,
+  or from `GET /app/installations/{id}` for a listed installation. A repository the App is not installed on
+  (`404`) is `NotInstalled`, which the executors answer `repo_not_accessible` with the next step "install the App on
+  the repository" (`ops`). Both are kept for `INSTALLATION_TTL_S`.
+- the token per **(installation, repository, permission set)**: `POST /app/installations/{id}/access_tokens` with
+  `repositories: [<name>]` and `permissions` - the permissions the operation's type needs (`wanted`, ADR-681 section 2)
+  narrowed to what the installation grants (`narrowed`: a level the installation lacks is left out, so GitHub's own
+  `403 Resource not accessible by integration` names the missing right instead of a refused minting). It is renewed
+  `TOKEN_MARGIN_S` (5 minutes) before its `expires_at`; a `401` of a request drops it (`AppTokens.drop`).
+- a use without a repository (`github.list_repositories`) takes the first installation of the record, else the first
+  of `GET /app/installations`, with the read permissions and no repository narrowing.
+
+**The operation's scope.** Which repository and which permissions a client of an App record needs comes from the
+operation it runs for: the pipeline sets `SCOPE` (`scoped(type, params)`) around the pre-check and the executor of
+every operation; `ops.client_of` reads it. A commit that changes `.github/workflows/` widens it (`widened`).
+`workflows: write` is never asked otherwise.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import base64
+import json
+import re
+from collections.abc import Iterator, Mapping
+from contextlib import contextmanager
+from contextvars import ContextVar
+from dataclasses import dataclass, field
+from datetime import datetime
+from typing import Any
+
+from cryptography.hazmat.primitives import hashes, serialization
+from cryptography.hazmat.primitives.asymmetric import padding, rsa
+
+from agent_runner.github.client import GitHubClient, GitHubError, GitHubResponse
+
+JWT_BACK_S = 60
+JWT_AHEAD_S = 540
+TOKEN_MARGIN_S = 300.0
+INSTALLATION_TTL_S = 3600.0
+SOURCE = "app"
+SLUG_RE = re.compile(r"^[a-z0-9][a-z0-9-]{0,33}$")
+BOT_RE = re.compile(r"^([a-z0-9][a-z0-9-]{0,33})\[bot\]$")
+CLIENT_ID_RE = re.compile(r"^[A-Za-z0-9.]{1,64}$")
+ACCOUNT_RE = re.compile(r"^[A-Za-z0-9-]{1,39}$")
+REPO_RE = re.compile(r"^([A-Za-z0-9-]{1,39})/([A-Za-z0-9._-]{1,100})$")
+PEM_RE = re.compile(r"^-----BEGIN (RSA )?PRIVATE KEY-----\n[A-Za-z0-9+/=\n]+-----END (RSA )?PRIVATE KEY-----\n?$")
+LEVELS = {"read": 1, "write": 2, "admin": 3}
+NEXT_STEP = "install the App on the repository"
+
+READ: Mapping[str, str] = {"contents": "read", "pull_requests": "read", "issues": "read", "metadata": "read"}
+BRANCH = {**READ, "contents": "write"}
+PULLS = {**READ, "pull_requests": "write", "issues": "write"}
+ISSUES = {**READ, "issues": "write"}
+CHECKS = {**READ, "checks": "read", "statuses": "read"}
+STATUSES = {**READ, "statuses": "write"}
+WANTED: Mapping[str, Mapping[str, str]] = {
+    "github.create_branch": BRANCH,
+    "github.commit": BRANCH,
+    "github.push": BRANCH,
+    "github.rebase": BRANCH,
+    "github.merge_base": BRANCH,
+    "github.merge": {**BRANCH, "pull_requests": "write"},
+    "github.create_pull_request": PULLS,
+    "github.update_pull_request": PULLS,
+    "github.comment": PULLS,
+    "review.verdict": PULLS,
+    "github.create_issue": ISSUES,
+    "github.update_issue": ISSUES,
+    "github.get_checks": CHECKS,
+    "github.status": STATUSES,
+}
+"""The permissions per operation type (ADR-681 section 2); every type not named here reads (`READ`)."""
+
+
+class NotInstalled(Exception):
+    """The App is not installed on the repository (or the installation does not reach it)."""
+
+    def __init__(self, repo: str) -> None:
+        super().__init__(repo)
+        self.repo = repo
+
+
+class AppKeyInvalid(Exception):
+    """The record's private key is not an RSA key in PEM."""
+
+
+def _b64(data: bytes) -> str:
+    return base64.urlsafe_b64encode(data).rstrip(b"=").decode("ascii")
+
+
+def app_jwt(issuer: str, key_pem: bytes, now: float) -> str:
+    """The App JWT (module docstring); the key must be an RSA private key in PEM (`ValueError` otherwise)."""
+    key = serialization.load_pem_private_key(key_pem, password=None)
+    if not isinstance(key, rsa.RSAPrivateKey):
+        raise ValueError("the app key is not an RSA key")
+    header = _b64(json.dumps({"alg": "RS256", "typ": "JWT"}, separators=(",", ":")).encode())
+    claims = {"iat": int(now) - JWT_BACK_S, "exp": int(now) + JWT_AHEAD_S, "iss": issuer}
+    payload = _b64(json.dumps(claims, separators=(",", ":")).encode())
+    signature = key.sign(f"{header}.{payload}".encode(), padding.PKCS1v15(), hashes.SHA256())
+    return f"{header}.{payload}.{_b64(signature)}"
+
+
+def expiry(answer: GitHubResponse) -> tuple[str, float]:
+    """`token` and `expires_at` (as epoch seconds) of an access-token answer; `invalid_response` otherwise."""
+    data = answer.data
+    token, expires = (data.get("token"), data.get("expires_at")) if isinstance(data, dict) else (None, None)
+    if not isinstance(token, str) or not token or not isinstance(expires, str):
+        raise GitHubError("invalid_response", status=answer.status)
+    try:
+        until = datetime.fromisoformat(expires.replace("Z", "+00:00")).timestamp()
+    except ValueError:
+        raise GitHubError("invalid_response", status=answer.status) from None
+    return token, until
+
+
+async def mint(
+    client: GitHubClient,
+    installation_id: int,
+    *,
+    repositories: list[str] | None = None,
+    permissions: Mapping[str, str] | None = None,
+) -> tuple[str, float]:
+    """An installation token of `installation_id` (the client carries the App JWT), optionally narrowed to named
+    repositories (names without owner) and permissions: `(token, expires as epoch seconds)`."""
+    body: dict[str, object] | None = None
+    if repositories is not None or permissions is not None:
+        body = {}
+        if repositories is not None:
+            body["repositories"] = list(repositories)
+        if permissions is not None:
+            body["permissions"] = dict(permissions)
+    answer = await client.request("POST", f"/app/installations/{installation_id}/access_tokens", body=body)
+    return expiry(answer)
+
+
+@dataclass(frozen=True)
+class App:
+    """The App form of a record (module docstring), without the token fields of the token form."""
+
+    app_id: int
+    slug: str
+    private_key: str
+    installations: tuple[tuple[int, str], ...]
+    login: str
+    user_id: int
+    client_id: str | None = None
+
+    @property
+    def issuer(self) -> str:
+        """The JWT's `iss`: the client ID when present, else the App ID."""
+        return self.client_id if self.client_id is not None else str(self.app_id)
+
+    def installation_of(self, owner: str) -> int | None:
+        """The listed installation of a GitHub account (case-insensitive), None when the record names none."""
+        for number, account in self.installations:
+            if account.lower() == owner.lower():
+                return number
+        return None
+
+
+def _positive(value: object) -> bool:
+    return isinstance(value, int) and not isinstance(value, bool) and value >= 1
+
+
+def _installations(value: object) -> tuple[tuple[int, str], ...] | None:
+    if not isinstance(value, list) or len(value) > 100:
+        return None
+    found: list[tuple[int, str]] = []
+    for item in value:
+        if not isinstance(item, dict) or set(item) != {"id", "account"}:
+            return None
+        number, account = item["id"], item["account"]
+        if not _positive(number) or not isinstance(account, str) or not ACCOUNT_RE.fullmatch(account):
+            return None
+        found.append((number, account))
+    return tuple(found)
+
+
+def is_app(body: Mapping[str, Any]) -> bool:
+    """The body claims the App form (`source: "app"`), whether or not it fits."""
+    return body.get("source") == SOURCE
+
+
+def app_of(body: Mapping[str, Any]) -> App | None:
+    """The App of a body in the App form, None for any other body or one that does not fit the form."""
+    if not is_app(body) or "token" in body or "signing_key" in body:
+        return None
+    raw, login, user = body.get("app"), body.get("login"), body.get("user_id")
+    if not isinstance(raw, dict) or not isinstance(login, str) or not _positive(user):
+        return None
+    app_id, slug, key, client_id = raw.get("app_id"), raw.get("slug"), raw.get("private_key"), raw.get("client_id")
+    installations = _installations(raw.get("installations"))
+    if (
+        not _positive(app_id)
+        or not isinstance(slug, str)
+        or not SLUG_RE.fullmatch(slug)
+        or login != f"{slug}[bot]"
+        or not isinstance(key, str)
+        or not 64 <= len(key) <= 8192
+        or not PEM_RE.fullmatch(key)
+        or installations is None
+        or (client_id is not None and (not isinstance(client_id, str) or not CLIENT_ID_RE.fullmatch(client_id)))
+    ):
+        return None
+    return App(app_id, slug, key, installations, login, user, client_id)
+
+
+def wanted(op_type: str | None, extra: frozenset[str] = frozenset()) -> dict[str, str]:
+    """The permissions an operation type needs (`WANTED`, else `READ`), plus `extra` permissions at `write`."""
+    found = dict(WANTED.get(op_type or "", READ))
+    for name in extra:
+        found[name] = "write"
+    return found
+
+
+def narrowed(wants: Mapping[str, str], granted: Mapping[str, Any]) -> dict[str, str]:
+    """`wants` at the level the installation grants at most (module docstring); a permission the installation does
+    not grant is left out, a lower grant is asked at its level."""
+    found: dict[str, str] = {}
+    for name, level in sorted(wants.items()):
+        given = granted.get(name)
+        if not isinstance(given, str) or given not in LEVELS:
+            continue
+        found[name] = level if LEVELS[given] >= LEVELS[level] else given
+    return found
+
+
+def may_write(granted: Mapping[str, Any]) -> bool:
+    """The installation's permissions include `contents: write` (FIX-03: an App may sign commits of the repository)."""
+    return granted.get("contents") in ("write", "admin")
+
+
+@dataclass(frozen=True)
+class Scope:
+    """What the running operation needs of an App client: its type, its repository (`owner/name`) and the permissions
+    a commit widens it by (`workflows`)."""
+
+    type: str | None
+    repo: str | None
+    extra: frozenset[str] = frozenset()
+
+
+SCOPE: ContextVar[Scope | None] = ContextVar("github_app_scope", default=None)
+
+
+@contextmanager
+def scoped(op_type: str, params: Mapping[str, Any]) -> Iterator[Scope]:
+    """Set the scope of an operation (module docstring) for the duration of the block."""
+    repo = params.get("repo")
+    scope = Scope(op_type, repo if isinstance(repo, str) and REPO_RE.fullmatch(repo) else None)
+    token = SCOPE.set(scope)
+    try:
+        yield scope
+    finally:
+        SCOPE.reset(token)
+
+
+@contextmanager
+def widened(*names: str) -> Iterator[None]:
+    """Widen the current scope by `write` permissions (`workflows` for a commit that changes `.github/workflows/`)."""
+    current = SCOPE.get() or Scope(None, None)
+    token = SCOPE.set(Scope(current.type, current.repo, current.extra | frozenset(names)))
+    try:
+        yield
+    finally:
+        SCOPE.reset(token)
+
+
+@dataclass(frozen=True)
+class Grant:
+    """An installation token for one use: the installation, the token and its expiry."""
+
+    installation_id: int
+    token: str
+    expires: float
+
+
+@dataclass
+class AppTokens:
+    """The installation tokens and installations of every App record of the daemon (module docstring)."""
+
+    tokens: dict[tuple[int, int, str | None, tuple[tuple[str, str], ...]], tuple[str, float]] = field(
+        default_factory=dict
+    )
+    repos: dict[tuple[int, str], tuple[int, dict[str, Any], float]] = field(default_factory=dict)
+    granted: dict[tuple[int, int], tuple[dict[str, Any], float]] = field(default_factory=dict)
+    lock: asyncio.Lock = field(default_factory=asyncio.Lock)
+
+    def drop(self, token: str) -> None:
+        """Forget a token GitHub refused (`401`)."""
+        for key in [key for key, (value, _until) in self.tokens.items() if value == token]:
+            del self.tokens[key]
+
+    async def installation(self, jwt: GitHubClient, app: App, repo: str, now: float) -> tuple[int, dict[str, Any]]:
+        """The installation of a repository and its granted permissions (module docstring)."""
+        owner = repo.split("/", 1)[0]
+        listed = app.installation_of(owner)
+        if listed is not None:
+            return listed, await self._granted(jwt, app, listed, now)
+        key = (app.app_id, repo.lower())
+        cached = self.repos.get(key)
+        if cached is not None and cached[2] > now:
+            return cached[0], cached[1]
+        try:
+            answer = await jwt.request("GET", f"/repos/{repo}/installation")
+        except GitHubError as error:
+            if error.kind == "not_found":
+                raise NotInstalled(repo) from None
+            raise
+        number, permissions = _installation(answer)
+        self.repos[key] = (number, permissions, now + INSTALLATION_TTL_S)
+        self.granted[(app.app_id, number)] = (permissions, now + INSTALLATION_TTL_S)
+        return number, permissions
+
+    async def _granted(self, jwt: GitHubClient, app: App, number: int, now: float) -> dict[str, Any]:
+        cached = self.granted.get((app.app_id, number))
+        if cached is not None and cached[1] > now:
+            return cached[0]
+        answer = await jwt.request("GET", f"/app/installations/{number}")
+        found, permissions = _installation(answer)
+        if found != number:
+            raise GitHubError("invalid_response", status=answer.status)
+        self.granted[(app.app_id, number)] = (permissions, now + INSTALLATION_TTL_S)
+        return permissions
+
+    async def first(self, jwt: GitHubClient, app: App) -> int:
+        """The installation of a use without a repository (module docstring)."""
+        if app.installations:
+            return app.installations[0][0]
+        answer = await jwt.request("GET", "/app/installations", params={"per_page": 1})
+        items = answer.data if isinstance(answer.data, list) else None
+        if items is None:
+            raise GitHubError("invalid_response", status=answer.status)
+        if not items:
+            raise NotInstalled("")
+        number = items[0].get("id") if isinstance(items[0], dict) else None
+        if not _positive(number):
+            raise GitHubError("invalid_response", status=answer.status)
+        return int(number)  # type: ignore[arg-type]
+
+    async def grant(self, jwt: GitHubClient, app: App, scope: Scope, now: float) -> Grant:
+        """An installation token for the scope (module docstring); the JWT client is only used when one must be
+        minted or an installation looked up."""
+        async with self.lock:
+            if scope.repo is None:
+                number, permissions, repositories = await self.first(jwt, app), dict(READ), None
+            else:
+                number, granted = await self.installation(jwt, app, scope.repo, now)
+                permissions = narrowed(wanted(scope.type, scope.extra), granted)
+                repositories = [scope.repo.split("/", 1)[1]]
+            name = None if repositories is None else repositories[0].lower()
+            key = (app.app_id, number, name, tuple(sorted(permissions.items())))
+            cached = self.tokens.get(key)
+            if cached is not None and cached[1] - TOKEN_MARGIN_S > now:
+                return Grant(number, cached[0], cached[1])
+            try:
+                token, until = await mint(jwt, number, repositories=repositories, permissions=permissions)
+            except GitHubError as error:
+                if error.kind in ("not_found", "unprocessable") and scope.repo is not None:
+                    raise NotInstalled(scope.repo) from None
+                raise
+            self.tokens[key] = (token, until)
+            return Grant(number, token, until)
+
+
+def _installation(answer: GitHubResponse) -> tuple[int, dict[str, Any]]:
+    data = answer.data
+    number = data.get("id") if isinstance(data, dict) else None
+    permissions = data.get("permissions") if isinstance(data, dict) else None
+    if not _positive(number) or not isinstance(permissions, dict):
+        raise GitHubError("invalid_response", status=answer.status)
+    return int(number), dict(permissions)  # type: ignore[arg-type]
+
+
+ATTRIBUTE = "app_tokens"
+
+
+def tokens_for(settings: Any) -> AppTokens:
+    """The daemon's `AppTokens`, kept on its `GitHubSettings` (built on first use)."""
+    found = getattr(settings, ATTRIBUTE, None)
+    if isinstance(found, AppTokens):
+        return found
+    built = AppTokens()
+    setattr(settings, ATTRIBUTE, built)
+    return built
+
+
+def jwt_of(app: App, now: float) -> str:
+    """The App JWT of a record; `AppKeyInvalid` when its key is not an RSA key in PEM."""
+    try:
+        return app_jwt(app.issuer, app.private_key.encode("ascii"), now)
+    except (ValueError, TypeError, UnicodeEncodeError):
+        raise AppKeyInvalid from None
