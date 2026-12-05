@@ -92,8 +92,8 @@ reconciles when any of these workflows completes (`workflow_run`).
   repository whose Actions are off gets no test evidence until they are on.
 - This repository runs its suites on pull requests to `develop` in parallel shards (`scripts/pytest_shard.py`): four
   legacy shards, twelve platform shards with the PostgreSQL server of the hub tests, the guest tests, the static gate
-  and the quick web checks. Every test job has at most 9 minutes (the legacy shards and `timing` at most 7) and the
-  jobs before and after the shards at most 2, so every job stays under ten minutes. Waiting for a runner is not bounded
+  and the quick web checks. Every test job has at most 9 minutes (the legacy shards and `timing` at most 7), the
+  `scope` jobs before the shards at most 3 and the jobs after them at most 2, so every job stays under ten minutes. Waiting for a runner is not bounded
   by a time limit: a full run of one head starts about 24 jobs (2 scope jobs, 12 platform shards, guest, combine, 4
   legacy shards, timing, pytest, static, web), and GitHub runs at most as
   many jobs of an organization at the same time as its plan allows (GitHub's usage limits name, for standard runners,

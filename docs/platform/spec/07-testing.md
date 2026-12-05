@@ -418,9 +418,10 @@ All jobs run on GitHub-hosted runners (this repository is public: its tests run 
 suite that takes longer runs as a matrix of shards (`scripts/pytest_shard.py`, `PYTEST_SHARD=<index>/<count>`, the
 tests of every test file on one shard, and with `PYTEST_SHARD_REPORT` the measured seconds per test file in the job
 summary), a shard and the other test jobs have at most 9 minutes (the legacy shards and `timing` of `test` at most 7)
-and the job after them at most 2, and a newer head of a pull request cancels the run of the older one in the same
-workflow; in every workflow (`test`, `platform-static`, `platform-runner` and `platform-web`) a newer push to the same
-branch, also to `develop` and `main`, cancels the older run, because only the newest state counts. The guard keeps at most one
+and the job after them at most 2 (the `scope` jobs before them at most 3), and a newer head of a pull request cancels
+the run of the older one in the same workflow; in every workflow (`test`, `platform-static`, `platform-runner` and
+`platform-web`) a newer push to the same branch, also to `develop` (and to `main` for `test`, the only one that runs
+there), cancels the older run, because only the newest state counts. The guard keeps at most one
 waiting run per pull request (`docs/a38-guard.md`).
 
 The organization shares 20 concurrent GitHub-hosted jobs (Free plan) with its other repositories, so a pull request

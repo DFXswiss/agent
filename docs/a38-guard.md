@@ -487,7 +487,7 @@ head branch still reconciles that pull request). Human `User` comments are
 never set aside by that condition; the CLI-side own-comment check remains
 defense in depth.
 The `sweep` group is `schedule` or `workflow_dispatch` with `all_open`.
-Sweep jobs may use a 45-minute timeout; event-driven single-PR jobs use 4 minutes, so that one waiting run and one running run of the same head stay under ten minutes. Run trusted
+Sweep jobs may use a 45-minute timeout; event-driven single-PR jobs use 4 minutes, so that one waiting run and one running run of the same pull request stay under ten minutes. Run trusted
 `--all-open` reconciliation on a repository-configured schedule (for example every
 five minutes). GitHub may delay scheduled execution; this is not a real-time SLA.
 Privileged runs must never check out PR code. Bot readiness must not be wired to

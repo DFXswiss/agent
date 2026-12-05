@@ -52,9 +52,9 @@ jobs:
                 scripts/pytest_shard.py) legacy=true ;;
                 src/agent_hub/*|src/agent_runner/*|src/agent_guest/*|src/agent_doubles/*|src/agent_platform/*) ;;
                 tests/platform/*|docs/platform/*|contracts/*|scripts/*|images/*|deploy/monitoring/*|web/*) ;;
-                # a workflow change counts as legacy: tests/test_a38_policy_manifest.py compares every workflow's jobs
-                # with .github/a38.json
                 e2e/platform/*|Makefile|.coveragerc-platform) ;;
+                # every other file, a workflow file included: tests/test_a38_policy_manifest.py compares every
+                # workflow's jobs with .github/a38.json
                 *) legacy=true ;;
               esac
             done <<< "$files"
