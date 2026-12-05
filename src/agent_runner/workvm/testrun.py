@@ -58,7 +58,7 @@ import secrets
 import tempfile
 import time
 from collections.abc import AsyncIterator, Awaitable, Callable, Mapping, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import datetime
 from pathlib import Path
 from typing import Any
@@ -72,6 +72,7 @@ from agent_runner.workvm.manager import (
     RUN_COMMAND_LIMIT,
     RUN_SCOPE,
     SIZE_ORDER,
+    SIZES,
     WORKSPACE,
     CallFailed,
     Identity,
@@ -259,58 +260,96 @@ class TestRuns:
     # -- executor ------------------------------------------------------------------------------------------------
 
     async def execute(self, ctx: OperationContext) -> dict[str, Any]:
+        handed = (getattr(ctx.operation, "checked", None) or {}).get("handed_in")
+        if isinstance(handed, Mapping) and isinstance(handed.get("cancel"), str):
+            raise OperationFailed(
+                "not_found", message="The session ended or its task closed before the handed run started."
+            )
+        with tempfile.TemporaryDirectory(dir=self.workvms.deps.scratch) as scratch:
+            exported = Path(scratch) / "export.tar"
+            if isinstance(handed, Mapping):
+                # ADR-631 section 8: another device handed the run over with the copy it exported
+                ctx = replace(ctx, params=await self.handed(ctx, str(handed.get("object_id")), exported))
+            return await self._execute(ctx, exported, exported_already=isinstance(handed, Mapping))
+
+    async def handed(self, ctx: OperationContext, object_id: str, exported: Path) -> dict[str, Any]:
+        """The copy and the parameters of a run another device handed to this one (`agent_runner.handover.runs`)."""
+        from agent_runner.contexts.env import contexts_for  # noqa: PLC0415 - the environment imports the executors
+        from agent_runner.handover import runs as handed_runs  # noqa: PLC0415
+        from agent_runner.handover.objects import Owner  # noqa: PLC0415
+
+        contexts = contexts_for(ctx.context)
+        if contexts is None:
+            raise OperationFailed("workvm_unavailable", message="This device keeps no context objects.")
+        session = ctx.session
+        owner = Owner(session.org_id, session.wg_id, session.task_id, session.id)
+        return await handed_runs.fetch_export(contexts, owner, object_id, exported)
+
+    async def export(self, env: Any, session: LocalSession, exported: Path) -> None:
+        """The session's workspace as a run gets it (every file with its content and execute bit)."""
+        try:
+            await export_workspace(env, session, exported)
+        except CallFailed as failed:
+            raise OperationFailed("upstream_error", retryable=True, message=failed.message) from None
+
+    async def choose(self, exported: Path, params: Mapping[str, Any], size: str) -> Choice:
+        """The run's size (ADR-390), as `execute` chooses it."""
+        return await self._choice(exported, params, size)
+
+    @staticmethod
+    def memory_mib(size: str) -> int:
+        """The RAM of a run VM of `size`."""
+        return int(SIZES[size][1])
+
+    async def _execute(self, ctx: OperationContext, exported: Path, *, exported_already: bool) -> dict[str, Any]:
         session, params = ctx.session, ctx.params
         size = str(params.get("size", "standard"))
         await self.workvms.check_new(session, size=size)
-        with tempfile.TemporaryDirectory(dir=self.workvms.deps.scratch) as scratch:
-            exported = Path(scratch) / "export.tar"
-            # one export and registration per session at a time: two identical requests arriving together join
-            async with self.locks.setdefault(session.id, asyncio.Lock()):
-                try:
-                    await export_workspace(ctx.env, session, exported)
-                except CallFailed as failed:
-                    raise OperationFailed("upstream_error", retryable=True, message=failed.message) from None
-                manifest = sync.read_export(exported).manifest
-                # each file's content and execute bit (HOT-62: a `chmod` alone is another state)
-                digest = hashlib.sha256(
-                    json.dumps(
-                        {path: sync.mirror_value(entry) for path, entry in manifest.items()}, sort_keys=True
-                    ).encode()
-                ).hexdigest()
-                choice = await self._choice(exported, params, size)
-                key = (
-                    session.id,
-                    str(params["kind"]),
-                    str(params["command"]),
-                    str(params.get("cwd", WORKSPACE)),
-                    size,
-                    str(params.get("timeout_seconds", DEFAULT_TIMEOUT)),
-                    digest,
+        # one export and registration per session at a time: two identical requests arriving together join
+        async with self.locks.setdefault(session.id, asyncio.Lock()):
+            if not exported_already:
+                await self.export(ctx.env, session, exported)
+            manifest = sync.read_export(exported).manifest
+            # each file's content and execute bit (HOT-62: a `chmod` alone is another state)
+            digest = hashlib.sha256(
+                json.dumps(
+                    {path: sync.mirror_value(entry) for path, entry in manifest.items()}, sort_keys=True
+                ).encode()
+            ).hexdigest()
+            choice = await self._choice(exported, params, size)
+            key = (
+                session.id,
+                str(params["kind"]),
+                str(params["command"]),
+                str(params.get("cwd", WORKSPACE)),
+                size,
+                str(params.get("timeout_seconds", DEFAULT_TIMEOUT)),
+                digest,
+            )
+            joined = next((found for found in self.active.values() if found.key == key and not found.cancel), None)
+            if joined is None:
+                active = Active(
+                    run_id=new_run_id(),
+                    key=key,
+                    session_id=session.id,
+                    task_id=session.task_id,
+                    org_id=session.org_id,
+                    result=asyncio.get_running_loop().create_future(),
                 )
-                joined = next((found for found in self.active.values() if found.key == key and not found.cancel), None)
-                if joined is None:
-                    active = Active(
-                        run_id=new_run_id(),
-                        key=key,
-                        session_id=session.id,
-                        task_id=session.task_id,
-                        org_id=session.org_id,
-                        result=asyncio.get_running_loop().create_future(),
-                    )
-                    self.active[active.run_id] = active
-            if joined is not None:
-                self.store.log(f"runner.testrun joined run_id={joined.run_id} operation_id={ctx.operation.id}")
-                return await asyncio.shield(joined.result)
-            try:
-                result = await self._run(ctx, active, exported, digest, choice)
-            except BaseException as error:
-                active.result.set_exception(error)
-                active.result.exception()  # retrieved: a run nobody joined must not warn
-                raise
-            finally:
-                self.active.pop(active.run_id, None)
-            active.result.set_result(result)
-            return result
+                self.active[active.run_id] = active
+        if joined is not None:
+            self.store.log(f"runner.testrun joined run_id={joined.run_id} operation_id={ctx.operation.id}")
+            return await asyncio.shield(joined.result)
+        try:
+            result = await self._run(ctx, active, exported, digest, choice)
+        except BaseException as error:
+            active.result.set_exception(error)
+            active.result.exception()  # retrieved: a run nobody joined must not warn
+            raise
+        finally:
+            self.active.pop(active.run_id, None)
+        active.result.set_result(result)
+        return result
 
     async def _choice(self, exported: Path, params: Mapping[str, Any], size: str) -> Choice:
         """The size of the run (ADR-390): the requested `size`, enlarged to what the resource declaration of the

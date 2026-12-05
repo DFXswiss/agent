@@ -1,0 +1,252 @@
+"""A CI check of a device short of room runs on a device with room (`ci.handover`, ADR-631 section 8).
+
+**Source** (the device the CI controller asks, `agent_runner.ci.area.Area.check`): when the hub sends `capacity_move`
+and the device's admission would not start the check's VM now, `hand` first asks the hub whether a device would take
+it (`has_room`, `POST /v1/device/ci-handovers/room`: no write, no audit row of its own; a refusal uploads nothing),
+then packs the controller's head archive with the check (`objects.pack`: `spec.json`, `head.tar.gz`), uploads it as a
+sealed object of the owner's session (`objects.upload`) and asks the hub for a device with room (`POST
+/v1/device/ci-handovers`). With a `target` the check is handed: the area answers the controller's `result` from
+`answer` - the state and result the hub lists in `ci_handovers_out` of the device state, kept by `reconcile` - and
+forwards its `cancel` (`cancel`, `POST /v1/device/ci-handovers/{handover}/cancel`). Without one, or when anything
+fails before the hub booked a device, the check stays queued (the hub deleted the object). `gone` (the target lost
+the check in a restart) and a handover the hub forgot answer `not_found`, as a check this runner lost in a restart
+does: the controller marks the status `error` (decision D-14 stays open). The controller sets the commit status
+itself, as for every check.
+
+**Target** (`reconcile`, every reconcile of the device state): each check of `ci_handovers` this runner does not run yet
+is fetched (`objects.fetch`), unpacked into the scratch directory and run by the area like a local check (`Area.take`),
+which reports `running` once its VM is there and `ended` with the controller's answer at its end (`report`, `POST
+/v1/device/ci-handovers/{handover}/report`). A listed `cancel` cancels it. A check listed `running` that this runner
+does not know (it restarted) is reported `gone`; one that cannot be fetched or unpacked ends `error`.
+
+Every step is a log line with IDs only (`runner.handover ...`).
+"""
+
+from __future__ import annotations
+
+import contextlib
+from collections.abc import Awaitable, Callable, Mapping
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any
+
+from agent_runner import bulkio
+from agent_runner.contexts.env import ContextEnv
+from agent_runner.crypto.ids import uuid7
+from agent_runner.handover import objects
+from agent_runner.handover.objects import HandoverFailed, Owner
+
+HEAD = "head.tar.gz"
+ci_final = frozenset({"passed", "failed", "timed_out", "cancelled", "error"})
+PAYLOAD = "payload.tar"
+API = 1
+WAITING = {
+    "state": "queued",
+    "exit_code": None,
+    "duration_ms": 0,
+    "ready_ms": None,
+    "summary": None,
+    "log": None,
+    "reason": None,
+    "workvm_id": None,
+}
+
+
+def enabled(desired: Mapping[str, Any] | None) -> bool:
+    """The hub sends `capacity_move` (ADR-631): it takes handed runs and checks."""
+    found = None if desired is None else desired.get("capacity_move")
+    return isinstance(found, Mapping) and isinstance(found.get("api"), int) and found["api"] >= API
+
+
+Report = Callable[[str, Mapping[str, Any]], Awaitable[None]]
+"""Reports a step of a handed check to the hub (`handover_id`, the report body)."""
+
+
+@dataclass
+class CiHandover:
+    env: ContextEnv
+    desired: Callable[[], Mapping[str, Any] | None]
+    outgoing: dict[str, Mapping[str, Any]] = field(default_factory=dict)
+    """The checks this device handed away: handover ID -> their item of `ci_handovers_out`."""
+    fresh: set[str] = field(default_factory=set)
+    """Handed checks the hub has not listed yet (kept until it does)."""
+    room_epoch: int = 0
+    """How often the hint `handover_room` came on (`room`)."""
+    _hint: bool = False
+
+    def line(self, text: str) -> None:
+        self.env.line(f"runner.handover {text}")
+
+    # -- source -------------------------------------------------------------------------------------------------
+
+    def available(self) -> bool:
+        """The hub takes handed checks: the controller may start a check whose VM would not start here now."""
+        return enabled(self.desired())
+
+    async def hand(self, owner: Owner, spec: Mapping[str, Any], archive: Path, memory_mib: int) -> str | None:
+        """Hand the check over (module docstring); the handover ID, None when it stays here."""
+        if not enabled(self.desired()) or not await self.has_room(owner, memory_mib):
+            return None  # nothing packed, uploaded, booked or deleted
+        payload = self.env.scratch / f"handover-{uuid7()}.tar"
+        try:
+            await bulkio.run(objects.pack, payload, spec, HEAD, archive)
+            object_id = await objects.upload(self.env, owner, payload)
+        except (HandoverFailed, OSError):
+            return None
+        finally:
+            payload.unlink(missing_ok=True)
+        if object_id is None:
+            return None
+        handover = uuid7()
+        body = {
+            "handover_id": handover,
+            "session_id": owner.session_id,
+            "object_id": object_id,
+            "memory_mib": memory_mib,
+        }
+        try:
+            answer = await self.env.hub.request("POST", "/v1/device/ci-handovers", body)
+        except Exception as error:  # the hub refused or was not reached: the check waits for this device
+            self.line(f"hand_failed handover_id={handover} error={type(error).__name__}")
+            return None
+        chosen = answer.get("target")
+        if not isinstance(chosen, str):
+            self.line(f"kept handover_id={handover}")
+            return None
+        self.outgoing[handover] = {"handover_id": handover, "target_id": chosen, "state": "booked", "result": None}
+        self.fresh.add(handover)
+        self.line(f"handed handover_id={handover} target_id={chosen}")
+        return handover
+
+    async def has_room(self, owner: Owner, memory_mib: int) -> bool:
+        """Ask the hub before the upload (`POST /v1/device/ci-handovers/room`): the same plan as the handover for the
+        owner's session, without a write and without an audit row of its own (the hub's windowed generic row of
+        ADR-063 only). A refusal or a failure keeps the check queued."""
+        body = {"session_id": owner.session_id, "memory_mib": memory_mib}
+        try:
+            answer = await self.env.hub.request("POST", "/v1/device/ci-handovers/room", body)
+        except Exception as error:
+            self.line(f"room_failed session_id={owner.session_id} error={type(error).__name__}")
+            return False
+        if answer.get("room") is not True:
+            self.line(f"no_room session_id={owner.session_id}")
+            return False
+        return True
+
+    def answer(self, handover: str) -> Mapping[str, Any] | None:
+        """The controller's `result` of a handed check; None for one that is gone or unknown (`not_found`)."""
+        found = self.outgoing.get(handover)
+        if found is None or found["state"] == "gone":
+            return None
+        if found["state"] == "ended" and isinstance(found["result"], Mapping):
+            return dict(found["result"])
+        return {**WAITING, "state": "running" if found["state"] == "running" else "queued"}
+
+    def never_ran(self, handover: str) -> bool:
+        """The hub lists the handed check `gone` without `started_at`: the target never started it (it has no CI
+        area, or lost it before its VM), so the check may run here after all. One that started is never repeated
+        silently (D-14)."""
+        found = self.outgoing.get(handover)
+        return found is not None and found["state"] == "gone" and found.get("started_at") is None
+
+    def room(self) -> bool:
+        """The hub lists `handover_room`: another device would take a check now (the hint of the capacity probe).
+        Each time the hint comes back after it was off, `room_epoch` counts up: a new hint ends the area's back-off
+        after a refused handover (`agent_runner.ci.area.DEFER_S`)."""
+        desired = self.desired()
+        hint = self.available() and desired is not None and desired.get("handover_room") is True
+        if hint and not self._hint:
+            self.room_epoch += 1
+        self._hint = hint
+        return hint
+
+    async def cancel(self, handover: str, reason: str) -> None:
+        """Forward the controller's cancel; a failure is logged (the target ends the check with its time limit)."""
+        try:
+            await self.env.hub.request("POST", f"/v1/device/ci-handovers/{handover}/cancel", {"reason": reason})
+        except Exception as error:
+            self.line(f"cancel_failed handover_id={handover} error={type(error).__name__}")
+
+    # -- target -------------------------------------------------------------------------------------------------
+
+    async def report(self, handover: str, body: Mapping[str, Any]) -> None:
+        try:
+            await self.env.hub.request("POST", f"/v1/device/ci-handovers/{handover}/report", dict(body))
+        except Exception as error:  # the next reconcile lists the check again; an end is reported as gone then
+            self.line(f"report_failed handover_id={handover} error={type(error).__name__}")
+
+    async def reconcile(self, desired: Mapping[str, Any], area: Any) -> None:
+        """Both lists of the device state (module docstring)."""
+        self.room()  # every state counts for the hint's epoch, not only the controller's probes
+        listed: dict[str, Mapping[str, Any]] = {}
+        for item in _items(desired.get("ci_handovers_out")):
+            if isinstance(item.get("handover_id"), str):
+                listed[item["handover_id"]] = item
+        # the hub forgets a check an hour after its end: so does this device (a fresh one is kept until listed)
+        for forgotten in [found for found in self.outgoing if found not in listed and found not in self.fresh]:
+            self.outgoing.pop(forgotten, None)
+        self.fresh -= set(listed)
+        self.outgoing.update(listed)
+        for item in _items(desired.get("ci_handovers")):
+            handover = item.get("handover_id")
+            if not isinstance(handover, str):
+                continue
+            if area.handed(handover):
+                await self._known(item, area)
+            elif item.get("state") == "running":
+                self.line(f"gone handover_id={handover}")
+                await self.report(handover, {"state": "gone"})
+            elif isinstance(item.get("cancel"), str):  # cancelled before this device took it: nothing to fetch
+                result = {**WAITING, "state": "cancelled", "reason": item["cancel"]}
+                await self.report(handover, {"state": "ended", "result": result})
+            else:
+                await self._take(item, area)
+
+    async def _known(self, item: Mapping[str, Any], area: Any) -> None:
+        """A check this device runs or ran: a listed cancel ends it, and a step the hub missed (its report failed) is
+        reported again - `ended` for a check that ended, `running` for one the hub still lists `booked`."""
+        handover = str(item["handover_id"])
+        if isinstance(item.get("cancel"), str):
+            area.cancel_handed(handover, item["cancel"])
+        answer = area.taken_answer(handover)
+        if answer["state"] in ci_final:
+            await self.report(handover, {"state": "ended", "result": dict(answer)})
+        elif answer["state"] == "running" and item.get("state") == "booked":
+            await self.report(handover, {"state": "running"})
+
+    async def _take(self, item: Mapping[str, Any], area: Any) -> None:
+        handover = str(item["handover_id"])
+        owner = Owner(str(item["org_id"]), str(item["wg_id"]), str(item["task_id"]), str(item["session_id"]))
+        payload = self.env.scratch / f"handover-{handover}.tar"
+        head = self.env.scratch / f"handover-{handover}.tar.gz"
+        try:
+            await objects.fetch(self.env, owner, str(item["object_id"]), payload)
+            spec = await bulkio.run(objects.unpack, payload, HEAD, head)
+        except HandoverFailed:
+            head.unlink(missing_ok=True)
+            await self.report(
+                handover, {"state": "ended", "result": {**WAITING, "state": "error", "reason": "transfer_failed"}}
+            )
+            return
+        finally:
+            payload.unlink(missing_ok=True)
+
+        async def report(state: str, answer: Mapping[str, Any]) -> None:
+            if state == "ended":
+                with contextlib.suppress(OSError):
+                    head.unlink(missing_ok=True)
+                await self.report(handover, {"state": "ended", "result": dict(answer)})
+            else:
+                await self.report(handover, {"state": state})
+
+        if not await area.take(handover, owner, spec, head, report):
+            head.unlink(missing_ok=True)
+            await self.report(
+                handover, {"state": "ended", "result": {**WAITING, "state": "error", "reason": "request_invalid"}}
+            )
+            return
+        self.line(f"taken handover_id={handover}")
+
+
+def _items(value: object) -> list[Mapping[str, Any]]:
+    return [item for item in value if isinstance(item, Mapping)] if isinstance(value, list) else []

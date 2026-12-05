@@ -388,7 +388,8 @@ all start.
 3. What may give way, in this order: the warm pool entry of CI, other warm pool entries, idle agent VMs under the
    existing idle rule ([05 §3.7](05-runner.md#37-work-vm-slots-adr-059-addendum-4)): stopped, disk kept, started
    again on demand. Whether CI demand may trigger the last step: D-22.
-4. A request that does not fit **waits; the budget is not exceeded**. CI jobs wait at GitHub (at most 24 h, §3.1): the
+4. A request that does not fit **waits; the budget is not exceeded** (a CI check of a device short of room may run
+   on another device with room instead, ADR-631 §8; it waits while no device takes it). CI jobs wait at GitHub (at most 24 h, §3.1): the
    controller takes a job only for capacity it has reserved, because an untaken job is queued again after 60 s (§3.1).
    How the scale-set client limits the offered capacity is **to be measured** (M-8). Work VMs keep their queue
    (`13-work-vm.md` §7); sessions keep `capacity_exhausted` and the new placement by the hub, with the clear message
@@ -1242,8 +1243,12 @@ condition of stage 2. A job that is not taken is not acquired and stays at GitHu
 
 ### 17.4 VM, capacity and runner process
 - `capacity`: `WorkVms.can_start(size, kind=ci)` - ready image and boundary, a free slot, the device's one admission
-  (`agent_runner.admission`, kind `ci`, fewest active first) and the disk quota. The controller acquires a job only
-  while this holds (§6.6: no job without capacity).
+  (`agent_runner.admission`, kind `ci`, fewest active first) and the disk quota - or, on a device short of room, the
+  hub's hint `handover_room` that another device would take the check now (ADR-631 §8). The controller acquires a
+  job only while this holds (§6.6: no job without capacity); a check the area refuses with `handover_deferred` (the
+  hub took no handover after all) stays queued, and the hint no longer counts for its size until it comes on again
+  or 5 minutes passed (`DEFER_S`). The area asks the hub (`POST /v1/device/ci-handovers/room`, no write) before
+  it uploads a check, so a refusal costs no upload.
 - `vm`: `WorkVms.obtain(scope=ci, kind=ci)`; the row names the job's task, workgroup, organization and the session
   that bears its runtime. An organization without credit gets none (`credit_exhausted`).
 - `run`: the runner starts as a job of the VM's job helper; the JIT configuration goes on standard input into
@@ -1354,7 +1359,9 @@ of `agent-runner` behind the local socket. No GitHub Actions, no GitHub runner, 
    runner's account, mode 0640) and deletes it when every check of the head has ended; archives left by a restart go
    after 6 h.
 5. **Run** (`area.py`, op `check`). A check starts only while a CI VM of its size would start now (`capacity`, the
-   device's admission, kind `ci`, §6.6); otherwise it waits in the controller. The area then obtains a fresh work VM of
+   device's admission, kind `ci`, §6.6) or the hub hints that a device with room would take it (`handover_room`,
+   ADR-631 §8: the check is handed over with the head archive, and a refused handover leaves it queued); otherwise it
+   waits in the controller. The area then obtains a fresh work VM of
    scope `ci` whose row names the pull request's task and creating session (D-13), unpacks the head archive into
    `/workspace` (`sudo -n /bin/sh -c 'tar -xz --strip-components=1 …'`), runs the command as a job of the VM's job
    helper (`bash -lc` as root in `/workspace/<cwd>`) and follows it like a test run

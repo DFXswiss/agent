@@ -4,7 +4,12 @@
 - `keep(...)`: the inbox hands every verified `operation.result` event (any device of the workgroup; E1-E5 with the
   author device assigned to the workgroup at `lh`) to this store. The header's `ref` must name the operation of the
   body and the body must be a final result (`succeeded` with `result`, or `failed`/`rejected`/`denied`/`expired` with
-  an `error`), else it is refused (`result_invalid`). One event per operation (the first one wins).
+  an `error`), else it is refused (`result_invalid`). Every such event is kept, keyed by its event ID (migration
+  `0072_operation_result_per_event`): a result another device of the workgroup forged first for an operation never
+  withholds the one its author or the hub attests (`attested_outcome`, `original_outcome` with `author`). Where no
+  author or event is named, the first one received counts. Per operation only the first event of each author is kept
+  (a device writes one final result per operation), so the rows of an operation stay bounded by the devices of its
+  workgroup.
 - `original_outcome(conn, storage_key, operation_id, wg_id=..., op_type=...)`: the final outcome of an operation of
   the same workgroup from the local row when it ran on this device (same type; `succeeded`/`failed`), else from its
   stored `operation.result` event of that workgroup (opened into memory); None while neither is final or known.
@@ -98,10 +103,18 @@ def _local(row: records.Operation) -> Outcome | None:
 
 
 async def original_outcome(
-    conn: AsyncConnection[Any], storage_key: bytes, operation_id: str, *, wg_id: str, op_type: str
+    conn: AsyncConnection[Any],
+    storage_key: bytes,
+    operation_id: str,
+    *,
+    wg_id: str,
+    op_type: str,
+    author: str | None = None,
 ) -> Outcome | None:
     """Only an original of the same workgroup counts (a guest receives plaintext of its own workgroup only, 00 §3
-    B4), and a local original only of the same type; anything else the hub names is ignored."""
+    B4), and a local original only of the same type; anything else the hub names is ignored. With `author` only an
+    event that device signed counts (a `test.run` handed to it, ADR-631 section 8: no other device of the workgroup
+    can answer for it)."""
     row = await records.get(conn, operation_id)
     if row is not None and (row.wg_id != wg_id or row.type != op_type):
         return None
@@ -109,12 +122,40 @@ async def original_outcome(
         found = _local(row)
         if found is not None:
             return found
+    # the first event received for the operation, or with `author` the first one that device signed: a result of
+    # another device kept before it does not hide it
     cur = await conn.execute(
-        "SELECT wg_id::text, author_sig, sealed FROM runner.operation_result WHERE operation_id = %s AND wg_id = %s",
-        (operation_id, wg_id),
+        "SELECT wg_id::text, author_sig, sealed FROM runner.operation_result WHERE operation_id = %s AND wg_id = %s"
+        " AND (%s::text IS NULL OR sealed->'header'->>'author' = %s) ORDER BY received_at, event_id LIMIT 1",
+        (operation_id, wg_id, author, author),
     )
     stored = await cur.fetchone()
     if stored is None:
+        return None
+    body = await open_stored(conn, storage_key, str(stored[0]), stored[2], str(stored[1]))
+    return None if body is None else outcome_of(body)
+
+
+async def attested_outcome(
+    conn: AsyncConnection[Any],
+    storage_key: bytes,
+    event_id: str,
+    *,
+    operation_id: str,
+    wg_id: str,
+    author: str | None,
+) -> Outcome | None:
+    """The outcome of exactly the `operation.result` event the hub attested for an operation (`result_event_id`), when
+    this device keeps it: of the workgroup, signed by `author` (the device a run was handed to, ADR-631 section 8),
+    for that operation. None while it has not arrived."""
+    cur = await conn.execute(
+        "SELECT wg_id::text, author_sig, sealed FROM runner.operation_result WHERE event_id = %s AND wg_id = %s"
+        " AND operation_id = %s",
+        (event_id, wg_id, operation_id),
+    )
+    stored = await cur.fetchone()
+    header = None if stored is None or not isinstance(stored[2], dict) else stored[2].get("header")
+    if stored is None or not isinstance(header, dict) or header.get("author") != author:
         return None
     body = await open_stored(conn, storage_key, str(stored[0]), stored[2], str(stored[1]))
     return None if body is None else outcome_of(body)

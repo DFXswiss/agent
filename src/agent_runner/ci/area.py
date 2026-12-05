@@ -6,7 +6,7 @@ runner runs itself in a fresh work VM of scope `ci`, like a `test.run` (ADR-080)
 | Operation | Body | Answer |
 |---|---|---|
 | `pull` | `repo`, `number` | `owner`: task, workgroup, organization and creating session of the pull request |
-| `capacity` | `size` | `fits`: a CI VM of the size would start now (`WorkVms.can_start`, kind `ci`) |
+| `capacity` | `size` | `fits`: a CI VM would start now (`can_start`, kind `ci`) or the hub hints `handover_room` |
 | `check` | `owner`, `key`, `archive`, `check` (`name`, `command`, `cwd`, `size`, `timeout_seconds`) | `check_id` |
 | `result` | `check_id` | `state`; once final `exit_code`, `duration_ms`, `ready_ms`, `summary`, `log`, `reason`, VM |
 | `cancel` | `check_id`, `reason` | the check ends `cancelled` within one poll |
@@ -35,6 +35,18 @@ runner runs itself in a fresh work VM of scope `ci`, like a `test.run` (ADR-080)
   answers `not_found`) and the work VM reconciliation deletes the VMs left over; the controller marks the status
   `error` and never repeats a check silently (decision D-14 is open).
 
+**A device short of room** (ADR-631 section 8, `agent_runner.handover.ci`): `capacity` stays a probe - beyond the
+admission it answers `fits` only while the hub lists `handover_room` (this device is short and another one has room).
+When the hub sends `capacity_move` and the admission would not start a check's VM now, `check` hands the check with
+the controller's head archive through the hub to a device with room (the owner resolved here with `pull` as today);
+`result` then answers from the hub's listing (`not_found` once the target lost a started check in a restart), and
+`cancel` is forwarded. When the hub takes no handover (`target: null`, or the handover failed), `check` refuses with
+`handover_deferred` and the hub has dropped the copy: the controller keeps the check queued, and `capacity` answers
+`fits: False` for that size for `DEFER_S` seconds or until the hint comes on again. A handed check that is
+`gone` without `started_at` never ran there and runs here. The device with room runs a handed check with `take` like
+a local one and reports `running` and `ended`; `cancel_handed` ends it on a forwarded cancel. The controller sets the
+commit status as today.
+
 Every step is a log line with IDs only (`runner.ci ...`); refusals and failures never carry the request's content.
 """
 
@@ -46,10 +58,10 @@ import re
 import secrets
 import time
 from collections.abc import Awaitable, Callable, Mapping
-from dataclasses import dataclass, field
+from dataclasses import asdict, dataclass, field
 from datetime import datetime
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 from psycopg.rows import dict_row
 
@@ -57,6 +69,7 @@ from agent_runner.admission import CI
 from agent_runner.ci.definition import COMMAND_MAX, CWD, NAME, TIMEOUT_MAX, TIMEOUT_MIN
 from agent_runner.ci.link import LinkRefused
 from agent_runner.ci.repos import repo_name
+from agent_runner.handover.objects import Owner as HandedOwner
 from agent_runner.operations.extensions import OperationFailed
 from agent_runner.sessions.records import LocalSession
 from agent_runner.workvm import jobs, records
@@ -71,6 +84,12 @@ CAPTURE_TIMEOUT = 300.0
 NUMBER_MAX = 2**31 - 1
 UNPACK_SCRIPT = 'umask 022 && mkdir -p "$1" && exec tar -xz --no-same-owner --strip-components=1 -f - -C "$1"'
 ARCHIVE = re.compile(r"[A-Za-z0-9_-]{1,120}\.tar\.gz")
+DEFERRED = "handover_deferred"
+"""A check the hub would not take now: the controller keeps it queued (not `error`), ADR-631 section 8."""
+DEFER_S = 300.0
+"""After a refused handover `capacity` answers `fits: False` for that size for this long, unless the hint
+`handover_room` came on again (`CiHandover.room_epoch`): the hint may disagree with the decision for one task
+(`agent_hub.handover.target.room_hint`), and the controller asks every few seconds."""
 CHECK_ID = re.compile(r"ck-[0-9a-f]{12}")
 KEY = re.compile(r"[A-Za-z0-9._/#@-]{1,400}")
 """The controller's key of a check (repository, pull request, head, name): a second `check` with it joins."""
@@ -183,6 +202,12 @@ class Check:
     cancel: str | None = None
     ended_at: float | None = None
     task: asyncio.Task[None] | None = None
+    handover_id: str | None = None
+    """ADR-631 section 8: the check was handed to another device; its answers come from the hub."""
+    taken_for: str | None = None
+    """ADR-631 section 8: this device runs the check another device handed over (`Area.take`)."""
+    report: Callable[[str, Mapping[str, Any]], Awaitable[None]] | None = None
+    """Reports `running` and `ended` of a taken check to the hub."""
 
     def end(self, state: str, *, reason: str | None = None, exit_code: int | None = None) -> None:
         self.state, self.reason, self.exit_code = state, reason, exit_code
@@ -218,6 +243,14 @@ class Area:
     """The device's platform browser (`workvm.browser.Browsers`) for `agent-ci setup`; None: not offered."""
     env: Any = None
     """The session environment the browser calls run with."""
+    handover: Any = None
+    """ADR-631 section 8: the handover of checks to a device with room (`agent_runner.handover.ci.CiHandover`); None:
+    every check runs here."""
+    defer_s: float = DEFER_S
+    _deferred: dict[str, tuple[float, int]] = field(default_factory=dict)
+    """ADR-631 section 8: size -> clock and hint epoch of the last refused handover (the back-off of `capacity`)."""
+    _reports: set[asyncio.Future[None]] = field(default_factory=set)
+    """Reports of taken checks cancelled before they began (kept until they ran)."""
 
     @property
     def db(self) -> Any:
@@ -264,7 +297,16 @@ class Area:
         size = body.get("size")
         if size not in SIZES:
             raise LinkRefused("request_invalid")
-        return {"fits": await self.workvms.can_start(str(size), kind=CI)}
+        if await self.workvms.can_start(str(size), kind=CI):
+            return {"fits": True}
+        # ADR-631 section 8: the hub hints that another device would take the check now (`handover_room`); `check`
+        # hands it over, and a refused handover leaves it queued at the controller (`DEFERRED`)
+        if self.handover is None or not self.handover.room():
+            return {"fits": False}
+        held = self._deferred.get(str(size))
+        if held is not None and self.clock() - held[0] < self.defer_s and held[1] == self.handover.room_epoch:
+            return {"fits": False}  # the hub refused this size under the same hint: no upload per tick
+        return {"fits": True}
 
     async def vms(self, _body: Mapping[str, Any]) -> Mapping[str, Any]:
         found = [vm for vm in await records.live(self.db) if vm.scope == CI_SCOPE]
@@ -307,19 +349,68 @@ class Area:
         if not path.is_file():
             raise LinkRefused("archive_missing")
         found = Check("ck-" + secrets.token_hex(6), key, owner, spec, path)
+        handed = await self._hand(found)
         self.checks[found.check_id] = found
-        found.task = asyncio.ensure_future(self._run(found))
-        found.task.add_done_callback(lambda task: self._settled(found, task))
+        if handed is not None:
+            found.handover_id = handed
+            self.log(f"runner.ci check_handed check_id={found.check_id} handover_id={handed}")
+            return {"check_id": found.check_id}
+        self._start(found)
         self.log(f"runner.ci check_started check_id={found.check_id} task_id={owner.task_id}")
         return {"check_id": found.check_id}
 
+    def _start(self, found: Check) -> None:
+        found.task = asyncio.ensure_future(self._run(found))
+        found.task.add_done_callback(lambda task: self._settled(found, task))
+
+    async def _hand(self, found: Check) -> str | None:
+        """ADR-631 section 8: a check whose VM the admission would not start now is handed to a device with room when
+        the hub has one (`agent_runner.handover.ci`); None: it runs here."""
+        if self.handover is None or await self.workvms.can_start(found.spec.size, kind=CI):
+            return None
+        if not self.handover.available():
+            return None  # the hub takes no handed checks: it waits for this device's VM as before ADR-631
+        owner = found.owner
+        handed = cast(
+            str | None,
+            await self.handover.hand(
+                HandedOwner(owner.org_id, owner.wg_id, owner.task_id, owner.session_id),
+                asdict(found.spec),
+                found.archive,
+                SIZES[found.spec.size][1],
+            ),
+        )
+        if handed is None:  # the hub has no device with room (or the handover failed): queued at the controller
+            self._deferred[found.spec.size] = (self.clock(), self.handover.room_epoch)
+            self.log(f"runner.ci check_deferred check_id={found.check_id}")
+            raise LinkRefused(DEFERRED)
+        self._deferred.pop(found.spec.size, None)
+        return handed
+
     async def result(self, body: Mapping[str, Any]) -> Mapping[str, Any]:
-        return self._check_of(body).answer()
+        found = self._check_of(body)
+        if found.handover_id is None:
+            return found.answer()
+        if self.handover.never_ran(found.handover_id):  # no device took it (none with a CI area): it runs here
+            self.log(f"runner.ci check_taken_back check_id={found.check_id} handover_id={found.handover_id}")
+            found.handover_id = None
+            self._start(found)
+            return found.answer()
+        answer = self.handover.answer(found.handover_id)
+        if answer is None:  # the target lost it in a restart, or the hub forgot it: as a check lost here
+            found.ended_at = found.ended_at or self.clock()  # pruned with the ended checks
+            raise LinkRefused("not_found")
+        if answer.get("state") in FINAL and found.ended_at is None:
+            found.ended_at = self.clock()  # pruned after `keep_s` like a local check
+        return cast(Mapping[str, Any], answer)
 
     async def cancel(self, body: Mapping[str, Any]) -> Mapping[str, Any]:
         found, reason = self._check_of(body), body.get("reason")
         if reason not in CANCEL_REASONS:
             raise LinkRefused("request_invalid")
+        if found.handover_id is not None:
+            await self.handover.cancel(found.handover_id, str(reason))
+            return {}
         if found.state not in FINAL:
             found.cancel = found.cancel or str(reason)
             if found.workvm_id is None and found.task is not None:
@@ -331,6 +422,64 @@ class Area:
         if task.cancelled() and found.state not in FINAL:
             found.end("cancelled", reason=found.cancel or "stopped")
             found.ended_at = self.clock()
+            if found.report is not None:
+                self._reports.add(asyncio.ensure_future(self._report(found, "ended")))
+
+    # -- checks another device handed over (ADR-631 section 8) ---------------------------------------------------
+
+    async def take(
+        self,
+        handover: str,
+        owner: HandedOwner,
+        spec: Mapping[str, Any],
+        archive: Path,
+        report: Callable[[str, Mapping[str, Any]], Awaitable[None]],
+    ) -> bool:
+        """Run a check another device handed over like a local one (`agent_runner.handover.ci`); False for a check
+        whose spec this runner refuses."""
+        try:
+            checked = spec_of(dict(spec))
+        except LinkRefused:
+            return False
+        found = Check(
+            "ck-" + secrets.token_hex(6),
+            f"handover/{handover}",
+            Owner(owner.org_id, owner.wg_id, owner.task_id, owner.session_id),
+            checked,
+            archive,
+            taken_for=handover,
+            report=report,
+        )
+        self.checks[found.check_id] = found
+        self._start(found)
+        self.log(f"runner.ci check_taken check_id={found.check_id} handover_id={handover}")
+        return True
+
+    def _taken(self, handover: str) -> Check | None:
+        return next((found for found in self.checks.values() if found.taken_for == handover), None)
+
+    def taken_answer(self, handover: str) -> Mapping[str, Any]:
+        """The answer of a handed check this device runs (`handed` is True)."""
+        found = self._taken(handover)
+        assert found is not None
+        return found.answer()
+
+    def handed(self, handover: str) -> bool:
+        """This runner runs (or ran) the handed check."""
+        return self._taken(handover) is not None
+
+    def cancel_handed(self, handover: str, reason: str) -> None:
+        """The source forwarded the controller's cancel (listed by the hub)."""
+        found = self._taken(handover)
+        if found is None or found.state in FINAL or found.cancel is not None:
+            return
+        found.cancel = reason
+        if found.workvm_id is None and found.task is not None:
+            found.task.cancel()  # still waiting for its VM: nothing ran
+
+    async def _report(self, found: Check, state: str) -> None:
+        if found.report is not None:
+            await found.report(state, found.answer())
 
     async def _run(self, found: Check) -> None:
         begun = self.clock()
@@ -341,15 +490,18 @@ class Area:
         except asyncio.CancelledError:
             found.end("cancelled", reason=found.cancel or "stopped")
             found.ended_at = self.clock()
+            await asyncio.shield(self._report(found, "ended"))
             return
         except OperationFailed as failed:
             code = failed.code if failed.code in REFUSALS else "workvm_unavailable"
             found.end("error", reason=code)
             found.ended_at = self.clock()
             self.log(f"runner.ci vm_refused check_id={found.check_id} code={code}")
+            await self._report(found, "ended")
             return
         found.workvm_id, found.ready_ms, found.state = vm.id, int((self.clock() - begun) * 1000), "running"
         self.log(f"runner.ci vm_ready check_id={found.check_id} workvm_id={vm.id} ready_ms={found.ready_ms}")
+        await self._report(found, "running")
         try:  # from here on the VM goes on every path
             await self._execute(vm, found)
         finally:
@@ -459,6 +611,7 @@ class Area:
                 f"runner.ci check_ended check_id={found.check_id} workvm_id={vm.id} state={found.state}"
                 f" exit_code={found.exit_code} logged={int(found.log is not None)}"
             )
+            await self._report(found, "ended")
 
     # -- the platform browser for `agent-ci setup` ----------------------------------------------------------------
 
