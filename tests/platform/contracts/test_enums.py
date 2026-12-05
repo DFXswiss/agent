@@ -229,6 +229,8 @@ ADR106_AUDIT = "vnc.connect vnc.close"
 ADR113_AUDIT = "github.enablement"
 # spec 16 section 18.1 (CI-01): one step of the platform's own checks of a pull request head
 CI01_AUDIT = "ci.job"
+# 03-api.md section 4.1 (contracts/changes/REG-01.md): a withdrawn registration and its reason
+REG01_AUDIT = "auth.registration_failed"
 # 03-api.md section 4.9 (contracts/changes/PWA-PUSH.md): a user stored or removed a push subscription; the reads come
 # from INDEX.json.
 PWA_PUSH_AUDIT = "notification.push_subscribe notification.push_unsubscribe"

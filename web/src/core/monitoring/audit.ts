@@ -34,6 +34,7 @@ export const AUDIT_ACTIONS: readonly string[] = [
   'auth.recovery',
   'auth.refused',
   'auth.register',
+  'auth.registration_failed',
   'auth.session_end',
   'auth.session_renew',
   'billing.export',
