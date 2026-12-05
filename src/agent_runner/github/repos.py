@@ -12,6 +12,10 @@ existing token, KOR-25: a GitHub CLI login or a personal access token) cannot li
 and result limits): every repository the account reaches, logged as
 `repositories_fallback`. A workgroup allow-list, when set, stays the boundary -
 only an `allowed` repository passes the pre-checks of the other operations.
+
+A company account's GitHub App (ADR-681; its client names `company_app`) lists `GET /installation/repositories`
+(paginated) with the installation token of its first installation (`app.AppTokens.first`): the repositories that
+installation reaches.
 """
 
 from __future__ import annotations
@@ -45,7 +49,9 @@ def _entry(item: object, allowed: frozenset[str] | None) -> dict[str, Any] | Non
 
 async def _lists(ctx: OperationContext, client: GitHubClient) -> list[list[Any]]:
     """The repository lists of the token: one per installation, or the account's list when the App endpoints refuse
-    the token (`APP_REFUSALS`)."""
+    the token (`APP_REFUSALS`); for a company account's App the repositories of its installation."""
+    if client.company_app is not None:
+        return [await client.items("/installation/repositories", key="repositories")]
     try:
         installations = await client.items("/user/installations", key="installations")
     except GitHubError as error:

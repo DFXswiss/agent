@@ -8,10 +8,10 @@ the company identity share it, and `mint` exchanges a JWT for an installation to
 **The App form of a `github` record** (`contracts/credentials/github.json#/$defs/app_form`): `source: "app"`, `login`
 `<slug>[bot]`, `user_id` of the bot user, `app {app_id, client_id?, slug, private_key, installations[{id, account}]}`;
 no `token`, no `signing_key`. `app_of(body)` reads it (None for any other body or a body that does not fit); only a
-record owned by an organization may use it (`identity.usable_body`).
+record owned by an organization may use it (`identity.company_app`).
 
-**Installation tokens** (`AppTokens`, one per daemon on its `GitHubSettings`, `tokens_for`, kept in memory only and never
-written, logged or passed on):
+**Installation tokens** (`AppTokens`, one per daemon on its `GitHubSettings`, `tokens_for`, kept in memory only and
+never written, logged or passed on):
 
 - the installation of a repository: the record's `installations` entry of the repository's owner (case-insensitive
   login), else `GET /repos/{owner}/{name}/installation` with the JWT; its granted `permissions` come with that answer,
@@ -27,9 +27,11 @@ written, logged or passed on):
   of `GET /app/installations`, with the read permissions and no repository narrowing.
 
 **The operation's scope.** Which repository and which permissions a client of an App record needs comes from the
-operation it runs for: the pipeline sets `SCOPE` (`scoped(type, params)`) around the pre-check and the executor of
-every operation; `ops.client_of` reads it. A commit that changes `.github/workflows/` widens it (`widened`).
-`workflows: write` is never asked otherwise.
+operation it is opened for (`scope_of`: the operation's type and the `repo` of its parameters): every client of an
+operation is opened with it (`ops.identity_client`, `ops.actor_client`, `ops.client_of(..., operation=...)`), in the
+pre-check and in the executor alike, and the token is minted when the client is opened. A request of such a client to
+another repository than the scope's is refused by GitHub like any request the token does not reach. A commit that
+changes `.github/workflows/` widens the scope (`widened`, `EXTRA`); `workflows: write` is never asked otherwise.
 """
 
 from __future__ import annotations
@@ -62,14 +64,14 @@ ACCOUNT_RE = re.compile(r"^[A-Za-z0-9-]{1,39}$")
 REPO_RE = re.compile(r"^([A-Za-z0-9-]{1,39})/([A-Za-z0-9._-]{1,100})$")
 PEM_RE = re.compile(r"^-----BEGIN (RSA )?PRIVATE KEY-----\n[A-Za-z0-9+/=\n]+-----END (RSA )?PRIVATE KEY-----\n?$")
 LEVELS = {"read": 1, "write": 2, "admin": 3}
-NEXT_STEP = "install the App on the repository"
+WORKFLOWS = ".github/workflows/"
+"""A change below this directory needs `workflows: write` (`widened`)."""
 
 READ: Mapping[str, str] = {"contents": "read", "pull_requests": "read", "issues": "read", "metadata": "read"}
 BRANCH = {**READ, "contents": "write"}
 PULLS = {**READ, "pull_requests": "write", "issues": "write"}
 ISSUES = {**READ, "issues": "write"}
 CHECKS = {**READ, "checks": "read", "statuses": "read"}
-STATUSES = {**READ, "statuses": "write"}
 WANTED: Mapping[str, Mapping[str, str]] = {
     "github.create_branch": BRANCH,
     "github.commit": BRANCH,
@@ -80,21 +82,20 @@ WANTED: Mapping[str, Mapping[str, str]] = {
     "github.create_pull_request": PULLS,
     "github.update_pull_request": PULLS,
     "github.comment": PULLS,
-    "review.verdict": PULLS,
     "github.create_issue": ISSUES,
     "github.update_issue": ISSUES,
     "github.get_checks": CHECKS,
-    "github.status": STATUSES,
 }
 """The permissions per operation type (ADR-681 section 2); every type not named here reads (`READ`)."""
 
 
 class NotInstalled(Exception):
-    """The App is not installed on the repository (or the installation does not reach it)."""
+    """The App (`slug`) is not installed on the repository (or its installation does not reach it)."""
 
-    def __init__(self, repo: str) -> None:
+    def __init__(self, repo: str, slug: str) -> None:
         super().__init__(repo)
         self.repo = repo
+        self.slug = slug
 
 
 class AppKeyInvalid(Exception):
@@ -257,30 +258,32 @@ class Scope:
     extra: frozenset[str] = frozenset()
 
 
-SCOPE: ContextVar[Scope | None] = ContextVar("github_app_scope", default=None)
+EXTRA: ContextVar[frozenset[str]] = ContextVar("github_app_extra", default=frozenset())
+"""The permissions the running block widens the scope by (`widened`)."""
 
 
-@contextmanager
-def scoped(op_type: str, params: Mapping[str, Any]) -> Iterator[Scope]:
-    """Set the scope of an operation (module docstring) for the duration of the block."""
-    repo = params.get("repo")
-    scope = Scope(op_type, repo if isinstance(repo, str) and REPO_RE.fullmatch(repo) else None)
-    token = SCOPE.set(scope)
-    try:
-        yield scope
-    finally:
-        SCOPE.reset(token)
+def scope_of(operation: Any) -> Scope:
+    """The scope of the operation a client is opened for: its type and the `repo` of its parameters (None when it
+    names none or none in the form `owner/name`), widened by `EXTRA`; an operation without type or parameters (a
+    background use) reads."""
+    op_type, params = getattr(operation, "type", None), getattr(operation, "params", None)
+    repo = params.get("repo") if isinstance(params, Mapping) else None
+    return Scope(
+        op_type if isinstance(op_type, str) else None,
+        repo if isinstance(repo, str) and REPO_RE.fullmatch(repo) else None,
+        EXTRA.get(),
+    )
 
 
 @contextmanager
 def widened(*names: str) -> Iterator[None]:
-    """Widen the current scope by `write` permissions (`workflows` for a commit that changes `.github/workflows/`)."""
-    current = SCOPE.get() or Scope(None, None)
-    token = SCOPE.set(Scope(current.type, current.repo, current.extra | frozenset(names)))
+    """Widen the scope of the clients opened in the block by `write` permissions (`workflows` for a commit that
+    changes `.github/workflows/`)."""
+    token = EXTRA.set(EXTRA.get() | frozenset(names))
     try:
         yield
     finally:
-        SCOPE.reset(token)
+        EXTRA.reset(token)
 
 
 @dataclass(frozen=True)
@@ -322,7 +325,7 @@ class AppTokens:
             answer = await jwt.request("GET", f"/repos/{repo}/installation")
         except GitHubError as error:
             if error.kind == "not_found":
-                raise NotInstalled(repo) from None
+                raise NotInstalled(repo, app.slug) from None
             raise
         number, permissions = _installation(answer)
         self.repos[key] = (number, permissions, now + INSTALLATION_TTL_S)
@@ -349,7 +352,7 @@ class AppTokens:
         if items is None:
             raise GitHubError("invalid_response", status=answer.status)
         if not items:
-            raise NotInstalled("")
+            raise GitHubError("not_found", status=answer.status)  # the App is installed nowhere
         number = items[0].get("id") if isinstance(items[0], dict) else None
         if not _positive(number):
             raise GitHubError("invalid_response", status=answer.status)
@@ -374,7 +377,7 @@ class AppTokens:
                 token, until = await mint(jwt, number, repositories=repositories, permissions=permissions)
             except GitHubError as error:
                 if error.kind in ("not_found", "unprocessable") and scope.repo is not None:
-                    raise NotInstalled(scope.repo) from None
+                    raise NotInstalled(scope.repo, app.slug) from None
                 raise
             self.tokens[key] = (token, until)
             return Grant(number, token, until)

@@ -30,7 +30,9 @@ Executor:
    dropped (as `git rebase` drops it). Otherwise the new tree (`POST /git/trees` with the
    line's tree as `base_tree`; GitHub's SHA must equal the local one, `tree_mismatch`) and the commit (`POST
    /git/commits`: the original message and author with its time, the committer identity at the time the pre-check
-   fixed (`when`), signed like `github.commit` - so every attempt writes the same commits);
+   fixed (`when`), signed like `github.commit` - so every attempt writes the same commits; a company account's GitHub
+   App (`signing:"github"`, ADR-681 section 4) sends the message, tree and parent only, GitHub makes the bot author
+   and committer, signs and times the commit, so a repeated attempt writes other commits and meets the lease);
 3. no commit written (every change on the upstream already, or no commit of its own): the branch is **not** moved,
    the result names the old head (`up_to_date`), never the upstream tip; otherwise the lease: the branch is read again;
    at the new head already means an earlier attempt moved it and its answer was lost (success); it must else still be
@@ -244,12 +246,16 @@ async def _replay(
     answer = await github.request("POST", f"/repos/{repo}/git/trees", body={"base_tree": tree, "tree": entries})
     tree = ops.text(ops.obj(answer.data).get("sha"), ops.SHA_RE)
     found = ctx.data["commit"]
-    author = _author(item["commit"])
-    committer = signing.Person(found["committer"]["name"], found["committer"]["email"], int(ctx.data["when"]))
     message = item["commit"].get("message")
     if not isinstance(message, str):
         raise ops.invalid()
-    body: dict[str, Any] = {
+    if found["signing"] == commit.GITHUB_SIGNS:  # an App: GitHub makes the bot author and committer and signs
+        body: dict[str, Any] = {"message": message, "tree": tree, "parents": [parent]}
+        answer = await github.request("POST", f"/repos/{repo}/git/commits", body=body)
+        return ops.text(ops.obj(answer.data).get("sha"), ops.SHA_RE), tree
+    author = _author(item["commit"])
+    committer = signing.Person(found["committer"]["name"], found["committer"]["email"], int(ctx.data["when"]))
+    body = {
         "message": message,
         "tree": tree,
         "parents": [parent],

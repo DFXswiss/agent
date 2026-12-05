@@ -10,10 +10,12 @@
    user is `credentials.acting`'s, HOT-14: the person whose instruction started the turn, stamped at the receipt -
    never the task owner as such), the task's commits, then the formal checks (`checks.check`), the type enabled on
    this device (an executor, and a pre-check for `extensions.NEEDS_PRECHECK`, else `unknown_type`), the type's
-   pre-check (`extensions.PRECHECKS`; any error other than `CheckFailed` is `upstream_error`; every `github.*`
-   pre-check first resolves the identity the operation acts with, `github.identity`) and the attribution
-   (`register.attribution`: the identity of a `subagent.request`). The guest's `local_check:"rejected"` skips them:
-   its error is binding. An operation that needs a personal connection (`acting.needs`) without an acting user
+   pre-check (`extensions.PRECHECKS`; any error other than `CheckFailed` is `upstream_error`, except
+   `github.app.NotInstalled` - the company account's GitHub App is not installed on the repository, ADR-681 - which is
+   `repo_not_accessible` with the next step to install it, `ops.not_installed`, held like every access refusal;
+   every `github.*` pre-check first resolves the identity the operation acts with, `github.identity`) and the
+   attribution (`register.attribution`: the identity of a `subagent.request`). The guest's `local_check:"rejected"`
+   skips them: its error is binding. An operation that needs a personal connection (`acting.needs`) without an acting user
    (prompts of more than one person in the turn, or none known) is rejected at once with `github_not_connected` and
    `acting.NO_ACTOR`: it never uses anybody's connection and is never held.
 
@@ -71,7 +73,8 @@
    `retry_after` above 60 s ends the retries) - then `failed` with `retryable:true`. A retryable failure while the
    GitHub account's quota is used up (noted by the client, HOT-52) waits until the quota's reset and runs again,
    without counting as an attempt, for at most `QUOTA_HOLD_S` together. Non-retryable failures end at
-   once; an executor that raises anything else is `upstream_error`. An operation found `executing` when the pipeline
+   once; an executor that raises anything else is `upstream_error` (`github.app.NotInstalled`: `repo_not_accessible`
+   with the sentence of `ops.not_installed`, not retried). An operation found `executing` when the pipeline
    starts (the daemon stopped during the executor) ends `failed` `timeout`, `retryable:true`: it is never executed
    twice.
 5. **Result** (`_finish`): in **one** transaction the outbox `event` `operation.result` (encrypted `{operation_id,
@@ -118,7 +121,8 @@ from agent_runner.credentials import acting, identities
 from agent_runner.credentials import cache as credential_cache
 from agent_runner.crypto.errors import CryptoError
 from agent_runner.crypto.ids import uuid7
-from agent_runner.github import identity, quota, reach
+from agent_runner.github import app as github_app
+from agent_runner.github import identity, ops, quota, reach
 from agent_runner.github.client import GitHubError
 from agent_runner.guestlink.errors import GuestError, GuestRefused
 from agent_runner.model import policy
@@ -486,6 +490,8 @@ class Pipeline:
                 found = await precheck(PrecheckRequest(env.context, op, session, current, params))
             except CheckFailed:
                 raise
+            except github_app.NotInstalled as missing:  # the company account's App does not reach the repository
+                raise ops.not_installed(env.context, missing) from None
             except Exception as exc:
                 self.line(f"precheck_failed operation_id={op.id} error={type(exc).__name__}{_detail(exc)}")
                 raise CheckFailed("upstream_error", message=precheck_message(exc)) from None
@@ -1048,6 +1054,9 @@ class Pipeline:
                 result: object = await executor(ctx)
             except OperationFailed as failed:
                 failure = failed
+            except github_app.NotInstalled as missing:  # the company account's App does not reach the repository
+                message = ops.not_installed(self.env.context, missing).message
+                return None, OperationFailed("repo_not_accessible", message=message)
             except Exception as exc:
                 self.line(f"executor_failed operation_id={op.id} error={type(exc).__name__}")
                 return None, OperationFailed("upstream_error")

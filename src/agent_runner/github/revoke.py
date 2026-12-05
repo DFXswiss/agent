@@ -11,7 +11,9 @@ that lost its eligibility also gets `404` and purges, but the user did not disco
 * the operator's token (ADR-053), which approved users share: it is stored by the operator path, which remembers
   nothing; on a platform device a token equal to the operator's current token is skipped as well;
 * a token the user transferred from elsewhere (for example the GitHub CLI's token): revoking it would sign the user
-  out there.
+  out there;
+* nothing of a body in the App form (ADR-681): it holds no long-lived token, its installation tokens expire within an
+  hour, and the App's key is revoked by an admin at GitHub (`reason=app`).
 
 The outcome is a fact line `github_revoke outcome=<revoked|skipped|failed> reason=<...>`; the token is never logged.
 A failure changes nothing else: the record is purged anyway, and the remembered hash is forgotten.
@@ -23,7 +25,7 @@ import hashlib
 from typing import Any
 
 from agent_runner.credentials import cache
-from agent_runner.github import operator
+from agent_runner.github import app, operator
 from agent_runner.github.client import GitHubError, settings_for
 from agent_runner.orgs.db import session
 
@@ -73,6 +75,9 @@ async def revoke(context: Any, owner: str, kind: str, body: dict[str, Any]) -> s
     """Revoke the token of a purged `github` record (module docstring); the outcome."""
     if kind != KIND:
         return "ignored"
+    if app.is_app(body):  # a GitHub App holds no token of its own; an admin revokes its key at GitHub (ADR-681)
+        _line(context, f"github_revoke outcome=skipped reason=app owner={owner}")
+        return "skipped"
     token = body.get("token")
     if not isinstance(token, str) or not await _forget(context, owner, token):
         _line(context, f"github_revoke outcome=skipped reason=not_minted owner={owner}")

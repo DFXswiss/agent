@@ -1,7 +1,9 @@
 """`github.push` (05-runner.md section 12.1, 03-api.md section 9, ADR-015): a fast-forward ref update to a commit of an
 earlier `github.commit` of the task (the formal checks ensure that), never forced.
 
-Pre-check: `GET /repos/{r}` (access); its `html_url` is kept for the result URL.
+Pre-check: `GET /repos/{r}` (access); its `html_url` is kept for the result URL. With a company account's GitHub App
+(ADR-681 section 2) it also notes `workflows` when the push brings a change below `.github/workflows/` (`_workflows`):
+only then the executor's installation token asks for `workflows: write`.
 
 Executor: `GET /repos/{r}/git/ref/heads/{branch}`:
 
@@ -29,11 +31,12 @@ result names it (`fork`).
 from __future__ import annotations
 
 import re
+from collections.abc import Mapping
 from typing import Any
 from urllib.parse import quote
 
 from agent_runner.contexts import gittree
-from agent_runner.github import access, fork, merge_prep, ops
+from agent_runner.github import access, app, fork, merge_prep, ops
 from agent_runner.github.client import GitHubClient, GitHubError
 from agent_runner.operations import results
 from agent_runner.operations.extensions import OperationContext, OperationFailed, PrecheckRequest, PrecheckResult
@@ -45,13 +48,43 @@ MAX_BROUGHT = 100
 REASON_RE = re.compile(r"^[a-z_]{1,64}$")
 MAX_PULL_COMMITS = 250
 """GitHub lists at most this many commits of a pull request (`list_commits`)."""
+MAX_COMPARE_FILES = 300
+"""GitHub lists at most this many files of a compare (`_workflows`)."""
+RENAMED = ("filename", "previous_filename")
 
 
 async def check(request: PrecheckRequest) -> PrecheckResult:
+    repo = str(request.params["repo"])
     async with access.client(request) as github:
-        info, routed = await access.writable(github, str(request.params["repo"]))
+        info, routed = await access.writable(github, repo)
         url = ops.text(info.get("html_url"), ops.URL_RE)
-    return PrecheckResult(data={"html_url": url} if routed is None else {"html_url": url, "fork": routed})
+        workflows = github.company_app is not None and await _workflows(github, repo, request.params, info)
+    data: dict[str, Any] = {"html_url": url} if routed is None else {"html_url": url, "fork": routed}
+    return PrecheckResult(data={**data, "workflows": True} if workflows else data)
+
+
+async def _workflows(github: GitHubClient, repo: str, params: Mapping[str, Any], info: Mapping[str, Any]) -> bool:
+    """Whether the push of a company account's App brings a change below `.github/workflows/` (ADR-681 section 2: only
+    then its token asks for `workflows: write`): `GET /repos/{r}/compare/{base}...{sha}` from the branch's head, or the
+    default branch for a new branch. A compare GitHub cannot answer, or one that lists `MAX_COMPARE_FILES` files (GitHub
+    leaves the rest out), counts as one that does."""
+    base = await head(github, repo, str(params["branch"]))
+    if base is None:
+        branch = info.get("default_branch")
+        base = branch if isinstance(branch, str) and branch else None
+    if base is None:
+        return True
+    try:
+        answer = await github.request("GET", f"/repos/{repo}/compare/{_ref(base)}...{params['commit_sha']}")
+    except GitHubError as error:
+        if error.retryable or error.kind == "unauthorized":
+            raise
+        return True
+    files = ops.obj(answer.data).get("files")
+    if not isinstance(files, list) or len(files) >= MAX_COMPARE_FILES:
+        return True
+    names = [str(item.get(key, "")) for item in files if isinstance(item, dict) for key in RENAMED]
+    return any(name.startswith(app.WORKFLOWS) for name in names)
 
 
 def _ref(branch: str) -> str:
@@ -193,4 +226,13 @@ async def list_commits(ctx: OperationContext, github: GitHubClient) -> dict[str,
 execute_list_commits = ops.executor(list_commits)
 
 
-execute = ops.executor(push)
+_execute = ops.executor(push)
+
+
+async def execute(ctx: OperationContext) -> dict[str, Any]:
+    """The executor; a push that brings a change below `.github/workflows/` (the pre-check's `workflows`, only for a
+    company account's App) widens the App token's scope by `workflows` (ADR-681 section 2, `app.widened`)."""
+    if ctx.data.get("workflows") is not True:
+        return await _execute(ctx)
+    with app.widened("workflows"):
+        return await _execute(ctx)
