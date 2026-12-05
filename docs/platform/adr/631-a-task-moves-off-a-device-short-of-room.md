@@ -591,3 +591,67 @@ Decided by the orchestrator on the owner's rule that no task waits for a VM whil
    device; section 5 names each with its reason.
 3. **No step before a move** (section 9): the task page shows the move afterwards as a note.
 4. **Option D** (section 7): a new subagent starts on a device with room when its parent's device has none.
+
+## Addendum (2026-12-05): what the implementation settled
+
+The implementation (#667 contracts, #671 runner, #672 hub, #675 subagents, #674 test runs and CI checks, #676 web and
+docs) keeps every guarantee of this decision. Where it differs from the text above, or settles what the text left
+open, it is recorded here; the sections above stay as accepted.
+
+1. **The switch.** Everything is behind the hub's `AGENT_HUB_CAPACITY_MOVE`, which stays off until step 5 (#674) is
+   merged (decided 2026-12-04). The hub sends `capacity_move` to devices only from then on, so a runner never meets a
+   hub that accepts only part of what it sends. Without `capacity_move` no runner changes anything.
+2. **Request identity (section 3).** The device item is named `session_release` (outbox item kinds use underscores)
+   and carries the device time `at`, like the other session items. The release request carries `requested_at`, the
+   hub's time of the request, and `session_release` echoes it, so the device answers every new request and the hub
+   ignores an answer to an earlier one as an answer; a cut is still taken from the `stopping` transition the device
+   sends before its answer. The `stopping` transition and the end of a cut session name `cut` and `prompt_event_id`,
+   so a late cut and a device failure right after the cut repeat the prompt.
+3. **The refusal of a moving session (sections 3 and 6).** The device refuses calls and operations of a session only
+   while the hub sends `capacity_move` and only for a session it released or cut itself, through a durable mark
+   written with the `stopping` transition, so a restart keeps it. A refused operation ends `upstream_error` with the
+   message that the task is moving; a refused work VM call gets the tool error `unavailable`. Any other `stopping`
+   session behaves as before. When the hub stops sending `capacity_move`, the device drops only the marks of sessions
+   that are no longer `stopping`, so a cut session stays refused until it has ended, also after a restart. The end of
+   a released or cut session names `device_short`, `cut` and `prompt_event_id` whoever stops it, read from the same
+   mark. The withdrawn `workvm.request` or `browser.open` of a cut ends `device_short`; a guest whose image predates
+   this change gets `upstream_error` with the same message.
+4. **The follow-up after a move without a next session (section 4).** Within `MOVE_COOLDOWN` (30 minutes) of the
+   released session's end, a follow-up still counts as part of the move: it goes to the stored target first, else the
+   next device with room, else the scheduler. Later the scheduler places it as before. `task.moved` is written at the
+   end of every released session: with the device of the next session when the end creates one, else with the stored
+   target when one is stored; a follow-up within the cooldown writes it only for another device; never for the source
+   device.
+5. **Remote children (section 7).**
+   - No event kind of its own for an instruction: its text travels in the parent's existing `operation.params` event,
+     sealed for the workgroup as before. The outbox item `child_prompt` (steps `routed`, `accepted`, `refused`) carries
+     only the routing and the answer. The guarantees of section 7 hold: `task_prompts` reads only `prompt` events, so
+     an instruction never reaches a main session; the hub takes `routed` only from the device of the operation's
+     session, only for that session's own child and only for a live operation, and `accepted`/`refused` only from the
+     child's device; the child's device builds the sender line of the parent with `speaker.for_child`.
+   - `runner.remote_child` on the parent's device holds no instruction, sender line or limits: the child's device
+     rebuilds them from the hub's listing and the parent's `operation.params`.
+   - A turn end is matched to its instruction by a `session.status` mark the child's device writes when it accepts
+     the instruction, in the child's own event order; a remote child that ends pings its parent once, as a local child.
+   - A child whose instruction cannot be handed over answers `refused` with a code, which fails the parent's
+     `subagent.instruct`. A placed child whose request does not arrive fails after 600 s from a drained inbox pull, at
+     most 3600 s from first sight.
+   - The child's device reports with the child's state whether a job runs in one of its work VMs (`jobs`); this is
+     implemented with the subagents (step 4), not with the runner's release (step 2) as Implementation 2 says.
+   - Children of a task with a dedicated Mac also stay on the parent's device, as those of a dedicated VM.
+6. **Test runs and CI checks (section 8).**
+   - The source keeps waiting for a handed run after its own restart (decided 2026-12-05 by the person instructing
+     the task); a run whose result never comes ends `failed`/`timeout` after its limit plus two hours. A target
+     restart ends the run `failed` and never repeats it. A handed run is cancelled on the target when its task closes
+     or its session ends. The target skips a run accepted 25 minutes or more ago, so the hub's 30-minute expiry ends
+     it instead of a late start. The source takes only the result the hub attests, written by the target.
+   - A CI check uses the device-wide hint `handover_room` for the controller's `capacity` probe and asks
+     `POST /v1/device/ci-handovers/room` before it uploads anything; a refused check backs off per size. A check that
+     the target never started may run on the source after all; one that started is never repeated (D-14). For a CI
+     check, short counts waiting `ci` starts as well as `work` starts, because both use one admission.
+7. **The note on the task page (section 9).** The note shows while the session the newest `task.moved` row names (the
+   released one) is the current main session, is the session the current one repeats a cut turn from, or is the main
+   session right before the current one - then only while the current one runs on the row's target device. After a
+   later session, or when the follow-up runs on another device, no note is shown.
+8. **Migrations.** Until IDs replace numbers (ADR-504), the later merge of the stack renumbers a migration that
+   collides (decided 2026-12-05 by the person instructing the task).
