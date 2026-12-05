@@ -2494,7 +2494,9 @@ Pipeline for every `request_operation`:
    repository (`ops.on_repo`). Tokens live in the daemon's memory only and are renewed 5 minutes before they expire; a `401`
    drops one; uses of one token key wait for each other while it is minted, uses of other keys never do. The branch
    keeper merges with an App without author, committer and signature (GitHub signs); a keeper merge that needs
-   `workflows` the installation does not grant writes nothing and ends `behind` (the session merges). A retried
+   `workflows` the installation does not grant writes nothing and ends `behind` with the path `.github/workflows/`; its
+   notice gives that reason (an admin grants the App Workflows read and write, or the task merges the base itself with
+   an identity that may). A retried
    `github.rebase` of an App takes the commits an earlier attempt wrote onto the branch (by parent, tree and message),
    and an App not installed on the upstream reads the upstream's tip with the operation's own token. The scope (type and `repo`) comes from the operation each client is opened for (`ops.client_of`,
    `app.scope_of`); every client of the record uses the rate gate `installation:<id>`, the JWT requests `app:<app_id>`.

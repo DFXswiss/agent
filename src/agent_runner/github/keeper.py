@@ -73,7 +73,9 @@ then the round does nothing for the candidate (`skipped reason=prompt_waiting`) 
 6. **clean**, but the workspace holds work that is not on the branch, the session is suspended, the identity holds
    no signing key, or a company account's App would move the branch with a change below `.github/workflows/` that its
    installation lacks `workflows` for (ADR-681 section 2; no blob, tree or commit is written): row and notice `behind`
-   - the session merges with `github.merge_base` once its work is pushed.
+   - the session merges with `github.merge_base` once its work is pushed. The row of the App's case names
+   `.github/workflows/` as its path, and its notice gives that reason (`NO_WORKFLOWS`): an admin grants the App
+   Workflows read and write, or the task merges the base itself with an identity that may.
 7. **a pull request from a fork** (`watch`, ADR-497): the keeper never merges into a fork and computes no merge; every
    round reads the pull request (`GitHub` answers `304` while it is unchanged) and, when GitHub reports that it no
    longer merges (`mergeable` false or `mergeable_state` `dirty`), writes the row `conflict` for the base tip and hands
@@ -148,6 +150,7 @@ from agent_runner.crypto.errors import CryptoError
 from agent_runner.crypto.ids import uuid7
 from agent_runner.errors import RunnerError
 from agent_runner.github import (
+    app,
     checkout,
     commit,
     gitobj,
@@ -193,6 +196,12 @@ FINDINGS = "findings"
 (runner migration `0061_keeper_findings`)."""
 FORKED = "forked"
 """The key of the notice of a conflict GitHub reports for a pull request from a fork (step 7): its row is `conflict`."""
+NO_WORKFLOWS = "no_workflows"
+"""The key of the notice of a `behind` row whose merge a company account's App could not write because its
+installation lacks `workflows` (step 6, ADR-681 section 2): the row names `app.WORKFLOWS` as its only path
+(`WORKFLOWS_BLOCKED`)."""
+WORKFLOWS_BLOCKED = [app.WORKFLOWS]
+"""The paths of such a `behind` row: the directory the App may not write."""
 QUIET = "quiet"
 """The outcome of a clean base without a finding of the branch's migration numbers (step 4a): never a row, never a
 notice."""
@@ -243,6 +252,15 @@ TEXTS = {
         " (below); it merges"
         " without conflicts, but your workspace holds work that is not on the branch, so the platform did not merge."
         " Push your work, then github.merge_base, github.commit with merge: true and github.push, with the migrations"
+        " renamed as named below. Then run the checks your repository's rules require for the new head, and go on"
+        " with your work; never wait for {base} to stop moving."
+    ),
+    NO_WORKFLOWS: (
+        "The migrations of the branch {branch} of pull request #{number} ({repo}) have to be renamed against {base}"
+        " (below); it merges without conflicts, but {base} changed files below {paths}, and the company's GitHub App"
+        " may not write workflow files in this repository, so the platform did not merge. An admin of the organization"
+        " grants the App Workflows read and write (ask with human.question), or the task merges {base} itself with an"
+        " identity that may: github.merge_base, github.commit with merge: true and github.push, with the migrations"
         " renamed as named below. Then run the checks your repository's rules require for the new head, and go on"
         " with your work; never wait for {base} to stop moving."
     ),
@@ -379,8 +397,17 @@ def _outcome_text(row: Row, item: Candidate, pull: Pull) -> str:
         "paths": ", ".join(paths[:NAMED_MAX]) + more,
         "fork": item.fork,
     }
-    key = FORKED if item.fork and row.outcome == CONFLICT else row.outcome
-    return TEXTS[key].format(**fields)
+    return TEXTS[_text_key(row, item)].format(**fields)
+
+
+def _text_key(row: Row, item: Candidate) -> str:
+    """The notice of a row: its outcome's, a conflict of a pull request from a fork `FORKED` (step 7), a `behind` row
+    of a merge the App's installation lacks `workflows` for `NO_WORKFLOWS` (step 6)."""
+    if item.fork and row.outcome == CONFLICT:
+        return FORKED
+    if row.outcome == BEHIND and row.conflicts == WORKFLOWS_BLOCKED:
+        return NO_WORKFLOWS
+    return row.outcome
 
 
 # -- state of the pull request ---------------------------------------------------------------------------------------
@@ -676,7 +703,8 @@ async def act(
     (step 4b) is never merged. A company account's App makes and switches to a merge that brings a change below
     `.github/workflows/` (the base since the merge base, `push.app_widens`) with `widen`'s client; when its
     installation does not grant `workflows` (the token leaves it out, `app.narrowed`), GitHub would refuse the move, so
-    the round writes nothing and ends `BEHIND` (step 6), like a merge the keeper may not make."""
+    the round writes nothing and ends `BEHIND` (step 6), like a merge the keeper may not make, with the path
+    `WORKFLOWS_BLOCKED`, so its notice gives that reason (`NO_WORKFLOWS`)."""
     env: SessionEnv = deliverer.env
     marker = await _marker(env, session.id)
     head = await merge_base.tree_files(client, item.repo, pull.head_sha)
@@ -714,7 +742,7 @@ async def act(
         except merge_base.TooManyBlobs:
             return BEHIND, None, [], told
     # a merge happens only with renames (`told_only`, step 4b)
-    behind: tuple[str, str | None, list[str], str] = (BEHIND, None, [], told)
+    behind: tuple[str, str | None, list[str], str] = (BEHIND, None, list(WORKFLOWS_BLOCKED), told)
     found.result, edited, done, left = await bulkio.run(
         keeper_migrations.apply, plan, found.result, found.b, found.store
     )

@@ -102,6 +102,13 @@ def test_the_keepers_merge_of_a_workflow_change_the_installation_lacks_workflows
         sid, deliverer = await ready(r)
         await choose(kit.env.pool, defaults=[("wg", WG, company)], session_id=sid, task_id=TASK)
         assert await keeper.keep(deliverer, item(sid)) == keeper.BEHIND
+        async with kit.env.pool.connection() as conn:
+            row = await keeper.stored(conn, item(sid), repo(github).refs["refs/heads/main"])
+        assert row is not None
+        assert (row.outcome, row.conflicts) == (keeper.BEHIND, [".github/workflows/"])
+        (notice,) = [prompt[2] for prompt in files.prompts]
+        assert "may not write workflow files in this repository" in notice
+        assert "workspace holds work" not in notice
 
     run10(store_dsn, github, tmp_path, body, guest=files)
     assert repo(github).refs["refs/heads/feature"] == head
