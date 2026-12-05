@@ -14,19 +14,129 @@ from typing import Any
 
 import pytest
 
+from agent_runner.crypto import context as context_crypto
+from agent_runner.crypto.encoding import b64u_decode
+from agent_runner.crypto.errors import CryptoError
 from agent_runner.handover import ci, objects
+from agent_runner.handover import runs as handed_runs
 from agent_runner.handover.ci import CiHandover
 from agent_runner.handover.objects import HandoverFailed, Owner
 from agent_runner.handover.reconcile import handover_for, step
+from agent_runner.operations.extensions import OperationFailed
 
 from ..prompts.kit import run
-from ..reconcile.rig import Rig
+from ..reconcile.rig import Rig, scope_key
 from ..sessions.kit import ORG, TASK, WG
 from .kit import CKit, ckit, transport_error
 
 TARGET = "01930015-0000-7000-8000-000000000015"
 SPEC = {"name": "unit", "command": "pytest -q", "cwd": ".", "size": "standard", "timeout_seconds": 600}
 MOVE = {"capacity_move": {"api": 1}}
+
+
+class Runs:
+    """The test runs as `handover.runs.copy_for` drives them (their own tests: `workvm/test_handed_testrun.py`)."""
+
+    def __init__(self, scratch: Path, *, starts: bool = False, refuse: bool = False) -> None:
+        self.workvms = SimpleNamespace(deps=SimpleNamespace(scratch=scratch), can_start=self.can_start)
+        self.starts = starts
+        self.refuse = refuse
+
+    async def can_start(self, _size: str) -> bool:
+        return self.starts
+
+    async def export(self, _env: Any, _session: Any, exported: Path) -> None:
+        if self.refuse:
+            raise OperationFailed("upstream_error", retryable=True)
+        with tarfile.open(exported, "w") as out:  # an export with an executable and a plain file
+            for name, data, mode in (
+                ("repos/o/r/run.sh", b"#!/bin/sh\n", 0o755),
+                ("repos/o/r/a.py", b"x = 1\n", 0o644),
+            ):
+                info = tarfile.TarInfo(name)
+                info.size, info.mode = len(data), mode
+                out.addfile(info, io.BytesIO(data))
+
+    async def choose(self, _exported: Path, _params: Any, size: str) -> Any:
+        return SimpleNamespace(size=size)
+
+    @staticmethod
+    def memory_mib(_size: str) -> int:
+        return 8192
+
+
+def files(path: Path) -> list[tuple[str, int, bytes]]:
+    with tarfile.open(path) as found:
+        listed = []
+        for member in found.getmembers():
+            reader = found.extractfile(member)
+            assert reader is not None
+            listed.append((member.name, member.mode, reader.read()))
+        return sorted(listed)
+
+
+def test_a_test_run_copy_keeps_files_and_modes_and_needs_the_workgroup_key(rig: Rig, tmp_path: Path) -> None:
+    async def body(env: Any) -> None:
+        ck, owner = await setup(env)
+        scratch = tmp_path / "scratch"
+        scratch.mkdir()
+        session = owner.bearer(ck.contexts.now())
+        params = {"kind": "unit", "command": "pytest -q", "size": "standard"}
+
+        async def copy(runs: Runs, desired: Any = MOVE) -> Any:
+            return await handed_runs.copy_for(runs, ck.contexts, desired, env=None, session=session, params=params)
+
+        assert await copy(Runs(scratch), desired=None) is None  # the hub sends no capacity_move
+        assert await handed_runs.copy_for(None, ck.contexts, MOVE, env=None, session=session, params=params) is None
+        assert await copy(Runs(scratch, starts=True)) is None  # a VM of the run's size would start here now
+        assert await copy(Runs(scratch, refuse=True)) is None  # the export failed: the local run fails the same way
+        made = await copy(Runs(scratch))
+        assert made is not None
+        assert made["memory_mib"] == 8192
+        exported = tmp_path / "exported.tar"
+        assert await handed_runs.fetch_export(ck.contexts, owner, made["object_id"], exported) == params
+        expected = tmp_path / "expected.tar"
+        await Runs(scratch).export(None, None, expected)
+        assert files(exported) == files(expected)  # the same files, contents and execute bits
+        # without the workgroup's scope key the copy is unreadable
+        manifest = ck.store.committed[made["object_id"]]["manifest"]
+        chunk = b64u_decode(ck.store.chunks[(made["object_id"], 0)])
+        salt = b64u_decode(manifest["salt"])
+        good = context_crypto.context_key(scope_key("wg", WG, 1), salt, made["object_id"])
+        assert context_crypto.open_chunk(good, made["object_id"], 0, chunk)
+        with pytest.raises(CryptoError):
+            context_crypto.open_chunk(
+                context_crypto.context_key(bytes(32), salt, made["object_id"]), made["object_id"], 0, chunk
+            )
+        with pytest.raises(OperationFailed, match="upstream_error"):  # a copy of another task
+            await handed_runs.fetch_export(
+                ck.contexts, Owner(ORG, WG, TARGET, owner.session_id), made["object_id"], exported
+            )
+        stranger = Owner(ORG, "01930098-0000-7000-8000-000000000098", TASK, owner.session_id)
+        assert await copy(Runs(scratch)) is not None
+        assert (
+            await handed_runs.copy_for(
+                Runs(scratch), ck.contexts, MOVE, env=None, session=stranger.bearer(ck.contexts.now()), params=params
+            )
+            is None
+        )  # no key of that workgroup on this device
+        ck.store.refuse["put"] = (503, "unavailable")
+        assert await copy(Runs(scratch)) is None  # the upload failed: the run stays here
+
+    run(rig, body)
+
+
+def test_a_copy_that_names_no_run_is_refused(rig: Rig, tmp_path: Path) -> None:
+    async def body(env: Any) -> None:
+        ck, owner = await setup(env)
+        payload = tmp_path / "payload.tar"
+        objects.pack(payload, {"params": "none"}, handed_runs.WORKSPACE_TAR, head(tmp_path / "in.tar"))
+        object_id = await objects.upload(ck.contexts, owner, payload)
+        assert object_id is not None
+        with pytest.raises(OperationFailed, match="upstream_error"):
+            await handed_runs.fetch_export(ck.contexts, owner, object_id, tmp_path / "out.tar")
+
+    run(rig, body)
 
 
 def state(handover: CiHandover, handed: str) -> str:

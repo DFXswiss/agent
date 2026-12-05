@@ -1,14 +1,16 @@
 """Reconcile step `handover` (order 57, after the sessions step that keeps the desired state for the session
-environment; ADR-631 section 8): the CI checks of the device state (`ci_handovers`, `ci_handovers_out`) through the
-CI area of this daemon (`agent_runner.handover.ci`). A device without a CI area (no CI controller configured) cannot run
-a handed check: it reports each one `gone` at once, so its source answers the controller `not_found` instead of
-waiting for the hub to give up on it.
+environment; ADR-631 section 8): the test runs of `handed_runs`, each recorded once for the operation pipeline
+(`agent_runner.handover.runs.take`), and the CI checks of the device state (`ci_handovers`, `ci_handovers_out`)
+through the CI area of this daemon (`agent_runner.handover.ci`). A device without a CI area (no CI controller
+configured) cannot run a handed check: it reports each one `gone` at once, so its source answers the controller
+`not_found` instead of waiting for the hub to give up on it.
 """
 
 from __future__ import annotations
 
 from typing import Any
 
+from agent_runner.handover import runs
 from agent_runner.handover.ci import CiHandover
 from agent_runner.reconcile.engine import Run
 from agent_runner.registry import ReconcileStep
@@ -33,9 +35,27 @@ def handover_for(context: Any) -> CiHandover | None:
     return built
 
 
+async def take_runs(run: Run) -> None:
+    """The `test.run`s of `handed_runs`, each recorded once for the pipeline (`agent_runner.handover.runs.take`)."""
+    from agent_runner.operations.pipeline import pipeline_for  # noqa: PLC0415 - the pipeline imports this package
+    from agent_runner.sessions.service import service_for  # noqa: PLC0415
+
+    found = (run.desired or {}).get("handed_runs")
+    if not isinstance(found, list) or not found:
+        return
+    service = service_for(run.context)
+    if service is None:
+        return
+    new = [await runs.take(service.env, item) for item in found if isinstance(item, dict)]
+    pipeline = pipeline_for(run.context)
+    if any(new) and pipeline is not None:
+        pipeline.wake()
+
+
 async def step(run: Run) -> None:
     if run.desired is None:
         return
+    await take_runs(run)
     handover = handover_for(run.context)
     if handover is None:
         return
