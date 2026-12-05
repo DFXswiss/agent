@@ -847,12 +847,15 @@ both devices named as the page names devices (`useDeviceNames`, the header's pla
 
 Nothing is shown without a move. The hub writes `task.moved` at the end of every released session (03-api.md §4.6.3):
 when the end creates the next session, with the device it was placed on; when no prompt waited and the end creates
-none, with the stored target - so the note shows right after that end, while the ended session is still the task's
-main session. The next follow-up prefers the stored target only for a limited time after that end (the hub's rule,
-implementation step 3, bounds it to about one `MOVE_COOLDOWN`); afterwards, or when the target has no room, the
-scheduler places it as any follow-up, also back on the source device. The note therefore stays with the new main
-session only while it runs on the row's `to_device`; on another device it is not shown, since the task did not move
-there by this row. The error catalog has `device_short` ("Moved to a device with room"; session end reason, operation
+none, with the stored target (none without one) - so the note shows right after that end, while the ended session is
+still the task's main session. A follow-up within `MOVE_COOLDOWN` (30 min) of that end (`ended_at > now -
+MOVE_COOLDOWN`) still belongs to the move: it is placed on the stored target first, else on the next device with room,
+else by the scheduler, and writes `task.moved` with the device it chose unless that is the source or the end already
+wrote that row (without a stored target its row is the first) - the newest row then names the follow-up's device and
+the note shows with it. A follow-up 30 minutes or more after the end is placed by the scheduler as before and writes
+no `task.moved`; the end's row to the stored target stays. The note therefore stays with the new main session only
+while it runs on the newest row's `to_device`; on another device, also back on the source, it is not shown, since the
+task did not move there. The error catalog has `device_short` ("Moved to a device with room"; session end reason, operation
 error code).
 
 ### 5.1c Model switch line (task page, KOR-50, [ADR-081](../adr/081-model-access-fallback-and-dfx-access-on-own-hardware.md) §5)

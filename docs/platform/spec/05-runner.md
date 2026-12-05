@@ -1659,10 +1659,11 @@ The hub now also moves a task off a device that works but is short of room while
 nothing and sends nothing of this section. The decision is `agent_runner.prompts.release`, reconcile step 62; the
 registry of what a move closes is `agent_runner.sessions.moving`.
 
-- **The request.** `release {reason: "device_short", within_s, cut, prompt_event_id?}` on a main session of the device
-  state; `prompt_event_id` exactly with `cut: true` (the queue prompt the hub will deliver again). Each request is
-  answered once with the outbox item `session_release {session_id, outcome, at}` (`releasing`, `cutting` with
-  `prompt_event_id`, or `busy`); a request for a session this daemon does not run, or one that is ending, gets no
+- **The request.** `release {reason: "device_short", within_s, cut, prompt_event_id?, requested_at}` on a main session
+  of the device state; `prompt_event_id` exactly with `cut: true` (the queue prompt the hub will deliver again);
+  `requested_at` the hub's time and identity of the request, new for every new request. Each `requested_at` of a
+  session is answered once with the outbox item `session_release {session_id, outcome, at, requested_at}`
+  (`releasing`, `cutting` with `prompt_event_id`, or `busy`; `requested_at` echoed), and a new one again; a request for a session this daemon does not run, or one that is ending, gets no
   answer (the hub's `RELEASE_TIMEOUT` ends it).
 - **The locks.** The device decides under, in this order, the `Deliverer.lock` of the main session, the `Turns.lock` of
   every live subagent of the task and the per-VM lock of every work VM of the task (`WorkVms.vm_lock`), never under
