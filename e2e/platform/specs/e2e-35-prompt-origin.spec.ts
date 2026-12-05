@@ -1,9 +1,11 @@
 // E2E-35 (07-testing.md section 2.1; 05-runner.md section 5.4): prompt origin since KONZEPT E-52. Text typed straight
 // into the session's tmux pane (test hook) is no longer refused: the UserPromptSubmit hook accepts it as a turn of no
 // platform prompt (`session.hook` `allow`, no `session.prompt_refused`), the model answers it, and it is no signed
-// `prompt` event of the task (nobody's prompt; the runner gives the turn no acting person). A further prompt from the
-// chat is accepted as usual; the identical prompt event sent to the hub again is replayed and never delivered twice.
-// Runs on T1.
+// `prompt` event of the task. The test hook types with no terminal attached, so no person held a `write` terminal on
+// the pane and the runner gives the turn no acting person (KONZEPT E-58, ADR-680: a typed turn acts for the one person
+// attached writing; with a window attached, `tests/platform/runner/github/test_acting_user.py` shows its GitHub step
+// running as that person). A further prompt from the chat is accepted as usual; the identical prompt event sent to
+// the hub again is replayed and never delivered twice. Runs on T1.
 import { readFileSync } from 'node:fs';
 import { expect, test } from '../fixtures/test.ts';
 import { auditRows, expectNoPlaintext, sessionState, typeIntoPane } from '../fixtures/guest.ts';
@@ -65,6 +67,12 @@ test('@E2E-35 @R-6.12 @R-P.5 @needs-vm text typed into the pane runs as a turn w
   await expectAnswerInChat(page, 'Typed prompt kz35-answer-t4p8x2c6.');
   await expect.poll(() => sessionState(orchestrator, session!.id), { timeout: 60_000 }).toBe('idle');
   expect(await auditRows(orchestrator, task, 'session.prompt_refused')).toEqual([]);
+  // KONZEPT E-58: no terminal was attached, so the typed turn acts for nobody and its audit row says so.
+  await expect
+    .poll(async () => (await auditRows(orchestrator, task, 'session.typed_turn')).map((row) => row.detail), {
+      timeout: 60_000,
+    })
+    .toEqual([{ triggered_by: null, writers: 0 }]);
 
   // A platform prompt from the chat is accepted.
   await page.getByTestId('chat.composer.prompt').fill(SECOND);

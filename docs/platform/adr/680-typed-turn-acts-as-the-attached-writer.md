@@ -1,0 +1,181 @@
+# ADR-680: Text typed in the window of a cloud task acts as the one person attached with write access
+
+Status: Proposed (2026-12-05); amends [ADR-484](484-cloud-task-window.md) (section "Typing into a session's terminal is
+allowed", bullet "Removed") and [ADR-544](544-window-ssh-tmux-attach.md) (section "Security reasoning", "What a
+connection can do")
+
+- [KONZEPT](../KONZEPT.md): [E-58](../KONZEPT.md#e-58), [E-52](../KONZEPT.md#e-52), [E-56](../KONZEPT.md#e-56), [E-51](../KONZEPT.md#e-51), [E-49](../KONZEPT.md#e-49), [A15](../KONZEPT.md#a-15), [E-46](../KONZEPT.md#e-46), [§10](../KONZEPT.md#k-10)
+- Deviates from DESIGN.md: no
+- Summary: The device records every `write` terminal connection on a main session's pane with the person its signed `terminal.attach` request acts for. A turn of text typed into that pane acts for the person who held a `write` terminal on it in the turn's window - as a signed prompt of that person would, with the same GitHub identities, company identities and every other right of the acting user - when that is exactly one person who still writes in the session's workgroup; otherwise for nobody, as before. Each typed turn becomes the audit row `session.typed_turn {triggered_by, writers}`.
+
+Decision for [E-58](../KONZEPT.md#e-58). (Numbered after its pull request, `adr/README.md`.)
+
+## Context
+
+- The owner, 2026-12-05: "ich will dass ein tmux session die ich mit dem script das auf meinem desktop liegt, wenn ich
+  die starte dass die die selben rechte hat wie wenn ich local einen normalen claude code starte".
+- `DFX Cloud Task.command` runs `agent-platform window new`; since E-56 the window is a real `tmux attach` over SSH to
+  the main session's pane (ADR-544). Text typed there is accepted by the guest's UserPromptSubmit hook as a turn under
+  a fresh prompt ID that names no prompt (E-52, ADR-484). `agent_runner.credentials.acting.prompt_accepted` found no
+  author for that ID and set the session's `turn_actor` to NULL.
+- Observed in production on 2026-12-05: in a window session every `github.*` operation (`github.checkout`,
+  `github.list_identities`, ...) was refused with `NO_ACTOR` ("cannot be attributed to exactly one person"), and so
+  was everything else that needs the acting user (`person.request` names the acting user as the owner of the task it
+  captures). The owner works almost only through the window, so the window was unusable for real work.
+- What the platform already knows as verified facts: a `terminal.attach` request is signed by the person or the
+  person's agent; the device verifies the signature against the verified org log and maps an agent to its user
+  (`requests.service.Flow.user`, ADR-082); the hub pairs the tunnel only for that same identity and names the access,
+  `write` only for a person with `task:write` (ADR-544 decision 3), and checks it again every minute; the VM's `sshd`
+  accepts only the key the person's tool made for that one connection; a reader's tmux client takes no keys
+  (`attach-session -r`). The guest writes into the pane only the prompts the runner registered (their turns name
+  their prompt and their signed author). The tmux server is root's, its socket `/run/agent-guest/tmux.sock` is 0600,
+  and the session's sandbox runs as another user and cannot reach it (ADR-016, ADR-064).
+
+## Decision
+
+1. **The possible authors are recorded.** Around the `sshd` of each connection, the device stores a `write` connection
+   in `runner.terminal_writer` (request, session, the person the request acts for, the daemon run, start) in its own
+   transaction **before** the `sshd` starts, and its end after the `sshd` ended (`agent_runner.terminal.writers.held`,
+   called by `terminal.requests._join`). A `read` connection is not recorded: it cannot type. A `write` connection that
+   cannot be recorded (the device's database away) starts read-only (`runner.terminal writer_unrecorded`), so there is
+   never an unrecorded writer. An end that cannot be stored is logged (`writer_unclosed`) and the connection then
+   counts as lasting. An open row of an earlier daemon run counts as ended when the current run began: the connection
+   cannot have outlived the daemon that relayed it. Rows are pruned a day after their end. No content is stored.
+2. **The window of a typed turn.** A typed turn is a `prompt_accepted` of a main session whose prompt ID is a UUID that
+   names no prompt event, no prompt delivery and no platform prompt of any session (`acting.typed_writers`). Its
+   window runs from ten minutes before the session's previous acceptance (`runner.session.accepted_at`, written with
+   every acceptance) until now: text can be typed while an earlier turn runs (Claude Code queues it) and while the
+   previous acceptance is on its way through the journal; the ten minutes cover that way. The persons who count are
+   those whose `write` connection lasted into that window.
+3. **Exactly one person, who still writes there.** When exactly one person held a `write` terminal in the window and
+   the verified log of the session's organization still gives that person `wg:write` on the session's workgroup (or
+   the person is a support person while the workgroup is released to support with `write`, ADR-096) -
+   `acting.still_acting`, the check of every person remembered from earlier - the typed turn acts for that person.
+   Otherwise - nobody, two or more persons, a person who no longer writes there - it acts for nobody, as before. The
+   rule of the open turn (ADR-070) applies unchanged: text of another author in a running turn makes it nobody's.
+4. **The same rights as a signed prompt.** The person becomes the session's `turn_actor`, which every operation of the
+   turn is stamped with (`acting.stamp`). So the turn has exactly what a signed prompt of that person would give it:
+   the person's own GitHub identities and the company identities the person's membership allows (ADR-078), the
+   person's subscriptions and everything else gated on the acting user, and the same checks of rights at the hub
+   (`triggered_by` of the operation registration). Continuations of that turn keep the person (HOT-28), subagents
+   started in it inherit the person (ADR-088), and a later remembered use checks the person again (`still_acting`) -
+   all unchanged, because they read the same `turn_actor`.
+5. **Audit.** Each typed turn writes the outbox audit row `session.typed_turn {triggered_by, writers}` (target the
+   session; `acting.typed_turn`, written by the observer `credentials.session_state` in the journal transaction):
+   `triggered_by` is the person the turn acts for after points 3 and 4 (null: nobody), `writers` the number of persons
+   who held a `write` terminal in its window. The typed text is never in it. Together with `terminal.connect
+   {session_id, access}` of the hub (who attached, with which access), the audit names who typed and on whose behalf
+   the turn acted, as the audit of a signed prompt names its author.
+6. **Who may attach writing is unchanged.** `write` stays the access of a person with `task:write` (ADR-544 decision
+   3); a person who may only read gets a read-only attach, a person who may not read is refused. Several people may
+   still attach writing to the same pane; while two of them hold `write` in the window, a typed turn acts for nobody.
+7. **Child sessions are not concerned.** A subagent's pane is never attached (`terminal.readable`: main sessions only),
+   and a child's turns keep taking the person of their instruction (`instruction_accepted`).
+
+## Security reasoning
+
+- **The attribution is a verified fact, never a default.** The person comes from the signature the device verified
+  on the person's own `terminal.attach` request and the hub's pairing for that same identity, never from the task's
+  owner. A typed turn without such a fact (no `write` terminal recorded: a test hook, the E2E `typeIntoPane`, a
+  forged acceptance) acts for nobody.
+- **Only a `write` terminal can type.** The pane is reachable only through the root tmux server: the guest types only
+  registered prompts (their turns are not typed turns), a reader's client is read-only in tmux, the person's client
+  has no command prompt, menu or `run-shell` (ADR-544 `KEY_TABLES`), and the session's sandbox has no access to the
+  tmux socket. So the recorded `write` holders of the window are a superset of the possible authors of the text.
+- **Not pinned to exactly one person: nobody.** Two people with `write` in the window, or a second person's text in a
+  running turn, give no actor - the existing rule of [A15](../KONZEPT.md#a-15) and ADR-070, which never lets one
+  person's connection act for another.
+- **Fail closed everywhere.** An unrecorded writer cannot exist (point 1). An end that is not stored makes the
+  connection count longer, never shorter. A restart of the daemon ends every tunnel it relayed; its open rows count as
+  ended at the restart, an upper bound of their real end. Without the verified log at hand (`context` missing) the
+  typed turn acts for nobody.
+- **Rights are checked again when the person is taken.** The hub gave `write` only for `task:write` and closes the
+  tunnel within a minute of a lost right; the device checks `wg:write` again in its own verified log when it takes the
+  person for the turn (point 3).
+- **A compromised guest gains no person it did not have.** A guest is untrusted towards the host (00-overview.md
+  section 3 B4). A guest that forges a `prompt_accepted` could already make the operations of a person's signed turn
+  run while that turn is open; with this decision it could also start a turn for a person while that person alone
+  holds a `write` terminal on that same pane - a person who is typing into that session at that time. It can never
+  act for a person who is not attached writing to that pane, and never for a second person.
+- **Nothing of the terminal is stored** ([E-46](../KONZEPT.md#e-46)): only who, which session and when; the audit row
+  carries no text.
+
+## What this changes in earlier decisions
+
+- **[E-52](../KONZEPT.md#e-52) / ADR-484**, section "Typing into a session's terminal is allowed": "a typed turn ...
+  acts for nobody" now holds only when no single person can be named; a typed turn of the one person attached writing
+  acts for that person. The rest of the section (the guest's hook, the block while the guest delivers, the withdrawn
+  text) is unchanged.
+- **[E-56](../KONZEPT.md#e-56) / ADR-544**, "Security reasoning", "What a connection can do": "a typed turn acts for
+  nobody (E-52: no personal credential)" is replaced by decision 3 above; the rest is unchanged.
+- **ADR-070** (personal connections follow the instruction): a typed turn is a further source of the acting user, next
+  to the signed prompt, the instruction of a child and the continuation; its rule of the open turn is unchanged.
+- **05-runner.md** sections 5.4 and 11.3b and **03-api.md** section 6.1 say so.
+
+## A task from a session (the second point of the order)
+
+From a window session the owner asked "kannst du für die umsetzung einfach einen task anlegen?", and the session
+answered that it cannot. That was right: a session has no operation that creates a task in its workgroup for its
+acting user. `person.request` (ADR-351) captures a task, but only for **another** person (the hub refuses the
+session's own person), and only the hosted orchestrator captures tasks for its user.
+
+Proposal (recommended; built in a follow-up pull request, so that this security change stays small and reviewable):
+
+- A new operation `task.create {title, text, start?}` (class `ask`, main session only), built on the capture path of
+  `person.request`: the runner writes a new task ID and the task's `task.meta` `{title, description}` sealed and signed
+  by the device into the registration; the hub captures the task in the session's workgroup with the **acting user**
+  as its owner (no assignee), `task.request_operation_id` = the operation, audit `task.create {origin: device,
+  captured: true}` on behalf of that person; the result is `{task_id}`.
+- The same acting-user rule as every personal action: without an acting user (`NO_ACTOR`) it is refused, so it works
+  from a typed turn exactly when this ADR names the person, and from a signed prompt always.
+- The new task starts as `todo` without a session: a device cannot author a person's prompt (prompts are signed
+  events of users and their agents, ADR-082), so the person starts it with one prompt or a click; `start: true` is an
+  open decision (below).
+
+## Open decisions for the owner
+
+1. **Write access for whom.** Kept: everybody with `task:write` attaches writing, and while two writers are attached a
+   typed turn acts for nobody. Alternative: only the task's owner attaches writing, everybody else read-only.
+   Recommendation: keep it - a typed turn acts for the person who typed it with that person's own rights, so another
+   writer gains nothing of the owner's; the owner can see in the audit (`writers`) why a turn had no person.
+2. **The ten minutes** of decision 2. Recommendation: keep them; shorter risks naming a writer who left while a person
+   who typed earlier is not counted, longer only makes more turns nobody's while people take turns at the keyboard.
+3. **The typed text in the text log.** Today the text log shows the model's answer of a typed turn but not the typed
+   text itself (it is no signed `prompt` event; E-52). The audit row names the person. Recommendation: in a follow-up,
+   the guest journals the user entry of a typed turn as a device-authored session event of the text log with the
+   person `session.typed_turn` names, so the window's and the web's log show "<name> (typed): <text>" like a prompt;
+   E-46 allows text.
+4. **A task from a session** (section above): build `task.create`; and whether `start: true` may start the new task
+   with a first prompt the person confirms (a person's signature is needed for that prompt). Recommendation: build it
+   without `start` first.
+
+## Acceptance
+
+| Point | How | Test |
+|---|---|---|
+| a `write` connection is recorded before its `sshd` and ended after it; a reader is not recorded; an unrecorded writer starts read-only | `writers.held`, `terminal.requests._join` | `tests/platform/runner/terminal/test_writers.py`, `tests/platform/runner/terminal/test_requests.py` |
+| a typed turn of the one attached writer acts for that person; two writers: nobody; no writer (unknown attacher): nobody; a writer who no longer writes there: nobody; the window; an earlier daemon run | `acting.prompt_accepted`, `acting.typed_writers` | `tests/platform/runner/credentials/test_typed_turn.py` |
+| a `github.*` operation in a typed turn of the attached writer runs with that person's token through the real journal and operation pipeline (the path of E2E-35 and ATK-38: text typed into the pane, accepted under a fresh prompt ID); with two writers it is refused `NO_ACTOR` | journal, observer, stamp, pipeline, GitHub double | `tests/platform/runner/github/test_acting_user.py` |
+| the audit row, its contract and the hub's model | `session.typed_turn` | `tests/platform/contracts/test_enums.py`, `test_ctr03.py`, `tests/platform/hub/outbox/test_typed_turn.py` |
+| E2E-35 and ATK-38: text typed by the test hook (no terminal attached) stays a turn of nobody | unchanged runs, texts updated | `e2e/platform/specs/e2e-35-prompt-origin.spec.ts`, `tests/platform/atk/test_atk_38_prompts.py` |
+
+## Rollout
+
+Runner (migration `0070_terminal_writers`, the record of writers, the decision, the audit row) and hub (the audit
+action) can go out in either order: an older hub refuses only the new audit row (`outbox.rejected`), an older runner
+keeps typed turns without a person. No guest, golden or agent tool change.
+
+## Alternatives considered
+
+- **The task owner by default**: forbidden by the order and by A15 - a person who did not type would act.
+- **The tmux client that typed** (tmux knows which client sent keys): needs a guest change, a mapping of tmux clients
+  to connections inside the VM (an untrusted place) and a new journal field, for no gain over the record of writers;
+  two people at the same pane are still nobody's.
+- **The window signs each typed line**: the window passes raw keys of a full-screen program (editing, history, queued
+  input) and cannot tell which bytes became the submitted text; a signature over guessed text proves nothing.
+- **Only the writers attached at the acceptance**: would name a person who attached after another person typed or
+  queued the text and left; the window of decision 2 counts both, so such a turn is nobody's.
+
+## Deviation from DESIGN.md
+
+None.

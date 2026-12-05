@@ -76,6 +76,7 @@ OUTBOX_AUDIT_ACTIONS = (
     "session.continued",
     "ci.job",
     "session.pr_missing",
+    "session.typed_turn",
 )
 """A copy of `contracts/enums/outbox-audit-actions.json` (a test compares them)."""
 OPERATION_ERROR_CODES = (
@@ -821,6 +822,15 @@ class PrMissing(Strict):
     since: Time
 
 
+class TypedTurn(Strict):
+    """`session.typed_turn` (KONZEPT E-58, ADR-680): a main session accepted text typed into its pane; the person the
+    turn acts for (the one person who held a `write` terminal on the pane, null: nobody) and how many persons held one
+    - never the text."""
+
+    triggered_by: Uuid7 | None
+    writers: Annotated[int, Field(ge=0, le=1000)]
+
+
 AUDIT_DETAILS: dict[str, type[Strict]] = {
     "hook.denied": HookDenied,
     **{action: ReadCount for action in OUTBOX_AUDIT_ACTIONS if action.startswith("read.session.")},
@@ -841,6 +851,7 @@ AUDIT_DETAILS: dict[str, type[Strict]] = {
     "session.continued": Continued,
     "ci.job": CiJob,
     "session.pr_missing": PrMissing,
+    "session.typed_turn": TypedTurn,
 }
 
 
@@ -881,6 +892,7 @@ class AuditBody(Strict):
         "session.continued",
         "ci.job",
         "session.pr_missing",
+        "session.typed_turn",
     ]
     result: Literal["ok", "denied", "rejected", "duplicate", "failed"]
     task_id: Uuid7 | None = None

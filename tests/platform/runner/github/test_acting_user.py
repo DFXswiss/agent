@@ -36,6 +36,7 @@ from agent_runner.operations.pipeline import install
 from agent_runner.operations.settings import DEFAULTS
 from agent_runner.orgs.db import session
 from agent_runner.orgs.keys import store_scope_key
+from agent_runner.terminal import writers
 
 from ..credentials.continued import continued_request
 from ..credentials.kit import ALICE, BOB, CLIENT_ID, Env, ck, github_body, make_record
@@ -299,6 +300,44 @@ def test_a_continuation_of_the_platform_acts_with_the_github_of_the_interrupted_
         comments = [c for c in github.repo()["comments"] if c["body"] == "Continued."]
         assert [c["user"] for c in comments] == ["other-user"]
         assert await results(kit) == [(requested.id, BOB)]
+
+    two_people(store_dsn, github, body)
+
+
+def test_text_typed_in_the_window_acts_with_the_github_of_the_attached_writer(
+    store_dsn: str, start_github: Callable[..., GitHub]
+) -> None:
+    """KONZEPT E-58, ADR-680 (the path of E2E-35 and ATK-38: text typed straight into the pane, accepted by the guest
+    under a fresh prompt ID that names no prompt): alice holds the one `write` terminal on the pane of her task's
+    session, so the `github.*` step of her typed turn runs with alice's token - before, it was refused `NO_ACTOR`.
+    With bob attached writing as well, the next typed turn is nobody's and its GitHub step is refused without a
+    request."""
+    github = start_github(world=seed())
+
+    async def body(kit: OKit, served: dict[str, Any]) -> None:
+        await connect(kit, served, ALICE)
+        sid = await kit.session(actor=None)  # the window's session: started without a prompt
+        async with kit.env.pool.connection() as conn:
+            await writers.attached(conn, request_id=uuid7(), session_id=sid, user_id=ALICE)
+        typed = await continued_request(kit.kit.session_env, await kit.vm(), sid, uuid7())  # a typed prompt ID
+        await kit.pipeline.process(typed.id)
+        done = await kit.op(typed.id)
+        assert (done.state, done.actor_id) == ("succeeded", ALICE)
+        assert callers(github) == ["alice", "alice", "alice"]  # the account check, the access check, the comment
+        assert await results(kit) == [(typed.id, ALICE)]
+        audits = [item["detail"] for kind, item in await kit.outbox() if kind == "audit"]
+        assert {"triggered_by": ALICE, "writers": 1} in audits
+        # bob attaches writing too: the next typed turn cannot be pinned to one person
+        async with kit.env.pool.connection() as conn:
+            await writers.attached(conn, request_id=uuid7(), session_id=sid, user_id=BOB)
+        kit.hub.decisions.append({"state": "rejected", "error_code": "github_not_connected"})
+        refused = await continued_request(kit.kit.session_env, await kit.vm(), sid, uuid7(), seq=9100)
+        await kit.pipeline.process(refused.id)
+        nobody = await kit.op(refused.id)
+        assert (nobody.state, nobody.actor_id) == ("rejected", None)
+        assert nobody.answer is not None
+        assert nobody.answer["error"] == {"code": "github_not_connected", "message": acting.NO_ACTOR}
+        assert callers(github) == ["alice", "alice", "alice"]  # no request for the turn of nobody
 
     two_people(store_dsn, github, body)
 

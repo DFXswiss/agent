@@ -107,6 +107,8 @@ TABLES = {
         # 0068_session_model_label: the access a session last ran on (the pool is no own subscription)
         "model_label",
         "model_key",
+        # 0070_terminal_writers (ADR-680): when the runner last took a `prompt_accepted` of the session
+        "accepted_at",
     ],
     # 0003 (RUN-05) adds task_id, scope_seq, channel and attempts
     # 0026 (KOR-46, ADR-083) adds via_agent
@@ -275,6 +277,8 @@ TABLES = {
     ],
     # 0040 (HOT-28): the continuation prompts the platform wrote, with the person of the turn they continue
     "platform_prompt": ["prompt_id", "session_id", "actor_id", "cause", "created_at", "accepted_at"],
+    # 0070_terminal_writers (ADR-680): the `write` terminal connections on a session's pane, with their person
+    "terminal_writer": ["request_id", "session_id", "user_id", "boot", "attached_at", "detached_at"],
     # 0041 (FIX-02): turns a retryable model error ended and that the platform continues
     "turn_retry": ["session_id", "stop_error", "failed_at", "attempts", "due_at", "continued_at"],
     # 0047 (HOT-34): workgroup VMs set aside after a failed restart, kept for the analysis

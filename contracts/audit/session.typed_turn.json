@@ -1,0 +1,29 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/audit/session.typed_turn.json",
+  "title": "audit detail session.typed_turn",
+  "description": "detail of audit rows with action session.typed_turn: a main session accepted text typed straight into its pane (KONZEPT E-52; the window of E-56) and the runner decided whom that turn acts for (KONZEPT E-58, ADR-680). triggered_by is the acting user of the turn after the decision: the one person who held a write terminal on the pane in the turn's window and still writes in the session's workgroup (as for a signed prompt of that person), null when that is nobody, two or more persons, or a person who no longer writes there, or when the turn mixed authors (ADR-070). writers is the number of persons who held a write terminal on the pane in that window. Never the typed text. Metadata only (02-data-model.md section 2.9); every value is flat (string of printable ASCII up to 256 characters, integer, boolean or null) like the generic detail of api/org-audit.response.json.",
+  "type": "object",
+  "properties": {
+    "triggered_by": {
+      "anyOf": [
+        {
+          "$ref": "../common.json#/$defs/uuid"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "writers": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 1000
+    }
+  },
+  "required": [
+    "triggered_by",
+    "writers"
+  ],
+  "additionalProperties": false
+}

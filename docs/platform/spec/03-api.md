@@ -832,6 +832,12 @@ workgroup when the continuation is stored, ADR-070 addendum). An older hub refus
 one item. HOT-41 renamed the key `prompt_id` of HOT-28 to `continuation_id`: the audit chain refuses every detail key
 that names plaintext such as a prompt; a hub that still receives the old key refuses only that item.
 
+ADR-680 (KONZEPT E-58) adds the outbox audit action `session.typed_turn` `{triggered_by, writers}` (target the
+session): a main session accepted text typed into its pane; `triggered_by` is the person the turn acts for (the one
+person who held a `write` terminal on the pane in the turn's window and still writes in the workgroup; null: nobody),
+`writers` the number of persons who held a `write` terminal in that window (0 to 1000). Never the typed text. An older
+hub refuses the unknown action for that one item.
+
 A content refusal of one item never fails the push: besides a `HubError` below 500, a body outside its model, a model
 refusal of one of its values, a value the database refuses as data and an audit row of the item that the audit chain
 refuses reject that item with `request_invalid` and its `outbox.rejected` row; the sequence continues (HOT-41). A
