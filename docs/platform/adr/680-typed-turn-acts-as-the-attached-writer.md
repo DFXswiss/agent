@@ -48,8 +48,9 @@ Decision for [E-58](../KONZEPT.md#e-58). (Numbered after its pull request, `adr/
    stored.
 2. **The window of a typed turn.** A typed turn is what the journal reports as `typed_prompt`
    (`sessions.journal.turn_reason`): a `prompt_accepted` of a main session whose prompt ID is a UUID that names no
-   delivery of this session and no prompt the platform wrote for it (`acting.typed_writers`); when the ID names a
-   prompt of another session (a forged or misrouted acceptance) the turn is audited but acts for nobody. Its
+   delivery of this session and no prompt the platform wrote for it (`acting.typed_writers`); when the ID is no UUID
+   or names a prompt of another session (a forged or misrouted acceptance) the turn is audited but acts for nobody
+   and moves no window. Its
    window runs from ten minutes before the session's previous acceptance of a person's prompt or typed text until now.
    That acceptance time (`runner.session.accepted_at`) is the earlier of the guest's time of its journal record (`at`)
    and the device's time when it took it, so a journal that reached the runner late never shortens the window; an
@@ -58,9 +59,11 @@ Decision for [E-58](../KONZEPT.md#e-58). (Numbered after its pull request, `adr/
    minutes cover text typed while the previous acceptance was on its way through the guest's hook. The persons who
    count are those whose `write` connection lasted into that window.
 3. **Exactly one person, who was there and still writes there.** The typed turn acts for a person only when exactly
-   one person held a `write` terminal in the window, that person's terminal was open when the runner took the
-   acceptance or ended at most two minutes before (the way of the record through the journal; nobody presses Enter on
-   a pane without a terminal on it), and the verified log of the session's organization still gives that person
+   one person held a `write` terminal in the window, that person's terminal had attached by the guest's time of the
+   acceptance (ten seconds for the clocks) and was open when the runner took the acceptance or ended at most two
+   minutes before (the way of the record through the journal; nobody presses Enter on a pane without a terminal on
+   it, and a terminal that attached later cannot have typed it - it still counts in the window, so it can only make
+   the turn nobody's), and the verified log of the session's organization still gives that person
    `wg:write` on the session's workgroup (or the person is a support person while the workgroup is released to
    support with `write`, ADR-096) - `acting.still_acting`, the check of every person remembered from earlier.
    Otherwise - nobody, two or more persons, a person whose terminal had ended, a person who no longer writes there -
@@ -108,9 +111,11 @@ Decision for [E-58](../KONZEPT.md#e-58). (Numbered after its pull request, `adr/
 - **A compromised guest gains no person it did not have.** A guest is untrusted towards the host (00-overview.md
   section 3 B4). A guest that forges a `prompt_accepted` could already make the operations of a person's signed turn
   run while that turn is open; with this decision it could also start a turn for a person while that person alone
-  holds a `write` terminal on that same pane - a person who is typing into that session at that time. The presence
-  check of decision 3 uses the device's own time, never the guest's, so a forged acceptance can never act for a
-  person whose terminal is not on that pane at that time (or left it less than two minutes before). The guest's `at`
+  holds a `write` terminal on that same pane - a person who is typing into that session at that time. The end of the
+  presence check of decision 3 uses the device's own time, never the guest's, so a forged acceptance can never act
+  for a person whose terminal is not on that pane at that time (or left it less than two minutes before); its start
+  uses the guest's time capped at the device's, so a forged time can at most let a person count who is on the pane
+  now. The guest's `at`
   can only move the start of the window: it is capped at the device's time, so it can widen the window (more people
   count, never fewer than by the device's time) but cannot shorten it.
 - **Journal lag and queued text** (found by Review 1 of #680): the window starts by the guest's time of the previous
@@ -176,7 +181,7 @@ Proposal (recommended; built in a follow-up pull request, so that this security 
 | Point | How | Test |
 |---|---|---|
 | a `write` connection is recorded before its `sshd` and ended after it; a reader is not recorded; an unrecorded writer starts read-only | `writers.held`, `terminal.requests._join` | `tests/platform/runner/terminal/test_writers.py`, `tests/platform/runner/terminal/test_requests.py` |
-| a typed turn of the one attached writer acts for that person; two writers: nobody; no writer (unknown attacher): nobody; a writer whose terminal had ended: nobody; a writer who no longer writes there: nobody; the window; a journal that lagged behind; a prompt of the platform does not move the window; a long turn keeps the rows it needs; a prompt ID of another session: nobody; an earlier daemon run | `acting.prompt_accepted`, `acting.typed_writers` | `tests/platform/runner/credentials/test_typed_turn.py` |
+| a typed turn of the one attached writer acts for that person; two writers: nobody; no writer (unknown attacher): nobody; a writer whose terminal had ended: nobody; a writer who no longer writes there: nobody; the window; a journal that lagged behind; a prompt of the platform does not move the window; a long turn keeps the rows it needs; a prompt ID of another session or no UUID: nobody, no window moved; a terminal that attached after the acceptance: nobody; an earlier daemon run | `acting.prompt_accepted`, `acting.typed_writers` | `tests/platform/runner/credentials/test_typed_turn.py` |
 | a `github.*` operation in a typed turn of the attached writer runs with that person's token through the real journal and operation pipeline (the path of E2E-35 and ATK-38: text typed into the pane, accepted under a fresh prompt ID); with two writers it is refused `NO_ACTOR` | journal, observer, stamp, pipeline, GitHub double | `tests/platform/runner/github/test_acting_user.py` |
 | the audit row, its contract and the hub's model | `session.typed_turn` | `tests/platform/contracts/test_enums.py`, `test_ctr03.py`, `tests/platform/hub/outbox/test_typed_turn.py` |
 | E2E-35 and ATK-38: text typed by the test hook (no terminal attached) stays a turn of nobody | unchanged runs, texts updated | `e2e/platform/specs/e2e-35-prompt-origin.spec.ts`, `tests/platform/atk/test_atk_38_prompts.py` |
@@ -200,6 +205,9 @@ keeps typed turns without a person. No guest, golden or agent tool change.
   acceptance is required in addition (decision 3), never instead.
 - **Only the window, without presence** (the first head of #680): named a person who had left long before, when
   nobody else came - for a forged acceptance or text no person submitted (Review 1 of #680).
+- **`prompts.queue.last_accepted` as the anchor of the window** (when the guest last accepted a person's prompt):
+  it is the device's time of the delivery row, so a journal that lagged behind shortens the window, and it knows no
+  typed text; the window needs the guest's time and typed turns, so `session.accepted_at` keeps that different job.
 
 ## Deviation from DESIGN.md
 

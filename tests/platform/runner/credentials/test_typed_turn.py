@@ -175,6 +175,22 @@ def test_a_writer_whose_terminal_ended_cannot_have_pressed_enter(store_dsn: str)
     scenario(store_dsn, body)
 
 
+def test_a_terminal_that_attached_after_the_acceptance_is_never_its_typist(store_dsn: str) -> None:
+    """Review 1 of #680, pass 3: the guest accepted text 90 seconds ago with nobody on the pane (a test hook, a forged
+    acceptance); bob attached 30 seconds ago, before the runner read the journal. Bob counts in the window but was not
+    there at the acceptance: nobody's."""
+
+    async def body(kit: OKit) -> None:
+        sid = await kit.session(actor=None)
+        await anchor(kit, sid, datetime.now(UTC) - timedelta(hours=1))
+        await write(kit, sid, BOB, since="30 seconds")
+        await accept(kit, sid, (uuid7(), stamp(timedelta(seconds=90))))
+        assert await actor(kit, sid) == (None, True)
+        assert await typed_rows(kit) == [{"triggered_by": None, "writers": 1}]
+
+    scenario(store_dsn, body)
+
+
 def test_a_writer_who_no_longer_writes_in_the_workgroup_acts_for_nobody(store_dsn: str) -> None:
     async def body(kit: OKit) -> None:
         sid = await kit.session(actor=None)
@@ -259,12 +275,15 @@ def test_an_acceptance_that_names_a_prompt_of_another_session_acts_for_nobody(st
     async def body(kit: OKit) -> None:
         sid = await kit.session(actor=None)
         await write(kit, sid, ALICE)
+        before = datetime.now(UTC) - timedelta(hours=1)
+        await anchor(kit, sid, before)
         foreign = uuid7()
         async with kit.env.pool.connection() as conn:
             await acting.continuation(conn, session_id=uuid7(), prompt_id=foreign, actor_id=ALICE, cause="model")
-        await accept(kit, sid, (foreign, stamp()))
+        await accept(kit, sid, (foreign, stamp()), ("typed", stamp()))  # and a prompt ID that is no UUID
         assert await actor(kit, sid) == (None, True)
-        assert await typed_rows(kit) == [{"triggered_by": None, "writers": 1}]
+        assert await typed_rows(kit) == [{"triggered_by": None, "writers": 1}, {"triggered_by": None, "writers": 1}]
+        assert await accepted_at(kit, sid) == before  # neither moves the window of the next typed turn
 
     scenario(store_dsn, body)
 
@@ -330,7 +349,7 @@ def test_without_the_verified_log_the_typed_turn_acts_for_nobody(store_dsn: str)
     scenario(store_dsn, body)
 
 
-def test_a_continuation_or_a_prompt_id_that_is_no_uuid_is_no_typed_turn(store_dsn: str) -> None:
+def test_a_continuation_of_this_session_is_no_typed_turn(store_dsn: str) -> None:
     async def body(kit: OKit) -> None:
         sid = await kit.session(actor=None)
         await write(kit, sid, BOB)
@@ -339,12 +358,8 @@ def test_a_continuation_or_a_prompt_id_that_is_no_uuid_is_no_typed_turn(store_ds
             await acting.continuation(conn, session_id=sid, prompt_id=continuation, actor_id=ALICE, cause="model")
             await conn.execute("UPDATE runner.session SET turn_open = false WHERE id = %s", (sid,))
             assert await acting.prompt_accepted(conn, sid, continuation, context=kit.env.context) is None
+            assert await acting.typed_writers(conn, sid, continuation) is None
         assert await actor(kit, sid) == (ALICE, True)  # the continuation's person, the writer does not count
-        async with kit.env.pool.connection() as conn:
-            await conn.execute("UPDATE runner.session SET turn_open = false WHERE id = %s", (sid,))
-            assert await acting.prompt_accepted(conn, sid, "typed", context=kit.env.context) is None
-            assert await acting.typed_writers(conn, sid, None) is None
-        assert await actor(kit, sid) == (None, True)
         assert await typed_rows(kit) == []
 
     scenario(store_dsn, body)

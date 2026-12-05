@@ -2225,14 +2225,15 @@ Whom a typed turn acts for (KONZEPT E-58, ADR-680): a `write` connection is stor
 an end that cannot be stored is logged (`writer_unclosed`) and counts as lasting, an open row of an earlier daemon run
 counts as ended when the current run began; a row goes a day after its end once no typed turn's window can reach it
 (its session ended or is gone, or the window began after it ended). A typed turn is a `prompt_accepted` the journal
-reports as `typed_prompt` (no delivery and no platform prompt of this session); one whose prompt ID names a prompt of
-another session acts for nobody. Its window runs from ten minutes
+reports as `typed_prompt` (no delivery and no platform prompt of this session). Its window runs from ten minutes
 before the session's previous acceptance of a person's prompt or typed text (`session.accepted_at`: the earlier of the
 guest's `at` of that record and the device's time; an acceptance of a prompt the platform wrote does not move it)
 until now. It acts for a person when exactly one person held a `write` connection on the pane in that window, that
-person's connection was open when the runner took the acceptance or ended at most two minutes before, and the
-verified log still gives that person `wg:write` on the workgroup (`credentials.acting.still_acting`); otherwise for
-nobody. The rule of the open turn applies as for prompts (§12).
+person's connection had attached by the guest's `at` of the acceptance (10 s for the clocks; a later one counts in the
+window but is never named) and was open when the runner took the acceptance or ended at most two minutes before, and
+the verified log still gives that person `wg:write` on the workgroup (`credentials.acting.still_acting`); otherwise
+for nobody. A typed turn whose prompt ID is no UUID or names a prompt of another session acts for nobody and moves no
+window. The rule of the open turn applies as for prompts (§12).
 Each typed turn writes the outbox audit `session.typed_turn {triggered_by, writers}` (never its text).
 
 Files into the window (ADR-544 section "Files into the window"; feature `terminal.files`): while the connection is

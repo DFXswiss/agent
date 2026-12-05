@@ -19,6 +19,7 @@ from __future__ import annotations
 import ast
 import asyncio
 from collections.abc import Awaitable, Callable
+from datetime import UTC, datetime
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -27,6 +28,7 @@ import pytest
 
 import agent_runner
 from agent_runner.credentials import acting, cache
+from agent_runner.crypto.encoding import format_time
 from agent_runner.crypto.ids import uuid7
 from agent_runner.github.client import GitHubOptions
 from agent_runner.github.executors import EXECUTORS
@@ -319,7 +321,8 @@ def test_text_typed_in_the_window_acts_with_the_github_of_the_attached_writer(
         sid = await kit.session(actor=None)  # the window's session: started without a prompt
         async with kit.env.pool.connection() as conn:
             await writers.attached(conn, request_id=uuid7(), session_id=sid, user_id=ALICE)
-        typed = await continued_request(kit.kit.session_env, await kit.vm(), sid, uuid7())  # a typed prompt ID
+        now = format_time(datetime.now(UTC))  # the guest's time of the acceptance: alice was on the pane
+        typed = await continued_request(kit.kit.session_env, await kit.vm(), sid, uuid7(), at=now)  # a typed ID
         await kit.pipeline.process(typed.id)
         done = await kit.op(typed.id)
         assert (done.state, done.actor_id) == ("succeeded", ALICE)
@@ -331,7 +334,8 @@ def test_text_typed_in_the_window_acts_with_the_github_of_the_attached_writer(
         async with kit.env.pool.connection() as conn:
             await writers.attached(conn, request_id=uuid7(), session_id=sid, user_id=BOB)
         kit.hub.decisions.append({"state": "rejected", "error_code": "github_not_connected"})
-        refused = await continued_request(kit.kit.session_env, await kit.vm(), sid, uuid7(), seq=9100)
+        later = format_time(datetime.now(UTC))
+        refused = await continued_request(kit.kit.session_env, await kit.vm(), sid, uuid7(), seq=9100, at=later)
         await kit.pipeline.process(refused.id)
         nobody = await kit.op(refused.id)
         assert (nobody.state, nobody.actor_id) == ("rejected", None)
