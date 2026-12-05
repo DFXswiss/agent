@@ -2302,6 +2302,17 @@
         },
         "updated_at": {
           "$ref": "../common.json#/$defs/time"
+        },
+        "app": {
+          "description": "the GitHub App a company record holds (ADR-681): its App ID and slug (the bot user is <slug>[bot]); null for a record without",
+          "oneOf": [
+            {
+              "$ref": "#/$defs/github_app"
+            },
+            {
+              "type": "null"
+            }
+          ]
         }
       },
       "required": [
@@ -2312,10 +2323,29 @@
         "version",
         "epoch",
         "created_at",
-        "updated_at"
+        "updated_at",
+        "app"
       ],
       "additionalProperties": false,
       "description": "metadata of a GitHub identity (a github credential record, ADR-078); never the login or token"
+    },
+    "github_app": {
+      "type": "object",
+      "properties": {
+        "app_id": {
+          "$ref": "../common.json#/$defs/positive"
+        },
+        "slug": {
+          "type": "string",
+          "pattern": "^[a-z0-9][a-z0-9-]{0,33}$"
+        }
+      },
+      "required": [
+        "app_id",
+        "slug"
+      ],
+      "additionalProperties": false,
+      "description": "the public part of a GitHub App a company GitHub record holds (ADR-681): never its private key, a JWT or a token"
     },
     "github_default": {
       "type": "object",

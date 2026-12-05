@@ -20,13 +20,25 @@
     },
     "record": {
       "$ref": "../common.json#/$defs/credential_record"
+    },
+    "app": {
+      "description": "the GitHub App the company record holds (ADR-681), null for a record without",
+      "oneOf": [
+        {
+          "$ref": "objects.json#/$defs/github_app"
+        },
+        {
+          "type": "null"
+        }
+      ]
     }
   },
   "required": [
     "owner_id",
     "owner_kind",
     "primary",
-    "record"
+    "record",
+    "app"
   ],
   "additionalProperties": false
 }
