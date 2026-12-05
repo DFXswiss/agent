@@ -1594,8 +1594,8 @@ class _Handler(DoubleHandler):
         if call.the_token.kind == "installation" and plain and sha not in repo.verifications:
             # GitHub signs a commit an App creates without custom author, committer and signature (ADR-681): the bot
             # is author and committer, the verification is GitHub's
-            payload = commit.unsigned_payload().decode()
-            repo.verifications[sha] = Verification(True, "valid", GITHUB_SIGNATURE, payload, world.stamp())
+            signed = commit.unsigned_payload().decode()
+            repo.verifications[sha] = Verification(True, "valid", GITHUB_SIGNATURE, signed, world.stamp())
         elif signature is not None and sha not in repo.verifications:
             repo.verifications[sha] = world.verify(commit)
         payload = render.git_commit(self.double.urls, repo, sha)

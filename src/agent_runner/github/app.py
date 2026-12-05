@@ -204,12 +204,13 @@ def app_of(body: Mapping[str, Any]) -> App | None:
     if not is_app(body) or "token" in body or "signing_key" in body:
         return None
     raw, login, user = body.get("app"), body.get("login"), body.get("user_id")
-    if not isinstance(raw, dict) or not isinstance(login, str) or not _positive(user):
+    if not isinstance(raw, dict) or not isinstance(login, str) or not isinstance(user, int) or not _positive(user):
         return None
     app_id, slug, key, client_id = raw.get("app_id"), raw.get("slug"), raw.get("private_key"), raw.get("client_id")
     installations = _installations(raw.get("installations"))
     if (
-        not _positive(app_id)
+        not isinstance(app_id, int)
+        or not _positive(app_id)
         or not isinstance(slug, str)
         or not SLUG_RE.fullmatch(slug)
         or login != f"{slug}[bot]"

@@ -25,7 +25,7 @@ import hashlib
 import json
 import re
 from collections.abc import Callable
-from typing import Any, Protocol
+from typing import Protocol
 
 UNDECODABLE = "A JSON web token could not be decoded"
 TOO_LONG = "'Expiration time' claim ('exp') is too far in the future"
@@ -123,8 +123,11 @@ def signature_valid(n: int, e: int, signed: bytes, signature: bytes) -> bool:
     return pow(value, e, n).to_bytes(size, "big") == expected
 
 
-def _number(value: Any) -> bool:
-    return isinstance(value, int | float) and not isinstance(value, bool)
+def _number(value: object) -> float | None:
+    """A JSON number of a claim (never a boolean), None otherwise."""
+    if isinstance(value, bool) or not isinstance(value, int | float):
+        return None
+    return float(value)
 
 
 def verify[T: AppKey](token: str, find: Callable[[object], T | None], now: float) -> T | str:
@@ -140,10 +143,10 @@ def verify[T: AppKey](token: str, find: Callable[[object], T | None], now: float
     app = find(claims.get("iss"))
     if app is None or not signature_valid(app.n, app.e, f"{header_part}.{claims_part}".encode(), signature):
         return UNDECODABLE
-    issued, expires = claims.get("iat"), claims.get("exp")
-    if not _number(issued) or issued > now + SKEW_S:
+    issued, expires = _number(claims.get("iat")), _number(claims.get("exp"))
+    if issued is None or issued > now + SKEW_S:
         return NOT_ISSUED
-    if not _number(expires) or expires <= now:
+    if expires is None or expires <= now:
         return EXPIRED
     if expires - issued > MAX_LIFETIME_S:
         return TOO_LONG

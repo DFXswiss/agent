@@ -601,6 +601,7 @@ async def check_account(context: Any, operation: Any, data: Mapping[str, Any], v
         setattr(context, CHECKED, checked)
     if key in checked:
         return
+    account: object
     try:
         async with ops.identity_body(context, operation, data) as body:
             found = app.app_of(body) if data.get("identity_kind") == ORG else None
