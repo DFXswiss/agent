@@ -579,7 +579,7 @@ async def _github(deliverer: Any, session: LocalSession, items: list[keeper.Cand
     """`conflicted` with the identity the keeper uses for the session; `UNKNOWN` when it cannot be asked now."""
     env: SessionEnv = deliverer.env
     async with env.transaction() as conn:
-        actor = await acting.turn_actor(conn, session.id)
+        actor = await acting.still_acting(env.context, conn, session.id, await acting.turn_actor(conn, session.id))
     if actor is None:
         return UNKNOWN, ""
     caller = quota.CALLER.set(("keeper", session.id))
@@ -745,7 +745,7 @@ async def _answer(deliverer: Any, session: LocalSession, answer: str, text: str)
 async def _register(env: SessionEnv, row: Any, session_id: str, answer: str, text: str) -> bool:
     """The answer stored with the person of the last turn and registered with the guest (under the session's lock)."""
     async with env.transaction() as conn:
-        actor = await acting.turn_actor(conn, session_id)
+        actor = await acting.still_acting(env.context, conn, session_id, await acting.turn_actor(conn, session_id))
         await acting.continuation(conn, session_id=session_id, prompt_id=answer, actor_id=actor, cause=CAUSE)
     try:
         async with await env.client(row) as guest:

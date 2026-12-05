@@ -87,7 +87,7 @@ from agent_runner.crypto.log.wraps import cred_readers
 from agent_runner.github import fork, ops, people, selection
 from agent_runner.github.client import TOKEN_RE, GitHubError
 from agent_runner.operations.extensions import CheckFailed, PrecheckRequest, PrecheckResult
-from agent_runner.orgs.book import OrgBook, book_for
+from agent_runner.orgs.book import OrgBook, book_for, user_member
 from agent_runner.orgs.db import session as store_session
 from agent_runner.reconcile import logs, state, wire
 from agent_runner.reconcile.engine import Run
@@ -228,10 +228,8 @@ async def loaded(context: Any) -> OrgBook:
 
 
 def member(book: OrgBook, org: str, user: str) -> bool:
-    """`user` is an active user member of the acting org `org` (decertified devices are never users)."""
-    log = book.log(org)
-    found = None if log is None else log.state.member(user)
-    return found is not None and found.kind == "user"
+    """`user` is an active user member of the acting org `org` (`orgs.book.user_member`)."""
+    return user_member(book, org, user)
 
 
 def private(book: OrgBook, org_id: str) -> bool:

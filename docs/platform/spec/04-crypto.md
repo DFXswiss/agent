@@ -485,6 +485,11 @@ stored at the hub as an object of its own:
   b64u SHA-256 over the concatenation of the SHA-256 of every sealed chunk in index order (as in §4.11). The number of
   chunks is `ceil(bytes / 1 MiB)`, their sealed length `bytes + 28 · chunks`. At most 10 attachments per prompt, each
   object once.
+- a file dragged or pasted into the window of a task (ADR-544 section "Files into the window") is sealed and stored
+  the same way by the agent tool; the same references name it in a `terminal.attach` follow-up `{session, files}`,
+  sealed to the session's device and signed by the person (§4.5), instead of in a prompt body. The device checks and
+  opens it as below with `WK` of the session's workgroup and puts it into the session's workspace; no prompt is
+  written.
 
 The hub checks at the commit that the stored chunks are `0..chunks-1` with the named size and digest; it holds no key
 and never sees name, type or content. A reader (the runner before it types the prompt, a browser that shows it) checks

@@ -128,7 +128,7 @@ def test_session_order_heartbeat_and_hint_dispatch(
             assert env.hub.ws_features == [
                 "log.admit,log.org_assign,log.platform_join,log.policy,log.support,log.trust,vm.choice,github.ways,"
                 "github.identities,github.enablement,prompt.withdraw,subscriptions,agent.profiles,platform.analysis,"
-                "subscriptions.parallel,vnc,terminal"
+                "subscriptions.parallel,vnc,terminal,terminal.files"
             ]
             assert "runner.sync hint_invalid\n" in log
             assert "runner.sync hint_unknown type=bogus\n" in log
