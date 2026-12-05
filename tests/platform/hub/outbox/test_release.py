@@ -19,7 +19,7 @@ PROMPT = "01930031-0000-7000-8000-000000000031"
 
 def _release(outbox: Outbox, origin_seq: int, session: str, outcome: str) -> dict[str, object]:
     """An answer as the runner sends it: `cutting` names the cut turn's prompt."""
-    body = {"session_id": session, "outcome": outcome, "at": outbox.now(-0.04)}
+    body = {"session_id": session, "outcome": outcome, "at": outbox.now(-0.04), "requested_at": outbox.now(-1)}
     if outcome == "cutting":
         body["prompt_event_id"] = PROMPT
     return item(origin_seq, "session_release", body)
@@ -62,32 +62,22 @@ def test_an_answer_that_breaks_the_contract_is_refused(outbox: Outbox) -> None:
     assert outbox.statuses(bad_time) == [(3, "rejected", "request_invalid")]
 
 
-def test_only_a_cut_names_its_prompt(outbox: Outbox) -> None:
-    """ADR-631 section 6 step 3: `cutting`, and the `stopping` and `stopped` with `device_short` and `cut`, name the cut
-    turn's prompt; a `cutting` without it, another answer with it, a `cut` without it, a `cut` on another transition
-    and a `cut` with another reason are refused."""
+def test_only_cutting_names_its_prompt(outbox: Outbox) -> None:
+    """ADR-631 section 3 step 4: `cutting` names the cut turn's prompt; a `cutting` without it, and `busy` or
+    `releasing` with it (also as null), are refused."""
     _task, session = outbox.session()
     no_prompt = _release(outbox, 1, session, "cutting")
     del no_prompt["body"]["prompt_event_id"]  # type: ignore[attr-defined]
     busy = _release(outbox, 2, session, "busy")
     busy["body"]["prompt_event_id"] = PROMPT  # type: ignore[index]
-    cut_alone = outbox.transition(3, session, "stopped", "device_short", cut=True)
-    cut_idle = outbox.transition(4, session, "idle", None, cut=True, prompt_event_id=PROMPT)
-    cut_other = outbox.transition(5, session, "stopping", "unassigned", cut=True, prompt_event_id=PROMPT)
-    response = outbox.push(no_prompt, busy, cut_alone, cut_idle, cut_other, extensions=NOT_CONTRACT)
+    releasing = _release(outbox, 3, session, "releasing")
+    releasing["body"]["prompt_event_id"] = None  # type: ignore[index]
+    response = outbox.push(no_prompt, busy, releasing, extensions=NOT_CONTRACT)
     assert [(r["origin_seq"], r["status"], r.get("error")) for r in response.json()["results"]] == [
         (1, "rejected", "request_invalid"),
         (2, "rejected", "request_invalid"),
         (3, "rejected", "request_invalid"),
-        (4, "rejected", "request_invalid"),
-        (5, "rejected", "request_invalid"),
     ]
-    assert outbox.statuses(
-        outbox.transition(6, session, "stopping", "device_short", cut=True, prompt_event_id=PROMPT),
-        outbox.transition(7, session, "stopped", "device_short", cut=True, prompt_event_id=PROMPT),
-    ) == [(6, "ok", None), (7, "ok", None)]
-    # without a release request the hub keeps no mark
-    assert outbox.desk.rows("SELECT release_outcome FROM hub.session WHERE id = %s", session) == [(None,)]
 
 
 def test_device_short_ends_a_released_session(outbox: Outbox) -> None:

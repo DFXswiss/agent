@@ -16,6 +16,7 @@
     "dfx_key_issued",
     "dfx_key_usage",
     "session_wait",
-    "session_release"
+    "session_release",
+    "child_prompt"
   ]
 }

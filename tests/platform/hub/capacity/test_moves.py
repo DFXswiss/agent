@@ -183,13 +183,27 @@ class Moves:
         return dict(response.json())
 
     def answer(
-        self, session: str, outcome: str, device: Actor | None = None, *, prompt: str | None = None
+        self,
+        session: str,
+        outcome: str,
+        device: Actor | None = None,
+        *,
+        prompt: str | None = None,
+        requested: str | None = None,
     ) -> list[tuple[int, str, str | None]]:
         """The device's `session_release` through the outbox; `cutting` names the cut turn's prompt (by default the
-        one the hub's request named, as the runner of step 2 answers)."""
+        one the hub's request named, as the runner of step 2 answers); every answer echoes the request's
+        `requested_at` (by default the current request's)."""
         found = device or self.short
         seq = self.outbox.position(found) + 1
-        body: dict[str, Any] = {"session_id": session, "outcome": outcome, "at": self.outbox.now(-0.04)}
+        current = self.mark(session).requested_at
+        echoed = requested or format_time(self.now() if current is None else current)
+        body: dict[str, Any] = {
+            "session_id": session,
+            "outcome": outcome,
+            "at": self.outbox.now(-0.04),
+            "requested_at": echoed,
+        }
         if outcome == "cutting":
             body["prompt_event_id"] = prompt or self.mark(session).prompt_event_id
         return self.outbox.statuses(item(seq, "session_release", body), device=found)
@@ -529,6 +543,25 @@ def test_the_device_answers_busy_and_the_task_stays(moves: Moves, published: Mem
     moves.desk.online(moves.short, SHORT)
     moves.queue(moves.short)
     assert moves.run() == 1  # no cooldown after `busy`
+
+
+def test_an_answer_to_an_earlier_request_changes_nothing(moves: Moves) -> None:
+    """Every answer echoes its request's `requested_at` (#667): after `busy` the next round asks again with a new
+    `requested_at`; a late answer that echoes the first request is not taken for the current one."""
+    _task, session = moves.task()
+    moves.make_short()
+    assert moves.run() == 1
+    first = format_time(moves.mark(session).requested_at or moves.now())
+    moves.answer(session, "busy")
+    moves.desk.hub.clock.advance(rebalance.INTERVAL_SECONDS)
+    moves.desk.online(moves.short, SHORT)
+    moves.queue(moves.short)
+    assert moves.run() == 1
+    assert format_time(moves.mark(session).requested_at or moves.now()) != first
+    assert moves.answer(session, "releasing", requested=first)[0][1] == "ok"
+    assert (moves.mark(session).open, moves.mark(session).outcome) == (True, None)
+    moves.answer(session, "releasing")
+    assert moves.mark(session).outcome == "releasing"
 
 
 def test_the_job_moves_a_task_at_most_once_in_thirty_minutes(moves: Moves) -> None:

@@ -241,6 +241,20 @@
                 "type": "boolean",
                 "const": true,
                 "description": "ADR-631 section 7: this child's parent (parent_session_id) runs on another device and the hub placed the child here; the device starts it although it did not ask for it, takes its instructions as prompts routed by the hub and stops it when the hub lists it stopping. Absent: the parent runs on this device"
+              },
+              "child_prompts": {
+                "type": "array",
+                "description": "ADR-631 section 7, only with parent_elsewhere: the instructions of this child that its device has not accepted yet, oldest first (common.json#/$defs/child_prompt); the device hands them over one per turn and answers each with the outbox item child_prompt (step accepted). Absent: none",
+                "items": {
+                  "$ref": "../common.json#/$defs/child_prompt"
+                },
+                "minItems": 1,
+                "maxItems": 100
+              },
+              "jobs": {
+                "type": "boolean",
+                "const": true,
+                "description": "ADR-631 section 5, only with parent_elsewhere: the hub keeps a job of this child reported running (jobs of its session_transition); the device reports again while this differs from its own work VM jobs. Absent: none reported"
               }
             },
             "required": [
@@ -999,7 +1013,7 @@
         },
         "capacity_move": {
           "type": "object",
-          "description": "ADR-631: sent by a hub that accepts the outbox item session_release, the stop reason device_short, the object kind workspace and workspace_copy of a test.run registration; the runner sends them only to such a hub. Absent from older hubs",
+          "description": "ADR-631: sent by a hub that accepts everything of ADR-631 the runner sends - the outbox items session_release and child_prompt, the field jobs of a session transition, the stop reason device_short, the object kind workspace, workspace_copy of a test.run registration and POST /v1/device/ci-handovers; a hub sends it only from ADR-631 implementation step 5 on, when it accepts all of these (the hubs of steps 1 to 4 never send it). The runner sends them only to such a hub. Absent from older hubs",
           "properties": {
             "api": {
               "type": "integer",
@@ -1014,7 +1028,7 @@
         },
         "remote_children": {
           "type": "array",
-          "description": "ADR-631 section 7: live children of this device's sessions that the hub placed on another device; the device reaches them through the hub (instructions as prompts of the child, results from the synchronised events of the task) instead of locally. Absent: none",
+          "description": "ADR-631 section 7: children of this device's sessions that the hub placed on another device and that have not ended, or ended within the last hour; the device reaches them through the hub (instructions as prompts of the child, results from the synchronised events of the task) instead of locally. Absent: none",
           "items": {
             "type": "object",
             "properties": {
@@ -1023,6 +1037,41 @@
               },
               "parent_session_id": {
                 "$ref": "../common.json#/$defs/uuid"
+              },
+              "state": {
+                "$ref": "../common.json#/$defs/session_state",
+                "description": "the child's state at the hub (absent: older hub); stopping, stopped and failed end its instructions"
+              },
+              "accepted": {
+                "type": "array",
+                "description": "the subagent.instruct operations of the parent that the child's device accepted and that the parent's device has not completed yet (absent: none)",
+                "items": {
+                  "$ref": "../common.json#/$defs/uuid"
+                },
+                "minItems": 1,
+                "maxItems": 100
+              },
+              "refused": {
+                "type": "array",
+                "description": "the subagent.instruct operations of the parent that the child's device refused for good and the parent's device has not completed yet, with the code (absent: none)",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "operation_id": {
+                      "$ref": "../common.json#/$defs/uuid"
+                    },
+                    "code": {
+                      "$ref": "../common.json#/$defs/operation_error_code"
+                    }
+                  },
+                  "required": [
+                    "operation_id",
+                    "code"
+                  ],
+                  "additionalProperties": false
+                },
+                "minItems": 1,
+                "maxItems": 100
               }
             },
             "required": [
@@ -1036,12 +1085,44 @@
         },
         "handed_runs": {
           "type": "array",
-          "description": "ADR-631 section 8: test runs of sessions of other devices that the hub handed to this device; the device fetches the workspace copy (GET /v1/device/contexts/{object}, kind workspace), decrypts it with the task's scope key, runs the command in a fresh VM and reports the operation and its log as the session's device would. Absent: none",
+          "description": "ADR-631 section 8: test runs of sessions of other devices that the hub handed to this device - each while it has not started, and one that started while it must end (cancel); the device fetches the workspace copy (GET /v1/device/contexts/{object}, kind workspace), decrypts it with the task's scope key, runs the command in a fresh VM and reports the operation and its log as the session's device would; it ends a run listed with cancel. Absent: none",
           "items": {
             "$ref": "../common.json#/$defs/handed_run"
           },
           "minItems": 0,
           "maxItems": 1000
+        },
+        "ci_handovers": {
+          "type": "array",
+          "description": "ADR-631 section 8: CI checks other devices handed to this device (ci.handover) that are booked or running; the device fetches the object (GET /v1/device/contexts/{object}, kind workspace), decrypts it with the task's scope key, runs the check like a local one, stores the log for the owner's task and reports through POST /v1/device/ci-handovers/{handover}/report; a cancel ends it cancelled. Absent: none",
+          "items": {
+            "$ref": "../common.json#/$defs/ci_handover"
+          },
+          "minItems": 0,
+          "maxItems": 1000
+        },
+        "ci_handovers_out": {
+          "type": "array",
+          "description": "ADR-631 section 8: the CI checks this device handed to another device (ci.handover) until the hub forgets them (an hour after their end): the device answers the controller's result from them. Absent: none",
+          "items": {
+            "$ref": "../common.json#/$defs/ci_handover_out"
+          },
+          "minItems": 0,
+          "maxItems": 1000
+        },
+        "handed_runs_out": {
+          "type": "array",
+          "description": "ADR-631 section 8: the test runs this device handed to another device that ended in the last hour, with the hub's final state; the device ends such a run from it instead of reading the hub's operation. Absent: none",
+          "items": {
+            "$ref": "../common.json#/$defs/handed_run_out"
+          },
+          "minItems": 0,
+          "maxItems": 1000
+        },
+        "handover_room": {
+          "type": "boolean",
+          "const": true,
+          "description": "ADR-631 section 8: sent while the hub runs with AGENT_HUB_CAPACITY_MOVE, this device is short for a CI check (a work or CI start waits in its VM queue) and another device has room; the CI area may then answer the controller's capacity probe with fits and hand the check over. A hint: the handover may still be refused. Absent: no room elsewhere"
         }
       },
       "required": [

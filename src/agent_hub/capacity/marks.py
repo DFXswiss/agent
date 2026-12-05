@@ -210,14 +210,19 @@ def refuse_operation(connection: Connection, task_id: UUID | str, *, gate: bool)
 
 
 def settle(item: ItemContext, body: SessionReleaseBody) -> None:
-    """The device's answer `session_release` (module docstring): the session must run on the pushing device."""
+    """The device's answer `session_release` (module docstring): the session must run on the pushing device. The
+    answer echoes the request's `requested_at` (its identity, as listed with millisecond precision): an answer to an
+    earlier request of the session changes nothing (ADR-631 section 3)."""
     moment(body.at)
+    answered = format_time(moment(body.requested_at))
     _org, _wg, task_id, session_id = session_on_device(item, body.session_id)
     task = cast(TaskRow, lock_task(item.connection, task_id))
     item.connection.execute("SELECT id FROM hub.session WHERE id = %s FOR UPDATE", (session_id,))
     found = mark_of(item.connection, session_id)
-    if found.requested_at is None or found.outcome is not None:
-        return  # no request, or the request was answered already: an answer is sent once per request
+    if found.requested_at is None or found.outcome is not None or format_time(found.requested_at) != answered:
+        # no request, the request was answered already (an answer is sent once per request), or the answer belongs to
+        # an earlier request
+        return
     if body.prompt_event_id is not None:
         # the cut and its prompt come from the device's answer, not from the mark (ADR-631 section 3 step 4)
         prompts.record_cut(item.connection, session_id, body.prompt_event_id)
