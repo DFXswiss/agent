@@ -26,9 +26,9 @@ from .conftest import PUBLIC, REPO, GitHub, seed
 
 KEY = rsa.generate_private_key(public_exponent=65537, key_size=2048)
 PEM = KEY.private_bytes(serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8, serialization.NoEncryption())
-PUBLIC_PEM = KEY.public_key().public_bytes(
-    serialization.Encoding.PEM, serialization.PublicFormat.SubjectPublicKeyInfo
-).decode()
+PUBLIC_PEM = (
+    KEY.public_key().public_bytes(serialization.Encoding.PEM, serialization.PublicFormat.SubjectPublicKeyInfo).decode()
+)
 NOW = 1_800_000_000.0
 APP_ID = 77
 CLIENT = "Iv23.octo"
@@ -48,8 +48,7 @@ def app_world(installation: dict[str, Any] | None = None) -> dict[str, Any]:
     spec = {"id": APP_ID, "slug": SLUG, "client_id": CLIENT, "owner": "octo-org", "bot_id": BOT_ID}
     data["apps"] = [{**spec, "public_key": PUBLIC_PEM}]
     data["installations"].append(
-        installation
-        or {"id": 41, "account": "octo-org", "app_id": APP_ID, "repositories": [REPO, "octo-org/second"]}
+        installation or {"id": 41, "account": "octo-org", "app_id": APP_ID, "repositories": [REPO, "octo-org/second"]}
     )
     return data
 

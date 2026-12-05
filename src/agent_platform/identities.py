@@ -30,10 +30,11 @@ open).
   --app-id`, ADR-681) or the operator's account. Without `--app-id` the final answer of the device carries the
   credential body for the requesting admin; only a body with `source` `operator` (ADR-078 section 7) is stored, any
   other - a person's token - is `github_app_refused` with reason `token_company` and nothing is stored. The tool
-  writes it into the record being reconnected (same ID, version + 1) or a new UUIDv7 (version 1) under a fresh 32-byte key of a new epoch of the organization's `cred` scope (the epoch after the newest
-  one the hub lists for the organization's records), wrapped (and each wrap signed) for every reader device of the
-  organization (the active devices assigned to one of its workgroups, keys from the verified log, decertified platform
-  devices left out), the body sealed under it (header owner the organization, author the actor: the user or its
+  writes it into the record being reconnected (same ID, version + 1) or a new UUIDv7 (version 1) under a fresh
+  32-byte key of a new epoch of the organization's `cred` scope (the epoch after the newest one the hub lists for
+  the organization's records), wrapped (and each wrap signed) for every reader device of the organization (the
+  active devices assigned to one of its workgroups, keys from the verified log, decertified platform devices left
+  out), the body sealed under it (header owner the organization, author the actor: the user or its
   own-identity agent, ADR-082), all in one `PUT /v1/github-identities/{id}` with `key {epoch, wraps}`; the key is
   dropped afterwards. One retry after `version_conflict` or `epoch_stale` (another admin wrote meanwhile) with a fresh
   list; when the record's version did not change, the conflict was the epoch and the hub's `detail.expected` names it.

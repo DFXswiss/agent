@@ -67,13 +67,13 @@ API requests must carry ``Accept: application/vnd.github+json``, ``X-GitHub-Api-
 answered as GitHub would and recorded as a failure (an unsupported version is ``400``, a missing credential ``401`` -
 except on the public ``GET /users/{login}``); an unknown or revoked token is a plain ``401 Bad credentials`` (no
 failure: revoked tokens are a legitimate test case). With a GitHub App token a repository the token's user cannot
-reach through an installation is ``404``, a write without the installation permission ``403 Resource not accessible by integration``. A personal access token
-(``classic``, ``fine_grained``) reaches its repositories without an installation; installation routes answer it
-``403``, a classic token without the scope ``repo`` (``public_repo`` for a public repository) cannot write
-(``403 Resource not accessible by personal access token``), and ``GET /user`` names its scopes in ``X-OAuth-Scopes``.
-``personal_tokens`` of the seed
-(KOR-27) are classic tokens with the scope ``repo``. A repository of an organisation in the token's ``sso`` list is
-``403`` with ``X-GitHub-SSO`` (SAML enforcement; the authorisation URL is on the double's own web origin). An OAuth
+reach through an installation is ``404``, a write without the installation permission ``403 Resource not accessible
+by integration``. A personal access token (``classic``, ``fine_grained``) reaches its repositories without an
+installation; installation routes answer it ``403``, a classic token without the scope ``repo`` (``public_repo`` for
+a public repository) cannot write (``403 Resource not accessible by personal access token``), and ``GET /user`` names
+its scopes in ``X-OAuth-Scopes``. ``personal_tokens`` of the seed (KOR-27) are classic tokens with the scope
+``repo``. A repository of an organisation in the token's ``sso`` list is ``403`` with
+``X-GitHub-SSO`` (SAML enforcement; the authorisation URL is on the double's own web origin). An OAuth
 token (``gho_``, the device flow of the OAuth App or a seeded one) reaches every repository of its user; an
 organisation's OAuth App restriction and classic-token policy answer ``403`` with GitHub's messages (KOR-65).
 Unknown routes answer ``404``, are journaled and are
@@ -338,9 +338,7 @@ PUBLIC_ROUTES = frozenset({"get_user"})
 App's bot user so, ADR-681 section 6); with a credential they are checked like every route."""
 NOT_BY_INTEGRATION = "Resource not accessible by integration"
 WORKFLOW_REFUSED = "refusing to allow a GitHub App to create or update workflow `{path}` without `workflows` permission"
-INSTALLATION_TOKEN_NEEDED = (
-    "You must authenticate with an installation access token in order to access this endpoint."
-)
+INSTALLATION_TOKEN_NEEDED = "You must authenticate with an installation access token in order to access this endpoint."
 GITHUB_SIGNATURE = (
     "-----BEGIN PGP SIGNATURE-----\n\nwsBcBAABCAAQBQJdouble GitHub web-flow signature of the double\n"
     "-----END PGP SIGNATURE-----\n"

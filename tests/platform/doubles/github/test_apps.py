@@ -91,6 +91,7 @@ def test_public_numbers_reads_both_pem_forms_and_refuses_anything_else() -> None
     numbers = KEY.public_key().public_numbers()
     assert appjwt.public_numbers(PUBLIC.decode()) == (numbers.n, numbers.e)
     assert appjwt.public_numbers(PKCS1.decode()) == (numbers.n, numbers.e)
+
     def pem(der_hex: str) -> str:
         encoded = base64.b64encode(bytes.fromhex(der_hex)).decode()
         return f"-----BEGIN PUBLIC KEY-----\n{encoded}\n-----END PUBLIC KEY-----"
