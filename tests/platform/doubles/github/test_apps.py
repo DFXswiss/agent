@@ -373,6 +373,12 @@ def test_pull_requests_and_comments_of_the_app_are_the_bots(gh: Any) -> None:
     narrowed = token_of(gh, {"permissions": {"contents": "read", "pull_requests": "read", "issues": "read"}})
     refused = gh.api("POST", f"/repos/{REPO}/issues/{pull['number']}/comments", {"body": "No."}, token=narrowed)
     assert refused.status == 403
+    # a merge needs `contents: write` (GitHub refuses it with pull requests alone)
+    pulls_only = token_of(gh, {"permissions": {"contents": "read", "pull_requests": "write"}})
+    merge = gh.api("PUT", f"/repos/{REPO}/pulls/{pull['number']}/merge", {}, token=pulls_only)
+    assert (merge.status, merge.json()["message"]) == (403, "Resource not accessible by integration")
+    merged = gh.api("PUT", f"/repos/{REPO}/pulls/{pull['number']}/merge", {}, token=token)
+    assert merged.status != 403  # with `contents: write` the merge reaches the double's own answer
 
 
 def _workflow_commit(gh: Any, token: str, parent: str, path: str) -> str:

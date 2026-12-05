@@ -316,6 +316,9 @@ WRITE_PERMISSIONS = {
     "create_issue": "issues",
     "update_issue": "issues",
 }
+INSTALLATION_WRITES = {**WRITE_PERMISSIONS, "merge_pull": "contents"}
+"""Which permission a write route needs at ``write`` for an App's installation token (ADR-681): the routes of
+`WRITE_PERMISSIONS`, and a merge of a pull request, which GitHub refuses without ``contents: write``."""
 READ_PERMISSIONS: dict[str, tuple[str, ...]] = {
     "repository": ("metadata",),
     "list_forks": ("metadata",),
@@ -991,6 +994,7 @@ class _Handler(DoubleHandler):
             self._check_moved(call)
         needed = WRITE_PERMISSIONS.get(call.route.name)
         if token.kind == "installation":  # an App's installation token (ADR-681): its repositories, its permissions
+            needed = INSTALLATION_WRITES.get(call.route.name)
             if repo is None or not token.reaches(repo):
                 raise not_found()
             if needed is not None and not token.grants(needed):
