@@ -63,7 +63,7 @@ from agent_hub.attention import store as attention_store
 from agent_hub.audit.chain import ACTING_AGENT
 from agent_hub.audit.recorder import unchanged
 from agent_hub.auth.keys import Principal
-from agent_hub.capacity import rebalance
+from agent_hub.capacity import rebalance, room
 from agent_hub.crypto.errors import CryptoError
 from agent_hub.crypto.ids import uuid7
 from agent_hub.errors import HubError
@@ -493,15 +493,22 @@ def _prompt_time(connection: Connection, context: HubContext, task_id: UUID) -> 
 
 
 def _follow_up_placement(
-    connection: Connection, task: TaskRow, main: SessionRow | None, now: datetime, window: int
+    connection: Connection,
+    task: TaskRow,
+    main: SessionRow | None,
+    now: datetime,
+    window: int,
+    *,
+    plan: room.Plan | None,
 ) -> tuple[prompts.Released | None, Decision]:
-    """Where a follow-up's new main session goes: the scheduler's decision as always, except after the end of a
-    session a move released that created no next session (ADR-631 section 4, `prompts.pending_move`): then it is placed
-    like that end would have placed it (the stored target first, `prompts.moved_to`), and the task page shows the move
+    """Where a follow-up's new main session goes: the scheduler's decision as always, except within
+    `prompts.MOVE_COOLDOWN` after the end of a session a move released that created no next session (ADR-631 section
+    4, `prompts.pending_move`): then it is placed like that end would have placed it (the stored target first,
+    `prompts.moved_to` with the room `plan` computed before the locks), and the task page shows the move
     (`prompts.follow_up`)."""
-    move = None if main is None or task.state == "closed" else prompts.pending_move(connection, main.id)
+    move = None if main is None or task.state == "closed" else prompts.pending_move(connection, main.id, now)
     if move is not None:
-        return move, prompts.moved_to(connection, task, move, now)
+        return move, prompts.moved_to(connection, task, move, now, plan=plan)
     return None, load.decide(
         connection, task.wg_id, now, window, pin=load.task_pin(connection, task.id), owner=task.owner_id
     )
@@ -521,7 +528,10 @@ def add_prompt(
         check_event(event, "/event", "prompt", task_id, found[0])
         now = _prompt_time(connection, context, task_id)
         # ADR-631 section 4: the room of a task waiting on a short device, computed before the audit lock
-        early = rebalance.prepare(connection, context.config, task_id, now)
+        # and the room of a follow-up after the end of a released session (`_follow_up_placement`)
+        early, planned = rebalance.prepare(connection, context.config, task_id, now), prompts.task_move_plan(
+            connection, task_id, now
+        )
         stored = append_events(
             connection, [event], author or str(user), now=now, root_key=context.config.platform_root_key
         )
@@ -554,7 +564,7 @@ def add_prompt(
         elif main is None or main.state in ENDING or task.state == "closed":
             # an agent starts (a captured task's first, or a new one after the last ended): todo becomes inProgress
             fields.start_progress(connection, task.id)
-            move, decision = _follow_up_placement(connection, task, main, now, window)
+            move, decision = _follow_up_placement(connection, task, main, now, window, plan=planned)
             new_id = new_session_id(now)
             create_main_session(
                 connection,

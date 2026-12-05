@@ -2,12 +2,13 @@
 
 - **The job `capacity.rebalance`** (`run`, every `INTERVAL_SECONDS` in every hub process): it clears the marks nobody
   answered (`marks.expire`, also with the gate off), then, only behind the gate `AGENT_HUB_CAPACITY_MOVE`, takes the
-  newest main sessions
-  of the open tasks on every short device (`room.is_short`), longest unused first (the hub time of their newest
-  transition), and asks at most `REBALANCE_PER_ROUND` of them per device and round (`consider`):
+  newest main sessions of the open tasks on every short device (`room.is_short`), longest unused first (the hub time
+  of their newest transition), and asks at most `REBALANCE_PER_ROUND` of them per device and round (`consider`; the
+  marks requested for the device within the last `INTERVAL_SECONDS` are counted under the audit lock, so the bound
+  holds across hub processes, `requested_lately`):
   - an `idle` or `suspended` one between its turns, unless its task moved within `marks.MOVE_COOLDOWN` (a move only,
-    `task.moved_at`; never after `busy` or a timeout), is bound to its device or is busy (`marks.bound_to_device`,
-    `marks.busy`);
+    `task.moved_at`; never after `busy` or a timeout; a task with `move_after_turn` does not wait for it), is bound to
+    its device or is busy (`marks.bound_to_device`, `marks.busy`);
   - a `working` one whose task has a work start waiting longer than `room.SLOW_QUEUE_SECONDS` in the device's queue,
     with a cut (section 6) when the bound holds (`marks.cut_prompt`) - the cut does not wait for the cooldown -;
     otherwise its task gets the mark `move_after_turn`.
@@ -21,8 +22,12 @@
 - **After a turn** (`prepare_after_turn` in the outbox handler before the transition takes a lock, `after_turn` in
   `agent_hub.sessions.transitions.apply` when the newest main session of a task with `move_after_turn` becomes
   `idle`): the release is asked at once, without the cooldown, while the device is still short (else the mark
-  `move_after_turn` is dropped). As on the other paths the room is computed before the locks and only the bookings
-  are read again under the audit lock.
+  `move_after_turn` is dropped).
+- **The room before the locks on every path** (section 1): the job, the prompt and the end of a turn above, and the
+  placement of a moved task's next session - at the end of the released session (the device's end, the sweep, the
+  watchdog) and at the next follow-up (`agent_hub.sessions.prompts.move_plan`, `task_move_plan`) - compute the
+  candidates and their room without a lock (`room.plan`); under the audit lock only the bookings are read again
+  (`room.pick`).
 - **The gate**: with `AGENT_HUB_CAPACITY_MOVE` off nothing is asked, held back or refused, and the after-turn path
   writes nothing; the job still clears the marks nobody answered, so switching the gate off strands no mark.
 """
@@ -30,7 +35,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import datetime, timedelta
 from typing import Any, cast
 from uuid import UUID
 
@@ -83,18 +88,21 @@ def candidates(connection: Connection, device_id: str) -> list[tuple[UUID, UUID]
 def _locked(connection: Connection, device: room.Device, pair: tuple[UUID, UUID], now: datetime) -> str | None:
     """Under the audit lock: the state of the main session when the task and the session are free (`SKIP LOCKED`),
     the task is open, the session still runs on the device without a mark, the task is not bound to its device, and -
-    between turns - it did not move within the cooldown; None otherwise."""
+    between turns - it did not move within the cooldown, unless it waits for its move after a turn (`move_after_turn`:
+    the end of that turn asks without the cooldown, and so does the round that finds it between turns); None
+    otherwise."""
     task_id, session_id = pair
     connection.execute("SELECT pg_advisory_xact_lock(%s)", (AUDIT_LOCK,))
     task = connection.execute(_TASK + " FOR UPDATE SKIP LOCKED", (task_id,)).fetchone()
     session = connection.execute(
-        f"SELECT s.state, s.device_id, {marks.OPEN_SQL}, t.moved_at FROM hub.session s"
+        f"SELECT s.state, s.device_id, {marks.OPEN_SQL}, t.moved_at, t.move_after_turn FROM hub.session s"
         " JOIN hub.task t ON t.id = s.task_id WHERE s.id = %s FOR UPDATE OF s SKIP LOCKED",
         (session_id,),
     ).fetchone()
     if task is None or session is None or task[4] == "closed" or str(session[1]) != device.device_id or session[2]:
         return None
-    if (session[0] in WAITING and cooling(session[3], now)) or marks.bound_to_device(
+    cools = session[4] is None and cooling(session[3], now)
+    if (session[0] in WAITING and cools) or marks.bound_to_device(
         connection, task_id, session_id
     ) is not None:
         return None
@@ -115,6 +123,17 @@ def _cut(connection: Connection, device: room.Device, pair: tuple[UUID, UUID], n
     return prompt
 
 
+def requested_lately(connection: Connection, device_id: str, now: datetime) -> int:
+    """The release marks requested for main sessions on the device within the last `INTERVAL_SECONDS`, by any hub
+    process and on any path (read under the audit lock, which every writer of a mark holds): `REBALANCE_PER_ROUND`
+    counts per short device and round across hub processes, not per process."""
+    row = connection.execute(
+        "SELECT count(*) FROM hub.session WHERE device_id = %s AND release_requested_at > %s",
+        (device_id, now - timedelta(seconds=INTERVAL_SECONDS)),
+    ).fetchone()
+    return int(cast(tuple[int], row)[0])
+
+
 def consider(
     connection: Connection,
     device: room.Device,
@@ -129,6 +148,8 @@ def consider(
     task_id, session_id = pair
     chosen = room.plan(connection, _task(connection, task_id), device, now, online)
     state = _locked(connection, device, pair, now) if chosen.candidates else None
+    if state is not None and requested_lately(connection, device.device_id, now) >= REBALANCE_PER_ROUND:
+        return False
     prompt = None
     if state == "working":
         prompt = _cut(connection, device, pair, now)

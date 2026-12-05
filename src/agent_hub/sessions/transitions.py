@@ -56,7 +56,7 @@ import psycopg
 
 from agent_hub.agents import hosted, orchestrator
 from agent_hub.agents.keys import key_id_of
-from agent_hub.capacity import rebalance
+from agent_hub.capacity import rebalance, room
 from agent_hub.contexts import start_failures
 from agent_hub.errors import HubError
 from agent_hub.scheduler import load
@@ -305,6 +305,7 @@ def apply(
     restored_object: str | None = None,
     cut_prompt: str | None = None,
     after_turn: rebalance.AfterTurn | None = None,
+    move_plan: room.Plan | None = None,
 ) -> Applied:
     """Apply a reported transition in the caller's transaction (module docstring).
 
@@ -317,7 +318,9 @@ def apply(
     (`prompts.record_cut`), so the next session repeats the cut turn also when the device's answer `cutting` came after
     the hub's timeout, or when the device failed after only the `stopping` reached the hub. `after_turn`: the room of
     a task with `move_after_turn`, computed by the outbox handler before this transition takes its locks
-    (`agent_hub.capacity.rebalance.prepare_after_turn`); an `idle` then asks for the release at once.
+    (`agent_hub.capacity.rebalance.prepare_after_turn`); an `idle` then asks for the release at once. `move_plan`: the
+    room of the task of a session a move released, computed by the outbox handler before the locks
+    (`prompts.move_plan`), with which the end's carry-over places the next session (`prompts.moved_to`).
     """
     if state not in STATES:
         raise HubError("request_invalid")
@@ -366,8 +369,7 @@ def apply(
     )
     if attempt is not None:
         retry.start(connection, task, attempt, applied.effects, attempt_reason)
-    if lost:
-        _continue(connection, task, session, author, now=received_at, effects=applied.effects)
+    continued = lost and _continue(connection, task, session, author, now=received_at, effects=applied.effects)
     if plan is not None:
         recovery.start(connection, task, session.id, plan, now=received_at, effects=applied.effects)
     _follow(
@@ -377,8 +379,9 @@ def apply(
         state,
         received_at,
         effects=applied.effects,
-        created=attempt or lost or plan,
+        created=attempt or plan or continued,
         after_turn=after_turn,
+        move_plan=move_plan,
     )
     return applied
 
@@ -393,6 +396,7 @@ def _follow(
     effects: Effects,
     created: object,
     after_turn: rebalance.AfterTurn | None,
+    move_plan: room.Plan | None,
 ) -> None:
     """What follows a stored transition besides the attempts of `_next` (module docstring, step 6): the carry-over
     after an end - a `stopped`, and also a `failed` of a session a move released (ADR-631); `created`: an attempt of
@@ -407,6 +411,7 @@ def _follow(
             effects,
             by_device=state == STOPPED,
             create=not created,
+            plan=move_plan,
         )
     if state == IDLE:
         rebalance.after_turn(connection, task, session, after_turn, effects)
@@ -435,9 +440,11 @@ def _next(
 
 def _continue(
     connection: Connection, task: TaskRow, session: SessionRow, author: UUID | None, *, now: datetime, effects: Effects
-) -> None:
+) -> bool:
     """A device back after a restart reported an interrupted main session failed: its successor continues on any
-    device, this one included (`agent_hub.sessions.failover`, ADR-087 section 3); the task is derived either way."""
+    device, this one included (`agent_hub.sessions.failover`, ADR-087 section 3); the task is derived either way.
+    Whether a successor was created: none for a session that was `stopping` (a session a move released, ADR-631), whose
+    next session the carry-over of `_follow` creates."""
     decision = load.decide(
         connection,
         task.wg_id,
@@ -458,6 +465,7 @@ def _continue(
     )
     if found is None:
         refresh_task(connection, task, now, Actor("device", session.device_id), effects)
+    return found is not None
 
 
 def hub_transition(

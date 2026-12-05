@@ -6,7 +6,8 @@
 - A device **has room for a task** (`has_room`) when it is one of the scheduler's candidates for the task without the
   task's device (`agent_hub.scheduler.load.elsewhere`, the candidates `failover.sweep.target` judges; each one is
   tested, in scheduler order), it is not over its bound, and its free RAM covers the task's work VMs at their sizes
-  (`need_mib`: the newest `mem_limit_bytes` sample of each work VM of the task) plus everything already **booked** on
+  (`need_mib`: the newest `mem_limit_bytes` sample of each live work VM of the task whatever its age, plus the task's
+  starts waiting in a VM start queue) plus everything already **booked** on
   it (`booked_mib`): the task of every open release mark whose target it is and of every main session a move created
   there that has no VM yet (`agent_hub.capacity.marks`), and every start handed to it and not yet started - a child
   placed for a parent elsewhere, a handed test run or CI check (`unstarted_mib`, the hook steps 4 and 5 fill).
@@ -33,7 +34,6 @@ from uuid import UUID
 import psycopg
 
 from agent_hub.crypto.encoding import parse_time
-from agent_hub.monitoring.read import SESSION_GRACE
 from agent_hub.monitoring.vm_queue import queues
 from agent_hub.scheduler import load
 from agent_hub.scheduler.core import Capacity, Placement, ranked
@@ -121,16 +121,31 @@ def device(connection: Connection, device_id: UUID | str, now: datetime) -> Devi
     return _devices(connection, rows, now)[str(device_id)]
 
 
+LIVE_VM = ("starting", "running")
+"""The states of a work VM sample that still holds its RAM (as `agent_hub.monitoring.read` lists live work VMs)."""
+
+
 def need_mib(connection: Connection, task_id: UUID | str, now: datetime) -> int:
-    """The RAM of the task's work VMs at their sizes: the newest `mem_limit_bytes` of each work VM of the task's
-    sessions sampled within `SESSION_GRACE` (as the fleet lists work VMs), in MiB rounded up."""
-    row = connection.execute(
-        "SELECT COALESCE(sum(w.mem_limit_bytes), 0) FROM (SELECT DISTINCT ON (m.entity_id) m.mem_limit_bytes"
+    """The RAM the task needs on a target (module docstring), in MiB rounded up: the newest `mem_limit_bytes` sample
+    of each work VM of the task, whatever its age - a VM is sampled only while the device reports, and an idle task's
+    VM may not have been sampled for hours - while that newest sample is live (`LIVE_VM`) and the VM belongs to a
+    session that has not ended or to the released session of a next session that has no VM yet (a booked move); plus
+    the `memory_mib` of every start of the task waiting in a device's VM start queue (VM-QUEUE)."""
+    del now
+    vms = connection.execute(
+        "SELECT COALESCE(sum(w.mem_limit_bytes), 0) FROM (SELECT DISTINCT ON (m.entity_id) m.mem_limit_bytes, m.state"
         " FROM hub.metric_sample m JOIN hub.session s ON s.id = m.session_id WHERE m.entity_kind = 'workvm'"
-        " AND s.task_id = %s AND m.ts > %s ORDER BY m.entity_id, m.ts DESC) w",
-        (task_id, now - SESSION_GRACE),
+        " AND s.task_id = %s AND (s.state NOT IN ('stopped', 'failed') OR s.id IN (SELECT n.moved_from"
+        " FROM hub.session n WHERE n.task_id = %s AND n.vm_id IS NULL AND n.state NOT IN ('stopped', 'failed')))"
+        " ORDER BY m.entity_id, m.ts DESC) w WHERE w.state IS NULL OR w.state = ANY(%s)",
+        (task_id, task_id, list(LIVE_VM)),
     ).fetchone()
-    return -(-int(cast(tuple[int], row)[0]) // MIB)
+    queued = connection.execute(
+        "SELECT COALESCE(sum((e->>'memory_mib')::bigint), 0) FROM hub.device_vm_queue q,"
+        " jsonb_array_elements(q.entries) e WHERE e->>'task_id' = %s",
+        (str(task_id),),
+    ).fetchone()
+    return -(-int(cast(tuple[int], vms)[0]) // MIB) + int(cast(tuple[int], queued)[0])
 
 
 def booked_mib(connection: Connection, device_id: str, now: datetime, *, without: UUID | str | None = None) -> int:

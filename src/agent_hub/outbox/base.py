@@ -51,6 +51,9 @@ class PushContext:
     is off."""
     online_seconds: int = 30
     """`AGENT_HUB_DEVICE_ONLINE_SECONDS` (the room of a move counts online devices only)."""
+    rooms: dict[tuple[str, str], Any] = field(default_factory=dict)
+    """ADR-631 section 1: the rooms the push's session transitions need, computed before the push takes any lock
+    (`agent_hub.outbox.handlers_session.prepare`), by kind and session."""
 
     def view(self) -> DeviceView:
         """What the device may read (`agent_hub.device.access`), loaded once per push from the verified logs."""

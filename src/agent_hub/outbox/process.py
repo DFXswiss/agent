@@ -51,6 +51,7 @@ from agent_hub.errors import HubError
 from agent_hub.events.store import StoredEvent, append_events
 from agent_hub.outbox.base import Connection, ItemContext, PushContext
 from agent_hub.outbox.bodies import EventBody, RawItem, parse
+from agent_hub.outbox import handlers_session
 from agent_hub.outbox.chains import chains
 from agent_hub.sessions.effects import Effects
 from agent_hub.sessions.transitions import TransitionRefused
@@ -333,6 +334,8 @@ def process(
         capacity_move=capacity_move,
         online_seconds=online_seconds,
     )
+    # ADR-631 section 1: the rooms of the session transitions, before the event phase takes the audit lock
+    handlers_session.prepare(push, [entry.item for entry in planned if not entry.resend])
     phase = store_events(push, [entry for entry in planned if not entry.resend])
     outcome = Outcome(acked_through=last, results=[])
     receipts: list[tuple[UUID, int, str, bytes, str, str | None, datetime]] = []

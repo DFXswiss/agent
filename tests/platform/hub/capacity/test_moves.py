@@ -30,7 +30,9 @@ from agent_hub.crypto.encoding import format_time
 from agent_hub.db.pool import transaction
 from agent_hub.failover import sweep, watchdog
 from agent_hub.notifications import signals as notification_signals
-from agent_hub.outbox.bodies import SessionTransitionBody
+from agent_hub.outbox import handlers_session
+from agent_hub.outbox.base import PushContext
+from agent_hub.outbox.bodies import RawItem, SessionTransitionBody
 from agent_hub.sessions import prompts
 from agent_hub.sessions.effects import Effects
 from agent_hub.sessions.taskstate import TaskRow
@@ -955,6 +957,30 @@ def test_a_device_failure_while_stopping_clears_the_mark_and_creates_the_next_se
     assert [p.event_id for p in moves.routed(task)[found[1][0]].pending] == [follow]
 
 
+def test_a_runner_restart_while_stopping_creates_the_next_session(moves: Moves) -> None:
+    """The device restarts while the released session is `stopping` (the hub marked it interrupted while the device
+    was away) and reports it `failed` with `device_shutdown`: the restart path makes no successor for a `stopping`
+    session (`transitions._continue` answers False), so the carry-over creates the next session on the target."""
+    task, session = moves.task()
+    moves.make_short()
+    follow = moves.prompt(task)
+    moves.answer(session, "releasing")
+    seq = moves.outbox.position(moves.short) + 1
+    moves.outbox.statuses(moves.outbox.transition(seq, session, "stopping", marks.REASON))
+    moves.desk.execute("UPDATE hub.session SET interrupted_at = %s WHERE id = %s", moves.now(), session)
+    seq = moves.outbox.position(moves.short) + 1
+    assert moves.outbox.statuses(moves.outbox.transition(seq, session, "failed", "device_shutdown")) == [
+        (seq, "ok", None)
+    ]
+    found = moves.mains(task)
+    assert [(row[1], row[2], row[3]) for row in found] == [
+        ("failed", moves.short.id, None),
+        ("requested", moves.room.id, session),
+    ]
+    assert [p.event_id for p in moves.routed(task)[found[1][0]].pending] == [follow]
+    assert not moves.mark(session).open
+
+
 def _fail_short_device(moves: Moves) -> None:
     """The short device goes away and stays away beyond the failover deadline; the sweep moves its tasks."""
     window = moves.context.config.device_online_seconds
@@ -1277,6 +1303,62 @@ def test_a_cut_does_not_wait_for_the_cooldown(moves: Moves) -> None:
     assert moves.mark(session).cut
 
 
+def test_the_round_asks_a_task_waiting_for_its_move_after_a_turn_without_the_cooldown(moves: Moves) -> None:
+    """Between turns the job waits for the cooldown after a move, except for a task with `move_after_turn`: the end
+    of that turn would have asked without it, and so does the round that finds the task between turns."""
+    task, session = moves.task()
+    moves.desk.execute("UPDATE hub.task SET moved_at = %s WHERE id = %s", moves.now(), task)
+    moves.make_short()
+    assert moves.run() == 0
+    moves.desk.execute("UPDATE hub.task SET move_after_turn = %s WHERE id = %s", moves.now(), task)
+    assert moves.run() == 1
+    assert moves.mark(session).target == moves.room.id
+
+
+def test_the_bound_per_round_counts_the_marks_of_every_hub_process(moves: Moves) -> None:
+    """`REBALANCE_PER_ROUND` counts the marks requested for the short device within the last `INTERVAL_SECONDS`
+    under the audit lock: a second process's round right after the first asks nothing more; the next round asks
+    the third task."""
+    sessions = []
+    for _index in range(3):
+        sessions.append(moves.task()[1])
+        moves.desk.hub.clock.advance(1)
+    moves.make_short()
+    assert moves.run() == rebalance.REBALANCE_PER_ROUND
+    moves.desk.hub.clock.advance(1)
+    moves.desk.online(moves.room, ROOM)
+    moves.make_short()
+    assert moves.run() == 0  # another hub process in the same round
+    with moves.desk.hub.pool.connection() as connection:
+        assert rebalance.requested_lately(connection, moves.short.id, moves.now()) == rebalance.REBALANCE_PER_ROUND
+    moves.desk.hub.clock.advance(rebalance.INTERVAL_SECONDS)
+    moves.desk.online(moves.room, ROOM)
+    moves.make_short()
+    assert moves.run() == 1
+    assert all(moves.mark(session).open for session in sessions)
+
+
+def test_a_follow_up_after_the_cooldown_goes_through_the_scheduler_without_a_move(moves: Moves) -> None:
+    """ADR-631 section 4 with a time limit: the end of a released session that created no next session stays a
+    pending move for one `MOVE_COOLDOWN`; a later follow-up is placed by the scheduler as today and writes no
+    `task.moved` (only the end's row to the stored target exists)."""
+    task, session = moves.task()
+    moves.make_short()
+    assert moves.run() == 1
+    moves.answer(session, "releasing")
+    moves.end(session)
+    rows_before = audit_rows(moves.desk, "task.moved")
+    moves.desk.hub.clock.advance(int(marks.MOVE_COOLDOWN.total_seconds()) + 1)
+    moves.desk.online(moves.short, ROOM)
+    moves.desk.online(moves.room, ROOM)
+    with moves.desk.hub.pool.connection() as connection:
+        assert prompts.pending_move(connection, session, moves.now()) is None
+    moves.prompt(task)
+    successor = moves.mains(task)[1]
+    assert successor[3] is None  # no `moved_from`: not a move
+    assert audit_rows(moves.desk, "task.moved") == rows_before
+
+
 def test_a_next_session_between_turns_is_no_failover(moves: Moves) -> None:
     task, session = moves.task()
     moves.make_short()
@@ -1437,7 +1519,7 @@ def test_four_devices_the_second_candidate_takes_a_task_when_the_best_one_is_boo
     assert moves.run() == 2
     targets = [moves.mark(session).target for _task, session in tasks]
     assert targets == [moves.room.id, second.id, None, None]
-    moves.desk.hub.clock.advance(1)
+    moves.desk.hub.clock.advance(rebalance.INTERVAL_SECONDS)  # the next round
     moves.desk.online(moves.room, {**ROOM, "memory_free_mib": 6000, "vm_slots_free": 7})
     moves.desk.online(second, {**ROOM, "memory_free_mib": 9000, "vm_slots_free": 3})
     moves.desk.online(full, {**ROOM, "memory_free_mib": 9000, "cpu_load_pct": 190})
@@ -1445,6 +1527,31 @@ def test_four_devices_the_second_candidate_takes_a_task_when_the_best_one_is_boo
     assert moves.run() == 1
     assert moves.mark(tasks[3][1]).target == second.id
     assert moves.mark(pinned).requested_at is None
+
+
+def test_old_samples_still_book_the_room_of_a_task(moves: Moves) -> None:
+    """`need_mib` takes the newest sample of each live work VM whatever its age (an idle task's VM is not sampled for
+    hours) and the task's starts waiting in a VM start queue: two tasks whose VMs were sampled long ago cannot both
+    book `B`, which has room for one."""
+    moves.desk.online(moves.room, {**ROOM, "memory_free_mib": 6000})
+    first, first_session = moves.task()
+    moves.desk.online(moves.room, {**ROOM, "memory_free_mib": 6000})
+    second, second_session = moves.task()
+    long_ago = moves.now() - timedelta(hours=6)
+    moves.desk.execute(
+        "UPDATE hub.metric_sample SET ts = %s WHERE session_id IN (%s, %s)", long_ago, first_session, second_session
+    )
+    moves.desk.online(moves.room, {**ROOM, "memory_free_mib": 6000})
+    moves.make_short()
+    with moves.desk.hub.pool.connection() as connection:
+        assert [room.need_mib(connection, task, moves.now()) for task in (first, second)] == [4096, 4096]
+    assert moves.run() == 1
+    targets = [moves.mark(session).target for session in (first_session, second_session)]
+    assert sorted(targets, key=str) == sorted([moves.room.id, None], key=str)
+    # a start of the task waiting in a VM start queue counts with its `memory_mib`
+    moves.queue(moves.short, second)
+    with moves.desk.hub.pool.connection() as connection:
+        assert room.need_mib(connection, second, moves.now()) == 4096 + 4096
 
 
 def test_two_hub_processes_never_book_the_same_room(moves: Moves) -> None:
@@ -1482,9 +1589,12 @@ def test_two_hub_processes_never_book_the_same_room(moves: Moves) -> None:
     assert (moves.mark(first_session).target, moves.mark(second_session).requested_at) == (moves.room.id, None)
 
 
-def test_the_room_is_computed_before_the_audit_lock_on_both_paths(
+def test_the_room_is_computed_before_the_audit_lock_on_every_path(
     moves: Moves, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    """ADR-631 section 1: the job, the prompt, the end of a released session (its next session, `prompts.move_plan`
+    in the outbox handler) and the follow-up after an end without a next session (`prompts.task_move_plan` in
+    `add_prompt`) compute the room (`room.plan`) without the audit lock."""
     seen: list[bool] = []
     original = room.plan
 
@@ -1498,15 +1608,47 @@ def test_the_room_is_computed_before_the_audit_lock_on_both_paths(
         return original(connection, *args, **kwargs)
 
     monkeypatch.setattr(room, "plan", spy)
-    _task, _session = moves.task()
+    task, session = moves.task()
     moves.make_short()
     assert moves.run() == 1
     other, other_session = moves.task()
     moves.make_short()
     moves.prompt(other)
     assert moves.mark(other_session).open
-    assert seen
+    before = len(seen)
+    # the end of the prompted one creates its next session on `B` with the room computed before the locks
+    moves.answer(other_session, "releasing")
+    moves.end(other_session)
+    assert moves.mains(other)[1][2] == moves.room.id
+    assert len(seen) > before
+    # the first one ends without a waiting prompt: its follow-up places the new main session on the stored target
+    moves.answer(session, "releasing")
+    moves.end(session)
+    before = len(seen)
+    moves.prompt(task)
+    assert moves.mains(task)[1][2:] == (moves.room.id, session)
+    assert len(seen) > before
     assert not any(seen)
+
+
+def test_an_end_without_a_prepared_room_computes_it_and_a_bad_item_prepares_nothing(moves: Moves) -> None:
+    """A caller that applies the end of a released session without a room computed before (a hub-internal transition)
+    still places the next session on the target (`prompts.moved_to` computes it); a push whose transition names no
+    valid session prepares nothing (its handler refuses it as before)."""
+    task, session = moves.task()
+    moves.make_short()
+    follow = moves.prompt(task)
+    moves.answer(session, "releasing")
+    moves.desk.transition(session, "stopping", marks.REASON)
+    moves.desk.transition(session, "stopped", marks.REASON)
+    found = moves.mains(task)
+    assert found[1][2:] == (moves.room.id, session)
+    assert [p.event_id for p in moves.routed(task)[found[1][0]].pending] == [follow]
+    with transaction(moves.desk.hub.pool) as connection:
+        push = PushContext(connection, UUID(moves.short.id), moves.now(), b"")
+        raw = RawItem(origin_seq=1, item_kind="session_transition", body={"session_id": "no-uuid", "state": "stopped"})
+        handlers_session.prepare(push, [raw])
+        assert push.rooms == {}
 
 
 def _remote_child(moves: Moves, task: str, parent: str, state: str) -> str:

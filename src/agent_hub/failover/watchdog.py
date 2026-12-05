@@ -175,6 +175,8 @@ def _due(connection: Connection, task: TaskRow, found: Watched, now: datetime) -
 
 def handle(connection: Connection, task_id: UUID, session_id: UUID, now: datetime, effects: Effects) -> bool:
     """End one stalled session (module docstring); whether it ended."""
+    # a session a move released (ADR-631): the room of its next session, before the locks (`prompts.move_plan`)
+    planned = prompts.move_plan(connection, session_id, now)
     connection.execute("SELECT pg_advisory_xact_lock(%s)", (AUDIT_LOCK,))
     locked = _locked(connection, task_id, session_id)
     if locked is None or not _due(connection, locked[0], locked[1], now):
@@ -184,7 +186,7 @@ def handle(connection: Connection, task_id: UUID, session_id: UUID, now: datetim
     if found.state == STOPPING:
         record(connection, task, row, STOPPED, STALLED, at=now, received_at=now, actor=HUB, effects=effects)
         # a session a move released (ADR-631): its end creates the next session on the device with room
-        prompts.carry_over(connection, task, found.id, now, effects, by_device=False)
+        prompts.carry_over(connection, task, found.id, now, effects, by_device=False, plan=planned)
     else:
         plan = None
         if found.depth == 0:
@@ -196,7 +198,9 @@ def handle(connection: Connection, task_id: UUID, session_id: UUID, now: datetim
             # a person waits for the answer to an undelivered prompt: the attempt starts at once
             waiting = found.state in WAITING
             recovery.start(connection, task, found.id, plan, now=now, effects=effects, wait=not waiting)
-        prompts.carry_over(connection, task, found.id, now, effects, by_device=False, create=plan is None)
+        prompts.carry_over(
+            connection, task, found.id, now, effects, by_device=False, create=plan is None, plan=planned
+        )
     effects.hint(found.device_id, RECONCILE_HINT, {})
     LOG.warning("session_stalled session_id=%s state=%s since=%s", found.id, found.state, found.since.isoformat())
     return True

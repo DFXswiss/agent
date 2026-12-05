@@ -94,6 +94,11 @@ MOVE_REASON = "device_short"
 HELD_FOR_MOVE = "(release_requested_at IS NOT NULL AND release_closed_at IS NULL)"
 """SQL over a `hub.session` row that has not begun to end: its mark `release_requested` is open, so the hub holds its
 prompts back (`agent_hub.capacity.marks`, ADR-631 section 3 step 1)."""
+MOVE_COOLDOWN = timedelta(minutes=30)
+"""ADR-631 section 2: the job's cooldown between turns after a move (`agent_hub.capacity.marks.MOVE_COOLDOWN`), and
+how long the end of a released session that created no next session stays a pending move for the next follow-up
+(`pending_move`): a follow-up later than this after that end is placed by the scheduler as today and writes no
+`task.moved`."""
 MOVED = "task.moved"
 """The audit row of a next session a move placed on another device (ADR-631 section 9)."""
 RETRY_REASONS = (RETRY_REASON, MODEL_RETRY_REASON, DEVICE_FAILED, RECOVERY_REASON, MOVE_REASON)
@@ -347,20 +352,53 @@ def released(connection: Connection, session_id: UUID | str, now: datetime) -> R
     )
 
 
-def pending_move(connection: Connection, session_id: UUID | str) -> Released | None:
+def pending_move(connection: Connection, session_id: UUID | str, now: datetime) -> Released | None:
     """An ended main session a move released whose end created no next session (no prompt was waiting, ADR-631
-    section 4): the device it left and its stored target (`release_target`, kept after the mark was cleared); None for
-    every other session. The next follow-up places its new main session like the end would have (`moved_to`)."""
+    section 4) and that ended within `MOVE_COOLDOWN` before `now`: the device it left and its stored target
+    (`release_target`, kept after the mark was cleared); None for every other session, and for one that ended earlier
+    (its follow-up is placed by the scheduler as today and writes no `task.moved`). The next follow-up places its new
+    main session like the end would have (`moved_to`)."""
     row = connection.execute(
         "SELECT s.device_id, s.release_target FROM hub.session s WHERE s.id = %s AND s.state IN ('stopped', 'failed')"
+        " AND s.ended_at > %s"
         " AND (s.state_reason = %s OR s.release_outcome IN ('releasing', 'cutting') OR EXISTS (SELECT 1"
         " FROM hub.session_transition t WHERE t.session_id = s.id AND t.reason = %s))"
         " AND NOT EXISTS (SELECT 1 FROM hub.session n WHERE n.moved_from = s.id)",
-        (session_id, MOVE_REASON, MOVE_REASON),
+        (session_id, now - MOVE_COOLDOWN, MOVE_REASON, MOVE_REASON),
     ).fetchone()
     if row is None:
         return None
     return Released(str(row[0]), None if row[1] is None else str(row[1]), None)
+
+
+def move_plan(connection: Connection, session_id: UUID | str | None, now: datetime) -> room.Plan | None:
+    """Before the locks (ADR-631 section 1): the room of the task of main session `session_id` when a move may have
+    released it - it carries a release mark or a transition with `device_short` and has not ended, or ended within
+    `MOVE_COOLDOWN` -, for `moved_to` under the locks, which then only re-reads the bookings (`room.pick`); None for
+    every other session. Called by the device's end (`agent_hub.outbox.handlers_session`), the sweep, the watchdog and
+    the follow-up (`agent_hub.tasks.service.add_prompt`, `task_move_plan`)."""
+    if session_id is None:
+        return None
+    row = connection.execute(
+        "SELECT t.id, t.org_id, t.wg_id, t.owner_id, t.state, t.state_reason, s.device_id FROM hub.session s"
+        " JOIN hub.task t ON t.id = s.task_id WHERE s.id = %s AND s.depth = 0 AND s.device_id IS NOT NULL"
+        " AND (s.ended_at IS NULL OR s.ended_at > %s) AND (s.release_requested_at IS NOT NULL OR EXISTS (SELECT 1"
+        " FROM hub.session_transition x WHERE x.session_id = s.id AND x.reason = %s))",
+        (session_id, now - MOVE_COOLDOWN, MOVE_REASON),
+    ).fetchone()
+    if row is None:
+        return None
+    source = room.device(connection, row[6], now)
+    return room.plan(connection, TaskRow(*row[:6]), source, now, binding.online_window())
+
+
+def task_move_plan(connection: Connection, task_id: UUID | str, now: datetime) -> room.Plan | None:
+    """`move_plan` of the task's newest main session, read without a lock."""
+    row = connection.execute(
+        "SELECT id FROM hub.session WHERE task_id = %s AND depth = 0 ORDER BY created_at DESC, id DESC LIMIT 1",
+        (task_id,),
+    ).fetchone()
+    return move_plan(connection, None if row is None else row[0], now)
 
 
 def moved_row(
@@ -398,13 +436,18 @@ def moved_row(
     )
 
 
-def moved_to(connection: Connection, task: TaskRow, move: Released, now: datetime) -> Decision:
+def moved_to(
+    connection: Connection, task: TaskRow, move: Released, now: datetime, *, plan: room.Plan | None = None
+) -> Decision:
     """Where the next session of a moved task goes: the stored target after checking its room again (as `sweep.move`
     places a successor on the device `target` chose), else the next device with room (`agent_hub.capacity.room`), else
-    the scheduler as today."""
+    the scheduler as today. `plan` is the room computed before the locks (`move_plan`); under them only the bookings
+    are read again (`room.pick`). Without a plan of this task and device (a caller with none, such as a test that
+    applies a transition directly) the room is computed here."""
     online = binding.online_window()
-    source = room.device(connection, move.device_id, now)
-    found = room.pick(connection, room.plan(connection, task, source, now, online), now, prefer=move.target)
+    if plan is None or plan.task_id != str(task.id) or plan.source != move.device_id:
+        plan = room.plan(connection, task, room.device(connection, move.device_id, now), now, online)
+    found = room.pick(connection, plan, now, prefer=move.target)
     if found is not None:
         return found
     return load.decide(connection, task.wg_id, now, online, pin=load.task_pin(connection, task.id), owner=task.owner_id)
@@ -419,6 +462,7 @@ def carry_over(
     *,
     by_device: bool = True,
     create: bool = True,
+    plan: room.Plan | None = None,
 ) -> UUID | None:
     """After main session `session_id` of the locked task ended: the next main session (module docstring, "Next
     session"); its ID, None when none is due. At most one per end: it runs once per end, under the task's lock.
@@ -436,7 +480,8 @@ def carry_over(
       created whenever the carried list (`carried`: that prompt, then the undelivered ones) is not empty - also when the
       session never delivered a prompt, and for a plain cut with nothing else pending. After a cut it continues the cut
       session (`failover_of`; read as `cut`, `derive.failover_cut_sql`). It is placed on the stored target with its
-      room checked again, else on the next device with room, else by the scheduler (`_moved_to`), with the first
+      room checked again, else on the next device with room, else by the scheduler (`moved_to`, with the room `plan`
+      its caller computed before the locks, `move_plan`), with the first
       transition's reason `device_short` and `moved_from`. Every such end writes the audit row `task.moved` once
       (`moved_row`, with the job's cooldown `task.moved_at`), so the task page shows the move: to the device the next
       session is placed on; without a next session to the stored target, where the next follow-up places it first;
@@ -484,7 +529,7 @@ def carry_over(
     # carried ones; `triggered_by` is the author of the first carried one
     created = max(now, *(prompt.received_at + TICK for prompt in takes))
     decision = (
-        moved_to(connection, task, move, created)
+        moved_to(connection, task, move, created, plan=plan)
         if move is not None
         else load.decide(
             connection,

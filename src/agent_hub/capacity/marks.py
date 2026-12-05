@@ -75,10 +75,12 @@ RELEASE_TIMEOUT = 60
 DELIVERY_WINDOW = 60
 """What the hub waits beyond `RELEASE_TIMEOUT` before it clears an unanswered mark: the outbox's delivery and the
 device's reconcile of 30 s when the hint was lost (section 3 step 5)."""
-MOVE_COOLDOWN = timedelta(minutes=30)
-"""The job does not move a task between its turns again within this time of its newest move (`task.moved_at`,
-written when a released session's next session leaves the device, section 2); a request answered `busy` or not
-answered starts no cooldown."""
+MOVE_COOLDOWN = prompts.MOVE_COOLDOWN
+"""The job does not move a task between its turns again within this time of its newest move (section 2):
+`task.moved_at`, written with the audit row `task.moved` (`prompts.moved_row`) at the end of a released session -
+to the device its next session is placed on, or without one to the stored target - or, without both, by the next
+follow-up within this time that places the new main session elsewhere. A request answered `busy` or not answered
+starts no cooldown, and a task that waits for its move after a turn (`move_after_turn`) is asked without it."""
 RETRY_AFTER_SECONDS = 15
 """The `Retry-After` of a refused operation while its task moves (one round of the job)."""
 RECONCILE_HINT = "reconcile"

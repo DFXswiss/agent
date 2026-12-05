@@ -13,33 +13,65 @@ its device and workgroup (`handlers_vm.link_session_vm`). `wait_until` and `dfx_
 `suspended` transition of reason `model_quota_exhausted` only.
 
 ADR-631: the `stopping` and `stopped` with `device_short` of a cut session name the cut turn's prompt
-(`prompt_event_id`, recorded by `apply`). Before an `idle` is applied, while the gate of the push is on, the room of a
-task with `move_after_turn` is computed without a lock (`agent_hub.capacity.rebalance.prepare_after_turn`), so the
-transition only re-reads the bookings under its locks.
+(`prompt_event_id`, recorded by `apply`). Before the push takes any lock (`prepare`, called by
+`agent_hub.outbox.process`), the room of a task with `move_after_turn` whose session reports `idle` is computed while
+the gate of the push is on (`agent_hub.capacity.rebalance.prepare_after_turn`), and for a `stopped` or `failed` the
+room of the next session of a session a move released (`prompts.move_plan`), so the transition only re-reads the
+bookings under its locks.
 """
 
 from __future__ import annotations
 
+from collections.abc import Sequence
+from uuid import UUID
+
 from agent_hub.capacity import rebalance
-from agent_hub.outbox.base import ItemContext, moment
-from agent_hub.outbox.bodies import SessionTransitionBody
+from agent_hub.outbox.base import ItemContext, PushContext, moment
+from agent_hub.outbox.bodies import RawItem, SessionTransitionBody
 from agent_hub.outbox.handlers_vm import chooses_vms, link_session_vm
+from agent_hub.sessions import prompts
+from agent_hub.sessions.derive import FINAL
 from agent_hub.sessions.transitions import apply
+
+
+AFTER_TURN = "after_turn"
+MOVE = "move"
+
+
+def prepare(push: PushContext, items: Sequence[RawItem]) -> None:
+    """Before the push takes any lock (`agent_hub.outbox.process`, ahead of its event phase and of every item, as an
+    earlier item of the same push may hold the audit lock already): the rooms its session transitions need (module
+    docstring), by kind and session in `push.rooms`. Only for sessions of the pushing device; an item whose body is
+    not a transition is left to its handler's check."""
+    for raw in items:
+        if raw.item_kind != "session_transition":
+            continue
+        given, state = raw.body.get("session_id"), raw.body.get("state")
+        if not isinstance(given, str) or (state != "idle" and state not in FINAL):
+            continue
+        try:
+            session_id = str(UUID(given))
+        except ValueError:
+            continue
+        own = push.connection.execute(
+            "SELECT 1 FROM hub.session WHERE id = %s AND device_id = %s", (session_id, push.device)
+        ).fetchone()
+        if own is None:
+            continue
+        if state == "idle":
+            push.rooms[(AFTER_TURN, session_id)] = rebalance.prepare_after_turn(
+                push.connection, session_id, push.now, gate=push.capacity_move, online=push.online_seconds
+            )
+        else:
+            # the end of a session a move released: the room of its next session
+            push.rooms[(MOVE, session_id)] = prompts.move_plan(push.connection, session_id, push.now)
 
 
 def handle(item: ItemContext, body: SessionTransitionBody) -> None:
     """Apply the reported transition and keep its frames and signals for after the commit."""
-    prepared = (
-        rebalance.prepare_after_turn(
-            item.connection,
-            body.session_id,
-            item.now,
-            gate=item.push.capacity_move,
-            online=item.push.online_seconds,
-        )
-        if body.state == "idle"
-        else None
-    )
+    session_id = str(body.session_id)
+    prepared = item.push.rooms.get((AFTER_TURN, session_id)) if body.state == "idle" else None
+    planned = item.push.rooms.get((MOVE, session_id)) if body.state in FINAL else None
     applied = apply(
         item.connection,
         body.session_id,
@@ -56,6 +88,7 @@ def handle(item: ItemContext, body: SessionTransitionBody) -> None:
         restored_object=body.restored_object,
         cut_prompt=body.prompt_event_id,
         after_turn=prepared,
+        move_plan=planned,
     )
     if body.vm_id is not None:
         item.connection.execute(
