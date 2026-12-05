@@ -27,6 +27,7 @@ from agent_runner.credentials import cache
 from agent_runner.crypto.ids import uuid7
 from agent_runner.crypto.log import vectors as v
 from agent_runner.github import identity, ops, pull_status, pulls
+from agent_runner.github.app import NotInstalled
 from agent_runner.github.client import GitHubError, GitHubOptions
 from agent_runner.github.executors import EXECUTORS
 from agent_runner.github.requests import HANDLERS
@@ -338,6 +339,38 @@ def test_each_pull_request_is_answered_on_its_own(store_dsn: str, gh: GitHub) ->
         assert subset(await ask(env, request((REPO, 1)))) == [found(mergeable=False, state="dirty")]
         assert env.clock.sleeps == []
         assert REPO not in env.log()
+
+    run(store_dsn, gh, body)
+
+
+def test_a_repository_the_app_is_not_installed_on_answers_only_its_pull_request(
+    store_dsn: str, gh: GitHub, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A company account's App that is not installed on one repository (ADR-681): that pull request is
+    `repo_not_accessible`, the others are answered as before."""
+    real = ops.identity_client
+
+    class NotInstalledClient:
+        async def __aenter__(self) -> Any:
+            raise NotInstalled("octo-org/second", "octo-agent")
+
+        async def __aexit__(self, *_exc: object) -> None:  # pragma: no cover - never entered
+            return None
+
+    def opening(context: Any, operation: Any, data: Any) -> Any:
+        """The client of one repository: the App's token does not open for `octo-org/second`."""
+        if operation.params.get("repo") == "octo-org/second":
+            return NotInstalledClient()
+        return real(context, operation, data)
+
+    async def body(env: Env, _hub: IdentityHub) -> None:
+        await legacy(env, token=TOKEN)
+        monkeypatch.setattr(ops, "identity_client", opening)
+        answer = await ask(env, request((REPO, 1), ("octo-org/second", 5)))
+        assert subset(answer) == [
+            found(),
+            {"repo": "octo-org/second", "number": 5, "found": False, "code": "repo_not_accessible"},
+        ]
 
     run(store_dsn, gh, body)
 

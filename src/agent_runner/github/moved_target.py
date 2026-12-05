@@ -81,7 +81,7 @@ from agent_runner.billing import pause as credit
 from agent_runner.credentials import acting
 from agent_runner.crypto.ids import uuid7
 from agent_runner.errors import RunnerError
-from agent_runner.github import keeper, ops, pulls, quota
+from agent_runner.github import app, keeper, ops, pulls, quota
 from agent_runner.github.client import GitHubClient, GitHubError
 from agent_runner.guestlink.errors import GuestError, GuestRefused
 from agent_runner.operations import records as op_records
@@ -609,8 +609,8 @@ async def _github(deliverer: Any, session: LocalSession, items: list[keeper.Cand
                 if (await client_of(item.repo)).low():
                     return UNKNOWN, ""  # background work leaves a low quota to the steps people wait for (HOT-52)
             return await conflicted(None, allowed, client_of=client_of)
-    except (keeper.Skip, ops.NotConnected, GitHubError):
-        return UNKNOWN, ""
+    except (keeper.Skip, ops.NotConnected, GitHubError, app.NotInstalled):
+        return UNKNOWN, ""  # a company account's App not installed on a repository: GitHub cannot say (ADR-681)
     finally:
         quota.CALLER.reset(caller)
 

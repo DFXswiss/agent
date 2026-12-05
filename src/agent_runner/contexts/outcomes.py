@@ -41,7 +41,7 @@ from psycopg.rows import dict_row
 from agent_runner.contexts.env import ContextEnv
 from agent_runner.credentials import acting
 from agent_runner.crypto import context as crypto
-from agent_runner.github import identity, ops
+from agent_runner.github import app, identity, ops
 from agent_runner.github.client import GitHubError
 from agent_runner.operations import settings as workgroup_settings
 from agent_runner.operations.extensions import CheckFailed, PrecheckRequest
@@ -156,6 +156,8 @@ async def _read(env: ContextEnv, pull: Pull) -> tuple[str, datetime | None]:
         raise Unread(f"identity_{failed.code}") from None
     except (HubTransportError, ops.NotConnected):
         raise Unread("identity") from None
+    except app.NotInstalled:  # a company account's App not installed on the repository: as GitHub's 404 (ADR-681)
+        raise Unread("github_not_found") from None
     except GitHubError as error:
         raise Unread(f"github_{error.kind}") from None
 

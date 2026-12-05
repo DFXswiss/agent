@@ -55,7 +55,7 @@ from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from typing import Any, cast
 
-from agent_runner.github import identity, migration_numbers, ops, pulls
+from agent_runner.github import app, identity, migration_numbers, ops, pulls
 from agent_runner.github.client import GitHubClient, GitHubError
 from agent_runner.github.device_flow import UUID_RE
 from agent_runner.operations import settings as workgroup_settings
@@ -242,9 +242,18 @@ def _opener(user: object) -> str | None:
     return login if isinstance(login, str) and LOGIN_RE.fullmatch(login) else None
 
 
-async def _pull_state(client: GitHubClient, allowed: WorkgroupSettings, repo: str, number: int) -> dict[str, Any]:
+async def _pull_state(
+    client_of: Callable[[str], Awaitable[GitHubClient]], allowed: WorkgroupSettings, repo: str, number: int
+) -> dict[str, Any]:
+    """One pull request's state (`found: false` with its code when it cannot be read); a company account's App that is
+    not installed on the repository is `repo_not_accessible` for that pull request alone (ADR-681), as GitHub's
+    refusal of a token that does not reach it."""
     if not allowed.allows(repo):
         return {"repo": repo, "number": number, "found": False, "code": "repo_not_allowed"}
+    try:  # a client that does not open fails the whole request (`_read`), except an App that does not reach the repo
+        client = await client_of(repo)
+    except app.NotInstalled:
+        return {"repo": repo, "number": number, "found": False, "code": "repo_not_accessible"}
     try:
         return {"repo": repo, "number": number, **_state(await pulls.read_pull(client, repo, number))}
     except GitHubError as error:
@@ -305,7 +314,7 @@ async def _read(flow: Flow, request: Request, found: identity.Resolved, allowed:
                 return opened[key]
 
             for repo, number in request.pulls:
-                states.append(await _pull_state(await client_of(repo), allowed, repo, number))
+                states.append(await _pull_state(client_of, allowed, repo, number))
             await _migrations(client_of, states)
     except ops.NotConnected:
         raise Failed("github_not_connected", "step=open reason=not_connected") from None
