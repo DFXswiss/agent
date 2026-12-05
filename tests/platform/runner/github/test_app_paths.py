@@ -21,8 +21,8 @@ import httpx
 import pytest
 
 from agent_runner.github import app, gitobj, keeper, merge_base, ops, people, rebase
-from agent_runner.subagents import guest_features
 from agent_runner.github.client import GitHubClient, GitHubError, RateGate
+from agent_runner.subagents import guest_features
 
 from ..credentials.identity_kit import ORG_A, identity_body, operation_of
 from ..credentials.kit import ALICE
@@ -112,6 +112,8 @@ def test_the_keepers_signer_of_an_app_is_its_bot_without_a_key(monkeypatch: pyte
         assert found == keeper.Signer(*bot, None, trailers)
     bodies.append(app_body())  # a person's record in the App form is no App and holds no key
     assert asyncio.run(keeper.signer_of(env, stand, {"identity_kind": "user"})) is None
+    bodies.append({**app_body(), "login": None})  # no login to commit as
+    assert asyncio.run(keeper.signer_of(env, stand, {"identity_kind": "org"})) is None
     assert stand.params == {}
     on = stand.on(REPO)
     assert (on.actor_id, on.type, on.id, on.params) == (ALICE, keeper.STAND_IN_TYPE, stand.id, {"repo": REPO})
@@ -404,7 +406,8 @@ def test_a_guest_without_the_change_never_receives_a_bot_login(monkeypatch: pyte
     it. Every other answer stays as it is."""
     app_entry = {"id": "x", "login": BOT, "owner_kind": "org"}
     person = {"id": "y", "login": "octo-user", "owner_kind": "user"}
-    listed = {"status": "succeeded", "result": {"acting_user": ALICE, "current": "x", "identities": [app_entry, person]}}
+    found = {"acting_user": ALICE, "current": "x", "identities": [app_entry, person]}
+    listed = {"status": "succeeded", "result": found}
     older = guest_features.without_app_logins(listed)
     assert older["result"] == {"acting_user": ALICE, "current": "x", "identities": [person]}
     other = {"status": "succeeded", "result": {"commit_sha": A}}

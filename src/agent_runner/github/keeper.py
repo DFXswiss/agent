@@ -509,10 +509,13 @@ async def signer_of(env: SessionEnv, operation: Any, data: Mapping[str, Any]) ->
     try:
         async with ops.identity_body(env.context, operation, data) as body:
             named, key = people.login_of(body), body.get("signing_key")
-            app_record = named is not None and identity.company_app(body, str(data.get("identity_kind")))
-            if named is None or not (app_record or isinstance(key, dict)):
+            if named is None:
                 return None
-            seed = None if app_record else b64u_decode(key.get("seed"), signing.SEED_BYTES)
+            seed: bytes | None = None  # a company record's App: GitHub signs
+            if not identity.company_app(body, str(data.get("identity_kind"))):
+                if not isinstance(key, dict):
+                    return None
+                seed = b64u_decode(key.get("seed"), signing.SEED_BYTES)
     except (ops.NotConnected, CryptoError):
         return None
     if seed is None:  # a company account's App
