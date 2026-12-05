@@ -142,9 +142,12 @@ describe('bottom navigation', () => {
     fireEvent.click(within(bar).getByTestId('shell.bottom.more'));
     const sheet = screen.getByTestId('shell.more');
     expect(sheet).toHaveAttribute('role', 'dialog');
-    expect(within(sheet).getByTestId('shell.more.members')).toHaveAttribute('aria-current', 'page');
+    // the top level of the navigation tree (ADR-642): the category "Organization" leads to its first page, members
+    expect(within(sheet).getByTestId('shell.more.org')).toHaveAttribute('aria-current', 'page');
+    expect(within(sheet).getByTestId('shell.more.org')).toHaveAttribute('href', `/o/${ids.org}/members`);
+    expect(within(sheet).queryByTestId('shell.more.members')).toBeNull();
     expect(within(sheet).queryByTestId('shell.more.home')).toBeNull();
-    expect(within(sheet).queryByTestId('shell.more.tasks')).toBeNull();
+    expect(within(sheet).queryByTestId('shell.more.work')).toBeNull();
     expect(within(sheet).getByTestId('shell.more.security')).toHaveAttribute('href', '/security');
     fireEvent.click(within(sheet).getByTestId('shell.more.settings'));
     expect(harness.router.state.location.pathname).toBe('/settings');

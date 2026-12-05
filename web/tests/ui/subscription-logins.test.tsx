@@ -300,7 +300,7 @@ describe('settings section', () => {
 });
 
 describe('the page My subscriptions', () => {
-  it('adds a subscription and logs one in from the page', async () => {
+  it('logs one in from the page and leads "Add subscription" to the page "Manage subscriptions"', async () => {
     const { t, hub } = await world();
     await hub.add(A, { email: null, kind: 'setup_token', name: 'Out' });
     t.client.on('GET /v1/me/devices', () => ({
@@ -326,12 +326,9 @@ describe('the page My subscriptions', () => {
     await hub.add(A, body({ name: 'Out' }));
     await d.respond(0, { step: 'done' }, true);
     await waitFor(() => expect(screen.queryByTestId('subscriptions.account.login')).toBeNull());
-    fireEvent.click(screen.getByTestId('subscriptions.add'));
-    fireEvent.change(screen.getByTestId('subadd.name'), { target: { value: 'New' } });
-    fireEvent.click(screen.getByTestId('subadd.start'));
-    await waitFor(() => expect(d.sent).toHaveLength(2));
-    await d.respond(1, { step: 'done' }, true);
-    expect(await screen.findByTestId('subscriptions.add')).toBeVisible();
+    // the form to add one is on "Manage subscriptions" only (ADR-642)
+    expect(screen.getByTestId('subscriptions.add')).toHaveAttribute('href', '/subscriptions/manage');
+    expect(screen.queryByTestId('subadd.name')).toBeNull();
   });
 });
 

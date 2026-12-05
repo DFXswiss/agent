@@ -29,6 +29,5 @@
   "summary.skipped": "{count} skipped",
   "tail": "Last output",
   "tail.empty": "No output.",
-  "log": "Open log",
-  "panel.runs": "Test runs ({count})"
+  "log": "Open log"
 }

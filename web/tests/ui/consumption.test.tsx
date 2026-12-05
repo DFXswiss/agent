@@ -1,5 +1,6 @@
 // U-WEB-consumption (ADR-477, 06-web.md section 5.2c): the task tab "Consumption" - the summary with tokens, the
-// comparison value beside the charges, runtime of sessions, work VMs and Macs, CPU and memory or "not measured", the
+// comparison value (the charges are on the tab "Costs" only, ADR-642), runtime of sessions, work VMs and Macs, CPU
+// and memory or "not measured", the
 // time of the last measurement, the split per model and the breakdown per session and work VM; reloads, failures and
 // the cut list - and the consumption figures of a task list row ordered by one of them.
 import { act, cleanup, fireEvent, screen, waitFor } from '@testing-library/react';
@@ -64,7 +65,8 @@ describe('the tab Consumption', () => {
     expect(screen.getByTestId('consumption.value')).toHaveTextContent(
       '$2.50 (list price, subscription equivalent) – a comparison value, not charged',
     );
-    expect(screen.getByTestId('consumption.charged')).toHaveTextContent('$0.45');
+    // the charges are on the tab "Costs" only (rule E-57, ADR-642)
+    expect(screen.queryByTestId('consumption.charged')).toBeNull();
     // the USD equivalent at market prices (ADR-477 section 7): per resource, what had no price named and left out
     expect(screen.getByTestId('consumption.equivalent')).toHaveTextContent(
       '$2.62 – a comparison value at market prices, not money spent ($2.50 of it AI tokens) · vCPUs reserved in' +
@@ -91,7 +93,8 @@ describe('the tab Consumption', () => {
     expect(sessions[0]).toHaveTextContent('CPU not measured · memory not measured');
     expect(sessions[1]).toHaveTextContent('Main session 0190f000 · claude-opus-5-5 · Working · 1 h');
     expect(sessions[1]).toHaveTextContent('USD equivalent $2.12 · tokens: 6,500');
-    expect(sessions[1]).toHaveTextContent('charged $0.45 · CPU 1 min 30 s (peak 2.00 cores) · memory peak 4.0 KiB');
+    expect(sessions[1]).toHaveTextContent('CPU 1 min 30 s (peak 2.00 cores) · memory peak 4.0 KiB');
+    expect(sessions[1]).not.toHaveTextContent('charged');
     expect(screen.getByTestId('consumption.workvm')).toHaveTextContent(
       'Work VM wvm-0a1b2c3d of session 0190f000 · measured 1 min · CPU 1 min 30 s (peak 2.00 cores)',
     );

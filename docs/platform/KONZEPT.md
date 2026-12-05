@@ -1629,6 +1629,39 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   des Hubs (das Relais der VNC-Tunnel von [ADR-106](adr/106-vnc-when-a-human-is-needed.md)), je Verbindung ein
   `sshd -i` in der VM mit erzwungenem `tmux attach`, `window new` mit einer Hauptsession ohne ersten Prompt.
 
+<a id="e-57"></a>
+
+### E-57 – Jede Ansicht der Web-App gibt es genau einmal, an einem Ort; Seiten nach Kategorien und Unterkategorien
+
+- **Datum:** 2026-12-04
+- **Regel:** Harte Regel: Jede Ansicht einer Sache in der Web-App – eine Übersicht, eine Liste, eine Kennzahl, ein
+  Formular – gibt es genau einmal, an einem Ort. Wo jemand sie sonst erwarten würde, steht höchstens ein Link dorthin
+  („Zu deinen KI-Abos“), nie eine zweite Darstellung. Eine Seite zeigt nur, was zusammengehört; alles andere ist nach
+  Kategorien mit Unterkategorien geordnet (und, wo nötig, Unter-Unterkategorien). Die Aufräumarbeit ändert nur, was wo
+  und wie erreichbar ist (Navigation, Kategorien, Unterkategorien, Routen, Links), keine Funktion, kein Verhalten,
+  keine Daten, kein Design, keine Farben; alte Adressen führen an den neuen Ort. Die Regel gilt im Agent-Repository
+  allgemein: `REVIEW.md` macht ihren Bruch zum Review-Befund.
+- **Wortlaut:** „Die Web-Oberfläche von agent.dfx.sys gefällt mir überhaupt nicht. Es ist sehr viel zusammengewürfelt,
+  ganz viele Sachen stehen zusammen auf einer Webseite, die überhaupt nichts miteinander zu tun haben. Ich möchte, dass
+  du einen Task anlegst, der das komplett aufräumt. Also nur Dinge auf derselben Webseite darstellen, die wirklich auch
+  auf dieselbe Webseite gehören, sonst mit Subkategorien arbeiten. Also dass man halt eine Kategorie hat, /
+  Subkategorie oder nochmal Subkategorie geht auch. Und genau, und ich möchte, dass alles schön übersichtlich
+  dargestellt wird. Und ganz wichtig, es gibt eine harte Regel, grundsätzlich soll eine Sache immer nur einmal
+  dargestellt werden. Also eine Übersicht über bestimmte Dinge, zum Beispiel über Cloud-Abos oder so, es soll immer
+  alles nur einmal geben. Und man kann es vielleicht, wenn man es irgendwo erwarten würde, auch mal verlinken. Hey,
+  keine Ahnung, wo kann man auch mal einen Link machen, geh zu den geh zu deinen KI-Abos oder weiß Gott was. Aber
+  grundsätzlich, alles wird immer nur an einem Ort einmal dargestellt und nicht keine doppelten Sachen. Und das soll
+  auch als Regel im Agent-Repo generell erfasst werden. Genau, also keine Funktion verändern, nur die Darstellung
+  verändern, auch nicht das Design verändern, auch nicht die Farben oder so, sondern nur, was ist wo wie abgebildet.“
+- **Bezug:** verschärft die Regel vom 2026-12-02 „eine Darstellung je Information auf einer Seite“
+  ([spec/06-web.md §12.3b](spec/06-web.md#123b-one-presentation-per-piece-of-information)): nicht nur auf einer Seite,
+  sondern in der ganzen Web-App; deren Ausnahme „eine andere Seite darf dieselbe Information in ihrem Zusammenhang
+  zeigen (die Karte ‚Meine Abos‘ der Startseite und die Seite `/subscriptions`)“ entfällt. Ergänzt [E-30](#e-30) (die
+  Abos haben ihre eigene Seite): sie ist jetzt die Kategorie „KI-Abos“ und der einzige Ort der Abos.
+- **Umsetzung:** gebaut – [ADR-642](adr/642-every-view-in-one-place.md): der Navigationsbaum mit Kategorien und
+  Unterkategorien, jede verschobene oder entfernte Ansicht mit altem und neuem Ort, die Weiterleitungen der alten
+  Adressen und die Prüfung `web/tests/ui/one-place.test.tsx`.
+
 ## Teil C – Auslegungen, bis der Auftraggeber anders entscheidet
 
 **Dies sind Auslegungen, keine Entscheide des Auftraggebers.** Sie lösen Widersprüche zwischen Konzept und Regeln und

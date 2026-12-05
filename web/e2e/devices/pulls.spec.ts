@@ -16,6 +16,7 @@ import { freshUser, openChat, sendPrompt, START_STEPS } from '../helpers/tasks.t
 import { PageUser } from '../helpers/user.ts';
 import { navigateInApp } from '../helpers/onboard.ts';
 import { visit } from '../helpers/whiteboard.ts';
+import { openPage } from '../helpers/nav.ts';
 
 const REF = { repo: 'example-org/example-repo', number: 12 };
 const HEAD = 'a'.repeat(40);
@@ -47,10 +48,11 @@ async function openNav(page: Page, id: string): Promise<void> {
   if (await bar.isVisible()) {
     await bar.click();
   } else if (await more.isVisible()) {
-    await more.click();
-    await page.getByTestId(`shell.more.${id}`).click();
+    // the category "Tasks" is the bar's Tasks; its pages are its sub-navigation (ADR-642)
+    await page.getByTestId('shell.bottom.tasks').click();
+    await page.getByTestId(`shell.subnav.${id}`).click();
   } else {
-    await page.getByTestId(`shell.nav.${id}`).click();
+    await openPage(page, id);
   }
 }
 

@@ -695,7 +695,7 @@ describe("the waiting card and the model access notice in Claude Code's manner",
     await tab({ session: { state: 'failed', state_reason: 'model_access_unavailable' } });
     const notice = await screen.findByTestId('chat.model-access');
     expect(bullet(notice)).toBe(rgb(CLAUDE.warning));
-    expect(within(notice).getByTestId('chat.model-access.connect')).toHaveAttribute('href', '/settings');
+    expect(within(notice).getByTestId('chat.model-access.connect')).toHaveAttribute('href', '/subscriptions/access');
     const other = await tab({
       session: { state: 'failed', state_reason: 'model_access_unavailable' },
       task: { owner_id: 'someone' },

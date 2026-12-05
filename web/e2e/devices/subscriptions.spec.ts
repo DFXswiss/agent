@@ -27,7 +27,7 @@ test('who used how much: the person, the tokens and the estimated share per peri
 }, info) => {
   const user = await freshUser(page, baseURL!, { poolReady: 2 });
   const api = await PageUser.open(page, user.recoveryCode);
-  await page.goto('/settings');
+  await page.goto('/subscriptions/access');
   await page.getByTestId('login.submit').click();
   await page.getByTestId('claude.connect').click();
   await expect(page.getByTestId('claude.devices.select')).toHaveValue(user.device);
@@ -84,7 +84,7 @@ test('who used how much: the person, the tokens and the estimated share per peri
   // the only person used all tokens: the estimated share is the whole measured use of the window
   await expect(person.getByTestId('subusage.estimated')).toHaveText('≈ 40%');
   await expect(section.getByTestId('subusage.estimate-note')).toContainText('estimate');
-  await expect(section.getByTestId('subusage.dfx.link')).toHaveAttribute('href', '/settings#billing');
+  await expect(section.getByTestId('subusage.dfx.link')).toHaveAttribute('href', `/o/${user.org}/billing`);
   await page.screenshot({ path: info.outputPath('usage.png'), fullPage: true });
   expect(await layoutProblems(page)).toEqual([]);
   await section.getByTestId('subusage.period.week').check();
@@ -112,7 +112,7 @@ test('"net free" over time stands at the top: a line per category and provider, 
 }, info) => {
   const user = await freshUser(page, baseURL!);
   const api = await PageUser.open(page, user.recoveryCode);
-  await page.goto('/settings');
+  await page.goto('/subscriptions/access');
   await page.getByTestId('login.submit').click();
   await page.getByTestId('claude.connect').click();
   await expect(page.getByTestId('claude.devices.select')).toHaveValue(user.device);
@@ -253,7 +253,7 @@ test('"Fable": on all three levels only what is left for Fable, off no Fable inf
 }, info) => {
   const user = await freshUser(page, baseURL!);
   const api = await PageUser.open(page, user.recoveryCode);
-  await page.goto('/settings');
+  await page.goto('/subscriptions/access');
   await page.getByTestId('login.submit').click();
   await page.getByTestId('claude.connect').click();
   await expect(page.getByTestId('claude.devices.select')).toHaveValue(user.device);
@@ -352,7 +352,7 @@ test('the readings show once, in their category on three levels, sorted, with an
 }, info) => {
   const user = await freshUser(page, baseURL!);
   const api = await PageUser.open(page, user.recoveryCode);
-  await page.goto('/settings');
+  await page.goto('/subscriptions/access');
   await page.getByTestId('login.submit').click();
   await page.getByTestId('claude.connect').click();
   await expect(page.getByTestId('claude.devices.select')).toHaveValue(user.device);
@@ -378,16 +378,18 @@ test('the readings show once, in their category on three levels, sorted, with an
   ]);
   await page.goto(`/o/${user.org}`);
   await page.getByTestId('login.submit').click();
-  const card = page.getByTestId('subscriptions.card');
+  // the home page links the one place of the subscriptions (ADR-642)
+  await page.getByTestId('home.subscriptions').click();
+  const card = page.getByTestId('subscriptions.section');
   // level 1: the total – one subscription, net its product 5 hours 59 % × week 18 % = 10.6 %
-  await expect(card.getByTestId('subscriptions.provider.total')).toHaveText('1 subscription');
-  await expect(card.getByTestId('subscriptions.provider.usable')).toHaveText('usable now: 1 of 1');
-  await expect(card.getByTestId('subscriptions.provider.free')).toHaveText('net 10.6% free');
-  await expect(card.getByTestId('subscriptions.provider.bar')).toHaveAttribute('data-level', 'warn');
-  await expect(card.getByTestId('subscriptions.provider.release')).toHaveCount(0);
+  await expect(card.getByTestId('subscriptions.section.total')).toHaveText('1 subscription');
+  await expect(card.getByTestId('subscriptions.section.usable')).toHaveText('usable now: 1 of 1');
+  await expect(card.getByTestId('subscriptions.section.free')).toHaveText('net 10.6% free');
+  await expect(card.getByTestId('subscriptions.section.bar')).toHaveAttribute('data-level', 'warn');
+  await expect(card.getByTestId('subscriptions.section.release')).toHaveCount(0);
   await expect(card.getByTestId('subscriptions.account')).toHaveCount(0);
   // level 2: a click lists the subscription with its one line
-  await card.getByTestId('subscriptions.provider.toggle').click();
+  await card.getByTestId('subscriptions.section.toggle').click();
   const account = card.getByTestId('subscriptions.account');
   await expect(account).toContainText('seat-1@example.com');
   await expect(account).toHaveAttribute('data-usable', 'yes');
@@ -409,8 +411,10 @@ test('the readings show once, in their category on three levels, sorted, with an
   await expect(windows.nth(1)).toHaveAttribute('data-window', 'seven_day');
   await expect(windows.nth(1).getByTestId('subscriptions.account.window.free')).toHaveText('18% free');
   await expect(account.getByTestId('subscriptions.account.age')).toContainText('platform device');
-  await card.screenshot({ path: info.outputPath('card.png') });
-  await card.getByTestId('subscriptions.card.all').click();
+  await card.screenshot({ path: info.outputPath('category.png') });
+  // closed again: the page below starts from its first level
+  await account.getByTestId('subscriptions.account.toggle').click();
+  await card.getByTestId('subscriptions.section.toggle').click();
   await expect(page.getByTestId('subscriptions.page')).toBeVisible();
   // the switch "detailed" is gone: the clicks replace it; the table is gone: every subscription is shown once
   await expect(page.getByTestId('subscriptions.detailed')).toHaveCount(0);
@@ -434,7 +438,10 @@ test('the readings show once, in their category on three levels, sorted, with an
   // what the table showed: its status and its facts on the third level
   await expect(page.getByTestId('subscriptions.account.fact.status')).toHaveText('logged in');
   await expect(page.getByTestId('subscriptions.account.fact.use')).toHaveText('own sessions');
-  await expect(page.getByTestId('subscriptions.account.manage')).toHaveAttribute('href', '/settings#credentials');
+  await expect(page.getByTestId('subscriptions.account.manage')).toHaveAttribute(
+    'href',
+    '/subscriptions/access#settings-credentials',
+  );
   await page.getByTestId('subscriptions.sort').check();
   await page.screenshot({ path: info.outputPath('page.png'), fullPage: true });
   expect(await layoutProblems(page)).toEqual([]);

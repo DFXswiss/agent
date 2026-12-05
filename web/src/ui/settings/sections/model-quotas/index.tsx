@@ -1,11 +1,14 @@
 // Settings section "Model access and quotas" of the active organization (ADR-081 section 6, `GET
-// /v1/orgs/{org}/quotas`): first the card "My subscriptions" – its provider line is the one count of the subscriptions
-// (ADR-091 section 3b; this answer has none) –, then the user's own subscription (its windows, or honestly "not readable"), the operator's subscriptions when the organization may use
+// /v1/orgs/{org}/quotas`), on the page "Model access" of the category "AI subscriptions" (ADR-642): first the link to
+// the overview of the user's subscriptions (the own one included; until ADR-642 this section repeated the card "My
+// subscriptions" and the own subscription's windows), the last observed limit of the own subscription (shown here
+// only), then the operator's subscriptions when the organization may use
 // them (state, what is left of the binding window – `freePercent`, as on the page "My subscriptions" – or "quota not
 // readable", release), the last observed limit time of each, and whether DFX
 // access over OpenRouter is available. Read when the organization changes and on "Reload". The organization is named
 // and can be chosen in place (`ActiveOrg`, KOR-68).
 import { useCallback, useEffect, useState } from 'react';
+import { Link } from 'react-router-dom';
 import {
   type Limited,
   loadOrgQuotas,
@@ -14,7 +17,6 @@ import {
   SUBSCRIPTION_STATES,
   subscriptionShare,
 } from '../../../../core/credentials/orgQuotas';
-import { barShare } from '../../../../core/credentials/quotas';
 import { formatPercent } from '../../../../core/monitoring/units';
 import { useNow } from '../../../countdown/useNow';
 import { requestErrorCode } from '../../../../core/requests/client';
@@ -24,7 +26,6 @@ import { useI18n } from '../../../i18n';
 import { useAppEnv } from '../../../shell/context';
 import { ActiveOrg } from '../../ActiveOrg';
 import { useReason } from '../github/reason';
-import { SubscriptionsCard } from '../../../subscriptions/SubscriptionsCard';
 import { useClock } from './summary';
 import '../../../../core/i18n/lazy/model';
 
@@ -90,42 +91,26 @@ function Subscription({ row }: { readonly row: OperatorSubscription }) {
 }
 
 function Details({ quotas }: { readonly quotas: OrgQuotas }) {
-  const { t, locale } = useI18n();
-  const clock = useClock();
-  const now = useNow(false);
+  const { t } = useI18n();
   const { own, operator } = quotas;
   return (
     <>
-      {/* the one count of the subscriptions (ADR-091 section 3b): the same card as on the home page, never a second
-          figure of this answer */}
-      <SubscriptionsCard />
-      <section className="flex flex-col gap-1" data-testid="model-quotas.own">
-        <h3 className="font-semibold">{t('model.org.own')}</h3>
-        {own.bars.length > 0 && (
-          <ul className="flex flex-col gap-1" data-testid="model-quotas.own.bars">
-            {own.bars.map((bar) => (
-              <li key={bar.window} className="text-sm">
-                {bar.model === null
-                  ? t(`model.quotas.window.${bar.window}`)
-                  : t('model.quotas.window.model', { model: bar.model })}
-                : {t('model.org.free', { percent: formatPercent(barShare(bar, now), locale) })}
-                {bar.resetsAt !== null && ` · ${t('model.org.reset', { time: clock(bar.resetsAt) })}`}
-              </li>
-            ))}
-          </ul>
-        )}
-        {own.bars.length === 0 && own.unreadableSince !== null && (
-          <p className="text-sm" data-testid="model-quotas.own.unreadable">
-            {t('model.org.own.unreadable')}
-          </p>
-        )}
-        {own.bars.length === 0 && own.unreadableSince === null && (
-          <p className="text-sm text-gray-600" data-testid="model-quotas.own.none">
-            {t('model.org.own.none')}
-          </p>
-        )}
-        {own.limited !== null && <LimitLine limited={own.limited} testId="model-quotas.own.limited" />}
-      </section>
+      {/* every subscription of the user with what is left, the own one included, is on the overview of the category
+          "AI subscriptions" only (rule E-57, ADR-642): here a link to it, never a second rendering */}
+      <Link
+        to="/subscriptions"
+        className="flex min-h-11 items-center self-start underline"
+        data-testid="model-quotas.subscriptions"
+      >
+        {t('shell.link.subscriptions')}
+      </Link>
+      {/* the last observed limit of the own subscription is shown here only (the overview shows its windows) */}
+      {own.limited !== null && (
+        <section className="flex flex-col gap-1" data-testid="model-quotas.own">
+          <h3 className="font-semibold">{t('model.org.own')}</h3>
+          <LimitLine limited={own.limited} testId="model-quotas.own.limited" />
+        </section>
+      )}
       <section className="flex flex-col gap-1" data-testid="model-quotas.operator">
         <h3 className="font-semibold">{t('model.org.operator')}</h3>
         {!operator.granted && (
@@ -201,6 +186,7 @@ export function ModelQuotasSection() {
 
 export const section: SettingsSection = {
   id: 'model-quotas',
+  page: 'access',
   order: 65,
   titleKey: 'model.org.title',
   Component: ModelQuotasSection,
