@@ -568,3 +568,43 @@ def test_the_room_hint_of_a_short_device(scene: Scene) -> None:
     scene.desk.online(scene.room, ROOM)
     gate(scene.desk, False)
     assert "handover_room" not in scene.state(scene.short)  # the gate is off
+
+
+def test_the_room_hint_takes_the_inputs_of_the_handover(scene: Scene) -> None:
+    """The hint agrees with `checks.hand`: the candidates of the source's workgroups, the bookings, the largest size."""
+    world = scene.desk.scene.world
+    outside = world.device()  # an org device with room that no workgroup of S has
+    world.join(scene.desk.scene.draft, outside, wgs={})
+    scene.desk.execute("UPDATE hub.device SET owner_org = %s WHERE id = %s", scene.desk.org, outside.id)
+    scene.desk.online(outside, ROOM)
+    scene.desk.online(scene.room, SHORT)
+    assert "handover_room" not in scene.state(scene.short)  # no candidate of its workgroups has room
+    task, session = scene.session()
+    assert scene.check(session, scene.copy(task, session))[1]["target"] is None  # nor would the handover take it
+    scene.desk.online(scene.room, {**ROOM, "memory_free_mib": 16384})
+    assert "handover_room" not in scene.state(scene.short)  # no room for the largest CI size
+    scene.desk.online(scene.room, ROOM)
+    assert scene.state(scene.short)["handover_room"] is True
+    assert scene.check(session, scene.copy(task, session))[1]["target"] == scene.room.id  # 8192 of 40000 booked
+    assert "handover_room" not in scene.state(scene.short)  # the booking leaves less than the largest size
+    scene.desk.execute("UPDATE hub.ci_handover SET state = 'running'")  # it started: the booking ends
+    assert scene.state(scene.short)["handover_room"] is True
+    scene.desk.execute(
+        "INSERT INTO hub.wg_placement (wg_id, device_id, set_by, set_at) VALUES (%s, %s, %s, %s)",
+        scene.desk.wg,
+        scene.short.id,
+        scene.desk.scene.writer.id,
+        scene.now(),
+    )
+    assert "handover_room" not in scene.state(scene.short)  # the workgroup's tasks are placed on S itself
+
+
+def test_where_hint_and_decision_disagree_the_handover_is_refused(scene: Scene) -> None:
+    """A single task placed on S itself: the workgroup's hint says room, the decision for that task does not. The
+    runner backs off after the refusal (`agent_runner.ci.area.DEFER_S`)."""
+    task, session = scene.session()
+    scene.desk.execute("UPDATE hub.task SET placement_device_id = %s WHERE id = %s", scene.short.id, task)
+    assert scene.state(scene.short)["handover_room"] is True
+    sealed = scene.copy(task, session)
+    assert scene.check(session, sealed)[1] == {"target": None, "replayed": False}
+    assert not scene.exists(sealed.object_id)  # the copy goes at once

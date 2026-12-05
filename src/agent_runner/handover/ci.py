@@ -68,6 +68,9 @@ class CiHandover:
     """The checks this device handed away: handover ID -> their item of `ci_handovers_out`."""
     fresh: set[str] = field(default_factory=set)
     """Handed checks the hub has not listed yet (kept until it does)."""
+    room_epoch: int = 0
+    """How often the hint `handover_room` came on (`room`)."""
+    _hint: bool = False
 
     def line(self, text: str) -> None:
         self.env.line(f"runner.handover {text}")
@@ -130,9 +133,15 @@ class CiHandover:
         return found is not None and found["state"] == "gone" and found.get("started_at") is None
 
     def room(self) -> bool:
-        """The hub lists `handover_room`: another device would take a check now (the hint of the capacity probe)."""
+        """The hub lists `handover_room`: another device would take a check now (the hint of the capacity probe).
+        Each time the hint comes back after it was off, `room_epoch` counts up: a new hint ends the area's back-off
+        after a refused handover (`agent_runner.ci.area.DEFER_S`)."""
         desired = self.desired()
-        return self.available() and desired is not None and desired.get("handover_room") is True
+        hint = self.available() and desired is not None and desired.get("handover_room") is True
+        if hint and not self._hint:
+            self.room_epoch += 1
+        self._hint = hint
+        return hint
 
     async def cancel(self, handover: str, reason: str) -> None:
         """Forward the controller's cancel; a failure is logged (the target ends the check with its time limit)."""
@@ -151,6 +160,7 @@ class CiHandover:
 
     async def reconcile(self, desired: Mapping[str, Any], area: Any) -> None:
         """Both lists of the device state (module docstring)."""
+        self.room()  # every state counts for the hint's epoch, not only the controller's probes
         listed: dict[str, Mapping[str, Any]] = {}
         for item in _items(desired.get("ci_handovers_out")):
             if isinstance(item.get("handover_id"), str):

@@ -41,7 +41,8 @@ When the hub sends `capacity_move` and the admission would not start a check's V
 the controller's head archive through the hub to a device with room (the owner resolved here with `pull` as today);
 `result` then answers from the hub's listing (`not_found` once the target lost a started check in a restart), and
 `cancel` is forwarded. When the hub takes no handover (`target: null`, or the handover failed), `check` refuses with
-`handover_deferred` and the hub has dropped the copy: the controller keeps the check queued. A handed check that is
+`handover_deferred` and the hub has dropped the copy: the controller keeps the check queued, and `capacity` answers
+`fits: False` for that size for `DEFER_S` seconds or until the hint comes on again. A handed check that is
 `gone` without `started_at` never ran there and runs here. The device with room runs a handed check with `take` like
 a local one and reports `running` and `ended`; `cancel_handed` ends it on a forwarded cancel. The controller sets the
 commit status as today.
@@ -85,6 +86,10 @@ UNPACK_SCRIPT = 'umask 022 && mkdir -p "$1" && exec tar -xz --no-same-owner --st
 ARCHIVE = re.compile(r"[A-Za-z0-9_-]{1,120}\.tar\.gz")
 DEFERRED = "handover_deferred"
 """A check the hub would not take now: the controller keeps it queued (not `error`), ADR-631 section 8."""
+DEFER_S = 300.0
+"""After a refused handover `capacity` answers `fits: False` for that size for this long, unless the hint
+`handover_room` came on again (`CiHandover.room_epoch`): the hint may disagree with the decision for one task
+(`agent_hub.handover.target.room_hint`), and the controller asks every few seconds."""
 CHECK_ID = re.compile(r"ck-[0-9a-f]{12}")
 KEY = re.compile(r"[A-Za-z0-9._/#@-]{1,400}")
 """The controller's key of a check (repository, pull request, head, name): a second `check` with it joins."""
@@ -241,6 +246,9 @@ class Area:
     handover: Any = None
     """ADR-631 section 8: the handover of checks to a device with room (`agent_runner.handover.ci.CiHandover`); None:
     every check runs here."""
+    defer_s: float = DEFER_S
+    _deferred: dict[str, tuple[float, int]] = field(default_factory=dict)
+    """ADR-631 section 8: size -> clock and hint epoch of the last refused handover (the back-off of `capacity`)."""
     _reports: set[asyncio.Future[None]] = field(default_factory=set)
     """Reports of taken checks cancelled before they began (kept until they ran)."""
 
@@ -293,7 +301,12 @@ class Area:
             return {"fits": True}
         # ADR-631 section 8: the hub hints that another device would take the check now (`handover_room`); `check`
         # hands it over, and a refused handover leaves it queued at the controller (`DEFERRED`)
-        return {"fits": self.handover is not None and bool(self.handover.room())}
+        if self.handover is None or not self.handover.room():
+            return {"fits": False}
+        held = self._deferred.get(str(size))
+        if held is not None and self.clock() - held[0] < self.defer_s and held[1] == self.handover.room_epoch:
+            return {"fits": False}  # the hub refused this size under the same hint: no upload per tick
+        return {"fits": True}
 
     async def vms(self, _body: Mapping[str, Any]) -> Mapping[str, Any]:
         found = [vm for vm in await records.live(self.db) if vm.scope == CI_SCOPE]
@@ -368,8 +381,10 @@ class Area:
             ),
         )
         if handed is None:  # the hub has no device with room (or the handover failed): queued at the controller
+            self._deferred[found.spec.size] = (self.clock(), self.handover.room_epoch)
             self.log(f"runner.ci check_deferred check_id={found.check_id}")
             raise LinkRefused(DEFERRED)
+        self._deferred.pop(found.spec.size, None)
         return handed
 
     async def result(self, body: Mapping[str, Any]) -> Mapping[str, Any]:

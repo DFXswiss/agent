@@ -10,8 +10,9 @@ contracts/changes/ADR-631.md).
 
 - `handed_runs_out`: the runs this device handed away that ended in the last hour, with the hub's state, error code
   and result event (`agent_hub.handover.runs.listing_out`);
-- `handover_room: true` behind the gate: this device is short for a CI check and another device has room, so its
-  CI area may answer `capacity` with `fits` (`agent_hub.handover.target.room_hint`).
+- `handover_room: true` behind the gate: this device is short for a CI check and a candidate of one of its
+  workgroups has room for the largest CI size with the bookings (the inputs of `checks.hand`), so its CI area may
+  answer `capacity` with `fits` (`agent_hub.handover.target.room_hint`).
 
 Each is left out while empty, so an older runner and a device without handed work see no change.
 """
@@ -32,7 +33,7 @@ def provide(request: StateRequest) -> Mapping[str, Any]:
     away = checks.listing_out(request.connection, request.device_id)
     ended = runs.listing_out(request.connection, request.device_id, request.now)
     gate = runs.gate(request.config)
-    room = gate.enabled and target.room_hint(request.connection, request.device_id, request.now, gate.online_seconds)
+    room = gate.enabled and target.room_hint(request.connection, request.view, request.now, gate.online_seconds)
     return {
         "handed_runs": handed or OMIT,
         "ci_handovers": found or OMIT,

@@ -19,12 +19,13 @@ from agent_runner.crypto.ids import uuid7
 from agent_runner.handover import runs
 from agent_runner.handover.reconcile import handover_for, take_runs
 from agent_runner.operations import pipeline as pipeline_module
+from agent_runner.operations import results
 from agent_runner.operations.extensions import OperationContext
 from agent_runner.operations.pipeline import Pipeline
 from agent_runner.workvm import service as workvm_service
 from agent_runner.workvm import testrun as testruns_module
 
-from ..reconcile.rig import DEVICE, Rig, pid
+from ..reconcile.rig import DEVICE, Rig, pid, seal
 from ..sessions.kit import ORG, TASK, WG
 from .kit import OKit, run, setup
 from .test_duplicates import remote_result
@@ -341,6 +342,51 @@ def test_the_source_takes_exactly_the_result_the_hub_attested(rig: Rig) -> None:
         await found.pipeline.process(op.id)
         done = await found.op(op.id)
         assert (done.state, done.result) == ("succeeded", RESULT)
+
+    run(rig, body)
+
+
+def test_a_result_another_device_forged_first_withholds_nothing(rig: Rig) -> None:
+    """Another device of the workgroup writes a result for the handed run before the target does: both are kept (one
+    row per event, migration `0072_operation_result_per_event`), and the source takes the target's."""
+
+    async def body(env: Any) -> None:
+        found, ran = await handed_kit(env)
+        sid = await found.session()
+        found.hub.decisions.append({"state": "accepted", "handed_to": TARGET})
+        op = await found.run(sid, "test.run", PARAMS)
+        org = env.world.orgs[ORG]
+        lie = {"operation_id": op.id, "status": "failed", "error": {"code": "device_failed"}}
+        forged = seal(org, "fdev", "operation.result", label="f1", body=lie, ref=op.id, task=TASK)
+        async with env.pool.connection() as conn:  # kept first, as the inbox keeps a verified event
+            kept = await results.keep(
+                conn,
+                operation_id=op.id,
+                event_id=forged["header"]["id"],
+                org_id=org.org,
+                wg_id=WG,
+                author_sig="A" * 43,
+                sealed=forged,
+            )
+        assert kept
+        remote_result(found, op.id, {"operation_id": op.id, "status": "succeeded", "result": RESULT}, label="r9")
+        attested = pid(f"event/{org.label}/r9")
+        ended = {"operation_id": op.id, "state": "succeeded", "error_code": None, "result_event_id": attested}
+        found.kit.session_env.desired = {"handed_runs_out": [ended]}
+        found.pipeline._remote_refreshed.clear()
+        await found.pipeline.process(op.id)  # pulls the target's event behind the forged one
+        rows = await env.rows("SELECT event_id::text FROM runner.operation_result WHERE operation_id = %s", op.id)
+        assert sorted(row[0] for row in rows) == sorted([forged["header"]["id"], attested])
+        done = await found.op(op.id)
+        assert (done.state, done.result) == ("succeeded", RESULT)  # the attested result, not the forged one
+        assert ran == []
+        key = env.sync.storage_key
+        async with env.pool.connection() as conn:  # the stored lookup alone, without the local row
+            await conn.execute("DELETE FROM runner.operation WHERE id = %s", (op.id,))
+            mine = await results.original_outcome(conn, key, op.id, wg_id=WG, op_type="test.run", author=TARGET)
+            assert mine == results.Outcome("succeeded", result=RESULT)
+            first = await results.original_outcome(conn, key, op.id, wg_id=WG, op_type="test.run")
+            assert first is None  # without an author the first one received counts: the forger's does not open
 
     run(rig, body)
 

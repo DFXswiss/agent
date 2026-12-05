@@ -4,7 +4,10 @@
 - `keep(...)`: the inbox hands every verified `operation.result` event (any device of the workgroup; E1-E5 with the
   author device assigned to the workgroup at `lh`) to this store. The header's `ref` must name the operation of the
   body and the body must be a final result (`succeeded` with `result`, or `failed`/`rejected`/`denied`/`expired` with
-  an `error`), else it is refused (`result_invalid`). One event per operation (the first one wins).
+  an `error`), else it is refused (`result_invalid`). Every such event is kept, keyed by its event ID (migration
+  `0072_operation_result_per_event`): a result another device of the workgroup forged first for an operation never
+  withholds the one its author or the hub attests (`attested_outcome`, `original_outcome` with `author`). Where no
+  author or event is named, the first one received counts.
 - `original_outcome(conn, storage_key, operation_id, wg_id=..., op_type=...)`: the final outcome of an operation of
   the same workgroup from the local row when it ran on this device (same type; `succeeded`/`failed`), else from its
   stored `operation.result` event of that workgroup (opened into memory); None while neither is final or known.
@@ -117,9 +120,12 @@ async def original_outcome(
         found = _local(row)
         if found is not None:
             return found
+    # the first event received for the operation, or with `author` the first one that device signed: a result of
+    # another device kept before it does not hide it
     cur = await conn.execute(
-        "SELECT wg_id::text, author_sig, sealed FROM runner.operation_result WHERE operation_id = %s AND wg_id = %s",
-        (operation_id, wg_id),
+        "SELECT wg_id::text, author_sig, sealed FROM runner.operation_result WHERE operation_id = %s AND wg_id = %s"
+        " AND (%s::text IS NULL OR sealed->'header'->>'author' = %s) ORDER BY received_at, event_id LIMIT 1",
+        (operation_id, wg_id, author, author),
     )
     stored = await cur.fetchone()
     if stored is None:

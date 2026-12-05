@@ -240,7 +240,7 @@ def result_event(kit_: OKit, seq: int, label: str, body: dict[str, Any], ref: st
     kit_.env.world.add_event(WG, seq, seal(org, "rdev", "operation.result", label=label, body=body, ref=ref))
 
 
-def test_verified_result_events_are_kept_once_per_operation(rig: Rig) -> None:
+def test_verified_result_events_are_kept_per_event_and_the_first_counts(rig: Rig) -> None:
     async def body(env: Any) -> None:
         kit_ = await setup(env)
         op = uuid7()
@@ -250,7 +250,9 @@ def test_verified_result_events_are_kept_once_per_operation(rig: Rig) -> None:
         async with env.pool.connection() as conn:
             found = await results.original_outcome(conn, env.sync.storage_key, op, wg_id=WG, op_type="github.comment")
         assert found == results.Outcome("succeeded", result={"a": 1})
-        assert len(await env.rows("SELECT * FROM runner.operation_result")) == 1
+        assert len(await env.rows("SELECT * FROM runner.operation_result")) == 2  # each event, none withheld
+        await pull(env)
+        assert len(await env.rows("SELECT * FROM runner.operation_result")) == 2  # the same event again: kept once
 
     run(rig, body)
 

@@ -11,7 +11,7 @@ import tarfile
 from collections.abc import Mapping
 from pathlib import Path
 from types import SimpleNamespace
-from typing import Any
+from typing import Any, cast
 
 import pytest
 
@@ -386,6 +386,29 @@ def test_ci_handover_from_the_short_device_to_the_one_with_room(rig: Rig, tmp_pa
         assert ("POST", cancel) in ck.hub.targets
 
     run(rig, body)
+
+
+def test_the_room_hint_counts_each_time_it_comes_on() -> None:
+    """`room_epoch` ends the CI area's back-off after a refused handover (`agent_runner.ci.area.DEFER_S`): it counts a
+    hint that came on again, also when only the device state saw it, never a hint read twice."""
+
+    class Area:
+        def handed(self, _handover: str) -> bool:
+            return False
+
+    desired: dict[str, Any] = dict(MOVE)
+    handover = CiHandover(cast(Any, None), lambda: desired)
+    assert not handover.room()
+    assert handover.room_epoch == 0
+    desired["handover_room"] = True
+    assert handover.room()
+    assert handover.room()
+    assert handover.room_epoch == 1  # one hint, however often it is read
+    desired.pop("handover_room")
+    asyncio.run(handover.reconcile(desired, Area()))  # the state without the hint
+    desired["handover_room"] = True
+    asyncio.run(handover.reconcile(desired, Area()))  # and with it again, before any probe
+    assert handover.room_epoch == 2
 
 
 def test_ci_handover_failures_keep_the_check_or_end_it(rig: Rig, tmp_path: Path) -> None:

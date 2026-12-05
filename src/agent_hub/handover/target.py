@@ -31,7 +31,9 @@ from uuid import UUID
 import psycopg
 
 from agent_hub.crypto.encoding import parse_time
+from agent_hub.device.access import DeviceView
 from agent_hub.monitoring.vm_queue import queues
+from agent_hub.placement import service as placement
 from agent_hub.scheduler import load
 from agent_hub.scheduler.core import Capacity, ranked
 from agent_hub.sessions.taskstate import TaskRow
@@ -42,8 +44,9 @@ SLOW_QUEUE_SECONDS = 60
 WORK = "work"
 CI_KINDS = frozenset({WORK, "ci"})
 """The VM starts a CI check waits behind (VM-QUEUE kinds; a test run waits behind `work` only)."""
-HINT_MIB = 8192
-"""The free RAM of a device with room for the hint `handover_room` (a CI VM of size `standard`)."""
+HINT_MIB = 32768
+"""The RAM of the largest CI size (`xlarge`, `agent_runner.workvm.manager.SIZES`): a device with room for the hint
+`handover_room` takes a check of every size."""
 
 
 @dataclass(frozen=True)
@@ -71,18 +74,63 @@ def short(
     return any(entry["kind"] in kinds and parse_time(entry["since"]) < limit for entry in queue["entries"])
 
 
-def room_hint(connection: Connection, device_id: UUID, now: datetime, online_seconds: int) -> bool:
-    """`handover_room` of the device state: the device is short for a CI check (`CI_KINDS`) and another active
-    online device is not over its bound and has `HINT_MIB` free. A hint only: `checks.hand` still decides with the
-    owner's candidates and the bookings, and a refusal leaves the check queued at its controller."""
+def _source(connection: Connection, device_id: UUID | str) -> load.Source:
+    row = cast(
+        tuple[str, UUID | None],
+        connection.execute("SELECT kind, owner_org FROM hub.device WHERE id = %s", (device_id,)).fetchone(),
+    )
+    return load.Source(str(device_id), row[0], None if row[1] is None else str(row[1]))
+
+
+def _with_room(found: load.Inputs, need_mib: int) -> list[tuple[UUID, Capacity]]:
+    """The usable candidates in scheduler order whose warning is off and whose free RAM covers `need_mib` (before the
+    bookings, which `pick` reads)."""
+    return [
+        (UUID(item.device_id), item.capacity)
+        for item, _fit in ranked(found.candidates)
+        if not item.capacity.low and item.capacity.host_free_mib >= need_mib
+    ]
+
+
+def _hint_inputs(
+    connection: Connection, wg_id: str, source: load.Source, now: datetime, online_seconds: int
+) -> load.Inputs:
+    """The candidates `load.elsewhere` gives a task of the workgroup without a task of its own: the workgroup's
+    default placement as the pin (a new task takes it, `agent_hub.placement.service.for_new_task`), the source and
+    every device of another organization for an organization's own source left out, and a device assigned only
+    through the organization left out too - it needs the wrap of the task owner's credential key, which only a task
+    names (`load.with_owner`)."""
+    found = load.inputs(connection, wg_id, now, online_seconds, pin=placement.default(connection, UUID(wg_id)))
+    rest = [item for item in found.candidates if item.device_id != source.device_id and not item.org_only]
+    if source.kind == "org" and rest:
+        own = {
+            str(row[0])
+            for row in connection.execute(
+                "SELECT id FROM hub.device WHERE id = ANY(%s::uuid[]) AND kind = 'org' AND owner_org = %s",
+                ([item.device_id for item in rest], source.owner_org),
+            )
+        }
+        rest = [item for item in rest if item.device_id in own]
+    return load.Inputs(rest, found.pinned)
+
+
+def room_hint(connection: Connection, view: DeviceView, now: datetime, online_seconds: int) -> bool:
+    """`handover_room` of the device state, from the inputs of `checks.hand`: the device is short for a CI check
+    (`CI_KINDS`), and for one of the workgroups it is assigned to (`view`, in order) a candidate of `_hint_inputs`
+    still has room for the largest CI size (`HINT_MIB`) with the bookings read now (`pick`).
+
+    It differs from the decision of `checks.hand` only where a single task decides: a task placed on a device other
+    than its workgroup's default, and a device assigned through the organization that holds the owner's credential
+    key (left out here). There the runner's back-off bounds the repeats (`agent_runner.ci.area.DEFER_S`)."""
+    device_id = UUID(view.device_id)
     if not short(connection, device_id, now, kinds=CI_KINDS):
         return False
-    rows = connection.execute(
-        "SELECT d.capacity FROM hub.device d JOIN hub.device_presence p ON p.device_id = d.id WHERE d.id <> %s"
-        " AND d.state = 'active' AND p.last_heartbeat_at > %s",
-        (device_id, now - timedelta(seconds=online_seconds)),
-    ).fetchall()
-    return any(not Capacity.of(row[0]).low and Capacity.of(row[0]).host_free_mib >= HINT_MIB for row in rows)
+    source = _source(connection, device_id)
+    for _org_id, wg_id in view.assigned():
+        found = _with_room(_hint_inputs(connection, wg_id, source, now, online_seconds), HINT_MIB)
+        if pick(connection, Plan(HINT_MIB, tuple(found))) is not None:
+            return True
+    return False
 
 
 def booked_mib(connection: Connection, device_id: UUID | str) -> int:
@@ -108,25 +156,16 @@ def plan(
     """The candidates with room for the run before any booking (no lock); None when the source is not short."""
     if not short(connection, source, now, kinds=kinds):
         return None
-    row = cast(
-        tuple[str, UUID | None],
-        connection.execute("SELECT kind, owner_org FROM hub.device WHERE id = %s", (source,)).fetchone(),
-    )
     found = load.elsewhere(
         connection,
         task.wg_id,
-        load.Source(str(source), row[0], None if row[1] is None else str(row[1])),
+        _source(connection, source),
         now,
         task_id=task.id,
         owner=task.owner_id,
         online_seconds=online_seconds,
     )
-    fits = [
-        (UUID(item.device_id), item.capacity)
-        for item, _fit in ranked(found.candidates)
-        if not item.capacity.low and item.capacity.host_free_mib >= need_mib
-    ]
-    return Plan(need_mib, tuple(fits))
+    return Plan(need_mib, tuple(_with_room(found, need_mib)))
 
 
 def pick(connection: Connection, chosen: Plan | None) -> UUID | None:

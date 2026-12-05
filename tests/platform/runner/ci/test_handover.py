@@ -13,7 +13,7 @@ from typing import Any
 
 import pytest
 
-from agent_runner.ci.area import Area
+from agent_runner.ci.area import DEFER_S, Area
 from agent_runner.ci.controller import Controller
 from agent_runner.ci.link import LinkRefused
 from agent_runner.handover.objects import Owner as HandedOwner
@@ -37,6 +37,7 @@ class Handover:
         self.never: set[str] = set()
         self.taking = True
         self.hint = True
+        self.room_epoch = 1
 
     async def hand(self, owner: HandedOwner, spec: Mapping[str, Any], archive: Path, memory_mib: int) -> str | None:
         self.handed.append((owner, spec, archive.read_bytes(), memory_mib))
@@ -164,6 +165,44 @@ def test_a_refused_handover_defers_the_check_and_a_hub_without_handovers_keeps_i
     assert _run(world, body, spool=spool, handover=handover) == "passed"
 
 
+def test_when_hint_and_decision_disagree_capacity_backs_off_until_the_hint_changes_or_time_passes(
+    world: World, spool: Path
+) -> None:
+    """The hub hints `handover_room` but refuses the check of this task (its own pin, its owner's key): `capacity`
+    answers `fits: False` for that size, so the controller uploads nothing per tick, until the hint comes on again or
+    `DEFER_S` passed."""
+    handover = Handover(target=None)
+    now = [1000.0]
+
+    async def body(area: Area) -> None:
+        await _full(area)
+
+        async def fits(size: str = "standard") -> bool:
+            return bool((await area.handle("capacity", {"size": size}))["fits"])
+
+        assert await fits()  # the hint
+        with pytest.raises(LinkRefused, match="handover_deferred"):  # the decision for this task disagrees
+            await area.handle("check", request())
+        assert not await fits()  # the same hint: backed off
+        assert await fits("large")  # another size is not held
+        now[0] += DEFER_S - 1
+        assert not await fits()
+        handover.room_epoch += 1  # the hint went off and came on again
+        assert await fits()
+        with pytest.raises(LinkRefused, match="handover_deferred"):
+            await area.handle("check", request())
+        assert not await fits()
+        now[0] += DEFER_S  # bounded: the probe answers from the hint again
+        assert await fits()
+        handover.target = HANDOVER
+        check_id = (await area.handle("check", request()))["check_id"]
+        assert area.checks[check_id].handover_id == HANDOVER
+        assert await fits()  # a taken handover ends the back-off of its size
+        assert len(handover.handed) == 3
+
+    _run(world, body, spool=spool, handover=handover, clock=lambda: now[0])
+
+
 def test_a_burst_of_checks_the_hub_refuses_stays_queued_at_the_controller(world: World, tmp_path: Path) -> None:
     from .test_area import _pull_operation  # noqa: PLC0415
     from .test_controller import TASK_URL, FakeGitHub, _statuses  # noqa: PLC0415
@@ -185,8 +224,9 @@ def test_a_burst_of_checks_the_hub_refuses_stays_queued_at_the_controller(world:
         return control.metrics.deferred
 
     deferred = _run(world, body, spool=spool, handover=handover)
-    assert deferred >= 2
-    assert len(handover.handed) >= 2  # every tick asked again; nothing ran here
+    assert deferred == 6  # two checks over three ticks, each still queued
+    # one upload per size, then the back-off holds that size: no upload, audit and delete per tick
+    assert [spec["size"] for _owner, spec, _archive, _memory in handover.handed] == ["standard", "large"]
     assert all(state == "pending" for state, _description in _statuses(github, "agent/unit"))
     assert all(state == "pending" for state, _description in _statuses(github, "agent/lint"))
 
