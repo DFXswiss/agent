@@ -830,7 +830,7 @@ class Subagents:
                 continue
             if item.state == "requested" and item.session_id not in known:
                 if item.task_id not in busy and item.session_id not in self.specs:
-                    await self._orphan(item)
+                    await self.orphan(item)
             elif item.state == "stopping" and item.session_id in local_ids:
                 self.service.schedule_stop(item.session_id)
             elif (
@@ -869,7 +869,7 @@ class Subagents:
             self.remote.place(item, placed[item.session_id], known=True)
         return False
 
-    async def _orphan(self, item: Desired) -> None:
+    async def orphan(self, item: Desired) -> None:
         """A child the hub created that this device never started (its request ended before the start)."""
         async with self.env.transaction() as conn:
             created = await records.insert(

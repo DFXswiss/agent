@@ -2591,7 +2591,10 @@ A new need of sessions is checked against this rule before a VM tool is offered 
 - **A child on another device** (ADR-631 §7, only while the hub runs with `AGENT_HUB_CAPACITY_MOVE`): the hub may
   place the child on another device with room (the registration answers `child_elsewhere`). The parent's device keeps
   it as `runner.remote_child`, not as a session row, so nothing of the above reaches it there
-  (`subagents/remote.py`): the request succeeds with `{session_id}` at once; `subagent.instruct` and `subagent.stop`
+  (`subagents/remote.py`): the request succeeds with `{session_id}` once the hub lists the child started, and fails
+  (`upstream_error`, naming `agent_start_failed`) when it is listed `failed` or ended - the child's device fails a
+  placed child whose request event has not arrived after `PARAMS_WAIT_S` (600 s) with `agent_start_failed`, which also
+  ends its booking at the hub; `subagent.instruct` and `subagent.stop`
   pass the same pre-check against the child's state at the hub (`remote_children`) and are routed through the hub
   (outbox item `child_prompt`, step `routed`); an instruction succeeds once the hub lists it accepted by the child's
   device, a stop once the hub lists the child `stopping` or ended; the child's `session.output`/`session.hook` events

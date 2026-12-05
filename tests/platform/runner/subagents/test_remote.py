@@ -72,6 +72,7 @@ async def placed_elsewhere(found: SKit) -> tuple[str, str, str]:
     """A parent of this device and its child the hub placed on another device: `(parent, child, request)`."""
     parent = await found.parent()
     child = uuid7()
+    state(found, remote_children=[listed(child, parent, "agent_starting")])  # its device started it
     op = await found.subagent(
         parent, child=child, decision={"state": "accepted", "child_session_id": child, "child_elsewhere": True}
     )
@@ -678,6 +679,66 @@ def test_the_tick_waits_for_a_handed_over_instruction_and_an_older_hub_lists_no_
         await sql(env, "DELETE FROM runner.subagent_instruction WHERE child_session_id = %s", child)
         await found.controller.remote.tick()
         assert len(found.pinged) == 1
+
+    run(rig, body)
+
+
+def test_a_request_waits_for_the_start_and_fails_with_the_reason_of_a_child_that_never_started(rig: Rig) -> None:
+    async def body(env: Any) -> None:
+        found = await setup(env)
+        parent = await found.parent()
+        child, failed = uuid7(), uuid7()
+        elsewhere = {"state": "accepted", "child_session_id": child, "child_elsewhere": True}
+        # still `requested` at the hub: the request waits; the hub lists it started: it succeeds
+        state(found, remote_children=[listed(child, parent, "requested")])
+        found.env.clock.on_sleep = lambda _s: state(found, remote_children=[listed(child, parent, "agent_starting")])
+        op = await found.subagent(parent, child=child, decision=elsewhere)
+        assert (op.state, op.result) == ("succeeded", {"session_id": child})
+        # the child's device failed it (`agent_start_failed` after `PARAMS_WAIT_S`): the request fails with the reason
+        found.env.clock.on_sleep = None
+        state(found, remote_children=[listed(failed, parent, "failed")])
+        op = await found.subagent(
+            parent, child=failed, decision={"state": "accepted", "child_session_id": failed, "child_elsewhere": True}
+        )
+        assert (op.state, op.error_code) == ("failed", "upstream_error")
+        assert op.answer is not None
+        assert op.answer["error"]["message"] == remote.START_FAILED
+        assert any(f"remote start_failed child_session_id={failed} state=failed" in line for line in found.lines)
+        # an end the reconcile recorded (the hub no longer lists it) fails it as well
+        gone = uuid7()
+        state(found)
+        found.env.clock.on_sleep = lambda _s: asyncio.ensure_future(
+            sql(env, "UPDATE runner.remote_child SET state = 'stopped', ended_at = now() WHERE session_id = %s", gone)
+        )
+        op = await found.subagent(
+            parent, child=gone, decision={"state": "accepted", "child_session_id": gone, "child_elsewhere": True}
+        )
+        found.env.clock.on_sleep = None
+        assert (op.state, op.error_code) == ("failed", "upstream_error")
+
+    run(rig, body)
+
+
+def test_a_placed_child_whose_request_never_arrives_fails_after_the_bound(rig: Rig) -> None:
+    async def body(env: Any) -> None:
+        found = await setup(env)
+        child, request = uuid7(), uuid7()
+        prompts = [{"operation_id": request, "params_event_id": uuid7(), "triggered_by": None}]
+        wanted = placed_state(found, child, prompts)
+        await found.controller.reconcile(wanted, Book())
+        await asyncio.wait([found.controller.remote.placing[child]])
+        found.env.clock.now += remote.PARAMS_WAIT_S - 1
+        await found.controller.reconcile(wanted, Book())
+        await asyncio.wait([found.controller.remote.placing[child]])
+        assert await env.rows("SELECT id FROM runner.session WHERE id = %s", child) == []
+        found.env.clock.now += 1
+        await found.controller.reconcile(wanted, Book())
+        await asyncio.wait([found.controller.remote.placing[child]])
+        # failed like a child this device never started: the hub releases the booking and fails the parent's request
+        assert ("failed", "agent_start_failed") in await found.ops.kit.transitions(child)
+        assert any(f"remote request_missing child_session_id={child}" in line for line in found.lines)
+        assert child not in found.controller.remote.waiting
+        assert await routed(found) == []
 
     run(rig, body)
 

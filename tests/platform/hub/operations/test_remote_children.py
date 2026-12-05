@@ -434,6 +434,39 @@ def test_the_hub_never_cuts_a_waiting_turn_of_a_remote_child(ops: Ops, moving: N
     assert "release" not in listed[child]
 
 
+def test_a_child_its_device_never_started_releases_its_booking_and_is_listed_failed(ops: Ops, moving: None) -> None:
+    """The child's device fails a placed child whose request never arrived (`agent_start_failed`): the booking ends,
+    and the parent's device sees the end (and fails its request with it)."""
+    _task, parent, _request, child = _remote_child(ops)
+    other = ops.scene.other_device
+    with ops.hub.pool.connection() as connection:
+        assert placement.booked_mib(connection, other.id) == placement.CHILD_MIB
+    seq = ops.outbox.position(other) + 1
+    assert ops.outbox.statuses(ops.outbox.transition(seq, child, "failed", "agent_start_failed"), device=other) == [
+        (seq, "ok", None)
+    ]
+    with ops.hub.pool.connection() as connection:
+        assert placement.booked_mib(connection, other.id) == 0
+        assert remote.busy(connection, ops.scene.sessions[parent][0]) is None
+    assert _state(ops, ops.device)["remote_children"] == [
+        {"session_id": child, "parent_session_id": parent, "state": "failed"}
+    ]
+
+
+def test_a_child_prompt_is_never_a_prompt_of_a_main_session(ops: Ops, moving: None) -> None:
+    """The instruction travels in the parent's `operation.params`, never as a `prompt` event: `task_prompts` (the
+    routing of `pending_prompts`) never sees it, on either device."""
+    _task, parent, request, child = _remote_child(ops)
+    other = ops.scene.other_device
+    _route(ops, request, child, "accepted", other)
+    instruct = ops.decide(parent, "subagent.instruct")[0]
+    _route(ops, instruct, child)
+    for device in (ops.device, other):
+        state = _state(ops, device)
+        assert state["pending_prompts"] == []
+        assert all(instruct not in ids for ids in state["delivered_prompt_event_ids"].values())
+
+
 def test_the_booking_hook_counts_only_children_of_other_devices(ops: Ops, moving: None) -> None:
     _task, _parent, _request, child = _remote_child(ops)
     with ops.hub.pool.connection() as connection:

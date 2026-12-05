@@ -79,7 +79,16 @@ FRESH_S = 60.0
 """A child the hub does not list yet is not taken for ended within this time of its record (a stale desired state)."""
 KEEP_PARAMS = timedelta(days=1)
 """Kept `operation.params` events of other devices are dropped after this time."""
+PARAMS_WAIT_S = 600.0
+"""How long the device of a child placed for a parent on another device waits for the parent's `operation.params` of
+the request (the inbox normally has it within seconds; 600 s is the hub's own bound for a session that does not move,
+`agent_hub.failover.watchdog`): then it fails the child `agent_start_failed` (`ORPHAN_REASON`), which releases the
+hub's booking and fails the parent's `subagent.request`."""
 NOT_CHILD = "The session is no running subagent of this session."
+START_FAILED = (
+    "The subagent could not start on the device it was placed on (agent_start_failed: its instruction did not reach"
+    " that device in time, or its start failed there)."
+)
 ENDED = "The subagent ended before it received the instruction."
 COLUMNS = (
     "session_id::text AS session_id, parent_id::text AS parent_id, task_id::text AS task_id, org_id::text AS org_id,"
@@ -295,6 +304,8 @@ class Remote:
         self.placing: dict[str, asyncio.Task[None]] = {}
         """The starts and hand-overs of children placed here under way, one per child."""
         self.pinged: set[str] = set()
+        self.waiting: dict[str, float] = {}
+        """When this device first saw a placed child whose request it could not take yet (`PARAMS_WAIT_S`)."""
 
     def line(self, text: str) -> None:
         self.c.line(f"remote {text}")
@@ -307,10 +318,22 @@ class Remote:
     # -- the parent's device --------------------------------------------------------------------------------------
 
     async def start(self, ctx: OperationContext, child: RemoteChild) -> dict[str, Any]:
-        """`subagent.request` of a child the hub placed elsewhere: its first instruction, the result at once."""
+        """`subagent.request` of a child the hub placed elsewhere: its first instruction; the result once the hub lists
+        the child started (any state but `requested`), as a local start answers once the start ran. A child whose
+        device failed it (`failed`, e.g. `agent_start_failed` after `PARAMS_WAIT_S`) or that ended fails the request."""
         await self.c.turns.record_request(ctx.operation, child.session_id, child.parent_id)
         self.line(f"placed child_session_id={child.session_id} parent_session_id={child.parent_id}")
-        return {"session_id": child.session_id}
+        while True:
+            entry = listing(self.env.desired).get(child.session_id)
+            state = None if entry is None else entry.get("state")
+            if state is None or state == "requested":
+                state = (await self._current(child.session_id)).state  # an end the reconcile recorded
+            if state in FINAL or state == "stopping":
+                self.line(f"start_failed child_session_id={child.session_id} state={state}")
+                raise OperationFailed("upstream_error", message=START_FAILED)
+            if state != "requested":
+                return {"session_id": child.session_id}
+            await self.c.sleep(WAIT_S)
 
     def _own(self, child: RemoteChild, parent: Any) -> None:
         if child.parent_id != parent.id or child.task_id != parent.task_id or child.state in ENDING:
@@ -468,7 +491,9 @@ class Remote:
                 conn, self.env.storage_key, first, child_id=item.session_id, parent_id=parent_id
             )  # fmt: skip
         if first is None or found is None or found["type"] != REQUEST:
+            await self._overdue(item)
             return
+        self.waiting.pop(item.session_id, None)
         desired = item
         model = found.get("model_id")
         if isinstance(model, str) and model:
@@ -506,6 +531,18 @@ class Remote:
         await self._route(first.operation_id, item.session_id, ACCEPTED)
         self.line(f"started child_session_id={item.session_id} parent_session_id={item.parent_session_id}")
         self.c.wake()
+
+    async def _overdue(self, item: Desired) -> None:
+        """A listed child whose request this device cannot take (not arrived, or not its parent's): after
+        `PARAMS_WAIT_S` since it first saw the child it fails it like a child it never started (`agent_start_failed`,
+        `controller.Subagents.orphan`), so nothing hangs: the hub releases the booking and the parent's request
+        fails."""
+        seen = self.waiting.setdefault(item.session_id, self.env.clock())
+        if self.env.clock() - seen < PARAMS_WAIT_S:
+            return
+        self.waiting.pop(item.session_id, None)
+        self.line(f"request_missing child_session_id={item.session_id} waited_s={PARAMS_WAIT_S:g}")
+        await self.c.orphan(item)
 
     async def _deliver(self, item: Desired, prompts: list[ChildPrompt]) -> None:
         parent_id = cast(str, item.parent_session_id)
