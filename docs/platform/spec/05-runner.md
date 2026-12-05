@@ -1638,7 +1638,9 @@ null only for such a session resolved before the label was stored. Deltas of dif
 - What became of them (`contexts.outcomes`, HOT-53, runner migration `0054_pull_outcomes`): every 300 s the device
   reads the state of the pull requests whose task is not completed - a merged or closed one never again, an open one at
   most every 15 minutes and 20 per round, never while a session of its task works - with the identity the task's
-  operations would use (ADR-078), and reports the ended ones to `POST /v1/device/pr-outcomes`; the hub's answer per
+  operations would use (ADR-078) - only while the person it acts for still writes in the session's workgroup
+  (`credentials.acting.still_acting`; else that read is skipped as `actor_gone`) -, and reports the ended ones to
+  `POST /v1/device/pr-outcomes`; the hub's answer per
   task (`runner.pr_outcome.task_state`) ends the reports of a completed or closed task. The first rounds after the
   update reach every pull request the device ever registered (the one-time catch-up).
 
@@ -1972,9 +1974,17 @@ cause,blocker}` (08-monitoring.md section 3), alert after 30 minutes.
   `turn_actor` then); the prompt is stored with that person (`runner.platform_prompt`) before it is handed to the
   guest, and its `prompt_accepted` makes that person the acting user of the continued turn (once, only for that
   session), so `github.*` and every other personal action after the continuation acts as before - also after a
-  restart of the daemon. A turn without acting user stays without one. The sender line stays the platform's
+  restart of the daemon. A turn without acting user stays without one. The person is remembered from an earlier turn,
+  so it is checked again when the continuation is stored (`credentials.acting.still_acting`, ADR-070, ADR-089): only a
+  person whom the verified log still gives `wg:write` on the session's workgroup - or a support person while the
+  workgroup is released to support with `write` (ADR-096) - is kept; anybody else is stored as nobody (NULL), so the
+  continued turn uses no personal connection. The same check applies to the branch keeper's notice and its rounds,
+  the moved-target check and the read of a pull request's outcome (`contexts.outcomes`; all three use no personal
+  connection then), and to the person who chose a working mode: its driver holds the mode - no step, no operation, no
+  wake - until the hub switches it off (`chooser_left`). The sender line stays the platform's
   (`agent.dfx.swiss instruction from: the platform (not a person): …`). The outbox audit `session.continued`
-  `{cause: credit|model, continuation_id, triggered_by}` names the person taken over (null: none);
+  `{cause: credit|model, continuation_id, triggered_by}` names the person the continued turn acts for after that
+  check (null: none);
   `continuation_id` is the ID of the continuation prompt (HOT-41: no audit detail key names a prompt).
 - **Refused access** (HOT-26, ADR-092 §5, `model/revocation.py`). A gateway `usage` record with status `401` of a main
   session on a `subscription` access (own or operator pool) marks the session refused – in the daemon's memory: time,
@@ -2549,7 +2559,8 @@ A new need of sessions is checked against this rule before a VM tool is offered 
 - **Whose sign-in** (`dfxdebug.access`, pre-check and again at the execution): the task owner's `dfx_debug` record
   (the device route `/v1/device/credentials/{owner}/dfx_debug`, cached like every record), only when the person whose
   instruction started the turn is the task owner (`rights_denied` otherwise, also without an acting user; a
-  continuation the platform writes for an interrupted turn acts for the person of that turn, HOT-28), the record
+  continuation the platform writes for an interrupted turn acts for the person of that turn while that person still
+  writes in the session's workgroup, HOT-28 and `credentials.acting.still_acting`), the record
   verifies and opens (`not_found`: no record or one that does not verify or open names
   `agent-platform credentials set-dfx-debug`, a record whose `CK` this device does not hold names a device that holds
   it), its **sealed** `use.wgs` names the session's workgroup and the owner has explicit `read`/`write` access there

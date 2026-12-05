@@ -84,7 +84,10 @@ Findings of 2026-12-01 for #320 (task branch `ad5f2026-orchestrator-hosted`):
   fork) whose task still has a live main session. A base tip seen before costs one ref read.
 - It acts only while that session is `idle` or `suspended`, never during a turn, with the identity the task's
   operations would use for the person of the session's last turn (ADR-078 resolution, the acting user of HOT-28's
-  continuations), within the workgroup's repository list and never on a protected branch.
+  continuations), within the workgroup's repository list and never on a protected branch. That person counts only
+  while the device's verified log still gives them `wg:write` on the session's workgroup
+  (`credentials.acting.still_acting`); otherwise the round does nothing (`actor_gone`) and no personal connection is
+  used.
 - The merge is computed as `github.merge_base` computes it, from the three trees and the contents of the files both
   sides changed only.
   - **Conflicts**: the task is told at once, with the list of conflicting files (up to 50 named).
@@ -96,7 +99,8 @@ Findings of 2026-12-01 for #320 (task branch `ad5f2026-orchestrator-hosted`):
     over it; the task is told to merge once its work is pushed.
 - The notice is a platform prompt with its own sender line (`speaker.PLATFORM_BRANCH`: the platform, not a person, a
   notice and no new instruction), stored with the person of the last turn (cause `branch`, runner migration
-  `0048_branch_keeper`) like the continuations; a suspended session is resumed for it.
+  `0048_branch_keeper`) like the continuations - with nobody when that person no longer writes in the workgroup; a
+  suspended session is resumed for it.
 - Every base tip is one action and one notice per session and pull request (`runner.branch_keeper`).
 - The keeper's merge commit is not signed: it carries the base's commits and no change of the task (beyond the
   renumbering of the branch's own migrations of ADR-386 section 3).
