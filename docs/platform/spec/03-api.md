@@ -461,8 +461,10 @@ a placement on another device writes the audit row `task.moved {from_device, to_
 the released one) and starts the cooldown. At most one next session per release; none on a closed task or after a
 person's "Stop". Without a carried prompt no session is created: the end writes `task.moved` with the stored target
 already (when one is stored), the task shows `idle`, and its next follow-up creates the new main session as after any
-end by the device (`resume_from`), placed like the end would have placed it (the stored target first) and continuing
-the move; it writes `task.moved` only when it lands on another device than the row named.
+end by the device (`resume_from`), placed like the end would have placed it (the stored target first, for a limited
+time after the end - about one `MOVE_COOLDOWN`, the rule of implementation step 3 -, then by the scheduler as any
+follow-up, also back on the source device) and continuing the move; it writes `task.moved` only when it lands on
+another device than the row named and than the source.
 
 #### 4.6.4 Shared sessions: sender, triggered by, queue (KOR-46, ADR-083)
 

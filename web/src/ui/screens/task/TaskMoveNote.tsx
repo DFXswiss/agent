@@ -5,8 +5,9 @@
 // (`core/sessions/moves.ts`) when the task opens, when the task or its main session changes state and after a
 // reconnect, as the model switch line reads its row. The row names the released session: the note shows right after
 // its end, also when the end created no next session (the session is still the task's current main session, the
-// target the stored one), and stays while the next main session runs (`movedHere`). A main session that repeats a cut turn (`failover_of` with `cut` on its row, `core/sessions/failover.ts`)
-// whose audit row cannot be read gets the same note without the device names; `DeviceFailureNotice` shows no device
+// target the stored one), and stays while the next main session runs on the row's target (`movedHere`; a follow-up the
+// scheduler placed elsewhere, even back on the source device, shows none). A main session that repeats a cut turn
+// (`failover_of` with `cut` on its row, `core/sessions/failover.ts`) whose audit row cannot be read gets the same note without the device names; `DeviceFailureNotice` shows no device
 // failure for it. Nothing is shown without a move.
 import { useEffect, useState } from 'react';
 import { deviceFailure } from '../../../core/sessions/failover';
@@ -41,7 +42,8 @@ export function TaskMoveNote({ row }: { readonly row: TaskRow }) {
     };
   }, [app, row.org_id, row.task_id, row.state_at, sessionState, round]);
   const failure = deviceFailure(entry);
-  const move = found !== null && movedHere(found, main, previous, failure?.failoverOf ?? null) ? found : null;
+  const device = entry?.row.device_id ?? null;
+  const move = found !== null && movedHere(found, main, previous, failure?.failoverOf ?? null, device) ? found : null;
   if (move !== null)
     return (
       <p

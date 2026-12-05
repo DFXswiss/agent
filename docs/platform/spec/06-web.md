@@ -834,8 +834,9 @@ newest audit row `task.moved {from_device, to_device, reason, cut}` of the task 
 `GET /v1/orgs/{org}/audit?action=task.moved&task=` like the model switch line, §5.1c: when the page opens, when the
 task or its main session changes state and after a reconnect; a row outside the contract is left out). The row names
 the released session; the note is shown while that session is the task's current main session (right after its end,
-also when the end created no next session), the main session right before the current one, or the session the
-current one continues after a cut (`failover_of`) - `movedHere` -, as a muted line (`role="status"`, `data-reason`, `data-cut`) with
+also when the end created no next session), or the session the current one continues after a cut (`failover_of`), or
+the main session right before the current one - then only while the current one runs on the row's `to_device`
+(`movedHere`) -, as a muted line (`role="status"`, `data-reason`, `data-cut`) with
 both devices named as the page names devices (`useDeviceNames`, the header's placement):
 
 | Row | Shown (en / de) |
@@ -847,8 +848,12 @@ both devices named as the page names devices (`useDeviceNames`, the header's pla
 Nothing is shown without a move. The hub writes `task.moved` at the end of every released session (03-api.md §4.6.3):
 when the end creates the next session, with the device it was placed on; when no prompt waited and the end creates
 none, with the stored target - so the note shows right after that end, while the ended session is still the task's
-main session, and stays when the next follow-up starts the new main session there. The error catalog has `device_short` ("Moved to a device with room";
-session end reason, operation error code).
+main session. The next follow-up prefers the stored target only for a limited time after that end (the hub's rule,
+implementation step 3, bounds it to about one `MOVE_COOLDOWN`); afterwards, or when the target has no room, the
+scheduler places it as any follow-up, also back on the source device. The note therefore stays with the new main
+session only while it runs on the row's `to_device`; on another device it is not shown, since the task did not move
+there by this row. The error catalog has `device_short` ("Moved to a device with room"; session end reason, operation
+error code).
 
 ### 5.1c Model switch line (task page, KOR-50, [ADR-081](../adr/081-model-access-fallback-and-dfx-access-on-own-hardware.md) §5)
 

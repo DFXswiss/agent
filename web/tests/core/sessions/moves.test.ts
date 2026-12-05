@@ -54,14 +54,18 @@ describe('task moves', () => {
     expect(previousMain(sessions, TASK, null)).toBeNull();
   });
 
-  it('belongs to the current main session, the one before it or the one it continues after a cut', () => {
+  it('belongs to the current main session, the one before it on the target or the one it continues after a cut', () => {
     const move = taskMove(moveRow(1))!;
-    expect(movedHere(move, SESSION, null, null)).toBe(true);
-    expect(movedHere(move, 'next', SESSION, null)).toBe(true);
-    expect(movedHere(move, 'next', null, SESSION)).toBe(true);
-    expect(movedHere(move, 'later', 'next', null)).toBe(false);
-    expect(movedHere(move, null, SESSION, SESSION)).toBe(false);
-    expect(movedHere({ ...move, sessionId: null }, SESSION, null, null)).toBe(false);
+    expect(movedHere(move, SESSION, null, null, FROM)).toBe(true);
+    expect(movedHere(move, 'next', SESSION, null, TO)).toBe(true);
+    // a follow-up the scheduler placed elsewhere - back on the source device, or on a third one, or not yet placed
+    expect(movedHere(move, 'next', SESSION, null, FROM)).toBe(false);
+    expect(movedHere(move, 'next', SESSION, null, '0190f000-0000-7000-8000-0000000000d3')).toBe(false);
+    expect(movedHere(move, 'next', SESSION, null, null)).toBe(false);
+    expect(movedHere(move, 'next', null, SESSION, null)).toBe(true);
+    expect(movedHere(move, 'later', 'next', null, TO)).toBe(false);
+    expect(movedHere(move, null, SESSION, SESSION, TO)).toBe(false);
+    expect(movedHere({ ...move, sessionId: null }, SESSION, null, null, TO)).toBe(false);
   });
 
   it('loads the newest move of the task from the audit, or none', async () => {

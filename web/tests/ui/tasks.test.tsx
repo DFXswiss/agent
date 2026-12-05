@@ -1068,6 +1068,28 @@ describe('task page', () => {
     await waitFor(() => expect(screen.queryByTestId('task.move')).toBeNull());
   });
 
+  it('drops the move note when the follow-up after an end without a next session went back to the source', async () => {
+    const t = await taskWorld();
+    const released = '0190f000-0000-7000-8000-0000000000a1';
+    const followUp = '0190f000-0000-7000-8000-0000000000a2';
+    const row = taskRow(t, { state: 'idle', main_session_id: released }) as TaskRow;
+    putTasks(t.store, [row]);
+    // the end created no next session: the row names the released session and the stored target
+    t.client.on(`GET /v1/orgs/${t.org}/audit`, () => ({ rows: [moveRow(1, {}, MOVE_ACTION, released)], next_before: null }));
+    const ended = { session_id: released, state: 'stopped', state_reason: 'device_short', device_id: FROM };
+    putSession(t.store, sessionRow(t, ended) as never, [], 0);
+    mount(t, [{ path: '/o/:org/t/:task', element: <TaskScreen /> }], `/o/${t.org}/t/${row.task_id}?tab=chat`);
+    expect(await screen.findByTestId('task.move')).toHaveAttribute('data-to', TO);
+    // the next follow-up: the scheduler placed it back on the source device, so it did not move
+    const back = { session_id: followUp, state: 'working', device_id: FROM, created_at: '2026-11-21T13:00:00.000Z' };
+    act(() => putSession(t.store, sessionRow(t, back) as never, [], 0));
+    act(() => putTasks(t.store, [{ ...row, state: 'working', main_session_id: followUp }]));
+    await waitFor(() => expect(screen.queryByTestId('task.move')).toBeNull());
+    // the same follow-up on the target shows it again
+    act(() => putSession(t.store, sessionRow(t, { ...back, state: 'idle', device_id: TO }) as never, [], 0));
+    await waitFor(() => expect(screen.getByTestId('task.move')).toHaveAttribute('data-from', FROM));
+  });
+
   it('notes a repeated cut turn without device names when the audit cannot be read (ADR-631)', async () => {
     const t = await taskWorld();
     const row = taskRow(t, { state: 'working' }) as TaskRow;

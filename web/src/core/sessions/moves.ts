@@ -51,17 +51,22 @@ export function previousMain(sessions: TasksState['sessions'], task: string, mai
   return at > 0 ? mains[at - 1]! : null;
 }
 
-/** Whether the move belongs to the task's current main session `main`: the row names the released session, which is
- *  `main` itself while its end created no next session, else the main session right before it (`previous`) or the
- *  session `main` continues after a cut (`failoverOf`). */
+/** Whether the move belongs to the task's current main session `main` on `mainDevice`: the row names the released
+ *  session, which is `main` itself while its end created no next session, or the session `main` continues after a cut
+ *  (`failoverOf`), or the main session right before it (`previous`) - then only while `main` runs on the row's target:
+ *  a follow-up after an end without a next session prefers the stored target only for a while, and the scheduler may
+ *  place it elsewhere, even back on the source device. */
 export function movedHere(
   move: TaskMove,
   main: string | null,
   previous: string | null,
   failoverOf: string | null,
+  mainDevice: string | null,
 ): boolean {
   const released = move.sessionId;
-  return released !== null && main !== null && [main, previous, failoverOf].includes(released);
+  if (released === null || main === null) return false;
+  if (released === main || released === failoverOf) return true;
+  return released === previous && mainDevice === move.toDevice;
 }
 
 /** The task's newest move, null when it has none. */
