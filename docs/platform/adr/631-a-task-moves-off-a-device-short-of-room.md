@@ -611,10 +611,11 @@ open, it is recorded here; the sections above stay as accepted.
    while the hub sends `capacity_move` and only for a session it released or cut itself, through a durable mark
    written with the `stopping` transition, so a restart keeps it. A refused operation ends `upstream_error` with the
    message that the task is moving; a refused work VM call gets the tool error `unavailable`. Any other `stopping`
-   session behaves as before. When the hub stops sending `capacity_move`, the device drops its marks: a cut session
-   still `stopping` after the switch is turned off and the runner restarted is no longer refused. This narrow window
-   exists only when a person turns the switch off during a cut. The withdrawn `workvm.request` or `browser.open` of a
-   cut ends `device_short`; a guest whose image predates this change gets `upstream_error` with the same message.
+   session behaves as before. When the hub stops sending `capacity_move`, the device drops only the marks of sessions
+   that are no longer `stopping`, so a cut session stays refused until it has ended, also after a restart. The end of
+   a released or cut session names `device_short`, `cut` and `prompt_event_id` whoever stops it, read from the same
+   mark. The withdrawn `workvm.request` or `browser.open` of a cut ends `device_short`; a guest whose image predates
+   this change gets `upstream_error` with the same message.
 4. **The follow-up after a move without a next session (section 4).** Within `MOVE_COOLDOWN` (30 minutes) of the
    released session's end, a follow-up still counts as part of the move: it goes to the stored target first, else the
    next device with room, else the scheduler. Later the scheduler places it as before. `task.moved` is written at the
@@ -648,9 +649,9 @@ open, it is recorded here; the sections above stay as accepted.
      `POST /v1/device/ci-handovers/room` before it uploads anything; a refused check backs off per size. A check that
      the target never started may run on the source after all; one that started is never repeated (D-14). For a CI
      check, short counts waiting `ci` starts as well as `work` starts, because both use one admission.
-7. **The note on the task page (section 9).** The note shows while the released session, the main session right
-   before the current one, or the session a cut turn is repeated in is current; through the session before, only
-   while the current main session runs on the row's target device. After a later session, or when the follow-up runs
-   on another device, no note is shown.
+7. **The note on the task page (section 9).** The note shows while the session the newest `task.moved` row names (the
+   released one) is the current main session, is the session the current one repeats a cut turn from, or is the main
+   session right before the current one - then only while the current one runs on the row's target device. After a
+   later session, or when the follow-up runs on another device, no note is shown.
 8. **Migrations.** Until IDs replace numbers (ADR-504), the later merge of the stack renumbers a migration that
    collides (decided 2026-12-05 by the person instructing the task).
