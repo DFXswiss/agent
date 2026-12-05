@@ -181,6 +181,13 @@ DUPLICATE_POLL_S = 1.0
 TEST_RUN = "test.run"
 REMOTE_PULL_S = 30.0
 """How often a run handed to another device pulls the inbox for its result (ADR-631 section 8, `_remote`)."""
+HubState = Callable[[Operation], Awaitable[str | None]]
+"""The state the hub registered for an operation, None when unknown."""
+HUB_ENDED = {
+    "expired": ("timeout", "The hub expired the run before the device it was handed to started it."),
+    "failed": ("device_failed", "The device the run was handed to failed; the hub ended the run."),
+}
+"""A handed run the hub ended itself, without a result of its target: the code and message of its end here."""
 CopyFor = Callable[[Operation, LocalSession, Mapping[str, Any]], Awaitable[dict[str, Any] | None]]
 """The workspace copy of a `test.run` for a device with room (`handover.runs.copy_for`), None: it runs here."""
 ANSWER_ATTEMPTS = 3
@@ -314,6 +321,7 @@ class Pipeline:
         sleep: Callable[[float], Awaitable[None]] = asyncio.sleep,
         random: Callable[[], float] = _random.random,
         copy_for: CopyFor | None = None,
+        hub_state: HubState | None = None,
     ) -> None:
         self.env = env
         self.sealer = sealer
@@ -332,6 +340,8 @@ class Pipeline:
         self.notify = notify
         self.refresh = refresh
         self.copy_for = copy_for
+        self.hub_state = hub_state
+        """ADR-631 section 8: the hub's state of a handed run (`queries.device_api.operation_state`)."""
         """ADR-631 section 8: the workspace copy of a `test.run` handed to a device with room (`handover.runs`)."""
         self._remote_refreshed: dict[str, float] = {}
         """Operation ID -> pipeline clock of the last inbox pull for a handed run's result (`_remote`)."""
@@ -1204,6 +1214,13 @@ class Pipeline:
             except Exception as exc:
                 self.line(f"refresh_failed operation_id={op.id} error={type(exc).__name__}")
             outcome = await self._remote_outcome(op)
+            ended = None if outcome is not None or self.hub_state is None else await self.hub_state(op)
+            if ended in HUB_ENDED:
+                code, message = HUB_ENDED[ended]
+                error = {"code": code, "retryable": True, "message": message}
+                ended_answer = {"operation_id": op.id, "status": "failed", "error": error}
+                self._remote_refreshed.pop(op.id, None)
+                return await self._final(op, "failed", ended_answer, error_code=code, retryable=True, event=False)
         if outcome is None:
             if op.age < handed_runs.wait_limit(op):
                 return op
@@ -1433,6 +1450,11 @@ def pipeline_for(context: Any) -> Pipeline | None:
             params=params,
         )
 
+    async def hub_state(op: Operation) -> str | None:
+        from agent_runner.queries import device_api  # noqa: PLC0415 - the queries import the pipeline's areas
+
+        return await device_api.operation_state(context, op.task_id, op.id)
+
     built = Pipeline(
         service.env,
         client=sync.client,
@@ -1443,5 +1465,6 @@ def pipeline_for(context: Any) -> Pipeline | None:
         refresh=refresh,
         sleep=context.host.sleep,
         copy_for=copy_for,
+        hub_state=hub_state,
     )
     return install(context, built)

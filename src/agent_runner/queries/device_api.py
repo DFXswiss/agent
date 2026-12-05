@@ -241,6 +241,22 @@ async def task(context: Any, scope: ReadScope, task_id: str) -> TaskDetail | Non
     )
 
 
+async def operation_state(context: Any, task_id: str, operation_id: str) -> str | None:
+    """The state the hub registered for an operation of the task (the same `GET /v1/device/tasks/{task}`; a run handed
+    to another device, ADR-631 section 8, ends when the hub ended it). Not a read of a session. None when the hub is
+    not reached, refuses, or names no such operation in the contract's form."""
+    try:
+        answer = await _get(context, f"/v1/device/tasks/{quote(task_id)}")
+    except ReadRefused:
+        return None
+    operations = None if answer is None else answer.get("operations")
+    for value in operations if isinstance(operations, list) else []:
+        row = _operation(value)
+        if row is not None and row["id"] == operation_id:
+            return str(row["state"])
+    return None
+
+
 async def succeeded_operations(context: Any, task_id: str, types: Collection[str]) -> list[Attested]:
     """The task's succeeded operations of `types` with their result event, as the hub registered them (the same
     `GET /v1/device/tasks/{task}`; `results.task_commits` uses them to attribute the commits a session made on another

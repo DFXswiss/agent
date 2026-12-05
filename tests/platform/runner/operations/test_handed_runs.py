@@ -9,15 +9,21 @@ session. Restarts never repeat a run. The copy itself (files, modes, the workgro
 
 from __future__ import annotations
 
+import asyncio
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any, cast
 
+import pytest
+
 from agent_runner.crypto.ids import uuid7
 from agent_runner.handover import runs
 from agent_runner.handover.reconcile import handover_for, take_runs
+from agent_runner.operations import pipeline as pipeline_module
 from agent_runner.operations.extensions import OperationContext
 from agent_runner.operations.pipeline import Pipeline
+from agent_runner.workvm import service as workvm_service
+from agent_runner.workvm import testrun as testruns_module
 
 from ..reconcile.rig import DEVICE, Rig, pid
 from ..sessions.kit import ORG, TASK, WG
@@ -219,7 +225,9 @@ def test_a_restart_of_the_target_ends_the_run_failed_and_never_repeats_it(rig: R
     run(rig, body)
 
 
-def test_the_reconcile_step_takes_handed_runs_and_builds_one_handover(rig: Rig, tmp_path: Path) -> None:
+def test_the_reconcile_step_takes_handed_runs_and_builds_one_handover(
+    rig: Rig, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     async def body(env: Any) -> None:
         await setup(env)
         context = env.context
@@ -251,5 +259,121 @@ def test_the_reconcile_step_takes_handed_runs_and_builds_one_handover(rig: Rig, 
                 await conn.execute("SELECT state FROM runner.operation WHERE id = %s", (operation,))
             ).fetchone()
         assert row == ("accepted",)
+        async with env.pool.connection() as conn:
+            await conn.execute("UPDATE runner.operation SET state = 'executing' WHERE id = %s", (operation,))
+        monkeypatch.setattr(workvm_service, "testruns_for", lambda _context: None)
+        await take_runs(
+            cast(Any, SimpleNamespace)(context=context, desired={"handed_runs": [{**item, "cancel": "task_closed"}]})
+        )
 
     run(rig, body)
+
+
+def test_a_handed_run_the_hub_ended_ends_here_with_its_reason(rig: Rig) -> None:
+    async def body(env: Any) -> None:
+        found, ran = await handed_kit(env)
+        sid = await found.session()
+        states: dict[str, str | None] = {}
+
+        async def hub_state(op: Any) -> str | None:
+            return states.get(op.id)
+
+        found.pipeline.hub_state = hub_state
+        for hub, code in (("expired", "timeout"), ("failed", "device_failed")):
+            found.hub.decisions.append({"state": "accepted", "handed_to": TARGET})
+            op = await found.run(sid, "test.run", PARAMS)
+            assert (await found.op(op.id)).state == "accepted"  # the hub knows nothing final yet
+            states[op.id] = hub
+            found.pipeline._remote_refreshed.clear()
+            await found.pipeline.process(op.id)
+            done = await found.op(op.id)
+            assert (done.state, done.error_code) == ("failed", code)
+            assert done.answer is not None
+            assert done.answer["error"]["message"] == pipeline_module.HUB_ENDED[hub][1]
+            assert await outbox_of(found, op.id) == []  # the hub ended it: nothing to report
+        assert ran == []
+
+    run(rig, body)
+
+
+class Active:
+    """The target's test runs as `handover.runs.cancel` drives them."""
+
+    def __init__(self) -> None:
+        self.cancelled: list[tuple[str, str | None]] = []
+
+    def cancel(self, *, reason: str, session_id: str | None = None, task_id: str | None = None) -> list[str]:
+        self.cancelled.append((reason, session_id))
+        return []
+
+
+def test_the_target_ends_a_handed_run_whose_task_closed_or_session_ended(rig: Rig) -> None:
+    async def body(env: Any) -> None:
+        found, ran = await handed_kit(env, copy=None)
+        env_ = found.kit.session_env
+        active = Active()
+        waiting, started, source = uuid7(), uuid7(), uuid7()
+        for operation in (waiting, started):
+            item = {"operation_id": operation, "session_id": source, "task_id": TASK, "wg_id": WG, "object_id": uuid7()}
+            assert await runs.take(env_, item)
+        async with env.pool.connection() as conn:
+            await conn.execute("UPDATE runner.operation SET state = 'executing' WHERE id = %s", (started,))
+        for operation, reason in ((waiting, "task_closed"), (started, "session_ended"), (uuid7(), "task_closed")):
+            item = {"operation_id": operation, "session_id": source, "task_id": TASK, "wg_id": WG, "object_id": uuid7()}
+            assert not await runs.take(env_, {**item, "cancel": reason}, runs=lambda: active)
+        assert active.cancelled == [("session_ended", source)]  # the running one ends like a local run
+        await runs.cancel(env_, None, started, "task_closed")  # without test runs on this device: only noted
+        await runs.cancel(env_, lambda: None, started, "task_closed")  # no test runs built yet: only noted
+
+        async def refused(ctx: OperationContext) -> dict[str, Any]:
+            return await testruns_module.TestRuns.execute(cast(Any, SimpleNamespace(workvms=None)), ctx)
+
+        found.pipeline.executors["test.run"] = refused
+        await found.pipeline.process(waiting)  # it waited: it never starts
+        done = await found.op(waiting)
+        assert (done.state, done.error_code) == ("failed", "not_found")
+        assert ran == []
+
+    run(rig, body)
+
+
+def test_the_target_skips_a_run_near_the_hubs_expiry(rig: Rig) -> None:
+    async def body(env: Any) -> None:
+        found, _ran = await handed_kit(env, copy=None)
+        env_ = found.kit.session_env
+        item = {"operation_id": uuid7(), "session_id": uuid7(), "task_id": TASK, "wg_id": WG, "object_id": uuid7()}
+        decided = "2026-11-21T12:00:00.000Z"
+        assert not await runs.take(env_, {**item, "decided_at": decided}, hub_time="2026-11-21T12:26:00.000Z")
+        assert await runs.take(env_, {**item, "decided_at": decided}, hub_time="2026-11-21T12:10:00.000Z")
+        assert not runs.near_expiry(decided, None)
+        assert not runs.near_expiry("yesterday", "2026-11-21T12:26:00.000Z")
+
+    run(rig, body)
+
+
+def test_the_hubs_state_of_an_operation(monkeypatch: Any) -> None:
+    from agent_runner.queries import device_api  # noqa: PLC0415
+    from agent_runner.queries.rights import ReadRefused  # noqa: PLC0415
+
+    operation = uuid7()
+    answers: list[Any] = [
+        {"operations": [{"id": operation, "type": "test.run", "state": "expired"}, {"id": 5}]},
+        {"operations": [{"id": uuid7(), "type": "test.run", "state": "accepted"}]},
+        None,
+    ]
+
+    async def get(_context: Any, _target: str) -> Any:
+        found = answers.pop(0)
+        if isinstance(found, Exception):
+            raise found
+        return found
+
+    monkeypatch.setattr(device_api, "_get", get)
+
+    async def states() -> list[str | None]:
+        found = [await device_api.operation_state(None, TASK, operation) for _ in range(3)]
+        answers.append(ReadRefused("unavailable", "The hub refused."))
+        found.append(await device_api.operation_state(None, TASK, operation))
+        return found
+
+    assert asyncio.run(states()) == ["expired", None, None, None]

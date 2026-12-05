@@ -261,6 +261,10 @@ class TestRuns:
 
     async def execute(self, ctx: OperationContext) -> dict[str, Any]:
         handed = (getattr(ctx.operation, "checked", None) or {}).get("handed_in")
+        if isinstance(handed, Mapping) and isinstance(handed.get("cancel"), str):
+            raise OperationFailed(
+                "not_found", message="The session ended or its task closed before the handed run started."
+            )
         with tempfile.TemporaryDirectory(dir=self.workvms.deps.scratch) as scratch:
             exported = Path(scratch) / "export.tar"
             if isinstance(handed, Mapping):

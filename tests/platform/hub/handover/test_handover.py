@@ -316,6 +316,7 @@ def test_handed_run_is_listed_booked_and_replayed(scene: Scene) -> None:
             "task_id": task,
             "wg_id": scene.desk.wg,
             "object_id": sealed.object_id,
+            "decided_at": scene.outbox.now(),
         }
     ]
     assert "handed_runs" not in scene.state(scene.short)
@@ -516,3 +517,19 @@ def test_expire_ends_untaken_checks_and_forgets_old_ones(scene: Scene) -> None:
     assert jobs.expire(context) == 2  # the untaken one ends gone, the ended one goes
     assert scene.desk.rows("SELECT id::text, state FROM hub.ci_handover") == [(untaken, "gone")]
     assert jobs.JOBS[0].name == "handover.expire"
+
+
+def test_a_handed_run_is_listed_to_end_when_its_task_closes_or_its_session_ends(scene: Scene) -> None:
+    task, session = scene.session()
+    operation, _answer = scene.run(session, scene.copy(task, session))
+    assert scene.step(operation, "executing", scene.room)[0][1] == "ok"
+    assert "handed_runs" not in scene.state(scene.room)  # it runs: nothing to tell
+    scene.desk.execute("UPDATE hub.session SET state = 'stopped' WHERE id = %s", session)
+    [listed] = scene.state(scene.room)["handed_runs"]
+    assert (listed["operation_id"], listed["cancel"]) == (operation, "session_ended")
+    now = scene.now()
+    scene.desk.execute(
+        "UPDATE hub.task SET state = 'closed', closed_at = %s, status = 'completed' WHERE id = %s", now, task
+    )
+    [listed] = scene.state(scene.room)["handed_runs"]
+    assert listed["cancel"] == "task_closed"

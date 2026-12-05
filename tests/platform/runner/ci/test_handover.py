@@ -14,12 +14,13 @@ from typing import Any
 import pytest
 
 from agent_runner.ci.area import Area
+from agent_runner.ci.controller import Controller
 from agent_runner.ci.link import LinkRefused
 from agent_runner.handover.objects import Owner as HandedOwner
 from agent_runner.store.migrate import migrate
 
 from ..workvm.kit import World
-from .kit import ORG, PR_SESSION, PR_TASK, WG
+from .kit import ORG, PR_SESSION, PR_TASK, REPO, WG, config
 from .test_area import ARCHIVE, OWNER, PASSING, TAIL, check, head_archive, request
 
 HANDOVER = "01930060-0000-7000-8000-000000000060"
@@ -41,6 +42,9 @@ class Handover:
 
     def answer(self, handover: str) -> Mapping[str, Any] | None:
         return self.answers.get(handover)
+
+    def available(self) -> bool:
+        return self.target is not None
 
     def never_ran(self, handover: str) -> bool:
         return handover in self.never
@@ -206,3 +210,52 @@ def test_a_handed_check_cancelled_before_its_vm_ends_cancelled(world: World, tmp
     assert reports[-1][0] == "ended"
     assert reports[-1][1]["state"] == "cancelled"
     assert reports[-1][1]["reason"] == "closed"
+
+
+class AreaLink:
+    """The controller's socket to the runner, straight to the area."""
+
+    def __init__(self, area: Area) -> None:
+        self.area = area
+
+    async def call(self, op: str, **body: Any) -> dict[str, Any]:
+        return dict(await self.area.handle(op, body))
+
+
+def test_the_short_devices_controller_sets_the_status_of_a_handed_check(world: World, tmp_path: Path) -> None:
+    from .test_area import _pull_operation  # noqa: PLC0415
+    from .test_controller import TASK_URL, FakeGitHub, _statuses  # noqa: PLC0415
+
+    spool = tmp_path / "controller-spool"
+    spool.mkdir()
+    handover = Handover()
+    github = FakeGitHub(spool)
+    clock = [100.0]
+
+    async def body(area: Area) -> None:
+        await _full(area)
+        await _pull_operation(area, REPO, 7)
+        settings = config(spool=str(spool), task_url=TASK_URL)
+        control = Controller(
+            settings, AreaLink(area), github, world.logs.append, clock=lambda: clock[0], wall=lambda: 1e6
+        )
+        await control.poll()
+        clock[0] = 103.0
+        await control.advance()  # a VM would not start here, the hub takes handed checks: the check is handed
+        assert len(handover.handed) == 2
+        assert all(found.task is None for found in area.checks.values())
+        handover.answers[HANDOVER] = {
+            "state": "passed",
+            "exit_code": 0,
+            "duration_ms": 125_000,
+            "ready_ms": 1000,
+            "summary": {"passed": 3, "failed": 0, "skipped": None, "errors": None},
+            "log": None,
+            "reason": None,
+            "workvm_id": "wvm-0000000a",
+        }
+        clock[0] = 200.0
+        await control.advance()
+
+    _run(world, body, spool=spool, handover=handover)
+    assert _statuses(github, "agent/unit")[-1] == ("success", "passed in 2m05s: 3 passed, 0 failed")

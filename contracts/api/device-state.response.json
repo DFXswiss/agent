@@ -1031,7 +1031,7 @@
         },
         "handed_runs": {
           "type": "array",
-          "description": "ADR-631 section 8: test runs of sessions of other devices that the hub handed to this device; the device fetches the workspace copy (GET /v1/device/contexts/{object}, kind workspace), decrypts it with the task's scope key, runs the command in a fresh VM and reports the operation and its log as the session's device would. Absent: none",
+          "description": "ADR-631 section 8: test runs of sessions of other devices that the hub handed to this device - each while it has not started, and one that started while it must end (cancel); the device fetches the workspace copy (GET /v1/device/contexts/{object}, kind workspace), decrypts it with the task's scope key, runs the command in a fresh VM and reports the operation and its log as the session's device would; it ends a run listed with cancel. Absent: none",
           "items": {
             "$ref": "../common.json#/$defs/handed_run"
           },

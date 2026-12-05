@@ -46,7 +46,16 @@ async def take_runs(run: Run) -> None:
     service = service_for(run.context)
     if service is None:
         return
-    new = [await runs.take(service.env, item) for item in found if isinstance(item, dict)]
+    from agent_runner.workvm.service import testruns_for  # noqa: PLC0415 - the work VMs import this package
+
+    hub_time = (run.desired or {}).get("hub_time")
+
+    def active() -> Any:
+        return testruns_for(run.context)
+
+    new = [
+        await runs.take(service.env, item, hub_time=hub_time, runs=active) for item in found if isinstance(item, dict)
+    ]
     pipeline = pipeline_for(run.context)
     if any(new) and pipeline is not None:
         pipeline.wake()

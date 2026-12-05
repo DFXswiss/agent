@@ -30,6 +30,7 @@ from uuid import UUID
 import psycopg
 
 from agent_hub.config import HubConfig
+from agent_hub.crypto.encoding import format_time
 from agent_hub.errors import HubError
 from agent_hub.handover import target
 from agent_hub.sessions.taskstate import TaskRow
@@ -142,22 +143,33 @@ def ended(connection: Connection, operation: UUID) -> None:
 
 
 def listing(connection: Connection, device: UUID) -> list[dict[str, str]]:
-    """`handed_runs` of the device: the runs handed to it that have not started (`common.json#/$defs/handed_run`)."""
+    """`handed_runs` of the device (`common.json#/$defs/handed_run`): each run handed to it while it has not started,
+    with `decided_at` (the device skips one near the expiry of an accepted operation), and each run - started or not -
+    whose task closed or whose session ended with `cancel` (`task_closed`, `session_ended`): the device ends it."""
     rows = connection.execute(
-        "SELECT id, session_id, task_id, wg_id, handed_object FROM hub.operation WHERE handed_to = %s"
-        " AND state = 'accepted' ORDER BY created_at, id",
-        (device,),
+        "SELECT o.id, o.session_id, o.task_id, o.wg_id, o.handed_object, o.decided_at, o.state,"
+        " t.state = 'closed', s.state IN ('stopped', 'failed') FROM hub.operation o JOIN hub.task t ON t.id = o.task_id"
+        " JOIN hub.session s ON s.id = o.session_id WHERE o.handed_to = %s AND o.state = ANY(%s)"
+        " ORDER BY o.created_at, o.id",
+        (device, list(OPEN)),
     ).fetchall()
-    return [
-        {
+    found: list[dict[str, str]] = []
+    for row in rows:
+        cancel = "task_closed" if row[7] else "session_ended" if row[8] else None
+        if row[6] != "accepted" and cancel is None:
+            continue  # it runs: nothing to tell the device
+        item = {
             "operation_id": str(row[0]),
             "session_id": str(row[1]),
             "task_id": str(row[2]),
             "wg_id": str(row[3]),
             "object_id": str(row[4]),
+            "decided_at": format_time(row[5]),
         }
-        for row in rows
-    ]
+        if cancel is not None:
+            item["cancel"] = cancel
+        found.append(item)
+    return found
 
 
 def reporter(connection: Connection, operation: UUID, device: UUID) -> bool:

@@ -284,7 +284,10 @@ class Area:
         size = body.get("size")
         if size not in SIZES:
             raise LinkRefused("request_invalid")
-        return {"fits": await self.workvms.can_start(str(size), kind=CI)}
+        if await self.workvms.can_start(str(size), kind=CI):
+            return {"fits": True}
+        # ADR-631 section 8: a device with room may take the check (`check` hands it over, else it waits here)
+        return {"fits": self.handover is not None and bool(self.handover.available())}
 
     async def vms(self, _body: Mapping[str, Any]) -> Mapping[str, Any]:
         found = [vm for vm in await records.live(self.db) if vm.scope == CI_SCOPE]

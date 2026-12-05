@@ -336,7 +336,9 @@ def test_ci_handover_from_the_short_device_to_the_one_with_room(rig: Rig, tmp_pa
         handover = CiHandover(ck.contexts, lambda: desired)
         archive = head(tmp_path / "in.tar.gz")
         assert await handover.hand(owner, SPEC, archive, 8192) is None  # the hub sends no capacity_move
+        assert not handover.available()
         desired.update(MOVE)
+        assert handover.available()
         ck.hub.answers["/v1/device/ci-handovers"] = [{"target": None, "replayed": False}]
         assert await handover.hand(owner, SPEC, archive, 8192) is None  # no device with room: it stays here
         ck.hub.answers["/v1/device/ci-handovers"] = [{"target": TARGET, "replayed": False}]

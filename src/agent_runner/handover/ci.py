@@ -76,6 +76,10 @@ class CiHandover:
 
     # -- source -------------------------------------------------------------------------------------------------
 
+    def available(self) -> bool:
+        """The hub takes handed checks: the controller may start a check whose VM would not start here now."""
+        return enabled(self.desired())
+
     async def hand(self, owner: Owner, spec: Mapping[str, Any], archive: Path, memory_mib: int) -> str | None:
         """Hand the check over (module docstring); the handover ID, None when it stays here."""
         if not enabled(self.desired()):

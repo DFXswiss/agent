@@ -23,8 +23,8 @@ ends it `failed` (`timeout`, as every operation the pipeline finds `executing`);
 from __future__ import annotations
 
 import tempfile
-from collections.abc import Mapping
-from datetime import datetime
+from collections.abc import Callable, Mapping
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
@@ -49,6 +49,44 @@ REMOTE_SLACK_S = 7200
 """How long beyond its time limit the session's device waits for a handed run's result: the target's queue, the copy's
 download, the log's capture."""
 LOST = "The device the run was handed to sent no result within the run's time limit; it is not run again by itself."
+
+
+NEAR_EXPIRY = timedelta(minutes=25)
+"""A handed run accepted this long before the hub's time is not taken: the hub expires an accepted operation after
+30 minutes (`agent_hub.operations.jobs.ACCEPTED_LIMIT`), before a fresh VM would be there."""
+
+
+def near_expiry(decided_at: object, hub_time: object) -> bool:
+    """The run was accepted `NEAR_EXPIRY` or more before `hub_time` (both hub times; unknown: not near)."""
+    try:
+        decided, now = _hub_time(decided_at), _hub_time(hub_time)
+    except ValueError:
+        return False
+    return now - decided >= NEAR_EXPIRY
+
+
+def _hub_time(value: object) -> datetime:
+    if not isinstance(value, str):
+        raise ValueError("time")
+    return datetime.strptime(value, "%Y-%m-%dT%H:%M:%S.%fZ").replace(tzinfo=UTC)
+
+
+async def cancel(env: Any, runs: Callable[[], Any] | None, operation: str, reason: str) -> None:
+    """End a run the hub lists with `cancel`: one that waits is marked, so the executor never starts it; one that
+    runs is cancelled like a local run whose session ended or task closed (`TestRuns.cancel`; `runs` gives the
+    device's test runs). A run this device
+    never took, or that ended, is left alone."""
+    async with env.transaction() as conn:
+        found = await records.get(conn, operation)
+        if found is not None and found.state == "accepted" and handed_in(found) is not None:
+            handed = {**dict(handed_in(found) or {}), "cancel": reason}
+            await records.update(conn, operation, checked={**(found.checked or {}), HANDED_IN: handed})
+    if found is not None and found.state == "executing" and runs is not None:
+        active = runs()
+        if active is not None:
+            active.cancel(reason=reason, session_id=found.session_id)
+    if found is not None:
+        env.log(f"runner.handover run_cancelled operation_id={operation} reason={reason}")
 
 
 def wait_limit(op: records.Operation) -> float:
@@ -131,8 +169,19 @@ async def fetch_export(contexts: ContextEnv, owner: Owner, object_id: str, expor
     return params
 
 
-async def take(env: Any, item: Mapping[str, Any]) -> bool:
-    """Record a run of `handed_runs` once (module docstring); True when it is new."""
+async def take(
+    env: Any, item: Mapping[str, Any], *, hub_time: object = None, runs: Callable[[], Any] | None = None
+) -> bool:
+    """Record a run of `handed_runs` once (module docstring); True when it is new. A run listed with `cancel` is
+    never taken and, when this device has it, ends (`cancel`); a new one whose acceptance (`decided_at`) lies
+    `NEAR_EXPIRY` or more before the hub's time is not taken: the hub expires it before its VM would be there."""
+    reason = item.get("cancel")
+    if isinstance(reason, str) and isinstance(item.get("operation_id"), str):
+        await cancel(env, runs, str(item["operation_id"]), reason)
+        return False
+    if near_expiry(item.get("decided_at"), hub_time):
+        env.log(f"runner.handover run_skipped operation_id={item.get('operation_id')} reason=near_expiry")
+        return False
     ids = [item.get(key) for key in ("operation_id", "session_id", "task_id", "wg_id", "object_id")]
     if not all(isinstance(value, str) for value in ids):
         return False
