@@ -130,8 +130,10 @@ bot is never counted as that human.
 - ADR-078 section 1: a company record may hold the App form; section 4/5: an App commit carries no author, committer or
   own signature; addendum FIX-03: an App commit counts as signed.
 - ADR-113 section 2: the company account of a team organization is a GitHub App; a person's user token as company
-  account is no longer the way (the records of that kind were removed on 2026-12-05). Section 3: for an App the
-  signature is GitHub's, not a key of the record.
+  account is no longer the way (the records of that kind were removed on 2026-12-05): the web no longer offers to
+  connect a token as a company account, and `github connect --org` without `--app-id` stores only the operator's
+  account of ADR-078 section 7 (`source:"operator"`) and refuses any other token (`github_app_refused`), storing
+  nothing. Section 3: for an App the signature is GitHub's, not a key of the record.
 - ADR-370 section 6: the App part is decided - for every type, not only reads, and per organization (its own App), not
   one platform App.
 
