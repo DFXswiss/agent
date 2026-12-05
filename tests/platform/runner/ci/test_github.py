@@ -123,19 +123,26 @@ def test_a_failed_archive_leaves_no_file(tmp_path: Path) -> None:
     assert not target.exists()
 
 
-def test_the_review_1_comment_of_the_head_is_judged_by_the_guard_s_own_check(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Spec 16 section 18.6: a comment whose machine block names the head goes to `check_comment` as posted by its
-    author at its time; it counts as the first run on that head without a reason. The guard's reads go through the
-    app's token (`GuardApi`) from its worker thread."""
+AT = "2026-12-05T12:00:00Z"
+
+
+def _said(body: str, user: Any) -> dict[str, Any]:
+    return {"body": body, "user": user, "created_at": AT}
+
+
+def test_only_a_strict_review_1_comment_reaches_the_guard_s_check(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Spec 16 section 18.6, decision of 2026-12-05: a comment reaches the guard's check only when its machine block is
+    well-formed, names exactly the head and reports 0 defects, and its author's numeric user ID is the pull request
+    author's (a login is never compared); it then counts only as the first run on that head without a reason. The
+    guard's reads go through the app's token (`GuardApi`) from its worker thread."""
     from agent_cli.a38_errors import GuardError  # noqa: PLC0415
-    from agent_cli.a38_review import CommentCheck  # noqa: PLC0415
+    from agent_cli.a38_review import REVIEW_BEGIN, REVIEW_END, CommentCheck  # noqa: PLC0415
     from agent_runner.ci import github as module  # noqa: PLC0415
     from agent_runner.github.a38 import Transient  # noqa: PLC0415
     from agent_runner.github.client import GitHubError  # noqa: PLC0415
 
-    from ..workvm.kit import review_body  # noqa: PLC0415
-
     double = _github()
+    double.pull_details[(REPO, 7)] = {"user": {"id": 77, "login": "octo-author"}}
     app = _app(double)
     repository = config().repositories[0]
     checked: list[tuple[str, int, str, int, str]] = []
@@ -143,7 +150,7 @@ def test_the_review_1_comment_of_the_head_is_judged_by_the_guard_s_own_check(mon
 
     def check_comment(api: Any, *, repo: str, number: int, body: str, poster_id: int, posted_at: str) -> CommentCheck:
         status, _data, _headers = api.request("GET", f"/repos/{repo}/pulls/{number}")
-        assert status == 404  # the double has no single pull request; the read went through the app's token
+        assert status == 200  # the read went through the app's token
         checked.append((repo, number, body, poster_id, posted_at))
         verdict = verdicts.pop(0)
         if isinstance(verdict, Exception):
@@ -151,31 +158,46 @@ def test_the_review_1_comment_of_the_head_is_judged_by_the_guard_s_own_check(mon
         return verdict
 
     monkeypatch.setattr(module, "check_comment", check_comment)
-    comment = {"body": review_body(SHA), "user": {"id": 77}, "created_at": "2026-12-05T12:00:00Z"}
+    author = {"id": 77, "login": "octo-author"}
+    malformed = f'x\n{REVIEW_BEGIN}\n```json\n{{"head": "{SHA}", "defects": 0,\n```\n{REVIEW_END}\n'
     double.comments[(REPO, 7)] = [
         "not an object",
-        {"body": review_body(SHA), "user": "x", "created_at": "2026-12-05T12:00:00Z"},
-        {"body": review_body("b" * 40), "user": {"id": 77}, "created_at": "2026-12-05T12:00:00Z"},  # another head
-        {"body": "no machine block", "user": {"id": 77}, "created_at": "2026-12-05T12:00:00Z"},
-        comment,
+        _said(_review(SHA), "x"),  # no user object
+        _said(_review(SHA), {"id": True}),  # a boolean is no user ID
+        _said(_review(SHA), {"id": 78, "login": "octo-author"}),  # the author's login, another numeric ID
+        _said(_review("b" * 40), author),  # names another head
+        _said(_review(SHA[:39]), author),  # names a prefix of the head
+        _said("no machine block", author),
+        _said(malformed, author),  # a machine block that does not parse
+        _said(_review(SHA, defects=1), author),  # reports a defect
+        _said(_review(SHA, defects=True), author),  # a boolean is no defect count
+        _said(_review(SHA, defects=None), author),  # no defect count
+        _said(_review(SHA), author),
     ]
-    first = CommentCheck([], "first", SHA)
     verdicts += [CommentCheck(["not the author"], "first", SHA)]
     assert asyncio.run(app.first_review(repository, 7, SHA)) is False
-    assert checked == [(REPO, 7, review_body(SHA), 77, "2026-12-05T12:00:00Z")]
+    assert checked == [(REPO, 7, _review(SHA), 77, AT)]  # only the last comment reached the guard
     for verdict in (CommentCheck([], "second", SHA, "clear"), CommentCheck([], "first", "b" * 40), GuardError("x")):
         verdicts.append(verdict)
         assert asyncio.run(app.first_review(repository, 7, SHA)) is False
-    verdicts.append(first)
+    verdicts.append(CommentCheck([], "first", SHA))
     assert asyncio.run(app.first_review(repository, 7, SHA)) is True
     verdicts.append(Transient(GitHubError("rate_limited", status=429, retryable=True)))
     with pytest.raises(GitHubUnavailable, match="rate_limited"):
         asyncio.run(app.first_review(repository, 7, SHA))
-    assert asyncio.run(app.first_review(repository, 8, SHA)) is False  # no comments
+    double.pull_details[(REPO, 7)] = {"user": {"id": True}}  # an author without a numeric ID releases nothing
+    with pytest.raises(GitHubUnavailable, match="invalid_response"):
+        asyncio.run(app.first_review(repository, 7, SHA))
+    double.pull_details[(REPO, 7)] = ["no object"]
+    with pytest.raises(GitHubUnavailable, match="invalid_response"):
+        asyncio.run(app.first_review(repository, 7, SHA))
+    reads = len(double.journal)
+    assert asyncio.run(app.first_review(repository, 8, SHA)) is False  # no comments: the author is not even read
+    assert ("GET", f"/repos/{REPO}/pulls/8") not in double.journal[reads:]
     assert ("GET", f"/repos/{REPO}/issues/7/comments") in double.journal
 
 
-def _review(head: str, *, second: bool = False) -> str:
+def _review(head: str, *, second: bool = False, defects: Any = 0) -> str:
     """A review comment in the shape the A38 guard counts (no `REVIEW.md` at the base): the first or second run."""
     from agent_cli.a38_review import REVIEW_BEGIN, REVIEW_END, render_review_record  # noqa: PLC0415
 
@@ -201,6 +223,7 @@ def _review(head: str, *, second: bool = False) -> str:
         else "EN:\nFirst review with Acme model\nReady after 2 review passes.\nThe change is covered.\n\n"
         "DE:\nErster Review mit Acme model\nBereit nach 2 Review-Durchläufen.\nDie Änderung ist abgedeckt.\n\n"
     )
+    payload = {**payload, "defects": defects}  # the machine block; the record shown above stays well-formed
     return (
         visible
         + "<details>\n<summary>Details</summary>\n\n"
@@ -228,6 +251,8 @@ def test_the_guard_s_own_check_reads_the_pull_request_through_the_app() -> None:
         comment(_review(SHA), author=11),  # not the pull request's author
         comment(_review(SHA), at="2026-08-01T00:00:00Z"),  # before the head commit
         comment(_review(SHA, second=True)),  # the second run
+        comment(_review(SHA, defects=1)),  # a defect
+        comment(_review("b" * 40)),  # another head
     ):
         double.comments[(REPO, 7)] = [refused]
         assert asyncio.run(app.first_review(repository, 7, SHA)) is False

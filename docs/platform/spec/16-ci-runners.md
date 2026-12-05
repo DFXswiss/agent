@@ -1378,8 +1378,9 @@ of `agent-runner` behind the local socket. No GitHub Actions, no GitHub runner, 
    runner's `review` (repository, head SHA; a succeeded `github.comment` of this device whose result names the first
    run on that head and whose machine block names exactly that head) once per tick while a check of the head is queued
    and the answer was no, and then, at most once per `poll_seconds`, the pull request's comments at GitHub: a comment
-   whose machine block names exactly the head counts when the A38 guard's own check counts it as the first run on that
-   head (§18.6); until then the status is `pending` "waiting for the defect-free Review 1 comment of this head" and
+   counts only when its author's numeric user ID is the pull request author's, its machine block is well-formed, names
+   exactly the head and reports 0 defects, and the A38 guard's own check counts it as the first run on that head
+   (§18.6); until then the status is `pending` "waiting for the defect-free Review 1 comment of this head" and
    `agent_ci_checks_held_total` counts the ticks. It then starts only while a CI VM of its size would start now
    (`capacity`, the device's admission, kind `ci`, §6.6); otherwise it waits in the controller. The area then obtains a fresh work VM of
    scope `ci` whose row names the pull request's task and creating session (D-13), unpacks the head archive into
@@ -1507,14 +1508,23 @@ with `elsewhere`); runtime was already booked for a session of a served organiza
 
 **Review 1** (`AppGitHub.first_review`, `Controller._reviewed`): the runner's record of this device first, every tick;
 else, at most once per `poll_seconds`, the pull request's issue comments through the app (Pull requests: read). A
-comment whose machine block names exactly the head goes to `agent_cli.a38_review.check_comment`, the check
-`github.comment` runs before it posts a review, as posted by its author at its time, with the guard's reads through the
-app's token (`github.a38.GuardApi`). It counts when the guard would count it as the first run on that head (no reason,
-`run` first, `head` the head): the guard requires the pull request's author as poster, the review markers and a comment
-after the head commit, and a first run counts only with `defects` 0. Changed meaning: a Review 1 comment the pull
-request's author posted outside the platform now releases the checks too - the same account the guard accepts for the
-merge, so no new party can release them. The holds of `workvm_exec` and `test.run` (ADR-655 §3) still read the
-records of the session's own device.
+comment on GitHub releases the checks of a head only when **all** of these hold (decision of the owner, 2026-12-05):
+
+1. it was posted by the same account as the pull request's author, compared by the numeric GitHub user ID (the
+   comment's `user.id` against `user.id` of `GET /repos/{repo}/pulls/{number}`), never by the login;
+2. its A38 machine block is well-formed (`parse_review_block`) and names exactly that head SHA;
+3. it is the first run;
+4. it reports 0 defects (an integer 0 in the machine block);
+
+and the A38 guard's own check (`agent_cli.a38_review.check_comment`, the check `github.comment` runs before it posts a
+review, as posted by that author at its time, its reads through the app's token `github.a38.GuardApi`) counts it as
+the first run on that head without a reason. Anything else releases nothing. Changed meaning: a Review 1 comment the
+pull request's author posted outside the platform now releases the checks too - the same account the guard accepts
+for the merge, so no new party can release them.
+
+Follow-ups, not built here: the holds of `workvm_exec` and `test.run` (ADR-655 §3) still read only the records of the
+session's own device; the release pull request `develop` -> `main` opened by `github-actions[bot]` is no creation of
+a session and is not checked (§18.2 assumes the fixed task opens it).
 
 **`.agent/ci.json`** is read at the head of the pull request (§18.1 step 3), unchanged by this section.
 

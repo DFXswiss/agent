@@ -12,13 +12,14 @@ JWT and the tokens are never written anywhere and never leave the controller.
   (mode 0640), at most `ARCHIVE_MAX` bytes;
 - `status`: `POST /repos/{repo}/statuses/<sha>` with `state` (`pending`, `success`, `failure`, `error`), `context`,
   `description` (cut to 140 characters) and the optional `target_url`;
-- `first_review` (spec 16 section 18.6): `GET /repos/{repo}/issues/{number}/comments`; a comment whose A38 machine
-  block names exactly the head (`full_suite.declared_head`) is given to the A38 guard's own check
-  (`agent_cli.a38_review.check_comment`, the check `github.comment` runs before it posts a review), taken as posted by
-  its author at its time, through the app's token (`github.a38.GuardApi`). It counts when the guard would count it as
-  the first run on that head (`run` first, no reason, `head` the head): the defect-free Review 1 comment, whichever
-  device posted it. A rate limit or server failure of the guard's reads is `GitHubUnavailable`; a fact the guard could
-  not read leaves that comment uncounted for now;
+- `first_review` (spec 16 section 18.6): `GET /repos/{repo}/issues/{number}/comments`. A comment releases the head's
+  checks only when all of these hold: its A38 machine block is well-formed (`parse_review_block`), names exactly the
+  head and reports `defects` 0 (`_block_ok`); its author's numeric GitHub user ID equals that of the pull request's
+  author (`GET /repos/{repo}/pulls/{number}`, never the login); and the A38 guard's own check
+  (`agent_cli.a38_review.check_comment`, the check `github.comment` runs before it posts a review), run as posted by
+  that author at its time through the app's token (`github.a38.GuardApi`), counts it as the first run on that head
+  (`run` first, no reason, `head` the head). Anything else releases nothing. A rate limit or server failure of these
+  reads is `GitHubUnavailable`; a fact the guard could not read leaves that comment uncounted for now;
 - `series`, `listing`, `changes`, `blob`, `released` (HOT-54, ADR-504 sections 6 and 7, `migrations.MigrationGate`):
   the base's `.agent/migrations.json` with its `.agent/migration-ids.json`, the file names of a directory on the base,
   the files of a pull request, the content of one of them (`GET /repos/{repo}/git/blobs/<sha>`, `merge_base.blob`) and
@@ -49,13 +50,12 @@ from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import padding, rsa
 
 from agent_cli.a38_errors import GuardError
-from agent_cli.a38_review import check_comment
+from agent_cli.a38_review import ReviewError, check_comment, parse_review_block
 from agent_runner.ci.definition import PATH
 from agent_runner.ci.repos import DEFAULT_API, CiConfig, Repository
 from agent_runner.github import gitobj, merge_base, migration_numbers, quota
 from agent_runner.github.a38 import GuardApi, Transient
 from agent_runner.github.client import GitHubClient, GitHubError, RateGate
-from agent_runner.workvm import full_suite
 
 SHA = gitobj.OID_RE
 REF = re.compile(r"[A-Za-z0-9._/-]{1,255}")
@@ -99,15 +99,39 @@ def app_jwt(client_id: str, key_pem: bytes, now: float) -> str:
     return f"{header}.{payload}.{_b64(signature)}"
 
 
+def _user_id(value: object) -> int | None:
+    """The numeric GitHub user ID of a `user` object, None when it has none (a boolean is no ID)."""
+    ident = value.get("id") if isinstance(value, dict) else None
+    return ident if isinstance(ident, int) and not isinstance(ident, bool) else None
+
+
 def _comment(item: object) -> tuple[str, int, str] | None:
     """`(body, author ID, created_at)` of an issue comment, None when it does not fit."""
     if not isinstance(item, dict):
         return None
-    body, user, created = item.get("body"), item.get("user"), item.get("created_at")
-    poster = user.get("id") if isinstance(user, dict) else None
-    if not isinstance(body, str) or not isinstance(created, str) or not isinstance(poster, int):
+    body, poster, created = item.get("body"), _user_id(item.get("user")), item.get("created_at")
+    if not isinstance(body, str) or not isinstance(created, str) or poster is None:
         return None
     return body, poster, created
+
+
+def _block_ok(body: str, sha: str) -> bool:
+    """The comment's A38 machine block is well-formed, names exactly `sha` and reports 0 defects (module docstring)."""
+    try:
+        payload = parse_review_block(body)
+    except ReviewError:
+        return False
+    defects = payload.get("defects")
+    return payload.get("head") == sha and isinstance(defects, int) and not isinstance(defects, bool) and defects == 0
+
+
+async def _author(client: GitHubClient, repo: str, number: int) -> int:
+    """The numeric GitHub user ID of the pull request's author (`GET /repos/{repo}/pulls/{number}`)."""
+    answer = await client.request("GET", f"/repos/{repo}/pulls/{number}")
+    found = _user_id(answer.data.get("user")) if isinstance(answer.data, dict) else None
+    if found is None:
+        raise GitHubError("invalid_response", status=answer.status)
+    return found
 
 
 def web_url(api_url: str) -> str:
@@ -265,11 +289,15 @@ class AppGitHub:
         async def read(client: GitHubClient) -> bool:
             items = await client.items(f"/repos/{repository.repo}/issues/{number}/comments", max_pages=COMMENT_PAGES)
             loop = asyncio.get_running_loop()
-            for item in items:
-                comment = _comment(item)
-                if comment is None or full_suite.declared_head(comment[0]) != sha:
-                    continue
-                body, poster, posted_at = comment
+            candidates = [
+                comment for comment in map(_comment, items) if comment is not None and _block_ok(comment[0], sha)
+            ]
+            if not candidates:
+                return False
+            author = await _author(client, repository.repo, number)
+            for body, poster, posted_at in candidates:
+                if poster != author:
+                    continue  # the numeric GitHub user ID of the pull request's author, never the login
                 try:
                     verdict = await asyncio.to_thread(
                         check_comment,
