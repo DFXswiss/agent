@@ -36,12 +36,15 @@ def test_the_registry_closes_by_gate_or_leaving_mark_and_forgets_ended_sessions(
     assert moves.closed(TASK, SID)
     assert not moves.closed(TASK, "other")
     assert moves.refuses("op", SID)
-    moves.turn_began(SID, "p", None, 5.0)
-    moves.turn_began("x", 12, "typed_prompt", 6.0)
-    assert (moves.turns[SID], moves.turns["x"]) == (moving.Turn("p", None, 5.0), moving.Turn(None, "typed_prompt", 6.0))
-    moves.effect(TASK, 9.0)
-    moves.effect(TASK, 3.0)
-    assert moves.effects[TASK] == 9.0
+    moves.turn_began(SID, TASK, "p", None, 5.0)
+    moves.effect(TASK)
+    moves.effect(TASK)
+    moves.turn_began("x", TASK, 12, "typed_prompt", 6.0)  # a turn remembers the task's count of effects then
+    assert (moves.turns[SID], moves.turns["x"]) == (
+        moving.Turn("p", None, 5.0, 0),
+        moving.Turn(None, "typed_prompt", 6.0, 2),
+    )
+    assert (moves.effects[TASK], moves.effects_of("other")) == (2, 0)
     moves.forget([SID, "unknown"])
     assert (moves.leaving, list(moves.turns)) == ({}, ["x"])
     monkeypatch.setattr(moving, "REFUSED_MAX", 2)
@@ -52,16 +55,15 @@ def test_the_registry_closes_by_gate_or_leaving_mark_and_forgets_ended_sessions(
 
 
 def test_effects_and_ended_calls_are_kept_per_task_for_the_newest_tasks(monkeypatch: pytest.MonkeyPatch) -> None:
-    """`effects` keeps the newest effect per task, `ended` counts the calls that ended; beyond `REFUSED_MAX` tasks the
+    """`effects` counts the calls with an effect per task, `ended` the calls that ended; beyond `REFUSED_MAX` tasks the
     one touched longest ago goes from each."""
     monkeypatch.setattr(moving, "REFUSED_MAX", 2)
     moves = Moves()
-    moves.effect("a", 5.0)
-    moves.effect("a", 3.0)  # an older call that ended later: the newest time stays
-    moves.effect("b", 1.0)
-    moves.effect("a", 6.0)  # touched again: "b" is now the oldest
-    moves.effect("c", 2.0)
-    assert moves.effects == {"a": 6.0, "c": 2.0}
+    moves.effect("a")
+    moves.effect("b")
+    moves.effect("a")  # touched again: "b" is now the oldest
+    moves.effect("c")
+    assert moves.effects == {"a": 2, "c": 1}
     for task_id in ("a", "b", "a", "c"):
         moves.call_ended(task_id)
     assert [moves.calls_ended(task_id) for task_id in ("a", "b", "c")] == [2, 0, 1]
@@ -119,19 +121,18 @@ class ReachingVms:
 
 def test_calls_are_counted_when_taken_refused_while_moving_and_recorded_as_effects() -> None:
     """A call is in `running` before its task ran (a decision in the same step of the event loop sees it). Only a call
-    that reached a VM counts as an effect of its task, at the time it began: not one without work VMs, one that failed
+    that reached a VM is counted as an effect of its task (no clock): not one without work VMs, one that failed
     before its VM, one answered `starting`, or `workvm_status`/`workvm_sync`. While the task's gate is closed the call
     is answered `MOVING` and runs nothing; a profile's refusal stays `forbidden`."""
 
     async def main() -> list[Any]:
         guest = Guest()
-        clock = iter(float(n) for n in range(100, 1000, 100))
         context = SimpleNamespace()
 
         async def client(_vm: Any) -> Guest:
             return guest
 
-        env = SimpleNamespace(context=context, wall=lambda: next(clock), client=client, log=lambda _text: None)
+        env = SimpleNamespace(context=context, client=client, log=lambda _text: None)
         local, vm = session(SID, task_id=TASK), cast(VmRow, SimpleNamespace(id="vm-1"))
         bare, reaching = Calls(None), Calls(cast(Any, ReachingVms()))
         exec_call = bare.spawn(env, vm, local, pending_id="p1", tool="workvm_exec", arguments={"command": "x"})
@@ -164,7 +165,7 @@ def test_calls_are_counted_when_taken_refused_while_moving_and_recorded_as_effec
         return [found, bare.running[SID], reaching.running[SID], [a for _p, a in guest.answers]]
 
     found, running, reached_running, answers = asyncio.run(main())
-    assert found == [1, {}, {}, {}, {}, {TASK: 500.0}]
+    assert found == [1, {}, {}, {}, {}, {TASK: 1}]
     assert (running, reached_running) == (0, 0)
     assert answers[-2] == {"status": "error", "error": {"error": "unavailable", "message": MOVING}}
     assert answers[-1] == {"status": "error", "error": {"error": "forbidden", "message": "No."}}

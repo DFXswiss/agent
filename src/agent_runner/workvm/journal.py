@@ -327,7 +327,6 @@ class Calls:
                 refused=refused,
                 moved=moved,
                 crowded=crowded,
-                begun=env.wall(),
             )
         )
         self.tasks.add(task)
@@ -346,10 +345,10 @@ class Calls:
         refused: str | None = None,
         moved: bool = False,
         crowded: bool = False,
-        begun: float = 0.0,
     ) -> None:
         """The answer of one call (`spawn` counted it in `running` and judged the session's limit, `crowded`); a call
-        that reached a VM (`moving.watch`, `moving.effect_of`) is recorded as an effect of its task at `begun`."""
+        that reached a VM (`moving.watch`, `moving.effect_of`) is counted as an effect of its task (`Moves.effect`: a
+        count, so no clock of this host is compared with the store's time of a turn)."""
         try:
             if refused is not None:
                 answer = _error("forbidden", refused)
@@ -368,7 +367,7 @@ class Calls:
                     answer = await (self._on_mac if on_mac else self._outcome)(env, session, tool, rest)
                 # a call on the dedicated Mac reaches it; a work VM or browser call only once it reached its VM
                 if effect_of(tool, on_mac or bool(found)):
-                    moves_of(env.context).effect(session.task_id, begun)
+                    moves_of(env.context).effect(session.task_id)
         finally:
             self.running[session.id] -= 1
             moves_of(env.context).call_ended(session.task_id)  # a release reads it around its scope

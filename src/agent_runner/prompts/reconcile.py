@@ -5,8 +5,8 @@ Runs after the sessions step (50), so new sessions are known locally. The hub's 
 `pending_prompts` are applied by `deliver.Deliverer.apply_desired` (checked routings, rows, a wake-up of the delivery
 task); a malformed list fails the step like any malformed answer (`wire.ResponseInvalid`). The release requests come
 after the routings of the same answer, so a prompt routed to a session in the same round is an open row when the
-release decides. Before a hub sends `capacity_move` the step builds nothing and sends nothing; it only drops, once per
-daemon, the marks of released or cut sessions a former daemon left (`sessions.moving.drop_marks`).
+release decides. Before a hub sends `capacity_move` the step builds nothing and sends nothing; it only drops the marks
+a former daemon left once their sessions ended (`sessions.moving.drop_marks`), and stops looking when none is left.
 """
 
 from __future__ import annotations
@@ -28,7 +28,7 @@ async def prompts_step(run: Run) -> None:
 
 
 MARKS_CHECKED = "_moving_marks_checked"
-"""Set on the daemon's context once the step dropped the marks a former daemon left (`moving.drop_marks`)."""
+"""Set on the daemon's context once no mark a former daemon left is in the store any more (`moving.drop_marks`)."""
 
 
 async def release_step(run: Run) -> None:
@@ -36,7 +36,7 @@ async def release_step(run: Run) -> None:
         return
     if run.desired.get("capacity_move") is None and release.existing(run.context) is None:
         # a hub without `capacity_move` asks nothing: nothing is built, kept or sent (ADR-631 compatibility); the
-        # marks a former daemon left go once, so no session is refused for a move the hub no longer runs
+        # marks a former daemon left go once their sessions ended - one that still stops keeps its refusal and its end
         await _drop_old_marks(run)
         return
     releaser = releaser_for(run.context)
@@ -45,12 +45,15 @@ async def release_step(run: Run) -> None:
 
 
 async def _drop_old_marks(run: Run) -> None:
+    """The marks of sessions that are no longer `stopping` go, each run until none is left; then the step reads the
+    store no more (a daemon without a releaser writes no mark)."""
     deliverer = deliverer_for(run.context)
     if getattr(run.context, MARKS_CHECKED, False) or deliverer is None:
         return
     async with deliverer.env.transaction() as conn:
-        await moving.drop_marks(conn, moving=False)
-    setattr(run.context, MARKS_CHECKED, True)
+        left = await moving.drop_marks(conn)
+    if not left:
+        setattr(run.context, MARKS_CHECKED, True)
 
 
 STEPS = [ReconcileStep(60, "prompts", prompts_step), ReconcileStep(62, "release", release_step)]

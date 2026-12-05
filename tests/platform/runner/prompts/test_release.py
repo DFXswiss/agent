@@ -31,6 +31,7 @@ from agent_runner.prompts.release import BUSY, CUTTING, RELEASING, Releaser, Req
 from agent_runner.reconcile.wire import ResponseInvalid
 from agent_runner.sessions import moving, records
 from agent_runner.sessions.consume import VmJournal
+from agent_runner.sessions.stop import stop_session
 from agent_runner.subagents import instructions
 from agent_runner.subagents.turns import Turns, continued, kept_parents
 from agent_runner.terminal import attached
@@ -613,7 +614,7 @@ def test_a_turn_that_is_not_free_to_cut_is_busy_and_the_gate_opens_again(  # noq
         elif case == "unknown_turn":
             r.moves.turns.clear()  # a daemon that restarted during the turn
         elif case == "effect":
-            r.moves.effect(TASK, time.time())
+            r.moves.effect(TASK)
         elif case == "operation":
             await insert_operation(r, "github.push", "failed")
         elif case == "held_operation":
@@ -972,7 +973,7 @@ def test_a_call_and_an_operation_that_begin_during_the_decision_are_refused_by_t
     async def body(r: R) -> None:
         await r.occupy()
         prompt = await r.turn()
-        r.moves.effect(TASK, time.time())  # an earlier call of the turn ran: the decision ends `busy`
+        r.moves.effect(TASK)  # an earlier call of the turn ran: the decision ends `busy`
         waiting = await r.waiting_request()
         real = continued
         arrived: list[Any] = []
@@ -1122,7 +1123,8 @@ def test_after_a_restart_between_the_cut_and_the_interrupt_no_call_or_operation_
     - the gate and the leaving mark of memory are gone. A work VM call and an operation of the task's sessions are
     still refused, because the store keeps the main session `stopping` with its mark (`moving.session_moving`): the
     call is answered `unavailable` with `MOVING`, the operation is refused and ends unregistered. The next reconcile
-    run with `capacity_move` keeps the mark of the session that still stops."""
+    run keeps the mark of the session that still stops. Review of d7cb9950, finding 2: the end the restarted daemon
+    writes - here the sessions reconcile's plain stop - still names the move and the cut (read from the mark)."""
 
     async def body(r: R) -> None:
         await r.occupy()
@@ -1149,8 +1151,45 @@ def test_after_a_restart_between_the_cut_and_the_interrupt_no_call_or_operation_
         assert operation in moving.moves_of(r.env.context).refused
         await r.releaser.apply({"capacity_move": {"api": 1}, "sessions": []})
         assert await marks(r) == [moving.mark_key(MAIN)]
+        assert await stop_session(r.pk.kit.session_env, MAIN) is True  # no fields named: the mark gives them
+        end = (await r.pk.kit.of_kind("session_transition"))[-1]
+        assert (end["state"], end["reason"], end.get("cut"), end.get("prompt_event_id")) == (
+            "stopped",
+            "device_short",
+            True,
+            prompt,
+        )
         waiting.cancel()
         await asyncio.gather(waiting, return_exceptions=True)
+
+    go(rig, tmp_path, body)
+
+
+@pytest.mark.parametrize("cut", [False, True])
+def test_a_plain_stop_before_the_releasers_end_still_names_the_move(rig: Rig, tmp_path: Path, cut: bool) -> None:
+    """Review of d7cb9950, finding 1: the sessions reconcile stops a released or cut session (the hub no longer wants
+    it, or asks for `stopping`) before the releaser's own end: `stop_session` without fields, as
+    `SessionService.schedule_stop` calls it. Its `stopped` still carries `device_short` and, after a cut, `cut` and
+    `prompt_event_id` (`moving.move_end`); the releaser's later end is no second transition."""
+
+    async def body(r: R) -> None:
+        r.releaser.end = never_ends  # the releaser's end comes after the plain stop
+        prompt, waiting = None, None
+        if cut:
+            await r.occupy()
+            prompt = await r.turn()
+            waiting = await r.waiting_request()
+        await r.ask(cut=cut, prompt=prompt)
+        await r.releaser.settle()
+        assert (await r.answers())[-1] == (MAIN, CUTTING if cut else RELEASING)
+        assert await stop_session(r.pk.kit.session_env, MAIN) is True
+        mine = [b for b in await r.pk.kit.of_kind("session_transition") if b["session_id"] == MAIN]
+        expected = {"cut": True, "prompt_event_id": prompt} if cut else {}
+        assert (mine[-1]["state"], mine[-1]["reason"]) == ("stopped", "device_short")
+        assert {key: mine[-1][key] for key in ("cut", "prompt_event_id") if key in mine[-1]} == expected
+        assert await r.releaser._stop(MAIN) is False  # stopped already
+        if waiting is not None:
+            await asyncio.gather(waiting, return_exceptions=True)  # the cut withdrew it: it ended `device_short`
 
     go(rig, tmp_path, body)
 
@@ -1203,45 +1242,65 @@ async def never_ends(_session_id: str) -> bool:
 def test_only_a_session_released_here_on_its_own_line_counts_as_moving(rig: Rig, tmp_path: Path) -> None:
     """`moving.session_moving`: a `stopping` main session with its mark, and its subagent, are moving; without the
     mark (a person's stop) neither is; a new main session of the same task is not, while an earlier main session of
-    the task still stops on this device (the next session of a moved task may land here as well). The marks go with
-    the session's end, and all of them when the hub sends no `capacity_move` (`drop_marks`)."""
+    the task still stops on this device (the next session of a moved task may land here as well). A mark goes once its
+    session is no longer `stopping` (`drop_marks`, which says whether one is left)."""
 
     async def body(r: R) -> None:
         await r.child(state="idle")
         await r.pk.add_session(4, "idle")  # the next main session of the same task
         await r.pk.set_state(MAIN, "stopping")
         line = (MAIN, CHILD, session_id(4), str(uuid.uuid4()))
-        found: list[list[Any]] = []
+        found: list[Any] = []
         async with r.env.pool.connection() as conn:
             found.append([await moving.session_moving(conn, sid) for sid in line])
             await moving.mark(conn, MAIN, TASK)
             await moving.mark(conn, MAIN, TASK)  # written once
             found.append([await moving.session_moving(conn, sid) for sid in line])
-            await moving.drop_marks(conn, moving=True)  # it still stops: kept
+            found.append(await moving.drop_marks(conn))  # it still stops: kept
             found.append([await moving.session_moving(conn, sid) for sid in line])
         await r.pk.set_state(MAIN, "stopped")
         async with r.env.pool.connection() as conn:
             found.append([await moving.session_moving(conn, sid) for sid in line])
-            await moving.drop_marks(conn, moving=True)  # it ended: dropped
-        found.append(await marks(r))
-        await r.pk.set_state(session_id(4), "stopping")
-        async with r.env.pool.connection() as conn:
-            await moving.mark(conn, session_id(4), TASK)
-            await moving.drop_marks(conn, moving=False)  # no `capacity_move`: every mark goes
-            found.append([await moving.session_moving(conn, sid) for sid in line])
+            found.append(await moving.drop_marks(conn))  # it ended: dropped, none left
         found.append(await marks(r))
         no, yes = [False, False, False, False], [True, True, False, False]
-        assert found == [no, yes, yes, no, [], no, []]
+        assert found == [no, yes, True, yes, no, False, []]
 
     go(rig, tmp_path, body)
 
 
-def test_the_step_drops_the_marks_of_a_former_daemon_once_without_capacity_move(
+def test_the_end_of_a_move_is_read_from_memory_else_from_the_mark(rig: Rig, tmp_path: Path) -> None:
+    """`moving.move_end`, the one lookup of every end: this daemon's `Moves.ends` first; else the mark's
+    `{task_id, cut?, prompt_event_id?}` (a release names nothing, a cut its prompt); a mark it cannot read still names
+    the move; a session without a mark is no move (None)."""
+
+    async def body(r: R) -> None:
+        prompt = str(uuid.uuid4())
+        async with r.env.pool.connection() as conn:
+            found: list[Any] = [await moving.move_end(conn, r.env.context, MAIN)]
+            await moving.mark(conn, MAIN, TASK, {"cut": True, "prompt_event_id": prompt, "other": 1})
+            found.append(await moving.move_end(conn, r.env.context, MAIN))
+            r.moves.ends[MAIN] = {}
+            found.append(await moving.move_end(conn, r.env.context, MAIN))  # memory first
+            r.moves.ends.clear()
+            await moving.mark(conn, MAIN, TASK)
+            found.append(await moving.move_end(conn, r.env.context, MAIN))
+            for unreadable in ("not json", "[1]"):
+                await conn.execute(
+                    "UPDATE runner.sync_state SET value = %s WHERE key = %s", (unreadable, moving.mark_key(MAIN))
+                )
+                found.append(await moving.move_end(conn, r.env.context, MAIN))
+        assert found == [None, {"cut": True, "prompt_event_id": prompt}, {}, {}, {}, {}]
+
+    go(rig, tmp_path, body)
+
+
+def test_without_capacity_move_the_step_keeps_the_mark_of_a_session_that_still_stops(
     rig: Rig, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """A hub that no longer sends `capacity_move`: the first run of step 62 drops the marks a former daemon left, so
-    no session is refused for a move the hub no longer runs; later runs touch the store no more, and nothing is built
-    or sent."""
+    """Review of d7cb9950, finding 6: a hub that no longer sends `capacity_move` while a released session still stops
+    here: step 62 keeps its mark - its calls stay refused and its end names the move - and drops it once the session
+    ended; then the step reads the store no more. Nothing is built or sent."""
     from agent_runner.prompts import reconcile as step  # noqa: PLC0415
 
     async def body(r: R) -> None:
@@ -1251,12 +1310,15 @@ def test_the_step_drops_the_marks_of_a_former_daemon_once_without_capacity_move(
         assert release.existing(r.env.context) is None  # this daemon built no releaser: no hub asked it
         plain = SimpleNamespace(desired={"sessions": []}, context=r.env.context)
         await step.release_step(plain)  # type: ignore[arg-type]
-        found = [await marks(r)]
+        found: list[Any] = [await marks(r), getattr(r.env.context, step.MARKS_CHECKED, False)]
+        await r.pk.set_state(MAIN, "stopped")
+        await step.release_step(plain)  # type: ignore[arg-type]
+        found += [await marks(r), getattr(r.env.context, step.MARKS_CHECKED, False)]
         async with r.env.pool.connection() as conn:
-            await moving.mark(conn, MAIN, TASK)
+            await moving.mark(conn, MAIN, TASK)  # not looked at any more
         await step.release_step(plain)  # type: ignore[arg-type]
         found.append(await marks(r))
-        assert found == [[], [moving.mark_key(MAIN)]]
+        assert found == [[moving.mark_key(MAIN)], False, [], True, [moving.mark_key(MAIN)]]
         assert release.existing(r.env.context) is None
         assert await r.answers() == []
         bare = SimpleNamespace(desired={"sessions": []}, context=SimpleNamespace(identity=None))

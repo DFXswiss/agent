@@ -58,10 +58,10 @@ from psycopg import AsyncConnection
 
 from agent_runner.guestlink.client import JournalRecord
 from agent_runner.model import gateways
-from agent_runner.sessions import records
+from agent_runner.sessions import moving, records
 from agent_runner.sessions.clip import cap, clip
 from agent_runner.sessions.events import fail, reports_restore, session_event
-from agent_runner.sessions.moving import moves_of
+from agent_runner.sessions.moving import move_end, moves_of
 from agent_runner.sessions.records import LocalSession
 from agent_runner.sync import outbox as deferred
 
@@ -246,15 +246,15 @@ async def _turn_began(
     cur = await conn.execute("SELECT extract(epoch FROM now())::float8")
     row = await cur.fetchone()
     assert row is not None
-    moves_of(journal.env.context).turn_began(session.id, prompt_id, kind, float(row[0]))
+    moves_of(journal.env.context).turn_began(session.id, session.task_id, prompt_id, kind, float(row[0]))
 
 
 TURN_ENDS = frozenset({"idle", "suspended", "stopping", "stopped", "failed"})
 """States a main session's turn ends with: its turn is forgotten (`sessions.moving.Moves.turns`), so a turn that
 ended is never taken for the running one of a cut."""
-MOVED_END = "device_short"
+MOVED_END = moving.MOVED_END
 """The reason of the `stopped` transition of a main session released or cut for a move (ADR-631 sections 3 and 6),
-also when the guest's report of the end comes before the device's own (`sessions.moving.Moves.ends`)."""
+also when the guest's report of the end comes before the device's own (`sessions.moving.move_end`)."""
 
 
 UNREADABLE = "guest_unreachable"
@@ -292,7 +292,7 @@ async def _apply_state(journal: Any, conn: AsyncConnection[Any], session: LocalS
             moved = await fail(conn, outbox, session.id, reason, at=at, fields=fields, report_restore=report)
         else:
             extra = None
-            ending = moves_of(journal.env.context).stopped(session.id) if target == "stopped" else None
+            ending = await move_end(conn, journal.env.context, session.id) if target == "stopped" else None
             if ending is not None:
                 # a session released or cut for a move ends with `device_short` (and the cut), whoever reports it first
                 reason, extra = MOVED_END, ending

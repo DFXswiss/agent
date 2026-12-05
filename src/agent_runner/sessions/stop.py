@@ -15,7 +15,7 @@ from collections.abc import Mapping
 
 from agent_runner.errors import RunnerError
 from agent_runner.guestlink.errors import GuestError, GuestRefused
-from agent_runner.sessions import records
+from agent_runner.sessions import moving, records
 from agent_runner.sessions.env import SessionEnv
 from agent_runner.vm import records as vm_records
 
@@ -53,7 +53,13 @@ async def stop_guest(env: SessionEnv, session_id: str, vm_id: str | None = None)
 async def _stopped(
     env: SessionEnv, session_id: str, reason: str | None = None, extra: Mapping[str, object] | None = None
 ) -> None:
+    """`stopped`; a main session released or cut for a move (`moving.move_end`) ends with `device_short` and its cut
+    whoever stops it - the releaser, the sessions reconcile (a session the hub no longer wants or asks to stop) or a
+    daemon after a restart - unless the caller names the end's fields itself."""
     async with env.transaction() as conn:
+        moved = None if extra is not None else await moving.move_end(conn, env.context, session_id)
+        if moved is not None:
+            reason, extra = moving.MOVED_END, moved
         await records.advance(conn, env.outbox, session_id, "stopped", at=env.at(), reason=reason, extra=extra)
 
 
@@ -66,9 +72,9 @@ async def stop_session(
     extra: Mapping[str, object] | None = None,
 ) -> bool:
     """Stop the session; True when it ended `stopped`, False when it is unknown, already ended or still `stopping`.
-    `ended` is the reason of the `stopped` transition (`device_short` of a session released for a move, ADR-631
-    section 3 step 3); without it `stopped` carries none. `extra` are further fields of that transition (`cut` and
-    `prompt_event_id` of a session whose turn was cut, section 6 step 4)."""
+    `ended` is the reason of the `stopped` transition; without it `stopped` carries none. `extra` are further fields of
+    that transition. A session released or cut for a move ends with `device_short` and its cut (`cut`,
+    `prompt_event_id`, ADR-631 sections 3 step 3 and 6 step 4) in any case (`_stopped`, `moving.move_end`)."""
     async with env.transaction() as conn:
         await records.advance(conn, env.outbox, session_id, "stopping", at=env.at(), reason=reason)
         session = await records.get(conn, session_id)

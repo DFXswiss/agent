@@ -25,9 +25,10 @@ at}`, in the order of the desired sessions:
   `within_s` has not passed; the main session is `working` on the turn that the queue prompt `prompt_event_id` started
   (not a `platform_prompt`, not a `typed_prompt`, not a later turn; a turn this daemon did not see begin is not known);
   a work VM start of the task waits in the queue and none clones or boots (the waiting start's own start in flight is
-  no reason); no call of the task's sessions is in progress (`Calls.running`) and none that reached a VM began since
-  the turn began (`moving.effect_of`: the call answered `starting` whose implicit start waits, and a call that failed
-  before it reached a VM, are set aside); no delivery row of the session is open and no queue prompt other than
+  no reason); no call of the task's sessions is in progress (`Calls.running`) and none that reached a VM ended since
+  the turn began (`Moves.effects` counted against `Turn.effects`, no clock compared; `moving.effect_of`: the call
+  answered `starting` whose implicit start waits, and a call that failed before it reached a VM, are set aside); no
+  delivery row of the session is open and no queue prompt other than
   `prompt_event_id` was handed to it in the turn; no job runs in a work VM of the task or of a subagent; no
   operation of the task's sessions recorded since then is of a class other than `read` (`contracts/ops/classes.json`,
   `READ_TYPES`) in any state but `rejected` and `denied` - the executing `workvm.request` or `browser.open` of the
@@ -36,8 +37,9 @@ at}`, in the order of the desired sessions:
   the gate opens again.
 - **`releasing` / `cutting`**: still under the locks, the leaving mark goes on the task's sessions first (their calls
   and operations are refused from now on), the main session moves to `stopping` with `device_short` and, in the same
-  transaction, gets its durable mark (`moving.mark`: the refusal holds after a restart of the daemon; the marks go
-  when the session ended or the hub sends no `capacity_move`, `moving.drop_marks` in `apply`) - the Deliverer
+  transaction, gets its durable mark (`moving.mark`, with the cut: the refusal and the end's fields hold after a
+  restart of the daemon; a mark goes once its session is no longer `stopping`, `moving.drop_marks` in `apply`) - the
+  Deliverer
   refuses a session in that state, a child's instruction is an operation and refused, and a typed turn needs the
   pane, which `stopping` does not have (`terminal.requests.PANE_STATES`) -, and the item is written; then the locks
   are let go. Only after that, without any of them, a cut takes the task's starts out of the queue
@@ -265,8 +267,9 @@ class Releaser:
         self.env.log(f"runner.prompts {text}")
 
     async def _stop(self, session_id: str) -> bool:
-        """`stopping` and `stopped` with `device_short`; the end of a cut session names `cut` and `prompt_event_id`."""
-        return await stop_session(self.env, session_id, REASON, ended=REASON, extra=self.moves.stopped(session_id))
+        """`stopping` and `stopped` with `device_short`; the end of a cut session names `cut` and `prompt_event_id`
+        (`sessions.stop` looks them up, `moving.move_end`)."""
+        return await stop_session(self.env, session_id, REASON)
 
     # -- the step ------------------------------------------------------------------------------------------------
 
@@ -280,8 +283,8 @@ class Releaser:
         for request in requests:
             await self.handle(request)
         await self.prune()
-        async with self.env.transaction() as conn:  # the marks of ended sessions go, all of them without a move
-            await moving.drop_marks(conn, moving=desired.get("capacity_move") is not None)
+        async with self.env.transaction() as conn:  # the marks of sessions that ended go
+            await moving.drop_marks(conn)
 
     async def handle(self, request: Request) -> str | None:
         """Answer one request (module docstring); the outcome, None when it gets no answer (now or again)."""
@@ -427,7 +430,7 @@ class Releaser:
                 return "prompt"  # a follow-up handed over would be typed after the interrupt and never repeated
             if await self._effect_operations(conn, session, turn.at):
                 return "operation"
-        if self.moves.effects.get(task_id, float("-inf")) >= turn.at:
+        if self.moves.effects_of(task_id) != turn.effects:  # counted, never compared across clocks
             return "effect"
         # only a start of the main session's running turn waits: its task scope, its own scope, its executing
         # `workvm.request`/`browser.open` (a subagent's start is never the reason of a cut)
@@ -577,7 +580,7 @@ class Releaser:
                 await records.advance(
                     conn, self.env.outbox, session.id, "stopping", at=self.env.at(), reason=REASON, extra=ends or None
                 )
-                await moving.mark(conn, session.id, session.task_id)  # its refusals survive a restart
+                await moving.mark(conn, session.id, session.task_id, ends)  # its refusals and end survive a restart
         except BaseException:
             for leaving in (session, *children):
                 self.moves.leaving.pop(leaving.id, None)

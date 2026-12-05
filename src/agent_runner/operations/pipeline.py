@@ -18,8 +18,9 @@
    `acting.NO_ACTOR`: it never uses anybody's connection and is never held.
 
 0. **A move** (ADR-631, `sessions.moving`): an operation the gate of a cut decision or the leaving mark of a released
-   session refused when it was recorded (`operations.journal`) ends `expired` before any check or registration
-   (`_moving`): the hub never knows it, the session gets `failed` `upstream_error`, retryable, with `MOVING`.
+   session refused when it was recorded (`operations.journal`), or that the pipeline takes up while the task's gate is
+   closed or its session leaves (`Moves.closed`), ends `expired` before any check or registration (`_moving`): the hub
+   never knows it, the session gets `failed` `upstream_error`, retryable, with `MOVING`.
 
 1a. **Hold** (`_hold`, KOR-25, 05-runner.md section 12 step 3): a `github.*` operation whose checks fail only with
    `github_not_connected` is not registered but held (state `received`, `held_*` columns of migration 0012): `until`
@@ -444,11 +445,13 @@ class Pipeline:
         if op is None:
             return
         self.elapsed(op)
+        moves = moves_of(self.env.context)
         if (
             op.state == "received"
             and op.registration is None
-            and moves_of(self.env.context).refuses(op.id, op.session_id)
+            and (moves.refuses(op.id, op.session_id) or moves.closed(op.task_id, op.session_id))
         ):
+            moves.refuse(op.id)  # also one recorded before the gate closed: a cut does not count it
             op = await self._moving(op)
         if op.state == "received":
             op = await self._register(op)

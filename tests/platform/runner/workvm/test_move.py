@@ -8,6 +8,7 @@ import asyncio
 import dataclasses
 from collections.abc import Awaitable, Callable
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any, cast
 
 import psycopg
@@ -186,6 +187,92 @@ def test_the_resume_of_the_main_sessions_stopped_vm_is_the_start_a_cut_takes_a_s
     assert found[1] == found[5] == "device_short"
     assert isinstance(found[3], manager.CallFailed)  # the call says its stopped VM could not start
     assert (found[3].error, manager.WITHDRAWN in found[3].message) == ("unavailable", True)
+
+
+def test_a_request_withdrawn_while_it_looks_gives_back_what_it_took(world: World) -> None:
+    """Review of d7cb9950, finding 4: the cut withdraws the task's request while its look (`attempt`) takes a slot -
+    `_queued` checks again before it is `granted`: a new row that was not cloned yet is gone (`session_ended`), a
+    stopped VM it was about to start stays stopped with its disk; each request ends `device_short` and nothing boots."""
+    working(world, (SESSION, TASK))
+    main = session(SESSION, task_id=TASK)
+
+    async def body(vms: WorkVms) -> list[Any]:
+        fits = vms._fits
+
+        async def withdrawn_meanwhile(*args: Any, **named: Any) -> Any:
+            await vms.withdraw(TASK, set())  # the cut, while the request looks
+            return await fits(*args, **named)
+
+        found: list[Any] = []
+        vms._fits = withdrawn_meanwhile  # type: ignore[method-assign]
+        with pytest.raises(OperationFailed) as new:
+            await vms.request(main, {})
+        found += [new.value.code, [(vm.state, vm.delete_reason) for vm in await all_rows(vms)], vms.queue]
+        vms._fits = fits  # type: ignore[method-assign]
+        await vms.request(main, {})
+        await vms.stop((await vms.task_vms(TASK))[0], reason="idle")
+        vms._fits = withdrawn_meanwhile  # type: ignore[method-assign]
+        with pytest.raises(OperationFailed) as resumed:
+            await vms.request(main, {})
+        found += [resumed.value.code, [vm.state for vm in await vms.task_vms(TASK)], vms.queue]
+        vms._fits = fits  # type: ignore[method-assign]
+        await vms.request(main, {})
+        running = (await vms.task_vms(TASK))[0]
+        await vms._give_back(manager.Waiter("t-pool"), running)  # a ready pool entry it was given: it stays
+        found.append([vm.state for vm in await vms.task_vms(TASK)])
+        return found
+
+    found = world.run(body)
+    assert found == ["device_short", [("deleted", "session_ended")], [], "device_short", ["stopped"], [], ["running"]]
+    assert any("withdrawn_after_look" in line for line in world.logs)
+
+
+def test_a_request_withdrawn_after_it_got_its_slot_fails_once_its_start_ended(world: World) -> None:
+    """Review of d7cb9950, finding 4: `withdraw` also ends a request that already got its slot and boots (new VM) or
+    starts its stopped VM: it is returned to wait for, and once its start ended the request fails `device_short` -
+    the turn is not given the VM, which stays the task's (ended with the task's sessions)."""
+    working(world, (SESSION, TASK))
+    main = session(SESSION, task_id=TASK)
+
+    async def body(vms: WorkVms) -> list[Any]:
+        boot, start_stopped = vms._boot, vms._start_stopped
+        withdrawn: list[Any] = []
+
+        async def booting(*args: Any) -> Any:
+            withdrawn.extend(await vms.withdraw(TASK, set()))  # the cut, while the granted request boots
+            return await boot(*args)
+
+        async def starting(*args: Any) -> Any:
+            withdrawn.extend(await vms.withdraw(TASK, set()))
+            return await start_stopped(*args)
+
+        vms._boot = booting  # type: ignore[method-assign,assignment]
+        with pytest.raises(OperationFailed) as new:
+            await vms.request(main, {})
+        found: list[Any] = [new.value.code, [vm.state for vm in await vms.task_vms(TASK)]]
+        await vms.stop((await vms.task_vms(TASK))[0], reason="idle")
+        vms._start_stopped = starting  # type: ignore[method-assign,assignment]
+        with pytest.raises(OperationFailed) as resumed:
+            await vms.request(main, {})
+        found += [resumed.value.code, [vm.state for vm in await vms.task_vms(TASK)]]
+        found += [[(waiter.granted, waiter.withdrawn, waiter.left.is_set()) for waiter in withdrawn], vms.queue]
+        return found
+
+    assert world.run(body) == [
+        "device_short",
+        ["running"],
+        "device_short",
+        ["running"],
+        [(True, True, True), (True, True, True)],
+        [],
+    ]
+
+
+async def all_rows(vms: WorkVms) -> list[Any]:
+    """Every row of `runner.workvm`, also deleted ones."""
+    async with vms.deps.db.connection() as conn:
+        cur = await conn.execute("SELECT state, delete_reason FROM runner.workvm ORDER BY id")
+        return [SimpleNamespace(state=row[0], delete_reason=row[1]) for row in await cur.fetchall()]
 
 
 def test_a_withdrawn_implicit_start_is_cancelled_and_frees_its_place(world: World) -> None:

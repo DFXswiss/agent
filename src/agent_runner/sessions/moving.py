@@ -13,11 +13,13 @@ the task or is refused by it - nothing slips between the two:
   they ended. It names sessions, not the task: a new session of the task the hub places here later is not refused;
 - **the turn of each main session** (`turns`, written by `sessions.journal` when the guest accepts a prompt): which
   prompt started the running turn, whether a prompt the runner wrote (`platform_prompt`) or text typed into the pane
-  (`typed_prompt`) started it, and the store time of that transaction;
-- **effects outside the platform** (`effects`, written by `workvm.journal.Calls` when a call ended): per task the
-  newest time a call began that reached a VM (`reached`: `WorkVms._tool` ran it, or a browser action went to its
-  browser VM), `NO_EFFECT_TOOLS` aside. A call answered `starting` while its implicit start waits, and a call that
-  failed before it reached a VM, ran nothing and is no effect (ADR-631 section 6 step 2);
+  (`typed_prompt`) started it, the store time of that transaction and the task's count of effects then;
+- **effects outside the platform** (`effects`, written by `workvm.journal.Calls` when a call ended): per task a count
+  of the calls that reached a VM (`reached`: `WorkVms._tool` ran it, or a browser action went to its browser VM),
+  `NO_EFFECT_TOOLS` aside. A call answered `starting` while its implicit start waits, and a call that failed before it
+  reached a VM, ran nothing and is no effect (ADR-631 section 6 step 2). A cut compares the count with the one its turn
+  began with - no clock is compared, so the host's clock and the store's never disagree about a call; a call that
+  began before the turn and ended in it counts as well (`busy`, never a cut on a guess);
 - **the calls that ended** (`ended`, per task, written by `workvm.journal.Calls` when a call ended): a release between
   turns compares it before and after it read the task's scope, so a call that began and ended meanwhile is `busy`;
 - **operations the gate refused** (`refused`, bounded): the pipeline ends them without registration, and a cut
@@ -26,16 +28,18 @@ the task or is refused by it - nothing slips between the two:
 All of it is memory of this daemon: after a restart no turn is known, so no turn is cut (`busy`) until the next one
 began - an effect from before the restart is never missed. What must survive a restart is **the mark** of a session
 released or cut here (`mark`, a `runner.sync_state` row `moving_<session hex>` written in the transaction of its
-`stopping`/`device_short`): `session_moving` refuses the calls and operations of the session and its subagents while it
-is `stopping`, also when `Moves` started empty. The marks go when the hub no longer sends `capacity_move` or the
-session ended (`drop_marks`), so a session stopped for any other reason - a person's stop, an unassigned task - and
-every session of a hub without `capacity_move` behave as before ADR-631.
+`stopping`/`device_short`, with `{task_id, cut?, prompt_event_id?}`): `session_moving` refuses the calls and operations
+of the session and its subagents while it is `stopping`, also when `Moves` started empty, and `move_end` gives its
+`stopped` transition `device_short` and the cut - whoever writes the end (the releaser, the sessions reconcile's stop,
+the guest's journal), also after a restart. A mark goes once its session is no longer `stopping` (`drop_marks`), so a
+session stopped for any other reason - a person's stop, an unassigned task - behaves as before ADR-631.
 """
 
 from __future__ import annotations
 
+import json
 import uuid
-from collections.abc import Iterable, Iterator
+from collections.abc import Iterable, Iterator, Mapping
 from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass, field
@@ -55,17 +59,23 @@ REFUSED_MAX = 10_000
 `effects` and `ended` keep (the task touched longest ago goes first)."""
 MARK_PREFIX = "moving_"
 """The `runner.sync_state` key of a session released or cut here: this prefix and the session ID's hex digits."""
+MOVED_END = "device_short"
+"""The reason of the `stopping` and `stopped` transitions of a main session released or cut for a move (ADR-631
+sections 3 and 6)."""
+END_FIELDS = ("cut", "prompt_event_id")
+"""The further fields of the end of a cut session (section 6 step 4), kept in its mark as well."""
 
 
 @dataclass(frozen=True)
 class Turn:
     """The running turn of a main session: the prompt the guest accepted (None: not a UUID), the reason of its
-    `working` transition (`platform_prompt`, `typed_prompt`, None for a delivered prompt of the hub's queue) and the
-    store time (Unix seconds) of the transaction that recorded it."""
+    `working` transition (`platform_prompt`, `typed_prompt`, None for a delivered prompt of the hub's queue), the
+    store time (Unix seconds) of the transaction that recorded it, and the task's count of effects then."""
 
     prompt_id: str | None
     reason: str | None
     at: float
+    effects: int = 0
 
 
 @dataclass
@@ -76,8 +86,8 @@ class Moves:
     """Session ID -> task ID of every session that leaves with a released or cut main session."""
     turns: dict[str, Turn] = field(default_factory=dict)
     """Main session ID -> its running turn."""
-    effects: dict[str, float] = field(default_factory=dict)
-    """Task ID -> Unix time of the newest call with an effect outside the platform."""
+    effects: dict[str, int] = field(default_factory=dict)
+    """Task ID -> how many calls with an effect outside the platform ended."""
     ended: dict[str, int] = field(default_factory=dict)
     """Task ID -> how many calls of its sessions ended (any call, also one refused or without an effect)."""
     refused: set[str] = field(default_factory=set)
@@ -87,19 +97,25 @@ class Moves:
     `prompt_event_id`, ADR-631 section 6 step 4); its reason is `device_short` (`stopped`)."""
 
     def stopped(self, session_id: str) -> dict[str, object] | None:
-        """The further fields of the `stopped` transition of a released or cut main session (whoever reports the end:
-        the device's stop or the guest's journal), None for any other session."""
+        """The further fields of the `stopped` transition of a released or cut main session as this daemon knows them
+        (`move_end` reads the mark when it does not), None for any other session."""
         return self.ends.get(session_id)
 
     def closed(self, task_id: str, session_id: str) -> bool:
         """Whether a new call or operation of the session is refused (`MOVING`)."""
         return task_id in self.gated or session_id in self.leaving
 
-    def turn_began(self, session_id: str, prompt_id: object, reason: str | None, at: float) -> None:
-        self.turns[session_id] = Turn(prompt_id if isinstance(prompt_id, str) else None, reason, at)
+    def turn_began(self, session_id: str, task_id: str, prompt_id: object, reason: str | None, at: float) -> None:
+        """A turn of the main session began: its prompt, reason and store time, and the task's count of effects."""
+        prompt = prompt_id if isinstance(prompt_id, str) else None
+        self.turns[session_id] = Turn(prompt, reason, at, self.effects_of(task_id))
 
-    def effect(self, task_id: str, at: float) -> None:
-        _touch(self.effects, task_id, max(at, self.effects.get(task_id, at)))
+    def effect(self, task_id: str) -> None:
+        _touch(self.effects, task_id, self.effects_of(task_id) + 1)
+
+    def effects_of(self, task_id: str) -> int:
+        """How many calls of the task's sessions with an effect ended so far (`effects`)."""
+        return self.effects.get(task_id, 0)
 
     def call_ended(self, task_id: str) -> None:
         _touch(self.ended, task_id, self.ended.get(task_id, 0) + 1)
@@ -172,14 +188,36 @@ _MARK_OF = "'" + MARK_PREFIX + "' || replace({}::text, '-', '')"
 """The mark key of a session ID column, in SQL (`mark_key`)."""
 
 
-async def mark(conn: Any, session_id: str, task_id: str) -> None:
+async def mark(conn: Any, session_id: str, task_id: str, ends: Mapping[str, object] | None = None) -> None:
     """The session was released or cut here (`prompts.release`, in the transaction of its `stopping`): it keeps its
-    calls and operations refused across a restart of the daemon (`session_moving`)."""
+    calls and operations refused across a restart of the daemon (`session_moving`), and its end names the move and the
+    cut (`ends`: `cut`, `prompt_event_id`; `move_end`). The value is `{task_id, cut?, prompt_event_id?}`."""
+    value = {"task_id": task_id, **{key: (ends or {})[key] for key in END_FIELDS if key in (ends or {})}}
     await conn.execute(
         "INSERT INTO runner.sync_state (key, value) VALUES (%s, %s)"
         " ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value",
-        (mark_key(session_id), task_id),
+        (mark_key(session_id), json.dumps(value, sort_keys=True)),
     )
+
+
+async def move_end(conn: Any, context: Any, session_id: str) -> dict[str, object] | None:
+    """The further fields of the `stopped` transition of a main session released or cut here (none after a release,
+    `cut` and `prompt_event_id` after a cut; its reason is `MOVED_END`), None for any other session: what this daemon
+    holds (`Moves.stopped`), else its mark - so the end names the move whoever writes it, also after a restart. The
+    one place every end looks it up (`sessions.stop`, `sessions.journal`)."""
+    known = moves_of(context).stopped(session_id)
+    if known is not None:
+        return dict(known)
+    cur = await conn.execute("SELECT value FROM runner.sync_state WHERE key = %s", (mark_key(session_id),))
+    row = await cur.fetchone()
+    if row is None:
+        return None
+    try:
+        value = json.loads(str(row[0]))
+    except ValueError:
+        value = None
+    found = value if isinstance(value, dict) else {}  # a mark it cannot read still names the move
+    return {key: found[key] for key in END_FIELDS if key in found}
 
 
 async def session_moving(conn: Any, session_id: str) -> bool:
@@ -200,18 +238,18 @@ async def session_moving(conn: Any, session_id: str) -> bool:
     return await cur.fetchone() is not None
 
 
-async def drop_marks(conn: Any, *, moving: bool) -> None:
-    """The marks go: all of them when the hub sends no `capacity_move` (`moving` False), else those of sessions that
-    are not `stopping` any more (they ended, or are gone from the store)."""
+async def drop_marks(conn: Any) -> bool:
+    """The marks of sessions that are no longer `stopping` go (they ended, or are gone from the store) - with or
+    without `capacity_move`: a session that still stops keeps its mark until it ended, so no call slips through and its
+    end names the move. True while a mark is left."""
     marks = MARK_PREFIX.replace("_", "\\_") + "%"
-    if not moving:
-        await conn.execute("DELETE FROM runner.sync_state WHERE key LIKE %s", (marks,))
-        return
     await conn.execute(
         "DELETE FROM runner.sync_state m WHERE m.key LIKE %s AND NOT EXISTS (SELECT 1 FROM runner.session s"
         " WHERE s.state = 'stopping' AND m.key = " + _MARK_OF.format("s.id") + ")",
         (marks,),
     )
+    cur = await conn.execute("SELECT 1 FROM runner.sync_state WHERE key LIKE %s LIMIT 1", (marks,))
+    return await cur.fetchone() is not None
 
 
 def moves_of(context: Any) -> Moves:

@@ -48,6 +48,32 @@ def test_an_operation_of_a_leaving_session_ends_unregistered_and_one_of_another_
     run(rig, body)
 
 
+def test_an_operation_recorded_before_the_gate_closed_is_refused_when_the_pipeline_takes_it_up(rig: Rig) -> None:
+    """Review of d7cb9950, finding 3: an operation recorded while the task was open but taken up by the pipeline after
+    a cut decision closed the gate (or its session leaves) ends unregistered as well, and a cut does not count it; once
+    the gate is open again, the next one goes on."""
+
+    async def body(env: Env) -> None:
+        k = await setup(env, executors={"task.set_title": lambda _ctx: _ok()})
+        sid = await k.session()
+        moves = moves_of(env.context)
+        op_id = await k.request(sid, "task.set_title", {"title": "x"})
+        assert op_id not in moves.refused  # recorded while the task was open
+        moves.gated.add(TASK)
+        await k.pipeline.process(op_id)
+        moves.gated.clear()
+        op = await k.op(op_id)
+        assert (op.state, op.registration, op_id in moves.refused) == ("expired", None, True)
+        moves.leaving[sid] = TASK
+        left = await k.request(sid, "task.set_title", {"title": "y"})
+        moves.leaving.clear()  # refused when recorded already; the pipeline ends it the same way
+        await k.pipeline.process(left)
+        assert (await k.op(left)).state == "expired"
+        assert (await k.run(sid, "task.set_title", {"title": "z"})).state == "succeeded"
+
+    run(rig, body)
+
+
 def test_a_withdrawn_start_fails_its_workvm_request_with_device_short(rig: Rig) -> None:
     async def body(env: Env) -> None:
         async def withdrawn(_ctx: OperationContext) -> dict[str, object]:
