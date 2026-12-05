@@ -771,8 +771,8 @@ def list_agents(connection: Connection, user: UUID, now: datetime) -> list[dict[
     """The user's agents, newest first; an unclaimed one past its deadline is `expired`; `remote` for one paired from
     another computer (the web client's banner, ADR-067 section 4.4); `own_identity`, `held_identity` (it held a copy
     of the user's identity: the honest revocation dialog, ADR-082 section 4), `pub`, `gen` and `cert` (the user's
-    clients add the active agent to a log that does not name it yet, ADR-082 section 4), `revoked_reason` and
-    `session_id` (the orchestrator session of stage b, null until then)."""
+    clients add the active agent to a log that does not name it yet, ADR-082 section 4), `revoked_reason`,
+    `session_id` (the orchestrator session of stage b, null until then) and `main` (`is_main`)."""
     rows = connection.execute(
         "SELECT id, state, label_ct, created_at, confirmed_at, claimed_at, last_used_at, revoked_at, expires_at,"
         " replaces, remote, own_identity, held_identity, gen, revoked_reason, kem_pub, sig_pub, cert, session_id"
@@ -803,9 +803,17 @@ def list_agents(connection: Connection, user: UUID, now: datetime) -> list[dict[
                 "pub": _public_json((bytes(row[15]), bytes(row[16]))),
                 "cert": None if row[17] is None else b64u_encode(bytes(row[17])),
                 "session_id": None if row[18] is None else str(row[18]),
+                "main": is_main(shown),
             }
         )
     return agents
+
+
+def is_main(shown: str) -> bool:
+    """The agent of this shown state is the user's main orchestrator (module docstring: at most one `confirmed` or
+    `active` agent; a confirmed one past its claim deadline shows `expired` and is none). The hub's rule alone (KONZEPT
+    E-57): clients read `main` of `GET /v1/me/agents`."""
+    return shown in ("confirmed", "active")
 
 
 REVOKED_REASONS = frozenset({"revoked", "replaced", "unclaimed", "session_ended"})

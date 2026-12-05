@@ -1711,7 +1711,10 @@
    "/$defs/session_subscriptions/properties/served/maxItems": "answer",
    "/$defs/session_subscriptions/properties/served/items/properties/token_share/maximum": "integer",
    "/$defs/task_row/properties/number/maximum": "integer",
-   "/$defs/platform_epoch/maximum": "integer"
+   "/$defs/platform_epoch/maximum": "integer",
+   "/$defs/vm_upgrade_view/properties/holds/maxItems": "answer",
+   "/$defs/vm_upgrade_view/properties/sessions/maxItems": "answer",
+   "/$defs/vm_upgrade_view/properties/without_state/maxItems": "answer"
   },
   "contracts/api/operation-get.response.json": {
    "/properties/transitions/maxItems": "answer"

@@ -23,5 +23,8 @@
       "user_id": "0193000a-0000-7000-8000-00000000000a",
       "access": "write"
     }
-  ]
+  ],
+  "placement": null,
+  "effective_placement": null,
+  "default_stale": false
 }

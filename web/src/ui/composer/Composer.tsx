@@ -9,8 +9,8 @@
 // connection state is loaded once when first needed; a typed reference shows the hint only once the state is known (a
 // connected user sees nothing flash). The offer sits below the form: its token field belongs to no form, and Enter
 // there never sends the task. The device choice (ADR-075 section 6) goes into the request as `placement`;
-// "Automatic" while the workgroup has a default is applied to the created task afterwards (`PUT
-// /v1/tasks/{task}/placement`, best effort), since a request without `placement` takes the default.
+// "Automatic" goes as `placement: "automatic"` to a hub that serves `effective_placement`, so no workgroup default
+// applies (one request, no follow-up); an older hub gets no field.
 // When the user may choose a GitHub identity (ADR-078 section 3: own accounts, company accounts of the
 // organization enabled for the workgroup, ADR-113), a choice "GitHub account" goes with the task (`github_identity`;
 // default automatic).
@@ -22,7 +22,7 @@ import { type KeyboardEvent, useEffect, useId, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { loadGithub } from '../../core/github/connection';
 import { mentionsGithub } from '../../core/github/mention';
-import { applyAutomatic, samePlacement } from '../../core/tasks/placement';
+import { AUTOMATIC_PLACEMENT, samePlacement } from '../../core/tasks/placement';
 import { type PreparedTask, prepareTask, sendable, sendErrorCode, sendTask } from '../../core/tasks/send';
 import { PlacementSelect, useDeviceChoice } from './DeviceChoice';
 import { useStore } from '../hooks/useStore';
@@ -77,7 +77,9 @@ export function Composer({ org, wg, suggestions = false }: ComposerProps) {
   const directory = useDirectory(org, false);
   const prepared = useRef<PreparedTask | null>(null);
   const { devices, choice, setChoice } = useDeviceChoice(wg);
-  const hasDefault = devices !== null && devices.placement !== null;
+  // "Automatic" is named whenever the hub serves `effective_placement` (it takes "automatic"), so no default - also a
+  // stale one that holds again by the time of sending - applies; an older hub gets no field, as before
+  const placement = choice ?? (devices?.servesEffective === true ? AUTOMATIC_PLACEMENT : null);
   const field = useRef<HTMLTextAreaElement>(null);
   // stays above the on-screen keyboard while typing (06-web.md section 12.1)
   const form = useRef<HTMLFormElement>(null);
@@ -111,7 +113,7 @@ export function Composer({ org, wg, suggestions = false }: ComposerProps) {
         known.wg === wg &&
         known.prompt === text &&
         sameObjects(known.attachments, refs) &&
-        samePlacement(known.placement, choice) &&
+        samePlacement(known.placement, placement) &&
         (known.body.github_identity ?? AUTOMATIC) === identity &&
         sameModes(known.body.modes ?? [], modes)
           ? known
@@ -120,7 +122,7 @@ export function Composer({ org, wg, suggestions = false }: ComposerProps) {
               wg,
               prompt: text,
               attachments: refs,
-              placement: choice,
+              placement,
               modes,
               ...(identity !== AUTOMATIC && { githubIdentity: identity }),
             });
@@ -130,7 +132,6 @@ export function Composer({ org, wg, suggestions = false }: ComposerProps) {
       });
       prepared.current = null;
       attachments.clear();
-      await applyAutomatic(app.tasks, sent.task.task_id, choice, hasDefault);
       // the person started an agent: the task opens on "Claude Code" with its start (the plain link opens "Details")
       navigate(`/o/${encodeURIComponent(org)}/t/${encodeURIComponent(sent.task.task_id)}?tab=terminal`);
     } catch (failure) {

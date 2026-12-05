@@ -4,9 +4,11 @@ agent; the new agent replaces the user's main orchestrator), the agent claims wi
 
 from __future__ import annotations
 
+import json
 import threading
 import uuid
 from datetime import UTC, datetime, timedelta
+from pathlib import Path
 from typing import Any
 
 import psycopg
@@ -32,6 +34,7 @@ from tests.platform.hub.auth.authenticator import FakeBrowser, Session, seed_inv
 from tests.platform.hub.conftest import HubHarness, uuid7
 
 NO_CONTRACT = {"contract": False}
+MAIN = Path(__file__).parents[4] / "contracts/fixtures/api/me-agents-list.response/valid/main.json"
 
 
 def paired(hub: HubHarness) -> TestAgent:
@@ -340,9 +343,9 @@ def test_a_new_confirmation_replaces_the_main_orchestrator(hub: HubHarness, publ
     ]
     assert [(item.frame, item.data) for item in published.items()] == [("close_keys", {"key_ids": [first.key_id]})]
     listed = session.get("/v1/me/agents").json()["agents"]
-    assert [(entry["agent_id"], entry["state"], entry["replaces"]) for entry in listed] == [
-        (str(second.agent_id), "confirmed", str(first.agent_id)),
-        (str(first.agent_id), "revoked", None),
+    assert [(entry["agent_id"], entry["state"], entry["replaces"], entry["main"]) for entry in listed] == [
+        (str(second.agent_id), "confirmed", str(first.agent_id), True),
+        (str(first.agent_id), "revoked", None, False),
     ]
     # the repeat replaces nothing again; a third pairing replaces the confirmed (not yet claimed) second one
     assert session.post("/v1/me/agents", json=confirm.body).status_code == 200
@@ -359,6 +362,33 @@ def test_a_new_confirmation_replaces_the_main_orchestrator(hub: HubHarness, publ
         key=lambda row: str(row[0]),
     )
     assert rows(hub, "SELECT count(*) FROM hub.notification") == [(0,)]  # the passkey gesture notifies nobody
+
+
+def test_a_confirmed_agent_past_its_deadline_is_no_main_orchestrator(hub: HubHarness) -> None:
+    """KONZEPT E-57: `main` of `GET /v1/me/agents` is the hub's; a confirmed agent never claimed shows `expired` past
+    its deadline and is no main orchestrator."""
+    user, _identity = user_with_identity(hub)
+    agent = stored_agent(hub, user, state="confirmed", expires_in=timedelta(seconds=30))
+    session = hub.client(hub.keys.session(user))
+    [listed] = session.get("/v1/me/agents").json()["agents"]
+    assert (listed["agent_id"], listed["state"], listed["main"]) == (str(agent.agent_id), "confirmed", True)
+    hub.clock.advance(31)
+    [listed] = session.get("/v1/me/agents").json()["agents"]
+    assert (listed["state"], listed["main"]) == ("expired", False)
+
+
+def test_the_shared_fixture_names_the_main_orchestrator_as_the_hub_does() -> None:
+    """KONZEPT E-57 (`contracts/fixtures/api/me-agents-list.response/valid/main.json`, which the web client renders and
+    the agent tool prints as well): every row's `main` is the hub's rule for its state."""
+    fixture = json.loads(MAIN.read_text())["agents"]
+    assert [store.is_main(row["state"]) for row in fixture] == [row["main"] for row in fixture] == [True, False]
+    assert [store.is_main(state) for state in ("confirmed", "active", "expired", "revoked", "open")] == [
+        True,
+        True,
+        False,
+        False,
+        False,
+    ]
 
 
 def test_an_agent_never_confirms_a_pairing(hub: HubHarness) -> None:

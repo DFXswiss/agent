@@ -362,6 +362,7 @@ describe('pairingOutcome', () => {
     gen: 1,
     revokedReason: null,
     sessionId: null,
+    main: state === 'confirmed' || state === 'active',
   });
 
   it('waits while confirmed, connects when active, fails otherwise', () => {

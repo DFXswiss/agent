@@ -2231,9 +2231,24 @@
       ],
       "additionalProperties": false
     },
+    "effective_placement": {
+      "description": "the workgroup default as new tasks get it (ADR-075 section 6, KONZEPT E-57: the hub's rule alone, clients show it): null (automatic) when there is none or its device is no longer a candidate of the workgroup, the device alone when its VM is no longer a live VM of the workgroup there, else the stored default",
+      "anyOf": [
+        {
+          "$ref": "#/$defs/placement"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "default_stale": {
+      "type": "boolean",
+      "description": "the stored default no longer holds as stored (effective_placement differs from placement)"
+    },
     "vm_load": {
       "type": "object",
-      "description": "a live VM of a workgroup on a device with its occupying sessions (ADR-075 section 3); golden_version and upgrade (the switch status of an outdated VM, null when current) as the device reported them (ADR-093 section 3)",
+      "description": "a live VM of a workgroup on a device with its occupying sessions (ADR-075 section 3); golden_version and upgrade (the switch status of an outdated VM as the device reported it with the hub's status and without_state, null when current; ADR-093 section 3)",
       "properties": {
         "vm_id": {
           "$ref": "../common.json#/$defs/vm_id"
@@ -2257,7 +2272,7 @@
         "upgrade": {
           "anyOf": [
             {
-              "$ref": "../common.json#/$defs/vm_upgrade"
+              "$ref": "#/$defs/vm_upgrade_view"
             },
             {
               "type": "null"
@@ -2269,6 +2284,94 @@
         "vm_id",
         "state",
         "sessions"
+      ],
+      "additionalProperties": false
+    },
+    "vm_upgrade_view": {
+      "type": "object",
+      "description": "the switch status of an outdated workgroup VM as the hub serves it (ADR-093 section 3): the fields of vm_upgrade as the device reported them, and what the hub derives from them (KONZEPT E-57, clients compute nothing): status switching, moves (waiting without holds: it moves at the next pass) or held; without_state the sessions a switch by hand continues without the state of the old VM (checkpoint_impossible holds with their session, HOT-24) with the save each continues from (null: fresh)",
+      "properties": {
+        "golden_version": {
+          "$ref": "../common.json#/$defs/version_text"
+        },
+        "golden_built_at": {
+          "anyOf": [
+            {
+              "$ref": "../common.json#/$defs/time"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "state": {
+          "type": "string",
+          "enum": [
+            "waiting",
+            "switching"
+          ]
+        },
+        "holds": {
+          "type": "array",
+          "items": {
+            "$ref": "../common.json#/$defs/vm_upgrade_hold"
+          },
+          "minItems": 0,
+          "maxItems": 64
+        },
+        "sessions": {
+          "type": "array",
+          "items": {
+            "$ref": "../common.json#/$defs/uuid"
+          },
+          "minItems": 0,
+          "maxItems": 64
+        },
+        "status": {
+          "type": "string",
+          "enum": [
+            "switching",
+            "moves",
+            "held"
+          ]
+        },
+        "without_state": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "session_id": {
+                "$ref": "../common.json#/$defs/uuid"
+              },
+              "checkpoint_at": {
+                "anyOf": [
+                  {
+                    "$ref": "../common.json#/$defs/time"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              }
+            },
+            "required": [
+              "session_id",
+              "checkpoint_at"
+            ],
+            "additionalProperties": false
+          },
+          "minItems": 0,
+          "maxItems": 64
+        }
+      },
+      "required": [
+        "golden_version",
+        "golden_built_at",
+        "state",
+        "holds",
+        "sessions",
+        "status",
+        "without_state"
       ],
       "additionalProperties": false
     },

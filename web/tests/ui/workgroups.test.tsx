@@ -14,6 +14,7 @@ import { WorkgroupsScreen } from '../../src/ui/screens/workgroups/WorkgroupsScre
 import { idOf } from '../core/log/world';
 import { orgWorld } from '../core/org/world';
 import { mount, names } from './org-world';
+import derived from '../../../contracts/fixtures/api/workgroup-get.response/valid/derived.json';
 
 afterEach(() => vi.useRealTimers());
 
@@ -65,6 +66,8 @@ describe('workgroup screen', () => {
     const { w, one } = await wgWorld();
     const { dev1 } = w.others;
     let stored: unknown = { device_id: 'gone', vm_id: null };
+    // the hub's `effective_placement`: the stored default whose device is gone counts as automatic (KONZEPT E-57)
+    let effective: unknown = null;
     let release: () => void = () => undefined;
     const devices = [
       { device_id: dev1.id, online: true, vms: [{ vm_id: 'vm-1a2b3c4d', state: 'running', sessions: 1 }] },
@@ -72,14 +75,16 @@ describe('workgroup screen', () => {
     w.client.on(`GET /v1/workgroups/${w.world.defaultWg}`, () => ({ devices: [], placement: null }));
     w.client.on(`GET /v1/workgroups/${one}`, async () => {
       await new Promise<void>((resolve) => (release = resolve));
-      return { devices, placement: stored };
+      return { devices, placement: stored, effective_placement: effective, default_stale: stored !== effective };
     });
     let puts = 0;
     w.client.on(`PUT /v1/workgroups/${one}/placement`, (body) => {
       puts += 1;
       if (puts === 1) throw new HubError('placement_forbidden', 403);
       stored = body;
-      return { placement: body };
+      const { device_id, vm_id } = body as { device_id: string; vm_id: string | null };
+      effective = { device_id, vm_id };
+      return { placement: body, effective_placement: effective, default_stale: false };
     });
     names(w, {}, { [one]: 'One' });
     mount(w, at, `/o/${w.org}/workgroups`);
@@ -87,7 +92,7 @@ describe('workgroup screen', () => {
     const opener = within(row()).getByTestId('workgroups.placement.open');
     expect(opener).toHaveAttribute('data-wg', one);
     act(() => release());
-    // a default whose device is no longer listed counts as automatic
+    // a default whose device is no longer a candidate: the hub serves automatic, the row shows it
     await waitFor(() =>
       expect(within(row()).getByTestId('workgroups.item.placement')).toHaveTextContent('Default device: Automatic'),
     );
@@ -171,12 +176,15 @@ describe('workgroup screen', () => {
     const since = '2026-11-25T10:00:00.000Z';
     const s1 = '01930000-0000-7000-8000-0000000000a1';
     const s2 = '01930000-0000-7000-8000-0000000000b2';
+    // the hub's `status` and `without_state` go along with every status (KONZEPT E-57): the page derives neither
     const status = (fields: Record<string, unknown>) => ({
       golden_version: 'g2',
       golden_built_at: since,
       state: 'waiting',
       holds: [],
       sessions: [],
+      status: 'moves',
+      without_state: [],
       ...fields,
     });
     const vms = [
@@ -189,10 +197,16 @@ describe('workgroup screen', () => {
             { reason: 'session_active', session_id: s1, since },
             { reason: 'capacity', since },
           ],
+          status: 'held',
         }),
       },
       { vm_id: 'vm-bbbbbbbb', state: 'stopped', sessions: 0, upgrade: status({ sessions: [s1, s2] }) },
-      { vm_id: 'vm-cccccccc', state: 'running', sessions: 0, upgrade: status({ state: 'switching' }) },
+      {
+        vm_id: 'vm-cccccccc',
+        state: 'running',
+        sessions: 0,
+        upgrade: status({ state: 'switching', status: 'switching' }),
+      },
       { vm_id: 'vm-dddddddd', state: 'stopped', sessions: 0, upgrade: status({}) },
       { vm_id: 'vm-eeeeeeee', state: 'running', sessions: 0, upgrade: null },
       {
@@ -205,8 +219,15 @@ describe('workgroup screen', () => {
             { reason: 'checkpoint_impossible', session_id: s2, since },
           ],
           sessions: [s1, s2],
+          status: 'held',
+          without_state: [
+            { session_id: s1, checkpoint_at: '2026-11-24T08:00:00.000Z' },
+            { session_id: s2, checkpoint_at: null },
+          ],
         }),
       },
+      // the shared fixture (the hub tests produce it, the agent tool prints it)
+      derived.devices[0]!.vms[0]!,
     ];
     w.client.on(`GET /v1/workgroups/${w.world.defaultWg}`, () => ({ devices: [], placement: null }));
     w.client.on(`GET /v1/workgroups/${one}`, () => ({ devices: [{ device_id: dev1.id, online: true, vms }] }));
@@ -224,7 +245,7 @@ describe('workgroup screen', () => {
     names(w, {}, { [one]: 'One' });
     mount(w, at, `/o/${w.org}/workgroups`);
     const row = () => screen.getAllByTestId('workgroups.item').find((item) => item.dataset.wg === one)!;
-    await waitFor(() => expect(within(row()).getAllByTestId('workgroups.vm-switch.item')).toHaveLength(5));
+    await waitFor(() => expect(within(row()).getAllByTestId('workgroups.vm-switch.item')).toHaveLength(6));
     const item = (vm: string) =>
       within(row())
         .getAllByTestId('workgroups.vm-switch.item')
@@ -278,6 +299,14 @@ describe('workgroup screen', () => {
     const without = screen.getAllByTestId('workgroups.vm-switch.dialog.without.item');
     expect(without[0]).toHaveTextContent('Session 000000a1: from its save of');
     expect(without[1]).toHaveTextContent('Session 000000b2: fresh – it reads the messages of its task');
+    fireEvent.click(screen.getByText('Cancel'));
+    // the shared fixture renders exactly its hub status and its sessions without state
+    const shared = derived.devices[0]!.vms[0]!;
+    expect(item(shared.vm_id)).toHaveAttribute('data-status', shared.upgrade.status);
+    fireEvent.click(within(item(shared.vm_id)).getByTestId('workgroups.vm-switch.open'));
+    expect(screen.getAllByTestId('workgroups.vm-switch.dialog.without.item')).toHaveLength(
+      shared.upgrade.without_state.length,
+    );
   });
 
   it('says loading before the log and not found for a non-member', async () => {

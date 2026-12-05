@@ -127,7 +127,8 @@ deleted, a workgroup default (`wg_placement.vm_id`) or task choice (`task.placem
 - not needed for correctness (a deleted VM is ignored as a choice), but a member's choice stays a choice.
 The web shows on the workgroup screen per outdated VM "New version waits" with the holds ("Session … is working since
 …") or "moves when the sessions are paused", and the CLI `agent-platform wg vm-switch --wg W --vm V --preview`
-prints the same.
+prints the same. Which of these applies (`upgrade.status`) and which sessions a switch by hand continues without the
+old VM's state (`upgrade.without_state`) the hub derives and serves (addendum E-57); the clients compute neither.
 
 ### 4. What the user notices
 The restore note of the moved session (`restored_line`, place `golden`): "This is your own earlier conversation of
@@ -478,3 +479,18 @@ its session paused would be ended by `limactl stop`.
 - Tests (`tests/platform/runner/vm/test_golden_switch_busy.py`): an agent unit the store shows paused, a VM that
   cannot be asked (held `MAX_UNREAD` passes, then stopped), a VM without live sessions that is not asked, units of a
   failed and of an unknown session, the kept mark of an unhealthy restart, and a resting child that does not hold.
+
+## Addendum E-57 (2026-12-04): the hub serves the switch status and the sessions without state
+
+Owner's rule E-57 (KONZEPT, 2026-12-04): "Kann nicht sein, dass irgendwas im Frontend berechnet wird, was ins Backend
+gehört." The web client derived from the reported `upgrade` whether a VM is switching, moves at the next pass or is
+held, and which sessions a switch by hand continues without the state of the old VM (HOT-24).
+
+- `GET /v1/workgroups/{wg}` (`devices[].vms[].upgrade`) and `POST /v1/workgroups/{wg}/vms/{vm}/switch` (`upgrade`)
+  serve the reported status with `status` (`switching`; `moves`: waiting without holds; `held`) and
+  `without_state: [{session_id, checkpoint_at|null}]` (the `checkpoint_impossible` holds that name a session),
+  derived by `agent_hub.vmswitch.service.shown` at every read from the stored report (contract
+  `api/objects.json#/$defs/vm_upgrade_view`; the device's `vm_upgrade` of the outbox is unchanged). Nothing new is
+  stored, so reports stored before carry the fields as soon as they are read.
+- The web client shows these fields (an unknown `status` reads `held`, so a VM never reads as moving by itself); the
+  agent tool prints them with `wg vm-switch`. What a person sees does not change.

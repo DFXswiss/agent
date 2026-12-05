@@ -1,0 +1,72 @@
+{
+  "wg_id": "01930002-0000-7000-8000-000000000002",
+  "org_id": "01930001-0000-7000-8000-000000000001",
+  "is_default": true,
+  "epoch": 1,
+  "devices": [
+    {
+      "device_id": "01930014-0000-7000-8000-000000000014",
+      "kind": "platform",
+      "online": true,
+      "capacity": {
+        "vm_memory_budget_mib": 65536,
+        "vm_memory_used_mib": 8192,
+        "vm_slots_total": 8,
+        "vm_slots_free": 6,
+        "pool_ready": 2
+      },
+      "capacity_low": false,
+      "assigned_via": "workgroup",
+      "vms": [
+        {
+          "vm_id": "vm-0a1b2c3d",
+          "state": "stopped",
+          "sessions": 0,
+          "golden_version": "2026.11.24-1",
+          "upgrade": {
+            "golden_version": "2026.11.25-2",
+            "golden_built_at": "2026-11-25T08:00:00.000Z",
+            "state": "waiting",
+            "holds": [
+              {
+                "reason": "checkpoint_impossible",
+                "session_id": "01930003-0000-7000-8000-000000000001",
+                "since": "2026-11-25T09:00:00.000Z",
+                "checkpoint_at": "2026-11-25T08:30:00.000Z"
+              },
+              {
+                "reason": "checkpoint_impossible",
+                "session_id": "01930003-0000-7000-8000-000000000002",
+                "since": "2026-11-25T09:05:00.000Z"
+              },
+              {
+                "reason": "session_active",
+                "session_id": "01930003-0000-7000-8000-000000000003",
+                "since": "2026-11-25T09:10:00.000Z"
+              }
+            ],
+            "sessions": [
+              "01930003-0000-7000-8000-000000000004"
+            ]
+          }
+        }
+      ]
+    }
+  ],
+  "members": [
+    {
+      "user_id": "0193000a-0000-7000-8000-00000000000a",
+      "access": "write"
+    }
+  ],
+  "placement": {
+    "device_id": "01930014-0000-7000-8000-000000000014",
+    "vm_id": "vm-0a1b2c3f"
+  },
+  "effective_placement": {
+    "device_id": "01930014-0000-7000-8000-000000000014",
+    "vm_id": null
+  },
+  "default_stale": true,
+  "vm_per_task": false
+}

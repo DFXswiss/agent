@@ -1,5 +1,6 @@
 """Routes of the placement area (03-api.md sections 4.5, 4.6; ADR-075 section 6): `GET`/`PUT
-/v1/workgroups/{wg}/placement` (`wg:read` / `wg:write`; with `vm_per_task`, the test workgroup of ADR-112) and `PUT
+/v1/workgroups/{wg}/placement` (`wg:read` / `wg:write`; the stored default with `effective_placement` and
+`default_stale`, `service.view`; with `vm_per_task`, the test workgroup of ADR-112) and `PUT
 /v1/tasks/{task}/placement` (`task:write`).
 
 A changed task choice re-runs the scheduler for the task's workgroup after the commit, so a waiting session follows
@@ -56,10 +57,7 @@ def parsed(body: PlacementRequest) -> tuple[UUID | None, str | None]:
 def _get(context: HubContext, user: UUID, wg: UUID) -> dict[str, Any]:
     with context.pool.connection() as connection:
         rights.require(connection, user, rights.WG_READ, wg_id=wg)
-        return {
-            "placement": service.json(service.default(connection, wg)),
-            "vm_per_task": service.vm_per_task(connection, wg),
-        }
+        return {**service.view(connection, wg), "vm_per_task": service.vm_per_task(connection, wg)}
 
 
 def _put(
@@ -67,8 +65,8 @@ def _put(
 ) -> dict[str, Any]:
     with context.pool.connection() as connection, connection.transaction():
         rights.require(connection, user, rights.WG_WRITE, wg_id=wg, write=True)
-        pin = service.set_default(connection, user, wg, device=device, vm=vm, now=context.clock(), per_task=per_task)
-        return {"placement": service.json(pin), "vm_per_task": service.vm_per_task(connection, wg)}
+        service.set_default(connection, user, wg, device=device, vm=vm, now=context.clock(), per_task=per_task)
+        return {**service.view(connection, wg), "vm_per_task": service.vm_per_task(connection, wg)}
 
 
 def _put_task(context: HubContext, user: UUID, task_id: UUID, device: UUID | None, vm: str | None) -> dict[str, Any]:

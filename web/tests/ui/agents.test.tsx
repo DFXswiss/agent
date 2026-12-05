@@ -96,6 +96,7 @@ describe('AgentsSection', () => {
         state: 'active',
         label_ct: await sealLabel(kem, AGENT, USER, { name: 'Claude Code', host: 'Mac' }),
         replaces: THIRD,
+        main: true, // the hub names the main orchestrator (KONZEPT E-57)
       },
       {
         ...base,
@@ -104,6 +105,7 @@ describe('AgentsSection', () => {
         label_ct: await sealLabel(kem, OTHER, 'someone-else', { name: 'x', host: 'y' }),
         replaces: null,
         last_used_at: null,
+        main: false,
       },
       {
         ...base,
@@ -122,7 +124,7 @@ describe('AgentsSection', () => {
       'Unknown agent',
       'Helper',
     ]);
-    // the newest live agent is the main orchestrator; the rest is history (a live leftover can still be disconnected)
+    // the hub's `main` is the main orchestrator; the rest is history, and only the main one offers "Disconnect"
     expect(within(screen.getByTestId('agents.main')).getByTestId('agents.item.name')).toHaveTextContent('Claude Code');
     expect(screen.getByTestId('agents.main')).toHaveTextContent('Main orchestrator');
     expect(within(screen.getByTestId('agents.history')).getAllByTestId('agents.item')).toEqual([items[1], items[2]]);
@@ -142,10 +144,8 @@ describe('AgentsSection', () => {
     expect(screen.getAllByTestId('agents.activity.row.who')[2]).toHaveTextContent('by agent');
     expect(screen.queryByTestId('agents.activity.more')).toBeNull();
 
-    // disconnect one: refused first, then done; the unknown agent's dialog names it so
-    fireEvent.click(within(items[1]!).getByTestId('agents.item.disconnect'));
-    expect(screen.getByTestId('agents.dialog')).toHaveTextContent('Disconnect Unknown agent?');
-    fireEvent.click(screen.getByTestId('agents.dialog.cancel'));
+    // disconnect one: refused first, then done; a confirmed row the hub does not mark `main` offers none
+    expect(within(items[1]!).queryByTestId('agents.item.disconnect')).toBeNull();
     fireEvent.click(within(items[0]!).getByTestId('agents.item.disconnect'));
     expect(screen.getByTestId('agents.dialog')).toHaveTextContent('Disconnect Claude Code?');
     fireEvent.click(screen.getByTestId('agents.dialog.confirm'));
@@ -186,6 +186,7 @@ describe('AgentsSection', () => {
       held_identity: false,
       gen: null,
       revoked_reason: null,
+      main: agent_id === AGENT, // the hub's mark of the main orchestrator (KONZEPT E-57)
       ...extra,
     });
     agents = [
@@ -220,14 +221,12 @@ describe('AgentsSection', () => {
     expect(screen.getByTestId('agents.dialog.body')).toHaveTextContent('it is removed from every organization');
     expect(screen.queryByTestId('agents.dialog.held')).toBeNull();
     fireEvent.click(screen.getByTestId('agents.dialog.cancel'));
-    // a held copy keeps opening what is encrypted for the user
-    fireEvent.click(within(items[1]!).getByTestId('agents.item.disconnect'));
-    expect(screen.getByTestId('agents.dialog.held')).toHaveTextContent(
-      'That copy keeps opening what is encrypted for you',
-    );
-    fireEvent.click(screen.getByTestId('agents.dialog.cancel'));
+    // a row in state active that the hub does not mark `main` is no main orchestrator: no "Disconnect" (KONZEPT E-57),
+    // and "Disconnect all" asks about the main orchestrator alone (an own-identity agent: no word about a copy)
+    expect(within(items[1]!).getByTestId('agents.item.state')).toHaveTextContent('Active');
+    expect(within(items[1]!).queryByTestId('agents.item.disconnect')).toBeNull();
     fireEvent.click(screen.getByTestId('agents.disconnect-all'));
-    expect(screen.getByTestId('agents.dialog.held')).toBeInTheDocument();
+    expect(screen.queryByTestId('agents.dialog.held')).toBeNull();
     fireEvent.click(screen.getByTestId('agents.dialog.cancel'));
     // the disconnect waits for the log clean-up
     const only = [await row(AGENT, { own_identity: true, gen: 2 })];
@@ -244,6 +243,41 @@ describe('AgentsSection', () => {
       fireEvent.click(screen.getByTestId('agents.disconnect-all'));
     });
     expect(screen.queryByTestId('agents.dialog.held')).toBeNull();
+  });
+
+  it('says what a held copy keeps when the main orchestrator held the identity, an unknown one neutrally', async () => {
+    let agents: unknown[] = [];
+    const w = await world({
+      'GET /v1/me/agents': () => ({ agents }),
+      'GET /v1/me/audit': () => ({ rows: [], next_before: null }),
+    });
+    // a label sealed for someone else does not open: "Unknown agent"
+    const foreign = await sealLabel(w.identity.kemPublic(), OTHER, 'someone-else', { name: 'x', host: 'y' });
+    agents = [
+      {
+        agent_id: OTHER,
+        state: 'active',
+        label_ct: foreign,
+        created_at: T,
+        confirmed_at: T,
+        claimed_at: T,
+        last_used_at: null,
+        revoked_at: null,
+        replaces: null,
+        held_identity: true,
+        main: true,
+      },
+    ];
+    mount(w, <AgentsSection />);
+    const [item] = await screen.findAllByTestId('agents.item');
+    fireEvent.click(within(item!).getByTestId('agents.item.disconnect'));
+    expect(screen.getByTestId('agents.dialog')).toHaveTextContent('Disconnect Unknown agent?');
+    expect(screen.getByTestId('agents.dialog.held')).toHaveTextContent(
+      'That copy keeps opening what is encrypted for you',
+    );
+    fireEvent.click(screen.getByTestId('agents.dialog.cancel'));
+    fireEvent.click(screen.getByTestId('agents.disconnect-all'));
+    expect(screen.getByTestId('agents.dialog.held')).toBeInTheDocument();
   });
 
   it('shows failures with a retry and an empty account audit', async () => {

@@ -4,7 +4,7 @@ import { describe, expect, it } from 'vitest';
 import { actionErrorCode } from '../../../src/core/org/batch';
 import type { SessionRow, TaskRow } from '../../../src/core/store/slices/tasks';
 import {
-  applyAutomatic,
+  AUTOMATIC_PLACEMENT,
   loadWorkgroupDevices,
   offersAutomatic,
   PLACEMENT_REASONS,
@@ -12,12 +12,11 @@ import {
   placementOf,
   samePlacement,
   sessionVm,
-  releaseTaskPlacement,
   setTaskPlacement,
   setWorkgroupPlacement,
   taskPlacement,
-  validChoice,
 } from '../../../src/core/tasks/placement';
+import derived from '../../../../contracts/fixtures/api/workgroup-get.response/valid/derived.json';
 import { sessionRow, taskRow, taskWorld } from './world';
 
 const CAPACITY = {
@@ -61,10 +60,14 @@ describe('the devices of a workgroup', () => {
         { device_id: 3 },
         null,
       ],
-      placement: { device_id: 'd1', vm_id: 'vm-aaaaaaaa' },
+      placement: { device_id: 'd1', vm_id: 'vm-gone0000' },
+      effective_placement: { device_id: 'd1', vm_id: null },
+      default_stale: true,
     }));
     const found = await loadWorkgroupDevices(t.context, t.wg);
-    expect(found.placement).toEqual({ device_id: 'd1', vm_id: 'vm-aaaaaaaa' });
+    // the hub's effective default, never the stored one (KONZEPT E-57)
+    expect(found.effective).toEqual({ device_id: 'd1', vm_id: null });
+    expect(found.servesEffective).toBe(true);
     expect(found.devices).toEqual([
       {
         device_id: 'd1',
@@ -84,32 +87,22 @@ describe('the devices of a workgroup', () => {
     t.client.on(`GET /v1/workgroups/${t.wg}`, () => ({ devices: [], vm_per_task: true }));
     expect((await loadWorkgroupDevices(t.context, t.wg)).vmPerTask).toBe(true);
     t.client.on(`GET /v1/workgroups/${t.wg}`, () => ({ devices: [] }));
-    expect((await loadWorkgroupDevices(t.context, t.wg)).placement).toBeNull();
+    const older = await loadWorkgroupDevices(t.context, t.wg);
+    expect([older.effective, older.servesEffective]).toEqual([null, false]); // an older hub
+    // the shared fixture (the hub tests produce it, the agent tool prints it): a default whose VM is gone
+    t.client.on(`GET /v1/workgroups/${t.wg}`, () => derived);
+    expect((await loadWorkgroupDevices(t.context, t.wg)).effective).toEqual(derived.effective_placement);
     t.client.on(`GET /v1/workgroups/${t.wg}`, () => ({ devices: 'x' }));
     expect(await refusal(loadWorkgroupDevices(t.context, t.wg))).toBe('unavailable');
     t.client.on(`GET /v1/workgroups/${t.wg}`, () => null);
     expect(await refusal(loadWorkgroupDevices(t.context, t.wg))).toBe('unavailable');
   });
 
-  it('preselects only a listed device and VM and compares placements', () => {
-    const devices = [
-      {
-        device_id: 'd1',
-        kind: 'org',
-        online: true,
-        capacity: null,
-        assigned_via: 'workgroup' as const,
-        vms: [{ vm_id: 'vm-aaaaaaaa', state: 'running', sessions: 1 }],
-      },
-    ];
-    expect(validChoice(devices, null)).toBeNull();
-    expect(validChoice(devices, { device_id: 'gone', vm_id: null })).toBeNull();
-    expect(validChoice(devices, { device_id: 'd1', vm_id: 'vm-aaaaaaaa' })).toEqual({
-      device_id: 'd1',
-      vm_id: 'vm-aaaaaaaa',
-    });
-    expect(validChoice(devices, { device_id: 'd1', vm_id: 'vm-gone0000' })).toEqual({ device_id: 'd1', vm_id: null });
+  it('compares placements', () => {
     expect(samePlacement(null, null)).toBe(true);
+    expect(samePlacement(AUTOMATIC_PLACEMENT, AUTOMATIC_PLACEMENT)).toBe(true);
+    expect(samePlacement(AUTOMATIC_PLACEMENT, null)).toBe(false);
+    expect(samePlacement({ device_id: 'd1', vm_id: null }, AUTOMATIC_PLACEMENT)).toBe(false);
     expect(samePlacement({ device_id: 'd1', vm_id: null }, null)).toBe(false);
     expect(samePlacement({ device_id: 'd1', vm_id: null }, { device_id: 'd1', vm_id: 'vm-aaaaaaaa' })).toBe(false);
     expect(samePlacement({ device_id: 'd1', vm_id: 'vm-a' }, { device_id: 'd1', vm_id: 'vm-a' })).toBe(true);
@@ -148,17 +141,12 @@ describe('the placement routes', () => {
     const row = taskRow(t, { state: 'scheduling', state_reason: 'placement_offline' });
     const route = `PUT /v1/tasks/${row.task_id}/placement`;
     t.client.on(route, () => ({ task: { ...row, placement: null } }));
-    expect(await releaseTaskPlacement(t.context, row.task_id)).toBe(true);
-    expect(await applyAutomatic(t.context, row.task_id, null, true)).toBe(true);
-    expect(await applyAutomatic(t.context, row.task_id, null, false)).toBe(false);
-    expect(await applyAutomatic(t.context, row.task_id, { device_id: row.task_id, vm_id: null }, true)).toBe(false);
     const changed = await setTaskPlacement(t.context, row.task_id, null);
     expect(changed.placement).toBeNull();
     expect(t.store.getState().tasks.tasks[row.task_id]!.placement).toBeNull();
-    expect(t.client.of(route)[2]!.body).toEqual({ device_id: null, vm_id: null });
+    expect(t.client.of(route)[0]!.body).toEqual({ device_id: null, vm_id: null });
     t.client.on(route, () => ({ task: {} }));
     expect(await refusal(setTaskPlacement(t.context, row.task_id, null))).toBe('unavailable');
-    expect(await releaseTaskPlacement(t.context, row.task_id)).toBe(false);
     t.client.on(route, () => null);
     expect(await refusal(setTaskPlacement(t.context, row.task_id, null))).toBe('unavailable');
   });

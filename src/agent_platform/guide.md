@@ -122,7 +122,7 @@ that is not their account.
 You become your user's **main orchestrator** ("Hauptorchestrator"). A user has exactly one: if another agent is
 connected already, the page says "replaces <name>", and your user's confirmation disconnects that agent at once. Tell
 your user this before they confirm. Pairing again from an agent that is already connected also replaces it (the tool
-keeps only the new connection).
+keeps only the new connection). `agents list` marks the main orchestrator `main: true`, as the hub decides it.
 
 You get **your own key**, never your user's: your user's confirmation certifies your key as your user's agent, and
 you act with your user's rights in every organization of your user, under your own ID ("Agent of <name>"). `status`
@@ -289,6 +289,10 @@ device to single workgroups (`--wg`) to keep the others off it. The platform pic
 choose them for one task use `task create --wg <wg_id> --text <prompt> --device <device_id> [--vm <vm_id>]`
 (`device list` shows the IDs). A task is always created: when every device is full or none is assigned it waits
 (`task show` prints `waiting` with the reason, `diagnose --task` the next step) and starts by itself.
+`wg placement` prints the stored default (`placement`) and the one new tasks really get (`effective_placement`, as the
+hub decides it: a default whose device is no longer assigned counts as automatic, one whose VM is gone as the device
+alone; `default_stale: true` then). `wg vm-switch --preview` prints the hub's `status` of an outdated VM (`moves`,
+`switching`, `held`) and `without_state`, the sessions a switch now would continue without the VM's state.
 
 **Tasks.** When your user says "put this into agent.dfx.swiss as a task":
 

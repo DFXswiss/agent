@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+from pathlib import Path
 from typing import Any
 
 import httpx
@@ -22,6 +23,8 @@ from agent_runner.crypto.recovery import generate_recovery_code, parse_recovery_
 from .conftest import Tool, wait_for
 from .fakes.account_views import grant_inviter, platform_entry, views
 from .hubfake import AgentRow, HubFake, User, now_ms_text
+
+MAIN = Path(__file__).parents[3] / "contracts/fixtures/api/me-agents-list.response/valid/main.json"
 
 
 def passkey(credential: str) -> dict[str, Any]:
@@ -93,9 +96,17 @@ def test_agents(tool: Tool, hub: HubFake, account: User) -> None:
     rows = {row["agent_id"]: row for row in listed["agents"]}
     me = next(row for row in rows.values() if row["this"])
     assert me["label"] == {"name": "Claude Code", "host": "mac"}
-    assert (rows[other]["label"], rows[other]["this"]) == (None, False)
+    assert (rows[other]["label"], rows[other]["this"], rows[other]["main"]) == (None, False, True)
     hub.hooks[("GET", "/v1/me/agents")] = lambda body, request: (200, {"agents": [{"agent_id": 1}, "x"]})
     assert tool.run("agents", "list")[1]["agents"] == []
+    # KONZEPT E-57 (`contracts/fixtures/api/me-agents-list.response/valid/main.json`, which the hub tests produce and
+    # the web client renders): the tool prints the hub's `main` and decides nothing itself
+    fixture = json.loads(MAIN.read_text())
+    hub.hooks[("GET", "/v1/me/agents")] = lambda body, request: (200, fixture)
+    printed = tool.run("agents", "list")[1]["agents"]
+    assert [(row["agent_id"], row["main"]) for row in printed] == [
+        (row["agent_id"], row["main"]) for row in fixture["agents"]
+    ]
     del hub.hooks[("GET", "/v1/me/agents")]
     revoked = tool.run("agents", "revoke", "--id", other)[1]
     assert (revoked["revoked"], revoked["this_agent_revoked"], hub.agents[other].state) == (1, False, "revoked")
