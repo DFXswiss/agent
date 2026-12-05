@@ -448,11 +448,12 @@ first. Inside a platform session the hub refuses the switch (`mode_needs_instruc
 the tool `set_task_mode` (`task_id`, `mode`, `on`) does the same as `task mode on|off`.
 
 A session's agent acts as the agent of its task, whoever instructs it (a prompt of any writer, text typed into its
-window, a continuation of the platform): its GitHub steps act with the task's identities - a company account enabled
-for the workgroup, the operator's account, and the task owner's own GitHub connection only in the workgroups the owner
-released it to (`agent-platform credentials release-github --wg <wg_id>`; `--none` takes the release back). The person
-who instructs is named in the audit only. A session reads only its own workgroup (a process analysis also the
-figures of others).
+window, a continuation of the platform): its GitHub steps act with the task's identities - a company account enabled for
+the workgroup, the operator's account, and the task owner's own GitHub connection only in the workgroups the owner
+released it to (`agent-platform credentials release-github --wg <wg_id>`, or the checkboxes in the web's GitHub
+settings; `--none` takes the release back; a connection made in a task's waiting card is released to that workgroup).
+The person who instructs is named in the audit only. A session reads only its own workgroup and the organization level,
+a process analysis too.
 
 When an operation of a session needs GitHub and the task owner has no usable GitHub connection, or the connection
 does not reach the repository, the platform holds it and the chat of `task show` and `task follow` carries one event with a
@@ -502,9 +503,9 @@ agent-platform optimize adopt --task <task_id> [--level workgroup|org] [--notify
 and the period: `--days` (1-92, default 7) before `--until` (default now), or `--since`/`--until` as ISO-8601 times
 with a time zone, at most 92 days. `--org` analyses the organization from its default workgroup (or `--in`), `--wg`
 one workgroup from that workgroup. The answer is the one of `task create` plus `analysis` (`scope`, `since`,
-`until`) and, for `--org`, a `notice`: the report is visible to all members of the task's workgroup and may contain
-totals of all workgroups your user can read – tell your user before you start it, and choose a smaller workgroup
-with `--in` when they want fewer readers. Follow it with `task wait`. `optimize adopt` writes the newest output of an
+`until`) and, for `--org`, a `notice`: the report is visible to all members of the task's workgroup – tell your user
+before you start it, and choose a smaller workgroup with `--in` when they want fewer readers. The analysis reads only
+the task's workgroup and the organization level (ADR-636). Follow it with `task wait`. `optimize adopt` writes the newest output of an
 analysis task as a whiteboard entry of the task's workgroup (default) or of the organization (`--level org`, admins;
 its `notice` says that every member of the organization reads it), signed as your user; any other task is refused
 (`not_analysis`), a task without an answer yet with `no_output`. `peer_outdated` names the devices that must update
@@ -763,7 +764,7 @@ the signature of the API's sign-in message comes from stdin only, never from the
 API's base URL with its version (`https` only). The record is sealed under your user's credential key like every credential: the hub, the
 sessions and the VMs never see address, signature or token. `--release` (repeatable, workgroup IDs) releases it; a new
 signature without `--release` keeps the release. Only sessions of your user's own tasks in a released workgroup use it,
-and only for a turn your user instructed; `credentials list` shows the API URL and the released workgroups.
+for every turn of such a task, whoever instructs it (ADR-636); `credentials list` shows the API URL and the released workgroups.
 
 **Query the DFX production database** (sessions): the operation `dfx.debug` (or the tool `dfx_debug` with the same
 arguments), never a sign-in of your own and never a work VM. The parameters are the DTO of the dfx-debug CLI: `table`,

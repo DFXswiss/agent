@@ -39,8 +39,12 @@ Decision for [E-58](../KONZEPT.md#e-58). (Numbered after its pull request, `adr/
    person of the turn's own account is never used for a task (it is no record of the task's owner). The owner releases
    with `agent-platform credentials release-github --wg <wg>... | --none` (`agent_platform.creds.release_github`): the
    record, written by the device that made the connection, is opened, its release changed and sealed again as the
-   owner; a version a device wrote meanwhile is never overwritten (`github_changed`). A reconnect of the same GitHub
-   account keeps the release (`github.connect_store._carry`). A person's own read on their own device
+   owner; a version a device wrote meanwhile is never overwritten (`github_changed`). The settings section "GitHub" of
+   the web does the same with checkboxes of the owner's workgroups (`web/src/core/github/release.ts`,
+   `ui/settings/sections/github/Release.tsx`). A connection made right where an operation waits for it - the waiting
+   card of a task, the composer's offer - is stored released to that workgroup at once (`github.connect` `release_wg`,
+   `connect_store._release`), so the held operation goes on without a race against a later release. A reconnect of the
+   same GitHub account keeps the release (`github.connect_store._carry`). A person's own read on their own device
    (`github.pull_status`, `own_read`) needs no release: no task acts there. The background reads of a task (branch
    keeper, moved target, pull-request outcomes) act with the task owner's records like its operations
    (`acting.task_owner`); before, they used the person of the last turn and did nothing without one. The hub's H2a
@@ -48,8 +52,8 @@ Decision for [E-58](../KONZEPT.md#e-58). (Numbered after its pull request, `adr/
    names no active member is no refusal any more, the audit then names nobody.
 3. **Reads (2C): only the own workgroup and the organization level** (`agent_runner.queries.rights`). Another
    workgroup is `forbidden` (`OWN_ONLY`) for every session, whoever instructs it, before anything is asked of the
-   hub or the log. The one exception is the process analysis of ADR-097, which reads figures of another workgroup the
-   task owner may read (`figures`): its reports exist to compare workgroups, and figures carry no content. The checks
+   hub or the log - also for the process analysis of ADR-097, whose figure reads of other workgroups are gone (its
+   scope `org` analyses the organization level from the task's workgroup). The checks
    "the instructing human is no member any more" (`HUMAN_GONE`) and "unknown human" (`UNKNOWN_HUMAN`) are removed.
 4. **DFX debug (3A): the release suffices** (`agent_runner.dfxdebug.access`). The owner's sign-in serves every turn of
    the owner's tasks in a workgroup it is released to; only a session without a known owner is refused.
@@ -84,16 +88,20 @@ Decision for [E-58](../KONZEPT.md#e-58). (Numbered after its pull request, `adr/
   agent what only the owner may read (2C).
 
 ## What this changes in earlier decisions
-- **KONZEPT A15 / ADR-070 / HOT-14**: the acting user decides no connection any more; it is kept for the audit.
+- **[A15](../KONZEPT.md#a-15) / ADR-070 / HOT-14**: the acting user decides no connection any more; it is kept for the audit.
 - **ADR-078 section 2**: the human H is the task owner; the owner's own records act only where released.
 - **ADR-083**: the sender line names the sender for the conversation and the audit, not for rights.
-- **ADR-089 / KONZEPT A11**: the read scope is the own workgroup (and figures for a process analysis).
+- **ADR-089 / [A11](../KONZEPT.md#a-11)**: the read scope is the own workgroup, for a process analysis too.
+- **ADR-088 section "Rights"**: the person of a child's instruction decides only `triggered_by`.
+- **ADR-352 section 3**: the branch keeper acts with the task owner's identity while the owner writes in the workgroup.
+- **ADR-097 section 7**: a process analysis reads no other workgroup, not even figures; scope `org` analyses the
+  organization level from the task's workgroup, and the visibility notices no longer promise totals of other workgroups.
 - **ADR-110 section 3**: the owner's instruction is no longer required; the release suffices.
-- **ADR-484 / ADR-544 / KONZEPT E-52, E-56**: "a typed turn acts for nobody (no personal credential)" is replaced by
+- **ADR-484 / ADR-544 / [E-52](../KONZEPT.md#e-52), [E-56](../KONZEPT.md#e-56)**: "a typed turn acts for nobody (no personal credential)" is replaced by
   point 5.
 
 ## Overlapping pull requests
-- #628 ("GitHub identity of a session follows its task owner", KONZEPT E-57 there) makes the task owner the human of
+- #628 ("GitHub identity of a session follows its task owner", its own E-57 entry) makes the task owner the human of
   ADR-078 as well, but requires an acting user and uses the owner's own account without a release. This change keeps
   its owner rule and adds the release (1B) and the removal of the acting user; whichever merges second takes the
   other's `identity_user` and the release check.
@@ -108,7 +116,7 @@ Decision for [E-58](../KONZEPT.md#e-58). (Numbered after its pull request, `adr/
 | the typed turn names the attached writer; a reader, several writers or none name nobody | `tests/platform/runner/terminal/test_writers.py`, `tests/platform/runner/operations/test_acting.py`, `test_typed_turn.py` |
 | only a person with `task:write` types (pairing `write` vs `read`) | `tests/platform/hub/stream/test_terminal_tunnel.py` (unchanged) |
 | the hub's audit row names the writer as `on_behalf_of` | `tests/platform/hub/operations/test_github_identity.py` |
-| reads: own workgroup only, figures for an analysis | `tests/platform/runner/queries/test_cross_workgroup.py`, `test_analysis.py` |
+| reads: own workgroup only, an analysis too | `tests/platform/runner/queries/test_cross_workgroup.py`, `test_analysis.py` |
 | DFX debug with the release, whoever instructs | `tests/platform/runner/dfxdebug/test_executors.py` |
 | `release-github`, the release kept on reconnect, the body forms | `tests/platform/tool/test_github_release.py`, `tests/platform/runner/github/test_connect_identities.py`, `web/tests/core/requests/bodies.test.ts` |
 

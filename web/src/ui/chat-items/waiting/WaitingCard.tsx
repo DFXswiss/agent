@@ -1,9 +1,10 @@
 // The waiting card in a task's chat (06-web.md section 5.2, KOR-25, ADR-066): a `session.status` event of the state
-// `waiting` (folded per reason and addressee by `core/github/waiting.ts`) asks the person who gave the instruction
-// (`for_user`, HOT-14; the task owner for a body without it) to connect GitHub so that a held operation goes on – a
-// personal connection is never used on behalf of another person. That person connects right in the card (device flow or an existing token, the same `GithubConnect`
-// as the settings section; it stacks on a phone). A stored connection older than the waiting item is the one the
-// runner could not use, so the card says "connect again". There is no approval card: a repository outside a
+// `waiting` (folded per reason and addressee by `core/github/waiting.ts`) asks the addressee (`for_user`: since
+// KONZEPT E-58 / ADR-636 the task owner, whose access the task's agent acts with; the task owner for a body without
+// it) to connect GitHub so that a held operation goes on. The owner connects right in the card (device flow or an
+// existing token, the same `GithubConnect` as the settings section; it stacks on a phone); the connection is stored
+// released to the task's workgroup (`release_wg`), so the held operation goes on with it. A stored connection older
+// than the waiting item is the one the runner could not use, so the card says "connect again". There is no approval card: a repository outside a
 // workgroup's optional list is refused as before (ADR-054).
 //
 // A `github_access` card (KOR-65, rule E-29): the connection does not reach the repository. It names the one next step
@@ -36,7 +37,7 @@ import { knownPersonName } from '../../names/names';
 const LINK = 'min-h-11 self-start rounded bg-blue-700 px-4 py-2.5 text-white';
 
 /** The one next step of an access card for its addressee (module comment). */
-export function AccessStep({ step }: { readonly step: NextStep }) {
+export function AccessStep({ step, releaseWg }: { readonly step: NextStep; readonly releaseWg?: string }) {
   const { t } = useI18n();
   return (
     <div className="flex flex-col gap-2" data-testid="waiting.step" data-action={step.action}>
@@ -46,8 +47,8 @@ export function AccessStep({ step }: { readonly step: NextStep }) {
           {t(`github.waiting.access.link.${step.action}`, { owner: step.owner })}
         </a>
       )}
-      {step.action === 'connect' && <GithubConnect app="oauth_app" />}
-      {step.action === 'new_token' && <GithubConnect />}
+      {step.action === 'connect' && <GithubConnect app="oauth_app" releaseWg={releaseWg} />}
+      {step.action === 'new_token' && <GithubConnect releaseWg={releaseWg} />}
     </div>
   );
 }
@@ -141,7 +142,7 @@ function TaskCard({ item, card, task }: { readonly item: TimelineItem; readonly 
         {t('github.waiting.until', { minutes: Math.max(1, Math.ceil((card.until - now) / 60_000)) })}{' '}
         <EventTime at={item.at} />
       </p>
-      {isOwner && access && card.next !== null && <AccessStep step={card.next} />}
+      {isOwner && access && card.next !== null && <AccessStep step={card.next} releaseWg={task.wg_id} />}
       {isOwner && !access && (
         <>
           {stale && (
@@ -149,7 +150,7 @@ function TaskCard({ item, card, task }: { readonly item: TimelineItem; readonly 
               {t('github.waiting.connection.reconnect')}
             </p>
           )}
-          <GithubConnect />
+          <GithubConnect releaseWg={task.wg_id} />
         </>
       )}
     </section>

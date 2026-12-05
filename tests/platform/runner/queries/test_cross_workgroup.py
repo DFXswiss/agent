@@ -1,12 +1,11 @@
 """U-RUN-queries across workgroups (ADR-089 as amended by ADR-636, KONZEPT E-58 point 2C; 03-api.md section 8.1 "Read
 scope").
 
-A session reads only its own workgroup and the organization level, whoever instructs it; only a process analysis reads
-figures of another workgroup W its task owner may read (explicit access or an admin's inherited read; archived W
-included) while this device is assigned to W. The person of the turn is captured when the read arrives, for the audit.
+A session reads only its own workgroup and the organization level, whoever instructs it - a process analysis too.
+The person of the turn is captured when the read arrives, for the audit.
 
-- `rights.decide` is a pure function: its table of cases (own workgroup, another one, figures with the owner's access,
-  admin inheritance, a removed owner, a device not assigned, an archived or unknown workgroup) runs without a store;
+- `rights.decide` is a pure function: its table of cases (own workgroup, another one, admin inheritance, a device not
+  assigned, an archived or unknown workgroup) runs without a store;
 - the rig suites read through the real path (journal record -> handler -> tool -> audit) in the fixture org: the
   runner device serves the default workgroup and workgroup one, not workgroup two (`kit.py`).
 """
@@ -24,9 +23,7 @@ from agent_runner.crypto.ids import uuid7
 from agent_runner.crypto.log.state import ADMIN, DEVICE, MEMBER, USER, OrgState, Principal, Workgroup
 from agent_runner.queries.rights import (
     NO_ACCESS,
-    NO_WORKGROUP,
     OWN_ONLY,
-    NotServed,
     ReadRefused,
     decide,
 )
@@ -94,54 +91,33 @@ def decision_state() -> OrgState:
     )
 
 
-# (case, owner, workgroup, own workgroup, figures of a process analysis, expected access or refusal)
-DECISIONS: tuple[tuple[str, str, str, str, bool, str | ReadRefused], ...] = (
-    ("own workgroup: the owner's explicit access", OWNER, OWN, OWN, False, "write"),
-    ("own workgroup read by an admin by inheritance only", ADMIN_USER, OTHER, OTHER, False, NO_ACCESS),
-    ("another workgroup the owner reads: never (E-58 2C)", OWNER, OTHER, OWN, False, OWN_ONLY),
-    ("the default workgroup: never either", OWNER, DEFAULT, OWN, False, OWN_ONLY),
-    ("no such workgroup: the same answer", OWNER, NOWHERE, OWN, False, OWN_ONLY),
-    ("not served: the same answer", OWNER, UNSERVED, OWN, False, OWN_ONLY),
-    ("figures of a workgroup the owner reads", OWNER, OTHER, OWN, True, "read"),
-    ("figures of the default workgroup", OWNER, DEFAULT, OWN, True, "read"),
-    ("figures: the owner may not read", OUTSIDER, OTHER, OWN, True, NO_WORKGROUP),
-    ("figures: an admin owner reads by inheritance", ADMIN_USER, OTHER, OWN, True, "read"),
-    ("figures: a removed owner", GONE, OTHER, OWN, True, NO_WORKGROUP),
-    ("figures: no such workgroup", OWNER, NOWHERE, OWN, True, NO_WORKGROUP),
-    ("figures: readable but not served by the device", OWNER, UNSERVED, OWN, True, NotServed(UNSERVED)),
-    ("figures: an archived workgroup stays readable", OWNER, ARCHIVED, OWN, True, "read"),
+# (case, owner, workgroup, own workgroup, expected access or refusal)
+DECISIONS: tuple[tuple[str, str, str, str, str | ReadRefused], ...] = (
+    ("own workgroup: the owner's explicit access", OWNER, OWN, OWN, "write"),
+    ("own workgroup read by an admin by inheritance only", ADMIN_USER, OTHER, OTHER, NO_ACCESS),
+    ("another workgroup the owner reads: never (E-58 2C)", OWNER, OTHER, OWN, OWN_ONLY),
+    ("the default workgroup: never either", OWNER, DEFAULT, OWN, OWN_ONLY),
+    ("an admin owner's inherited read: never either", ADMIN_USER, OTHER, OWN, OWN_ONLY),
+    ("an archived workgroup: the same answer", OWNER, ARCHIVED, OWN, OWN_ONLY),
+    ("no such workgroup: the same answer", OWNER, NOWHERE, OWN, OWN_ONLY),
+    ("not served: the same answer", OWNER, UNSERVED, OWN, OWN_ONLY),
 )
 
 
 @pytest.mark.parametrize(
-    ("owner", "wg", "own", "figures", "expected"),
+    ("owner", "wg", "own", "expected"),
     [case[1:] for case in DECISIONS],
     ids=[case[0] for case in DECISIONS],
 )
-def test_the_decision_table(owner: str, wg: str, own: str, figures: bool, expected: str | ReadRefused) -> None:
+def test_the_decision_table(owner: str, wg: str, own: str, expected: str | ReadRefused) -> None:
     state = decision_state()
     if isinstance(expected, str):
-        assert decide(state, device_id=DEV, own_wg=own, owner_id=owner, wg_id=wg, figures=figures) == expected
+        assert decide(state, own_wg=own, owner_id=owner, wg_id=wg) == expected
         return
     with pytest.raises(ReadRefused) as caught:
-        decide(state, device_id=DEV, own_wg=own, owner_id=owner, wg_id=wg, figures=figures)
+        decide(state, own_wg=own, owner_id=owner, wg_id=wg)
     refused = caught.value
-    assert (type(refused), refused.error, refused.message, refused.wg_id) == (
-        type(expected),
-        expected.error,
-        expected.message,
-        wg,
-    )
-
-
-def test_a_workgroup_the_device_does_not_serve_is_named_with_the_remedy() -> None:
-    refused = NotServed(UNSERVED, "Secret Lab")
-    assert (refused.error, refused.wg_id) == ("unavailable", UNSERVED)
-    assert refused.message == (
-        "This execution device does not serve workgroup Secret Lab; an admin of the organization can assign the device"
-        " to that workgroup or to the whole organization."
-    )
-    assert NotServed(UNSERVED).message.startswith(f"This execution device does not serve workgroup {UNSERVED};")
+    assert (refused.error, refused.message, refused.wg_id) == (expected.error, expected.message, wg)
 
 
 # -- reads through the session ---------------------------------------------------------------------------------------

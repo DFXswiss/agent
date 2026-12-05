@@ -46,7 +46,15 @@ import { setGithub } from '../store/slices/github';
 import type { Store } from '../store/store';
 import { ensureDevice } from '../tasks/send';
 import type { TasksContext } from '../tasks/pull';
-import { type App, isGithubBody, REQUEST_FAILED, type SigningOutcome, type Source, TOKEN_RE } from '../requests/bodies';
+import {
+  type App,
+  type GithubBody,
+  isGithubBody,
+  REQUEST_FAILED,
+  type SigningOutcome,
+  type Source,
+  TOKEN_RE,
+} from '../requests/bodies';
 import {
   deviceKeys,
   type EligibleDevice,
@@ -82,6 +90,8 @@ export type GithubConnection =
       readonly createdAt: string;
       readonly version: number;
       readonly revocable: boolean;
+      /** The workgroups the connection is released to (ADR-636, KONZEPT E-58 point 1B; `github/release.ts`). */
+      readonly wgs: readonly string[];
     }
   | { readonly status: 'disconnected' }
   | { readonly status: 'unverifiable'; readonly code: string };
@@ -179,8 +189,12 @@ export function authorKey(store: Store, userId: string, identity: Identity, auth
 /** The body exactly as `contracts/credentials/github.json` allows it (`requests/bodies.ts`). */
 export { isGithubBody };
 
-/** Verifies and opens a `github` record (module comment). */
-export async function openGithubRecord(context: RequestsContext, record: unknown): Promise<GithubConnection> {
+/** Verifies and opens a `github` record (module comment): its checked header and its body, token included - only for
+ *  `github/release.ts`, which seals it again at once. */
+export async function openGithubBody(
+  context: RequestsContext,
+  record: unknown,
+): Promise<{ readonly header: Fields; readonly body: GithubBody }> {
   const { userId, identity } = context.store.getState().me;
   if (userId === null || identity === null) refuse('unauthorized');
   const header = isRecord(record) && isRecord(record.header) ? (record.header as Fields) : {};
@@ -191,6 +205,12 @@ export async function openGithubRecord(context: RequestsContext, record: unknown
   const body = parseJson(await openCredential(ck, record, key));
   if (!isGithubBody(body)) refuse('params_invalid');
   parseTime(body.created_at);
+  return { header: checked, body };
+}
+
+/** Verifies and opens a `github` record (module comment). */
+export async function openGithubRecord(context: RequestsContext, record: unknown): Promise<GithubConnection> {
+  const { header: checked, body } = await openGithubBody(context, record);
   return {
     status: 'connected',
     login: body.login,
@@ -199,6 +219,7 @@ export async function openGithubRecord(context: RequestsContext, record: unknown
     createdAt: body.created_at,
     version: checked.version as number,
     revocable: isRevocable(body),
+    wgs: body.use?.wgs ?? [],
   };
 }
 
@@ -336,12 +357,15 @@ export interface ConnectOptions {
   readonly orgId?: string;
   /** Also create and register an own signing key. */
   readonly signingKey?: boolean;
+  /** Store the connection released to this workgroup as well: the workgroup of the task whose operation waits for it
+   *  (`release_wg`, KONZEPT E-58 point 1B, ADR-636); not for a company account. */
+  readonly releaseWg?: string | undefined;
 }
 
 /**
  * Seals and posts the `github.connect` request to `device` (with `token`: store that token, module comment); `options`
  * add the device flow's app (KOR-65), the identity to reconnect, the organization of a company account (also in
- * plaintext for the hub) and the signing key.
+ * plaintext for the hub), the signing key and the workgroup to release the connection to (ADR-636).
  */
 export async function startConnect(
   context: RequestsContext,
@@ -355,6 +379,7 @@ export async function startConnect(
     ...(options.orgId !== undefined && { org_id: options.orgId }),
     ...(options.identityId !== undefined && { identity_id: options.identityId }),
     ...(options.signingKey === true && { signing_key: true }),
+    ...(options.orgId === undefined && options.releaseWg !== undefined && { release_wg: options.releaseWg }),
   };
   const prepared = await prepareRequest(context, {
     device,

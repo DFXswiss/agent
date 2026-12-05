@@ -24,7 +24,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import Any
 
-from agent_runner.credentials import cache
+from agent_runner.credentials import acting, cache
 from agent_runner.credentials.cache import CredentialUnavailable
 from agent_runner.mail.reader import Server
 from agent_runner.operations.extensions import OperationFailed
@@ -48,9 +48,7 @@ class Mailbox:
 
 
 def _mailbox(record_id: str, owner: str, body: dict[str, Any], wg_id: str) -> Mailbox | None:
-    use = body.get("use")
-    wgs = use.get("wgs") if isinstance(use, dict) else None
-    if not isinstance(wgs, list) or wg_id not in wgs:
+    if not acting.released(body, wg_id):
         return None
     try:
         server = Server(

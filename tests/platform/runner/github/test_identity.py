@@ -179,7 +179,7 @@ def test_without_a_task_owner_nothing_is_resolved_and_the_hub_is_not_asked(store
 
 def test_forged_choices_are_forbidden_and_missing_records_are_not_connected(store_dsn: str) -> None:
     async def body(env: Env, hub: IdentityHub) -> None:
-        await legacy(env)
+        await legacy(env, use=None)  # alice's primary record released nowhere: it covers no other own record
         await env.add_ck(owner=BOB)
         await env.add_ck(owner=ORG_A)
         await env.add_ck(owner=ORG_B)

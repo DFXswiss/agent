@@ -5,7 +5,8 @@
 // request: sending the unchanged prompt to the same workgroup again re-uses its IDs (idempotent). Offline, the button
 // says "Offline" and nothing is queued. GitHub (KOR-25 part three, ADR-066): when the GitHub chip was used or the
 // text obviously refers to GitHub (`core/github/mention.ts`) and the GitHub connection is not there, the composer
-// offers connecting right here (device flow or an existing token, `GithubConnect`); the task is sent either way. The
+// offers connecting right here (device flow or an existing token, `GithubConnect`, released to this workgroup,
+// ADR-636); the task is sent either way. The
 // connection state is loaded once when first needed; a typed reference shows the hint only once the state is known (a
 // connected user sees nothing flash). The offer sits below the form: its token field belongs to no form, and Enter
 // there never sends the task. The device choice (ADR-075 section 6) goes into the request as `placement`;
@@ -248,7 +249,7 @@ export function Composer({ org, wg, suggestions = false }: ComposerProps) {
       {offerGithub && (
         <div className="flex flex-col gap-2 rounded border border-gray-300 p-3" data-testid="composer.github-hint">
           <p className="text-sm">{t('github.composer.hint')}</p>
-          <GithubConnect />
+          <GithubConnect releaseWg={wg} />
         </div>
       )}
     </div>

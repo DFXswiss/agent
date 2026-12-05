@@ -10,10 +10,13 @@ import asyncio
 from collections.abc import Awaitable, Callable
 from typing import Any
 
-from agent_runner.credentials import cache, identities
+import pytest
+
+from agent_runner.credentials import acting, cache, identities
 from agent_runner.github.client import GitHubOptions
 from agent_runner.github.executors import EXECUTORS
 from agent_runner.github.op_prechecks import PRECHECKS
+from agent_runner.operations.extensions import CheckFailed
 from agent_runner.operations.pipeline import install
 from agent_runner.orgs.db import session
 from agent_runner.orgs.keys import store_scope_key
@@ -186,6 +189,14 @@ def test_the_request_connection_precheck_verifies_the_token(store_dsn: str, gith
         async with env.pool.connection() as conn:
             await conn.execute("DELETE FROM runner.credential_cache")
         assert await refused(env, "github.request_connection", {}) == "github_not_connected"
+        assert github.paths() == ["GET /user"] * 3
+        # connected but not released to the workgroup: refused at once with the remedy, never held (ADR-636)
+        env.hub.records[(ALICE, "github")] = make_record(github_body(released=None), version=3)
+        async with env.pool.connection() as conn:
+            await conn.execute("DELETE FROM runner.credential_cache")
+        with pytest.raises(CheckFailed) as unreleased:
+            await check(precheck_request(env, "github.request_connection", {}))
+        assert (unreleased.value.code, unreleased.value.message) == ("identity_unavailable", acting.NOT_RELEASED)
         assert github.paths() == ["GET /user"] * 3
 
     with_env(store_dsn, github, body)

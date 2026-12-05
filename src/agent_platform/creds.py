@@ -294,23 +294,25 @@ def release_github(account: Account, args: Any) -> dict[str, Any]:
     """`credentials release-github`: release the own GitHub connection (the primary `github` record) to exactly these
     workgroups (`--none`: to none), so the agents of the user's tasks there may act with it (KONZEPT E-58, ADR-636).
     The record - written by the device that made the connection, or by the user's agent - is opened, its release
-    changed and sealed again as the user; the token is not asked for again. A version written by a device meanwhile is
-    never overwritten with the older body (`github_changed`: run the command again)."""
+    changed and sealed again as the user; the token is not asked for again. No connection is `not_found`
+    (`github_missing`, the next step connects it), a record that does not open `not_found` (`github_<its code>`); a
+    version written by a device meanwhile is never overwritten with the older body (`hub_refused`, `github_changed`:
+    run the command again)."""
     wgs = _releases(args.wg)
     if args.none == bool(wgs):
         raise PlatformError("invalid_argument", reason="wg")
     record = fetch_record(account, GITHUB)
     if record is None:
-        raise PlatformError("invalid_argument", reason="github_missing")
+        raise PlatformError("not_found", reason="github_missing")
     try:
         version, _header, body = opened_body(account, GITHUB, record)
     except Unverifiable as error:
-        raise PlatformError("invalid_argument", reason=f"github_{error.code}") from None
+        raise PlatformError("not_found", reason=f"github_{error.code}") from None
 
     def unchanged(_body: Mapping[str, Any], stored: object, _current: Mapping[str, Any] | None) -> None:
         header = stored.get("header") if isinstance(stored, dict) else None
         if not isinstance(header, dict) or header.get("version") != version:
-            raise PlatformError("invalid_argument", reason="github_changed")
+            raise PlatformError("hub_refused", reason="github_changed")
 
     body.pop("use", None)
     if wgs:

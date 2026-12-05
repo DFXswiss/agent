@@ -92,5 +92,12 @@
   "waiting.access.link.new_token": "Token für {owner} erstellen",
   "waiting.access.link.check_access": "Repository bei GitHub öffnen",
   "source.operator": "Konto von DFX",
-  "scopes.none.operator": "Berechtigungen: die des DFX-Kontos."
+  "scopes.none.operator": "Berechtigungen: die des DFX-Kontos.",
+  "release.label": "Workgroups, in denen die Agenten deiner Tasks mit diesem Konto handeln",
+  "release.intro": "Der Agent eines Tasks handelt als Agent seines Tasks, egal wer ihn anweist. Dein eigenes GitHub-Konto nutzt er nur in den hier angehakten Workgroups; sonst handeln nur Firmenkonten der Workgroup oder das DFX-Konto.",
+  "release.none": "Du hast in keiner Workgroup ausdrücklichen Zugriff.",
+  "release.save": "Freigabe speichern",
+  "release.saved": "Gespeichert.",
+  "release.failed": "Speichern fehlgeschlagen: {reason}",
+  "release.workgroup": "{workgroup} ({org})"
 }

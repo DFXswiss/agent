@@ -1720,6 +1720,9 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
      der Besitzer es für die Workgroup freigegeben hat (wie ein Postfach); ohne Freigabe handeln nur Firmenkonten der
      Organisation bzw. das Betreiberkonto. Das persönliche Konto einer anderen Person nutzt ein Task nie.
   2. **(2C) Lesen anderer Workgroups:** Eine Session liest nur ihre eigene Workgroup und die Ebene der Organisation.
+     Das gilt auch für die Prozessanalyse ([ADR-097](adr/097-process-analysis.md)): sie liest keine Kennzahlen
+     anderer Workgroups mehr; der Umfang „Organisation“ analysiert die Ebene der Organisation aus der Workgroup des
+     Tasks.
   3. **(3A) DFX-Debug-Anmeldung:** Jeder Turn eines Tasks des Besitzers der Anmeldung darf sie nutzen; die Freigabe an
      die Workgroup genügt.
 - **Wortlaut:** Im Fenster ([E-56](#e-56)) tippte der Auftraggeber Aufträge; Claude Code antwortete, die Plattform
@@ -1740,7 +1743,7 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   anweisende Person – jetzt nur die eigene Workgroup) und **ersetzt den GitHub-Satz von [A15](#a-15)** („GitHub-Aktionen
   laufen nur mit Identitäten, die der Anweisende nutzen darf“); die Folgen einer Anweisung gehören dem Menschen nur
   noch im Audit („ausgelöst durch“). Ändert die darauf beruhenden Teile von ADR-070 (persönliche Verbindung des
-  Anweisenden), ADR-078 Abschnitt 2, ADR-083, ADR-089, ADR-110 Abschnitt 3, ADR-484 und ADR-544.
+  Anweisenden), ADR-078 Abschnitt 2, ADR-083, ADR-089, ADR-097 Abschnitt 7, ADR-110 Abschnitt 3, ADR-484 und ADR-544.
   Unverändert: wer in einen Task schreiben darf, der signierte Nachweis der Prompts über die Plattform,
   [E-46](#e-46) (nichts vom Terminal wird gespeichert).
 - **Umsetzung:** gebaut – [ADR-636](adr/636-the-agent-acts-as-the-agent-of-its-task.md).

@@ -26,7 +26,7 @@ import re
 from dataclasses import dataclass, field
 from typing import Any
 
-from agent_runner.credentials import cache
+from agent_runner.credentials import acting, cache
 from agent_runner.credentials.cache import CredentialUnavailable
 from agent_runner.operations.extensions import CheckFailed
 from agent_runner.orgs.book import book_for
@@ -37,7 +37,7 @@ KIND = "dfx_debug"
 PRINTABLE_RE = re.compile(r"[!-~]{1,4096}")
 API_URL_RE = re.compile(r"https://[A-Za-z0-9.-]{1,253}(:[0-9]{1,5})?(/[A-Za-z0-9._~-]{1,64}){0,8}")
 STORE = "agent-platform credentials set-dfx-debug"
-NOT_OWNER = "The owner of this task is not known on this device, so no DFX debug sign-in may be used."
+OWNER_UNKNOWN = "The owner of this task is not known on this device, so no DFX debug sign-in may be used."
 MISSING = (
     f"The task owner has no DFX debug sign-in on the platform. The owner stores it with {STORE} (signature on standard"
     " input) and releases it to this workgroup with --release."
@@ -71,13 +71,6 @@ class SignIn:
     signature: str = field(repr=False)
 
 
-def _released(body: dict[str, Any], wg_id: str) -> bool:
-    """The body's sealed release names `wg_id`."""
-    use = body.get("use")
-    wgs = use.get("wgs") if isinstance(use, dict) else None
-    return isinstance(wgs, list) and wg_id in wgs
-
-
 def _sign_in(record_id: str, owner: str, body: dict[str, Any]) -> SignIn | None:
     """The sign-in of a usable body, None for any other body."""
     address, signature, api_url = body.get("address"), body.get("signature"), body.get("api_url")
@@ -92,7 +85,7 @@ async def signin_for(context: Any, operation: Any, session: Any) -> SignIn:
     """The sign-in this operation may use (module docstring); `CheckFailed` otherwise."""
     owner = session.owner_id
     if owner is None:
-        raise CheckFailed("rights_denied", message=NOT_OWNER)
+        raise CheckFailed("rights_denied", message=OWNER_UNKNOWN)
     try:
         async with store_session(context.pool) as conn:
             cached = await cache.cached(conn, owner, KIND)
@@ -106,7 +99,7 @@ async def signin_for(context: Any, operation: Any, session: Any) -> SignIn:
         raise CheckFailed("not_found", message=UNUSABLE) from None
     except (HubRefusal, HubTransportError):
         raise CheckFailed("hub_unreachable", message=UNREACHABLE) from None
-    released = _released(body, session.wg_id)
+    released = acting.released(body, session.wg_id)
     found = _sign_in(str(record["header"]["id"]), owner, body)
     body.clear()
     log = book_for(context).log(session.org_id)

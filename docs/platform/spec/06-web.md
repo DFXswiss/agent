@@ -641,8 +641,8 @@ overview with the list of its chosen tile, the composer, the subscriptions.
 The situation view and the workgroup view (§5.1) show the button "Prozesse optimieren" to a person who may write a
 workgroup (there: this workgroup). It opens a dialog with the workgroup (default: the default workgroup in the
 situation view – scope `org` –, the current one in the workgroup view – scope `wg`), the period (1, 7, 30 or 90 days,
-preset 7) and, for scope `org`, the sentence "Der Bericht ist für alle Mitglieder der Workgroup <name> sichtbar und
-kann Summen aller Workgroups enthalten, die du lesen kannst." "Starten" sends the task through the ordinary send
+preset 7) and, for scope `org`, the sentence "Der Bericht ist für alle Mitglieder der Workgroup <name> sichtbar." (the
+analysis reads only that workgroup and the organization level, ADR-636) "Starten" sends the task through the ordinary send
 sequence (§4.3) with the fixed title and prompt of `contracts/tasks/analysis.json` in the UI language and
 `analysis {scope, since, until}`, then opens it. `peer_outdated` names the devices to update. A task whose row names
 `no_pr_at` (ten minutes after its first change of a repository without a pull request, while it has none linked that
@@ -1474,6 +1474,12 @@ Anyone else gets the neutral "not available" page (§12.6); the hub refuses them
   is offered only while an eligible device announces a sign-in (`features` of `GET /v1/me/devices`: `github.device_flow`
   or `github.operator`, or no GitHub ways at all from an older runner; KOR-65), and the flow lists only such devices;
   otherwise the section says the sign-in is not set up and offers the token alone.
+- **Release (ADR-636, KONZEPT E-58 point 1B):** a connected account shows checkboxes of the workgroups of the user's
+  organizations with explicit access (and those it is released to already); "Save the release" opens the primary
+  record, replaces its sealed `use {wgs}` and stores it again as the user with `expected_version` (one retry after a
+  concurrent write; `core/github/release.ts`). The agents of the user's tasks act with the account only in the checked
+  workgroups. A connect from a task's waiting card or the composer's offer sends `release_wg` (the task's resp. the
+  composer's workgroup), so that connection acts there at once.
 - **Store an existing token (KOR-25):** paste field for an existing GitHub token (GitHub CLI login, personal access
   token); it leaves the browser only HPKE-encrypted to the device in the device request `github.connect` `{token}`;
   the device checks and stores it (`05-runner.md` §11.4). Afterwards "Connected as `<login>`" with the origin (device

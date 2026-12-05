@@ -18,13 +18,17 @@ only for the audit (`triggered_by` of the registration, `stamp`), so every opera
 - **Release** (`released`, `opened`, `opened_identity`; KONZEPT E-58 point 1B): the owner's own `github` record opens
   for an operation only while its sealed body names the operation's workgroup in `use.wgs` (the owner sets it with
   `agent-platform credentials release-github`, like the release of a mailbox or a debug sign-in), else
-  `CredentialUnavailable("not_released")` (`NOT_RELEASED` names the remedy). The token never leaves this device; the
+  `CredentialUnavailable("not_released")` (`NOT_RELEASED` names the remedy). The release of the owner's primary record
+  covers every other own record of the owner (`opened_identity`, `github connect --identity`); one of those may also
+  carry its own. The token never leaves this device; the
   release decides whether the task's agent may act with it at all. A person's own read on their own device
   (`own_read`, `github.pull_status`) needs no release: no task acts there; neither does a copy of the operator's
   account stored as the owner's record (`source:"operator"`, ADR-053), which is no personal connection of the owner.
 - **Typed turn** (`prompt_accepted` with `typed_by`; KONZEPT E-58, ADR-636): text typed into a main session's pane is
   attributed to the one person attached to write (`terminal.attached.writer`: the verified requester of a terminal
-  connection the hub paired with `write`, `terminal.connect`); nobody when no or several writers are attached.
+  connection the hub paired with `write`, `terminal.connect`); nobody when no or several writers are attached. The
+  turn is marked typed (`runner.session.turn_typed`, `typed_turn`): it has no verified instruction text, so the switch
+  of a working mode, which needs a quote of that text, refuses it (`modes.quote`).
 
 - `PERSONAL_KINDS`: the credential kinds that are one person's own connection and that operations of a session use:
   `github` (every `github.*` type, `needs`). The other kinds are no connection a session uses on behalf of someone:
@@ -180,17 +184,19 @@ async def prompt_accepted(
     (`continuation`, not accepted before) acts for the person of the turn it continues (module docstring). A turn of
     text typed into the pane - a prompt ID that names neither a delivery nor a continuation of this session, the
     `typed_prompt` of `sessions.journal.turn_reason` - acts for `typed_by`, the one person attached to write
-    (`terminal.attached.writer`; module docstring, "Typed turn")."""
+    (`terminal.attached.writer`; module docstring, "Typed turn"), and marks the turn typed (`turn_typed`, migration
+    `0070_session_turn_typed`) until the next turn: such a turn has no verified text of an instruction."""
     known = prompt_id if _UUID_RE.fullmatch(prompt_id) else None
     await conn.execute(
         "UPDATE runner.session s SET turn_actor = CASE WHEN s.turn_open AND s.turn_actor IS DISTINCT FROM a.author"
-        " THEN NULL ELSE a.author END, turn_open = true FROM (SELECT COALESCE((SELECT e.author_id"
-        " FROM runner.prompt_event e JOIN runner.prompt_delivery d ON d.event_id = e.event_id WHERE e.event_id = %s"
-        " AND d.session_id = %s AND d.state IN ('registered', 'typed')), (SELECT p.actor_id"
-        " FROM runner.platform_prompt p WHERE p.prompt_id = %s AND p.session_id = %s AND p.accepted_at IS NULL),"
-        " (SELECT %s::uuid WHERE NOT EXISTS (SELECT 1 FROM runner.prompt_delivery d WHERE d.event_id = %s"
+        " THEN NULL ELSE a.author END, turn_typed = (s.turn_open AND s.turn_typed) OR a.typed, turn_open = true"
+        " FROM (SELECT t.typed, COALESCE((SELECT e.author_id FROM runner.prompt_event e"
+        " JOIN runner.prompt_delivery d ON d.event_id = e.event_id WHERE e.event_id = %s AND d.session_id = %s"
+        " AND d.state IN ('registered', 'typed')), (SELECT p.actor_id FROM runner.platform_prompt p"
+        " WHERE p.prompt_id = %s AND p.session_id = %s AND p.accepted_at IS NULL), CASE WHEN t.typed THEN %s::uuid END)"
+        " AS author FROM (SELECT NOT EXISTS (SELECT 1 FROM runner.prompt_delivery d WHERE d.event_id = %s"
         " AND d.session_id = %s) AND NOT EXISTS (SELECT 1 FROM runner.platform_prompt p WHERE p.prompt_id = %s"
-        " AND p.session_id = %s))) AS author) a WHERE s.id = %s",
+        " AND p.session_id = %s) AS typed) t) a WHERE s.id = %s",
         (known, session_id, known, session_id, typed_by, known, session_id, known, session_id, session_id),
     )
     await conn.execute(
@@ -232,6 +238,13 @@ def continued(*, task_id: str, session_id: str, prompt_id: str, actor_id: str | 
         "target_id": session_id,
         "detail": {"cause": cause, "continuation_id": prompt_id, "triggered_by": actor_id},
     }
+
+
+async def typed_turn(conn: AsyncConnection[Any], session_id: str) -> bool:
+    """Whether the session's current turn holds text typed into its pane (module docstring, "Typed turn")."""
+    cursor = await conn.execute("SELECT turn_typed FROM runner.session WHERE id = %s", (session_id,))
+    found = await cursor.fetchone()
+    return found is not None and bool(found[0])
 
 
 async def turn_actor(conn: AsyncConnection[Any], session_id: str) -> str | None:
@@ -342,6 +355,16 @@ def _check_release(operation: Acting, body: Mapping[str, Any]) -> None:
         raise cache.CredentialUnavailable(NOT_RELEASED_REASON)
 
 
+async def _primary_released(context: Any, operation: Acting, owner: str) -> bool:
+    """The owner's primary `github` record is released to the operation's workgroup: the owner's release covers every
+    own record of the owner (module docstring, "Release"); False when it does not open."""
+    try:
+        async with cache.opened(context, owner, "github") as primary:
+            return released(primary, getattr(operation, "wg_id", None))
+    except (cache.CredentialUnavailable, HubRefusal):
+        return False
+
+
 async def cached_version(conn: AsyncConnection[Any], operation: Acting, kind: str) -> int | None:
     """The version of the task owner's cached credential of `kind` (None without an owner or record)."""
     user = identity_user(operation)
@@ -381,7 +404,8 @@ async def opened_identity(context: Any, operation: Acting, record: Identity) -> 
         if record.owner_kind == identities.USER:
             if operator.foreign_copy(context, record.owner, body.get("token")):
                 raise cache.CredentialUnavailable("shared")
-            _check_release(operation, body)
+            if not await _primary_released(context, operation, record.owner):
+                _check_release(operation, body)
         yield body
 
 

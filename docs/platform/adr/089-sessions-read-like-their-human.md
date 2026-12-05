@@ -4,7 +4,7 @@ Status: Accepted (2026-11-25) – supersedes [ADR-024](024-session-read-scope.md
 already superseded by interpretation [A13](../KONZEPT.md#a-13)); amends [ADR-058](058-admins-read-every-workgroup.md)
 §1 ("platform sessions do not inherit") for reads; amended by [ADR-636](636-the-agent-acts-as-the-agent-of-its-task.md)
 (2026-12-05, [E-58](../KONZEPT.md#e-58) point 2C): a session reads only its own workgroup and the organization level,
-whoever instructs it; only a process analysis reads figures of other workgroups its task owner may read
+whoever instructs it, a process analysis too
 
 - [KONZEPT](../KONZEPT.md): [§8 Punkt 5](../KONZEPT.md#k-8-b5), [§8 Punkt 6](../KONZEPT.md#k-8-b6), [Idee 43](../KONZEPT.md#k-idee-43), [E-11](../KONZEPT.md#e-11), [A11](../KONZEPT.md#a-11)
 - Deviates from DESIGN.md: no

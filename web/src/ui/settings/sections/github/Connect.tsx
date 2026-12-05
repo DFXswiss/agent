@@ -15,10 +15,13 @@ const BUTTON = 'min-h-11 rounded border border-gray-400 px-4';
 export function GithubConnect({
   onConnected,
   app: only,
+  releaseWg,
 }: {
   readonly onConnected?: () => void;
   /** Sign in through the OAuth App only (the step "connect" of a held operation, KOR-65). */
   readonly app?: 'oauth_app';
+  /** The workgroup the stored connection is released to as well: the task's of a waiting card (ADR-636). */
+  readonly releaseWg?: string | undefined;
 }) {
   const { app } = useAppEnv();
   const { t } = useI18n();
@@ -33,7 +36,15 @@ export function GithubConnect({
     else loadGithub(app.tasks).catch(() => undefined);
   }, [app, onConnected]);
   if (method !== null)
-    return <ConnectFlow method={method} app={only} onConnected={connected} onClose={() => setMethod(null)} />;
+    return (
+      <ConnectFlow
+        method={method}
+        app={only}
+        options={releaseWg === undefined ? {} : { releaseWg }}
+        onConnected={connected}
+        onClose={() => setMethod(null)}
+      />
+    );
   return (
     <div className="flex flex-wrap gap-2" data-testid="github.ways">
       {signIn === false ? (

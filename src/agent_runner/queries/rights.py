@@ -11,12 +11,8 @@ the call (`OrgBook`, never a cached answer of the hub). The person of the turn i
   additionally the owner has explicit `read` or `write` access to it (`OrgState.explicit_access`; a session is never
   started for an owner who cannot write there);
 - another workgroup W (`decide`): never (KONZEPT E-58 point 2C) - `forbidden` (`OWN_ONLY`) for every other W alike,
-  so nothing is revealed. Reading another workgroup would hand every writer of the task what the owner may read.
-  The one exception is a process analysis (the profile `analysis`, ADR-097), which reads figures of another workgroup
-  W (`figures`): W exists in the log (archived allowed) and the owner has effective access to it (`OrgState.wg_access`:
-  explicit access or the inherited read of an admin, ADR-058) - else `not_found` -, and this device holds W's key
-  because it is assigned to W (else `unavailable` naming W and the admin's remedy, E-05). Figures are read with `read`
-  access.
+  so nothing is revealed. Reading another workgroup would hand every writer of the task what the owner may read; this
+  holds for a process analysis as well (ADR-097: it analyses its own workgroup and the organization level).
 
 An owner who was removed from the org is `forbidden` for every read; one who lost the own workgroup access keeps the
 organization level and is `forbidden` on the workgroup level. A device that cannot act for the org right now
@@ -29,7 +25,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Any
 
-from agent_runner.crypto.log.state import READ, USER, OrgState
+from agent_runner.crypto.log.state import USER, OrgState
 from agent_runner.orgs.book import book_for
 from agent_runner.sessions.records import LocalSession
 
@@ -49,19 +45,6 @@ class ReadRefused(Exception):
         return ReadRefused(self.error, self.message, wg_id=wg_id)
 
 
-class NotServed(ReadRefused):
-    """Readable by the people but not by this device: it is not assigned to the workgroup (ADR-089 section 2). The
-    sentence names the workgroup by `name`, by its ID while the name is not known."""
-
-    def __init__(self, wg_id: str, name: str | None = None) -> None:
-        super().__init__(
-            "unavailable",
-            f"This execution device does not serve workgroup {name or wg_id}; an admin of the organization can assign"
-            " the device to that workgroup or to the whole organization.",
-            wg_id=wg_id,
-        )
-
-
 NOT_MEMBER = ReadRefused("forbidden", "The task owner is no longer a member of this organization.")
 NO_ACCESS = ReadRefused("forbidden", "The task owner has no access to this workgroup anymore.")
 NOT_ACTING = ReadRefused("unavailable", "This device cannot read this organization right now. Try again later.")
@@ -70,43 +53,21 @@ OWN_ONLY = ReadRefused(
     "A session reads only its own workgroup and the organization level (workgroup names, members, the organization's"
     " whiteboard); another workgroup's content is read by a task in that workgroup.",
 )
-NO_WORKGROUP = ReadRefused("not_found", "There is no such workgroup you can read.")
-ANALYSIS_PROFILE = "analysis"
-
-
-class FiguresOnly(ReadRefused):
-    """A session with the profile `analysis` reads another workgroup only as figures (ADR-097 section 7): usage,
-    operations, metrics, audit counts and workgroup names, never tasks, chat, whiteboards, members or audit rows."""
-
-    def __init__(self, wg_id: str) -> None:
-        super().__init__(
-            "forbidden",
-            "A process analysis reads other workgroups only as figures; use get_usage, list_workgroup_operations,"
-            " get_metrics or list_audit with group_by there, or start an ordinary task to read its content.",
-            wg_id=wg_id,
-        )
-
 
 REACH_SENTENCE = (
     "This session's rights profile reads only its own {reach}; ask the session that started you or a person."
 )
 
 
-def decide(state: OrgState, *, device_id: str, own_wg: str, owner_id: str, wg_id: str, figures: bool = False) -> str:
-    """The session's access (`read`/`write`) to workgroup `wg_id`, else `ReadRefused` (module docstring); `figures`:
-    a figure read of a process analysis. The caller checked that the owner is an active user (`read_scope`)."""
-    if wg_id == own_wg:
-        access = state.explicit_access(owner_id, own_wg)
-        if access is None:
-            raise NO_ACCESS.at(wg_id)
-        return access
-    if not figures:
+def decide(state: OrgState, *, own_wg: str, owner_id: str, wg_id: str) -> str:
+    """The session's access (`read`/`write`) to workgroup `wg_id`, else `ReadRefused` (module docstring). The caller
+    checked that the owner is an active user (`read_scope`)."""
+    if wg_id != own_wg:
         raise OWN_ONLY.at(wg_id)
-    if state.wg_access(owner_id, wg_id) is None:
-        raise NO_WORKGROUP.at(wg_id)
-    if not state.assigned(device_id, wg_id):
-        raise NotServed(wg_id)
-    return READ
+    access = state.explicit_access(owner_id, own_wg)
+    if access is None:
+        raise NO_ACCESS.at(wg_id)
+    return access
 
 
 @dataclass(frozen=True)
@@ -128,8 +89,6 @@ class ReadScope:
     reach: str = "all"
     """The reach of the session's rights profile (ADR-094 section 3): `workgroup` and `task` read no other workgroup,
     `task` no other task (`outside_reach`)."""
-    figures_only: bool = False
-    """The session's profile is `analysis`: another workgroup is readable only by the figure reads (`FiguresOnly`)."""
 
     def outside_reach(self, wg_id: str, task_id: str | None = None) -> None:
         """`ReadRefused` forbidden for a workgroup or task beyond the profile's reach."""
@@ -142,27 +101,13 @@ class ReadScope:
         """The owner's access to the session's workgroup (`ReadRefused` forbidden without)."""
         return self.readable(self.wg_id)
 
-    def readable(self, wg_id: str, *, figures: bool = False) -> str:
-        """The session's access to workgroup `wg_id` (`decide`), within the profile's reach: the session's own
-        workgroup; another one only for a session of the profile `analysis` and only for a read of figures (`figures`,
-        else `FiguresOnly`)."""
+    def readable(self, wg_id: str) -> str:
+        """The session's access to workgroup `wg_id` (`decide`), within the profile's reach: only its own workgroup."""
         self.outside_reach(wg_id)
-        access = decide(
-            self.state,
-            device_id=self.device_id,
-            own_wg=self.wg_id,
-            owner_id=self.owner_id,
-            wg_id=wg_id,
-            figures=self.figures_only,
-        )
-        if self.figures_only and not figures and wg_id != self.wg_id:
-            raise FiguresOnly(wg_id)
-        return access
+        return decide(self.state, own_wg=self.wg_id, owner_id=self.owner_id, wg_id=wg_id)
 
 
-def read_scope(
-    context: Any, session: LocalSession, actor_id: str | None, reach: str = "all", profile: str | None = None
-) -> ReadScope:
+def read_scope(context: Any, session: LocalSession, actor_id: str | None, reach: str = "all") -> ReadScope:
     """The read scope of `session` now for a read of the turn of `actor_id` (audit only, module docstring);
     `ReadRefused` when the session may read nothing."""
     book = book_for(context)
@@ -184,5 +129,4 @@ def read_scope(
         actor_id=actor_id,
         task_id=session.task_id,
         reach=reach,
-        figures_only=profile == ANALYSIS_PROFILE,
     )

@@ -2,7 +2,9 @@
 
 Status: Accepted (2026-11-25) – supersedes [ADR-017](017-subagent-limits.md) (fixed limits, one-shot children) and the
 one-shot end, the 30-minute runtime and the single ping of [ADR-038](038-runner-subagent-control.md); supersedes
-decision 11 of `decisions/KOR-40.md` ("subagents stay one-shot").
+decision 11 of `decisions/KOR-40.md` ("subagents stay one-shot"); amended by
+[ADR-636](636-the-agent-acts-as-the-agent-of-its-task.md) (2026-12-05, [E-58](../KONZEPT.md#e-58)): the person of a
+child's instruction is kept for the audit only; the child's reads and connections follow its task
 
 - [KONZEPT](../KONZEPT.md): [Idee 26](../KONZEPT.md#k-idee-26), [A1](../KONZEPT.md#a-1), [A5](../KONZEPT.md#a-5), [A10](../KONZEPT.md#a-10), [A14](../KONZEPT.md#a-14), [E-02](../KONZEPT.md#e-02), [E-19](../KONZEPT.md#e-19)
 - Deviates from DESIGN.md: no
@@ -60,7 +62,8 @@ message when one is reached, reporting caps never make monitoring blind), rules 
 - **Rights** are the parent's (A1): the instructing human of a child's turn is the acting user of the instruction that
   turn works on - set when the child accepts the instruction's prompt (prompt ID = operation ID), like the turn actor of
   a main session - and it decides the child's reads (ADR-089), its operations' `triggered_by` and its personal
-  connections (ADR-070) through the one function `credentials.acting.stamp`.
+  connections (ADR-070) through the one function `credentials.acting.stamp`. (Since ADR-636 that person decides only
+  `triggered_by`; reads and connections follow the task: its own workgroup and the task owner's released records.)
 - **Older guests.** A guest before this ADR (golden with guest version < 0.3.0) validates `get_subagent_result`
   against the former contract (no result while `idle`) and does not know the new operation types. Children whose VM
   runs such a guest keep the one-shot end of ADR-038 (stopped after their first turn) until the VM runs the new golden;

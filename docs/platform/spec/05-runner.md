@@ -1638,8 +1638,8 @@ null only for such a session resolved before the label was stored. Deltas of dif
 - What became of them (`contexts.outcomes`, HOT-53, runner migration `0054_pull_outcomes`): every 300 s the device
   reads the state of the pull requests whose task is not completed - a merged or closed one never again, an open one at
   most every 15 minutes and 20 per round, never while a session of its task works - with the identity the task's
-  operations would use (ADR-078) - only while the person it acts for still writes in the session's workgroup
-  (`credentials.acting.still_acting`; else that read is skipped as `actor_gone`) -, and reports the ended ones to
+  operations would use (ADR-078) - only while the task owner still writes in the session's workgroup
+  (`credentials.acting.writing_owner`, ADR-636; else that read is skipped as `owner_gone`) -, and reports the ended ones to
   `POST /v1/device/pr-outcomes`; the hub's answer per
   task (`runner.pr_outcome.task_state`) ends the reports of a completed or closed task. The first rounds after the
   update reach every pull request the device ever registered (the one-time catch-up).
@@ -2271,7 +2271,7 @@ runner's account that nobody else may write; anything else is not read,
 `source=operator`; doctor `operator_github` and the counters `agent_runner_operator_github_connects_total` /
 `_connect_failures_total` (08 §3) watch the file and the connects. Every other user keeps the device flow. The stored credential is
 sealed under the user's `CK` like every `github` credential, so that user can open it, and operations use it only
-for that user's own instructions (§12 step 3, ADR-053).
+for that user's own tasks in the workgroups the user released it to (§12 step 3, ADR-053, ADR-636).
 
 **Existing token (KOR-25, ADR-065).** A second, equal way: `github.connect` with `{token}` (an existing
 GitHub token, e.g. that of a GitHub CLI login or a personal access token, HPKE-encrypted to the device like every
@@ -2287,7 +2287,9 @@ account; the boundary stays the workgroup's allow-list, checked formally and aud
 **Several accounts, company accounts, signing keys (KOR-47, ADR-078).** `github.connect` may name the record to fill
 (`identity_id`: reconnect a listed account of the requesting user); without it the device updates the primary record
 when it holds the same GitHub account (`user_id`), creates the primary record when there is none and otherwise adds a
-record (`PUT /v1/device/github-identities/{id}`). With `org_id` (only accepted by the hub from an admin of that
+record (`PUT /v1/device/github-identities/{id}`). `release_wg` (ADR-636: a connection made in the waiting card of a
+task or the composer's offer) adds that workgroup to the stored record's release `use.wgs`, next to the release a
+reconnect of the same account carries over (`connect_store._release`, at most 50 workgroups). With `org_id` (only accepted by the hub from an admin of that
 organization; the device checks the admin role in the verified log again) the flow runs as for a user, but the device
 stores nothing: the final answer `{step:"done", …, body}` – end-to-end encrypted to the requesting admin – carries the
 credential body, which the admin's client seals under the org key, signs and stores. On a platform device with
@@ -2469,18 +2471,18 @@ Pipeline for every `request_operation`:
    executors open exactly the resolved record. The runner announces the feature `github.identities` on its live
    channel.
    **Private organization and company accounts (ADR-113).** In a private organization (the `private` flag of its
-   verified genesis; an organization whose log is not loaded counts as private) only the acting human's own record is
-   usable: no company record, no default, no operator's account; without the person's connection the operation is held
-   for it. In a team organization a company record of the task's organization is usable only in the workgroups it is
+   verified genesis; an organization whose log is not loaded counts as private) only the task owner's own record is
+   usable, while released to the workgroup (ADR-636): no company record, no default, no operator's account; without the
+   owner's released connection the operation is held for it. In a team organization a company record of the task's organization is usable only in the workgroups it is
    enabled for (`github_enablement` of the desired state, kept in the store; while a hub never sent it, every company
    record stays usable); the operator's account stays the last fallback there. A `github.commit` whose author or
    committer is a company record has that record as both, is signed with its key (`signing:"none"` is
-   `identity_forbidden`, a record without key `identity_unavailable`) and names the acting human first as
-   `Co-authored-by` with the login of that human's own primary identity; a human without one (none, a copy of the
+   `identity_forbidden`, a record without key `identity_unavailable`) and names the person of the turn first as
+   `Co-authored-by` with the login of that person's own primary identity (a credit, no use of the person's access); a human without one (none, a copy of the
    operator's account, or the committing account itself) gets no trailer and the commit goes on (ADR-113 section 3). The
    runner announces the feature `github.enablement`.
 4. Dedupe tag (`04-crypto.md` §4.10) with the current WK epoch.
-5. Encrypted `operation.params` event; `POST /v1/device/operations` (with `triggered_by` = the acting human and, for
+5. Encrypted `operation.params` event; `POST /v1/device/operations` (with `triggered_by` = the person of the turn, for the audit only, and, for
    `github.*` types, `github_identity` = the resolved identity; KOR-47) (retry with backoff while the hub is
    unreachable; 10 min in `received` → `expired`, `hub_unreachable`).
 6. Decision: `accepted` → execute (§12.1) with transitions `executing` → `succeeded|failed`; `duplicate` → load
@@ -2672,8 +2674,7 @@ duties are §12.1 and 03-api.md §9.
 **Process analysis** (KOR-53, [ADR-097](../adr/097-process-analysis.md)): the read tools `get_usage`, `list_audit`,
 `list_workgroup_operations` and `get_metrics` (03-api.md §8.1) are answered like `list_tasks`: the arguments are
 checked again, the workgroup (`workgroup_id`, default the session's) must be readable by the read scope (the own
-workgroup; another one only as figures of a process analysis whose task owner reads it, device assigned, within the
-profile's reach; ADR-636), then the runner asks the hub's device route of that
+workgroup only, within the profile's reach; ADR-636), then the runner asks the hub's device route of that
 workgroup (03-api.md §6.1) and keeps only rows of the session's organization and that workgroup in the contract's
 form; an audit row's `detail` keeps only flat tokens and an untokenised `target_id` becomes null. Every call is a
 `platform.read` event and a `read.session.<tool>` audit row with `read_wg_id` and `triggered_by`. The runner announces

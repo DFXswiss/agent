@@ -169,7 +169,7 @@ def test_a_task_without_a_release_is_refused(store_dsn: str, monkeypatch: pytest
                 PrecheckRequest(env.context, operation(actor, WG), session(WG, ALICE), DEFAULTS, QUERY)
             )
         unknown = await _refused(env, actor=ALICE, owner=None)
-        assert (unknown.code, unknown.message) == ("rights_denied", access.NOT_OWNER)
+        assert (unknown.code, unknown.message) == ("rights_denied", access.OWNER_UNKNOWN)
         # released to a workgroup where the owner has no explicit access (the release ends with the access)
         elsewhere = pid("a/wg/left")
         store(env, sign_in_body(wgs=[WG, elsewhere]), version=4)
@@ -182,7 +182,7 @@ def test_a_task_without_a_release_is_refused(store_dsn: str, monkeypatch: pytest
         assert foreign.value.code == "rights_denied"
         # the executor checks again
         failed = await _fails(env, op_env, actor=BOB, owner=None)
-        assert (failed.code, failed.message, failed.retryable) == ("rights_denied", access.NOT_OWNER, False)
+        assert (failed.code, failed.message, failed.retryable) == ("rights_denied", access.OWNER_UNKNOWN, False)
         assert api.requests == []  # nothing reached the DFX API
         assert op_env.audits() == []
 

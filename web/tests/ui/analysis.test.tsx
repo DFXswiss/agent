@@ -80,11 +80,10 @@ describe('the button', () => {
     expect(screen.getByTestId('analysis.period')).toHaveValue('7');
     expect(screen.getByLabelText('Period')).toBe(screen.getByTestId('analysis.period'));
     expect(screen.getByTestId('analysis.visibility')).toHaveTextContent(
-      'The report is visible to all members of the workgroup Default workgroup and may contain totals of all ' +
-        'workgroups you can read.',
+      'The report is visible to all members of the workgroup Default workgroup.',
     );
     fireEvent.change(screen.getByTestId('analysis.wg'), { target: { value: OTHER } });
-    expect(screen.getByTestId('analysis.visibility')).toHaveTextContent('members of the workgroup Workgroup and');
+    expect(screen.getByTestId('analysis.visibility')).toHaveTextContent('members of the workgroup Workgroup.');
     fireEvent.change(screen.getByTestId('analysis.wg'), { target: { value: t.wg } });
     fireEvent.change(screen.getByTestId('analysis.period'), { target: { value: '30' } });
     fireEvent.click(screen.getByTestId('analysis.start'));
@@ -313,7 +312,7 @@ describe('adopt', () => {
     );
     fireEvent.click(screen.getByTestId('analysis.adopt.level.org'));
     expect(screen.getByTestId('analysis.adopt.visibility')).toHaveTextContent(
-      'The report is visible to all members of the organization and may contain totals of all workgroups you can read.',
+      'The report is visible to all members of the organization.',
     );
     fireEvent.click(screen.getByTestId('analysis.adopt.save'));
     expect(await screen.findByTestId('analysis.adopt.done')).toHaveTextContent('Adopted into the whiteboard.');

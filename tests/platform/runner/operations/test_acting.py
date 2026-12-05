@@ -246,6 +246,8 @@ def test_a_typed_turn_names_the_one_writer_attached_to_its_pane(rig: Rig) -> Non
         async def typed() -> tuple[str | None, bool]:
             await turns.accepted(uuid7())
             found = await turns.turn()
+            async with env.pool.connection() as conn:
+                assert await acting.typed_turn(conn, turns.sid)  # no verified instruction text in this turn
             await turns.idle()
             return found
 
@@ -257,9 +259,20 @@ def test_a_typed_turn_names_the_one_writer_attached_to_its_pane(rig: Rig) -> Non
             await turns.accepted(uuid7())
             assert await turns.request() == BOB  # the operations of the typed turn name bob
             await turns.idle()
-            # a delivered prompt of alice keeps alice while bob is attached
+            # a delivered prompt of alice keeps alice while bob is attached, and is no typed turn
             await turns.accepted(await turns.prompt(ALICE))
             assert await turns.turn() == (ALICE, True)
+            async with env.pool.connection() as conn:
+                assert not await acting.typed_turn(conn, turns.sid)
+            # text typed into the same open turn marks it typed until the next turn (nobody named: two authors)
+            await turns.accepted(uuid7())
+            async with env.pool.connection() as conn:
+                assert await acting.typed_turn(conn, turns.sid)
+                assert not await acting.typed_turn(conn, uuid7())  # an unknown session
+            await turns.idle()
+            await turns.accepted(await turns.prompt(ALICE))
+            async with env.pool.connection() as conn:
+                assert not await acting.typed_turn(conn, turns.sid)
             await turns.idle()
             with attached.writing(turns.sid, ALICE):  # two writers: nobody can be named
                 assert await typed() == (None, True)

@@ -246,14 +246,16 @@ export function validRequestBody(kind: RequestKind, body: unknown, followUp: boo
   switch (kind) {
     case 'github.connect':
       // without `token` the device flow runs (of the app `app` names, KOR-65); with it the device checks and stores an
-      // existing token (KOR-25), never both; KOR-47 adds the identity, the organization and the signing key
+      // existing token (KOR-25), never both; KOR-47 adds the identity, the organization and the signing key, ADR-636
+      // the workgroup the stored connection is released to
       return (
         !followUp &&
-        keysAre(body, [], ['token', 'app', 'org_id', 'signing_key', 'identity_id']) &&
+        keysAre(body, [], ['token', 'app', 'org_id', 'signing_key', 'identity_id', 'release_wg']) &&
         (body.token === undefined || matches(body.token, TOKEN_RE)) &&
         (body.app === undefined || (body.token === undefined && (APPS as readonly unknown[]).includes(body.app))) &&
         optionalUuid(body.org_id) &&
         optionalUuid(body.identity_id) &&
+        optionalUuid(body.release_wg) &&
         (body.signing_key === undefined || typeof body.signing_key === 'boolean')
       );
     case 'mailbox.check':

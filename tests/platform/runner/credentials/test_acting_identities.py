@@ -14,7 +14,7 @@ from agent_runner.credentials import acting, cache, identities
 from agent_runner.credentials.cache import CredentialUnavailable
 
 from .identity_kit import ORG_A, IdentityHub, deliver, identity_body, operation_of
-from .kit import ALICE, BOB, Env, kit_env, make_record, pid
+from .kit import ALICE, BOB, Env, github_body, kit_env, make_record, pid
 
 Body = Callable[[Env, IdentityHub], Awaitable[None]]
 OPERATOR_TOKEN = "operator-double-token-1"  # not a secret: compared only
@@ -65,6 +65,18 @@ def test_identity_records_open_only_for_the_acting_user_and_never_as_a_foreign_c
             async with acting.opened_identity(env.context, operation_of(wg=pid("a/wg/elsewhere")), own):
                 pass
         assert unreleased.value.reason == acting.NOT_RELEASED_REASON
+        # another own record without a release of its own: closed while the owner's primary record is not released,
+        # open once the primary record's release names the workgroup (the release covers every own record)
+        second = await identities.meta(env.context, hub.add(identity_body(login="alice-two", use=None), owner=ALICE))
+        assert second is not None
+        with pytest.raises(CredentialUnavailable) as closed:
+            async with acting.opened_identity(env.context, operation_of(), second):
+                pass
+        assert closed.value.reason == acting.NOT_RELEASED_REASON
+        env.hub.records[(ALICE, "github")] = make_record(github_body())
+        await cache.fetch(env.context, ALICE, "github")
+        async with acting.opened_identity(env.context, operation_of(), second) as body_:
+            assert body_["login"] == "alice-two"
         # the person of the turn plays no part: bob's turn in alice's task opens alice's released record
         async with acting.opened_identity(env.context, operation_of(BOB, owner=ALICE), own) as body_:
             assert body_["login"] == "octo-user"
@@ -79,7 +91,7 @@ def test_identity_records_open_only_for_the_acting_user_and_never_as_a_foreign_c
         assert shared.value.reason == "shared"
         async with env.pool.connection() as conn:
             assert await acting.primary_record_id(conn, operation_of(None)) is None
-            assert await acting.primary_record_id(conn, operation_of()) is None
+            assert await acting.primary_record_id(conn, operation_of()) is not None  # the primary record stored above
 
     run(store_dsn, body)
 

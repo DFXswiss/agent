@@ -1,6 +1,9 @@
 # ADR-097: Process analysis – a button starts a read-only analysis task over authorised usage, audit, operations and metrics
 
-Status: Accepted (2026-11-26, after a review of the draft with fresh context; its findings are worked in)
+Status: Accepted (2026-11-26, after a review of the draft with fresh context; its findings are worked in); amended by
+[ADR-636](636-the-agent-acts-as-the-agent-of-its-task.md) (2026-12-05, [E-58](../KONZEPT.md#e-58) point 2C): a process
+analysis reads only its own workgroup and the organization level like every session - the figure reads of other
+workgroups in §7 are gone, and scope `org` analyses the organization level from the task's workgroup
 
 - [KONZEPT](../KONZEPT.md): [Idee 33](../KONZEPT.md#k-idee-33), [§8 Punkt 5](../KONZEPT.md#k-8-b5), [§8 Punkt 6](../KONZEPT.md#k-8-b6), [A4](../KONZEPT.md#a-4), [E-04](../KONZEPT.md#e-04), [E-05](../KONZEPT.md#e-05), [E-11](../KONZEPT.md#e-11), [E-19](../KONZEPT.md#e-19)
 - Deviates from DESIGN.md: no
@@ -166,6 +169,8 @@ matched by its current workgroup.
 - A session reads only what both the person who pressed the button (the task owner) and the instructing person may
   read, on a device assigned to that workgroup (ADR-089). A workgroup without that right is absent from every answer;
   one the device does not serve answers `unavailable` with the remedy (E-05).
+- (Superseded by ADR-636: a process analysis reads no other workgroup, not even figures; the next two points and the
+  dialog text name the state before it.)
 - The tools return metadata only (IDs, numbers, states, times, audit codes). **Outside its own workgroup a session
   with the profile `analysis` reads only figures**: `get_usage`, `list_workgroup_operations`, `get_metrics`,
   `list_workgroups` and `list_audit` with `group_by`; titles, chat, whiteboards, member lists and audit rows of other

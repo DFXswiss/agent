@@ -9,7 +9,7 @@
   (`mac.request` for a work VM tool with `target: "mac"`); the sentence of a refusal, None when allowed.
 - `reach(db, session_id, parent_id)`: the reach of the session's reads (`all` without a profile); the read tools apply
   it to every workgroup and task they read (`queries.rights.ReadScope.outside_reach`); `read_profile` adds the
-  profile's name (`analysis` reads other workgroups only as figures, `queries.rights.FiguresOnly`). `read_refusal(reach,
+  profile's name. `read_refusal(reach,
   tool, arguments)` refuses at once what reads beyond the reach as a whole: the members of the whole organization for
   reach `workgroup` and `task`, `list_tasks`, the workgroup-wide reads of ADR-097 (`WORKGROUP_WIDE`: usage, audit,
   operations and metrics of a workgroup) and the organization and workgroup whiteboards for reach `task`. The names of

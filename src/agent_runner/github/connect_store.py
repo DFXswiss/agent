@@ -18,7 +18,9 @@ request, and returns the record ID of the identity it filled:
 A reconnect of the same GitHub account (`user_id`) without a new signing key carries the replaced version's
 `signing_key` over (it stays registered at GitHub and usable); a body with a new key replaces it. The owner's release
 to workgroups (`use`, ADR-636) is carried over the same way for the same account. Another account takes nothing over,
-and a version that does not verify or open on this device carries nothing.
+and a version that does not verify or open on this device carries nothing. `release_wg` (a connection made for an
+operation that waits for it) is added to the release, so it acts in that task's workgroup at once (`_release`, at most
+`MAX_RELEASE` workgroups, the bound of `contracts/credentials/github.json`).
 
 An identity record is sealed like `cache.put` seals the primary one: under the newest `CK` epoch of `U` this device
 holds (`key_missing` without one), author this device, version = current + 1; `409 version_conflict` reads the
@@ -49,6 +51,7 @@ from agent_runner.sync.http import HubRefusal, HubTransportError
 from agent_runner.sync.runtime import SyncRuntime
 
 KIND = "github"
+MAX_RELEASE = 50
 
 
 def _target(identity_id: str) -> str:
@@ -205,27 +208,53 @@ def _account(previous: Mapping[str, Any] | None) -> int | None:
     return found if isinstance(found, int) and not isinstance(found, bool) else None
 
 
-async def store(flow: Flow, body: dict[str, Any], identity_id: str | None, *, replace_primary: bool = False) -> str:
+def _release(body: dict[str, Any], release_wg: str | None) -> None:
+    """Add `release_wg` to the body's release (`use.wgs`, ADR-636): the connection made for a waiting operation acts
+    in that task's workgroup at once. The release keeps at most `MAX_RELEASE` workgroups; one beyond is not added."""
+    if release_wg is None:
+        return
+    use = body.get("use")
+    wgs = [wg for wg in use.get("wgs", []) if isinstance(wg, str)] if isinstance(use, dict) else []
+    if release_wg not in wgs and len(wgs) < MAX_RELEASE:
+        wgs.append(release_wg)
+    if wgs:
+        body["use"] = {"wgs": sorted(wgs)}
+
+
+async def store(
+    flow: Flow,
+    body: dict[str, Any],
+    identity_id: str | None,
+    *,
+    replace_primary: bool = False,
+    release_wg: str | None = None,
+) -> str:
     """Store `body` for the requesting user (module docstring); the record ID of the identity. `replace_primary`
     (the operator's copy for a user of `OPERATOR_GITHUB_USERS`) always writes the primary record, as before KOR-47.
-    The signing key of the version replaced is carried over into `body` (`_carry`)."""
+    The signing key and the release of the version replaced are carried over into `body` (`_carry`), and
+    `release_wg` is added to the release (`_release`)."""
     primary_version, primary_id = await _again(flow, lambda: cache.current_slot(flow.context, flow.user, KIND), "read")
     if identity_id is not None:
         if primary_version > 0 and identity_id == primary_id:
             _carry(body, await _primary_body(flow))
+            _release(body, release_wg)
             return await _put_primary(flow, body)
         found = await identity_record(flow, identity_id)
         if found is None:
             raise CredentialUnavailable("missing")
         _carry(body, await _opened_identity(flow, found[1]))
+        _release(body, release_wg)
         await put_identity(flow, identity_id, body, found[0])
         return identity_id
     if primary_version == 0:
+        _release(body, release_wg)
         return await _put_primary(flow, body)
     previous = await _primary_body(flow)
     if replace_primary or _account(previous) in (None, body["user_id"]):
         _carry(body, previous)
+        _release(body, release_wg)
         return await _put_primary(flow, body)
     created = uuid7()
+    _release(body, release_wg)
     await put_identity(flow, created, body, 0)
     return created

@@ -263,6 +263,14 @@ NEXT_FOR_REASON: dict[tuple[str, str], str] = {
         "mode needs). Switch them on together, the needed ones first: `task mode on --task <task_id> --mode <needed> "
         "--mode <name>`, or with a new task `task create --mode <needed> --mode <name>`."
     ),
+    ("not_found", "github_missing"): (
+        "This account has no GitHub connection to release: connect it with `agent-platform github connect --from-gh` "
+        "(or `--token -`), then run `agent-platform credentials release-github --wg <wg_id>` again."
+    ),
+    ("hub_refused", "github_changed"): (
+        "A device stored a new version of the GitHub connection while the release was written; nothing was changed. "
+        "Run the command again."
+    ),
     ("not_found", "mode_or_task"): (
         "The task or the mode is not known: check the task ID with `task list --wg <wg_id>` and the mode's name with "
         "`modes list`."

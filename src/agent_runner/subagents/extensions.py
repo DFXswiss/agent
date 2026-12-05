@@ -44,8 +44,7 @@ class QueryCall:
     reach: str = "all"
     """The reach of the session's reads by its rights profile (`all`, `workgroup`, `task`; ADR-094 section 3)."""
     profile: str | None = None
-    """The name of the session's effective rights profile (None without one); `analysis` reads other workgroups only
-    as figures (ADR-097 section 7, `queries.rights.FiguresOnly`)."""
+    """The name of the session's effective rights profile (None without one)."""
 
 
 @dataclass(frozen=True)

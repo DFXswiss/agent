@@ -22,6 +22,7 @@ from agent_runner.contexts.cache import Cache
 from agent_runner.contexts.env import ContextEnv
 from agent_runner.crypto import context as crypto
 from agent_runner.crypto.ids import uuid7
+from agent_runner.github import identity, ops
 from agent_runner.github.client import GitHubError
 from agent_runner.orgs.keys import load_scope_key
 from agent_runner.sync.http import HubRefusal, HubTransportError
@@ -303,6 +304,30 @@ def test_a_pull_request_of_an_owner_who_left_is_read_for_nobody(
         assert any("pr_outcome_unread" in line and "reason=owner_gone" in line for line in r.ok.lines)
         assert reads(github) == 0
         assert hub.sent == []
+
+    run10(store_dsn, github, tmp_path, body)
+
+
+@pytest.mark.parametrize("failure", [HubTransportError("hub_unreachable"), ops.NotConnected()])
+def test_a_hub_away_or_an_identity_that_no_longer_opens_is_tried_again(
+    store_dsn: str, start_github: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, failure: Exception
+) -> None:
+    """The resolution needs the hub, and the resolved record must still open when the client is made: either failing
+    is `identity` and the read is tried again after `RECHECK` (no GitHub request)."""
+    github = start_github(world=world())
+
+    async def body(r: R10) -> None:
+        sid = await r.session()
+        await session_state(r, sid, "idle")
+        await opened(r, sid)
+
+        async def fails(*_args: Any) -> Any:
+            raise failure
+
+        monkeypatch.setattr(identity, "resolve", fails)
+        assert await outcomes.round(contexts(r, Hub(), tmp_path)) == 0
+        assert any("pr_outcome_unread" in line and "reason=identity " in line + " " for line in r.ok.lines)
+        assert reads(github) == 0
 
     run10(store_dsn, github, tmp_path, body)
 

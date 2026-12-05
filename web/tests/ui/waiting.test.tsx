@@ -119,6 +119,7 @@ const connected = (t: TaskWorld, createdAt: string) =>
       createdAt,
       version: 1,
       revocable: false,
+      wgs: [],
     }),
   );
 

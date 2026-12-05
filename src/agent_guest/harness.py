@@ -111,7 +111,7 @@ TOOLS: tuple[tuple[str, str, dict[str, Any]], ...] = (
     ("list_members", "the members of the organization or of the workgroup", {"scope": "workgroup"}),
     (
         "list_tasks",
-        "the tasks of the workgroup (or of another workgroup you may read, with `workgroup_id`)",
+        "the tasks of this session's workgroup",
         {"state": "working", "limit": 20},
     ),
     ("get_task", "one task with its sessions and operations", {"task_id": "<task id>"}),

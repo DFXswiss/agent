@@ -47,25 +47,27 @@ def test_the_connection_is_released_to_workgroups_and_back(tool: Tool, hub: HubF
 
 
 @pytest.mark.parametrize(
-    ("argv", "reason"),
+    ("argv", "error", "reason"),
     [
-        (("credentials", "release-github"), "wg"),
-        (("credentials", "release-github", "--none", "--wg", WG), "wg"),
-        (("credentials", "release-github", "--wg", WG), "github_missing"),
+        (("credentials", "release-github"), "invalid_argument", "wg"),
+        (("credentials", "release-github", "--none", "--wg", WG), "invalid_argument", "wg"),
+        (("credentials", "release-github", "--wg", WG), "not_found", "github_missing"),
     ],
 )
 def test_wrong_input_and_a_missing_connection_are_refused(
-    tool: Tool, account: User, argv: tuple[str, ...], reason: str
+    tool: Tool, account: User, argv: tuple[str, ...], error: str, reason: str
 ) -> None:
     code, answer = tool.run(*argv)
-    assert (code != 0, answer["error"], answer["reason"]) == (True, "invalid_argument", reason)
+    assert (code != 0, answer["error"], answer["reason"]) == (True, error, reason)
+    if error == "not_found":
+        assert "github connect" in answer["next"]  # the next step connects it
 
 
 def test_a_record_that_does_not_open_is_not_released(tool: Tool, hub: HubFake, account: User) -> None:
     _org, _wg, device = assign_device(tool, hub, account)
     device_record(hub, account, device, "github", BODY, epoch=9)  # no credential key of that epoch
     code, answer = tool.run("credentials", "release-github", "--wg", WG)
-    assert (code != 0, answer["reason"]) == (True, "github_epoch_stale")
+    assert (code != 0, answer["error"], answer["reason"]) == (True, "not_found", "github_epoch_stale")
 
 
 def test_a_version_written_meanwhile_is_never_overwritten(
@@ -83,8 +85,24 @@ def test_a_version_written_meanwhile_is_never_overwritten(
 
     monkeypatch.setattr(creds, "put_record", raced)
     code, answer = tool.run("credentials", "release-github", "--wg", WG)
-    assert (code != 0, answer["reason"]) == (True, "github_changed")
+    assert (code != 0, answer["error"], answer["reason"]) == (True, "hub_refused", "github_changed")
     assert tool.run("github", "status")[1]["wgs"] == []
+
+
+def test_the_body_check_takes_only_a_well_formed_release() -> None:
+    """`contracts/credentials/github.json` `use`: exactly `{wgs}`, distinct workgroup IDs, at most 50."""
+    assert credentials.valid_github({**BODY, "use": {"wgs": [WG, WG2]}})
+    assert credentials.valid_github({**BODY, "use": {"wgs": []}})
+    many = [f"01930001-0000-7000-8000-0000000001{index:02x}" for index in range(51)]
+    for use in (
+        "all",
+        {"wgs": [WG], "all": True},
+        {"wgs": "x"},
+        {"wgs": ["no-uuid"]},
+        {"wgs": [WG, WG]},
+        {"wgs": many},
+    ):
+        assert not credentials.valid_github({**BODY, "use": use}), use
 
 
 def test_the_guard_refuses_a_stored_record_without_a_header(monkeypatch: pytest.MonkeyPatch) -> None:

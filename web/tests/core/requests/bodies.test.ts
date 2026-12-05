@@ -37,6 +37,10 @@ describe('validRequestBody', () => {
     expect(validRequestBody('github.connect', {}, true)).toBe(false);
     expect(validRequestBody('github.connect', { a: 1 }, false)).toBe(false);
     expect(validRequestBody('github.connect', { token: 'ghp_x' }, false)).toBe(true);
+    expect(validRequestBody('github.connect', { release_wg: '0190f000-0000-7000-8000-0000000000e1' }, false)).toBe(
+      true,
+    );
+    expect(validRequestBody('github.connect', { release_wg: 'default' }, false)).toBe(false);
     expect(validRequestBody('github.connect', { token: 'ghp_x' }, true)).toBe(false);
     expect(validRequestBody('github.connect', { token: '' }, false)).toBe(false);
     expect(validRequestBody('github.connect', { token: 'a b' }, false)).toBe(false);
