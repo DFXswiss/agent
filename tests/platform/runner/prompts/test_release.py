@@ -1208,6 +1208,10 @@ def test_a_persons_stop_refuses_nothing(rig: Rig, tmp_path: Path) -> None:
         assert await journal_operation(r, "github.comment") not in r.moves.refused
         assert await journal_operation(r, "github.comment", CHILD) not in r.moves.refused
         assert r.moves.calls_ended(TASK) == 2  # every call that ended is counted for its task
+        # its end is an ordinary `stopped`: no reason, no cut (no mark, nothing in memory)
+        assert await stop_session(r.pk.kit.session_env, MAIN) is True
+        end = [b for b in await r.pk.kit.of_kind("session_transition") if b["session_id"] == MAIN][-1]
+        assert (end["state"], end["reason"], "cut" in end, "prompt_event_id" in end) == ("stopped", None, False, False)
 
     go(rig, tmp_path, body)
 
