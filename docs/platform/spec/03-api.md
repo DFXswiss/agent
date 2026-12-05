@@ -369,10 +369,17 @@ stopped the session. Refusals in a row for the same prompts (sessions refused be
 ran, on whichever device (§4.6.3; a refused session never ran an agent).
 Capacity warning: the device carries `capacity_low:true` in all device lists (UI badge) when its CPU or its memory is
 short by the runner's own rule (`contracts/changes/DEVICE-CPU.md`): the CPU load over the admission's bound
-(`cpu_load_pct > cpu_load_max_pct`) or less than 10 % of the RAM above the reserve free for a new VM
-(`memory_free_mib * 10 < vm_memory_budget_mib`; a device without that RAM is short); the web names the reason from the
-same inputs. A runner that does not report these inputs yet is judged by its VM slots: `vm_slots_free /
-vm_slots_total < 0.1`. Such a runner (ADR-364) derives both counters from the bytes of the real host -
+(`cpu_load_pct > cpu_load_max_pct`) or less than 10 % of the RAM above the reserve free for a new VM once the work VMs
+waiting in its queue have their RAM (`(memory_free_mib - memory_queued_mib) * 10 < vm_memory_budget_mib`; a device
+without that RAM is short). Next to it every device list carries `capacity_reasons`, what the hub found short
+(`contracts/changes/CAPACITY-STATE.md`, `scheduler.core.Capacity.reasons`; each figure short below a tenth of the RAM
+above the reserve): `cpu`; `memory` – the RAM really free (`memory_measured_free_mib`) is short; `promised` – the RAM
+is free, but the room the promise to the VMs leaves (`memory_free_mib` below the measured figure) is not; `queued` –
+the work and CI VMs waiting in the device's queue leave too little once they have their RAM (beside `memory` or
+`promised` as well; alone when the RAM itself is free); `slots` – see below. Web and agent tool show these reasons;
+they decide none themselves. A runner that does not report these inputs yet is judged by its VM slots: `vm_slots_free /
+vm_slots_total < 0.1` (`slots`); a runner before CAPACITY-STATE reports `memory_free_mib` already less its queue and no
+`memory_measured_free_mib` (a short figure is `memory`). Such a runner (ADR-364) derives both counters from the bytes of the real host -
 `vm_slots_total` the VMs of its default size the RAM above the reserve holds, `vm_slots_free` those that fit into what
 is really free now, and 0 while its CPU is over its bound - so that warning says that the host is really short as
 well, but not why; `vm_memory_used_mib` is the memory the host really uses. The metric of the same warning (alert
@@ -606,7 +613,7 @@ a response with header `final:true` arrives (success or error – the outcome is
 | `GET /v1/orgs/{org}/audit/verify` | org:admin | → `{ok,head:{seq,hash},checkpoint}` |
 | `POST /v1/telemetry/ui` | anon | `{version,views:{<view type>:{count,blocked_ms,max_bucket}}}` (≤ 64 views, body ≤ 8 KiB; view types `contracts/enums/ui-views.json`, an unknown one counts as `other`; values clamped) → `{}`; anonymous UI health report, stored only as daily counters per version and view type (`08-monitoring.md` §6.1, ADR-086 §5) |
 | `GET /v1/platform/ui-health` | platform:inviter | `?days=` (1–90, default 7) → `{from,rows:[{day,version,view,reports,count,blocked_ms,max_bucket}]}` newest day first, at most 10 000 rows (`truncated`) |
-| `GET /v1/platform/fleet` | platform:admin | → `{devices:[{device_id,kind,state,owner_org,org_ids,org_ids_truncated?,online,last_seen_at,agent_version,capacity,capacity_low,name_hint?,latest,stale}],vms:[{vm_id,device_id,kind,state,broken,size:{cpus,memory_bytes,disk_bytes},org_id,wg_id,sessions,session_id,latest,stale}],orgs:[{org_id,private,owner_id}],devices_truncated?,vms_truncated?,orgs_truncated?}`: every device that is not removed (platform and org devices of every org, newest enrolment first, at most 10 000), the VMs of these devices (`kind` `agent` = workgroup VM, `pool` = reserve without a workgroup, `work` = work VM sampled within 15 min, `ci` reserved for 16-ci-runners.md; `broken` = set aside after a failed restart, its newest sample carries the state `broken`; `sessions` = occupying sessions, null for a work VM, whose session is `session_id`; at most 10 000) and the orgs they name (`owner_id`: the founder of a private org, else null; at most 30 000 in the answer's order, `orgs_truncated`; per device at most 100 `org_ids`, `org_ids_truncated`). Every read is bounded (ADR-086 §2). Operational data only: no name, no task, no title, no text (names are sealed, `06-web.md` §7.6); every read is in the audit (`read.platform.fleet`); `08-monitoring.md` §6.2 |
+| `GET /v1/platform/fleet` | platform:admin | → `{devices:[{device_id,kind,state,owner_org,org_ids,org_ids_truncated?,online,last_seen_at,agent_version,capacity,capacity_low,capacity_reasons,name_hint?,latest,stale}],vms:[{vm_id,device_id,kind,state,broken,size:{cpus,memory_bytes,disk_bytes},org_id,wg_id,sessions,session_id,latest,stale}],orgs:[{org_id,private,owner_id}],devices_truncated?,vms_truncated?,orgs_truncated?}`: every device that is not removed (platform and org devices of every org, newest enrolment first, at most 10 000), the VMs of these devices (`kind` `agent` = workgroup VM, `pool` = reserve without a workgroup, `work` = work VM sampled within 15 min, `ci` reserved for 16-ci-runners.md; `broken` = set aside after a failed restart, its newest sample carries the state `broken`; `sessions` = occupying sessions, null for a work VM, whose session is `session_id`; at most 10 000) and the orgs they name (`owner_id`: the founder of a private org, else null; at most 30 000 in the answer's order, `orgs_truncated`; per device at most 100 `org_ids`, `org_ids_truncated`). Every read is bounded (ADR-086 §2). Operational data only: no name, no task, no title, no text (names are sealed, `06-web.md` §7.6); every read is in the audit (`read.platform.fleet`); `08-monitoring.md` §6.2 |
 
 Usage billing and prepaid credit (KOR-31) are specified in `12-billing.md`: the endpoints `GET /v1/orgs/{org}/billing`
 (org:member), `GET /v1/workgroups/{wg}/charges` (wg:read) and `GET /v1/tasks/{task}/charges` (task:read) (section

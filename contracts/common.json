@@ -678,7 +678,27 @@
         },
         "memory_free_mib": {
           "$ref": "#/$defs/count",
-          "description": "the RAM a new VM may take now as far as the memory goes, whatever the CPU, at most vm_memory_budget_mib, less the RAM of the work and CI VMs waiting in the device's queue (contracts/changes/DEVICE-CPU.md)"
+          "description": "the RAM a new VM may take now as far as the memory goes, whatever the CPU, at most vm_memory_budget_mib: the smaller of the really free RAM and the room the promise leaves (contracts/changes/CAPACITY-STATE.md; a runner before it reported this less memory_queued_mib, DEVICE-CPU.md)"
+        },
+        "memory_measured_free_mib": {
+          "$ref": "#/$defs/count",
+          "description": "the RAM above the reserve the host really has free for a new VM (measured), whatever the promise and the CPU, at most vm_memory_budget_mib (CAPACITY-STATE.md)"
+        },
+        "memory_promised_mib": {
+          "$ref": "#/$defs/count",
+          "description": "the memory promised to the VMs of every kind, their host share included (CAPACITY-STATE.md)"
+        },
+        "memory_promise_max_mib": {
+          "$ref": "#/$defs/count",
+          "description": "how much memory may be promised to VMs at most (the bounded overcommit of ADR-364, CAPACITY-STATE.md)"
+        },
+        "memory_queued_mib": {
+          "$ref": "#/$defs/count",
+          "description": "the RAM of the work and CI VMs waiting in the device's queue (CAPACITY-STATE.md)"
+        },
+        "vms_queued": {
+          "$ref": "#/$defs/count",
+          "description": "the work and CI VMs waiting in the device's queue (CAPACITY-STATE.md)"
         },
         "cpu_load_pct": {
           "$ref": "#/$defs/count",
@@ -697,6 +717,21 @@
         "pool_ready"
       ],
       "additionalProperties": false
+    },
+    "capacity_reasons": {
+      "type": "array",
+      "description": "what makes a device's capacity low, in this order (contracts/changes/CAPACITY-STATE.md): cpu - the CPU load is over the bound; memory - less than 10 % of the RAM above the reserve is really free; promised - the RAM is free, but the promise to the VMs leaves less than 10 %; queued - the VMs waiting in the device's queue leave less than 10 % once they have their RAM (alone when the RAM itself is free and promisable); slots - a runner that reports no free memory has less than 10 % of its VM slots free. Empty while nothing is short.",
+      "items": {
+        "type": "string",
+        "enum": [
+          "cpu",
+          "memory",
+          "promised",
+          "queued",
+          "slots"
+        ]
+      },
+      "maxItems": 5
     },
     "empty": {
       "type": "object",
