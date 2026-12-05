@@ -23,6 +23,7 @@ from agent_runner.config import POOL_SIZE
 from agent_runner.errors import RunnerError
 from agent_runner.guestlink.client import GuestClient, Health
 from agent_runner.guestlink.errors import GuestUnauthorized
+from agent_runner.spawner import SpawnRefused
 from agent_runner.vm import pool as pool_module
 from agent_runner.vm import records
 from agent_runner.vm.lifecycle import VmManager
@@ -538,6 +539,26 @@ def test_instance_dir_and_client(harness: Harness) -> None:
     assert code == "vm_instance_missing"
     assert path.endswith(os.path.join("sock", "agent-guest.sock"))
     assert is_client
+
+
+def test_a_refused_lookup_is_no_missing_instance(harness: Harness) -> None:
+    """A `limactl list` the starter refuses (`spawner.SpawnRefused`) is no absent instance: the start fails instead of
+    going ahead without `operator_root_params`, and the stale check does not answer "not stale"."""
+
+    class Refused:
+        def get(self, _name: str) -> Any:
+            raise SpawnRefused("descriptors_unreadable")
+
+    async def body(manager: VmManager) -> Any:
+        env = manager.env
+        env.lima = Refused()  # type: ignore[assignment]
+        name = f"{PREFIX}arp-ffffffff"
+        with pytest.raises(SpawnRefused):
+            await env.guest_params(name)
+        with pytest.raises(SpawnRefused):
+            await env.operator_root_stale(name)
+
+    harness.run(body)
 
 
 def test_destroy_of_a_missing_instance_is_fine(harness: Harness) -> None:

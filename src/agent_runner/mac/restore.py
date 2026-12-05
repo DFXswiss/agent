@@ -26,6 +26,7 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta
 from typing import Any
 
+from agent_runner import spawner
 from agent_runner.mac.box import Run
 from agent_runner.mac.erase import Status
 from agent_runner.mac.mdm import Erasing, MdmEraser, MdmError
@@ -43,8 +44,9 @@ Spawn = Callable[[Sequence[str]], Awaitable[Any]]
 
 
 async def spawn_quiet(argv: Sequence[str]) -> Any:
-    return await asyncio.create_subprocess_exec(
-        *argv, stdin=asyncio.subprocess.DEVNULL, stdout=asyncio.subprocess.DEVNULL, stderr=asyncio.subprocess.DEVNULL
+    """`argv` without input or output through `agent_runner.spawner` (`posix_spawn`)."""
+    return await spawner.start(
+        argv, stdin=asyncio.subprocess.DEVNULL, stdout=asyncio.subprocess.DEVNULL, stderr=asyncio.subprocess.DEVNULL
     )
 
 
