@@ -254,8 +254,12 @@ def test_access_tokens_are_narrowed_to_repositories_and_permissions(gh: Any) -> 
     )
     token = narrowed["token"]
     assert gh.get(f"/repos/{REPO}", token=token)["permissions"]["push"] is False
-    assert gh.api("GET", "/repos/octo-org/second", token=token).status == 404  # not named in the token
-    write = gh.api("POST", f"/repos/{REPO}/git/blobs", {"content": "x", "encoding": "utf-8"}, token=token)
+    assert gh.api("GET", "/repos/octo-org/hidden", token=token).status == 404  # private, not named in the token
+    # a public repository not named in the token: its data is read like by anyone, a write is not found
+    assert gh.get("/repos/octo-org/second/git/ref/heads/main", token=token)["ref"] == "refs/heads/main"
+    blob = {"content": "x", "encoding": "utf-8"}
+    assert gh.api("POST", "/repos/octo-org/second/git/blobs", blob, token=token).status == 404
+    write = gh.api("POST", f"/repos/{REPO}/git/blobs", blob, token=token)
     assert (write.status, write.json()["message"]) == (403, "Resource not accessible by integration")
 
 

@@ -38,8 +38,10 @@ never written, logged or passed on):
 operation it is opened for (`scope_of`: the operation's type and the `repo` of its parameters): every client of an
 operation is opened with it (`ops.identity_client`, `ops.actor_client`, `ops.client_of(..., operation=...)`), in the
 pre-check and in the executor alike, and the token is minted when the client is opened. A request of such a client to
-another repository than the scope's is refused by GitHub like any request the token does not reach. A commit that
-changes `.github/workflows/` widens the scope (`widened`, `EXTRA`); `workflows: write` is never asked otherwise.
+another repository than the scope's is refused by GitHub like any request the token does not reach. Every ref move of
+the App that brings a change under `.github/workflows/` widens the scope (`widened`, `EXTRA`, `ops.widened_client`):
+a commit or push, a new branch, `github.merge`, the forced move of `github.rebase` and the keeper's merge, each decided
+with `push.workflows_between`; `workflows: write` is never asked for a move without such a change.
 """
 
 from __future__ import annotations
@@ -297,11 +299,12 @@ def widened(*names: str) -> Iterator[None]:
 
 @dataclass(frozen=True)
 class Grant:
-    """An installation token for one use: the installation, the token and its expiry."""
+    """An installation token for one use: the installation, the token, its expiry and the permissions it holds."""
 
     installation_id: int
     token: str
     expires: float
+    permissions: Mapping[str, str] = field(default_factory=dict)
 
 
 TokenKey = tuple[int, int, str | None, tuple[tuple[str, str], ...]]
@@ -411,7 +414,7 @@ class AppTokens:
             async with self.locks.setdefault(key, asyncio.Lock()):
                 cached = self.tokens.get(key)
                 if cached is not None and cached[1] - TOKEN_MARGIN_S > now:
-                    return Grant(number, cached[0], cached[1])
+                    return Grant(number, cached[0], cached[1], permissions)
                 try:
                     token, until = await mint(jwt, number, repositories=repositories, permissions=permissions)
                 except GitHubError as error:
@@ -425,7 +428,7 @@ class AppTokens:
                         raise
                     raise NotInstalled(scope.repo, app.slug) from None
                 self.tokens[key] = (token, until)
-                return Grant(number, token, until)
+                return Grant(number, token, until, permissions)
         raise AssertionError("unreachable: the second attempt returns or raises")  # pragma: no cover
 
     def forget(self, app: App, number: int, repo: str) -> None:

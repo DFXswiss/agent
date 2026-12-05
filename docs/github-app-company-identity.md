@@ -37,10 +37,16 @@ Developer settings → GitHub Apps → New GitHub App. The platform refuses an A
 | Issues | Read and write | issues and comments on pull requests |
 | Checks | Read-only | `github.get_checks` reads the check runs of a commit |
 | Commit statuses | Read-only | `github.get_checks` reads the combined status of a commit; Read and write only if tasks post commit statuses |
-| Workflows | Read and write | only if tasks change files under `.github/workflows/` |
+| Workflows | Read and write | when the repositories have workflow files that change on the base or in tasks (see below) |
 
 The runner narrows every token to the permissions the operation needs and the installation grants: an App without
 Checks and Commit statuses read cannot read the checks of a private repository.
+
+The runner asks for Workflows write for every move of a branch by the App that brings a change under
+`.github/workflows/`: a commit or push, a new branch, a merge, a rebase and the merge of the base into a pull request's
+branch. Grant Workflows read and write when the repositories have workflow files that change on the base: otherwise
+merges and rebases that bring such a change are refused by GitHub, and the platform leaves the merge of the base into a
+pull request's branch to the task.
 
 **Organization permissions** and **Account permissions**: none. Subscribe to no events.
 

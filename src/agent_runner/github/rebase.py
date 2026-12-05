@@ -60,7 +60,7 @@ from datetime import datetime
 from typing import Any, cast
 from urllib.parse import quote
 
-from agent_runner.github import access, commit, gitobj, merge3, merge_base, ops, push, signing
+from agent_runner.github import access, app, commit, gitobj, merge3, merge_base, ops, push, signing
 from agent_runner.github.client import GitHubClient, GitHubError
 from agent_runner.operations import results
 from agent_runner.operations.extensions import (
@@ -137,12 +137,17 @@ async def _tip(github: GitHubClient, upstream: str, onto: str) -> str:
 
 async def _upstream_tip(ctx: OperationContext, github: GitHubClient, upstream: str, onto: str) -> str:
     """The tip of `onto` in the upstream. A company account's App reads it with a token of its own for the upstream
-    (`ops.on_repo`, read permissions; ADR-681 section 2): the operation's token is narrowed to the fork."""
+    (`ops.on_repo`, read permissions; ADR-681 section 2): the operation's token is narrowed to the fork. An App not
+    installed on the upstream reads it with the operation's own client, as before ADR-681 (forks share their network's
+    objects, a public upstream answers anyone)."""
     if github.company_app is None:
         return await _tip(github, upstream, onto)
     reading = ops.on_repo(ctx.operation, upstream, ops.READS)
-    async with ops.identity_client(ctx.context, reading, ctx.data) as reader:
-        return await _tip(reader, upstream, onto)
+    try:
+        async with ops.identity_client(ctx.context, reading, ctx.data) as reader:
+            return await _tip(reader, upstream, onto)
+    except app.NotInstalled:
+        return await _tip(github, upstream, onto)
 
 
 async def _commit_tree(github: GitHubClient, repo: str, sha: str) -> str:

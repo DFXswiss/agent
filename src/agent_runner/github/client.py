@@ -353,6 +353,10 @@ class GitHubClient:
         self.bot_id: int | None = None
         """The account ID of that App's bot user (the record's `user_id`), which the client acts as: an installation
         token cannot read `GET /user` (`a38.poster_id`); None for any other token."""
+        self.app_permissions: dict[str, str] = {}
+        """The permissions that App's installation token holds (`app.Grant.permissions`: the scope's narrowed to what
+        the installation grants), so a caller sees a widening the installation does not grant (`keeper.act`); empty
+        for any other token."""
         self.wall = wall
         self.sleep = sleep
         self.gate = gate

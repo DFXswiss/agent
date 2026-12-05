@@ -122,6 +122,7 @@ async def app_client(context: Any, found: app.App, scope: app.Scope) -> AsyncIte
         grant = await tokens.grant(signer, found, scope, settings.wall())
     client = settings.client(grant.token, f"installation:{grant.installation_id}")
     client.source, client.company_app, client.bot_id = app.SOURCE, found.slug, found.user_id
+    client.app_permissions = dict(grant.permissions)
     async with client:
         try:
             yield client

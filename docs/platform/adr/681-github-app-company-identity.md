@@ -71,8 +71,10 @@ both):
   permission set)**, narrowed to the operation's repository and to the permissions its type needs (reads: `contents`,
   `pull_requests`, `issues`, `metadata` read; writes of a branch: `contents` write; pull requests, reviews and comments:
   `pull_requests`/`issues` write; the checks of a commit (`github.get_checks`): `checks` and `statuses` read; commit
-  statuses: `statuses` write, only for a type that posts one; a workflow file: `workflows` write only when the commit
-  changes `.github/workflows/`), kept in the daemon's memory only and renewed 5 minutes before it expires;
+  statuses: `statuses` write, only for a type that posts one; workflow files: `workflows` write for every ref move of
+  the App that brings a change under `.github/workflows/` - a commit or push, a new branch, `github.merge`, the forced
+  move of `github.rebase` and the keeper's merge, decided from the commits between the ref's old and new tip - and
+  never for another move), kept in the daemon's memory only and renewed 5 minutes before it expires;
 - the installation of the repository's owner from the record's `installations`, else `GET /repos/{repo}/installation`;
   a repository the App is not installed on is `repo_not_accessible` with the next step "install the App on the
   repository";

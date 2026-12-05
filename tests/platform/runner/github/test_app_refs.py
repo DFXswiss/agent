@@ -1,8 +1,10 @@
 """U-RUN-github (ADR-681 section 2): every move of a ref by a company account's GitHub App asks for `workflows: write`
 exactly when the move brings a change below `.github/workflows/` - the branch keeper's merge of a base that changed a
 workflow, `github.merge` of a pull request that changes one, `github.create_branch` at a commit that differs there
-from the default branch and the forced move of `github.rebase` - and `github.rebase` of an App through the pipeline:
-the upstream read with a token of its own, and a retried attempt that takes the commits the earlier attempt wrote.
+from the default branch and the forced move of `github.rebase` - (the keeper writes nothing and leaves the merge to the
+session when the installation lacks `workflows`) and `github.rebase` of an App through the pipeline: the upstream read
+with a token of its own (with the operation's token when the App is not installed on it), and a retried attempt that
+takes the commits the earlier attempt wrote.
 Against the GitHub double, whose installation tokens are refused such moves without `workflows` (and with
 `workflows` granted to the installation here, unless a test says otherwise)."""
 
@@ -32,10 +34,13 @@ WORKFLOW = ".github/workflows/ci.yml"
 FORK = "octo-org/hello-fork"
 
 
-def with_app(data: dict[str, Any], *, workflows: bool = True, extra: tuple[str, ...] = ()) -> dict[str, Any]:
-    """`data` with the organization's App installed for `hello` (and `extra`), granted `workflows` unless told not."""
+def with_app(
+    data: dict[str, Any], *, workflows: bool = True, extra: tuple[str, ...] = (), only: tuple[str, ...] = ()
+) -> dict[str, Any]:
+    """`data` with the organization's App installed for `hello` (and `extra`) - or for `only` when given -, granted
+    `workflows` unless told not."""
     found = app_world({"workflows": "write"} if workflows else None)
-    installation = {**found["installations"][-1], "repositories": [REPO, *extra]}
+    installation = {**found["installations"][-1], "repositories": list(only) or [REPO, *extra]}
     return {**data, "apps": found["apps"], "installations": [*data["installations"], installation]}
 
 
@@ -78,6 +83,31 @@ def test_the_keepers_merge_of_a_base_that_changed_a_workflow_asks_for_workflows(
 
     run10(store_dsn, github, tmp_path, body, guest=files)
     assert asked_workflows(github)
+
+
+def test_the_keepers_merge_of_a_workflow_change_the_installation_lacks_workflows_for_writes_nothing(
+    store_dsn: str, start_github: Any, tmp_path: Path
+) -> None:
+    """The base changed a workflow but the installation does not grant `workflows`: GitHub would refuse the move, so
+    the keeper writes no blob, tree or commit and leaves the merge to the session (`behind`, as for a merge it may not
+    make)."""
+    github = start_github(world=with_app(keeper_base(**{MINE: "CREATE TABLE mine ();\n"}), workflows=False))
+    advance(github, "main", {**THEIRS, WORKFLOW: "on: push\n"})
+    head = repo(github).refs["refs/heads/feature"]
+    files = guest(tmp_path)
+
+    async def body(r: R10) -> None:
+        kit = Kit(r)
+        company = await kit.company()
+        sid, deliverer = await ready(r)
+        await choose(kit.env.pool, defaults=[("wg", WG, company)], session_id=sid, task_id=TASK)
+        assert await keeper.keep(deliverer, item(sid)) == keeper.BEHIND
+
+    run10(store_dsn, github, tmp_path, body, guest=files)
+    assert repo(github).refs["refs/heads/feature"] == head
+    writes = [path for path in github.paths() if path.startswith(("POST", "PATCH"))]
+    assert not [path for path in writes if "/git/" in path]
+    assert not asked_workflows(github)  # the installation lacks it: the token was minted without
 
 
 def test_the_keepers_merge_without_a_workflow_change_asks_for_no_workflows(
@@ -148,10 +178,14 @@ def test_an_apps_merge_without_a_workflow_change_asks_for_no_workflows(
 # --- github.rebase and github.create_branch of an App --------------------------------------------------------
 
 
-def fork_world() -> dict[str, Any]:
-    """The RUN-10 world with the organization's fork `octo-org/hello-fork` of `hello`; the App reaches both."""
+def fork_world(*, fork_only: bool = False) -> dict[str, Any]:
+    """The RUN-10 world with the organization's fork `octo-org/hello-fork` of `hello`; the App reaches both - or, with
+    `fork_only`, the fork alone, and `hello` is public."""
     data = copy.deepcopy(run10_world())
     data["repositories"].append({"full_name": FORK, "fork_of": REPO})
+    if fork_only:
+        data["repositories"][0]["private"] = False
+        return with_app(data, only=(FORK,))
     return with_app(data, extra=(FORK,))
 
 
@@ -211,3 +245,36 @@ def test_an_apps_rebase_reads_the_upstream_moves_with_workflows_and_a_retry_take
     narrowed = [body.get("repositories") for body in minted(github)]
     assert ["hello"] in narrowed
     assert ["hello-fork"] in narrowed
+
+
+def test_an_apps_rebase_reads_an_upstream_it_is_not_installed_on_with_the_operations_token(
+    store_dsn: str, start_github: Any, tmp_path: Path
+) -> None:
+    """The App is installed on the fork only and the upstream is public: no token of the upstream can be minted, so the
+    upstream's tip is read with the operation's own token of the fork (as before ADR-681), and the rebase succeeds
+    instead of ending `repo_not_accessible`."""
+    github = start_github(world=fork_world(fork_only=True))
+
+    async def body(r: R10) -> None:
+        kit = Kit(r)
+        company = await kit.company()
+        sid = await kit.started()
+        named = {"github_identity": company}
+        ok(await r.run(sid, "github.create_branch", {"repo": FORK, "branch": "work", "from": "main", **named}))
+        assert ok(await r.run(sid, "github.checkout", {"repo": FORK, **named}))
+        root = r.guest.work(sid) / "repos" / "octo-org" / "hello-fork"
+        (root / "README.md").write_text("changed in the fork\n")
+        made = ok(await r.run(sid, "github.commit", {"repo": FORK, "branch": "work", "message": "Change.", **named}))
+        mine = made["commit_sha"]
+        ok(await r.run(sid, "github.push", {"repo": FORK, "branch": "work", "commit_sha": mine, **named}))
+        tip = advance(github, "main", {"NEWS.md": "upstream\n"})
+        result = ok(await r.run(sid, "github.rebase", {"repo": FORK, "branch": "work", "onto": "main", **named}))
+        assert (result["old_sha"], result["base_sha"], result["commits"]) == (mine, tip, 1)
+        fork_repo: Any = github.double.world.repo("octo-org", "hello-fork")
+        assert fork_repo.objects.commit(fork_repo.refs["refs/heads/work"]).parents == (tip,)
+
+    run10(store_dsn, github, tmp_path, body, allowed=(REPO, FORK))
+    paths = github.paths()
+    assert f"GET /repos/{REPO}/installation" in paths  # asked for the upstream's installation: there is none
+    assert ["hello"] not in [body.get("repositories") for body in minted(github)]
+    assert f"GET /repos/{REPO}/git/ref/heads/main" in paths  # read with the fork's token

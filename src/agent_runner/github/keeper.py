@@ -70,8 +70,10 @@ then the round does nothing for the candidate (`skipped reason=prompt_waiting`) 
    `stale`: the notice asks to check out the branch before the next commit. A `merging` row a stopped daemon left
    behind is finished by the next round (`_open`): a branch that holds the merge commit (its head or an ancestor) is
    `stale` (the notice asks for a checkout), else the row goes;
-6. **clean**, but the workspace holds work that is not on the branch, the session is suspended or the identity holds
-   no signing key: row and notice `behind` - the session merges with `github.merge_base` once its work is pushed.
+6. **clean**, but the workspace holds work that is not on the branch, the session is suspended, the identity holds
+   no signing key, or a company account's App would move the branch with a change below `.github/workflows/` that its
+   installation lacks `workflows` for (ADR-681 section 2; no blob, tree or commit is written): row and notice `behind`
+   - the session merges with `github.merge_base` once its work is pushed.
 7. **a pull request from a fork** (`watch`, ADR-497): the keeper never merges into a fork and computes no merge; every
    round reads the pull request (`GitHub` answers `304` while it is unchanged) and, when GitHub reports that it no
    longer merges (`mergeable` false or `mergeable_state` `dirty`), writes the row `conflict` for the base tip and hands
@@ -128,7 +130,7 @@ import base64
 import contextlib
 import hashlib
 import json
-from collections.abc import Callable, Mapping
+from collections.abc import Awaitable, Callable, Mapping
 from contextlib import AbstractAsyncContextManager
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
@@ -672,7 +674,9 @@ async def act(
     """Steps 3 to 6 of the module docstring: `(outcome, merge sha, conflicting paths, migration note)`; a merged or
     stale outcome has its row written already (`_merged`), a `QUIET` one (step 4a) gets none, a `FINDINGS` one
     (step 4b) is never merged. A company account's App makes and switches to a merge that brings a change below
-    `.github/workflows/` (the base since the merge base, `push.app_widens`) with `widen`'s client."""
+    `.github/workflows/` (the base since the merge base, `push.app_widens`) with `widen`'s client; when its
+    installation does not grant `workflows` (the token leaves it out, `app.narrowed`), GitHub would refuse the move, so
+    the round writes nothing and ends `BEHIND` (step 6), like a merge the keeper may not make."""
     env: SessionEnv = deliverer.env
     marker = await _marker(env, session.id)
     head = await merge_base.tree_files(client, item.repo, pull.head_sha)
@@ -710,6 +714,7 @@ async def act(
         except merge_base.TooManyBlobs:
             return BEHIND, None, [], told
     # a merge happens only with renames (`told_only`, step 4b)
+    behind: tuple[str, str | None, list[str], str] = (BEHIND, None, [], told)
     found.result, edited, done, left = await bulkio.run(
         keeper_migrations.apply, plan, found.result, found.b, found.store
     )
@@ -720,10 +725,27 @@ async def act(
         outcome = await _merged(deliverer, session, item, client=writer, pull=pull, found=found, sha=sha, marker=marker)
         return outcome, sha, [], told
 
-    if widen is not None and await push.app_widens(client, item.repo, pull.head_sha, pull.base_sha):
-        async with widen() as wide:  # the App's token with `workflows: write` (ADR-681 section 2)
-            return await merged(wide)
-    return await merged(client)
+    return await _write(client, item.repo, pull, widen=widen, merged=merged, behind=behind)
+
+
+async def _write(
+    client: GitHubClient,
+    repo: str,
+    pull: Pull,
+    *,
+    widen: Callable[[], AbstractAsyncContextManager[GitHubClient]] | None,
+    merged: Callable[[GitHubClient], Awaitable[tuple[str, str | None, list[str], str]]],
+    behind: tuple[str, str | None, list[str], str],
+) -> tuple[str, str | None, list[str], str]:
+    """The keeper's merge written with the round's client (`merged`) - or, for a company account's App and a base that
+    changed `.github/workflows/` (`push.app_widens`), with `widen`'s token with `workflows: write` (ADR-681 section 2);
+    an installation that does not grant it gets no write at all: `behind` (step 6), the session merges."""
+    if widen is None or not await push.app_widens(client, repo, pull.head_sha, pull.base_sha):
+        return await merged(client)
+    async with widen() as wide:
+        if wide.app_permissions.get("workflows") != "write":
+            return behind
+        return await merged(wide)
 
 
 async def _merged(

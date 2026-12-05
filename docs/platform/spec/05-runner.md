@@ -2493,8 +2493,10 @@ Pipeline for every `request_operation`:
    another repository than the operation's, and a background read of several repositories, opens one client per
    repository (`ops.on_repo`). Tokens live in the daemon's memory only and are renewed 5 minutes before they expire; a `401`
    drops one; uses of one token key wait for each other while it is minted, uses of other keys never do. The branch
-   keeper merges with an App without author, committer and signature (GitHub signs), and a retried `github.rebase`
-   of an App takes the commits an earlier attempt wrote onto the branch (by parent, tree and message). The scope (type and `repo`) comes from the operation each client is opened for (`ops.client_of`,
+   keeper merges with an App without author, committer and signature (GitHub signs); a keeper merge that needs
+   `workflows` the installation does not grant writes nothing and ends `behind` (the session merges). A retried
+   `github.rebase` of an App takes the commits an earlier attempt wrote onto the branch (by parent, tree and message),
+   and an App not installed on the upstream reads the upstream's tip with the operation's own token. The scope (type and `repo`) comes from the operation each client is opened for (`ops.client_of`,
    `app.scope_of`); every client of the record uses the rate gate `installation:<id>`, the JWT requests `app:<app_id>`.
    A repository the App is not installed on is `repo_not_accessible` with the next step `install_app`
    (`<web>/apps/<slug>/installations/new`): held in a pre-check like every access refusal, the failure's message in an

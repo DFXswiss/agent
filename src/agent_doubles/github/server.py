@@ -47,7 +47,8 @@ Routes (`ROUTES`, the REST subset the runner uses, 05-runner.md §11.4 and §12.
   and ``POST /app/installations/{id}/access_tokens`` (``{repositories?, permissions?}`` narrow the token; ``201
   {token: "ghs_…", expires_at (one hour), permissions, repository_selection, repositories?}``; ``422`` for a
   repository or permission the installation lacks). An installation token acts as the bot user ``<slug>[bot]``: it
-  reaches only its repositories (``404`` otherwise), writes only with its permissions (``403 Resource not accessible
+  reaches only its repositories (``404`` otherwise; a public repository's data it reads like anyone, as at GitHub),
+  writes only with its permissions (``403 Resource not accessible
   by integration``), has no user routes (``GET /user`` and the others are ``403``), lists ``GET
   /installation/repositories``, and expires (``401 Bad credentials``). Pull requests, comments and reviews it creates
   are the bot's (``user.type`` ``Bot``). ``POST …/git/commits`` with it and without ``author``, ``committer`` and
@@ -996,8 +997,10 @@ class _Handler(DoubleHandler):
         needed = WRITE_PERMISSIONS.get(call.route.name)
         if token.kind == "installation":  # an App's installation token (ADR-681): its repositories, its permissions
             needed = INSTALLATION_WRITES.get(call.route.name)
-            if repo is None or not token.reaches(repo):
+            if repo is None or not (token.reaches(repo) or (needed is None and not repo.private)):
                 raise not_found()
+            if not token.reaches(repo):  # a public repository's data: every installation token reads it
+                return
             if needed is not None and not token.grants(needed):
                 raise Reply(403, render.error_body(403, NOT_BY_INTEGRATION))
             readable = READ_PERMISSIONS.get(call.route.name, ())
