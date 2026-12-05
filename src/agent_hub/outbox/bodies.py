@@ -610,8 +610,17 @@ class ChildPromptBody(Strict):
 
     operation_id: Uuid7
     session_id: Uuid7
-    step: Literal["routed", "accepted"]
+    step: Literal["routed", "accepted", "refused"]
     at: Time
+    code: OperationErrorCode | None = None
+    """Only with `refused`: why the child's device can never hand the instruction over."""
+
+    @model_validator(mode="after")
+    def _code_with_refused(self) -> ChildPromptBody:
+        _absent_not_null(self, ("code",))
+        if (self.step == "refused") != (self.code is not None):
+            raise ValueError("a code comes exactly with step refused")
+        return self
 
 
 class VmQueueCounts(Strict):

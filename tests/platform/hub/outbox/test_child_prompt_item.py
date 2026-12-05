@@ -56,6 +56,22 @@ def test_an_acceptance_is_taken_from_the_device_of_the_child_and_changes_nothing
     assert outbox.receipts(other) == [(1, "child_prompt", "ok", None)]
 
 
+def test_a_refusal_is_taken_from_the_device_of_the_child_with_its_code(outbox: Outbox) -> None:
+    _parent, instruct, child = _parent_and_child(outbox)
+    other = outbox.scene.other_device
+    refused = _prompt(outbox, 1, instruct, child, "refused")
+    refused["body"]["code"] = "not_found"  # type: ignore[index]
+    wrong = _prompt(outbox, 1, instruct, child, "refused")
+    wrong["body"]["code"] = "not_found"  # type: ignore[index]
+    assert outbox.statuses(refused, device=other) == [(1, "ok", None)]
+    assert outbox.statuses(wrong) == [(1, "rejected", "forbidden")]
+    no_code = _prompt(outbox, 2, instruct, child, "refused")
+    response = outbox.push(no_code, device=other, extensions=NOT_CONTRACT)
+    assert [(r["origin_seq"], r["status"], r.get("error")) for r in response.json()["results"]] == [
+        (2, "rejected", "request_invalid")
+    ]
+
+
 def test_an_item_is_taken_only_from_the_device_its_step_names(outbox: Outbox) -> None:
     _parent, instruct, child = _parent_and_child(outbox)
     other = outbox.scene.other_device
