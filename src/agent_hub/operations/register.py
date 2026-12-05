@@ -391,14 +391,14 @@ def _person_refusal(connection: Connection, request: RegistrationRequest, task: 
     """H4a: a `person.request` without its request or for nobody it may reach is `rejected` (ADR-351)."""
     if request.type != PERSON_REQUEST:
         return None
-    refused = requests.refusal(connection, request.person_request, task, _asker(connection, task, request))
+    refused = requests.refusal(connection, request.person_request, task, _asker(task))
     return None if refused is None else ("rejected", refused)
 
 
-def _asker(connection: Connection, task: TaskRow, request: RegistrationRequest) -> UUID:
-    """The person a session acts for: the registration's `triggered_by` while an active member, else the owner."""
-    triggered_by = None if request.triggered_by is None else UUID(request.triggered_by)
-    return _person(connection, task, triggered_by) or task.owner_id
+def _asker(task: TaskRow) -> UUID:
+    """The person a session asks as: the task owner - the agent acts as the agent of its task (KONZEPT E-58, ADR-636);
+    the person of the turn (`triggered_by`, for a typed turn a guess) is named in the audit only and owns nothing."""
+    return task.owner_id
 
 
 def _decide(
@@ -555,7 +555,7 @@ def register(
             operation=operation,
             session=parent.id,
             device=device,
-            owner=_asker(connection, task, request),
+            owner=_asker(task),
             now=now,
             effects=outcome.effects,
         )

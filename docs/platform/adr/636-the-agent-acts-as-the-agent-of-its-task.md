@@ -108,6 +108,8 @@ Decision for [E-58](../KONZEPT.md#e-58). (Numbered after its pull request, `adr/
 - **ADR-083**: the sender line names the sender for the conversation and the audit, not for rights.
 - **ADR-089 / [A11](../KONZEPT.md#a-11)**: the read scope is the own workgroup, for a process analysis too.
 - **ADR-088 section "Rights"**: the person of a child's instruction decides only `triggered_by`.
+- **ADR-351**: a `person.request` asks as the task owner: the captured task is the owner's, and the owner is the one
+  it may not name (`agent_hub.operations.register._asker`); before, the person of the turn owned it.
 - **ADR-352 section 3**: the branch keeper acts with the task owner's identity while the owner writes in the workgroup.
 - **ADR-097 section 7**: a process analysis reads no other workgroup, not even figures; scope `org` analyses the
   organization level from the task's workgroup, and the visibility notices no longer promise totals of other workgroups.

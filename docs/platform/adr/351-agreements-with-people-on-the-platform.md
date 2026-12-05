@@ -1,6 +1,8 @@
 # ADR-351: Agreements with people run on the platform – a task captured for a person, answered on its whiteboard
 
-Status: Accepted (2026-12-01)
+Status: Accepted (2026-12-01); amended by [ADR-636](636-the-agent-acts-as-the-agent-of-its-task.md) (2026-12-05,
+[E-58](../KONZEPT.md#e-58)): the person the session acts for is the task owner - the captured task belongs to the
+owner and the owner is the one a request may not name; the person of the turn is named in the audit only
 
 - [KONZEPT](../KONZEPT.md): [E-41](../KONZEPT.md#e-41), [E-26](../KONZEPT.md#e-26), [§12](../KONZEPT.md#k-12)
 - Deviates from DESIGN.md: no
@@ -49,7 +51,7 @@ manages other sessions): an agreement with a person is one more kind of task it 
    the hub stores that event with the `operation.params`. The hub refuses it `params_invalid` without the request,
    for the session's own person (`human.question` asks that one), or for anybody who is no active member or does
    not read the workgroup. Accepted, it captures the task as `POST /v1/tasks` does (owner: the person the session
-   acts for; `task.request_operation_id` = the operation; audit `task.create {origin: device, captured: true}` by
+   acts for - since ADR-636 the task owner; `task.request_operation_id` = the operation; audit `task.create {origin: device, captured: true}` by
    the session on behalf of the owner) and answers `request_task_id`; the result is `{task_id}`. Every answer on
    the task's whiteboard (also one sent with `notify`) and its close write a durable `session_ping` for the asking
    session while it is active (kind `whiteboard.entry`, level `task`, `ref` the entry or, on the close, the task's
