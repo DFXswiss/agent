@@ -18,6 +18,7 @@ from cryptography.hazmat.primitives.asymmetric import rsa
 
 from agent_runner.ci.controller import (
     ARCHIVE_KEEP_S,
+    HELD,
     Controller,
     Head,
     Metrics,
@@ -48,6 +49,8 @@ class FakeLink:
     def __init__(self) -> None:
         self.pulls: dict[int, Any] = {7: PR_OWNER, 8: OTHER_OWNER}
         self.fits: dict[str, bool] = {}
+        self.first: dict[str, bool] = {}
+        """The answer of `review` per head (default: the Review 1 comment was posted)."""
         self.calls: list[tuple[str, dict[str, Any]]] = []
         self.audits: list[dict[str, Any]] = []
         self.fail: dict[str, list[Exception]] = {}
@@ -64,6 +67,8 @@ class FakeLink:
             return {"owner": None if owner is None else owner.body()}
         if op == "capacity":
             return {"fits": self.fits.get(body["size"], True)}
+        if op == "review":
+            return {"first": self.first.get(body["sha"], True)}
         if op == "check":
             self.next_check += 1
             check_id = f"ck-{self.next_check:012x}"
@@ -272,6 +277,39 @@ def test_without_capacity_a_check_waits(tmp_path: Path) -> None:
     assert [body["check"]["name"] for body in link.ops("check")] == ["lint", "unit"]
     text = control.metrics.render(list(control.heads.values()), 100.0)
     assert "agent_ci_checks_running 2" in text
+
+
+def test_checks_wait_for_the_review_1_comment_of_their_head(tmp_path: Path) -> None:
+    """ADR-655: no check of a head starts before its defect-free Review 1 comment; a new head asks again."""
+    control, link, github, _clock, logs = _controller(tmp_path)
+    link.first[SHA] = False
+    _tick(control)
+    assert link.ops("check") == []
+    assert link.ops("capacity") == []
+    assert link.ops("review") == [{"repo": REPO, "sha": SHA}]  # once per tick for the head, not per check
+    assert _statuses(github, "agent/unit") == [("pending", "queued"), ("pending", HELD)]
+    assert control.metrics.held == 2
+    link.fail["review"] = [LinkDown("x")]
+    _tick(control, poll=False)  # a runner that does not answer holds the checks as well
+    assert link.ops("check") == []
+    assert "ci.review_unknown number=7 error=LinkDown" in logs
+    assert control.metrics.held == 4
+    link.first[SHA] = True
+    link.fits["standard"] = False
+    _tick(control, poll=False)
+    assert "ci.review_found number=7" in logs
+    assert [body["check"]["name"] for body in link.ops("check")] == ["lint"]
+    assert _statuses(github, "agent/unit")[-1] == ("pending", "queued")  # no longer held: waits for capacity
+    reviews = len(link.ops("review"))
+    _tick(control, poll=False)
+    assert len(link.ops("review")) == reviews  # a head with its Review 1 is not asked again
+    text = control.metrics.render(list(control.heads.values()), 100.0)
+    assert "agent_ci_checks_held_total 4" in text
+    github.open = [Pull(7, NEW, "develop")]
+    link.first[NEW] = False
+    _tick(control)
+    assert link.ops("review")[-1] == {"repo": REPO, "sha": NEW}
+    assert [body["check"]["name"] for body in link.ops("check")] == ["lint"]
 
 
 def test_a_newer_head_supersedes_the_checks_of_the_old_one(tmp_path: Path) -> None:
