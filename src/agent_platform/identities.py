@@ -26,8 +26,10 @@ open).
   enablement (null from a hub before ADR-113).
 - `task github-identity --task (--identity | --none)`: `PUT /v1/tasks/{task}/github-identity`. A `409 peer_outdated`
   of a choice or default names the devices to update (`devices`, `agent_platform.hub`).
-- Company accounts (`github connect --org`, `store_company`): the final answer of the device carries the credential body
-  for the requesting admin. The tool writes it into the record being reconnected (same ID, version + 1) or a new UUIDv7
+- Company accounts (`github connect --org`, `store_company`): a company account is a GitHub App (`github connect --org
+  --app-id`, ADR-681) or the operator's account. Without `--app-id` the final answer of the device carries the
+  credential body for the requesting admin; only a body with `source` `operator` (ADR-078 section 7) is stored, any
+  other - a person's token - is `github_app_refused` with reason `token_company` and nothing is stored. The tool writes it into the record being reconnected (same ID, version + 1) or a new UUIDv7
   (version 1) under a fresh 32-byte key of a new epoch of the organization's `cred` scope (the epoch after the newest
   one the hub lists for the organization's records), wrapped (and each wrap signed) for every reader device of the
   organization (the active devices assigned to one of its workgroups, keys from the verified log, decertified platform
@@ -82,6 +84,8 @@ from agent_runner.crypto.log.wraps import CRED, WrapSlot, cred_readers, revoked_
 from agent_runner.github.app import SLUG_RE, app_of, is_app
 
 KIND = "github"
+OPERATOR = SOURCES[2]
+"""`source` of the operator's account (KOR-47, ADR-078 section 7): the one body a device connect stores for an org."""
 APP_KIND = "github_app"
 """The kind `github accounts` and `names` give a company record that holds a GitHub App (ADR-681 section 6)."""
 USER, ORG = "user", "org"
@@ -605,10 +609,14 @@ def rewrap_own(account: Account, resigner: Resigner | None = None) -> int:
 
 
 def connected_company(account: Account, args: Any, found: dict[str, Any]) -> dict[str, Any]:
-    """The result of a finished company connect: the body stored for `args.org`, never printed."""
+    """The result of a finished company connect: the body stored for `args.org`, never printed. Only the operator's
+    account (`source` `operator`, ADR-078 section 7) is stored this way; a person's token is no company account
+    (ADR-681): any other body is `github_app_refused` (`token_company`) and nothing is stored."""
     body = found.get("body")
     if not isinstance(body, dict):
         raise PlatformError("device_request_failed", failure="params_invalid")
+    if body.get("source") != OPERATOR:
+        raise PlatformError("github_app_refused", reason="token_company")
     stored = store_company(account, args.org, body, args.identity)
     return {
         "status": "connected",

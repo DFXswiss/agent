@@ -7,12 +7,10 @@ import { parseJson } from '../../../src/core/encoding/json';
 import { openCredential } from '../../../src/core/crypto/credential';
 import { Secret } from '../../../src/core/crypto/secret';
 import type { Sealed } from '../../../src/core/crypto/signed';
-import { unwrapKey } from '../../../src/core/crypto/wrap';
 import {
   accountOf,
   automaticIdentity,
   botLogin,
-  companyBody,
   enabledWorkgroups,
   fetchIdentity,
   type GithubIdentity,
@@ -28,17 +26,15 @@ import {
   setEnablement,
   setGithubDefault,
   setTaskIdentity,
-  storeCompanyIdentity,
   usableIdentities,
 } from '../../../src/core/github/identities';
 import { HubError } from '../../../src/core/net/signedFetch';
-import type { RequestView } from '../../../src/core/requests/client';
 import { putTasks } from '../../../src/core/store/slices/tasks';
 import { setLog } from '../../../src/core/store/slices/orgs';
 import { signCert } from '../../../src/core/crypto/agent';
 import type { LogFields } from '../../../src/core/log/entries';
 import { actor, type Actor, TS } from '../log/world';
-import { taskRow, taskWorld } from '../tasks/world';
+import { taskRow } from '../tasks/world';
 import { selfWrap } from '../credentials/world';
 import { BODY, company, COMPANY, own, OWN, SECOND, sealed, world } from './identity-hub';
 
@@ -198,7 +194,7 @@ describe('loadIdentities', () => {
     ]);
     expect(loaded[1]).toMatchObject({ code: 'epoch_stale' });
     const state = t.store.getState().githubIdentities;
-    expect(state).toMatchObject({ status: 'loaded', identities: loaded, knownLogins: {} });
+    expect(state).toMatchObject({ status: 'loaded', identities: loaded });
     expect(state.defaults).toEqual([{ scope: 'wg', scopeId: t.wg, identityId: COMPANY, setBy: t.me.id, setAt: TS }]);
     expect(JSON.stringify(state)).not.toContain('gho_');
   });
@@ -350,150 +346,6 @@ describe('changes', () => {
   });
 });
 
-describe('company accounts', () => {
-  const view = (responses: RequestView['responses']): RequestView => ({
-    id: 'r',
-    state: 'answered',
-    expiresAt: 0,
-    responses,
-  });
-
-  it('takes the body of the final answer only', () => {
-    const done = { step: 'done' as const, login: 'octo-cat' };
-    expect(companyBody(view([]))).toBeNull();
-    expect(companyBody(view([{ seq: 1, status: 'verified', final: true, at: 0, body: done }]))).toBeNull();
-    expect(
-      companyBody(view([{ seq: 1, status: 'verified', final: true, at: 0, body: { step: 'failed', code: 'busy' } }])),
-    ).toBeNull();
-    expect(
-      companyBody(
-        view([
-          { seq: 1, status: 'verified', final: true, at: 0, body: { ...done, body: BODY } },
-          { seq: 2, status: 'unverifiable', code: 'x' },
-        ]),
-      ),
-    ).toEqual(BODY);
-  });
-
-  it('seals a new account under a fresh epoch that only the devices can open', async () => {
-    const { t, hub } = await world();
-    company(hub, COMPANY, { epoch: 3 });
-    const stored = await storeCompanyIdentity(t.context, t.org, BODY);
-    expect(stored.version).toBe(1);
-    expect(stored.id).not.toBe(COMPANY);
-    const put = hub.puts.at(-1)!;
-    const key = put.body.key as { epoch: number; wraps: Record<string, unknown>[] };
-    expect(key.epoch).toBe(4);
-    expect(put.body).toMatchObject({ owner_id: t.org, expected_version: 0 });
-    expect(key.wraps.map((wrap) => wrap.recipient_id)).toEqual([t.device.id]);
-    const wrap = key.wraps[0]!;
-    expect(wrap).toMatchObject({ scope: 'cred', scope_id: t.org, epoch: 4 });
-    const opened = await unwrapKey(
-      t.device.identity.kem,
-      { scope: 'cred', scope_id: t.org, epoch: 4, recipient: t.device.id },
-      wrap.wrap as string,
-    );
-    const record = put.body.record as Sealed;
-    expect(record.header).toMatchObject({ id: stored.id, owner: t.org, author: t.me.id, epoch: 4, version: 1 });
-    expect(parseJson(await openCredential(opened, record, t.me.identity.sigPublic()))).toEqual(BODY);
-    expect(t.store.getState().githubIdentities.knownLogins).toEqual({ [stored.id]: 'octo-cat' });
-  });
-
-  it('reconnects into the same record and starts at epoch 1 for a first account', async () => {
-    const { t, hub } = await world();
-    company(hub, COMPANY, { version: 2, epoch: 1 });
-    expect(await storeCompanyIdentity(t.context, t.org, BODY, COMPANY)).toEqual({ id: COMPANY, version: 3 });
-    expect(hub.puts.at(-1)!.body).toMatchObject({ expected_version: 2, key: { epoch: 2 } });
-    await expect(storeCompanyIdentity(t.context, t.org, BODY, SECOND)).rejects.toMatchObject({ code: 'not_found' });
-    hub.records.clear();
-    await storeCompanyIdentity(t.context, t.org, BODY);
-    expect(hub.puts.at(-1)!.body).toMatchObject({ key: { epoch: 1 } });
-  });
-
-  it('retries once after a concurrent write and passes other failures on', async () => {
-    const { t, hub } = await world();
-    hub.failPut = [new HubError('epoch_stale', 409)];
-    await storeCompanyIdentity(t.context, t.org, BODY);
-    expect(hub.puts).toHaveLength(2);
-    hub.failPut = [new HubError('version_conflict', 409), new HubError('version_conflict', 409)];
-    await expect(storeCompanyIdentity(t.context, t.org, BODY)).rejects.toMatchObject({ code: 'version_conflict' });
-    hub.failPut = [new HubError('forbidden', 403)];
-    await expect(storeCompanyIdentity(t.context, t.org, BODY)).rejects.toMatchObject({ code: 'forbidden' });
-    hub.answerVersion = 7;
-    await expect(storeCompanyIdentity(t.context, t.org, BODY)).rejects.toMatchObject({ code: 'unavailable' });
-  });
-
-  it('takes the epoch the hub expects when the record itself did not change', async () => {
-    const { t, hub } = await world();
-    // the record with the newest epoch was deleted: the scope's next epoch (6) is above every listed record's (3)
-    company(hub, COMPANY, { epoch: 3 });
-    hub.failPut = [new HubError('version_conflict', 409, { expected: 6 })];
-    await storeCompanyIdentity(t.context, t.org, BODY);
-    expect(hub.puts.map((put) => (put.body.key as { epoch: number }).epoch)).toEqual([4, 6]);
-    // an expected epoch below the listed one, or none usable, keeps the listed one
-    for (const detail of [{ expected: 2 }, { expected: 0 }, { expected: 2 ** 31 }, { expected: 1.5 }, 'x', null]) {
-      hub.puts.length = 0;
-      hub.records.clear();
-      company(hub, COMPANY, { epoch: 3 });
-      hub.failPut = [new HubError('version_conflict', 409, detail)];
-      await storeCompanyIdentity(t.context, t.org, BODY);
-      expect(hub.puts.map((put) => (put.body.key as { epoch: number }).epoch)).toEqual([4, 4]);
-    }
-  });
-
-  it('ignores the expected value when the record was written in between, and passes a later refusal on', async () => {
-    const { t, hub } = await world();
-    company(hub, COMPANY, { version: 2, epoch: 1 });
-    const fallback = t.client.request;
-    let first = true;
-    t.client.request = async (method: string, target: string, options: { body?: unknown } = {}) => {
-      if (method === 'PUT' && first) {
-        first = false;
-        // another admin reconnected the record meanwhile: its version is now 3 (the hub's expected version)
-        hub.records.set(COMPANY, { ...hub.records.get(COMPANY)!, version: 3, epoch: 2 });
-        throw new HubError('version_conflict', 409, { expected: 2 });
-      }
-      return fallback(method, target, options);
-    };
-    expect(await storeCompanyIdentity(t.context, t.org, BODY, COMPANY)).toEqual({ id: COMPANY, version: 4 });
-    expect(hub.puts.at(-1)!.body).toMatchObject({ expected_version: 3, key: { epoch: 3 } });
-    t.client.request = fallback;
-    hub.failPut = [new HubError('version_conflict', 409), new HubError('forbidden', 403)];
-    await expect(storeCompanyIdentity(t.context, t.org, BODY)).rejects.toMatchObject({ code: 'forbidden' });
-  });
-
-  it('refuses a malformed body, non-admins, an unverified org and an org without devices', async () => {
-    const { t } = await world();
-    await expect(storeCompanyIdentity(t.context, t.org, { ...BODY, login: '' })).rejects.toMatchObject({
-      code: 'params_invalid',
-    });
-    await expect(storeCompanyIdentity(t.context, 'other-org', BODY)).rejects.toMatchObject({ code: 'forbidden' });
-    const member = await world({ member: true });
-    await expect(storeCompanyIdentity(member.t.context, member.t.org, BODY)).rejects.toMatchObject({
-      code: 'forbidden',
-    });
-    const bare = await taskWorld();
-    await expect(storeCompanyIdentity(bare.context, bare.org, BODY)).rejects.toMatchObject({
-      code: 'no_device_available',
-    });
-    t.store.reset();
-    await expect(storeCompanyIdentity(t.context, t.org, BODY)).rejects.toMatchObject({ code: 'unauthorized' });
-  });
-
-  it('keeps no login after a sign-out during the write', async () => {
-    const { t, hub } = await world();
-    hub.answerVersion = null;
-    const fallback = t.client.request;
-    t.client.request = async (method: string, target: string, options: { body?: unknown } = {}) => {
-      const answer = await fallback(method, target, options);
-      if (method === 'PUT') t.store.reset();
-      return answer;
-    };
-    await storeCompanyIdentity(t.context, t.org, BODY);
-    expect(t.store.getState().githubIdentities.knownLogins).toEqual({});
-  });
-});
-
 describe('rewrapOwnIdentities', () => {
   async function rotated() {
     const { t, hub } = await world();
@@ -531,6 +383,8 @@ describe('rewrapOwnIdentities', () => {
     expect(await rewrapOwnIdentities(t.context)).toBe(0);
     t.client.request = fallback;
     hub.failPut = [new HubError('unavailable', 503)];
+    await expect(rewrapOwnIdentities(t.context)).rejects.toMatchObject({ code: 'unavailable' });
+    hub.answerVersion = 99; // an answer that names another version than the one written
     await expect(rewrapOwnIdentities(t.context)).rejects.toMatchObject({ code: 'unavailable' });
   });
 
@@ -598,15 +452,10 @@ describe('views', () => {
   });
 
   it('names an identity by login, as a company account or as another account', () => {
-    expect(identityName(identities, {}, 'u1')).toEqual({ kind: 'login', login: 'octo-cat' });
-    expect(identityName(identities, {}, 'c1')).toEqual({ kind: 'company', org: 'org-1', login: null });
-    expect(identityName(identities, { c1: 'acme-bot' }, 'c1')).toEqual({
-      kind: 'company',
-      org: 'org-1',
-      login: 'acme-bot',
-    });
-    expect(identityName(identities, {}, 'u2')).toEqual({ kind: 'other' });
-    expect(identityName(identities, {}, 'nope')).toEqual({ kind: 'other' });
+    expect(identityName(identities, 'u1')).toEqual({ kind: 'login', login: 'octo-cat' });
+    expect(identityName(identities, 'c1')).toEqual({ kind: 'company', org: 'org-1', login: null });
+    expect(identityName(identities, 'u2')).toEqual({ kind: 'other' });
+    expect(identityName(identities, 'nope')).toEqual({ kind: 'other' });
   });
 
   it('names a GitHub App by its bot login (ADR-681)', () => {
@@ -615,24 +464,10 @@ describe('views', () => {
     const withApp: GithubIdentity[] = [
       { ...meta, id: 'c3', ownerId: 'org-1', ownerKind: 'org', status: 'company', app },
     ];
-    // the bot login wins over a login this browser stored for the record
-    expect(identityName(withApp, { c3: 'someone' }, 'c3')).toEqual({
+    expect(identityName(withApp, 'c3')).toEqual({
       kind: 'company',
       org: 'org-1',
       login: 'acme-agent[bot]',
     });
-  });
-});
-
-describe('an organization with a removed device', () => {
-  it('wraps only for the active assigned devices', async () => {
-    const { t, hub } = await world();
-    const spare = await actor('spare-device');
-    await t.world.admitDevice(t.me, spare, [t.wg]);
-    await t.world.batch(t.me, [{ type: 'remove', subject: spare.id }]);
-    setLog(t.store, t.org, t.world.log!);
-    await storeCompanyIdentity(t.context, t.org, BODY);
-    const key = hub.puts.at(-1)!.body.key as { wraps: { recipient_id: string }[] };
-    expect(key.wraps.map((wrap) => wrap.recipient_id)).toEqual([t.device.id]);
   });
 });

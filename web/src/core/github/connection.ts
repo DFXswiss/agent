@@ -26,9 +26,9 @@
 //   else in the browser. `connectProgress` reads the flow's state from the opened responses: waiting → device code
 //   (user code, verification link, expiry from the response's time and `expires_in`) → done (login, scopes, source)
 //   or failed (code), or expired when the hub ended the request without an answer. With `ConnectOptions` (KOR-47,
-//   ADR-078) the request names the record to reconnect, the organization of a company account (`org_id`, also in the
-//   plaintext of `POST /v1/device-requests` for the hub's admin check) and asks for a signing key; `done` then names
-//   the identity and the signing outcome (the body of a company account is handled by `github/identities.ts`).
+//   ADR-078) the request names the own record to reconnect and asks for a signing key; `done` then names the identity
+//   and the signing outcome. The browser connects no company account: that is a GitHub App the agent tool stores
+//   (ADR-681).
 // - `tokenInput`: the pasted token trimmed (a copied line ends in a newline), or null when its form cannot be one.
 import { b64uDecode } from '../encoding/b64u';
 import { parseJson } from '../encoding/json';
@@ -283,17 +283,13 @@ export function defaultWorkgroup(store: Store): { readonly org: string; readonly
     : null;
 }
 
-/**
- * The devices for a request and the preselected one (module comment); with `org` (a company account, KOR-47) only the
- * devices of that organization, without the automatic assignment.
- */
+/** The devices for a request and the preselected one (module comment). */
 export async function connectDevices(
   context: TasksContext,
-  org?: string,
 ): Promise<{ readonly devices: readonly DeviceChoice[]; readonly preselected: string | null }> {
-  let listedDevices = (await eligibleDevices(context)).filter((item) => org === undefined || item.org_id === org);
+  let listedDevices = await eligibleDevices(context);
   const home = defaultWorkgroup(context.store);
-  if (listedDevices.length === 0 && home !== null && org === undefined) {
+  if (listedDevices.length === 0 && home !== null) {
     await ensureDevice(context, home.org, home.wg);
     listedDevices = await eligibleDevices(context);
   }
@@ -332,16 +328,13 @@ export interface ConnectOptions {
   readonly app?: App | undefined;
   /** Reconnect into this own identity record (same ID, version + 1). */
   readonly identityId?: string;
-  /** A company account of this organization (admins; the answer carries the body, `github/identities.ts`). */
-  readonly orgId?: string;
   /** Also create and register an own signing key. */
   readonly signingKey?: boolean;
 }
 
 /**
  * Seals and posts the `github.connect` request to `device` (with `token`: store that token, module comment); `options`
- * add the device flow's app (KOR-65), the identity to reconnect, the organization of a company account (also in
- * plaintext for the hub) and the signing key.
+ * add the device flow's app (KOR-65), the own identity to reconnect and the signing key.
  */
 export async function startConnect(
   context: RequestsContext,
@@ -352,16 +345,10 @@ export async function startConnect(
   const body = {
     ...(token !== undefined && { token }),
     ...(token === undefined && options.app !== undefined && { app: options.app }),
-    ...(options.orgId !== undefined && { org_id: options.orgId }),
     ...(options.identityId !== undefined && { identity_id: options.identityId }),
     ...(options.signingKey === true && { signing_key: true }),
   };
-  const prepared = await prepareRequest(context, {
-    device,
-    kind: 'github.connect',
-    body,
-    ...(options.orgId !== undefined && { orgId: options.orgId }),
-  });
+  const prepared = await prepareRequest(context, { device, kind: 'github.connect', body });
   await submitRequest(context, prepared);
   return prepared;
 }

@@ -680,7 +680,10 @@ the JWT is to name the App by its client ID), and stores it without a device; it
 App ID and the installations. A refusal of GitHub is `github_app_refused` with its `reason` (for example
 `owner_not_organization` for an App of a personal account), and `hub_error: peer_outdated` names the execution
 `devices` that need a newer runner first. Every `github.*` operation of a workgroup it is enabled for and is the
-default of then acts as `<slug>[bot]`, and GitHub signs its commits. Whatever is stored for a company account is sealed
+default of then acts as `<slug>[bot]`, and GitHub signs its commits. A token of a person - also your user's GitHub CLI
+login or a personal access token - is no company account: `github connect --org` without `--app-id` stores only the
+operator's account and refuses any other answer (`github_app_refused`, reason `token_company`, nothing stored); the
+web's company accounts screen shows the same registration command and the setup guide. Whatever is stored for a company account is sealed
 on this computer for the organization's execution devices only, so afterwards neither your user nor you can read it
 back; `github accounts` shows it by organization and date, an App with `kind: github_app`, its `slug`, `app_id` and
 the workgroups it is enabled for (`wg_ids`). `--identity` with `--org` reconnects that company account (also with

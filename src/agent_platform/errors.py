@@ -256,6 +256,12 @@ NEXT_FOR_REASON: dict[tuple[str, str], str] = {
         "Without a `next` the author may be removed or foreign, or the verdict waits for an organization log the hub "
         "does not serve now: list it again later, and remove and add the record only when it stays so."
     ),
+    ("github_app_refused", "token_company"): (
+        "A token of a GitHub account is no company account (ADR-681), so nothing was stored: register the "
+        "organization's GitHub App instead - the same command with `--org <org_id> --app-id <app_id> --private-key "
+        "<file>` (the setup guide is docs/github-app-company-identity.md). Only the operator's account is still stored "
+        "through `--org` without `--app-id`."
+    ),
     ("invalid_argument", "app_options"): (
         "A GitHub App as company account takes `--org <org_id> --app-id <id> --private-key <file>`, optionally "
         "`--client-id <id>`, `--installation <id>` (repeatable, at most 100) and `--identity <record>`, and none of "

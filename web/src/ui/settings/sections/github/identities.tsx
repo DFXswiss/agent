@@ -2,9 +2,9 @@
 // identities once per sign-in (the `githubIdentities` slice, `core/github/identities.ts`) and offers a reload;
 // `useIdentityText` names an identity – an own account by its login (and display name), a company account that holds a
 // GitHub App as "GitHub App <slug>[bot] of <org> · connected <date>" (ADR-681), any other company account as "Company
-// account of <org> · connected <date>" with the login only when this browser stored it (company records are sealed to
-// the organization's devices, KM-35) – and `IdentityName` renders the name of an identity of a task (an App by its bot
-// login). Texts from GitHub (login, name) are rendered as text only.
+// account of <org> · connected <date>" (company records are sealed to the organization's devices, KM-35) – and
+// `IdentityName` renders the name of an identity of a task (an App by its bot login). Texts from GitHub (login, name)
+// are rendered as text only.
 import { useCallback, useEffect, useState } from 'react';
 import { botLogin, type GithubIdentity, identityName, loadIdentities } from '../../../../core/github/identities';
 import type { GithubIdentitiesState } from '../../../../core/store/slices/githubIdentities';
@@ -43,10 +43,7 @@ export function useDate(): (at: string) => string {
 }
 
 /** The text of an identity (module comment); `orgName` names the organization of a company account. */
-export function useIdentityText(
-  knownLogins: Readonly<Record<string, string>>,
-  orgName: string | null,
-): (identity: GithubIdentity) => string {
+export function useIdentityText(orgName: string | null): (identity: GithubIdentity) => string {
   const { t } = useI18n();
   const date = useDate();
   return (identity) => {
@@ -58,9 +55,7 @@ export function useIdentityText(
     const org = orgName ?? t('identities.org.unknown');
     if (identity.app !== null)
       return t('identities.company.app', { login: botLogin(identity.app), org, date: date(identity.createdAt) });
-    const base = t('identities.company', { org, date: date(identity.createdAt) });
-    const login = knownLogins[identity.id];
-    return login === undefined ? base : t('identities.company.login', { label: base, login });
+    return t('identities.company', { org, date: date(identity.createdAt) });
   };
 }
 
@@ -69,7 +64,7 @@ export function IdentityName({ id, orgName }: { readonly id: string; readonly or
   const { app } = useAppEnv();
   const { t } = useI18n();
   const state = useStore((current) => current.githubIdentities, app.store);
-  const name = identityName(state.identities, state.knownLogins, id);
+  const name = identityName(state.identities, id);
   const org = orgName ?? t('identities.org.unknown');
   let text: string;
   if (name.kind === 'login') text = name.login;

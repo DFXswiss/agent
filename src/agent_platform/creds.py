@@ -34,9 +34,11 @@
   of an organization the user is an admin of: the request goes to a device of that organization and names it in
   plaintext as well; the device's final answer carries the credential body, which the tool seals for the
   organization's devices and stores (`identities.store_company`; with `--identity` into that company record), then
-  prints only `{status, identity_id, owner, org_id, version, login, source, signing?}`. A continued company flow
-  (`--request`) needs `--org` (and `--identity`) again; the body is never printed. These options combine with each way
-  of connecting: `--from-gh --org` stores the GitHub CLI login as a company account like `--token - --org`.
+  prints only `{status, identity_id, owner, org_id, version, login, source, signing?}`. Only the operator's account
+  (`source` `operator`) is stored this way: a person's token - also the GitHub CLI login of `--from-gh --org` or a
+  token of `--token - --org` - is no company account (ADR-681) and is refused (`github_app_refused`, `token_company`)
+  without storing anything. A continued company flow (`--request`) needs `--org` (and `--identity`) again; the body is
+  never printed.
 - `github connect --org --app-id --private-key [--client-id] [--installation ...] [--identity]` (ADR-681): a GitHub App
   of a GitHub organization as the company account, read from GitHub with the App's JWT and stored by this tool without
   a device (`agent_platform.githubapp`); `--private-key`, `--client-id` and `--installation` only go with `--app-id`.
