@@ -621,20 +621,25 @@ task owner of a running main session for which `GET /v1/sessions/{id}/orchestrat
 ## 11a. The hosted orchestrator (ADR-320)
 
 The menu entry **Orchestrator** (every signed-in user; desktop navigation below Home and Tasks, the phone's bottom bar)
-opens `/orchestrator`. The page shows only the progress ("Orchestrator wird gestartet …" and the step) and runs in the
-background (`core/agents/hosted.ts`):
+opens `/orchestrator`. The page shows the orchestrator's state as the hub computes it (ADR-320 §1a: "Orchestrator
+wird gestartet …" only while it starts) and runs in the background (`core/agents/hosted.ts`):
 
 1. `GET /v1/me/orchestrator` (`user`, read audit `read.me.orchestrator`): `{orchestrator: null}` or `{task_id,
    org_id, wg_id, task_state, created_at, session: {session_id, state, device_id} | null, agent: {agent_id, state} |
-   null}` – the newest main session of the task and that session's newest orchestrator agent (`state` as the agent
-   list shows it).
+   null, status}` – the newest main session of the task, that session's newest orchestrator agent (`state` as the agent
+   list shows it) and the computed `status` (`phase` `closed|ended|stopping|waiting|starting|paused|connecting|running`,
+   the `step` of a start, `since`, `reason`, `until` of a quota pause, `resumable`, `prompt_waiting`;
+   `agent_hub.agents.hosted.status`).
 2. None (or its task is closed): `POST /v1/tasks` in the default workgroup of the user's private organization (the
    verified log, `privateOf`) with a fixed first prompt and `orchestrator: true`. The hub stores the row of
    `hub.hosted_orchestrator` (one per user) and the task's snapshot of the built-in profile `orchestrator` in the
    creating transaction, audit `task.create` with `orchestrator: true`; `409 id_conflict` (`detail.task_id`) while
    another one is not closed, `409 orchestrator_unavailable` (`not_private`) outside the user's private organization,
    `400 request_invalid` (`/orchestrator`) for a captured task or an analysis.
-3. The page waits for the main session (`working`/`idle`); a task whose main session ended gets the first prompt again.
+3. The page follows the status until it is `running` or `connecting`: a `resumable` one gets one prompt (the first
+   prompt again when `ended`, a resume prompt when `paused`; never while `prompt_waiting`); a pause that cannot go on
+   now, one still paused a minute after that prompt and any state that lasts longer than a start are shown with their
+   reason, since when and until when, followed live, and "Jetzt fortsetzen" stands where a resume is possible.
 4. Unless the session's agent is active, the steps of §11 run without the dialog: request, keys, the browser's checks
    (private organization, `fp`, `device_sig` under the device key of the verified platform log), the confirmation and
    the signed handover. **No pairing-tagged login**: the hub accepts the confirmation of a pairing of the main session
@@ -652,6 +657,10 @@ agent's writes only on `POST /v1/tasks`, `POST /v1/tasks/{task}/prompts`, `POST 
 `POST /v1/tasks/{task}/close` and `POST /v1/sessions/{session}/control`, and the runner's relay the same; the profile
 is sent with every start of the agent, also a resume. The harness block "Hosted orchestrator" names the fixed
 instructions.
+
+**Model access** (ADR-320, change of 2026-12-04). The orchestrator's main session runs on the platform's pool of the
+first organization of its owner that the pool serves, never on the owner's own subscription
+(`agent_runner.model.hosted`); a quota pause follows the pool's rules and ends by itself at the earliest release.
 
 **Lifetime.** A suspend of the hosted orchestrator's main session does not revoke its agent (the keys stay on the
 stopped VM's disk; the guest serves the tool again once the session runs). The runner keeps the claimed orchestrator's

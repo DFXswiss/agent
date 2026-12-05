@@ -234,7 +234,8 @@ Task rows carry `analysis` (`{scope,since,until}` of an analysis task, null othe
 in the user's private organization (`409 orchestrator_unavailable`, `not_private`), one per user (`409 id_conflict`
 with `detail.task_id` while the other is not closed), never captured or with `analysis`
 (`400 request_invalid` `/orchestrator`); the task gets the built-in profile `orchestrator`, which is never changed.
-`GET /v1/me/orchestrator` (`user`) answers `{orchestrator: null | {task_id, org_id, wg_id, task_state, created_at, session, agent}}`.
+`GET /v1/me/orchestrator` (`user`) answers `{orchestrator: null | {task_id, org_id, wg_id, task_state, created_at, session, agent, status}}`;
+`status` is the state the hub computes (`{phase, step, since, reason, until, resumable, prompt_waiting}`, ADR-320 §1a).
 
 **Captured tasks (KOR-77, ADR-107, E-41).** `POST /v1/tasks` with `events:[task.meta]` alone captures a task without
 an agent: no session and no scheduler decision, state `idle`, answer `session: null`, audit `task.create` with
