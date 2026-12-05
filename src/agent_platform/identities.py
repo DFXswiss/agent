@@ -305,6 +305,7 @@ def _company_kind(meta: Meta, enablement: list[dict[str, Any]] | None) -> dict[s
 def _entry(
     account: Account,
     meta: Meta,
+    *,
     keys: dict[int, bytes],
     resigner: Resigner,
     revoked: Callable[[], frozenset[str]],
@@ -334,7 +335,10 @@ def github_accounts(account: Account) -> dict[str, Any]:
     keys = account.cred_keys() if any(meta.owner_kind == USER for meta in identities) else {}
     resigner = Resigner(account)  # reads the logs only for a record a former author wrote
     revoked = cache(lambda: revoked_agents([log.state for log in account.user_logs()]))
-    entries = [_entry(account, meta, keys, resigner, revoked, enablement) for meta in identities]
+    entries = [
+        _entry(account, meta, keys=keys, resigner=resigner, revoked=revoked, enablement=enablement)
+        for meta in identities
+    ]
     return {
         "identities": [entry for entry in entries if entry is not None],
         "defaults": defaults,

@@ -43,10 +43,11 @@ CLIENT_ID = "Iv1.acme"
 _PORTS = itertools.count()
 
 
-def _pem(key: Any) -> str:
-    return key.private_bytes(
+def _pem(key: rsa.RSAPrivateKey) -> str:
+    found: bytes = key.private_bytes(
         serialization.Encoding.PEM, serialization.PrivateFormat.TraditionalOpenSSL, serialization.NoEncryption()
-    ).decode("ascii")
+    )
+    return found.decode("ascii")
 
 
 @pytest.fixture(scope="module")
@@ -126,7 +127,7 @@ def journal(github: GitHubDouble) -> list[tuple[str, str, bool]]:
 
 
 def test_an_admin_connects_the_app_of_a_github_organization(
-    tool: Tool, hub: HubFake, account: User, github: GitHubDouble, key_file: Path, keys: dict[str, Any]
+    *, tool: Tool, hub: HubFake, account: User, github: GitHubDouble, key_file: Path, keys: dict[str, Any]
 ) -> None:
     org, wg, device = assign_device(tool, hub, account)
     code, connected = connect(tool, github, org, key_file)
@@ -147,7 +148,8 @@ def test_an_admin_connects_the_app_of_a_github_organization(
         "installations": installations,
     }
     printed = json.dumps(connected)
-    assert "PRIVATE KEY" not in printed and "eyJ" not in printed  # neither the key nor a JWT
+    assert "PRIVATE KEY" not in printed  # not the key
+    assert "eyJ" not in printed  # not a JWT
     # GitHub was asked with the App JWT for the App and its installations, without it for the public bot page
     assert journal(github) == [
         ("GET", "/app", True),
@@ -209,6 +211,7 @@ def test_an_admin_connects_the_app_of_a_github_organization(
     ],
 )
 def test_refusals_store_nothing(
+    *,
     tool: Tool,
     hub: HubFake,
     account: User,
@@ -264,7 +267,7 @@ def test_refusals_store_nothing(
     ],
 )
 def test_options_of_the_app_way(
-    tool: Tool, hub: HubFake, account: User, key_file: Path, argv: tuple[str, ...], reason: str
+    *, tool: Tool, hub: HubFake, account: User, key_file: Path, argv: tuple[str, ...], reason: str
 ) -> None:
     org, _wg, _device = assign_device(tool, hub, account)
     full = ["github", "connect", "--app-id", str(APP_ID)]
