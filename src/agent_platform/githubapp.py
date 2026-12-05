@@ -57,7 +57,11 @@ MAX_KEY_BYTES = 8192
 """The `private_key` bound of `contracts/credentials/github.json`."""
 MAX_INSTALLATIONS = 100
 ORGANIZATION = "Organization"
-HEADERS = {"Accept": "application/vnd.github+json", "X-GitHub-Api-Version": "2022-11-28", "User-Agent": "agent-platform"}
+HEADERS = {
+    "Accept": "application/vnd.github+json",
+    "X-GitHub-Api-Version": "2022-11-28",
+    "User-Agent": "agent-platform",
+}
 DEVICE_FLOW_OPTIONS = ("token", "from_gh", "app", "device", "request")
 
 
@@ -200,13 +204,13 @@ def check_arguments(args: Any) -> None:
         raise PlatformError("invalid_argument", reason="app_options")
 
 
-def connect_app(account: Account, args: Any, environ: Mapping[str, str], now: float | None = None) -> dict[str, Any]:
+def connect_app(account: Account, args: Any, environ: Mapping[str, str]) -> dict[str, Any]:
     """`github connect --org --app-id` (module docstring)."""
     check_arguments(args)
     org = uuid_argument(args.org)
     reconnect = None if args.identity is None else uuid_argument(args.identity)
     key = read_key(args.private_key)
-    body = describe(environ, args, key, time.time() if now is None else now)
+    body = describe(environ, args, key, time.time())
     stored = identities.store_company(account, org, body, reconnect)
     return {
         "status": "connected",
