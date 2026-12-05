@@ -41,7 +41,9 @@ of a long work VM job of a session (a subagent's too), sealed like a checkpoint.
 never chosen as the `context` of the device state, and pruned on its own: complete logs of the task beyond the newest
 `AGENT_HUB_LOG_KEEP` (by creation time, then ID) go at the commit. A later chunk of another kind than the object's is
 `409 id_conflict`. Members with `task:read` read a complete log of the task (`task_log`, `task_log_chunk`); the hub
-holds no key.
+holds no key. A log may name a session of an assigned workgroup that runs on another device: a CI check runs on the
+controller's device under the session that created its pull request, wherever that session runs (spec 16 section
+18.6); the object still belongs to the uploading device, which signs its manifest as author.
 
 **Pull-request links** (`POST /v1/device/pr-links` `{session_id, epoch, tag, sealed?}`, `device:session` as above,
 but also from a subagent session - the runner registers every pull request with the session that opened it, and before
@@ -60,6 +62,10 @@ workgroup has rotated away from. A new row answers `created: true` (audit `pr.li
 the user); a tag linked already under that epoch answers `created: false` with the existing row, whoever made it -
 an existing link is never moved silently. `unlink` removes a person's link (`pr.unlinked {epoch}`); a link the device
 registered is a fact of the task and stays (`409 id_conflict`); an unknown one is `404 not_found`.
+
+A device assigned to the workgroup reads one tag with `device_pr_link` (`GET /v1/device/pr-links/{wg}/{epoch}/{tag}`,
+`device:wg`; the CI controller's attribution of a pull request created on another device, spec 16 section 18.6); for
+any other workgroup the tag names nothing (`404 not_found`).
 
 Members read (`wg:read`, checked by the route) one tag with `pr_link` and the links of a workgroup or of one of its
 tasks with `list_links`: newest first by `created_at`, then epoch and tag descending, pages of at most `LIST_MAX`
@@ -159,16 +165,23 @@ def _invalid(pointer: str) -> HubError:
 
 
 def own_session(
-    connection: Connection, view: DeviceView, device: UUID, session_id: str, *, main: bool = True
+    connection: Connection,
+    view: DeviceView,
+    device: UUID,
+    session_id: str,
+    *,
+    main: bool = True,
+    elsewhere: bool = False,
 ) -> SessionRow:
     """The session `session_id` of the calling device in an assigned workgroup, a main session unless `main` is False
-    (a log may belong to a subagent; module docstring)."""
+    (a log may belong to a subagent; module docstring). With `elsewhere` the session may run on another device (the log
+    of a CI check whose pull request a session of another device created, spec 16 section 18.6)."""
     row = connection.execute(
         "SELECT org_id, wg_id, task_id, id, device_id, depth FROM hub.session WHERE id = %s", (session_id,)
     ).fetchone()
     if row is None:
         raise HubError("not_found")
-    if row[4] != device or not view.reads_wg(row[1]):
+    if (row[4] != device and not elsewhere) or not view.reads_wg(row[1]):
         raise HubError("forbidden")
     if main and row[5] != 0:
         raise _invalid("/session_id")
@@ -234,7 +247,7 @@ def put_chunk(
         raise _invalid("/ct")
     if len(ct) > (context.CHUNK_CT_BYTES if kind == "context" else runlog.CHUNK_CT_BYTES):
         raise HubError("size_exceeded", status=413)
-    session = own_session(connection, view, device, session_id, main=kind == "context")
+    session = own_session(connection, view, device, session_id, main=kind == "context", elsewhere=kind == "log")
     # The no-op update locks an existing row and returns it in the same statement (it cannot vanish in between).
     row = cast(
         tuple[Any, ...],
@@ -636,6 +649,15 @@ def pr_link(connection: Connection, wg_id: UUID, epoch: int, tag: str) -> dict[s
     found = _link_row(row)
     del found["epoch"], found["tag"]
     return found
+
+
+def device_pr_link(connection: Connection, view: DeviceView, wg_id: UUID, epoch: int, tag: str) -> dict[str, Any]:
+    """`pr_link` for a device assigned to the workgroup (`device:wg`); a workgroup the device is not assigned to names
+    nothing (`404 not_found`), so the answer never tells whether a tag exists there. The CI area of a runner reads it to
+    learn which task and session created a pull request on another device (spec 16 section 18.6)."""
+    if not view.reads_wg(wg_id):
+        raise HubError("not_found")
+    return pr_link(connection, wg_id, epoch, tag)
 
 
 def _cursor(at: datetime, epoch: int, tag: str) -> str:

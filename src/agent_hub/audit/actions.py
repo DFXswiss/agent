@@ -170,6 +170,7 @@ AUDIT_ACTIONS = frozenset(
         "read.agent.me",
         "read.device.context",
         "read.device.context.chunk",
+        "read.device.pr_link",
         "read.device.attachment.chunk",
         "read.workgroup.attachment.chunk",
         "attachment.stored",
