@@ -150,8 +150,9 @@ class Main:
     """The hub's next attempt after a refusal for lack of capacity (`agent_hub.sessions.retry`) or after the owner
     connected model access (`agent_hub.sessions.model_retry`, ADR-079)."""
     redeliver: str | None = None
-    """The prompt the hub hands to its successor again after a device failure (`session.redeliver_event_id`, ADR-087
-    section 3): before the undelivered ones."""
+    """The prompt the hub hands to its successor again (`session.redeliver_event_id`): the turn a device failure
+    interrupted (ADR-087 section 3) or the turn the device cut to free room for a move (`record_cut`, ADR-631 section
+    3); before the undelivered ones."""
 
 
 def main_sessions(connection: Connection, task_ids: Sequence[UUID | str]) -> dict[str, list[Main]]:
@@ -250,26 +251,34 @@ def first_author(connection: Connection, pending: Sequence[Prompt]) -> UUID:
     return acting_user(connection, UUID(str(pending[0].author_id)))
 
 
-def device_pending(connection: Connection, device_id: UUID | str) -> list[str]:
+def _not_held(gate: bool) -> str:
+    """The condition that leaves out a session held back for a move: only while the gate of ADR-631 is on
+    (`AGENT_HUB_CAPACITY_MOVE`); with the gate off an open mark holds nothing back."""
+    return f" AND NOT {HELD_FOR_MOVE}" if gate else ""
+
+
+def device_pending(connection: Connection, device_id: UUID | str, *, gate: bool = False) -> list[str]:
     """The event IDs of the prompts pending at a device: those of its main sessions that are neither `stopping` nor
-    ended nor held back for a move (`HELD_FOR_MOVE`), in session and event order (as `pending_prompts` of
-    `GET /v1/device/state` lists them)."""
+    ended nor, with the gate on, held back for a move (`HELD_FOR_MOVE`), in session and event order (as
+    `pending_prompts` of `GET /v1/device/state` lists them)."""
     sessions = connection.execute(
         "SELECT id, task_id FROM hub.session WHERE device_id = %s AND depth = 0"
-        f" AND state NOT IN ('stopping', 'stopped', 'failed') AND NOT {HELD_FOR_MOVE} ORDER BY created_at, id",
+        f" AND state NOT IN ('stopping', 'stopped', 'failed'){_not_held(gate)} ORDER BY created_at, id",
         (device_id,),
     ).fetchall()
     found = routing(connection, sorted({str(row[1]) for row in sessions}))
     return [prompt.event_id for row in sessions for prompt in found[str(row[0])].pending]
 
 
-def device_holder(connection: Connection, device_id: UUID | str, task_id: UUID | str, event_id: str) -> str | None:
+def device_holder(
+    connection: Connection, device_id: UUID | str, task_id: UUID | str, event_id: str, *, gate: bool = False
+) -> str | None:
     """The main session of the device that holds the prompt undelivered now (it is pending there and the session is
-    neither `stopping` nor ended nor held back for a move: exactly when `GET /v1/device/state` lists it in that
-    device's `pending_prompts`), None otherwise."""
+    neither `stopping` nor ended nor, with the gate on, held back for a move: exactly when `GET /v1/device/state` lists
+    it in that device's `pending_prompts`), None otherwise."""
     sessions = connection.execute(
         "SELECT id FROM hub.session WHERE device_id = %s AND task_id = %s AND depth = 0"
-        f" AND state NOT IN ('stopping', 'stopped', 'failed') AND NOT {HELD_FOR_MOVE} ORDER BY created_at, id",
+        f" AND state NOT IN ('stopping', 'stopped', 'failed'){_not_held(gate)} ORDER BY created_at, id",
         (device_id, task_id),
     ).fetchall()
     found = routing(connection, [task_id])

@@ -31,7 +31,8 @@
       "release": {
         "reason": "device_short",
         "within_s": 0,
-        "cut": false
+        "cut": false,
+        "requested_at": "2026-12-05T10:00:00.000Z"
       }
     },
     {

@@ -304,6 +304,7 @@ def apply(
     resync: bool = False,
     restored_object: str | None = None,
     cut_prompt: str | None = None,
+    after_turn: rebalance.AfterTurn | None = None,
 ) -> Applied:
     """Apply a reported transition in the caller's transaction (module docstring).
 
@@ -314,7 +315,9 @@ def apply(
     `cut_prompt`: the `stopping` and the `stopped` with `device_short` of a session whose waiting turn the device cut
     name the turn's prompt (ADR-631 section 6 step 3); it is recorded before the transition is handled
     (`prompts.record_cut`), so the next session repeats the cut turn also when the device's answer `cutting` came after
-    the hub's timeout, or when the device failed after only the `stopping` reached the hub.
+    the hub's timeout, or when the device failed after only the `stopping` reached the hub. `after_turn`: the room of
+    a task with `move_after_turn`, computed by the outbox handler before this transition takes its locks
+    (`agent_hub.capacity.rebalance.prepare_after_turn`); an `idle` then asks for the release at once.
     """
     if state not in STATES:
         raise HubError("request_invalid")
@@ -367,7 +370,16 @@ def apply(
         _continue(connection, task, session, author, now=received_at, effects=applied.effects)
     if plan is not None:
         recovery.start(connection, task, session.id, plan, now=received_at, effects=applied.effects)
-    _follow(connection, task, session, state, received_at, effects=applied.effects, created=attempt or lost or plan)
+    _follow(
+        connection,
+        task,
+        session,
+        state,
+        received_at,
+        effects=applied.effects,
+        created=attempt or lost or plan,
+        after_turn=after_turn,
+    )
     return applied
 
 
@@ -380,6 +392,7 @@ def _follow(
     *,
     effects: Effects,
     created: object,
+    after_turn: rebalance.AfterTurn | None,
 ) -> None:
     """What follows a stored transition besides the attempts of `_next` (module docstring, step 6): the carry-over
     after an end - a `stopped`, and also a `failed` of a session a move released (ADR-631); `created`: an attempt of
@@ -396,7 +409,7 @@ def _follow(
             create=not created,
         )
     if state == IDLE:
-        rebalance.after_turn(connection, task, session, now, effects)
+        rebalance.after_turn(connection, task, session, after_turn, effects)
 
 
 def _next(

@@ -541,7 +541,9 @@ def add_prompt(
         held = (
             main is not None
             and task.state != "closed"
-            and rebalance.on_prompt(connection, early, task, main, effects=outcome.effects)
+            and rebalance.on_prompt(
+                connection, early, task, main, gate=context.config.capacity_move, effects=outcome.effects
+            )
         )
         if held:
             # ADR-631 section 3 step 1: the session is released for a move; its end creates the next session, which

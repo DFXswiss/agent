@@ -1,7 +1,8 @@
 """Who asks a device to release a main session (ADR-631 sections 2, 4 and 6 step 5).
 
-- **The job `capacity.rebalance`** (`run`, every `INTERVAL_SECONDS` in every hub process, only behind the gate
-  `AGENT_HUB_CAPACITY_MOVE`): it clears the marks nobody answered (`marks.expire`), then takes the newest main sessions
+- **The job `capacity.rebalance`** (`run`, every `INTERVAL_SECONDS` in every hub process): it clears the marks nobody
+  answered (`marks.expire`, also with the gate off), then, only behind the gate `AGENT_HUB_CAPACITY_MOVE`, takes the
+  newest main sessions
   of the open tasks on every short device (`room.is_short`), longest unused first (the hub time of their newest
   transition), and asks at most `REBALANCE_PER_ROUND` of them per device and round (`consider`):
   - an `idle` or `suspended` one between its turns, unless its task moved within `marks.MOVE_COOLDOWN` (a move only,
@@ -17,10 +18,13 @@
   `agent_hub.tasks.service.add_prompt`): a prompt to an `idle` or `suspended` main session on a short device asks for
   the release right away, without the cooldown, and is held back with the session's other prompts; the room is computed
   at the start of the transaction, before the audit lock, and only the bookings are read again under it.
-- **After a turn** (`after_turn`, called by `agent_hub.sessions.transitions.apply` when the newest main session of a
-  task with `move_after_turn` becomes `idle`): the release is asked at once, without the cooldown, while the device is
-  still short (else the mark `move_after_turn` is dropped). This runs in the transition's transaction, which already
-  holds the audit lock: the one place where the room is computed under it.
+- **After a turn** (`prepare_after_turn` in the outbox handler before the transition takes a lock, `after_turn` in
+  `agent_hub.sessions.transitions.apply` when the newest main session of a task with `move_after_turn` becomes
+  `idle`): the release is asked at once, without the cooldown, while the device is still short (else the mark
+  `move_after_turn` is dropped). As on the other paths the room is computed before the locks and only the bookings
+  are read again under the audit lock.
+- **The gate**: with `AGENT_HUB_CAPACITY_MOVE` off nothing is asked, held back or refused, and the after-turn path
+  writes nothing; the job still clears the marks nobody answered, so switching the gate off strands no mark.
 """
 
 from __future__ import annotations
@@ -37,7 +41,6 @@ from agent_hub.capacity import marks, room
 from agent_hub.db.pool import transaction
 from agent_hub.sessions.effects import Effects
 from agent_hub.sessions.taskstate import TaskRow
-from agent_hub.usage import binding
 
 Connection = psycopg.Connection[Any]
 INTERVAL_SECONDS = 15.0
@@ -149,20 +152,22 @@ def consider(
 
 
 def run(context: Any) -> int:
-    """One round of the job (module docstring); the number of releases asked."""
-    if not context.config.capacity_move:
-        return 0
+    """One round of the job (module docstring); the number of releases asked. The marks nobody answered are cleared
+    also while the gate is off, so switching it off strands no mark; only the requests need the gate."""
     online = context.config.device_online_seconds
     with transaction(context.pool) as connection:
-        now = context.clock()
-        stale = marks.overdue(connection, now)
-        short = [item for item in room.devices(connection, now, online).values() if room.is_short(item, now)]
-        listed = {item.device_id: candidates(connection, item.device_id) for item in short}
+        stale = marks.overdue(connection, context.clock())
     for session_id in stale:
         effects = Effects()
         with transaction(context.pool) as connection:
             marks.expire(connection, session_id, context.clock(), effects)
         effects.flush()
+    if not context.config.capacity_move:
+        return 0
+    with transaction(context.pool) as connection:
+        now = context.clock()
+        short = [item for item in room.devices(connection, now, online).values() if room.is_short(item, now)]
+        listed = {item.device_id: candidates(connection, item.device_id) for item in short}
     asked = 0
     for device in short:
         count = 0
@@ -211,10 +216,13 @@ def _movable(connection: Connection, task_id: UUID, session_id: UUID) -> bool:
     return marks.bound_to_device(connection, task_id, session_id) is None and marks.busy(connection, task_id) is None
 
 
-def on_prompt(connection: Connection, early: Early | None, task: TaskRow, session: Any, *, effects: Effects) -> bool:
+def on_prompt(
+    connection: Connection, early: Early | None, task: TaskRow, session: Any, *, gate: bool, effects: Effects
+) -> bool:
     """After `lock_task` of a prompt to the task's live main session `session` (`SessionRow`): whether the hub holds
-    the prompt back - the session is held already, or the prompt asks for its release now (module docstring)."""
-    if marks.held(connection, [str(session.id)]):
+    the prompt back - the session is held already, or the prompt asks for its release now (module docstring). With the
+    gate off nothing is held."""
+    if marks.held(connection, [str(session.id)], gate=gate):
         return True
     if early is None or early.session_id != str(session.id) or session.state not in WAITING:
         return False
@@ -234,9 +242,43 @@ def on_prompt(connection: Connection, early: Early | None, task: TaskRow, sessio
     return True
 
 
-def after_turn(connection: Connection, task: TaskRow, session: Any, now: datetime, effects: Effects) -> bool:
+@dataclass(frozen=True)
+class AfterTurn:
+    """The room of a task with `move_after_turn` whose main session reports `idle`, computed by the outbox handler
+    before the transition takes any lock (`prepare_after_turn`); `plan` None: its device is not short any more."""
+
+    plan: room.Plan | None
+    now: datetime
+
+
+def prepare_after_turn(
+    connection: Connection, session_id: UUID | str, now: datetime, *, gate: bool, online: int
+) -> AfterTurn | None:
+    """Without a lock, before an `idle` of a main session is applied: the room of its task when the gate is on and the
+    task carries `move_after_turn` (module docstring, "After a turn"); None otherwise."""
+    if not gate:
+        return None
+    row = connection.execute(
+        "SELECT s.device_id, t.id, t.org_id, t.wg_id, t.owner_id, t.state, t.state_reason FROM hub.session s"
+        " JOIN hub.task t ON t.id = s.task_id WHERE s.id = %s AND s.depth = 0 AND t.move_after_turn IS NOT NULL",
+        (session_id,),
+    ).fetchone()
+    if row is None:
+        return None
+    source = room.device(connection, row[0], now)
+    if not room.is_short(source, now):
+        return AfterTurn(None, now)
+    return AfterTurn(room.plan(connection, TaskRow(*row[1:]), source, now, online), now)
+
+
+def after_turn(
+    connection: Connection, task: TaskRow, session: Any, prepared: AfterTurn | None, effects: Effects
+) -> bool:
     """The main session `session` (`SessionRow`) of a task with `move_after_turn` became `idle` (module docstring);
-    whether the release was asked."""
+    under the transition's locks only the bookings are read again (`room.pick` of the plan `prepared` computed before
+    them). Nothing happens without `prepared` (the gate is off, or no move was due); whether the release was asked."""
+    if prepared is None:
+        return False
     row = connection.execute(
         f"SELECT t.move_after_turn IS NOT NULL, EXISTS (SELECT 1 FROM hub.session s WHERE s.id = %s AND {_NEWEST})"
         " FROM hub.task t WHERE t.id = %s",
@@ -244,12 +286,11 @@ def after_turn(connection: Connection, task: TaskRow, session: Any, now: datetim
     ).fetchone()
     if not cast(tuple[bool, bool], row)[0] or not cast(tuple[bool, bool], row)[1]:
         return False
-    source = room.device(connection, session.device_id, now)
-    if not room.is_short(source, now):
+    if prepared.plan is None:
         connection.execute("UPDATE hub.task SET move_after_turn = NULL WHERE id = %s", (task.id,))
         return False
-    chosen = room.plan(connection, task, source, now, binding.online_window())
-    target = room.pick(connection, chosen, now) if _movable(connection, task.id, session.id) else None
+    now = prepared.now
+    target = room.pick(connection, prepared.plan, now) if _movable(connection, task.id, session.id) else None
     if target is None:
         return False
     marks.request(

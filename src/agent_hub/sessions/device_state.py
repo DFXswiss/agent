@@ -87,7 +87,7 @@ def _moves(request: StateRequest, mains: list[dict[str, Any]]) -> set[str]:
     for item in mains:
         if item["session_id"] in releases:
             item["release"] = releases[item["session_id"]]
-    return marks.held(request.connection, ids)
+    return marks.held(request.connection, ids, gate=request.config.capacity_move)
 
 
 def provide(request: StateRequest) -> Mapping[str, Any]:

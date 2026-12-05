@@ -49,7 +49,7 @@ def prompt_withdrawn(item: ItemContext, body: AuditBody) -> None:
     ).fetchone()
     if requested is None:
         return
-    holder = prompts.device_holder(item.connection, item.device, requested[0], str(event))
+    holder = prompts.device_holder(item.connection, item.device, requested[0], str(event), gate=item.push.capacity_move)
     if holder is None:
         return
     item.connection.execute("UPDATE hub.prompt_withdrawal SET withdrawn_at = %s WHERE event_id = %s", (item.now, event))

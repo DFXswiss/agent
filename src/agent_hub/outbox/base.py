@@ -46,6 +46,11 @@ class PushContext:
     now: datetime
     root_key: bytes
     _view: DeviceView | None = None
+    capacity_move: bool = False
+    """The gate of ADR-631 (`AGENT_HUB_CAPACITY_MOVE`): the handlers hold back nothing and ask for no release while it
+    is off."""
+    online_seconds: int = 30
+    """`AGENT_HUB_DEVICE_ONLINE_SECONDS` (the room of a move counts online devices only)."""
 
     def view(self) -> DeviceView:
         """What the device may read (`agent_hub.device.access`), loaded once per push from the verified logs."""

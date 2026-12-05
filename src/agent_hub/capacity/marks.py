@@ -57,6 +57,7 @@ import psycopg
 
 from agent_hub.agents import hosted
 from agent_hub.audit.chain import AUDIT_LOCK
+from agent_hub.crypto.encoding import format_time
 from agent_hub.errors import HubError
 from agent_hub.outbox.base import ItemContext, moment, session_on_device
 from agent_hub.outbox.bodies import SessionReleaseBody
@@ -75,7 +76,9 @@ DELIVERY_WINDOW = 60
 """What the hub waits beyond `RELEASE_TIMEOUT` before it clears an unanswered mark: the outbox's delivery and the
 device's reconcile of 30 s when the hint was lost (section 3 step 5)."""
 MOVE_COOLDOWN = timedelta(minutes=30)
-"""The job does not move a task again within this time of its newest release request (section 2)."""
+"""The job does not move a task between its turns again within this time of its newest move (`task.moved_at`,
+written when a released session's next session leaves the device, section 2); a request answered `busy` or not
+answered starts no cooldown."""
 RETRY_AFTER_SECONDS = 15
 """The `Retry-After` of a refused operation while its task moves (one round of the job)."""
 RECONCILE_HINT = "reconcile"
@@ -156,22 +159,31 @@ def close(connection: Connection, session_id: UUID | str, now: datetime) -> bool
 
 def listing(connection: Connection, session_ids: list[str]) -> dict[str, dict[str, Any]]:
     """The release request of each session among `session_ids` with an open, unanswered mark (`release` of the device
-    state)."""
+    state): `requested_at` is the hub time of the request, which tells one request of a session from the next."""
     found: dict[str, dict[str, Any]] = {}
-    for session_id, cut, prompt in connection.execute(
-        "SELECT s.id, s.release_cut, s.release_event_id FROM hub.session s WHERE s.id = ANY(%s::uuid[])"
-        f" AND {OPEN_SQL} AND s.release_outcome IS NULL AND s.state NOT IN ('stopping', 'stopped', 'failed')",
+    for session_id, cut, prompt, requested in connection.execute(
+        "SELECT s.id, s.release_cut, s.release_event_id, s.release_requested_at FROM hub.session s"
+        f" WHERE s.id = ANY(%s::uuid[]) AND {OPEN_SQL} AND s.release_outcome IS NULL"
+        " AND s.state NOT IN ('stopping', 'stopped', 'failed')",
         (session_ids,),
     ).fetchall():
-        item: dict[str, Any] = {"reason": REASON, "within_s": RELEASE_TIMEOUT, "cut": bool(cut)}
+        item: dict[str, Any] = {
+            "reason": REASON,
+            "within_s": RELEASE_TIMEOUT,
+            "cut": bool(cut),
+            "requested_at": format_time(requested),
+        }
         if prompt is not None:
             item["prompt_event_id"] = str(prompt)
         found[str(session_id)] = item
     return found
 
 
-def held(connection: Connection, session_ids: list[str]) -> set[str]:
-    """The sessions among `session_ids` whose prompts the hub holds back (module docstring)."""
+def held(connection: Connection, session_ids: list[str], *, gate: bool) -> set[str]:
+    """The sessions among `session_ids` whose prompts the hub holds back (module docstring); none while the gate is
+    off."""
+    if not gate:
+        return set()
     return {
         str(row[0])
         for row in connection.execute(
@@ -188,10 +200,10 @@ def moving(connection: Connection, task_id: UUID | str) -> bool:
     return bool(cast(tuple[bool], row)[0])
 
 
-def refuse_operation(connection: Connection, task_id: UUID | str) -> None:
+def refuse_operation(connection: Connection, task_id: UUID | str, *, gate: bool) -> None:
     """`503 unavailable` (`detail.reason` `device_short`, `Retry-After`) for a new operation while its task moves; the
-    caller holds the audit lock and the task (module docstring)."""
-    if moving(connection, task_id):
+    caller holds the audit lock and the task (module docstring). Nothing is refused while the gate is off."""
+    if gate and moving(connection, task_id):
         raise HubError("unavailable", detail={"reason": REASON}, headers={"Retry-After": str(RETRY_AFTER_SECONDS)})
 
 

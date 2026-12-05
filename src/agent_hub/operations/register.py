@@ -445,8 +445,10 @@ def register(
     now: datetime,
     root_key: bytes,
     subagent_limits: SubagentLimits = DEFAULT_SUBAGENT_LIMITS,
+    capacity_move: bool = False,
 ) -> Outcome:
-    """Register and decide one operation in the caller's transaction (module docstring)."""
+    """Register and decide one operation in the caller's transaction (module docstring); `capacity_move` is the gate
+    of ADR-631 (`AGENT_HUB_CAPACITY_MOVE`): only with it on does a moving task refuse a registration."""
     request.check_form()
     requested_at = moment(request.requested_at)
     if requested_at > now + FUTURE_SKEW:
@@ -485,7 +487,7 @@ def register(
     add_transition(connection, operation, "received", None, at=requested_at, by_id=device)
     task = cast(TaskRow, lock_task(connection, session.task_id))
     # ADR-631: the mark is read again under AUDIT_LOCK and the task lock, so no operation slips past a release request
-    marks.refuse_operation(connection, task.id)
+    marks.refuse_operation(connection, task.id, gate=capacity_move)
     state_row = cast(
         tuple[str],
         connection.execute("SELECT state FROM hub.session WHERE id = %s", (request.session_id,)).fetchone(),

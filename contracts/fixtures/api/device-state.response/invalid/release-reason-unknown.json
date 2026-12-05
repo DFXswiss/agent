@@ -31,7 +31,8 @@
       "release": {
         "reason": "device_failed",
         "within_s": 60,
-        "cut": false
+        "cut": false,
+        "requested_at": "2026-12-05T10:00:00.000Z"
       }
     },
     {
