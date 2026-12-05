@@ -338,7 +338,58 @@ def released(connection: Connection, session_id: UUID | str, now: datetime) -> R
     )
 
 
-def _moved_to(connection: Connection, task: TaskRow, move: Released, now: datetime) -> Decision:
+def pending_move(connection: Connection, session_id: UUID | str) -> Released | None:
+    """An ended main session a move released whose end created no next session (no prompt was waiting, ADR-631
+    section 4): the device it left and its stored target (`release_target`, kept after the mark was cleared); None for
+    every other session. The next follow-up places its new main session like the end would have (`moved_to`)."""
+    row = connection.execute(
+        "SELECT s.device_id, s.release_target FROM hub.session s WHERE s.id = %s AND s.state IN ('stopped', 'failed')"
+        " AND (s.state_reason = %s OR s.release_outcome IN ('releasing', 'cutting') OR EXISTS (SELECT 1"
+        " FROM hub.session_transition t WHERE t.session_id = s.id AND t.reason = %s))"
+        " AND NOT EXISTS (SELECT 1 FROM hub.session n WHERE n.moved_from = s.id)",
+        (session_id, MOVE_REASON, MOVE_REASON),
+    ).fetchone()
+    if row is None:
+        return None
+    return Released(str(row[0]), None if row[1] is None else str(row[1]), None)
+
+
+def moved_row(
+    connection: Connection,
+    task: TaskRow,
+    move: Released,
+    to_device: str,
+    *,
+    ended: UUID | str,
+    now: datetime,
+    cut: bool,
+) -> None:
+    """The audit row `task.moved {from_device, to_device, reason, cut}` of the released session `ended` (ADR-631
+    section 9; the task page shows the newest row of the task) and the job's cooldown (`task.moved_at`): once per
+    released session and target, none when the target is the device it left."""
+    if to_device == move.device_id:
+        return
+    found = connection.execute(
+        "SELECT EXISTS (SELECT 1 FROM hub.audit WHERE task_id = %s AND action = %s AND session_id = %s"
+        " AND detail->>'to_device' = %s)",
+        (task.id, MOVED, ended, to_device),
+    ).fetchone()
+    if bool(cast(tuple[bool], found)[0]):
+        return
+    connection.execute("UPDATE hub.task SET moved_at = %s WHERE id = %s", (now, task.id))
+    audit(
+        connection,
+        HUB,
+        MOVED,
+        task,
+        now,
+        detail={"from_device": move.device_id, "to_device": to_device, "reason": MOVE_REASON, "cut": cut},
+        session_id=UUID(str(ended)),
+        device_id=UUID(to_device),
+    )
+
+
+def moved_to(connection: Connection, task: TaskRow, move: Released, now: datetime) -> Decision:
     """Where the next session of a moved task goes: the stored target after checking its room again (as `sweep.move`
     places a successor on the device `target` chose), else the next device with room (`agent_hub.capacity.room`), else
     the scheduler as today."""
@@ -377,8 +428,11 @@ def carry_over(
       session never delivered a prompt, and for a plain cut with nothing else pending. After a cut it continues the cut
       session (`failover_of`; read as `cut`, `derive.failover_cut_sql`). It is placed on the stored target with its
       room checked again, else on the next device with room, else by the scheduler (`_moved_to`), with the first
-      transition's reason `device_short` and `moved_from`; a placement on another device starts the job's cooldown
-      (`task.moved_at`) and writes the audit row `task.moved`.
+      transition's reason `device_short` and `moved_from`. Every such end writes the audit row `task.moved` once
+      (`moved_row`, with the job's cooldown `task.moved_at`), so the task page shows the move: to the device the next
+      session is placed on; without a next session to the stored target, where the next follow-up places it first;
+      without both, the next follow-up writes it with the device it placed the session on (`pending_move`,
+      `follow_up`).
     Every next session is created after the end and after the last carried prompt, with `triggered_by` the author of
     the first carried one, so `resume_from` names the ended session and its restore waits for the final checkpoint."""
     move = released(connection, session_id, now)
@@ -408,6 +462,12 @@ def carry_over(
         )
     ended = routing(connection, [task.id])[str(session_id)]
     takes = carried(ended, None if move is None else move.cut_prompt)
+    if move is not None and not takes:
+        # no next session (section 4): the move is shown now when the target is stored, else when the next follow-up
+        # places the new main session (`pending_move`, `agent_hub.tasks.service.add_prompt`)
+        if move.target is not None:
+            moved_row(connection, task, move, move.target, ended=session_id, now=now, cut=False)
+        return None
     if not takes or (move is None and not ended.delivered):
         return None
     again = takes[: len(takes) - len(ended.pending)]
@@ -415,7 +475,7 @@ def carry_over(
     # carried ones; `triggered_by` is the author of the first carried one
     created = max(now, *(prompt.received_at + TICK for prompt in takes))
     decision = (
-        _moved_to(connection, task, move, created)
+        moved_to(connection, task, move, created)
         if move is not None
         else load.decide(
             connection,
@@ -454,22 +514,29 @@ def _moved(
     session_id: UUID,
     cut: bool,
 ) -> None:
-    """The marks of the next session `session_id` of a moved task after the end of `ended` (`carry_over`), the job's
-    cooldown and `task.moved` when it left the device."""
+    """The marks of the next session `session_id` of a moved task after the end of `ended` (`carry_over`, or the next
+    follow-up after an end without one), and `task.moved` with the job's cooldown when it left the device
+    (`moved_row`)."""
     connection.execute(
         "UPDATE hub.session SET moved_from = %s, failover_of = CASE WHEN %s THEN %s::uuid END WHERE id = %s",
         (ended, cut, ended, session_id),
     )
-    if not isinstance(decision, Placement) or decision.device_id == move.device_id:
-        return
-    connection.execute("UPDATE hub.task SET moved_at = %s WHERE id = %s", (now, task.id))
-    audit(
-        connection,
-        HUB,
-        MOVED,
-        task,
-        now,
-        detail={"from_device": move.device_id, "to_device": decision.device_id, "reason": MOVE_REASON, "cut": cut},
-        session_id=session_id,
-        device_id=UUID(decision.device_id),
-    )
+    if isinstance(decision, Placement):
+        moved_row(connection, task, move, decision.device_id, ended=ended, now=now, cut=cut)
+
+
+def follow_up(
+    connection: Connection,
+    task: TaskRow,
+    move: Released,
+    decision: Decision,
+    *,
+    now: datetime,
+    ended: UUID | str,
+    session_id: UUID,
+) -> None:
+    """The new main session `session_id` a follow-up created by `decision` (`moved_to`) after the end of `ended`,
+    which a move released and whose end created no next session (`pending_move`): it continues the move
+    (`moved_from`), and `task.moved` names the device it was placed on unless that row exists already (the end wrote it
+    with the stored target, where `moved_to` places it first)."""
+    _moved(connection, task, move, decision, now=now, ended=ended, session_id=session_id, cut=False)

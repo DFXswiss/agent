@@ -492,6 +492,21 @@ def _prompt_time(connection: Connection, context: HubContext, task_id: UUID) -> 
     return context.clock() if newest is None else max(context.clock(), newest + TICK)
 
 
+def _follow_up_placement(
+    connection: Connection, task: TaskRow, main: SessionRow | None, now: datetime, window: int
+) -> tuple[prompts.Released | None, Decision]:
+    """Where a follow-up's new main session goes: the scheduler's decision as always, except after the end of a
+    session a move released that created no next session (ADR-631 section 4, `prompts.pending_move`): then it is placed
+    like that end would have placed it (the stored target first, `prompts.moved_to`), and the task page shows the move
+    (`prompts.follow_up`)."""
+    move = None if main is None or task.state == "closed" else prompts.pending_move(connection, main.id)
+    if move is not None:
+        return move, prompts.moved_to(connection, task, move, now)
+    return None, load.decide(
+        connection, task.wg_id, now, window, pin=load.task_pin(connection, task.id), owner=task.owner_id
+    )
+
+
 def add_prompt(
     context: HubContext, user: UUID, task_id: UUID, event: dict[str, Any], *, author: str | None = None
 ) -> Outcome:
@@ -537,14 +552,7 @@ def add_prompt(
         elif main is None or main.state in ENDING or task.state == "closed":
             # an agent starts (a captured task's first, or a new one after the last ended): todo becomes inProgress
             fields.start_progress(connection, task.id)
-            decision = load.decide(
-                connection,
-                task.wg_id,
-                now,
-                window,
-                pin=load.task_pin(connection, task.id),
-                owner=task.owner_id,
-            )
+            move, decision = _follow_up_placement(connection, task, main, now, window)
             new_id = new_session_id(now)
             create_main_session(
                 connection,
@@ -557,6 +565,10 @@ def add_prompt(
                 reopen=task.state == "closed",
                 triggered_by=user,
             )
+            if move is not None:
+                prompts.follow_up(
+                    connection, task, move, decision, now=now, ended=cast(SessionRow, main).id, session_id=new_id
+                )
             session_id = str(new_id)
             waiting = waits_for_device(decision)
         else:

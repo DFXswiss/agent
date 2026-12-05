@@ -661,7 +661,9 @@ def test_also_a_session_that_never_delivered_a_prompt_gets_its_next_session(move
 
 
 def test_without_undelivered_prompts_no_session_is_created(moves: Moves) -> None:
-    """The task shows `idle`; its next follow-up creates the new main session through today's path."""
+    """The task shows `idle`, and the move shows at once (ADR-631 section 9): `task.moved` from the device it left to
+    the stored target, with the job's cooldown. Its next follow-up creates the new main session there, continuing the
+    move (`moved_from`), and writes no second row."""
     task, session = moves.task()
     moves.make_short()
     assert moves.run() == 1
@@ -669,8 +671,85 @@ def test_without_undelivered_prompts_no_session_is_created(moves: Moves) -> None
     moves.end(session)
     assert [row[1] for row in moves.mains(task)] == ["stopped"]
     assert moves.desk.task(task)["state"] == "idle"
+    detail = {"from_device": moves.short.id, "to_device": moves.room.id, "reason": "device_short", "cut": False}
+    assert [(row[2], row[3]) for row in audit_rows(moves.desk, "task.moved")] == [(task, detail)]
+    assert moves.desk.rows(
+        "SELECT session_id::text FROM hub.audit WHERE action = 'task.moved' AND task_id = %s", task
+    ) == [(session,)]
+    assert moves.desk.rows("SELECT moved_at IS NOT NULL FROM hub.task WHERE id = %s", task) == [(True,)]
     moves.prompt(task)
-    assert [row[1] for row in moves.mains(task)] == ["stopped", "requested"]
+    found = moves.mains(task)
+    assert [(row[1], row[2], row[3]) for row in found] == [
+        ("stopped", moves.short.id, None),
+        ("requested", moves.room.id, session),
+    ]
+    assert [row[3] for row in audit_rows(moves.desk, "task.moved")] == [detail]
+
+
+def test_without_a_stored_target_the_follow_up_names_the_move(moves: Moves) -> None:
+    """The mark was cleared by the timeout and the late `releasing` and end bring no prompt: there is no stored target
+    and no next session, so the end writes no row; the next follow-up places the new main session on a device with room
+    and writes `task.moved` with that device (the web shows the newest row of the task)."""
+    task, session = moves.task()
+    moves.make_short()
+    assert moves.run() == 1
+    moves.desk.hub.clock.advance(marks.RELEASE_TIMEOUT + marks.DELIVERY_WINDOW + 1)
+    moves.desk.online(moves.short, SHORT)
+    moves.desk.online(moves.room, ROOM)
+    moves.run()
+    assert not moves.mark(session).open
+    moves.answer(session, "releasing")
+    moves.end(session)
+    assert audit_rows(moves.desk, "task.moved") == []
+    moves.desk.online(moves.room, ROOM)
+    moves.prompt(task)
+    found = moves.mains(task)
+    assert [(row[1], row[2], row[3]) for row in found] == [
+        ("stopped", moves.short.id, None),
+        ("requested", moves.room.id, session),
+    ]
+    assert [row[3] for row in audit_rows(moves.desk, "task.moved")] == [
+        {"from_device": moves.short.id, "to_device": moves.room.id, "reason": "device_short", "cut": False}
+    ]
+    # a later follow-up of the same task is no move any more
+    moves.desk.hub.clock.advance(1)
+    moves.prompt(task)
+    assert len(audit_rows(moves.desk, "task.moved")) == 1
+
+
+def test_a_follow_up_that_finds_no_device_names_no_move_yet(moves: Moves) -> None:
+    """No stored target and no device online when the follow-up comes: the new main session waits for a device and no
+    `task.moved` is written for a placement that did not happen."""
+    task, session = moves.task()
+    moves.make_short()
+    assert moves.run() == 1
+    moves.desk.hub.clock.advance(marks.RELEASE_TIMEOUT + marks.DELIVERY_WINDOW + 1)
+    moves.desk.online(moves.short, SHORT)
+    moves.run()
+    moves.answer(session, "releasing")
+    moves.end(session)
+    moves.desk.offline(moves.room)
+    moves.desk.offline(moves.short)
+    moves.prompt(task)
+    found = moves.mains(task)
+    assert [(row[1], row[2], row[3]) for row in found] == [
+        ("stopped", moves.short.id, None),
+        ("requested", None, session),
+    ]
+    assert audit_rows(moves.desk, "task.moved") == []
+
+
+def test_ends_and_follow_ups_without_a_move_write_no_row(moves: Moves) -> None:
+    """A session the device stops with nothing pending creates no next session; a follow-up after it, and after a
+    person's stop, is placed as today and names no move."""
+    task, session = moves.task()
+    moves.desk.transition(session, "stopped")
+    assert [row[1] for row in moves.mains(task)] == ["stopped"]
+    moves.desk.hub.clock.advance(1)
+    moves.prompt(task)
+    found = moves.mains(task)
+    assert [(row[1], row[3]) for row in found] == [("stopped", None), ("requested", None)]
+    assert audit_rows(moves.desk, "task.moved") == []
 
 
 def test_a_follow_up_between_releasing_and_stopped_yields_exactly_one_next_session(moves: Moves) -> None:
