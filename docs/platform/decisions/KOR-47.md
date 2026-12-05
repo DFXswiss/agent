@@ -8,7 +8,9 @@ organization and workgroup, commit author, committer, co-authors and signature. 
 1. **GitHub signs no REST commit made with a user token.** From GitHub's documentation (ADR-078 "Pre-study"): only
    web-interface commits, `createCommitOnBranch` and bot commits of a GitHub App without custom author, committer
    or signature are signed by GitHub. `createCommitOnBranch` cannot set author or committer. The package therefore
-   offers `signing` `none` or `key` (own SSH key per identity), no "signed by GitHub".
+   offers `signing` `none` or `key` (own SSH key per identity), no "signed by GitHub". (Amended by
+   [ADR-681](../adr/681-github-app-company-identity.md), 2026-12-05: a company account that is a GitHub App takes
+   exactly the bot case - its commits carry no author, committer or signature and are signed by GitHub.)
 2. **Proof against the real service** is left to the operator: `scripts/probes/probe_github_identity.py` (never part
    of the gates) creates three commits without a ref in a test repository and prints GitHub's verification, the
    attribution and whether the commit ID matches the runner's own serialisation of the signed commit. Whether the
@@ -72,7 +74,9 @@ organization and workgroup, commit author, committer, co-authors and signature. 
 12. **A default whose record does not open holds the operation** (review M1): only a default the acting human may not
     use is skipped, so a workgroup set to a company account never falls back to a personal or the operator's account.
 13. **The pre-check compares the token's account with the record** (review M3): `GET /user` with the identity's token
-    must name the record's `user_id`, so a record cannot claim another GitHub account for the attribution.
+    must name the record's `user_id`, so a record cannot claim another GitHub account for the attribution. (For a
+    GitHub App record, ADR-681, it is `GET /app` with the App's JWT naming the record's `app_id`; an installation
+    token has no `/user`.)
 14. **Company accounts reach every device of the organization** (review M5): the readers of the organization's
     credential key are all its assigned member devices, for the operator's organization too. Documented in ADR-078
     §7; restricting the operator's account to platform devices needs the root-signed list of KOR-49.
