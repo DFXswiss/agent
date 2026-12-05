@@ -421,10 +421,11 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
       'provider (a closed set) – with its three marks (50, 75 and 100 % free)',
   },
   'src/ui/subscriptions/UsageOverview.tsx': {
-    count: 4,
+    count: 5,
     reason:
       'the three periods and the fixed columns, the subscriptions of one answer (the own ones, at most 40, and those ' +
-      'of others the user used) and the people who used one subscription in the span (ADR-103)',
+      'of others the user used), the people who used one subscription in the span (ADR-103) and the latest sessions ' +
+      'of one person (at most SESSIONS_SHOWN = 10, ADR-103 section 5; the agent tool lists every one)',
   },
 };
 
