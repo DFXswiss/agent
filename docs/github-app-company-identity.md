@@ -42,11 +42,12 @@ Developer settings → GitHub Apps → New GitHub App. The platform refuses an A
 The runner narrows every token to the permissions the operation needs and the installation grants: an App without
 Checks and Commit statuses read cannot read the checks of a private repository.
 
-The runner asks for Workflows write for every move of a branch by the App that brings a change under
-`.github/workflows/`: a commit or push, a new branch, a merge, a rebase and the merge of the base into a pull request's
-branch. Grant Workflows read and write when the repositories have workflow files that change on the base: otherwise
-merges and rebases that bring such a change are refused by GitHub, and the platform leaves the merge of the base into a
-pull request's branch to the task.
+The runner asks for Workflows write for a commit that changes a file under `.github/workflows/`, and for every move of
+a branch by the App that brings such a change, compared between the branch's old and new tip: a push, a new branch,
+`github.merge`, the forced move of `github.rebase` and the platform's merge of the base into a pull request's branch.
+It never asks for it for any other operation. Grant Workflows read and write when the repositories have workflow files
+that change on the base or in tasks: otherwise GitHub refuses those commits, pushes, new branches, merges and rebases,
+and the platform leaves the merge of the base into a pull request's branch to the task.
 
 **Organization permissions** and **Account permissions**: none. Subscribe to no events.
 

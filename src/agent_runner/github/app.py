@@ -38,10 +38,11 @@ never written, logged or passed on):
 operation it is opened for (`scope_of`: the operation's type and the `repo` of its parameters): every client of an
 operation is opened with it (`ops.identity_client`, `ops.actor_client`, `ops.client_of(..., operation=...)`), in the
 pre-check and in the executor alike, and the token is minted when the client is opened. A request of such a client to
-another repository than the scope's is refused by GitHub like any request the token does not reach. Every ref move of
-the App that brings a change under `.github/workflows/` widens the scope (`widened`, `EXTRA`, `ops.widened_client`):
-a commit or push, a new branch, `github.merge`, the forced move of `github.rebase` and the keeper's merge, each decided
-with `push.workflows_between`; `workflows: write` is never asked for a move without such a change.
+another repository than the scope's is refused by GitHub like any request the token does not reach. A commit whose
+tree changes `.github/workflows/` (`commit.touches_workflows`), and every ref move of the App that brings a change
+there, widen the scope by `workflows: write` (`widened`, `EXTRA`, `ops.widened_client`): a push, a new branch,
+`github.merge`, the forced move of `github.rebase` and the keeper's merge, each decided from the commits between the
+ref's old and new tip (`push.workflows_between`). `workflows: write` is never asked for anything else.
 """
 
 from __future__ import annotations
@@ -262,7 +263,7 @@ def may_write(granted: Mapping[str, Any]) -> bool:
 @dataclass(frozen=True)
 class Scope:
     """What the running operation needs of an App client: its type, its repository (`owner/name`) and the permissions
-    a commit widens it by (`workflows`)."""
+    a write that brings a change below `.github/workflows/` widens it by (`workflows`, `widened`)."""
 
     type: str | None
     repo: str | None
@@ -288,8 +289,8 @@ def scope_of(operation: Any) -> Scope:
 
 @contextmanager
 def widened(*names: str) -> Iterator[None]:
-    """Widen the scope of the clients opened in the block by `write` permissions (`workflows` for a commit that
-    changes `.github/workflows/`)."""
+    """Widen the scope of the clients opened in the block by `write` permissions (`workflows` for a commit or a ref
+    move that brings a change below `.github/workflows/`, module docstring)."""
     token = EXTRA.set(EXTRA.get() | frozenset(names))
     try:
         yield
