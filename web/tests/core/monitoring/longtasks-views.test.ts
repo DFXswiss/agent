@@ -21,6 +21,8 @@ describe('the contract', () => {
     expect(VIEW_NAMES).toEqual(contract.views);
     expect(FALLBACK).toBe(contract.fallback);
     expect(VIEW_PATTERNS).toEqual(contract.patterns);
+    // the order counts: a location without a tab is the first type of its screen
+    expect(Object.keys(VIEW_PATTERNS)).toEqual(Object.keys(contract.patterns));
     expect([...BUCKETS_MS]).toEqual(contract.buckets_ms);
     expect(BUCKETS_MS.length - 1).toBe(contract.limits.max_bucket);
     expect(MAX_COUNT).toBe(contract.limits.count);
@@ -32,12 +34,16 @@ describe('the contract', () => {
 describe('viewOf', () => {
   it.each([
     ['/', '', 'other'],
+    ['/app', '', 'other'],
     ['/login', '?next=x', 'login'],
     ['/invite', '', 'invite'],
     ['/recover', '', 'recover'],
     ['/connect', '', 'connect'],
     ['/security', '', 'security'],
     ['/settings', '', 'settings'],
+    ['/subscriptions', '', 'settings'],
+    ['/subscriptions/usage', '', 'settings'],
+    ['/subscriptions/elsewhere', '', 'other'],
     ['/notifications', '?tab=chat', 'notifications'],
     ['/community', '', 'community'],
     ['/platform/invites', '', 'platform-invites'],
@@ -56,20 +62,28 @@ describe('viewOf', () => {
     ['/o/org-1/github', '', 'github'],
     ['/o/org-1/audit', '', 'audit'],
     ['/o/org-1/monitoring', '', 'monitoring'],
-    ['/o/org-1/t/task-1', '', 'task.terminal'],
+    ['/o/org-1/monitoring/unassigned', '', 'monitoring.unassigned'],
+    ['/o/org-1/monitoring/elsewhere', '', 'other'],
+    // the plain link of a task opens the task, its tab "Details" (the owner's decision of 2026-12-02, ADR-105 addendum)
+    ['/o/org-1/t/task-1', '', 'task.details'],
+    ['/o/org-1/t/task-1', '?tab=terminal', 'task.terminal'],
+    ['/o/org-1/t/task-1', '?tab=details', 'task.details'],
     ['/o/org-1/t/task-1', '?tab=chat', 'task.chat'],
     ['/o/org-1/t/task-1', '?tab=sessions', 'task.sessions'],
     ['/o/org-1/t/task-1', '?tab=pulls', 'task.pulls'],
     ['/o/org-1/t/task-1', '?tab=operations', 'task.operations'],
+    ['/o/org-1/t/task-1', '?tab=consumption', 'task.consumption'],
     ['/o/org-1/t/task-1', '?tab=charges', 'task.charges'],
     ['/o/org-1/t/task-1', '?tab=whiteboard', 'task.whiteboard'],
     ['/o/org-1/t/task-1', '?tab=audit', 'task.audit'],
-    ['/o/org-1/t/task-1', '?tab=nope', 'task.terminal'],
-    ['/o/org-1/s/sess-1', '', 'session.terminal'],
+    ['/o/org-1/t/task-1', '?tab=nope', 'task.details'],
+    ['/o/org-1/s/sess-1', '', 'session.chat'],
     ['/o/org-1/s/sess-1', '?tab=chat', 'session.chat'],
     ['/o/org-1/s/sess-1', '?x=1&tab=children', 'session.children'],
     ['/o/org-1/s/sess-1', '?tab=browser', 'session.browser'],
-    ['/o/org-1/s/sess-1', '?tab=nope', 'session.terminal'],
+    ['/o/org-1/s/sess-1', '?tab=nope', 'session.chat'],
+    // the former session tab of the terminal recording (KONZEPT E-46): an old link opens the chat
+    ['/o/org-1/s/sess-1', '?tab=terminal', 'session.chat'],
     ['/nowhere', '', 'other'],
     ['/o/org-1/t', '', 'other'],
     ['/o/org-1/t/task-1/extra', '', 'other'],

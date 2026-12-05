@@ -2,6 +2,10 @@
 
 Status: Accepted (2026-11-25)
 
+- [KONZEPT](../KONZEPT.md): [E-30](../KONZEPT.md#e-30), [E-31](../KONZEPT.md#e-31), [E-07](../KONZEPT.md#e-07), [E-04](../KONZEPT.md#e-04)
+- Deviates from DESIGN.md: no
+- Summary: Every Claude subscription logged in centrally: several `claude_subscription` records per user (primary = own sessions), login and renewal by the platform device, measurement per record, use per subscription (default measure only; organizations or the operator pool, trusted from the sealed body only), moving off the token files
+
 ## Context
 - Rule [E-31](../KONZEPT.md#e-31): every Claude subscription of a user is logged in on the platform, nothing runs on a
   computer of the user. [E-30](../KONZEPT.md#e-30) (KOR-68) shows the remaining quota of all of a user's subscriptions;
@@ -118,7 +122,7 @@ in centrally (`use.pool`) and then deletes that account's file, so no account si
 would count its own bound sessions). A session bound to a deleted file moves in place to another usable pool entry at
 its next renewal (2 s; no restart of the session, no new prompt). With no file left, the operator removes the
 variable; the daemon restart keeps every session (bindings are stored, the guests keep running). Then the process on
-the operator's computer that renews and copies the files is switched off.
+the operator's computer that renews and copies the files is switched off. Until then: Contradicts [E-50](../KONZEPT.md#e-50) (everything stored centrally), open in [KONZEPT part D](../KONZEPT.md#d-offen).
 
 ## Consequences
 - The hub additionally sees how many subscriptions a user holds, which is primary, the time and device of each

@@ -1,0 +1,411 @@
+"""U-RUN-quota (SUB-NEED, 2026-12-01: a subscription is never "not readable"): the measuring device names what a
+subscription needs before it can be measured again - the cause and what stops the platform -, sends it with every
+reading to a hub that announces `subscriptions.api >= 4`, logs a subscription with a mailbox in again by itself before
+its token ends or once it is refused (in the background, one login per record), hands a check for humans to the owner,
+tries again later, and keeps since when each record cannot be measured for the monitoring."""
+
+from __future__ import annotations
+
+import asyncio
+from collections.abc import Awaitable, Callable
+from typing import Any
+
+import pytest
+
+from agent_runner.credentials import cache
+from agent_runner.credentials.cache import CredentialUnavailable
+from agent_runner.credentials.subscriptions import Subscription
+from agent_runner.login import unattended
+from agent_runner.quota import need
+from agent_runner.quota.further import RETRY_S, FurtherPoller
+from agent_runner.quota.need import Facts, Need, Watch
+from agent_runner.quota.subscription import SubscriptionPoller
+from agent_runner.sessions.records import time_text
+
+from ..credentials.subscription_kit import SubscriptionHub
+from ..model.kit import ALICE, TOKEN, Env, model_env, store_record
+from .double import USAGE_PATH, UsageDouble
+from .test_further import NOW, quota_items
+
+DESIRED = {"quota_poll_owners": [ALICE], "subscriptions": {"api": need.API}}
+MAILBOX = {
+    "imap_host": "imap.example.test",
+    "imap_port": 993,
+    "imap_user": "team@example.test",
+    "imap_password": "mailbox-password",
+    "email": "team@example.test",
+}
+Body = Callable[[Env, SubscriptionHub, UsageDouble], Awaitable[None]]
+
+
+def run(dsn: str, body: Body) -> None:
+    async def main() -> None:
+        async with model_env(dsn) as env:
+            hub = SubscriptionHub(env.hub).install()
+            with UsageDouble(TOKEN) as double:
+                await body(env, hub, double)
+
+    asyncio.run(main())
+
+
+def login_token(expires: float, **extra: Any) -> dict[str, Any]:
+    """A `login_token` of the owner's agent tool: no refresh token, the platform cannot renew it with one."""
+    return {"token": TOKEN, "expires_at": time_text(expires), "email": None, "kind": "login_token", **extra}
+
+
+class Logins:
+    """The platform's own login (`FurtherPoller.login`): records what it was asked and answers `outcomes` in turn."""
+
+    def __init__(self, *outcomes: str) -> None:
+        self.outcomes = list(outcomes)
+        self.asked: list[str] = []
+        self.gate = asyncio.Event()
+        self.gate.set()
+
+    async def __call__(self, context: Any, item: Subscription) -> str:
+        self.asked.append(item.id)
+        await self.gate.wait()
+        outcome = self.outcomes.pop(0)
+        if outcome == "boom":
+            raise RuntimeError("login broke")
+        return outcome
+
+
+def poller(env: Env, double: UsageDouble, logins: Logins) -> FurtherPoller:
+    polls = FurtherPoller(context=env.context, url=double.url + USAGE_PATH)
+    polls.login = logins
+    return polls
+
+
+async def settled(polls: FurtherPoller) -> None:
+    for _version, task in list(polls.logins.values()):
+        await asyncio.wait([task])
+
+
+def needs(items: list[dict[str, Any]]) -> list[tuple[str, Any]]:
+    return [("windows" if "windows" in item else "unavailable", item.get("need")) for item in items]
+
+
+# --- the judgement --------------------------------------------------------------------------------------------------
+
+
+def test_the_cause_follows_the_token_and_what_the_endpoint_said() -> None:
+    end = NOW + 3600
+    plain = need.facts({"token": "t", "kind": "setup_token", "email": None})
+    assert plain == Facts(token=True, expires=None, renewable=False, relogin=False, mailbox=False)
+    assert need.cause(plain, NOW, refused=False) is None
+    assert need.cause(plain, NOW, refused=True) == "token_refused"
+    short = need.facts(login_token(end, mailbox=MAILBOX))
+    assert (short.expires, short.mailbox) == (end, True)
+    assert need.cause(short, end - need.EXPIRING_S - 1, refused=False) is None
+    assert need.cause(short, end - need.EXPIRING_S, refused=False) == "token_expiring"
+    assert need.cause(short, end, refused=False) == "token_expired"
+    assert need.cause(short, end, refused=True) == "token_expired"
+    assert need.cause(short, NOW, refused=True) == "token_refused"
+    full = need.facts({**login_token(end), "kind": "oauth_login", "refresh_token": "r"})
+    assert full.renewable
+    assert need.cause(full, end + 1, refused=False) is None  # renewed with the refresh token before
+    assert need.cause(full, NOW, refused=True) == "renewal_failed"
+    refused = need.facts({"email": None, "kind": "oauth_login", "relogin": "renewal_refused", "mailbox": {"x": 1}})
+    assert (refused.token, refused.relogin, refused.mailbox) == (False, True, False)
+    assert need.cause(refused, NOW, refused=False) == "renewal_failed"
+    out = need.facts({"email": None, "kind": "oauth_login"})
+    assert need.cause(out, NOW, refused=False) is None  # logged out by its owner: the owner decides
+    broken = need.facts({**login_token(end), "expires_at": "soon"})
+    assert broken.expires is None
+
+
+def test_the_blocker_says_what_stops_the_platform() -> None:
+    gone = need.facts(login_token(NOW - 1))
+    assert need.judge(gone, NOW, refused=False, mailbox=False, failed=None) == Need("token_expired", "mailbox_missing")
+    assert need.judge(gone, NOW, refused=False, mailbox=True, failed=None) == Need("token_expired", None)
+    assert need.judge(gone, NOW, refused=False, mailbox=True, failed="human_check") == Need(
+        "token_expired", "human_check"
+    )
+    assert need.judge_primary(gone, NOW, refused=False) == Need("token_expired", "manual")
+    fine = need.facts(login_token(NOW + 86_400))
+    assert need.judge(fine, NOW, refused=False, mailbox=False, failed=None) is None
+    assert need.judge_primary(fine, NOW, refused=False) is None
+    assert Need("token_refused", None).body() == {"cause": "token_refused", "blocker": None}
+    assert need.api(DESIRED)
+    for desired in (None, {}, {"subscriptions": {"api": 3}}, {"subscriptions": {"api": True}}, {"subscriptions": 4}):
+        assert not need.api(desired)
+
+
+def test_the_watch_keeps_since_when_a_record_cannot_be_measured() -> None:
+    class Context:
+        pass
+
+    context = Context()
+    assert need.unmeasurable(context) == []
+    further, primary = need.watch_for(context, "further"), need.watch_for(context, "primary")
+    assert need.watch_for(context, "further") is further
+    check, manual = Need("token_expired", "human_check"), Need("token_refused", "manual")
+    further.mark("b", check, NOW, measured=False)
+    further.mark("b", check, NOW + 60, measured=False)  # since stays
+    further.mark("c", None, NOW, measured=False)  # nothing needed: not watched
+    primary.mark("a", manual, NOW + 30, measured=False)
+    assert need.unmeasurable(context) == [("a", NOW + 30, manual), ("b", NOW, check)]
+    further.mark("b", check, NOW + 90, measured=True)  # measured again
+    assert need.unmeasurable(context) == [("a", NOW + 30, manual)]
+    primary.keep(set())
+    assert need.unmeasurable(context) == []
+    assert Watch({}).since == {}
+
+
+# --- the measuring device -------------------------------------------------------------------------------------------
+
+
+def test_a_token_that_ends_soon_without_mailbox_asks_its_owner_before_it_ends(store_dsn: str) -> None:
+    async def body(env: Env, hub: SubscriptionHub, double: UsageDouble) -> None:
+        end = NOW + need.EXPIRING_S + 1000
+        record = hub.add(login_token(end), owner=ALICE)
+        logins = Logins()
+        polls = poller(env, double, logins)
+        await polls.tick(DESIRED, NOW)  # not due yet: measured, nothing needed
+        await polls.tick(DESIRED, end - need.EXPIRING_S)  # within the window: the owner is asked, still measurable
+        assert needs(await quota_items(env)) == [
+            ("windows", None),
+            ("windows", {"cause": "token_expiring", "blocker": "mailbox_missing"}),
+        ]
+        assert logins.asked == []  # no mailbox: the platform cannot sign in itself
+        assert need.unmeasurable(env.context) == []  # still measured
+        assert f"need id={record} cause=token_expiring blocker=mailbox_missing" in env.log()
+        # an older hub hears nothing of it
+        await polls.tick({**DESIRED, "subscriptions": {"api": 3}}, end - need.EXPIRING_S + 900)
+        assert "need" not in (await quota_items(env))[-1]
+
+    run(store_dsn, body)
+
+
+def test_a_refused_token_with_a_mailbox_is_logged_in_again_and_a_check_for_humans_goes_to_the_owner(
+    store_dsn: str,
+) -> None:
+    async def body(env: Env, hub: SubscriptionHub, double: UsageDouble) -> None:
+        record = hub.add(login_token(NOW - 60, mailbox=MAILBOX), owner=ALICE)
+        logins = Logins(unattended.HUMAN_CHECK, unattended.HUMAN_CHECK, unattended.RENEWED)
+        polls = poller(env, double, logins)
+        double.queue(USAGE_PATH, 401, {"error": {"type": "authentication_error"}})
+        await polls.tick(DESIRED, NOW)
+        # the token has ended: the platform logs it in itself (nobody asked yet), the login starts at once
+        assert needs(await quota_items(env)) == [("unavailable", {"cause": "token_expired", "blocker": None})]
+        assert logins.asked == [record]
+        await settled(polls)
+        # the login stopped at a check for humans: measured again at once, the owner is asked
+        double.queue(USAGE_PATH, 401, {})
+        await polls.tick(DESIRED, NOW + 30)
+        assert needs(await quota_items(env))[-1] == (
+            "unavailable",
+            {"cause": "token_expired", "blocker": "human_check"},
+        )
+        assert f"own_login_failed id={record} blocker=human_check" in env.log()
+        assert [(entry[0], entry[1]) for entry in need.unmeasurable(env.context)] == [(record, NOW)]
+        # not tried again before its time; then once more - still the check, the owner stays asked
+        retry = NOW + 30 + RETRY_S[unattended.HUMAN_CHECK]
+        await polls.tick(DESIRED, retry - 1)
+        assert logins.asked == [record]
+        await polls.tick(DESIRED, retry)
+        await settled(polls)
+        assert logins.asked == [record, record]
+        double.queue(USAGE_PATH, 401, {})
+        later = retry + 30
+        await polls.tick(DESIRED, later)
+        assert needs(await quota_items(env))[-1] == (
+            "unavailable",
+            {"cause": "token_expired", "blocker": "human_check"},
+        )
+        # the owner passed the check with an own login: a new version, measured, nothing needed any more
+        hub.add(login_token(later + 86_400, mailbox=MAILBOX), owner=ALICE, version=2, record_id=record)
+        polls.listed.clear()
+        await polls.tick(DESIRED, later + 30)
+        assert needs(await quota_items(env))[-1] == ("windows", None)
+        assert need.unmeasurable(env.context) == []
+        assert polls.blocker(hub_item(hub, record)) is None
+
+    run(store_dsn, body)
+
+
+def hub_item(hub: SubscriptionHub, record: str) -> Subscription:
+    served = hub.served[record]
+    return Subscription(record, served.owner_id, False, int(served.record["header"]["version"]), served.record)
+
+
+def test_a_record_that_must_log_in_again_is_reported_and_renewed_by_the_platform(store_dsn: str) -> None:
+    async def body(env: Env, hub: SubscriptionHub, double: UsageDouble) -> None:
+        refused = {"email": None, "kind": "oauth_login", "relogin": "renewal_refused", "mailbox": MAILBOX}
+        record = hub.add(refused, owner=ALICE)
+        logins = Logins(unattended.LOGIN_FAILED)
+        logins.gate.clear()
+        polls = poller(env, double, logins)
+        await polls.tick(DESIRED, NOW)
+        assert needs(await quota_items(env)) == [("unavailable", {"cause": "renewal_failed", "blocker": None})]
+        assert f"need_reported id={record} cause=renewal_failed blocker=None" in env.log()
+        await polls.tick(DESIRED, NOW + 30)  # the login still runs: no second one, nothing new to report
+        assert (logins.asked, len(await quota_items(env))) == ([record], 1)
+        logins.gate.set()
+        await settled(polls)
+        await polls.tick(DESIRED, NOW + 60)
+        assert needs(await quota_items(env))[-1] == (
+            "unavailable",
+            {"cause": "renewal_failed", "blocker": "login_failed"},
+        )
+        assert double.requests == []  # a record without token is never sent to the usage endpoint
+        # a record logged out by its owner needs nothing and is never logged in by the platform
+        out = hub.add({"email": None, "kind": "oauth_login", "mailbox": MAILBOX}, owner=ALICE)
+        polls.listed.clear()
+        await polls.tick(DESIRED, NOW + 90)
+        assert out not in logins.asked
+        assert [item for item in await quota_items(env) if item["subscription_id"] == out] == []
+
+    run(store_dsn, body)
+
+
+def test_a_broken_or_cancelled_login_counts_as_failed_and_stops_with_the_daemon(store_dsn: str) -> None:
+    async def body(env: Env, hub: SubscriptionHub, double: UsageDouble) -> None:
+        record = hub.add(login_token(NOW - 1, mailbox=MAILBOX), owner=ALICE)
+        logins = Logins("boom", unattended.RENEWED)
+        polls = poller(env, double, logins)
+        double.queue(USAGE_PATH, 401, {})
+        await polls.tick(DESIRED, NOW)
+        await settled(polls)
+        double.queue(USAGE_PATH, 401, {})
+        await polls.tick(DESIRED, NOW + 30)
+        assert polls.failed[record][1] == unattended.LOGIN_FAILED
+        # the next try is cancelled: the owner leaves the list, then the daemon stops
+        logins.gate.clear()
+        await polls.tick(DESIRED, NOW + 30 + RETRY_S[unattended.LOGIN_FAILED])
+        [(_version, task)] = polls.logins.values()
+        await polls.tick({**DESIRED, "quota_poll_owners": []}, NOW + 40 + RETRY_S[unattended.LOGIN_FAILED])
+        await asyncio.wait([task])
+        assert task.cancelled()
+        assert polls.logins == {}
+        # back on the list (its failure forgotten) with a second record: both log in, until the daemon stops
+        second = hub.add(login_token(NOW - 1, mailbox=MAILBOX), owner=ALICE)
+        polls.listed.clear()
+        await polls.tick(DESIRED, NOW + 100_000)
+        assert sorted(polls.logins) == sorted([record, second])
+        await polls.stop()
+        assert all(task.cancelled() for _version, task in polls.logins.values())
+
+    run(store_dsn, body)
+
+
+def test_a_cancelled_login_that_was_harvested_is_a_failure(store_dsn: str) -> None:
+    async def body(env: Env, hub: SubscriptionHub, double: UsageDouble) -> None:
+        record = hub.add(login_token(NOW - 1, mailbox=MAILBOX), owner=ALICE)
+        logins = Logins(unattended.RENEWED)
+        logins.gate.clear()
+        polls = poller(env, double, logins)
+        double.queue(USAGE_PATH, 401, {})
+        await polls.tick(DESIRED, NOW)
+        [(_version, task)] = polls.logins.values()
+        task.cancel()
+        await asyncio.wait([task])
+        double.queue(USAGE_PATH, 401, {})
+        await polls.tick(DESIRED, NOW + 30)
+        assert polls.failed[record][1] == unattended.LOGIN_FAILED
+
+    run(store_dsn, body)
+
+
+def test_the_primary_record_needs_its_owner_and_is_watched(store_dsn: str, monkeypatch: pytest.MonkeyPatch) -> None:
+    async def body(env: Env, hub: SubscriptionHub, double: UsageDouble) -> None:
+        end = NOW + need.EXPIRING_S - 60
+        store_record(env, "claude_subscription", login_token(end))
+        await cache.fetch(env.context, ALICE, "claude_subscription")
+        primary = SubscriptionPoller(context=env.context, url=double.url + USAGE_PATH)
+        await primary.tick(DESIRED, NOW - 1000)  # far from its end: nothing needed
+        await primary.tick(DESIRED, NOW)  # ends within the window: its owner is asked, still measured
+        double.queue(USAGE_PATH, 401, {})
+        await primary.tick(DESIRED, NOW + 900)
+        items = [item for item in await quota_items(env) if "subscription_id" not in item]
+        assert needs(items) == [
+            ("windows", None),
+            ("windows", {"cause": "token_expiring", "blocker": "manual"}),
+            ("unavailable", {"cause": "token_refused", "blocker": "manual"}),
+        ]
+        [(record, since, wanted)] = need.unmeasurable(env.context)
+        assert (since, wanted) == (NOW + 900, Need("token_refused", "manual"))
+        assert record == primary.facts[ALICE][1]
+        assert f"need owner={ALICE} cause=token_refused blocker=manual" in env.log()
+        # the owner leaves the list: forgotten, also by the watch
+        await primary.tick({**DESIRED, "quota_poll_owners": []}, NOW + 1000)
+        assert (primary.facts, need.unmeasurable(env.context)) == ({}, [])
+        # an older hub hears nothing of it; a record that does not open names nothing
+        await primary.tick({"quota_poll_owners": [ALICE]}, NOW + 2000)
+        assert "need" not in (await quota_items(env))[-1]
+        assert await primary.facts_of(ALICE, 99) is not None
+
+        class Unopenable:
+            """`cache.opened` of a record that does not open."""
+
+            def __init__(self, *_args: Any) -> None:
+                self.args = _args
+
+            async def __aenter__(self) -> dict[str, Any]:
+                raise CredentialUnavailable("invalid")
+
+            async def __aexit__(self, *_args: object) -> None:
+                return None
+
+        monkeypatch.setattr(cache, "opened", Unopenable)
+        primary.facts.clear()
+        primary.desired = DESIRED
+        assert await primary.with_need(ALICE, 2, {"x": 1}, NOW, refused=True) == {"x": 1}
+        async with env.pool.connection() as conn:
+            await conn.execute("DELETE FROM runner.credential_cache WHERE owner_id = %s", (ALICE,))
+        assert await primary.facts_of(ALICE, 1) is None
+
+    run(store_dsn, body)
+
+
+def test_a_renewed_own_login_clears_the_blocker_and_measures_at_once(store_dsn: str) -> None:
+    async def body(env: Env, hub: SubscriptionHub, double: UsageDouble) -> None:
+        record = hub.add(login_token(NOW - 1, mailbox=MAILBOX), owner=ALICE)
+        polls = poller(env, double, Logins(unattended.RENEWED))
+        polls.failed[record] = (0, unattended.HUMAN_CHECK, NOW)  # of an older version
+        double.queue(USAGE_PATH, 401, {})
+        await polls.tick(DESIRED, NOW)
+        await settled(polls)
+        await polls.tick(DESIRED, NOW + 30)
+        assert record not in polls.failed
+        assert polls.records[record].next_at == NOW + 30 + 900  # measured again at once (the next poll is due later)
+
+    run(store_dsn, body)
+
+
+def test_a_record_that_does_not_open_needs_nothing_and_a_single_mailbox_counts(
+    store_dsn: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    async def body(env: Env, hub: SubscriptionHub, double: UsageDouble) -> None:
+        record = hub.add(login_token(NOW - 1), owner=ALICE)
+        polls = poller(env, double, Logins(unattended.HUMAN_CHECK))
+        found = hub_item(hub, record)
+        assert await polls.need_of(found, NOW, refused=False) == Need("token_expired", "mailbox_missing")
+        # the owner's single mailbox: the platform can sign in, read once per version and poll interval
+        calls: list[str] = []
+
+        async def single(context: Any, item: Subscription) -> object:
+            calls.append(item.id)
+            return object()
+
+        monkeypatch.setattr(unattended, "mailbox_of", single)
+        polls.mailboxes.clear()
+        assert await polls.need_of(found, NOW, refused=False) == Need("token_expired", None)
+        assert await polls.need_of(found, NOW + 1, refused=False) == Need("token_expired", None)
+        assert calls == [record]
+
+        async def unopenable(context: Any, item: Subscription) -> object:
+            raise CredentialUnavailable("invalid")
+
+        monkeypatch.setattr(unattended, "mailbox_of", unopenable)
+        assert not await polls.can_sign_in(found, NOW + 10_000)
+        # a record that does not open is judged by nobody
+        polls.facts.clear()
+        stale = Subscription(record, ALICE, False, found.version, {**found.record, "ct": "AAAA"})
+        assert await polls.facts_of(stale) is None
+        assert await polls.need_of(stale, NOW, refused=False) is None
+        await polls.attend(stale, NOW)
+        assert polls.logins == {}
+
+    run(store_dsn, body)

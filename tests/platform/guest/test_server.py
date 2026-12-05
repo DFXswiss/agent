@@ -20,10 +20,11 @@ from typing import Any
 
 import pytest
 
+import agent_guest
 from agent_guest import config as config_module
-from agent_guest import registry
+from agent_guest import registry, scanner
 from agent_guest import server as server_module
-from agent_guest.apisock import ApiClient
+from agent_guest.apisock import ApiClient, ApiSockError
 from agent_guest.config import DEFAULTS, ConfigError, GuestConfig, load_config
 from agent_guest.routing import (
     BodyReader,
@@ -55,7 +56,7 @@ def get(port: int, method: str, target: str, body: bytes | None = None, headers:
 
 def test_health_through_the_control_process(api_port: int, api_server: ApiHttpServer) -> None:
     status, headers, body = get(api_port, "GET", "/v1/health")
-    assert (status, json.loads(body)) == (200, {"state": "ok", "guest_version": "0.13.0"})
+    assert (status, json.loads(body)) == (200, {"state": "ok", "guest_version": agent_guest.__version__})
     assert headers["Content-Type"] == "application/json"
     assert api_server.server_address[0] == "127.0.0.1"
 
@@ -124,6 +125,35 @@ def chunked_close(context: Any, request: Request) -> Response:
     return Response(body=iter([b"x"]), content_type="text/plain")
 
 
+class ClosableBody:
+    """A streamed body with ``close()`` that records the threads that closed it."""
+
+    def __init__(self) -> None:
+        self.closed_by: list[str] = []
+        self.done = threading.Event()
+
+    def __iter__(self) -> Iterator[bytes]:
+        return iter([b"one", b"two"])
+
+    def close(self) -> None:
+        self.closed_by.append(threading.current_thread().name)
+        self.done.set()
+
+
+SENT_BODY = ClosableBody()
+LATE_BODY = ClosableBody()
+
+
+def closable(context: Any, request: Request) -> Response:
+    return Response(body=SENT_BODY, content_type="text/plain")
+
+
+def blocked_closable(context: Any, request: Request) -> Response:
+    """Like ``blocked``, but its late answer is a body with ``close()``."""
+    RELEASE.wait(30)
+    return Response(body=LATE_BODY, content_type="text/plain")
+
+
 TEST_ROUTES = [
     Route("GET", "/slow", slow, body="none"),
     Route("GET", "/slow-allowed", slow, body="none", timeout=3),
@@ -135,6 +165,8 @@ TEST_ROUTES = [
     Route("POST", "/raw", raw, body="raw", max_body=10),
     Route("GET", "/chunked", chunked, body="none"),
     Route("POST", "/chunked", chunked_close, body="raw"),
+    Route("GET", "/closable", closable, body="none"),
+    Route("GET", "/blocked-closable", blocked_closable, body="none"),
 ]
 
 
@@ -168,6 +200,26 @@ def test_handler_timeout(lab_port: int) -> None:
     assert headers["Connection"] == "close"
 
 
+def test_a_sent_body_is_closed_once_by_the_connection(lab_port: int) -> None:
+    status, _, body = get(lab_port, "GET", "/closable")
+    assert (status, body) == (200, b"onetwo")
+    assert SENT_BODY.done.wait(10)
+    assert len(SENT_BODY.closed_by) == 1
+    assert SENT_BODY.closed_by[0] != "agent-guest-handler"
+
+
+def test_a_late_body_of_a_timed_out_handler_is_closed_in_the_handler(lab_port: int) -> None:
+    RELEASE.clear()
+    try:
+        status, _, body = get(lab_port, "GET", "/blocked-closable")
+        assert not LATE_BODY.done.is_set()
+    finally:
+        RELEASE.set()
+    assert (status, json.loads(body)) == (503, {"error": "unavailable"})
+    assert LATE_BODY.done.wait(10)
+    assert LATE_BODY.closed_by == ["agent-guest-handler"]
+
+
 def test_route_timeout_overrides_the_default(lab_port: int) -> None:
     status, _, body = get(lab_port, "GET", "/slow-allowed")
     assert (status, json.loads(body)) == (200, {"late": True})
@@ -195,6 +247,87 @@ def test_handler_slots_are_bounded(
     finally:
         server.shutdown()
         server.server_close()
+
+
+def stalled_control(path: str) -> tuple[socket.socket, threading.Event, list[threading.Thread]]:
+    """A control process that takes every request and answers none (a runner that does not answer its reads); its
+    threads are returned for the test to join."""
+    listener = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+    listener.bind(path)
+    listener.listen(128)
+    listener.settimeout(0.1)
+    done = threading.Event()
+    threads: list[threading.Thread] = []
+
+    def hold(connection: socket.socket) -> None:
+        with connection:
+            done.wait(30)
+
+    def accept() -> None:
+        while not done.is_set():
+            try:
+                connection, _ = listener.accept()
+            except TimeoutError:
+                continue
+            holder = threading.Thread(target=hold, args=(connection,), daemon=True)
+            threads.append(holder)
+            holder.start()
+
+    acceptor = threading.Thread(target=accept, daemon=True)
+    threads.append(acceptor)
+    acceptor.start()
+    return listener, done, threads
+
+
+def waits_for_the_runner(context: Any, request: Request) -> Response:
+    """A tool call that waits for the runner's answer (`mcp.forward_query`)."""
+    try:
+        context.control.pending_wait("p", "0193000a-0000-7000-8000-000000000001", 20.0)
+    except ApiSockError as error:
+        return json_response({"error": error.code}, 503)
+    return json_response({})
+
+
+def test_calls_waiting_for_a_slow_runner_leave_handlers_for_the_handshake(
+    guest_config: GuestConfig, short_tmp: Path
+) -> None:
+    """HOT-42, one workgroup VM on 1 December: the runner answered the reads slowly, every one of the 64 handlers of the
+    VM's API process waited for it, and the starting agent's `initialize`/`tools/list` got `503` - `tools_ready`
+    minutes late at a load of 40 %. The handlers are now measured on the VM (`capacity`, no fixed number): 100 calls
+    that wait for the runner all keep waiting - none is refused - and a request that never waits is answered."""
+    control_path = str(short_tmp / "stall.sock")
+    listener, done, control_threads = stalled_control(control_path)
+    server = create_server(replace(guest_config, api_port=0, api_socket=control_path))
+    server.router = Router([Route("GET", "/wait", waits_for_the_runner, body="none", timeout=30), *TEST_ROUTES])
+    thread = threading.Thread(target=server.serve_forever, args=(0.05,), daemon=True)
+    thread.start()
+    port = server.server_address[1]
+    answers: list[int] = []
+    callers = [
+        threading.Thread(target=lambda: answers.append(get(port, "GET", "/wait")[0]), daemon=True) for _ in range(100)
+    ]
+    try:
+        for caller in callers:
+            caller.start()
+        time.sleep(3)  # long before a waiting call gives up (20 s): before HOT-42 the calls beyond 64 had a 503 now
+        status, _, body = get(port, "GET", "/chunked")  # what an MCP handshake is: no wait for the runner
+        assert status == 200, body
+        assert answers == []  # every call still waits for the runner, none was refused
+        assert server.handlers >= 512  # twice the least number of connections of any VM (`capacity.CONNECTION_FLOOR`)
+    finally:
+        done.set()
+        for caller in callers:
+            caller.join(15)
+        for control_thread in list(control_threads):
+            control_thread.join(15)
+        listener.close()
+        server.shutdown()
+        server.server_close()
+        thread.join(15)
+        server.context.control.close()
+        deadline = time.monotonic() + 10  # the handler threads end with their (now answered) calls
+        while any(t.name == "agent-guest-handler" for t in threading.enumerate()) and time.monotonic() < deadline:
+            time.sleep(0.05)
 
 
 def test_connections_are_bounded(
@@ -298,6 +431,9 @@ def test_routing_helpers() -> None:
     body = error_response(HttpError("not_found", detail=["/a"] * 40)).body
     assert isinstance(body, bytes)
     assert json.loads(body)["detail"]["pointers"] == ["/a"] * 32
+    named = error_response(HttpError("unavailable", detail=["/b"], cause="enospc")).body
+    assert isinstance(named, bytes)
+    assert json.loads(named)["detail"] == {"pointers": ["/b"], "cause": "enospc"}
 
 
 def test_api_main_runs_until_sigterm(guest_env: dict[str, str], monkeypatch: pytest.MonkeyPatch) -> None:
@@ -468,8 +604,11 @@ def test_config_defaults(monkeypatch: pytest.MonkeyPatch) -> None:
     assert config.tools_seconds == 25
     assert (config.orch_socket, config.orch_group) == ("/run/agent-guest/orch.sock", "agent-orch")
     assert config.orch_mcp_socket == "/run/agent-orch/mcp.sock"
+    assert config.reconcile_seconds == 300 == scanner.RECONCILE_SECONDS
     assert load_config({}) == config
     assert load_config({"AGENT_GUEST_TOOLS_SECONDS": "30"}).tools_seconds == 30
+    assert load_config({"AGENT_GUEST_RECONCILE_SECONDS": "5"}).reconcile_seconds == 5
+    assert load_config({"AGENT_GUEST_RECONCILE_SECONDS": "86400"}).reconcile_seconds == 86400
 
 
 @pytest.mark.parametrize(
@@ -488,6 +627,11 @@ def test_config_defaults(monkeypatch: pytest.MonkeyPatch) -> None:
         ("TOOLS_SECONDS", "31"),
         ("TOOLS_SECONDS", "07"),
         ("TOOLS_SECONDS", "1.5"),
+        ("RECONCILE_SECONDS", "4"),
+        ("RECONCILE_SECONDS", "86401"),
+        ("RECONCILE_SECONDS", "0300"),
+        ("RECONCILE_SECONDS", "1.5"),
+        ("RECONCILE_SECONDS", ""),
     ],
 )
 def test_config_refusals(name: str, value: str) -> None:

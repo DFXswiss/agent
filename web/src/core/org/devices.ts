@@ -4,8 +4,9 @@
 // The list is the verified log's: every active device member of the org (newest first) with its kind (platform
 // devices carry the `platform_seq` of their certification), its assigned workgroups and – for platform devices – whether
 // the verified platform log still certifies it. The hub's device list (`GET /v1/orgs/{org}/devices`) only adds what the
-// hub may know in plaintext: presence, last seen, agent version and capacity (`capacity_low`, 03-api.md section
-// 4.6.2); a device the hub lists but the log does not know is not shown. The hub's list is read page by page
+// hub may know in plaintext: presence, last seen, agent version, capacity (`capacity_low`, 03-api.md section
+// 4.6.2) and the hardware name the device's runner proposed (`name_hint`, `name-hint.ts`); a device the hub lists but
+// the log does not know is not shown. The hub's list is read page by page
 // (`pages.ts`); while older pages are not read the rows end with the last device they name (`listedRows`). Labels come from the newest verified
 // `device.profile` event of each device (org scope, `ref` = device, written by an admin).
 //
@@ -51,6 +52,7 @@ import {
 } from './batch';
 import { type Capacity, count, isCapacity } from './capacity';
 import { workgroupOrder } from './members';
+import { withNameHint } from './name-hint';
 import { LIMIT, LIMIT_MAX, type ListPage, readHubPage } from './pages';
 
 export const DEVICE_PROFILE = 'device.profile';
@@ -80,15 +82,20 @@ export const DETAIL_FIELDS = [
   'sessions_active',
   'sessions_per_vm',
   'vms_max',
+  // the stock of dedicated Macs of the device (ADR-325 section 9), only when it has one
+  'macs_total',
+  'macs_free',
+  'macs_assigned',
+  'macs_erasing',
 ] as const;
 export type DetailField = (typeof DETAIL_FIELDS)[number];
 
-/** `[field, value]` of every reported detail (malformed values are left out). */
+/** `[field, value]` of every reported detail (malformed values are left out); the cores only while there is no CPU bar
+ *  (`cpuUse`), which names them (one presentation per piece of information, 06-web.md section 12.3b). */
 export function capacityDetails(capacity: Capacity): [DetailField, number][] {
   const record = capacity as unknown as Record<string, unknown>;
-  return DETAIL_FIELDS.flatMap((field): [DetailField, number][] =>
-    count(record[field]) ? [[field, record[field]]] : [],
-  );
+  const shown = cpuUse(capacity) === null ? DETAIL_FIELDS : DETAIL_FIELDS.filter((field) => field !== 'cpus');
+  return shown.flatMap((field): [DetailField, number][] => (count(record[field]) ? [[field, record[field]]] : []));
 }
 
 /** A live VM of a workgroup on a device with its occupying sessions (`GET /v1/orgs/{org}/devices`, `vms`). */
@@ -127,6 +134,31 @@ export interface HubDevice {
   readonly assigned_org?: boolean;
   /** Live VMs of the workgroups the user may read, with their sessions. */
   readonly vms?: readonly DeviceVm[];
+  /** The hardware name the device's runner proposed (`name-hint.ts`), absent while none is known. */
+  readonly name_hint?: string;
+  /** Platform devices (ADR-471, E-50): whom the device serves and how much runs on it (counts only). */
+  readonly serves?: DeviceServes;
+}
+
+/** `serves` of a platform device: organizations served, joined this one by itself, sessions and VMs on it. */
+export interface DeviceServes {
+  readonly orgs: number;
+  readonly joined_by_itself: boolean;
+  readonly sessions: number;
+  readonly vms: number;
+}
+
+const isDeviceServes = (value: unknown): value is DeviceServes =>
+  isRecord(value) &&
+  count(value.orgs) &&
+  typeof value.joined_by_itself === 'boolean' &&
+  count(value.sessions) &&
+  count(value.vms);
+
+/** The row with its proposal checked: a malformed `name_hint` is dropped, never the row. */
+function hubDevice(row: HubDevice): HubDevice {
+  const { name_hint: hint, ...rest } = row as HubDevice & { readonly name_hint?: unknown };
+  return { ...rest, ...withNameHint(hint) };
 }
 
 const isHubDevice = (value: unknown): value is HubDevice =>
@@ -142,7 +174,8 @@ const isHubDevice = (value: unknown): value is HubDevice =>
   Array.isArray(value.assigned_wgs) &&
   value.assigned_wgs.every((wg) => typeof wg === 'string') &&
   (value.assigned_org === undefined || typeof value.assigned_org === 'boolean') &&
-  (value.vms === undefined || (Array.isArray(value.vms) && value.vms.every(isDeviceVm)));
+  (value.vms === undefined || (Array.isArray(value.vms) && value.vms.every(isDeviceVm))) &&
+  (value.serves === undefined || isDeviceServes(value.serves));
 
 /**
  * One page of `GET /v1/orgs/{org}/devices` below `before` (null: the newest enrolments; `pages.ts`), pages of
@@ -156,14 +189,87 @@ export async function loadOrgDevices(
   const path = `/v1/orgs/${encodeURIComponent(org)}/devices`;
   const page = await readHubPage(context.client, path, 'devices', before, LIMIT_MAX);
   if (!page.items.every(isHubDevice)) throw new HubError('unavailable', 200);
-  return { rows: [...page.items], nextBefore: page.nextBefore, truncated: page.truncated };
+  return { rows: page.items.map(hubDevice), nextBefore: page.nextBefore, truncated: page.truncated };
 }
 
-/** Used and total VM slots and the used share (0 for a device without slots). */
+/** Memory the host really uses and the memory above its reserve, in whole GiB, and the used share (0 for a device
+ * without memory). No count of VM slots (ADR-364): the real host is the only limit. */
 export function capacityUse(capacity: Capacity): { readonly used: number; readonly total: number; share: number } {
-  const total = capacity.vm_slots_total;
-  const used = Math.min(total, Math.max(0, total - capacity.vm_slots_free));
-  return { used, total, share: total === 0 ? 0 : used / total };
+  const budget = capacity.vm_memory_budget_mib;
+  const used = Math.min(budget, Math.max(0, capacity.vm_memory_used_mib));
+  return { used: Math.round(used / 1024), total: Math.round(budget / 1024), share: budget === 0 ? 0 : used / budget };
+}
+
+/** The CPU load of a device as its runner reports it (contracts/changes/DEVICE-CPU.md). */
+export interface CpuLoad {
+  /** The 1-minute load per core and the admission's bound for it, in whole percent. */
+  readonly loadPct: number;
+  readonly boundPct: number;
+  /** The load is over the bound: the device admits no VM now (the runner's and the hub's rule). */
+  readonly short: boolean;
+}
+
+/** The reported load and bound, over the bound exactly when `cpu_load_pct > cpu_load_max_pct` (the hub's
+ *  `Capacity.cpu_short`, which needs no cores); null while the runner does not report both. */
+export function cpuLoad(capacity: Capacity): CpuLoad | null {
+  const { cpu_load_pct: loadPct, cpu_load_max_pct: boundPct } = capacity;
+  if (!count(loadPct) || !count(boundPct)) return null;
+  return { loadPct, boundPct, short: loadPct > boundPct };
+}
+
+/** The CPU load in cores, as the CPU bar shows it. */
+export interface CpuUse extends CpuLoad {
+  /** The 1-minute load and the admission's bound for it, in cores. */
+  readonly load: number;
+  readonly bound: number;
+  readonly cores: number;
+  /** The busy share of the cores (at most 1). */
+  readonly share: number;
+  /** The decimals both figures are shown with (`cpuDigits`). */
+  readonly digits: number;
+}
+
+/** The decimals of the load and the bound in cores: none from a load of 10 cores on, else one, and more (at most two)
+ *  while two different figures would print alike – "load 34 of 36 cores · limit 34" in red would not say why. */
+export function cpuDigits(load: number, bound: number): number {
+  let digits = load >= 10 ? 0 : 1;
+  const shown = (value: number) => Math.round(value * 10 ** digits);
+  while (digits < 2 && load !== bound && shown(load) === shown(bound)) digits += 1;
+  return digits;
+}
+
+/** The device's CPU load and the admission's bound in cores (`cpuLoad` with the reported cores); null without them. */
+export function cpuUse(capacity: Capacity): CpuUse | null {
+  const found = cpuLoad(capacity);
+  const cores = capacity.cpus;
+  if (found === null || !count(cores) || cores === 0) return null;
+  const load = (found.loadPct * cores) / 100;
+  const bound = (found.boundPct * cores) / 100;
+  return { ...found, load, bound, cores, share: Math.min(found.loadPct / 100, 1), digits: cpuDigits(load, bound) };
+}
+
+/** The share of the RAM above the reserve under which the memory is short (the runner's `LOW_FRACTION`). */
+export const LOW_DIVISOR = 10;
+
+/** Whether less than a tenth of the RAM above the reserve is free for a new VM (`memory_free_mib`; a device without
+ *  that RAM is short – the hub's `Capacity.memory_short`); null while the runner does not report it. */
+export function memoryShort(capacity: Capacity): boolean | null {
+  const free = capacity.memory_free_mib;
+  if (!count(free)) return null;
+  const budget = capacity.vm_memory_budget_mib;
+  return budget === 0 || free * LOW_DIVISOR < budget;
+}
+
+/** What makes a device's capacity low. */
+export type LowReason = 'cpu' | 'memory';
+
+/** The reasons of the capacity warning (`capacity_low`, 03-api.md section 4.6.2) by the inputs the runner reports:
+ *  the CPU first, then the memory; empty for a runner that reports neither (the hub then judges by its VM slots). */
+export function lowReasons(capacity: Capacity): LowReason[] {
+  return [
+    ...(cpuLoad(capacity)?.short === true ? (['cpu'] as const) : []),
+    ...(memoryShort(capacity) === true ? (['memory'] as const) : []),
+  ];
 }
 
 // --- rows ---
@@ -182,6 +288,9 @@ export interface DeviceRow {
   readonly workgroups: readonly string[];
   /** Assigned to the whole organization by the verified log (ADR-075 section 5). */
   readonly org: boolean;
+  /** A platform device that joined the organization by itself (verified log, ADR-471): ending only its assignment
+   *  would not keep it out (it joins again), so the list offers it "Unpair" alone. */
+  readonly selfJoined: boolean;
   /** The explicit per-workgroup assignments (they remain after the organization assignment ends). */
   readonly explicit: readonly string[];
   /** What the hub reports (null while its list does not name the device). */
@@ -220,6 +329,7 @@ export function deviceRows(
       decertified: excluded.has(p.id),
       workgroups: order.filter((wg) => state.assigned(p.id, wg)),
       org: state.orgAssigned(p.id),
+      selfJoined: p.selfJoined === true,
       explicit: order.filter((wg) => state.assignments.has(pairKey(p.id, wg))),
       hub: byId.get(p.id) ?? null,
     }));

@@ -44,12 +44,32 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
   },
   'src/ui/screens/whiteboard/WhiteboardScreen.tsx': { count: 1, reason: 'the fixed whiteboard levels (org, group…)' },
   'src/ui/composer/Composer.tsx': { count: 1, reason: 'chips of the composer (fixed suggestions)' },
+  'src/ui/composer/ModeChoice.tsx': {
+    count: 2,
+    reason: 'the working modes of the catalogue and the modes one needs (at most 64, ADR-098)',
+  },
+  'src/ui/modes/ModeChips.tsx': { count: 1, reason: 'the working modes that are on for a task (at most 64, ADR-098)' },
+  'src/ui/screens/task/TaskModes.tsx': {
+    count: 2,
+    reason: 'the working modes of a task and those of the catalogue it can switch on (at most 64, ADR-098)',
+  },
   'src/ui/composer/Attachments.tsx': { count: 1, reason: 'files attached to one prompt (at most 10, ADR-109)' },
+  'src/ui/vm-queue/VmQueue.tsx': {
+    count: 2,
+    reason: 'the three kinds of VM and the waiting starts one device reports (at most 100, VM-QUEUE)',
+  },
   'src/ui/attachments/PromptAttachments.tsx': {
     count: 1,
     reason: 'attachments of one prompt (at most 10, ADR-109)',
   },
   'src/ui/screens/security/SecurityScreen.tsx': { count: 1, reason: 'static points of the security page' },
+  // the public landing page (06-web.md section 2.4a): fixed texts of the catalog, nothing of a user
+  'src/ui/screens/landing/LandingScreen.tsx': {
+    count: 5,
+    reason: 'the static anchors, steps, feature cards and points of the landing page',
+  },
+  'src/ui/screens/landing/LandingFooter.tsx': { count: 1, reason: 'the fixed entries of the DFX footer' },
+  'src/ui/screens/landing/art.tsx': { count: 1, reason: 'the three subagents of the hero picture' },
   'src/ui/screens/errors/Unsupported.tsx': { count: 1, reason: 'the list of supported browsers (static)' },
   'src/ui/screens/wg-settings/WgSettingsScreen.tsx': {
     count: 3,
@@ -66,11 +86,19 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
     reason: 'native <option>s of the rights profiles usable in the workgroup (administrative set)',
   },
   'src/ui/settings/sections/passkeys/PasskeyList.tsx': { count: 1, reason: 'passkeys of one account (a handful)' },
+  'src/ui/settings/sections/push/PushView.tsx': {
+    count: 1,
+    reason: 'push devices of one account (a handful: one per browser that switched push on)',
+  },
   'src/ui/settings/sections/credentials/CredentialList.tsx': {
     count: 1,
     reason: 'one credential per supported kind (closed list)',
   },
   'src/ui/settings/sections/credentials/Mailbox.tsx': { count: 1, reason: 'the fixed fields of the mailbox form' },
+  'src/ui/pulls/PullRow.tsx': {
+    count: 2,
+    reason: 'findings and overlapping pull requests of one migration check (one per migration file, HOT-54)',
+  },
   'src/ui/settings/sections/mailboxes/MailboxesView.tsx': {
     count: 1,
     reason: 'mailboxes of the user (at most 100, ADR-099 section 2)',
@@ -101,9 +129,10 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
     reason: 'native <option>s of the GitHub accounts the user may use (own and company ones, each an explicit sign-in)',
   },
   'src/ui/screens/github-accounts/CompanyAccountsScreen.tsx': {
-    count: 1,
+    count: 2,
     reason:
-      'company GitHub accounts of one org, each connected by an admin through a sign-in at GitHub (administrative set)',
+      'company GitHub accounts of one org, each connected by an admin through a sign-in at GitHub (administrative set),' +
+      ' and the checkboxes of the workgroups one of them is enabled for (ADR-113; the active workgroups of the org)',
   },
   'src/ui/screens/wg-settings/GithubDefault.tsx': {
     count: 1,
@@ -152,10 +181,11 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
   'src/ui/settings/sections/language/index.tsx': { count: 1, reason: 'the supported locales (closed list)' },
   'src/ui/settings/sections/quotas/index.tsx': { count: 1, reason: 'quota windows of one provider (closed list)' },
   'src/ui/settings/sections/billing/index.tsx': {
-    count: 4,
+    count: 5,
     reason:
       'consumption per day (at most 30) and per workgroup of the org, the price list in force, the newest 100 credit ' +
-      'entries (credits_truncated says when older ones exist, hub billing/routes.py)',
+      'entries (credits_truncated says when older ones exist, hub billing/routes.py) and the market price list of ' +
+      'the USD equivalent (the operator adds each entry by hand, ADR-477 section 7)',
   },
   'src/ui/chat-items/operation/Card.tsx': {
     count: 4,
@@ -163,6 +193,30 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
       'facts of one operation; one GitHub page of issues or pull requests and one page of comments (per_page at most ' +
       '100) and the labels of one entry (at most 100, runner github/issues.py)',
   },
+  'src/ui/claude-items/parts/Operation.tsx': {
+    count: 3,
+    reason:
+      'the Claude Code form of the operation card (ADR-105 addendum): the labels of one entry (at most 100), one ' +
+      'GitHub page of issues or pull requests (per_page at most 100) and the facts of one operation',
+  },
+  'src/ui/claude-items/parts/File.tsx': {
+    count: 2,
+    reason:
+      'the two parts of a change summary (added, removed) and the rows of one diff: DIFF_ROWS (50) or WRITE_ROWS ' +
+      '(10) until opened, a patch of at most 64 KiB (agent_guest/scanner.py PATCH_LIMIT)',
+  },
+  'src/ui/claude-items/parts/Hook.tsx': {
+    count: 1,
+    reason: 'the denials of one run of tool calls (at most RUN_MAX = 50 items, core/chat/claude.ts groupTools)',
+  },
+  'src/ui/claude-items/tool-group.tsx': {
+    count: 3,
+    reason:
+      'the parts of one summary line (read, searched, ran and one per MCP server) and the calls and hook decisions ' +
+      'of one run (at most RUN_MAX = 50, core/chat/claude.ts groupTools)',
+  },
+  'src/ui/claude-items/mac.state.tsx': { count: 1, reason: 'the at most four fixed lines of one Mac state' },
+  'src/ui/browser/ClaudeState.tsx': { count: 1, reason: 'the at most four fixed lines of one browser state' },
   'src/ui/countdown/CountdownPanel.tsx': { count: 1, reason: 'the fixed steps of the countdown' },
   'src/ui/shell/header/bell.tsx': { count: 1, reason: 'at most 3 toasts (core/store/slices/notifications.ts)' },
   'src/ui/shell/header/credentials.tsx': { count: 1, reason: 'at most 3 toasts (core/store/slices/credentials.ts)' },
@@ -182,11 +236,27 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
     count: 3,
     reason: 'at most TABLE_ROWS buckets of a chart range, a real table (header cells, rows, cells)',
   },
-  'src/ui/screens/monitoring/EntityCharts.tsx': {
-    count: 2,
-    reason: 'the fixed chart ranges and the charts of one entity kind (closed lists)',
+  'src/ui/screens/platform-fleet/PlatformFleetScreen.tsx': {
+    count: 4,
+    reason:
+      "the admin's own orgs whose names are read (GET /v1/me, a handful, they render nothing), the six fixed VM " +
+      "groups of one device, the VMs of one group (bounded by the device's VM limit) and the orgs one platform " +
+      'device serves (administrative assignments); the devices themselves are a WindowedList',
   },
-  'src/ui/terminal/TerminalView.tsx': { count: 2, reason: 'the fixed modes and replay speeds of the terminal' },
+  'src/ui/screens/monitoring/EntityCharts.tsx': {
+    count: 1,
+    reason: 'the charts of one entity kind (closed list)',
+  },
+  'src/ui/charts/RangeSwitch.tsx': {
+    count: 1,
+    reason: 'the fixed ranges of a time-series chart (a closed list of at most seven)',
+  },
+  'src/ui/charts/Sparkline.tsx': {
+    count: 2,
+    reason:
+      'the series of one chart (a closed list: the metrics of a chart or the providers of the platform) and the dots ' +
+      'of its preview (at most one per series, ADR-091 section 3d)',
+  },
   'src/ui/task-tabs/terminal/ClaudeInput.tsx': {
     count: 1,
     reason: 'the notices above the Claude Code input: at most a failure and "offline" (KONZEPT E-43)',
@@ -225,16 +295,14 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
   },
   'src/ui/screens/devices/parts.tsx': { count: 1, reason: 'the fixed expiry choices (EXPIRY_HOURS)' },
   'src/ui/screens/home/Overview.tsx': {
-    count: 2,
+    count: 3,
     reason:
-      'the three numbers of the open tasks (closed list) and the other organisations of the user with tasks in the ' +
-      'shown number (a handful)',
+      'the three tiles of the open tasks (closed list), the two groupings "By situation | By person" (ADR-095 ' +
+      'section 5) and the other organisations of the user with tasks in the shown tile (a handful)',
   },
   'src/ui/screens/home/HomeScreen.tsx': {
-    count: 4,
-    reason:
-      'the four counters and the four attention categories of the situation view (closed lists), native ' +
-      '<option>s of the writable workgroups and the two groupings "By situation | By person" (ADR-095 section 5)',
+    count: 1,
+    reason: 'native <option>s of the writable workgroups',
   },
   'src/ui/screens/home/AttentionGroup.tsx': {
     count: 1,
@@ -282,9 +350,17 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
     count: 1,
     reason: 'transitions of one operation (at most 100, hub operations/read.py)',
   },
+  'src/ui/task-tabs/consumption/ConsumptionTab.tsx': {
+    count: 1,
+    reason: 'the models of one task (one row per model the task used, a handful; ADR-477)',
+  },
   'src/ui/settings/sections/agents/index.tsx': {
     count: 1,
     reason: 'agents the account paired, each an explicit pairing by the user',
+  },
+  'src/ui/settings/sections/agents/Unconfirmed.tsx': {
+    count: 1,
+    reason: 'organisations the user belongs to that wait for its confirmation (a handful)',
   },
   'src/ui/screens/community/MessageActions.tsx': { count: 1, reason: 'the actions on one message (closed list)' },
   'src/ui/screens/community/parts.tsx': {
@@ -321,22 +397,35 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
     reason: 'subagents of one session: at most 10 per task and depth 2 (hub operations/limits.py)',
   },
   'src/ui/subscriptions/ProviderList.tsx': {
-    count: 4,
+    count: 5,
     reason:
-      "the user's own subscriptions (at most 40, subscriptions-list.response.json) by provider (a closed set), and " +
-      'the windows of one provider and of one subscription (5 hours, week, week per model: at most 16 per reading)',
+      "the user's own subscriptions (at most 40, subscriptions-list.response.json) by provider (a closed set) on the " +
+      'card and within a category of the page, the two categories of the page (DFX Workspace, View only), and the ' +
+      'counted windows of one subscription (5 hours and week, or the week of Fable: at most 3)',
+  },
+  'src/ui/subscriptions/Why.tsx': {
+    count: 3,
+    reason:
+      'the counted windows of one subscription (at most 3), and the subscriptions of one total – counted or left ' +
+      "out (the user's own, at most 40, subscriptions-list.response.json)",
+  },
+  'src/ui/subscriptions/SubscriptionRequests.tsx': {
+    count: 1,
+    reason:
+      "the user's own subscriptions that need a login or a check for humans (at most 40, subscriptions-list.response.json)",
+  },
+  'src/ui/subscriptions/FreePreview.tsx': {
+    count: 2,
+    reason:
+      'the milestones of the preview (ADR-091 section 3d): one table per line of the chart – the two categories by ' +
+      'provider (a closed set) – with its three marks (50, 75 and 100 % free)',
   },
   'src/ui/subscriptions/UsageOverview.tsx': {
-    count: 4,
+    count: 5,
     reason:
       'the three periods and the fixed columns, the subscriptions of one answer (the own ones, at most 40, and those ' +
-      'of others the user used) and the people who used one subscription in the span (ADR-103)',
-  },
-  'src/ui/screens/subscriptions/SubscriptionsScreen.tsx': {
-    count: 4,
-    reason:
-      "the fixed columns, the user's own subscriptions (at most 40, subscriptions-list.response.json) and the " +
-      'windows of one reading in two cells (at most 16)',
+      'of others the user used), the people who used one subscription in the span (ADR-103) and the latest sessions ' +
+      'of one person (at most SESSIONS_SHOWN = 10, ADR-103 section 5; the agent tool lists every one)',
   },
 };
 

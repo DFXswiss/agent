@@ -17,14 +17,17 @@ async function call(method: string, path: string, body?: unknown): Promise<unkno
 }
 
 /** A new certified platform device (online by default; `poolReady` 0 gives an 8 s estimate, more a 3 s one; `free` 0
- *  leaves it without a free slot). */
+ *  leaves it without a free slot; `cpuLoadPct`: it reports its CPU load of 8 cores, bound 88 %, and its free memory as
+ *  a current runner does, DEVICE-CPU; `cores` false: without its cores). */
 export async function newDevice(
-  options: { online?: boolean; poolReady?: number; free?: number } = {},
+  options: { online?: boolean; poolReady?: number; free?: number; cpuLoadPct?: number; cores?: boolean } = {},
 ): Promise<string> {
   const answer = (await call('POST', '/devices', {
     online: options.online ?? true,
     pool_ready: options.poolReady ?? 0,
     free: options.free ?? 8,
+    ...(options.cpuLoadPct !== undefined && { cpu_load_pct: options.cpuLoadPct }),
+    ...(options.cores !== undefined && { cores: options.cores }),
   })) as { device_id: string };
   return answer.device_id;
 }
@@ -67,8 +70,8 @@ export async function walk(
   });
 }
 
-/** The task ID of a task page URL. */
-export const TASK_PATH = /\/o\/[0-9a-f-]{36}\/t\/([0-9a-f-]{36})$/;
+/** The task ID of a task page URL (with or without a `tab`, e.g. `?tab=terminal` after the composer sent). */
+export const TASK_PATH = /\/o\/[0-9a-f-]{36}\/t\/([0-9a-f-]{36})(?:\?tab=[a-z]+)?$/;
 
 export interface HubAnswer {
   readonly status: number;

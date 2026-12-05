@@ -6,12 +6,16 @@ platform-log refresh without a restart; an entry of the log wins over the enviro
 remains for the move only, and `OPERATOR_SUBSCRIPTION_DIR` alone is a valid configuration. Points 2 and 7 below read
 accordingly.
 
+- [KONZEPT](../KONZEPT.md): §4
+- Deviates from DESIGN.md: no
+- Summary: Operator subscriptions: sessions of approved organizations use the operator's Claude subscriptions on a platform device (runner only, bound to token files)
+
 ## Context
 - A session needs model access (05-runner.md §10.1). Without an own `claude_subscription` or `anthropic_api_key` of
   the owner and without the platform key (`OPENROUTER_KEY_FILE`) it fails with `model_access_unavailable`.
 - The operator of a platform device holds Claude subscriptions and wants the sessions of selected organizations to use
   them without any user connecting an account. The tokens are short-lived OAuth access tokens; a process outside the
-  runner renews them and replaces a file every few minutes.
+  runner renews them and replaces a file every few minutes. Token files on a device's disk: Contradicts [E-50](../KONZEPT.md#e-50) (everything stored centrally), open in [KONZEPT part D](../KONZEPT.md#d-offen).
 - The change must not need a new hub release, a contract change or a new golden image: the hub, the web client and the
   guest stay as they are.
 
@@ -38,7 +42,9 @@ accordingly.
    explicit `subscription`: own subscription → **operator pool**. The pool applies only when the session's organization
    is listed and a file is usable; otherwise the next step follows as before, and an organization that is not listed
    sees no difference at all. No usable file: the start ends with `model_access_unavailable` as before (or falls
-   through to `platform` with `auto`).
+   through to `platform` with `auto`). Exception (ADR-320, change of 2026-12-04): the main session of a user's hosted
+   orchestrator in the user's private organization takes the pool of the first organization of that user the pool
+   serves, and only the pool (`agent_runner.model.hosted`).
 5. **Bound to the file, not to the value.** A session is bound to one file (table `runner.operator_binding`, file name
    only, kept across daemon restarts because the guest and its gateway keep running). The gateway lives in the guest
    VM and cannot read a host file, so "the gateway reads the current content for every upstream request" is realized

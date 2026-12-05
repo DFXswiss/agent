@@ -34,7 +34,7 @@ def test_matrix_rows_are_unique_and_complete() -> None:
     assert events.kind_rule("prompt", "wg", "user").right == events.WG_WRITE
     with pytest.raises(CryptoError, match="kind_not_allowed"):
         events.kind_rule("prompt", "wg", "device")
-    assert events.SIZE_LIMITS == {"default_ct_bytes": 262144, "session.terminal": 65536}
+    assert events.SIZE_LIMITS == {"default_ct_bytes": 262144}
 
 
 def test_rights_per_rule(main_log: verify.VerifiedLog) -> None:
@@ -93,11 +93,22 @@ def test_grace_period_uses_the_given_clock(main_log: verify.VerifiedLog) -> None
 
 
 def test_size_is_checked_before_the_signature(main_log: verify.VerifiedLog) -> None:
-    sealed = _event("device", "session.terminal", "wg", W1, 2, lh=26, wg=W1, task=pid("task"), session=pid("session"))
-    big = {**sealed, "ct": b64u_encode(bytes(event_format.MAX_TERMINAL_CT_BYTES + 1))}
+    sealed = _event("device", "session.output", "wg", W1, 2, lh=26, wg=W1, task=pid("task"), session=pid("session"))
+    big = {**sealed, "ct": b64u_encode(bytes(event_format.MAX_CT_BYTES + 1))}
     with pytest.raises(CryptoError, match="size_exceeded"):
         events.check_event(big, main_log)
     events.check_event(sealed, main_log, session_device=pid("device"))
+
+
+@pytest.mark.parametrize("kind", ["session.terminal", "session.screen", "session.video"])
+def test_a_recording_kind_is_refused(main_log: verify.VerifiedLog, kind: str) -> None:
+    """E-46: no screen, terminal or video recording is an event kind - readers and the hub refuse it."""
+    sealed = _event("device", kind, "wg", W1, 2, lh=26, wg=W1, task=pid("task"), session=pid("session"))
+    with pytest.raises(CryptoError, match="kind_not_allowed"):
+        events.check_event(sealed, main_log, session_device=pid("device"))
+    with pytest.raises(CryptoError, match="kind_not_allowed"):
+        events.check_event_hub(sealed, main_log, now=NOW, rotated_at=None, session_device=pid("device"))
+    assert all(rule.kind != kind for rule in events.KIND_RULES)
 
 
 def test_event_object_format(main_log: verify.VerifiedLog) -> None:

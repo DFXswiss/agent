@@ -52,13 +52,27 @@ const put = (t: TaskWorld, ...entries: EventEntry[]) => act(() => putEvents(t.st
 
 describe('task page', () => {
   it('shows the tabs from the registry and switches by the tab parameter', async () => {
-    // the default tab is "Claude Code" (KONZEPT E-43); without a main session it says that Claude Code is starting
+    // the plain link opens the task itself, the tab "Details" (the owner's decision of 2026-12-02, ADR-105 addendum)
     const { t, router } = await taskPage({ search: '', task: { main_session_id: null }, session: null });
     const tabs = screen.getAllByTestId(/^task\.tabs\.[a-z]+$/).map((tab) => tab.dataset.testid);
-    expect(tabs.slice(0, 3)).toEqual(['task.tabs.terminal', 'task.tabs.chat', 'task.tabs.sessions']);
+    expect(tabs.slice(0, 4)).toEqual([
+      'task.tabs.details',
+      'task.tabs.terminal',
+      'task.tabs.chat',
+      'task.tabs.sessions',
+    ]);
+    expect(screen.getByTestId('task.tabs.details')).toHaveAttribute('aria-current', 'page');
+    expect(screen.getByTestId('task.details.summary')).toBeInTheDocument();
+    expect(screen.queryByTestId('task.terminal')).toBeNull();
+    // "Claude Code" is a tab a person chooses: the text protocol; without a main session it says that Claude Code is
+    // starting
+    fireEvent.click(screen.getByTestId('task.tabs.terminal'));
+    await screen.findByTestId('task.terminal');
+    expect(router.state.location.search).toBe('?tab=terminal');
     expect(screen.getByTestId('task.tabs.terminal')).toHaveAttribute('aria-current', 'page');
     expect(screen.getByTestId('task.tabs.terminal')).toHaveTextContent('Claude Code');
-    expect(screen.getByTestId('task.terminal.waiting')).toBeInTheDocument();
+    expect(screen.getByTestId('task.terminal.protocol')).toBeInTheDocument();
+    expect(screen.getByTestId('terminal.start')).toBeInTheDocument();
     expect(screen.getByTestId('task.screen')).toHaveAttribute('data-layout', 'terminal');
     // the slim bar's tabs are light on the dark page
     expect(screen.getByTestId('task.tabs.terminal')).toHaveClass('text-white');
@@ -75,6 +89,10 @@ describe('task page', () => {
     expect(screen.getByTestId('task.tabs.sessions')).toHaveAttribute('aria-current', 'page');
     fireEvent.click(screen.getByTestId('task.tabs.terminal'));
     await screen.findByTestId('task.terminal');
+    expect(router.state.location.search).toBe('?tab=terminal');
+    // the first tab needs no parameter: back to the task is the plain link
+    fireEvent.click(screen.getByTestId('task.tabs.details'));
+    await screen.findByTestId('task.details.summary');
     expect(router.state.location.search).toBe('');
     expect(activeTab('?tab=nope', [{ id: 'a', label: 'A' }])).toBe('a');
     expect(t.client.of(`GET /v1/tasks/${TASK}`)).toHaveLength(1);
@@ -149,9 +167,43 @@ describe('chat timeline and items', () => {
       verified(t, 'session.file', { op: 'chmod' }, { session: MAIN }),
       verified(t, 'session.file', null, { session: MAIN }),
       verified(t, 'session.hook', { decision: 'deny' }, { session: MAIN }),
-      verified(t, 'session.status', { state: 'failed' }, { session: MAIN }),
+      verified(
+        t,
+        'session.status',
+        { state: 'failed', details: { cause: 'The VM refused the session request (HTTP 400 request_invalid).' } },
+        { session: MAIN },
+      ),
       verified(t, 'session.status', { state: 'working', reason: 'x' }, { session: MAIN }),
       verified(t, 'session.status', null, { session: MAIN }),
+      verified(
+        t,
+        'session.status',
+        {
+          state: 'failed',
+          reason: 'sandbox_failed',
+          details: {
+            step: 'create_session',
+            guest_error: 'request_invalid',
+            guest_status: 400,
+            fields: '/restore/note',
+            restored_from: 'o-1',
+            cause: 'English sentence',
+          },
+        },
+        { session: MAIN },
+      ),
+      verified(
+        t,
+        'session.status',
+        { state: 'failed', details: { step: 'x', guest_error: 'guest_protocol', guest_status: null } },
+        { session: MAIN },
+      ),
+      verified(
+        t,
+        'session.status',
+        { state: 'failed', reason: 'agent_start_failed', details: { local: 'not_adopted', cause: 'options_mismatch' } },
+        { session: MAIN },
+      ),
       verified(t, 'operation.params', {}, { session: MAIN }),
       verified(t, 'platform.read', { tool: 'x', arguments: {}, result_count: 0 }, { session: MAIN }),
       unverifiable,
@@ -186,8 +238,23 @@ describe('chat timeline and items', () => {
     expect(screen.getByTestId('chat.hook')).toHaveTextContent('Blocked: action');
     const statuses = screen.getAllByTestId('chat.status');
     expect(statuses[0]).toHaveTextContent(`Session failed: ${createI18n('en').error('unavailable').title}`);
+    expect(within(statuses[0]!).getByTestId('chat.status.cause')).toHaveTextContent(
+      'The VM refused the session request (HTTP 400 request_invalid).',
+    );
+    expect(within(statuses[1]!).queryByTestId('chat.status.cause')).toBeNull();
     expect(statuses[1]).toHaveTextContent('Session state: working');
     expect(statuses[2]).toHaveTextContent('Session state:');
+    expect(within(statuses[3]!).getByTestId('chat.status.cause')).toHaveTextContent(
+      'The VM refused the session request (HTTP 400 request_invalid) at /restore/note. The start restored the saved' +
+        ' state o-1.',
+    );
+    expect(within(statuses[4]!).getByTestId('chat.status.cause')).toHaveTextContent(
+      'The VM refused a call (guest_protocol).',
+    );
+    // a stored status of a local session that was not taken over (KONZEPT E-47, removed by ADR-484) reads as its reason
+    // with its English cause, like every other failed start
+    expect(statuses[5]).toHaveTextContent(`Session failed: ${createI18n('en').error('agent_start_failed').title}`);
+    expect(within(statuses[5]!).getByTestId('chat.status.cause')).toHaveTextContent('options_mismatch');
     const row = screen.getAllByTestId('chat.item').find((item) => item.getAttribute('data-kind') === 'unverifiable')!;
     expect(row).toHaveTextContent('Unverifiable item (signature_invalid)');
     expect(row).toHaveAttribute('data-code', 'signature_invalid');

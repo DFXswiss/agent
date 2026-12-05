@@ -9,6 +9,7 @@
   credential key and the `key {epoch, wraps}` the admin sends with it (wraps for every reader device, signed by the
   writing admin, KM-35);
 - `announce(...)`: the feature tokens a runner announced on its live channel (`device.features`);
+- `enable(...)`: the admin enables a company record for workgroups (ADR-113);
 - `raw_identity(...)`: a `github` row written directly (for the checks that do not open records).
 """
 
@@ -22,7 +23,7 @@ import httpx
 
 from agent_hub.crypto import wrap as wrap_format
 from agent_hub.crypto.ids import uuid7
-from agent_hub.device.features import GITHUB_IDENTITIES
+from agent_hub.device.features import GITHUB_ENABLEMENT, GITHUB_IDENTITIES
 from tests.platform.hub.conftest import HubHarness
 from tests.platform.hub.credentials.support import Desk, Json
 from tests.platform.hub.events.support import Scene
@@ -71,9 +72,14 @@ class Studio:
         assert response.status_code == 200, response.text
         return user
 
-    def announce(self, *devices: Actor, features: tuple[str, ...] = (GITHUB_IDENTITIES,)) -> None:
+    def announce(self, *devices: Actor, features: tuple[str, ...] = (GITHUB_IDENTITIES, GITHUB_ENABLEMENT)) -> None:
         for device in devices or (self.scene.device, self.scene.other_device):
             self.execute("UPDATE hub.device SET features = %s WHERE id = %s", list(features), device.id)
+
+    def enable(self, record_id: str, *wgs: str) -> httpx.Response:
+        """`PUT /v1/github-identities/{id}/workgroups` by the admin (ADR-113; default: the scene's workgroup)."""
+        body = {"wg_ids": list(wgs or (self.scene.wg,))}
+        return self.scene.admin.browser.put(f"/v1/github-identities/{record_id}/workgroups", json=body)
 
     # --- personal records ---
 

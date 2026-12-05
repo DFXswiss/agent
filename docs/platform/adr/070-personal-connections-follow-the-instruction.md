@@ -2,6 +2,10 @@
 
 Status: Accepted (2026-11-24)
 
+- [KONZEPT](../KONZEPT.md): [A15](../KONZEPT.md#a-15), [Idee 36](../KONZEPT.md#k-idee-36), [E-19](../KONZEPT.md#e-19)
+- Deviates from DESIGN.md: no
+- Summary: A personal connection follows the person who gave the instruction: operations use the GitHub connection of the turn's verified prompt author (children inherit it), never the task owner's as such; one module decides; nobody's connection without exactly one such person; the operator's GitHub for exactly one user
+
 Implements [A15](../KONZEPT.md#a-15) (every instruction carries the verified person who gave it; GitHub actions run
 only with identities that person may use), [Idee 36](../KONZEPT.md#k-idee-36) (shared sessions, interventions
 attributed to each person) and [E-19](../KONZEPT.md#e-19) (exclude the class, not the case). Amends ADR-015
@@ -76,6 +80,13 @@ attributed to each person) and [E-19](../KONZEPT.md#e-19) (exclude the class, no
   any prompt - once, only for the session it was written for, and a running turn of another person still becomes
   unknown. A turn without acting user stays without one. The sender line stays the platform's (ADR-083 §1); the audit
   `session.continued` names the person taken over (`triggered_by`).
+- **Since #613.** The recorded person is remembered from an earlier turn, so it is checked again in the transaction
+  that stores the continuation (`credentials.acting.still_acting`): kept only while the verified log still gives that
+  person `wg:write` on the session's workgroup (or a support release with `write`, ADR-096), else the continuation
+  is stored for nobody. A repeated hand-over of a row the guest has not accepted yet stores the person of its own
+  check: it clears the person who lost the right and stores them again once they write again. `triggered_by`
+  names the person the continued turn acts for after that check (null: none), so rights, credentials and audit name
+  the same person.
 - **Not affected.** A session the hub moves after a device failure gets the interrupted instruction again with its
   author (ADR-087), a resumed session gets the prompt of a person; both keep the person already.
 

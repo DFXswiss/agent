@@ -11,9 +11,14 @@ Routes are data (``Route``) contributed by the discovered modules ``control_rout
   JSON bodies are parsed strictly (UTF-8, no duplicate keys, no ``NaN``) and, like query parameters, validated
   against ``Route.request_schema`` (``400 request_invalid`` with ``detail.pointers``)
 * ``Route.body == "raw"`` hands the handler a bounded reader instead (tar streams, model requests)
-* handlers return a ``Response``; raising ``HttpError`` produces the error body ``{"error": code, "detail"?}``; any
+* handlers return a ``Response``; raising ``HttpError`` produces the error body ``{"error": code, "detail"?}``
+  (``detail.pointers``, the failed fields of the request; ``detail.cause``, a code that names why it failed); any
   other exception is logged to stderr and answered ``503 unavailable`` without exception text
-* ``handler_timeout`` (API process: 10 s) bounds a handler; after it the client gets ``503 unavailable``
+* ``handler_timeout`` (API process: 10 s) bounds a handler; after it the client gets ``503 unavailable`` (or the
+  route's ``on_timeout`` answer: the closed answer of a decision hook, HOT-51 stage 2)
+* a streamed body with a ``close()`` is closed in the connection's thread once its sending ends, also when the client
+  went away, and a late body of a timed-out handler in that handler's thread before it frees its slot (the model
+  gateway then reads the rest of a platform answer for its usage, GST-04 decision 13)
 """
 
 from __future__ import annotations
@@ -22,6 +27,7 @@ import json
 import re
 import sys
 import threading
+import time
 import traceback
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
@@ -52,11 +58,15 @@ STATUS_BY_CODE = {
 
 
 class HttpError(Exception):
-    def __init__(self, code: str, status: int | None = None, detail: Sequence[str] = ()) -> None:
+    def __init__(
+        self, code: str, status: int | None = None, detail: Sequence[str] = (), *, cause: str | None = None
+    ) -> None:
         super().__init__(code)
         self.code = code
         self.status = status if status is not None else STATUS_BY_CODE[code]
         self.detail = list(detail)
+        self.cause = cause
+        """Why the request failed, as a code (`detail.cause`, for example `enospc`); None names nothing."""
 
 
 @dataclass
@@ -72,6 +82,9 @@ class Request:
     """Client address of a TCP connection (``None`` on the unix sockets)."""
     server: tuple[str, int] | None = None
     """The server's own TCP address (``None`` on the unix sockets)."""
+    arrived: float | None = None
+    """``time.monotonic()`` when the handler took the request, before its body was read and before the router's
+    timer started (HOT-51 stage 2: a decision hook's deadlines count from here, not from a late handler thread)."""
 
 
 @dataclass
@@ -82,6 +95,13 @@ class Response:
     headers: dict[str, str] = field(default_factory=dict)
 
 
+def close_body(body: object) -> None:
+    """``close()`` a response body that has one (the model gateway's relay ends its request there)."""
+    close = getattr(body, "close", None)
+    if close is not None:
+        close()
+
+
 def json_response(value: object, status: int = 200) -> Response:
     text = json.dumps(value, separators=(",", ":"), ensure_ascii=False, allow_nan=False)
     return Response(status=status, body=text.encode("utf-8"))
@@ -89,8 +109,13 @@ def json_response(value: object, status: int = 200) -> Response:
 
 def error_response(error: HttpError) -> Response:
     body: dict[str, Any] = {"error": error.code}
+    detail: dict[str, Any] = {}
     if error.detail:
-        body["detail"] = {"pointers": error.detail[:32]}
+        detail["pointers"] = error.detail[:32]
+    if error.cause is not None:
+        detail["cause"] = error.cause
+    if detail:
+        body["detail"] = detail
     return json_response(body, error.status)
 
 
@@ -116,6 +141,9 @@ class Route:
     max_body: int = MAX_JSON_BODY
     path_params: Mapping[str, str] = field(default_factory=dict)
     timeout: float | None = None
+    on_timeout: Callable[[], Response] | None = None
+    """The answer instead of ``503 unavailable`` - after the handler's time, when every handler is busy, or after an
+    unexpected error of the handler (HOT-51 stage 2: a decision hook always gets its closed answer)."""
 
 
 class BodyReader:
@@ -149,8 +177,28 @@ def _no_constant(name: str) -> object:
     raise ValueError(name)
 
 
-def parse_json(data: bytes) -> Any:
-    """Strict JSON: UTF-8, no duplicate keys, no ``NaN``/``Infinity``, bounded nesting; raises ``ValueError``."""
+LARGE_JSON = 1024 * 1024
+"""Bodies above this size are parsed at most ``LARGE_PARSES`` at a time (HOT-55)."""
+LARGE_PARSES = 2
+_large_parses = threading.BoundedSemaphore(LARGE_PARSES)
+
+
+def parse_json(data: bytes, *, gated: bool = True) -> Any:
+    """Strict JSON: UTF-8, no duplicate keys, no ``NaN``/``Infinity``, bounded nesting; raises ``ValueError``.
+
+    Parsing needs several times the size of the text (the decoded string and one object per value): a body above
+    ``LARGE_JSON`` (model requests up to 32 MiB) waits until fewer than ``LARGE_PARSES`` are parsed, so many parallel
+    sessions cannot add up their peaks (HOT-55). Dense JSON parses at about 20 ms per MiB, so a 32 MiB body holds the
+    gate for about half a second. ``gated=False`` skips the gate: hook bodies (at most 16 MiB, one decision per session
+    at a time) must never wait behind model requests, because their answer has to arrive within Claude Code's hook
+    timeout."""
+    if not gated or len(data) <= LARGE_JSON:
+        return _parse(data)
+    with _large_parses:
+        return _parse(data)
+
+
+def _parse(data: bytes) -> Any:
     try:
         return json.loads(data.decode("utf-8"), object_pairs_hook=_no_duplicates, parse_constant=_no_constant)
     except RecursionError:
@@ -244,8 +292,10 @@ class Handler(BaseHTTPRequestHandler):
 
     def _dispatch(self) -> None:
         self._reset()
+        arrived = time.monotonic()
         try:
             request, route = self._prepare()
+            request.arrived = arrived
             response = self._run(route, request)
         except HttpError as error:
             response = error_response(error)
@@ -324,13 +374,25 @@ class Handler(BaseHTTPRequestHandler):
         if timeout is None:
             return self._call(route, request)
         outcome: list[Response] = []
+        given_up: list[bool] = []
+        decided = threading.Lock()
 
         def work() -> None:
-            outcome.append(self._call(route, request))
+            response = self._call(route, request)
+            with decided:
+                if not given_up:
+                    outcome.append(response)
+                    return
+            # The client already got the timeout answer: end the late body here, while this handler holds its slot.
+            close_body(response.body)
 
         # A server with a handler limit also bounds the handler threads (``handler_slots``).
         slots: threading.BoundedSemaphore = server.handler_slots
         if not slots.acquire(blocking=False):
+            if route.on_timeout is not None:
+                # every handler is busy: a decision hook gets its closed answer (HOT-51 stage 2)
+                self.close_connection = True
+                return route.on_timeout()
             raise HttpError("unavailable")
 
         def guarded() -> None:
@@ -340,11 +402,23 @@ class Handler(BaseHTTPRequestHandler):
                 slots.release()
 
         worker = threading.Thread(target=guarded, name="agent-guest-handler", daemon=True)
-        worker.start()
-        worker.join(timeout)
-        if not outcome:
-            # The handler keeps running in the background; its result is discarded.
+        try:
+            worker.start()
+        except RuntimeError:  # no thread could be started: the slot is freed, the request still answered
+            slots.release()
             self.close_connection = True
+            if route.on_timeout is not None:
+                return route.on_timeout()
+            raise HttpError("unavailable") from None
+        worker.join(timeout)
+        with decided:
+            if not outcome:
+                given_up.append(True)
+        if given_up:
+            # The handler keeps running in the background; its result is discarded (its body closed there).
+            self.close_connection = True
+            if route.on_timeout is not None:
+                return route.on_timeout()
             raise HttpError("unavailable")
         return outcome[0]
 
@@ -357,9 +431,17 @@ class Handler(BaseHTTPRequestHandler):
         except Exception:
             sys.stderr.write(f"{self.server_version}: handler {route.method} {route.path} failed\n")
             traceback.print_exc(file=sys.stderr)
+            if route.on_timeout is not None:
+                return route.on_timeout()  # a decision hook answers closed, never 503 (HOT-51 stage 2)
             return error_response(HttpError("unavailable"))
 
     def _send(self, response: Response) -> None:
+        try:
+            self._write(response)
+        finally:
+            close_body(response.body)
+
+    def _write(self, response: Response) -> None:
         self.send_response(response.status)
         self.send_header("Content-Type", response.content_type)
         self.send_header("Cache-Control", "no-store")

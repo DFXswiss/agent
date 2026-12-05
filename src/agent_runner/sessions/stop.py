@@ -18,12 +18,15 @@ from agent_runner.sessions.env import SessionEnv
 from agent_runner.vm import records as vm_records
 
 
-async def _control_stop(env: SessionEnv, session_id: str) -> tuple[str, str | None]:
-    """The guest control action `stop` for the session's VM: `(outcome, code)` with outcome `stopped` (confirmed, or
-    the guest does not know the session), `absent` (no running VM), `refused` or `pending` (unreachable)."""
-    async with env.transaction() as conn:
-        session = await records.get(conn, session_id)
-    row = None if session is None or session.vm_id is None else await vm_records.get(env.db, session.vm_id)
+async def _control_stop(env: SessionEnv, session_id: str, vm_id: str | None = None) -> tuple[str, str | None]:
+    """The guest control action `stop` for the session's VM (`vm_id`: on that VM instead): `(outcome, code)` with
+    outcome `stopped` (confirmed, or the guest does not know the session), `absent` (no running VM), `refused` or
+    `pending` (unreachable)."""
+    if vm_id is None:
+        async with env.transaction() as conn:
+            session = await records.get(conn, session_id)
+        vm_id = None if session is None else session.vm_id
+    row = None if vm_id is None else await vm_records.get(env.db, vm_id)
     if row is None or row.state != "running":
         return "absent", None
     try:
@@ -36,10 +39,11 @@ async def _control_stop(env: SessionEnv, session_id: str) -> tuple[str, str | No
     return "stopped", None
 
 
-async def stop_guest(env: SessionEnv, session_id: str) -> str:
-    """Stop the guest session whatever the local state (an interrupted or failed start whose agent may still run);
-    returns the outcome (best effort: nobody waits for it)."""
-    outcome, _code = await _control_stop(env, session_id)
+async def stop_guest(env: SessionEnv, session_id: str, vm_id: str | None = None) -> str:
+    """Stop the guest session whatever the local state (an interrupted or failed start whose agent may still run) -
+    on `vm_id` when given (a start set up again elsewhere, HOT-42); returns the outcome (best effort: nobody waits for
+    it)."""
+    outcome, _code = await _control_stop(env, session_id, vm_id)
     env.line(f"guest_stop session_id={session_id} outcome={outcome}")
     return outcome
 

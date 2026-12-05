@@ -9,7 +9,9 @@ session start (step results) and the journal loop (guest `session.state` records
 twice (for example `sandbox_ready` by the start and by the guest journal) becomes one transition, and a late report
 never moves a session backwards.
 
-Transition rules (`allowed(current, new)`):
+Transition rules (`allowed(current, new)`; the same table as the hub's `agent_hub.sessions.derive.TRANSITIONS` and
+`contracts/enums/session-states.json`, HOT-44 - `tests/platform/contracts/test_session_transitions.py` compares them
+for every pair, since a transition the hub refuses leaves it with a wrong state):
 - nothing leaves `stopped` or `failed`; a repeated state is no transition;
 - the start states `requested` -> `vm_assigning` -> `vm_ready` -> `sandbox_ready` -> `agent_starting` ->
   `prompt_delivering` only move forward, and only while the session is still in that chain (a resumed session's
@@ -17,9 +19,10 @@ Transition rules (`allowed(current, new)`):
 - from `stopping` only `stopped` and `failed`;
 - every other state (`working`, `idle`, `suspended`, `resuming`, `stopping`, `stopped`, `failed`) is accepted.
 
-Lock order: `advance` takes the outbox's transaction advisory lock (`sync.outbox.LOCK_ID`, which every outbox writer
-holds until its commit) **before** the row lock. A journal page writes outbox items first and may lock a session row
-later in the same transaction, so taking the two locks in the other order here would deadlock against it.
+Lock order: in a transaction that writes its outbox items at once, `advance` takes the outbox's transaction advisory
+lock (`sync.outbox.LOCK_ID`, which every outbox writer holds until its commit) **before** the row lock, so it never
+waits for the lock while holding a row another writer needs. A transaction of the session area writes its items at
+its end (`sync.outbox.deferred`, HOT-40) and takes the lock last, after all its row locks (`sync.outbox.order_lock`).
 
 The transition carries the device time (`at`), the reason, and - once known - `model_access`, `model_id`, the agent
 version (the Claude Code version of the VM's golden image, ADR-021: `agent_kind` is always `claude-code`, the hub's
@@ -38,7 +41,7 @@ from typing import Any, Protocol
 from psycopg import AsyncConnection
 from psycopg.rows import dict_row
 
-from agent_runner.sync.outbox import LOCK_ID
+from agent_runner.sync.outbox import order_lock
 
 START_CHAIN = ("requested", "vm_assigning", "vm_ready", "sandbox_ready", "agent_starting", "prompt_delivering")
 FINAL = frozenset({"stopped", "failed"})
@@ -47,6 +50,9 @@ FAILURE_REASONS = frozenset(
     {
         "model_access_unavailable",
         "vm_start_failed",
+        "vm_set_aside",
+        "local_unreachable",
+        "local_session_removed",
         "guest_unreachable",
         "sandbox_failed",
         "agent_start_failed",
@@ -62,8 +68,14 @@ FAILURE_REASONS = frozenset(
         "model_quota_exhausted",
         "oom",
         "unassigned",
+        "hook_unavailable",
+        "device_failed",
+        "stalled",
     }
 )
+"""Exactly `contracts/enums/session-failure-reasons.json` (`tests/platform/runner/sessions/test_journal.py`):
+a reason missing here made `advance` refuse a guest's `failed` report, and the session stayed `working` (HOT-51,
+incident of 2026-12-01: `hook_unavailable`)."""
 _REASON_RE = re.compile(r"^[a-z][a-z0-9_]{0,63}$")
 _VERSION_RE = re.compile(r"^[0-9A-Za-z][0-9A-Za-z.+_-]{0,63}$")
 COLUMNS = (
@@ -215,14 +227,16 @@ async def advance(
     reason: str | None = None,
     now: datetime | None = None,
     fields: Mapping[str, object] | None = None,
+    extra: Mapping[str, object] | None = None,
 ) -> LocalSession | None:
     """Move the session to `state` and write its `session_transition`; None when that is no transition.
 
     `fields` are further columns set together with the state (`vm_id`, `model_access`, ...); they are written even
-    when the state does not change. `now` stamps `ready_at` (first `prompt_delivering`) and `ended_at`.
+    when the state does not change. `now` stamps `ready_at` (first `prompt_delivering`) and `ended_at`. `extra` are
+    further fields of the transition body (`restored_object` of a failed start, `sessions.events.fail`).
     """
     reason = check_reason(state, reason)
-    await conn.execute("SELECT pg_advisory_xact_lock(%s)", (LOCK_ID,))
+    await order_lock(conn)
     session = await get(conn, session_id, lock=True)
     if session is None:
         return None
@@ -242,7 +256,9 @@ async def advance(
     updated = await get(conn, session_id)
     assert updated is not None
     version = await agent_version(conn, updated.vm_id)
-    await outbox.enqueue(conn, "session_transition", transition_body(updated, state, reason, at, version))
+    body = transition_body(updated, state, reason, at, version)
+    body.update(extra or {})
+    await outbox.enqueue(conn, "session_transition", body)
     return updated
 
 

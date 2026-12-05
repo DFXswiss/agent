@@ -53,8 +53,8 @@ NAMES = (
     "VM_MEMORY_MIB",
     "VM_DISK_GIB",
     "MEMORY_RESERVE_MIB",
-    "SESSIONS_PER_VM",
-    "MAX_VMS",
+    "VM_LOAD_MAX_PERCENT",
+    "VM_DISK_FREE_MIN_MIB",
     "SESSION_IDLE_SECONDS",
     "VM_IDLE_SECONDS",
     "TEXTFILE_DIR",
@@ -74,6 +74,7 @@ NAMES = (
     "CLAUDE_OAUTH_CLIENT_ID",
     "LOGIN_AUTOMATION",
     "LOGIN_SANDBOX",
+    "GUEST_OPERATOR_ROOT",
     "GOLDEN_TEMPLATE",
     "TEST_MODE",
     "TEST_POOL_EMPTY",
@@ -84,16 +85,14 @@ NAMES = (
     "OPERATOR_GITHUB_USERS",
     "OPERATOR_GITHUB_ORG",
     # Work VMs (docs/platform/spec/13-work-vm.md, ADR-059)
-    "WORKVM_SLOTS",
     "WORKVM_SLOTS_SELF",
     "WORKVM_MAX_SIZE",
     "WORKVM_IDLE_SECONDS",
+    "WORKVM_KEEP_STOPPED_SECONDS",
+    "CPU_LOAD_MAX_PERCENT",
     "WORKVM_POOL_SIZE",
     "WORKVM_DISK_QUOTA_GIB",
     "WORKVM_QUEUE_SECONDS",
-    "WORKVM_MAX_PER_TASK",
-    "WORKVM_MAX_PER_ORG",
-    "WORKVM_MAX_PER_OWNER",
     "WORKVM_SSH_PORT_BASE",
     "WORKVM_TEMPLATE",
     "LOG_MAX_MIB",
@@ -110,30 +109,51 @@ NAMES = (
     "BROWSER_IDLE_SECONDS",
     "BROWSER_LIVE_MAX_KBPS",
     "BROWSER_SEARCH_URL",
+    # The store connections of the daemon (HOT-40)
+    "STORE_CONNECTIONS",
+    # Dedicated Macs (ADR-325; docs/platform/spec/17-dedicated-mac.md)
+    "MAC_IDLE_SECONDS",
+    "MAC_QUEUE_SECONDS",
+    "MAC_LOST_SECONDS",
+    "MAC_MDM_COMMAND",
+    "MAC_OPERATORS",
 )
+REMOVED_CAPACITY_SETTINGS = frozenset(
+    {"WORKVM_SLOTS", "WORKVM_MAX_PER_TASK", "WORKVM_MAX_PER_ORG", "WORKVM_MAX_PER_OWNER", "SESSIONS_PER_VM", "MAX_VMS"}
+)
+"""Fixed capacity limits that no longer exist (the free resources decide, ADR-075 addendum 2): set in an older
+`runner.env` they are ignored - no `config_invalid` - and named once in the log at the start (`Config.retired`). The
+retired setting `POOL_SIZE` is in `RETIRED_NAMES`."""
 # Required for the daemon (`run`, `service install`); commands that never talk to the hub load without them.
 HUB_NAMES = frozenset({"HUB_URL", "PLATFORM_ROOT_KEY"})
 
+VM_DISK_FREE_MIN_MIB_DEFAULT = 5120
+"""The default of `VM_DISK_FREE_MIN_MIB` (ADR-539), the one source of it (`vm.room` takes it as well). The guest
+reports its root file system's free blocks including the 5 % ext4 keeps for root (1 GiB of 20), so 5 GiB measured leave
+the sessions about 4 GiB: room for the workspaces the sessions there and a new task write and for the scratch file of
+a context export."""
+
 # name: (default, minimum, maximum)
 _INTEGERS: dict[str, tuple[int, int, int]] = {
+    # the one size of every new workgroup VM (HOT-32: small and the same for all; more need means more VMs); a change
+    # applies to new VMs only, a running VM keeps its size and its sessions
     "VM_CPUS": (4, 1, 256),
     "VM_MEMORY_MIB": (8192, 1024, 4_194_304),
     "VM_DISK_GIB": (20, 5, 65_536),
-    "MEMORY_RESERVE_MIB": (32768, 0, 4_194_304),
-    # ADR-075 section 1: occupying sessions per VM and VMs of the device that occupy a slot; 0 = no such limit
-    "SESSIONS_PER_VM": (16, 0, 1_000_000),
-    "MAX_VMS": (0, 0, 1_000_000),
+    # a running workgroup VM takes one more session while its load per vCPU is at most this (`vm.room`)
+    "VM_LOAD_MAX_PERCENT": (85, 10, 100),
+    # ... and while its guest's root file system has at least this free (`vm.room`, ADR-539)
+    "VM_DISK_FREE_MIN_MIB": (VM_DISK_FREE_MIN_MIB_DEFAULT, 256, 1_048_576),
     "SESSION_IDLE_SECONDS": (1800, 60, 604_800),
     "VM_IDLE_SECONDS": (1800, 60, 604_800),
-    "WORKVM_SLOTS": (0, 0, 100),
-    "WORKVM_IDLE_SECONDS": (1800, 60, 604_800),
+    # ADR-059 addendum 4: an idle work VM is stopped (slot and RAM free, disk kept), a stopped one deleted later.
+    "WORKVM_IDLE_SECONDS": (600, 60, 604_800),
+    "WORKVM_KEEP_STOPPED_SECONDS": (86_400, 600, 2_592_000),
     "WORKVM_POOL_SIZE": (1, 0, 16),
     "WORKVM_DISK_QUOTA_GIB": (0, 0, 1_000_000),
     "WORKVM_QUEUE_SECONDS": (900, 0, 86_400),
-    "WORKVM_MAX_PER_TASK": (4, 1, 100),
-    "WORKVM_MAX_PER_ORG": (16, 1, 100),
-    "WORKVM_MAX_PER_OWNER": (8, 1, 100),
-    "WORKVM_SSH_PORT_BASE": (47200, 1024, 65_435),
+    # the pinned SSH ports of the slot accounts: the base and the 250 above it (`firewall.MAX_SLOTS`)
+    "WORKVM_SSH_PORT_BASE": (47200, 1024, 65_285),
     # KOR-43 logs of test runs and long work VM jobs (ADR-080 section 3): the kept bytes of one log (its last part).
     "LOG_MAX_MIB": (256, 1, 1_000_000),
     # KOR-33 context checkpoints (ADR-072 sections 4 and 6): generous defaults, never a precondition.
@@ -147,6 +167,22 @@ _INTEGERS: dict[str, tuple[int, int, int]] = {
     # KOR-44 platform browser (ADR-085 sections 2 and 6): idle teardown and the cap of the live picture (kbit/s).
     "BROWSER_IDLE_SECONDS": (600, 60, 3600),
     "BROWSER_LIVE_MAX_KBPS": (3000, 100, 100_000),
+    # Dedicated Macs (ADR-325 sections 2 and 5): idle release, the wait for a free box, an unreachable box.
+    "MAC_IDLE_SECONDS": (3600, 60, 604_800),
+    "MAC_QUEUE_SECONDS": (3600, 0, 86_400),
+    "MAC_LOST_SECONDS": (300, 30, 86_400),
+}
+# name: (minimum, maximum) of a setting that is empty by default; empty = the rule of every device (05-runner.md 1.3)
+_OPTIONAL_INTEGERS: dict[str, tuple[int, int]] = {
+    # the host reserve: empty = the host's measured base need, 4 GiB; each VM adds its host share (`vm.capacity`)
+    "MEMORY_RESERVE_MIB": (0, 4_194_304),
+    # the device's one admission (`agent_runner.admission`): a new VM of any kind only while the host's CPU load (1 min,
+    # per core) is at most this - a work VM waiting in its queue only while another start boots (`Demand.booting`);
+    # empty = about 1-2 cores stay free (`vm.capacity.host_cpu_ratio`)
+    "CPU_LOAD_MAX_PERCENT": (10, 100),
+    # the store connections of the daemon (HOT-40): empty = one per daemon task plus the sessions' share, always within
+    # the server's max_connections (`store.pool.open_store`)
+    "STORE_CONNECTIONS": (8, 1000),
 }
 WORKVM_SIZES = ("standard", "large", "xlarge")
 _URL_DEFAULTS = {
@@ -182,7 +218,8 @@ class Config:
     vm_cpus: int
     vm_memory_mib: int
     vm_disk_gib: int
-    memory_reserve_mib: int
+    memory_reserve_mib: int | None
+    """The host reserve when set; None: the host's base need on every device (`vm.capacity.host_reserve_mib`)."""
     session_idle_seconds: int
     vm_idle_seconds: int
     textfile_dir: Path | None
@@ -219,10 +256,19 @@ class Config:
     """A transcript above this size cannot be checkpointed (audited, never silent)."""
     context_wait_seconds: int = 180
     """How long a restore waits for the final checkpoint of the session it continues and retries the hub."""
-    sessions_per_vm: int = 16
-    """Occupying sessions per VM, 0 = no limit (KOR-41, ADR-075 section 1)."""
-    max_vms: int = 0
-    """VMs of the device that occupy a slot, 0 = only the memory budget decides (KOR-41, ADR-075 section 1)."""
+    vm_load_max_percent: int = 85
+    """A running workgroup VM takes one more session while its load per vCPU is at most this (`vm.room`)."""
+    vm_disk_free_min_mib: int = VM_DISK_FREE_MIN_MIB_DEFAULT
+    """... and while its guest's root file system has at least this free; below it the VM takes no session and the
+    alert `vm_disk_low` fires (`vm.room`, `metrics.vmdisk`, ADR-539)."""
+    cpu_load_max_percent: int | None = None
+    """The device's one admission: a new VM of any kind only while the host's load per core is at most this - a work VM
+    waiting in its queue only while another start boots (`admission.Demand.booting`); None: about 1-2 cores stay free
+    (`vm.capacity.host_cpu_ratio`)."""
+    store_connections: int | None = None
+    """The daemon's store connections when set; None: one per daemon task plus the sessions' share (HOT-40)."""
+    retired: tuple[str, ...] = ()
+    """Names of `REMOVED_CAPACITY_SETTINGS` set in the environment: ignored, named once in the log at the start."""
     github_oauth_client_id: str | None = None
     """Public client ID of the OAuth App whose device flow "Connect GitHub" prefers (KOR-65, ADR-015 addendum)."""
     github_app_slug: str | None = None
@@ -253,17 +299,14 @@ class Config:
     def tmp_dir(self) -> Path:
         return self.home / "tmp"
 
-    workvm_slots: int = 0
     workvm_slots_self: bool = False
     workvm_max_size: str = "large"
-    workvm_idle_seconds: int = 1800
+    workvm_idle_seconds: int = 600
+    workvm_keep_stopped_seconds: int = 86_400
     workvm_pool_size: int = 1
     workvm_disk_quota_gib: int = 0
     workvm_queue_seconds: int = 900
-    workvm_max_per_task: int = 4
-    workvm_max_per_org: int = 16
     log_max_mib: int = 256
-    workvm_max_per_owner: int = 8
     workvm_ssh_port_base: int = 47200
     workvm_template: Path | None = None
 
@@ -279,6 +322,16 @@ class Config:
     """The token endpoint the measuring device renews further subscriptions at (ADR-092 section 2)."""
     claude_oauth_client_id: str = DEFAULT_CLAUDE_OAUTH_CLIENT_ID
     """The client ID of that renewal (the pinned Claude Code's)."""
+    mac_idle_seconds: int = 3600
+    """A dedicated Mac without a call and without a running job this long is released (ADR-325 section 5)."""
+    mac_queue_seconds: int = 3600
+    """How long a `mac.request` waits for a free box (ADR-325 section 2)."""
+    mac_lost_seconds: int = 300
+    """A dedicated Mac whose box does not answer this long is released `failed` (ADR-325 section 5)."""
+    mac_mdm_command: Path | None = None
+    """The operator's MDM connector, the platform's MDM adapter `mac.mdm.CommandMdm` (ADR-325 section 6a)."""
+    mac_operators: frozenset[str] = frozenset()
+    """Users who may ask this device for a DFU restore of a box (device request `mac.restore`, ADR-325 section 6b)."""
     login_sandbox: str = "vm"
     """`LOGIN_SANDBOX`: where the mailbox automation drives its browser (ADR-100 section 3): `vm` - a login VM per
     login (the work VMs), `process` - a Chromium process of the device per login (devices without work VMs, the
@@ -288,6 +341,12 @@ class Config:
     test_pool_empty: bool = False
     """`TEST_POOL_EMPTY=1`, only together with `TEST_MODE=1`: the pool is held empty so the E2E suite can measure the
     clone path (E2E-07, PERF-02). Never a production setting: without test mode it is `config_invalid`."""
+    guest_operator_root: bool = False
+    """`GUEST_OPERATOR_ROOT`: the Lima default user - the runner account - gets root in the guest VMs of this device
+    (ADR-465 section 6 and its addendum; 05-runner.md section 3.1). `on` by default on platform devices, `off` on
+    organisation devices and before enrollment; the guest falls back to the restricted rule for anything but `on`."""
+    guest_operator_root_set: bool = False
+    """True when `GUEST_OPERATOR_ROOT` was set explicitly (otherwise the default follows the device kind)."""
 
     @property
     def pool_size(self) -> int:
@@ -317,13 +376,15 @@ def load_config(
     """Validate `AGENT_RUNNER_*` from `env`.
 
     `device_kind` is the kind recorded in the device identity (None before enrollment); it selects the
-    `LOGIN_AUTOMATION` default and refuses `OPENROUTER_KEY_FILE` and `OPENROUTER_MANAGEMENT_KEY_FILE` on org
-    devices. `require` names the variables that must be set (default: the hub settings needed by the daemon).
+    `LOGIN_AUTOMATION` and `GUEST_OPERATOR_ROOT` defaults (`on` only for `platform`) and refuses `OPENROUTER_KEY_FILE`
+    and `OPENROUTER_MANAGEMENT_KEY_FILE` on org devices. `require` names the variables that must be set (default: the
+    hub settings needed by the daemon).
     """
     check_platform(platform)
     for key in sorted(env):
-        if key.startswith(PREFIX) and key[len(PREFIX) :] not in NAMES + RETIRED_NAMES:
+        if key.startswith(PREFIX) and key[len(PREFIX) :] not in (*NAMES, *RETIRED_NAMES, *REMOVED_CAPACITY_SETTINGS):
             raise RunnerError("config_invalid", key[len(PREFIX) :])
+    retired = tuple(sorted(name for name in REMOVED_CAPACITY_SETTINGS if PREFIX + name in env))
     ignored = tuple(name for name in RETIRED_NAMES if PREFIX + name in env)
 
     def raw(name: str) -> str:
@@ -336,6 +397,10 @@ def load_config(
     hub_url = _optional(raw("HUB_URL"), "HUB_URL", require, lambda v: _url(v, "HUB_URL", test_mode))
     root_key = _optional(raw("PLATFORM_ROOT_KEY"), "PLATFORM_ROOT_KEY", require, _root_key)
     integers = {name: _integer(raw(name), name, *limits) for name, limits in _INTEGERS.items()}
+    chosen = {
+        name: None if raw(name) == "" else _integer(raw(name), name, low, low, high)
+        for name, (low, high) in _OPTIONAL_INTEGERS.items()
+    }
     urls = {name: _url(raw(name) or default, name, test_mode) for name, default in _URL_DEFAULTS.items()}
     openrouter = _optional(raw("OPENROUTER_KEY_FILE"), "OPENROUTER_KEY_FILE", require, _key_file)
     if openrouter is not None and device_kind == "org":
@@ -356,6 +421,9 @@ def load_config(
     sandbox = raw("LOGIN_SANDBOX") or "vm"
     if sandbox not in LOGIN_SANDBOXES:
         raise RunnerError("config_invalid", "LOGIN_SANDBOX")
+    operator_root_raw = raw("GUEST_OPERATOR_ROOT") or ("on" if device_kind == "platform" else "off")
+    if operator_root_raw not in ("on", "off"):
+        raise RunnerError("config_invalid", "GUEST_OPERATOR_ROOT")
     return Config(
         home=_home(raw("HOME") or DEFAULT_HOME, expand_user),
         hub_url=hub_url,
@@ -363,9 +431,12 @@ def load_config(
         vm_cpus=integers["VM_CPUS"],
         vm_memory_mib=integers["VM_MEMORY_MIB"],
         vm_disk_gib=integers["VM_DISK_GIB"],
-        memory_reserve_mib=integers["MEMORY_RESERVE_MIB"],
-        sessions_per_vm=integers["SESSIONS_PER_VM"],
-        max_vms=integers["MAX_VMS"],
+        memory_reserve_mib=chosen["MEMORY_RESERVE_MIB"],
+        vm_load_max_percent=integers["VM_LOAD_MAX_PERCENT"],
+        vm_disk_free_min_mib=integers["VM_DISK_FREE_MIN_MIB"],
+        cpu_load_max_percent=chosen["CPU_LOAD_MAX_PERCENT"],
+        store_connections=chosen["STORE_CONNECTIONS"],
+        retired=retired,
         session_idle_seconds=integers["SESSION_IDLE_SECONDS"],
         vm_idle_seconds=integers["VM_IDLE_SECONDS"],
         textfile_dir=_optional(raw("TEXTFILE_DIR"), "TEXTFILE_DIR", require, lambda v: _absolute(v, "TEXTFILE_DIR")),
@@ -417,22 +488,28 @@ def load_config(
         browser_idle_seconds=integers["BROWSER_IDLE_SECONDS"],
         browser_live_max_kbps=integers["BROWSER_LIVE_MAX_KBPS"],
         browser_search_url=_search_url(raw("BROWSER_SEARCH_URL")),
+        mac_idle_seconds=integers["MAC_IDLE_SECONDS"],
+        mac_queue_seconds=integers["MAC_QUEUE_SECONDS"],
+        mac_lost_seconds=integers["MAC_LOST_SECONDS"],
+        mac_mdm_command=_optional(
+            raw("MAC_MDM_COMMAND"), "MAC_MDM_COMMAND", require, lambda v: _file(v, "MAC_MDM_COMMAND")
+        ),
+        mac_operators=_user_ids(raw("MAC_OPERATORS"), "MAC_OPERATORS"),
         ignored=ignored,
         test_pool_empty=test_pool_empty,
+        guest_operator_root=operator_root_raw == "on",
+        guest_operator_root_set=raw("GUEST_OPERATOR_ROOT") != "",
     )
 
 
 class _WorkVmSettings(TypedDict):
-    workvm_slots: int
     workvm_slots_self: bool
     workvm_max_size: str
     workvm_idle_seconds: int
+    workvm_keep_stopped_seconds: int
     workvm_pool_size: int
     workvm_disk_quota_gib: int
     workvm_queue_seconds: int
-    workvm_max_per_task: int
-    workvm_max_per_org: int
-    workvm_max_per_owner: int
     workvm_ssh_port_base: int
     workvm_template: Path | None
     log_max_mib: int
@@ -452,16 +529,13 @@ def _workvm(
         raise RunnerError("config_invalid", "WORKVM_MAX_SIZE")
     template = _optional(raw("WORKVM_TEMPLATE"), "WORKVM_TEMPLATE", require, lambda v: _file(v, "WORKVM_TEMPLATE"))
     return {
-        "workvm_slots": integers["WORKVM_SLOTS"],
         "workvm_slots_self": slots_self,
         "workvm_max_size": max_size,
         "workvm_idle_seconds": integers["WORKVM_IDLE_SECONDS"],
+        "workvm_keep_stopped_seconds": integers["WORKVM_KEEP_STOPPED_SECONDS"],
         "workvm_pool_size": integers["WORKVM_POOL_SIZE"],
         "workvm_disk_quota_gib": integers["WORKVM_DISK_QUOTA_GIB"],
         "workvm_queue_seconds": integers["WORKVM_QUEUE_SECONDS"],
-        "workvm_max_per_task": integers["WORKVM_MAX_PER_TASK"],
-        "workvm_max_per_org": integers["WORKVM_MAX_PER_ORG"],
-        "workvm_max_per_owner": integers["WORKVM_MAX_PER_OWNER"],
         "log_max_mib": integers["LOG_MAX_MIB"],
         "workvm_ssh_port_base": integers["WORKVM_SSH_PORT_BASE"],
         "workvm_template": template,
@@ -500,14 +574,17 @@ def environment(config: Config) -> dict[str, str]:
         "WORKVM_MAX_SIZE": None if config.workvm_max_size == "large" else config.workvm_max_size,
         "WORKVM_TEMPLATE": config.workvm_template,
         "BROWSER_SEARCH_URL": config.browser_search_url or None,
+        "MAC_MDM_COMMAND": config.mac_mdm_command,
+        "MAC_OPERATORS": ",".join(sorted(config.mac_operators)) or None,
         "LOGIN_SANDBOX": None if config.login_sandbox == "vm" else config.login_sandbox,
     }
     for name, value in optional_text.items():
         if value is not None:
             out[PREFIX + name] = str(value)
-    for name, (default, _, _) in _INTEGERS.items():
+    defaults: dict[str, int | None] = {name: default for name, (default, _, _) in _INTEGERS.items()}
+    for name, default in {**defaults, **dict.fromkeys(_OPTIONAL_INTEGERS)}.items():
         value_int = getattr(config, name.lower())
-        if value_int != default:
+        if value_int is not None and value_int != default:
             out[PREFIX + name] = str(value_int)
     for name, default_url in _URL_DEFAULTS.items():
         url = getattr(config, name.lower())
@@ -521,6 +598,8 @@ def environment(config: Config) -> dict[str, str]:
         out[PREFIX + "CLAUDE_OAUTH_CLIENT_ID"] = config.claude_oauth_client_id
     if config.login_automation_set:
         out[PREFIX + "LOGIN_AUTOMATION"] = "on" if config.login_automation else "off"
+    if config.guest_operator_root_set:
+        out[PREFIX + "GUEST_OPERATOR_ROOT"] = "on" if config.guest_operator_root else "off"
     switches = {
         "TEST_MODE": config.test_mode,
         "WORKVM_SLOTS_SELF": config.workvm_slots_self,
@@ -766,7 +845,7 @@ def _org_id(value: str) -> str | None:
         raise RunnerError("config_invalid", "OPERATOR_GITHUB_ORG") from None
 
 
-def _user_ids(value: str) -> frozenset[str]:
+def _user_ids(value: str, name: str = "OPERATOR_GITHUB_USERS") -> frozenset[str]:
     """Comma-separated user IDs (UUIDs, normalized to lower case); empty = nobody."""
     if not value.strip():
         return frozenset()
@@ -775,7 +854,7 @@ def _user_ids(value: str) -> frozenset[str]:
         try:
             found.add(str(uuid.UUID(part.strip())))
         except ValueError:
-            raise RunnerError("config_invalid", "OPERATOR_GITHUB_USERS") from None
+            raise RunnerError("config_invalid", name) from None
     return frozenset(found)
 
 

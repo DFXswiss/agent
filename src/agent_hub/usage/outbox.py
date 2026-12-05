@@ -5,6 +5,8 @@ section 4 `<area>/outbox.py:HANDLERS`, claimed as base handlers with `BASE_KINDS
 
 - the seven counters are added to `usage_counter`; `cost_basis`, the context fill and the provider are the latest
   reported values;
+- the same counters are added to `usage_model_counter` of the session and the request's model (the item's `model`,
+  else the session's `model_id`; neither: no row), the split per model of a task's consumption (ADR-477);
 - for platform work the `cost_micro_usd` delta is added to `usage_daily` of the session's org and the UTC day of the
   hub's receive time (`agent_hub.usage.budget`). Platform work is a session with `model_access = platform`; a session
   whose access is not reported yet counts when the cost is the provider's (`cost_basis = provider`, which only the
@@ -26,10 +28,22 @@ With `subscription_id` (KOR-69, ADR-090 section 4) the reading belongs to that f
 it is kept in `hub.subscription_quota` (`agent_hub.subscriptions.store.store_reading`; the newer fetch wins, a record
 that is gone or primary drops it silently) and touches neither the owner's windows nor its limit.
 
-Without it, either form may carry `limited` (KOR-50, ADR-081 section 6): the latest observed limit of the owner's
-subscription, kept in `hub.quota_limit` (a newer observation replaces an older one, never the reverse). A report without
-it that was fetched after the stored limit was observed releases it: its `until` becomes the fetch time unless it lies
-earlier, and the time of the limit stays visible.
+Either form then keeps the sample of the measured subscription - the further one, or the owner's primary record - for
+the course of "net free" (`agent_hub.subscriptions.history.record_reading`, ADR-091 section 3c).
+
+A windows report may carry `account_ref` (HOT-39, ADR-081 section 8): the account behind the measured token, kept for
+the further subscription or, without `subscription_id`, for the owner's primary record
+(`agent_hub.subscriptions.accounts.measured`; the newer naming wins), so a duplicate own subscription is recognised at
+the next measurement.
+
+Either form may carry `need` (2026-12-01, 05-runner.md section 10.6a): what the subscription - the further one, or the
+owner's primary record - needs before it can be measured again. It is kept, or a report without it clears it
+(`agent_hub.subscriptions.need.store`; a new blocker notifies the owner after the commit).
+
+Without `subscription_id`, either form may carry `limited` (KOR-50, ADR-081 section 6): the latest observed limit of
+the owner's subscription, kept in `hub.quota_limit` (a newer observation replaces an older one, never the reverse). A
+report without it that was fetched after the stored limit was observed releases it: its `until` becomes the fetch time
+unless it lies earlier, and the time of the limit stays visible.
 """
 
 from __future__ import annotations
@@ -39,9 +53,11 @@ from typing import cast
 from uuid import UUID
 
 from agent_hub.errors import HubError
+from agent_hub.notifications.rules import publish_rows
 from agent_hub.outbox.base import Handler, ItemContext, moment, session_on_device
 from agent_hub.outbox.bodies import QuotaBody, UsageBody
 from agent_hub.sessions import rows
+from agent_hub.subscriptions import accounts, history, need
 from agent_hub.subscriptions.store import store_reading
 from agent_hub.usage import binding
 from agent_hub.usage.budget import utc_day
@@ -66,6 +82,13 @@ UPSERT_COUNTER = (
     " context_window_tokens, last_provider, updated_at) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)"
     f" ON CONFLICT (session_id) DO UPDATE SET {_ADD}, {_LATEST}"
 )
+MODEL_COUNTERS = COUNTERS
+UPSERT_MODEL_COUNTER = (
+    f"INSERT INTO hub.usage_model_counter (session_id, model_id, {', '.join(MODEL_COUNTERS)})"
+    f" VALUES (%s, %s, {', '.join(['%s'] * len(MODEL_COUNTERS))}) ON CONFLICT (session_id, model_id) DO UPDATE SET"
+    f" {', '.join(f'{name} = hub.usage_model_counter.{name} + EXCLUDED.{name}' for name in MODEL_COUNTERS)}"
+)
+"""The delta per session and model (ADR-477 section 1): the item's model, else the session's; none without either."""
 UPSERT_DAILY = (
     "INSERT INTO hub.usage_daily (org_id, day, device_id, cost_micro_usd) VALUES (%s, %s, %s, %s)"
     " ON CONFLICT (org_id, day, device_id) DO UPDATE"
@@ -118,8 +141,13 @@ def handle_usage(item: ItemContext, body: UsageBody) -> None:
             item.now,
         ),
     )
-    row = item.connection.execute("SELECT model_access FROM hub.session WHERE id = %s", (session,)).fetchone()
-    if platform_work(cast(tuple[str | None], row)[0], body.cost_basis):
+    row = item.connection.execute("SELECT model_access, model_id FROM hub.session WHERE id = %s", (session,)).fetchone()
+    access, session_model = cast(tuple[str | None, str | None], row)
+    model = body.model or session_model
+    if model:
+        counts = (getattr(delta, name) for name in MODEL_COUNTERS)
+        item.connection.execute(UPSERT_MODEL_COUNTER, (session, model, *counts))
+    if platform_work(access, body.cost_basis):
         item.connection.execute(UPSERT_DAILY, (org_id, utc_day(item.now), item.device, delta.cost_micro_usd))
     frame = rows.session_frame(item.connection, session)
     item.effects.org_frame(org_id, "session", {**frame, "usage": rows.usage_json(item.connection, session)})
@@ -130,6 +158,21 @@ def handle_quota(item: ItemContext, body: QuotaBody) -> None:
     if not polls_for(item.connection, item.device, body.owner_id, item.now, binding.online_window()):
         raise HubError("forbidden")
     fetched = moment(body.fetched_at)
+    subscription = None if body.subscription_id is None else UUID(body.subscription_id)
+    if body.account_ref is not None:
+        accounts.measured(item.connection, UUID(body.owner_id), subscription, body.account_ref, fetched)
+    wanted = None if body.need is None else (body.need.cause, body.need.blocker)
+    notices = need.store(
+        item.connection,
+        owner=UUID(body.owner_id),
+        subscription=subscription,
+        need=wanted,
+        fetched_at=fetched,
+        device=item.device,
+        now=item.now,
+    )
+    if notices:
+        item.after.append(lambda: publish_rows(notices))
     if body.subscription_id is not None:
         windows = None if body.unavailable else [entry.model_dump() for entry in body.windows]
         store_reading(
@@ -140,6 +183,7 @@ def handle_quota(item: ItemContext, body: QuotaBody) -> None:
             fetched_at=fetched,
             device=item.device,
         )
+        history.record_reading(item.connection, UUID(body.owner_id), UUID(body.subscription_id))
         return
     limited = body.limited
     if limited is None:
@@ -152,6 +196,7 @@ def handle_quota(item: ItemContext, body: QuotaBody) -> None:
         item.connection.execute(DROP_QUOTA, (body.owner_id, fetched))
         # a late report after a newer successful read leaves no marker (review L5)
         item.connection.execute(MARK_UNREADABLE, (body.owner_id, fetched, item.device, body.owner_id, fetched))
+        history.record_reading(item.connection, UUID(body.owner_id), None)
         return
     item.connection.execute(CLEAR_UNREADABLE, (body.owner_id, fetched))
     values = [
@@ -168,6 +213,7 @@ def handle_quota(item: ItemContext, body: QuotaBody) -> None:
     ]
     with item.connection.cursor() as cursor:
         cursor.executemany(UPSERT_QUOTA, values)
+    history.record_reading(item.connection, UUID(body.owner_id), None)
 
 
 HANDLERS: Mapping[str, Handler] = {"usage": handle_usage, "quota": handle_quota}

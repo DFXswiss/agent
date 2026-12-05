@@ -19,7 +19,8 @@ import { TaskScreen } from '../../src/ui/screens/task/TaskScreen';
 import { relativeLabel } from '../../src/ui/screens/tasks/TaskItem';
 import { TaskListScreen } from '../../src/ui/screens/tasks/TaskListScreen';
 import { AppEnvProvider } from '../../src/ui/shell/context';
-import { ACCENT, TerminalStart } from '../../src/ui/task-tabs/terminal/TerminalStart';
+import { TerminalStart } from '../../src/ui/task-tabs/terminal/TerminalStart';
+import { ACCENT } from '../../src/ui/task-tabs/terminal/theme';
 import { sessionRow, taskRow, type TaskWorld, taskWorld } from '../core/tasks/world';
 
 afterEach(() => vi.useRealTimers());
@@ -147,7 +148,13 @@ describe('composer', () => {
           },
           vms: [{ vm_id: 'vm-1a2b3c4d', state: 'running', sessions: 3 }],
         },
-        { device_id: d2, kind: 'org', online: false, vms: [{ vm_id: 'vm-5e6f7a8b', state: 'running', sessions: 1 }] },
+        {
+          device_id: d2,
+          kind: 'org',
+          online: false,
+          vms: [{ vm_id: 'vm-5e6f7a8b', state: 'running', sessions: 1 }],
+          name_hint: 'Mac Studio M5 Ultra',
+        },
       ],
       placement: { device_id: d1, vm_id: null },
     }));
@@ -157,7 +164,9 @@ describe('composer', () => {
     await waitFor(() => expect(screen.getByTestId('home.device')).toHaveValue(d1));
     const device = screen.getByTestId('home.device');
     expect(device).toHaveTextContent('Automatic');
-    expect(device).toHaveTextContent('Device without a name (offline)');
+    // a device without a label is named by the hardware name its runner proposed
+    expect(device).toHaveTextContent('Mac Studio M5 Ultra (offline)');
+    expect(device).toHaveTextContent('Device without a name');
     expect(screen.getByTestId('home.vm')).toHaveValue('any');
     expect(screen.getByTestId('home.vm')).toHaveTextContent('vm-1a2b3c4d · 3 of 16 sessions');
     fireEvent.change(device, { target: { value: d2 } });
@@ -342,7 +351,7 @@ describe('countdown panel', () => {
       ['wg_vm_limit', 'as many VMs as allowed'],
       ['device_offline', 'The execution device is offline'],
       ['keys_pending', 'still receiving the keys'],
-      ['platform_access_required', 'the operator has been notified'],
+      ['platform_access_required', 'DFX has been notified'],
     ];
     for (const [reason, text] of texts) {
       document.body.innerHTML = '';
@@ -702,7 +711,8 @@ describe('task list and home', () => {
     fireEvent.click(screen.getByTestId('tasks.more'));
     await waitFor(() => expect(screen.getAllByTestId('tasks.row')).toHaveLength(3));
     const last = screen.getAllByTestId('tasks.row')[2]!;
-    expect(last.querySelector('[data-testid="tasks.row.state"]')).toHaveTextContent('tasks.state.mystery');
+    // a state this release does not know: the one word of the start page for it, never a raw key
+    expect(last.querySelector('[data-testid="tasks.row.state"]')).toHaveTextContent('No agent started');
     expect(last.querySelector('[data-testid="tasks.row.owner"]')).toHaveTextContent('Member');
     expect(screen.queryByTestId('tasks.more')).toBeNull();
     act(() =>
@@ -748,7 +758,8 @@ describe('task list and home', () => {
       ...orgs,
       byId: { ...orgs.byId, [t.org]: { ...orgs.byId[t.org]!, log: null } },
     }));
-    mount(t, [{ path: '/o/:org', element: <HomeScreen /> }], `/o/${t.org}`);
+    // "Finished today" links the default workgroup's tasks
+    mount(t, [{ path: '/o/:org', element: <HomeScreen /> }], `/o/${t.org}?show=done`);
     expect(screen.getByTestId('home.loading')).toBeInTheDocument();
     await t.world.batch(t.ada, [{ type: 'wg_create', wg: '0190f000-0000-7000-8000-00000000000a', epoch: 1 }]);
     act(() => setLog(t.store, t.org, t.world.log!));
@@ -991,6 +1002,38 @@ describe('task page', () => {
     );
   });
 
+  it('tells that the platform started the session again by itself (HOT-51)', async () => {
+    const t = await taskWorld();
+    const row = taskRow(t, { state: 'scheduling', state_reason: 'recovering' }) as TaskRow;
+    putTasks(t.store, [row]);
+    const failed = '0190f000-0000-7000-8000-0000000000b1';
+    const recovered = { recovery_of: failed, recovery_cause: 'agent_start_failed', recovery_attempt: 2 };
+    // the attempt repeats an interrupted instruction (failover_of): the recovery note is the one shown
+    putSession(t.store, sessionRow(t, { state: 'requested', failover_of: failed, ...recovered }) as never, [], 0);
+    mount(t, [{ path: '/o/:org/t/:task', element: <TaskScreen /> }], `/o/${t.org}/t/${row.task_id}?tab=chat`);
+    const note = screen.getByTestId('task.recovery');
+    expect(note).toHaveAttribute('data-from', failed);
+    expect(note).toHaveTextContent('The platform started this session again by itself after the previous one failed');
+    expect(note).toHaveTextContent('automatic attempt 2');
+    expect(screen.queryByTestId('task.device-failure.failover')).toBeNull();
+  });
+
+  it('shows the automatic attempt in German', async () => {
+    const t = await taskWorld();
+    const row = taskRow(t, { state: 'scheduling', state_reason: 'recovering' }) as TaskRow;
+    putTasks(t.store, [row]);
+    const recovered = {
+      recovery_of: '0190f000-0000-7000-8000-0000000000b1',
+      recovery_cause: 'stalled',
+      recovery_attempt: 1,
+    };
+    putSession(t.store, sessionRow(t, { state: 'requested', ...recovered }) as never, [], 0);
+    mount(t, [{ path: '/o/:org/t/:task', element: <TaskScreen /> }], `/o/${t.org}/t/${row.task_id}?tab=chat`, 'de');
+    expect(screen.getByTestId('task.recovery')).toHaveTextContent(
+      'Die Plattform hat diese Sitzung selbst neu gestartet, nachdem die vorige gescheitert war (Session hing fest)',
+    );
+  });
+
   it('shows the device failure in German', async () => {
     const t = await taskWorld();
     const row = taskRow(t, { state: 'scheduling', state_reason: 'device_failed' }) as TaskRow;
@@ -1021,7 +1064,7 @@ describe('task page', () => {
     );
     mount(t, [{ path: '/o/:org/t/:task', element: <TaskScreen /> }], `/o/${t.org}/t/${row.task_id}?tab=chat`, 'de');
     expect(screen.getByTestId('task.context.fallback')).toHaveTextContent(
-      'Diese Aufgabe wurde mit einer neuen KI fortgesetzt, weil die Wiederherstellung auf der VM fehlschlug.',
+      'Diese Aufgabe wurde mit einer neuen KI fortgesetzt, weil der gespeicherte Stand nicht wiederhergestellt werden konnte oder ein Start daraus scheiterte; sie arbeitet ohne ihn weiter, mit dem Branch der Aufgabe und ihrem Verlauf.',
     );
     for (const [reason, text] of [
       [

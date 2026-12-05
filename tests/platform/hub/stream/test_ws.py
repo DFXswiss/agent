@@ -292,3 +292,27 @@ def test_announced_features_are_recorded_and_replaced_on_every_connection(hub: H
     again = live.device(key, headers=signed_headers(key, live.clock, "/v1/device/ws"))  # downgraded: no header
     assert again.hint() == HELLO
     assert _features(hub, device) == []
+
+
+def _name_hint(hub: HubHarness, device: uuid.UUID) -> str | None:
+    found: str | None = _rows(hub, "SELECT name_hint FROM hub.device WHERE id = %s", device)[0][0]
+    return found
+
+
+def test_the_proposed_hardware_name_is_kept_until_a_new_one_comes(hub: HubHarness, live: LiveHub) -> None:
+    key = hub.keys.device()
+    device = key.principal.principal_id
+    assert device is not None
+    assert _name_hint(hub, device) is None
+    for header, expected in (
+        ("Mac%20Studio%20M5%20Ultra", "Mac Studio M5 Ultra"),
+        (None, "Mac Studio M5 Ultra"),  # no header: the stored proposal stays
+        ("%FF%FE", "Mac Studio M5 Ultra"),  # malformed: ignored
+        ("MacBook%20Pro%20M4%20Max", "MacBook Pro M4 Max"),
+    ):
+        headers = signed_headers(key, live.clock, "/v1/device/ws")
+        client = live.device(key, headers=headers if header is None else headers | {"Agent-Device-Name": header})
+        assert client.hint() == HELLO
+        assert _name_hint(hub, device) == expected
+        client.close()
+        assert wait_for(lambda: _presence(hub, device) == [])

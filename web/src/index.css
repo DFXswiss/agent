@@ -1,12 +1,67 @@
+@font-face {
+  font-family: 'Inter';
+  src: url('./assets/fonts/Inter-Regular.woff2') format('woff2');
+  font-style: normal;
+  font-weight: 400;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: 'Inter';
+  src: url('./assets/fonts/inter-v19-latin-500.woff2') format('woff2');
+  font-style: normal;
+  font-weight: 500;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: 'Inter';
+  src: url('./assets/fonts/Inter-SemiBold.woff2') format('woff2');
+  font-style: normal;
+  font-weight: 600;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: 'Inter';
+  src: url('./assets/fonts/Inter-Bold.woff2') format('woff2');
+  font-style: normal;
+  font-weight: 700;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: 'Source Code Pro';
+  src: url('./assets/fonts/SourceCodePro-Regular.woff2') format('woff2');
+  font-style: normal;
+  font-weight: 400;
+  font-display: swap;
+}
+
 @tailwind base;
 @tailwind components;
 @tailwind utilities;
 
 @layer base {
+  html {
+    font-family: theme('fontFamily.sans');
+  }
+
+  body {
+    background-color: theme('colors.gray.50');
+    color: theme('colors.gray.900');
+    -webkit-font-smoothing: antialiased;
+  }
+
   /* Section 12.3: the keyboard focus is always visible. */
   :focus-visible {
-    outline: 2px solid #1d4ed8;
+    outline: 2px solid theme('colors.blue.700');
     outline-offset: 2px;
+  }
+
+  /* Section 2.4a: on the navy landing page the focus ring is white (blue-700 has under 3:1 on navy). */
+  .landing-page :focus-visible {
+    outline-color: #ffffff;
   }
 
   /* Section 12.3: `prefers-reduced-motion` – no animation, transition or smooth scrolling anywhere. */
@@ -20,4 +75,146 @@
       scroll-behavior: auto !important;
     }
   }
+}
+
+/* Section 12.3a: the DFX logo of the header (544 × 170), drawn here like the fonts so it stays out of the JavaScript. */
+.dfx-logo {
+  display: inline-block;
+  width: 70px;
+  height: 22px;
+  background: url('./assets/dfx-logo.svg') no-repeat center / contain;
+}
+
+/* The same logo with white letters for the navy header of the landing page (section 2.4a). */
+.dfx-logo.dfx-logo-light {
+  background-image: url('./assets/dfx-logo-light.svg');
+}
+
+/*
+ * The task tab "Claude Code" (KONZEPT E-43, E-46, ADR-105 addendum of 2026-12-02): its items are drawn the way Claude
+ * Code draws them (`ui/claude-items/`); what they embed from the rest of the app – links of facts, attachments, the
+ * GitHub connection, logs – takes the terminal font, one size and the colours of the dark page
+ * (`ui/task-tabs/terminal/theme.ts`). Two classes outrank the single utility class they replace.
+ */
+.claude-protocol .font-sans,
+.claude-protocol pre,
+.claude-protocol code {
+  font-family: inherit;
+}
+.claude-protocol .text-xs,
+.claude-protocol .text-sm,
+.claude-protocol .text-base,
+.claude-protocol .text-lg {
+  font-size: inherit;
+  line-height: inherit;
+}
+
+/* Markdown of an answer as Claude Code draws it: bold headings of the text's size, `-` and numbered lists without
+   indentation of their own, inline code in the permission blue, code blocks without a box, a blank line between
+   blocks. */
+.claude-protocol [data-testid='markdown'] {
+  gap: 1.25rem;
+}
+.claude-protocol [data-testid='markdown'] :is(h1, h2, h3, h4, h5, h6) {
+  font-size: inherit;
+  font-weight: 700;
+}
+.claude-protocol [data-testid='markdown'] ul {
+  list-style: none;
+  padding-left: 0;
+}
+.claude-protocol [data-testid='markdown'] ul > li::before {
+  content: '- ';
+}
+.claude-protocol [data-testid='markdown'] ol {
+  list-style-position: inside;
+  padding-left: 0;
+}
+.claude-protocol [data-testid='markdown'] code {
+  color: #b1b9f9;
+  font-size: inherit;
+}
+.claude-protocol [data-testid='markdown'] pre {
+  background: none;
+  border-radius: 0;
+  padding: 0;
+  font-size: inherit;
+}
+.claude-protocol [data-testid='markdown'] pre code {
+  color: inherit;
+}
+/* a link stays underlined: its colour alone would not tell it from the text (WCAG 1.4.1, axe link-in-text-block) */
+.claude-protocol [data-testid='markdown'] a {
+  color: #b1b9f9;
+  text-decoration: underline;
+}
+.claude-protocol [data-testid='markdown'] blockquote {
+  border-left-color: #999999;
+  color: #999999;
+}
+.claude-protocol .text-gray-500,
+.claude-protocol .text-gray-600,
+.claude-protocol .text-gray-700 {
+  color: #999999;
+}
+.claude-protocol .text-gray-800,
+.claude-protocol .text-gray-900,
+.claude-protocol .text-black {
+  color: #ffffff;
+}
+.claude-protocol .text-blue-700,
+.claude-protocol .text-blue-800 {
+  color: #b1b9f9;
+}
+.claude-protocol .text-red-700,
+.claude-protocol .text-red-800 {
+  color: #ff6b80;
+}
+.claude-protocol .text-green-700,
+.claude-protocol .text-green-800 {
+  color: #4eba65;
+}
+.claude-protocol .text-amber-800,
+.claude-protocol .text-yellow-800 {
+  color: #ffc107;
+}
+.claude-protocol .bg-white,
+.claude-protocol .bg-gray-50,
+.claude-protocol .bg-gray-100,
+.claude-protocol .bg-blue-50,
+.claude-protocol .bg-red-50,
+.claude-protocol .bg-amber-50,
+.claude-protocol .bg-yellow-50,
+.claude-protocol .bg-green-50 {
+  background-color: #262626;
+}
+.claude-protocol .border-gray-200,
+.claude-protocol .border-gray-300 {
+  border-color: #3a3a3a;
+}
+
+/* Controls and boxes the tab reuses from the chat (`CLAUDE_LINES` in `ui/task-tabs/terminal/look.tsx`: the waiting
+   card's connect controls, the log of a job or test run) drawn as Claude Code draws its own: no frame, no fill, no
+   rounding, a control as a line in its permission blue, underlined on hover and focus. A text field keeps its frame. */
+.claude-protocol .claude-lines :is(div, section, pre, p, button, a) {
+  border-width: 0;
+  border-radius: 0;
+}
+.claude-protocol .claude-lines :is(input, select, textarea) {
+  border-radius: 0;
+}
+.claude-protocol .claude-lines :is(button, a),
+.claude-protocol .claude-lines :is(button, a):hover {
+  background: none;
+  color: #b1b9f9;
+  padding-left: 0;
+  padding-right: 0;
+  text-align: left;
+}
+.claude-protocol .claude-lines :is(button, a):is(:hover, :focus-visible) {
+  text-decoration: underline;
+}
+.claude-protocol .claude-lines :is(div, pre) {
+  background: none;
+  padding: 0;
 }

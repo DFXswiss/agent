@@ -7,6 +7,7 @@ import { giveName } from '../../../core/org/names';
 import { useI18n } from '../../i18n';
 import { useAppEnv } from '../../shell/context';
 import { ActionDialog } from './ActionDialog';
+import '../../../core/i18n/lazy/names';
 
 export function NameDialog({
   org,

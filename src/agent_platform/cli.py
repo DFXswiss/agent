@@ -31,14 +31,17 @@ from agent_platform import (
     membership,
     modelaccess,
     names,
+    orgname,
     orgs,
     registry,
     relay,
     remote,
+    rules,
     session,
     sessions,
     tasks,
     tickets,
+    trust,
     upkeep,
 )
 from agent_platform.account import Account
@@ -55,7 +58,7 @@ from agent_platform.commands import (
 )
 from agent_platform.credentials import put_record, read_record
 from agent_platform.errors import PlatformError
-from agent_platform.pairing import pair, register
+from agent_platform.pairing import guard_existing, pair, register, replace_options
 from agent_platform.state import Home
 from agent_runner.crypto.identity import account_code, format_account_code
 
@@ -108,9 +111,14 @@ def cmd_register(args: argparse.Namespace, context: Context) -> dict[str, Any]:
             name=args.name,
             host=args.host,
             root_key=args.platform_root_key,
+            replace=args.replace,
+            reason=args.reason,
         )
     if args.platform_root_key is not None:
         raise PlatformError("invalid_argument")
+    if args.replace_pending and not args.remote:
+        raise PlatformError("invalid_argument")
+    reason = guard_existing(context.home, args.replace, args.reason)
     if args.remote:
         result = remote.start_register(
             context.home,
@@ -120,9 +128,8 @@ def cmd_register(args: argparse.Namespace, context: Context) -> dict[str, Any]:
             host=args.host,
             replace=args.replace_pending,
             message=message,
+            reason=reason,
         )
-    elif args.replace_pending:
-        raise PlatformError("invalid_argument")
     else:
         result = register(
             context.home,
@@ -132,6 +139,7 @@ def cmd_register(args: argparse.Namespace, context: Context) -> dict[str, Any]:
             name=args.name,
             host=args.host,
             message=message,
+            reason=reason,
         )
     return {**result, "display_name": args.display_name.strip()}
 
@@ -148,9 +156,10 @@ def _with_display_name(result: dict[str, Any], context: Context) -> dict[str, An
 
 
 def cmd_pair(args: argparse.Namespace, context: Context) -> dict[str, Any]:
+    replacing = args.replace or args.reason is not None
     if args.session:
         plain = args.hub is None and not (args.remote or args.replace_pending or args.wait or args.no_browser)
-        if not plain or args.return_code is not None or args.message is not None:
+        if not plain or args.return_code is not None or args.message is not None or replacing:
             raise PlatformError("invalid_argument")
         if args.handover:
             return session.handover(context.home, context.read_stdin())
@@ -158,16 +167,18 @@ def cmd_pair(args: argparse.Namespace, context: Context) -> dict[str, Any]:
     if args.handover:
         raise PlatformError("invalid_argument")
     if args.wait:
-        if args.hub is not None or args.remote or args.replace_pending or args.message is not None:
+        if args.hub is not None or args.remote or args.replace_pending or args.message is not None or replacing:
             raise PlatformError("invalid_argument")
         result = remote.wait(context.home, return_code=args.return_code, timeout=args.timeout)
         connected = result["state"] == "connected" and result["kind"] == "pair"
         return _with_display_name(result, context) if connected else result
     if args.hub is None or args.return_code is not None or args.timeout != remote.WAIT_DEFAULT_S:
         raise PlatformError("invalid_argument")
+    if (args.remote and args.no_browser) or (args.replace_pending and not args.remote):
+        raise PlatformError("invalid_argument")
+    # never a silent replacement of this computer's pairing (ADR-082 section 9.14)
+    reason = guard_existing(context.home, args.replace, args.reason)
     if args.remote:
-        if args.no_browser:
-            raise PlatformError("invalid_argument")
         return remote.start_pair(
             context.home,
             hub=args.hub,
@@ -175,9 +186,8 @@ def cmd_pair(args: argparse.Namespace, context: Context) -> dict[str, Any]:
             host=args.host,
             replace=args.replace_pending,
             message=_message(args, context),
+            reason=reason,
         )
-    if args.replace_pending:
-        raise PlatformError("invalid_argument")
     result = pair(
         context.home,
         context.environ,
@@ -186,6 +196,7 @@ def cmd_pair(args: argparse.Namespace, context: Context) -> dict[str, Any]:
         host=args.host,
         browser=not args.no_browser,
         message=_message(args, context),
+        reason=reason,
     )
     return _with_display_name(result, context)
 
@@ -220,6 +231,8 @@ def cmd_status(account: Account, args: argparse.Namespace, context: Context) -> 
         "display_name": account.display_name(),
         "settings": me.get("settings"),
         "orgs": orgs.org_list(account)["orgs"],
+        # the orgs that wait for the person's confirmation (ADR-082 section 9.1 as amended, `org catch-up --trust`)
+        "unconfirmed_orgs": trust.pending(account),
         "credentials": credentials,
         "devices": devices,
     }
@@ -258,17 +271,27 @@ def cmd_claude_sync(account: Account, args: argparse.Namespace, context: Context
 def cmd_claude_watch(args: argparse.Namespace, context: Context) -> dict[str, Any]:
     if args.interval < 1 or (args.iterations is not None and args.iterations < 1):
         raise PlatformError("invalid_argument")
+
+    def round_upkeep(account: Account) -> None:
+        upkeep.sync(account)
+        # the personal rules of the Claude Code sessions of this computer follow the stored ones (ADR-344)
+        rules.refresh(account, context.environ)
+
     return claude.watch(
         lambda: context.account(args),
         context.environ,
         interval=args.interval,
         iterations=args.iterations,
-        upkeep=upkeep.sync,
+        upkeep=round_upkeep,
     )
 
 
 def cmd_service_install(args: argparse.Namespace, context: Context) -> dict[str, Any]:
-    context.account(args).close()
+    account = context.account(args)
+    try:
+        claude.preflight(account, context.environ)  # HOT-39: no service for an organization's subscription
+    finally:
+        account.close()
     return claude.install_service(context.environ, args.interval, not args.no_load)
 
 
@@ -315,7 +338,18 @@ def cmd_org_show(account: Account, args: argparse.Namespace, context: Context) -
         own_name = names.ensure_own_name(account, args.org)
     except PlatformError:
         own_name = "failed"
-    return {**orgs.org_show(account, args.org), "own_name": own_name}
+    # an admin's opening names a default workgroup still called "Default" like the org, and a private org still called
+    # "Private" (or after a new own name) "Privat <own name>", once (orgname.py)
+    try:
+        org_names = orgname.ensure_names(account, args.org)
+    except PlatformError:
+        org_names = "failed"
+    shown = orgs.org_show(account, args.org)
+    return {**shown, "own_name": own_name, "org_names": org_names}
+
+
+def cmd_org_rename(account: Account, args: argparse.Namespace, context: Context) -> dict[str, Any]:
+    return orgname.org_rename(account, args.org, args.name)
 
 
 def cmd_org_invite(account: Account, args: argparse.Namespace, context: Context) -> dict[str, Any]:
@@ -358,7 +392,8 @@ def cmd_wg_grant(account: Account, args: argparse.Namespace, context: Context) -
 
 
 def cmd_wg_placement(account: Account, args: argparse.Namespace, context: Context) -> dict[str, Any]:
-    return orgs.wg_placement(account, args.wg, args.device, args.vm, args.auto)
+    per_task = None if args.vm_per_task is None else args.vm_per_task == "on"
+    return orgs.wg_placement(account, args.wg, args.device, args.vm, args.auto, vm_per_task=per_task)
 
 
 def cmd_device_assign(account: Account, args: argparse.Namespace, context: Context) -> dict[str, Any]:
@@ -405,7 +440,13 @@ def cmd_task_list(account: Account, args: argparse.Namespace, context: Context) 
 
 def cmd_task_create(account: Account, args: argparse.Namespace, context: Context) -> dict[str, Any]:
     return tasks.task_create(
-        account, args.wg, text_argument(args, context), args.device, args.vm, github_identity=args.github_identity
+        account,
+        args.wg,
+        text_argument(args, context),
+        args.device,
+        args.vm,
+        github_identity=args.github_identity,
+        modes=args.mode,
     )
 
 
@@ -437,6 +478,10 @@ def cmd_task_start(account: Account, args: argparse.Namespace, context: Context)
     return tickets.task_start(account, args.task, None if args.text is None else text_argument(args, context))
 
 
+def cmd_task_replies(account: Account, args: argparse.Namespace, context: Context) -> dict[str, Any]:
+    return tickets.task_replies(account, args.task, args.after, args.wait)
+
+
 def cmd_topic_list(account: Account, args: argparse.Namespace, context: Context) -> dict[str, Any]:
     return tickets.topic_list(account, args.org)
 
@@ -447,12 +492,16 @@ def cmd_topic_create(account: Account, args: argparse.Namespace, context: Contex
 
 def cmd_task_prompt(account: Account, args: argparse.Namespace, context: Context) -> dict[str, Any]:
     if args.cancel is not None:
-        if args.text is not None or args.approve or args.decline:
+        if args.text is not None or args.approve or args.decline or args.file:
             raise PlatformError("invalid_argument")
         return tasks.prompt_withdraw(account, args.task, args.cancel)
     decision = "approve" if args.approve else "decline" if args.decline else None
     text = None if args.text is None else text_argument(args, context)
-    return tasks.task_prompt(account, args.task, tasks.answer_text(decision, text))
+    return tasks.task_prompt(account, args.task, tasks.answer_text(decision, text), args.file)
+
+
+def cmd_task_attachment(account: Account, args: argparse.Namespace, context: Context) -> dict[str, Any]:
+    return tasks.task_attachment(account, args.task, args.object, args.output)
 
 
 def cmd_task_queue(account: Account, args: argparse.Namespace, context: Context) -> dict[str, Any]:
@@ -506,6 +555,7 @@ def _account_commands(tree: Tree) -> None:
     sub.add_argument("--no-browser", action="store_true")
     sub.add_argument("--remote", action="store_true", help="the agent runs on another computer than the browser")
     sub.add_argument("--replace-pending", action="store_true", help="delete a pending remote pairing first")
+    replace_options(sub)
     sub.add_argument("--wait", action="store_true", help="finish the pending remote pairing")
     sub.add_argument("--return-code", help="with --wait: the code the page showed the user")
     sub.add_argument("--timeout", type=int, default=remote.WAIT_DEFAULT_S, help="with --wait: seconds (0-600)")
@@ -531,6 +581,7 @@ def _account_commands(tree: Tree) -> None:
     sub.add_argument("--host", default=(socket.gethostname().split(".")[0] or "computer")[:64])
     sub.add_argument("--remote", action="store_true", help="the agent runs on another computer than the browser")
     sub.add_argument("--replace-pending", action="store_true", help="delete a pending remote pairing first")
+    replace_options(sub)
     sub.add_argument("--message", help=MESSAGE_HELP)
     sub.add_argument("--own-account", action="store_true", help="an account of this agent alone: no user, no passkey")
     sub.add_argument("--platform-root-key", help="with --own-account: platform root key (b64u) instead of the hub's")
@@ -608,7 +659,7 @@ def _account_commands(tree: Tree) -> None:
     sub.add_argument(
         "--fallback-platform",
         choices=["on", "off"],
-        help="when the operator's subscriptions are used up, continue on DFX access over OpenRouter (default on)",
+        help="when the organization's subscriptions are used up, continue on DFX access over OpenRouter (default on)",
     )
     credentials = tree.group("credentials", "credential records")
     tree.add(
@@ -673,6 +724,11 @@ def _task_commands(tree: Tree) -> None:
     sub.add_argument("--device", help="run it on this device (a device assigned to the workgroup)")
     sub.add_argument("--vm", help="and on this VM of the workgroup on that device (needs --device)")
     sub.add_argument("--github-identity", help="the task's GitHub identity (from `github accounts`; default automatic)")
+    sub.add_argument(
+        "--mode",
+        action="append",
+        help="a working mode to switch on with the task (`modes list`), repeatable; none by default (no settings yet)",
+    )
     sub = tree.add(
         group,
         "prompt",
@@ -689,6 +745,23 @@ def _task_commands(tree: Tree) -> None:
     decision.add_argument("--approve", action="store_true", help="answer an approval: Approved.")
     decision.add_argument("--decline", action="store_true", help="answer an approval: Declined.")
     sub.add_argument("--cancel", metavar="EVENT_ID", help="withdraw one's own waiting prompt (instead of --text)")
+    sub.add_argument(
+        "--file",
+        action="append",
+        metavar="PATH",
+        help="attach this file or image (repeatable, at most 10; sealed here before the prompt names it)",
+    )
+    sub = tree.add(
+        group,
+        "attachment",
+        with_account(cmd_task_attachment),
+        "save a file attached to one of the task's prompts",
+        example="agent-platform task attachment --task <task_id> --object <object_id> --output report.pdf",
+        words="anhang datei bild herunterladen speichern attachment file image download save",
+    )
+    sub.add_argument("--task", required=True)
+    sub.add_argument("--object", required=True, help="the attachment's `object` (from `task show`)")
+    sub.add_argument("--output", required=True, help="the file to write (created or replaced, mode 0600)")
     sub = tree.add(
         group,
         "queue",
@@ -815,6 +888,23 @@ def _ticket_commands(tree: Tree, group: Any) -> None:
     )
     sub.add_argument("--task", required=True)
     sub.add_argument("--text", help="the first prompt instead of title and description, or - to read it from stdin")
+    sub = tree.add(
+        group,
+        "replies",
+        with_account(cmd_task_replies),
+        "the answers on a task captured for a person: its whiteboard messages and status (waits with --wait)",
+        example="agent-platform task replies --task <task_id> --after <next_after> --wait 600",
+        words=(
+            "antwort rückfrage person kollege absprache nachricht abwarten erreichen fragen reply answer person"
+            " colleague ask agreement message wait reach"
+        ),
+        then="agent-platform whiteboard add --org <org_id> --task <task_id> --text -",
+    )
+    sub.add_argument("--task", required=True)
+    sub.add_argument("--after", help="next_after of the previous call: only newer messages (default: all)")
+    sub.add_argument(
+        "--wait", type=int, default=0, help="seconds to wait for an answer of someone else or the close (0-3600)"
+    )
     topics = tree.group("topic", "topics of captured tasks")
     sub = tree.add(
         topics,
@@ -920,6 +1010,16 @@ def _org_commands(tree: Tree) -> None:
         trim="first",
     )
     sub.add_argument("--org", required=True)
+    sub = tree.add(
+        group,
+        "rename",
+        writing(cmd_org_rename),
+        "rename an organization (admins); its default workgroup follows unless it was named otherwise",
+        example='agent-platform org rename --org <org_id> --name "Acme Labs"',
+        words="umbenennen organisation firma name rename organization company",
+    )
+    sub.add_argument("--org", required=True)
+    sub.add_argument("--name", required=True)
     sub = tree.add(
         group,
         "invite",
@@ -1028,7 +1128,8 @@ def _placement_commands(tree: Tree, wg_group: Any) -> None:
         writing(cmd_wg_placement),
         "the workgroup's default device and VM",
         example="agent-platform wg placement --wg <wg_id>",
-        words="standard gerät vm vorgabe wählen automatisch default device choose pin placement",
+        words="standard gerät vm vorgabe wählen automatisch default device choose pin placement test-workgroup"
+        " eigene vm je aufgabe test workgroup own vm per task",
         then="agent-platform task create --wg <wg_id> --text -",
     )
     sub.add_argument("--wg", required=True)
@@ -1036,6 +1137,11 @@ def _placement_commands(tree: Tree, wg_group: Any) -> None:
     choice.add_argument("--device", help="the default device for new tasks")
     choice.add_argument("--auto", action="store_true", help="choose automatically (clears the default)")
     sub.add_argument("--vm", help="the default VM on that device (needs --device)")
+    sub.add_argument(
+        "--vm-per-task",
+        choices=["on", "off"],
+        help="test workgroup: every task runs in a fresh VM of its own, deleted after the task (ADR-112)",
+    )
     group = tree.group("device", "execution devices")
     sub = tree.add(
         group,

@@ -6,12 +6,22 @@ Pre-check (before the dedupe tag, so the snapshot decides the dedupe fields):
 1. `GET /repos/{r}` (access); the parent = the head of `branch` at GitHub now (`GET /repos/{r}/git/ref/heads/{b}`),
    or - when the branch does not exist - the commit of the session's latest checkout of the repository
    (`checkout.base_sha`; none -> `not_found`); `GET /repos/{r}/git/commits/{parent}` -> its tree;
-   `GET /repos/{r}/git/trees/{tree}?recursive=1` -> the parent's files (a truncated listing is `size_exceeded`);
+   `GET /repos/{r}/git/trees/{tree}?recursive=1` -> the parent's files (a truncated listing is `size_exceeded`); the
+   length of the parent's object ID is the repository's object format (`gitobj.object_format`: SHA-1 or SHA-256), the
+   format every blob and tree SHA of the commit is computed in;
 2. **one** export snapshot of `repos/<owner>/<name>` (the commit's `paths` below it) into `tmp/op-<id>`
    (`snapshot.take`);
 3. the new tree (`plan`): without `paths` the snapshot is the complete set of regular files - every regular file of the
-   parent missing in it is deleted; with `paths` only files at or below a listed path are compared. Executable bits of
-   existing files are kept (`100755`), new files are `100644`. Symbolic links and submodules of the parent stay as they
+   parent missing in it is deleted; with `paths` only files at or below a listed path are compared. A build or test
+   artefact the parent does not track (`artefacts.untracked`: `__pycache__/`, `*.pyc`, `node_modules/`, `.venv/`, …;
+   HOT-43, ADR-352 §1) is never added; an artefact the parent tracks stays a normal file. **Modes** (HOT-62):
+   a file gets the mode it has in the workspace (the export names git's `100644` or `100755` for each file), and a
+   change of the mode alone is a change - a session sets or removes the execute bit with `chmod` in the workspace or
+   in its work VM. For a file the parent already has, this holds while the directory holds git's modes
+   (`checkout.modes_kept`: the latest import of it by the platform kept them); in a directory imported before HOT-62
+   every file was written without its execute bit, so there an existing file keeps the parent's mode, and a new file
+   still gets its workspace mode. A guest before HOT-62 names no modes: existing files keep the parent's mode, new
+   files are `100644`. Symbolic links (`120000`) and submodules of the parent stay as they
    are (the checkout never creates them, so their absence in the workspace is no deletion), and so does every parent
    entry at or below a path the export skipped (a link, a special or unreadable file is no deletion either); a new
    file replaces a link, submodule or directory at its path. Protected names (`tarsafe.protected`: `.claude/`,
@@ -21,7 +31,9 @@ Pre-check (before the dedupe tag, so the snapshot decides the dedupe fields):
    files, each changed file at most 10 MiB, together at most 50 MiB (`size_exceeded`); the deterministic secret patterns
    in every added or modified file (`secret_detected`; files that do not change are not scanned - a secret that is
    already in the parent is not added by this commit); a snapshot without any change is refused with `no_changes`
-   (KOR-10: an empty tree change would reach GitHub, which answers `422`);
+   (KOR-10: an empty tree change would reach GitHub, which answers `422`) unless `allow_empty` is true: then the commit
+   keeps the parent's tree (no tree is posted) - the signed initial commit a task opens its draft pull request with
+   before it writes code (docs/pull-request-lifecycle.md, "Draft publication");
 5. the export is deleted and only the blobs to upload are kept (`snapshot.trim`); plan and scan run in a worker
    thread, so a large repository never blocks the daemon;
 6. dedupe fields `parent_sha` and `tree_sha` (the local root tree SHA); the executor's data: parent, parent tree, tree
@@ -35,10 +47,34 @@ with a valid `login` and `user_id` is `identity_unavailable`, and so is a token 
 (`GET /user`, `identity.check_account`). `co_authors` (user IDs; duplicates are refused by the formal checks) must
 each be a human who instructed the task (the author of a delivered prompt stored here, `credentials.acting.
 instructors`; else `identity_forbidden`) with an own primary identity that is no copy of the operator's account
-(`people.account`, login and account ID only; else `identity_unavailable`). `signing` is `key` by default when the
-committer identity holds a signing key, else `none`; `key` without one is `identity_unavailable`. The data keeps author
-and committer as `{name: login, email: <id>+<login>@users.noreply.github.com}`, the co-authors likewise, the signing
-choice and the committer identity (`signer`, to open its key at execution); never a token or key.
+(`people.account`, login and account ID only; else `identity_unavailable`). A commit is **always signed** (FIX-03):
+with the committer identity's own key, or else (FIX-02, `account_signer`) the key of another record of the **same
+account** the acting user may use - the acting user's primary record or a cached own or company record - whose key is
+registered at that account, so GitHub verifies the commit. Without any such key the commit is refused
+`identity_unavailable` (`NO_KEY`), never left unsigned. `signing:"none"` leaves it unsigned only while the workgroup's
+settings allow unsigned commits (`unsigned_commits`, default false), else it is `identity_forbidden`
+(`UNSIGNED_POLICY`). Both refusals name the next step: for `none` with a committer whose commits are signed, to leave
+`none` out (`KEEP_SIGNED`); otherwise (`_next_step`) the record to commit with instead - one the acting user may act
+with that holds a signing key and may write the repository (`identity.keyed_writer`; itself first, else through its
+fork) - or what a person can do. The
+signer is the record whose key signs. The data keeps author and committer as `{name: login, email:
+<id>+<login>@users.noreply.github.com}`, the co-authors likewise, the signing choice and the committer identity
+(`signer`, to open its key at execution); never a token or key.
+
+**Commit of a company account** (ADR-113 section 3): when the author or the committer is a company record (owner an
+organization), author and committer must be the same record (`identity_forbidden`), the commit is signed with a key
+of that account - the record's own or, as above (FIX-02), another record's of the same account (`signing:"none"` is
+`identity_forbidden` whatever the workgroup allows; without any such key `identity_unavailable`), and the acting
+user - the person who gave the instruction - is the first co-author, once, whether `co_authors` names that person or
+not (`Co-authored-by: <login> <noreply address>` of that person's own primary identity, `people.account`). A person
+without such an identity - none at all, only a copy of the operator's account, or one of the same GitHub account as
+the committer - is left out of the trailers, and the commit goes on: the commit is the company account's either way,
+and a missing own account of the person never blocks the tasks of a company account (Release 45). Further co-authors
+follow as above (a named co-author without an own identity stays `identity_unavailable`). The pull
+request of such a task is opened by the same company account (the acting identity of every `github.*` type). The
+operator's account used as the E-06 fallback (usable only as `identity.OPERATOR` and holding the operator's token,
+`source:"operator"`; only for a person without an own account, never in a private organization) is no company account
+here: its commit follows the rules above (signed, FIX-03). Any other record of the operator's organization is one.
 
 Executor: `POST /repos/{r}/git/blobs` (base64) for every added or modified file - each blob read from the snapshot and
 checked against its SHA, each answer's SHA compared with the local one; `POST /repos/{r}/git/trees` with `base_tree` =
@@ -59,19 +95,21 @@ after a retryable failure for the next attempt; the snapshot never leaves the de
 
 from __future__ import annotations
 
-import asyncio
 import base64
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any
 from urllib.parse import quote
 
+from agent_runner import bulkio
+from agent_runner.contexts import gittree
 from agent_runner.credentials import acting, identities
 from agent_runner.credentials.cache import RecordRefused
 from agent_runner.crypto.encoding import b64u_decode
 from agent_runner.crypto.errors import CryptoError
 from agent_runner.github import (
     access,
+    artefacts,
     checkout,
     fork,
     gitobj,
@@ -106,8 +144,28 @@ MAX_TOTAL = COMMIT_LIMITS["total_bytes"]
 SNAPSHOT_MISSING = "The workspace snapshot of the commit is missing."
 UNAVAILABLE = "A GitHub identity of the commit is not connected on this device."
 NOT_INSTRUCTING = "A co-author must be a human who instructed this task."
-NO_COAUTHOR = "A co-author has no own GitHub identity that can be named."
+NO_COAUTHOR = (
+    "A co-author has no own GitHub identity that can be named. Next step: commit without that co-author, or that"
+    " person connects an own GitHub account first."
+)
 NO_KEY = "The committer identity holds no signing key."
+COMPANY_SAME = "A commit of a company account has that account as author and committer."
+COMPANY_SIGNED = "A commit of a company account is signed with the key of that account."
+COMPANY_NO_KEY = (
+    "The company account holds no signing key: an admin of the organization connects it again with a signing key."
+)
+OTHER_SIGNER = "The signing record names another GitHub account than the committer now."
+UNSIGNED_POLICY = (
+    'Unsigned commits are not allowed in this workgroup: signing "none" needs the workgroup setting unsigned_commits.'
+)
+USE_SIGNER = (
+    " Next step: commit with github_identity {identity} ({login}), which holds a signing key and may write {repo}."
+)
+KEEP_SIGNED = ' Next step: commit without signing "none": the commits of {login} are signed.'
+NO_SIGNER = (
+    " Next step: the person who gave the instruction connects a GitHub account with a signing key, or an admin of the"
+    " organization enables a company account with a signing key for this workgroup."
+)
 MERGE_PENDING = (
     "A merge of this repository was prepared in this session and is not pushed yet: commit it with merge: true and push"
     " it, or check the repository out again to drop it."
@@ -139,19 +197,34 @@ def _ancestors(path: str) -> list[str]:
     return ["/".join(parts[:depth]) for depth in range(1, len(parts))]
 
 
+def file_mode(old: tuple[str, str] | None, found: snapshot.SnapFile, *, kept: bool) -> str:
+    """The mode of a snapshot file in the new tree (module docstring, step 3): its workspace mode for a new file and,
+    where the directory holds git's modes (`kept`), for an existing one; else the parent's mode of an existing regular
+    file, and `100644`."""
+    existing = old is not None and old[0] in gitobj.REGULAR_MODES
+    if found.mode is not None and (kept or not existing):
+        return found.mode
+    return old[0] if old is not None and existing else gitobj.FILE_MODE
+
+
 def new_tree(
-    base: Mapping[str, tuple[str, str]], snap: snapshot.Snapshot, scope: Sequence[str] | None
+    base: Mapping[str, tuple[str, str]],
+    snap: snapshot.Snapshot,
+    scope: Sequence[str] | None,
+    *,
+    kept: bool = False,
 ) -> dict[str, tuple[str, str]]:
-    """The leaf entries of the new tree: `base` changed by the snapshot (module docstring, step 3). Linear in the
-    number of files (each path is compared with its ancestors only)."""
-    files = {path: found for path, found in snap.files.items() if not tarsafe.protected(path)}
+    """The leaf entries of the new tree: `base` changed by the snapshot (module docstring, step 3); `kept`: the
+    directory holds git's modes. Linear in the number of files (each path is compared with its ancestors only)."""
+    left_out = artefacts.untracked(snap.files, base)
+    files = {path: found for path, found in snap.files.items() if not tarsafe.protected(path) and path not in left_out}
     present = set(files)
     skipped = {item["path"] for item in snap.skipped}
     new: dict[str, tuple[str, str]] = {}
     for path, entry in base.items():
         lineage = [path, *_ancestors(path)]
-        kept = tarsafe.protected(path) or any(item in skipped for item in lineage)
-        if entry[0] in gitobj.REGULAR_MODES and _in_scope(path, scope) and path not in present and not kept:
+        stays = tarsafe.protected(path) or any(item in skipped for item in lineage)
+        if entry[0] in gitobj.REGULAR_MODES and _in_scope(path, scope) and path not in present and not stays:
             continue  # deleted in the workspace
         if any(item in present for item in lineage[1:]):
             continue  # below a path that is a file now
@@ -160,9 +233,7 @@ def new_tree(
         for ancestor in _ancestors(path):
             new.pop(ancestor, None)
     for path, found in files.items():
-        old = base.get(path)
-        mode = old[0] if old is not None and old[0] in gitobj.REGULAR_MODES else gitobj.FILE_MODE
-        new[path] = (mode, found.blob)
+        new[path] = (file_mode(base.get(path), found, kept=kept), found.blob)
     return new
 
 
@@ -171,9 +242,12 @@ def finish(
     new: Mapping[str, tuple[str, str]],
     sizes: Mapping[str, int],
     counted: frozenset[str] | None = None,
+    *,
+    fmt: str = gitobj.SHA1,
 ) -> Plan:
     """The entries of `new` against `base` and the checks of step 4 (paths, limits). `counted` (a merge commit) names
-    the changed paths with new content, the only ones the limits count; `sizes` holds their sizes."""
+    the changed paths with new content, the only ones the limits count; `sizes` holds their sizes; `fmt` is the
+    repository's object format (`gitobj`), the format of the new tree's SHA."""
     deleted = sorted(path for path in base if path not in new)
     changed = sorted(path for path, entry in new.items() if base.get(path) != entry)
     if any(not path_valid(path) for path in changed):
@@ -192,12 +266,20 @@ def finish(
     entries += [
         {"path": path, "mode": new[path][0], "type": _kind(new[path][0]), "sha": new[path][1]} for path in changed
     ]
-    return Plan(gitobj.build_tree(new), entries, len(deleted) + len(changed))
+    return Plan(gitobj.build_tree(new, fmt), entries, len(deleted) + len(changed))
 
 
-def plan(base: Mapping[str, tuple[str, str]], snap: snapshot.Snapshot, scope: Sequence[str] | None) -> Plan:
+def plan(
+    base: Mapping[str, tuple[str, str]],
+    snap: snapshot.Snapshot,
+    scope: Sequence[str] | None,
+    *,
+    kept: bool = False,
+    fmt: str = gitobj.SHA1,
+) -> Plan:
     """The new tree and its entries relative to `base` (see the module docstring); `CheckFailed` on a refusal."""
-    return finish(base, new_tree(base, snap, scope), {path: found.size for path, found in snap.files.items()})
+    sizes = {path: found.size for path, found in snap.files.items()}
+    return finish(base, new_tree(base, snap, scope, kept=kept), sizes, fmt=fmt)
 
 
 def scan(scratch: Any, entries: Sequence[Mapping[str, Any]]) -> None:
@@ -228,21 +310,36 @@ async def _parent(github: GitHubClient, request: PrecheckRequest, source: str, b
     return found
 
 
-async def _parent_files(github: GitHubClient, repo: str, parent: str) -> tuple[str, dict[str, tuple[str, str]]]:
+async def _parent_files(
+    github: GitHubClient, repo: str, parent: str, fmt: str | None = None
+) -> tuple[str, dict[str, tuple[str, str]]]:
+    """The parent's tree and its leaf entries. `fmt` is the repository's object format (the branch head's); a commit,
+    tree or entry ID of another format is an invalid answer (`upstream_error`)."""
+    if fmt is None:
+        fmt = gitobj.object_format(parent)
+    elif gitobj.object_format(parent) != fmt:
+        raise ops.invalid()
     answer = await github.request("GET", f"/repos/{repo}/git/commits/{parent}")
     tree = ops.text(ops.obj(ops.obj(answer.data).get("tree")).get("sha"), ops.SHA_RE)
+    if gitobj.object_format(tree) != fmt:
+        raise ops.invalid()
     answer = await github.request("GET", f"/repos/{repo}/git/trees/{tree}", params={"recursive": "1"})
     listing = ops.obj(answer.data)
     if listing.get("truncated") is True:
         raise CheckFailed("size_exceeded", message="The parent tree is too large to compare.")
     items = listing.get("tree")
     try:
-        return tree, gitobj.flatten(items if isinstance(items, list) else [None])
+        return tree, gitobj.flatten(items if isinstance(items, list) else [None], fmt)
     except ValueError:
         raise ops.invalid() from None
 
 
-async def _snapshot(request: PrecheckRequest, repo: str, scratch: Any) -> snapshot.Snapshot:
+async def _modes_kept(request: PrecheckRequest, repo: str) -> bool:
+    async with store_session(request.context.pool) as conn:
+        return await checkout.modes_kept(conn, request.session.id, repo)
+
+
+async def _snapshot(request: PrecheckRequest, repo: str, scratch: Any, fmt: str) -> snapshot.Snapshot:
     paths = request.params.get("paths")
     try:
         guest = await snapshot.guest_for(snapshot.env_of(request.context), request.session)
@@ -250,7 +347,7 @@ async def _snapshot(request: PrecheckRequest, repo: str, scratch: Any) -> snapsh
         raise CheckFailed("not_found", message="The session has no VM on this device.") from None
     try:
         async with guest:
-            return await snapshot.take(guest, request.session.id, checkout.directory(repo), paths, scratch)
+            return await snapshot.take(guest, request.session.id, checkout.directory(repo), paths, scratch, fmt=fmt)
     except GuestError as error:
         code, _ = snapshot.guest_code(error)
         raise CheckFailed(code, message="The workspace export failed.") from None
@@ -267,8 +364,10 @@ def _unavailable(message: str = UNAVAILABLE) -> CheckFailed:
 async def _person(
     request: PrecheckRequest, book: OrgBook, identity_id: object, resolved: identity.Resolved
 ) -> dict[str, Any]:
-    """`{name, email, signing, data}` of the identity `identity_id` (None: the acting identity)."""
-    data, version = resolved.data(), resolved.version
+    """`{name, email, signing, data, account, operator}` of the identity `identity_id` (None: the acting identity);
+    `operator`: the record is used as the operator's account of E-06 - the acting user may use it only as `operator`
+    (`identity.usable`) and it holds the operator's token (`source:"operator"`, ADR-053)."""
+    data, version, source = resolved.data(), resolved.version, resolved.source
     if identity_id is not None:
         try:
             found = await identities.meta(request.context, str(identity_id))
@@ -278,9 +377,11 @@ async def _person(
             raise _unavailable() from None
         if found is None:
             raise _unavailable()
-        user, org = resolved.acting_user, request.session.org_id
-        if identity.usable(request.context, book, found.owner, found.owner_kind, user=user, org_id=org) is None:
+        user = resolved.acting_user
+        usable = await identity.usable_in(request.context, book, found, user=user, session=request.session)
+        if usable is None:
             raise identity.forbidden()
+        source = usable
         data = {
             **data,
             "github_identity": found.id,
@@ -292,13 +393,103 @@ async def _person(
     try:
         async with ops.identity_body(request.context, request.operation, data) as body:
             named, key = people.login_of(body), isinstance(body.get("signing_key"), dict)
+            operator_token = body.get("source") == "operator"
     except ops.NotConnected:
         raise _unavailable() from None
     if named is None:
         raise _unavailable()
     # the account behind the token (the acting identity was checked by the resolution, remembered per version)
     await identity.check_account(request.context, request.operation, data, version)
-    return {"name": named[1], "email": signing.noreply(*named), "signing": key, "data": data}
+    return {
+        "name": named[1],
+        "email": signing.noreply(*named),
+        "signing": key,
+        "data": data,
+        "account": named[0],
+        "operator": source == identity.OPERATOR and operator_token,
+    }
+
+
+def _is_company(person: Mapping[str, Any]) -> bool:
+    """A company record (ADR-113): owned by an organization and not the operator's account used as the E-06 fallback
+    of ADR-053, which commits as before (the person has no own account to name). Any other record of the operator's
+    organization - one without the operator's token, or one the task may use as its own organization's - stays a
+    company account."""
+    return bool(person["data"]["identity_kind"] == identities.ORG and not person.get("operator"))
+
+
+def _company(author: Mapping[str, Any], committer: Mapping[str, Any], choice: object) -> bool:
+    """Whether the commit is one of a company account (ADR-113 section 3), checked: author and committer are the same
+    company record and the commit is not left unsigned; `CheckFailed` otherwise. That a key of the account signs is
+    checked once the signer is known (`commit_identity`). The operator's account is no company account here."""
+    if not (_is_company(author) or _is_company(committer)):
+        return False
+    if author["data"]["github_identity"] != committer["data"]["github_identity"]:
+        raise CheckFailed("identity_forbidden", message=COMPANY_SAME)
+    if choice == "none":
+        raise CheckFailed("identity_forbidden", message=COMPANY_SIGNED)
+    return True
+
+
+async def _keyed(request: PrecheckRequest, data: Mapping[str, Any], account: int, version: int) -> bool:
+    """The record of `data` opens, names GitHub account `account`, holds a signing key, and its token is that
+    account's at GitHub (`identity.check_account`, as for the committer itself)."""
+    try:
+        async with ops.identity_body(request.context, request.operation, data) as body:
+            named = people.login_of(body)
+            if named is None or named[0] != account or not isinstance(body.get("signing_key"), dict):
+                return False
+        await identity.check_account(request.context, request.operation, data, version)
+    except (ops.NotConnected, CheckFailed):
+        return False
+    return True
+
+
+async def account_signer(
+    request: PrecheckRequest, book: OrgBook, resolved: identity.Resolved, account: int
+) -> dict[str, Any] | None:
+    """Another record of the same GitHub account that the acting user may use and that holds a signing key (FIX-02):
+    the acting user's primary record, then the records of the user, the task organization and the operator
+    organization - the cached ones first (listed at the hub when none of an owner is cached), and only when none of
+    them holds a key the owners' lists read again at the hub (a key added since the last listing). Its key is
+    registered at that account, so GitHub verifies the commit as that account's. None when there is none."""
+    context, user, org = request.context, resolved.acting_user, request.session.org_id
+    own = await identity.primary(context, request.operation)
+    if own is not None and await _keyed(request, own.data(), account, own.version):
+        return own.data()
+    companies = dict.fromkeys(owner for owner in (org, identity.operator_org(context)) if owner is not None)
+    owners = [user]
+    # owners whose records the user may use: never a company in a private organization (ADR-113); a record of the
+    # same account as the committer signs here, so the owner, not the record's workgroup enablement, is checked
+    owners += [
+        owner
+        for owner in companies
+        if identity.usable(context, book, owner, identities.ORG, user=user, org_id=org, enabled=True) is not None
+    ]
+
+    async def cached_signer() -> dict[str, Any] | None:
+        async with store_session(context.pool) as conn:
+            records = [found for owner in owners for found in await identities.cached_of(conn, owner)]
+        for found in records:  # every record of an owner the user may use (`identity.usable`)
+            data = {
+                **resolved.data(),
+                "github_identity": found.id,
+                "identity_owner": found.owner,
+                "identity_kind": found.owner_kind,
+                "identity_primary": False,
+            }
+            if await _keyed(request, data, account, found.version):
+                return data
+        return None
+
+    for owner in owners:
+        await identities.known(context, owner)  # a failing list is logged; the cached records are still looked at
+    signer = await cached_signer()
+    if signer is None:
+        for owner in owners:
+            await identities.sync_owner(context, owner)
+        signer = await cached_signer()
+    return signer
 
 
 async def commit_identity(request: PrecheckRequest) -> dict[str, Any]:
@@ -307,26 +498,68 @@ async def commit_identity(request: PrecheckRequest) -> dict[str, Any]:
     book = await identity.loaded(request.context)
     committer = await _person(request, book, params.get("committer"), resolved)
     author = committer if "author" not in params else await _person(request, book, params["author"], resolved)
+    company = _company(author, committer, params.get("signing"))
     async with store_session(request.context.pool) as conn:
         humans = await acting.instructors(conn, request.session.task_id)
+    named = list(params.get("co_authors", []))
+    if company:  # the person who gave the instruction first, once (ADR-113 section 3)
+        named = [resolved.acting_user, *(human for human in named if human != resolved.acting_user)]
     co_authors = []
-    for human in params.get("co_authors", []):
-        if human not in humans:
+    for human in named:
+        if human not in humans:  # the acting user is always one: the author of the turn's prompt
             raise CheckFailed("identity_forbidden", message=NOT_INSTRUCTING)
         found = await people.account(request.context, human)
-        if found is None:
+        if company and human == resolved.acting_user:
+            # named when the person has an own account apart from the committing one; never a refusal (module
+            # docstring): the commit is the company account's either way
+            if found is None or found[0] == committer["account"]:
+                continue
+        elif found is None:
             raise _unavailable(NO_COAUTHOR)
         co_authors.append({"name": found[1], "email": signing.noreply(*found)})
-    choice = params.get("signing", "key" if committer["signing"] else "none")
-    if choice == "key" and not committer["signing"]:
-        raise _unavailable(NO_KEY)
+    unsigned = params.get("signing") == "none"
+    allowed = unsigned and request.settings.unsigned_commits
+    signer: dict[str, Any] | None = committer["data"] if committer["signing"] else None
+    if signer is None and not allowed:
+        # the committer's own record holds no key: a record of the same account that does signs (FIX-02)
+        signer = await account_signer(request, book, resolved, committer["account"])
+    if unsigned and not allowed:
+        # FIX-03: an unsigned commit needs the request's `none` and the workgroup's permission; the next step is to
+        # leave `none` out when the committer's commits are signed, else the identity that signs
+        if signer is not None:
+            step = KEEP_SIGNED.format(login=committer["name"])
+        else:
+            step = await _next_step(request, book, committer)
+        raise CheckFailed("identity_forbidden", message=UNSIGNED_POLICY + step)
+    if unsigned:
+        signer = None
+    if signer is None and not unsigned:
+        # FIX-03: never silently unsigned; a company commit is always signed with a key of that account (ADR-113)
+        first = COMPANY_NO_KEY if company else NO_KEY
+        raise _unavailable(first + await _next_step(request, book, committer))
     return {
         "author": {"name": author["name"], "email": author["email"]},
         "committer": {"name": committer["name"], "email": committer["email"]},
         "co_authors": co_authors,
-        "signing": choice,
-        "signer": committer["data"],
+        "signing": "none" if signer is None else "key",
+        "signer": committer["data"] if signer is None else signer,
+        "account": committer["account"],  # the signer's key must belong to it, also at execution (`signing_seed`)
     }
+
+
+async def _next_step(request: PrecheckRequest, book: OrgBook, committer: Mapping[str, Any]) -> str:
+    """The identity to commit with instead (FIX-03): one the acting user may act with that holds a signing key and may
+    write the repository (`identity.keyed_writer`) - one that writes it itself first, else one that writes through
+    its fork (HOT-33, the session names it explicitly) - or what a person can do when there is none."""
+    repo = str(request.params["repo"])
+    context, operation, session = request.context, request.operation, request.session
+    skip = str(committer["data"]["github_identity"])
+    found = await identity.keyed_writer(context, operation, session, book, repo, skip=skip)
+    if found is None:
+        found = await identity.keyed_writer(context, operation, session, book, repo, skip=skip, through_fork=True)
+    if found is None:
+        return NO_SIGNER
+    return USE_SIGNER.format(identity=found.found.id, login=found.login, repo=repo)
 
 
 async def _prepared(request: PrecheckRequest, repo: str, branch: str) -> merge_prep.Prep | None:
@@ -347,7 +580,7 @@ async def _prepared(request: PrecheckRequest, repo: str, branch: str) -> merge_p
 async def _marked(
     github: GitHubClient, repo: str, scratch: Any, merged: merge_commit.MergePlan, *, prep: merge_prep.Prep, sides: Any
 ) -> None:
-    bad, suspects = await asyncio.to_thread(merge_commit.marked, scratch, merged, prep)
+    bad, suspects = await bulkio.run(merge_commit.marked, scratch, merged, prep)
     merge_commit.refuse_marked(bad)
     if not suspects:
         return
@@ -358,14 +591,27 @@ async def _marked(
             if path in files:
                 lines |= merge3.marker_lines(await merge_base.blob(github, repo, files[path][1]))
         known[path] = frozenset(lines)
-    bad, _ = await asyncio.to_thread(merge_commit.marked, scratch, merged, prep, known)
+    bad, _ = await bulkio.run(merge_commit.marked, scratch, merged, prep, known)
     merge_commit.refuse_marked(bad)
 
 
 async def check(request: PrecheckRequest) -> PrecheckResult:
+    """The pre-check (module docstring). FIX-03: its phases are logged as `github.merge_base` logs its own
+    (`merge_base.Progress`: `runner.github commit_phase operation_id= phase=identity|github|export|end
+    elapsed_ms=`), so a commit that stays `received` names where it waited."""
+    log = merge_base.line_writer(request.context)
+    progress = merge_base.Progress(what="commit", operation_id=request.operation.id, log=log)
+    try:
+        return await _check(request, progress)
+    finally:
+        progress.phase("end")
+
+
+async def _check(request: PrecheckRequest, progress: merge_base.Progress) -> PrecheckResult:
     repo, branch = str(request.params["repo"]), str(request.params["branch"])
     context, op_id = request.context, request.operation.id
     attribution = await commit_identity(request)
+    progress.phase("identity")
     prep = await _prepared(request, repo, branch)
     async with access.client(request) as github:
         _, routed = await access.writable(github, repo)
@@ -373,35 +619,47 @@ async def check(request: PrecheckRequest) -> PrecheckResult:
         # repository itself while that fork is still to be created
         source = repo if routed is None or routed["repo"] is None else str(routed["repo"])
         parent = await _parent(github, request, source, branch)
+        # the repository's object format (SHA-1 or SHA-256) is the one of its commits: blobs and trees are hashed so
+        fmt = gitobj.object_format(parent)
         if prep is not None and parent != prep.head_sha:
             raise CheckFailed("merge_outdated", message=MERGE_OUTDATED)
         parent_tree, base = await _parent_files(github, source, parent)
-        theirs = {} if prep is None else (await _parent_files(github, source, prep.base_sha))[1]
-        snapshot.sweep(context)
-        scratch = snapshot.fresh(context, op_id)
+        theirs = {} if prep is None else (await _parent_files(github, source, prep.base_sha, fmt))[1]
+        # the scratch work (remove, make, trim) and the whole-repository walks run in the `bulkio` pool, never in the
+        # event loop's thread (HOT-52 point 6, `shutil.py rmtree <- github/snapshot.py`)
+        progress.phase("github")
+        await bulkio.run(snapshot.sweep, context)
+        scratch = await bulkio.run(snapshot.fresh, context, op_id)
         try:
-            snap = await _snapshot(request, repo, scratch)
+            snap = await _snapshot(request, repo, scratch, fmt)
+            progress.phase("export")
+            kept = snap.modes and await _modes_kept(request, repo)
             if prep is None:
-                found = await asyncio.to_thread(plan, base, snap, request.params.get("paths"))
+                found = await bulkio.run(lambda: plan(base, snap, request.params.get("paths"), kept=kept, fmt=fmt))
                 upload = [entry["sha"] for entry in found.entries if entry["sha"] is not None]
             else:
                 decisions = {item["path"]: item["choice"] for item in request.params.get("decisions", [])}
-                merged = await asyncio.to_thread(merge_commit.plan, base, theirs, snap, prep, decisions)
+                merged = await bulkio.run(
+                    lambda: merge_commit.plan(base, theirs, snap, prep, decisions, kept=kept, fmt=fmt)
+                )
                 await _marked(github, repo, scratch, merged, prep=prep, sides=(base, theirs))
                 found = merged.plan
-                upload = sorted({merged.new[path][1] for path in merged.counted})
-            if found.files_changed == 0 and prep is None:
+                upload = sorted({merged.new[path][1] for path in merged.upload})
+            if found.files_changed == 0 and prep is None and request.params.get("allow_empty") is True:
+                found = Plan(parent_tree, [], 0)
+            elif found.files_changed == 0 and prep is None:
                 below = " below the listed paths" if request.params.get("paths") else ""
                 message = (
                     f"The workspace directory {checkout.directory(repo)} has no changes{below} against the branch."
                 )
                 raise CheckFailed("no_changes", message=message)
             uploaded = [entry for entry in found.entries if entry["sha"] in upload]
-            await asyncio.to_thread(scan, scratch, uploaded)
-            snapshot.trim(scratch, set(upload))
+            await bulkio.run(scan, scratch, uploaded)
+            await bulkio.run(snapshot.trim, scratch, set(upload))
         except BaseException:
-            snapshot.remove(context, op_id)
+            await bulkio.run(snapshot.remove, context, op_id)
             raise
+    tracked = {**theirs, **base}
     data: dict[str, Any] = {
         "parent_sha": parent,
         "parent_tree": parent_tree,
@@ -409,7 +667,14 @@ async def check(request: PrecheckRequest) -> PrecheckResult:
         "entries": found.entries,
         "files_changed": found.files_changed,
         "commit": attribution,
-        "workspace_digest": merge_prep.digest((path, found.blob) for path, found in snap.files.items()),
+        # what the commit holds: the snapshot without the artefacts its parents do not track (`new_tree`), with the
+        # execute bits where the directory holds git's modes (HOT-62), as the workspace protection compares
+        "workspace_digest": merge_prep.digest(
+            ((path, item.blob) for path, item in snap.files.items()),
+            tracked,
+            {path for path, item in snap.files.items() if item.mode == gitobj.EXEC_MODE} if kept else frozenset(),
+        ),
+        "workspace_artefacts": list(merge_prep.tracked_artefacts(snap.files, tracked)),
     }
     if routed is not None:
         data["fork"] = routed
@@ -432,7 +697,7 @@ async def _create(ctx: OperationContext, github: GitHubClient, scratch: Any) -> 
         if entry["sha"] is None or (upload is not None and entry["sha"] not in upload):
             continue
         try:
-            content = snapshot.read_blob(scratch, entry["sha"])
+            content = await bulkio.run(snapshot.read_blob, scratch, entry["sha"])
         except snapshot.SnapshotInvalid:
             raise OperationFailed("not_found", message=SNAPSHOT_MISSING) from None
         blob = {"content": base64.b64encode(content).decode("ascii"), "encoding": "base64"}
@@ -457,10 +722,22 @@ async def _create(ctx: OperationContext, github: GitHubClient, scratch: Any) -> 
         if merge is not None:
             await merge_prep.committed(conn, str(data["prep_id"]), commit)
         digest = data.get("workspace_digest")
+        directory = checkout.directory(str(ctx.params["repo"]))
         if isinstance(digest, str):  # the committed snapshot is a known state of the workspace (`merge_base`)
-            known = merge_prep.Known(digest, commit, str(ctx.params["branch"]))
-            directory = checkout.directory(str(ctx.params["repo"]))
+            tracked = tuple(str(path) for path in data.get("workspace_artefacts", []))
+            known = merge_prep.Known(digest, commit, str(ctx.params["branch"]), tracked)
             await merge_prep.remember(conn, ctx.session.id, directory, known)
+        # the commit's tree, a base for checkpoints once it is pushed (HOT-37)
+        await gittree.record_commit(
+            conn,
+            ctx.session.id,
+            directory=directory,
+            repo=repo,
+            branch=str(ctx.params["branch"]),
+            parent=parent,
+            commit=commit,
+            entries=entries,
+        )
     if merge is not None:
         result["merge_parent"] = merge
     if forked is not None:
@@ -476,10 +753,15 @@ def full_message(message: str, co_authors: Sequence[Mapping[str, str]]) -> str:
     return message + ("\n" if message.endswith("\n") else "\n\n") + lines
 
 
-async def _seed(ctx: OperationContext, signer: Mapping[str, Any]) -> bytes:
-    """The committer identity's signing seed (`identity_unavailable` when it is gone or not valid)."""
+async def signing_seed(ctx: OperationContext, signer: Mapping[str, Any], account: object) -> bytes:
+    """The signing seed of the signer record (`identity_unavailable` when it is gone or not valid, or when the record
+    opened now names another GitHub account than `account`, the committer's: a newer version of a cached record never
+    lends its key to another account); also used by `github.rebase`."""
     try:
         async with ops.identity_body(ctx.context, ctx.operation, signer) as body:
+            named = people.login_of(body)
+            if named is None or not identity.same_account(named[0], account):
+                raise OperationFailed("identity_unavailable", message=OTHER_SIGNER)
             key = body.get("signing_key")
             return b64u_decode(key.get("seed") if isinstance(key, dict) else None, signing.SEED_BYTES)
     except (ops.NotConnected, CryptoError):
@@ -496,7 +778,7 @@ async def _attributed(
     message = full_message(body["message"], found["co_authors"])
     out = {**body, "message": message, "author": author.api(), "committer": committer.api()}
     if found["signing"] == "key":
-        seed = await _seed(ctx, found["signer"])
+        seed = await signing_seed(ctx, found["signer"], found.get("account"))
         text = signing.commit_text(body["tree"], list(body["parents"]), author, committer, message)
         out["signature"] = signing.sign(seed, text)
     return out
@@ -504,15 +786,15 @@ async def _attributed(
 
 async def commit(ctx: OperationContext, github: GitHubClient) -> dict[str, Any]:
     scratch = snapshot.scratch_dir(ctx.context, ctx.operation.id)
-    if not scratch.is_dir():
+    if not await bulkio.run(scratch.is_dir):
         raise OperationFailed("not_found", message=SNAPSHOT_MISSING)
     try:
         result = await _create(ctx, github, scratch)
     except (GitHubError, OperationFailed) as error:
         if not error.retryable:
-            snapshot.remove(ctx.context, ctx.operation.id)
+            await bulkio.run(snapshot.remove, ctx.context, ctx.operation.id)
         raise
-    snapshot.remove(ctx.context, ctx.operation.id)
+    await bulkio.run(snapshot.remove, ctx.context, ctx.operation.id)
     return result
 
 

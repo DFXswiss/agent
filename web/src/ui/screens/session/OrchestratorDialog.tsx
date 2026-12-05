@@ -45,7 +45,7 @@ import { useDeviceNames } from '../devices/labels';
 
 /** How often the dialog reads the agent list while the session claims. */
 export const CLAIM_POLL_MS = 3_000;
-const BUTTON = 'min-h-11 rounded bg-gray-900 px-4 text-white disabled:opacity-60';
+const BUTTON = 'min-h-11 rounded bg-blue-700 px-4 text-white disabled:opacity-60';
 const SECONDARY = 'min-h-11 rounded border border-gray-400 px-4';
 
 type Status =

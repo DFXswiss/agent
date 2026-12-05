@@ -1,15 +1,16 @@
 """Model access with fallback and visible quotas (ADR-081 sections 1, 5 and 6; twins of
 `web/src/core/credentials/orgQuotas.ts`, `web/src/core/credentials/model.ts`, the settings section "Model access and
-quotas", the counter of the situation view and its card `quota_choice`).
+quotas" and the card `quota_choice` of the situation view).
 
 - `quotas --org`: `GET /v1/orgs/{org}/quotas` (members of the org): the caller's own subscription (its windows, the
   newest read per window as `quotas` shows them, since when it is not readable, the latest observed limit), the
   operator's subscriptions when the organization may use them (per subscription its label, state, whether its quota is
-  readable, the used share of its fullest window, the reset, the latest observed limit and its end), whether DFX access
-  over OpenRouter is available, and the summary (`usable`, `exhausted`, `next_release`). "Not readable" stays visible
-  with the last observed limit time; nothing is estimated. Rows that do not have the web's form are left out; an
-  answer without the summary, the two flags or the own part is `response_invalid`. A hub of an older release has no
-  such route and answers `not_found`.
+  readable, the used share of its fullest window, the reset, the latest observed limit and its end) and whether DFX
+  access over OpenRouter is available. No count: the one count of the subscriptions is that of "My subscriptions"
+  (ADR-091 section 3b); a `summary` of a hub of an older release is ignored. "Not readable" stays visible with the last
+  observed limit time; nothing is estimated. Rows that do not have the web's form are left out; an answer without the
+  two flags or the own part is `response_invalid`. A hub of an older release has no such route and answers
+  `not_found`.
 - `task model-consent --task`: `POST /v1/tasks/{task}/model-consent` (writers of the task's workgroup): the task may
   continue on DFX access while its owner's own subscription is used up (the card's "Continue with DFX access"; the
   hub audits it as `task.model_consent` and hands it to the task's sessions).
@@ -36,7 +37,6 @@ from agent_platform.hub import segment
 WINDOW_RE = re.compile(r"five_hour|seven_day|weekly:[A-Za-z0-9._-]{1,64}")
 FALLBACK_DEFAULTS = {"own_to_dfx": False, "operator_to_platform": True}
 """The settings of ADR-081 section 1 when the hub has none stored."""
-SUMMARY_KEYS = ("usable", "exhausted")
 SUBSCRIPTION_TIMES = ("resets_at", "limited_at", "until", "fetched_at")
 
 
@@ -160,17 +160,11 @@ def subscription(value: object) -> dict[str, Any] | None:
 def org_quotas(account: Account, org: str) -> dict[str, Any]:
     answer = account.call("GET", f"/v1/orgs/{segment(uuid_argument(org))}/quotas")
     own, operator = _record(answer.get("own")), _record(answer.get("operator"))
-    platform, summary = _record(answer.get("platform")), _record(answer.get("summary"))
-    if own is None or operator is None or platform is None or summary is None:
+    platform = _record(answer.get("platform"))
+    if own is None or operator is None or platform is None:
         raise unverified("response_invalid")
     granted, available = operator.get("granted"), platform.get("available")
-    release = _when(summary.get("next_release"))
-    if (
-        not isinstance(granted, bool)
-        or not isinstance(available, bool)
-        or not all(type(summary.get(key)) is int for key in SUMMARY_KEYS)
-        or not release[0]
-    ):
+    if not isinstance(granted, bool) or not isinstance(available, bool):
         raise unverified("response_invalid")
     windows = own.get("windows")
     unreadable = _record(own.get("unreadable"))
@@ -186,7 +180,6 @@ def org_quotas(account: Account, org: str) -> dict[str, Any]:
         },
         "operator": {"granted": granted, "subscriptions": [row for row in made if row is not None]},
         "platform": {"available": available},
-        "summary": {"usable": summary["usable"], "exhausted": summary["exhausted"], "next_release": release[1]},
     }
 
 

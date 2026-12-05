@@ -45,6 +45,8 @@ class Extra:
     online: dict[str, bool] = field(default_factory=dict)
     hub_devices: list[Json] = field(default_factory=list)
     """Further rows of `GET /v1/orgs/{org}/devices` (devices the log does not know)."""
+    name_hints: dict[str, object] = field(default_factory=dict)
+    """`name_hint` of a device row (the hardware name its runner proposed); none without an entry."""
     vms: dict[str, list[Json]] = field(default_factory=dict)
     """The VMs the hub reports per device (ADR-075)."""
     entries: dict[str, Json] = field(default_factory=dict)
@@ -161,6 +163,7 @@ def install(hub: HubFake) -> None:
                 "assigned_wgs": org_state.device_wgs(p.id),
                 "assigned_org": org_state.org_assigned(p.id),
                 "vms": state.vms.get(p.id, []),
+                **({"name_hint": state.name_hints[p.id]} if p.id in state.name_hints else {}),
             }
             for p in org_state.principals.values()
             if p.kind == DEVICE and p.active

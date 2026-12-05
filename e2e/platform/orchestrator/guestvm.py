@@ -4,7 +4,7 @@ Everything goes through `limactl shell <vm> sudo -n …` on the runner device (t
 `RunConfig.run_prefix`); nothing here is reachable from a session or the hub. Paths and names follow the guest
 (`05-runner.md` sections 4.3, 7): session directory `/srv/sessions/<id>`, tmux socket `/run/agent-guest/tmux.sock`
 with one tmux session `s-<id>` per session, unit `agent-session-<id>`, session user `s-<hex digits of the id without
-digits 13 and 17>` (`agent_guest.sandbox.unit.user_name`), asciicast copy `/srv/sessions/<id>/terminal.cast`.
+digits 13 and 17>` (`agent_guest.sandbox.unit.user_name`).
 """
 
 from __future__ import annotations

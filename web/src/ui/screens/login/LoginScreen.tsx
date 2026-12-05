@@ -9,6 +9,7 @@
 // keep the identity with this browser's device key, so a reload, a new tab or a restart opens without the passkey.
 import { useState } from 'react';
 import { Link, Navigate, useNavigate, useSearchParams } from 'react-router-dom';
+import { APP_START } from './StartRedirect';
 import { CeremonyCancelled } from '../../../core/account/ceremony';
 import { type SignIn, signIn } from '../../../core/account/login';
 import type { Identity } from '../../../core/crypto/keys';
@@ -16,6 +17,7 @@ import { useStore } from '../../hooks/useStore';
 import { useI18n } from '../../i18n';
 import { unlockSignIn, uploadMissingSlot } from '../../prf-missing/device';
 import { PrfMissing } from '../../prf-missing/PrfMissing';
+import { signOutHere } from '../../push/start';
 import { useAppEnv } from '../../shell/context';
 import { errorCode } from '../../shell/errors';
 import { safeNext } from '../../shell/guard';
@@ -25,14 +27,14 @@ type Status =
   | { readonly step: 'working' }
   | { readonly step: 'recovery'; readonly signIn: SignIn };
 
-const BUTTON = 'min-h-11 rounded bg-gray-900 px-4 text-white disabled:opacity-60';
+const BUTTON = 'min-h-11 rounded bg-blue-700 px-4 text-white disabled:opacity-60';
 
 export function LoginScreen() {
   const { app, credentials, origin } = useAppEnv();
   const { t, error } = useI18n();
   const navigate = useNavigate();
   const [params] = useSearchParams();
-  const target = safeNext(params.get('next')) ?? '/';
+  const target = safeNext(params.get('next')) ?? APP_START;
   const unlocked = useStore((state) => state.session.phase === 'unlocked', app.store);
   const [status, setStatus] = useState<Status>({ step: 'idle', notice: null });
   const [stay, setStay] = useState(() => app.prefs.staySignedIn());
@@ -77,7 +79,7 @@ export function LoginScreen() {
   };
 
   const signOut = async () => {
-    await app.signOut();
+    await signOutHere(app);
     setStatus({ step: 'idle', notice: null });
   };
 

@@ -2,6 +2,9 @@
 
 Status: Accepted (2026-11-21)
 
+- [KONZEPT](../KONZEPT.md): §6, §8
+- Deviates from DESIGN.md: no
+
 ## Context
 RUN-04 starts sessions (05-runner.md §6.1), consumes the guest journal (§6.4) and selects the model access (§10.1).
 Three later packages need to plug into that code without editing it (ADR-027 §4):

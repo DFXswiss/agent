@@ -14,9 +14,10 @@ from websockets.exceptions import ConnectionClosedOK
 from websockets.frames import Close
 
 from agent_runner.sync import outbox
+from agent_runner.sync import ws as ws_module
 from agent_runner.sync.http import HubRefusal, HubTransportError
 from agent_runner.sync.push import SyncFatal
-from agent_runner.sync.ws import EARLY_BEAT_S, HEARTBEAT_S, WsClient
+from agent_runner.sync.ws import EARLY_BEAT_S, HEARTBEAT_S, NAME_HEADER, WsClient, name_headers
 
 from .conftest import Harness, run
 from .test_outbox import fixture_body
@@ -50,7 +51,12 @@ def wraps(context, hint):
 async def reconcile(context, hint):
     raise RuntimeError("secret detail")
 
-HANDLERS = {"events": events, "wraps": wraps, "reconcile": reconcile, "hello": hello}
+async def log(context, hint):
+    context.order.append(("slow", hint["seq"]))
+    await context.gate.wait()
+    context.order.append(("slow done", hint["seq"]))
+
+HANDLERS = {"events": events, "wraps": wraps, "reconcile": reconcile, "hello": hello, "log": log}
 """
 
 PROBE_HEARTBEAT = """
@@ -120,8 +126,9 @@ def test_session_order_heartbeat_and_hint_dispatch(
             log = env.log()
             assert "runner.sync ws_connected count=1\n" in log
             assert env.hub.ws_features == [
-                "log.admit,log.org_assign,log.policy,log.support,vm.choice,github.ways,github.identities,"
-                "prompt.withdraw,subscriptions,agent.profiles,platform.analysis,subscriptions.parallel"
+                "log.admit,log.org_assign,log.platform_join,log.policy,log.support,log.trust,vm.choice,github.ways,"
+                "github.identities,github.enablement,prompt.withdraw,subscriptions,agent.profiles,platform.analysis,"
+                "subscriptions.parallel,vnc,terminal,terminal.files"
             ]
             assert "runner.sync hint_invalid\n" in log
             assert "runner.sync hint_unknown type=bogus\n" in log
@@ -134,6 +141,92 @@ def test_session_order_heartbeat_and_hint_dispatch(
                 assert await outbox.get_state(conn, outbox.WS_LAST_CONNECT) is not None
 
     run(body)
+
+
+def test_a_slow_hint_handler_never_holds_the_reading(
+    harness: Harness, area_package: Callable[[dict[str, str]], str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """2026-12-03: handlers that waited for a busy store held the reading of the socket, the hub's buffer overflowed
+    and every hint in it - seven stops among them - became one `reconcile`. The socket is read on while a handler
+    waits; the hints wait in order, and beyond `HINT_BUFFER` they become one `reconcile`, as at the hub. A handler
+    still running when the daemon stops is cancelled."""
+    package = probe_package(area_package)
+    monkeypatch.setattr(ws_module, "HINT_BUFFER", 2)
+
+    async def body() -> None:
+        async with harness.env(package=package) as env:
+            context: Any = env.context
+            context.order, context.hub, context.gate = [], env.hub, asyncio.Event()
+            task = asyncio.ensure_future(env.sync.ws.run(context.stopping))
+            await until(lambda: len(context.order) == 2)
+            env.hub.to_send.put_nowait('{"type":"log","org_id":"' + SCOPE + '","seq":1}')
+            await until(lambda: ("slow", 1) in context.order)
+            for seq in (6, 7):
+                env.hub.to_send.put_nowait('{"type":"events","scope_id":"' + SCOPE + f'","scope_seq":{seq}}}')
+            await until(env.hub.to_send.empty)
+            await asyncio.sleep(0.05)
+            assert context.order[2:] == [("slow", 1)]  # the next hints wait for their turn, in order
+            env.hub.to_send.put_nowait('{"type":"events","scope_id":"' + SCOPE + '","scope_seq":8}')
+            await until(lambda: "runner.sync hints_overflow buffer=2" in env.log())  # read while the handler waits
+            context.gate.set()
+            await until(lambda: ("events", 8) in context.order)
+            # 6 and 7 became one `reconcile` (the probe's reconcile fails, which is logged), then 8
+            assert context.order[2:] == [("slow", 1), ("slow done", 1), ("events", 8)]
+            assert "runner.sync hint_failed type=reconcile error=RuntimeError" in env.log()
+            context.gate.clear()
+            env.hub.to_send.put_nowait('{"type":"log","org_id":"' + SCOPE + '","seq":2}')
+            await until(lambda: ("slow", 2) in context.order)
+            context.stopping.set()  # the daemon stops: the waiting handler is cancelled
+            await asyncio.wait_for(task, 10)
+            assert ("slow done", 2) not in context.order
+
+    run(body)
+
+
+def test_the_upgrade_names_the_hardware_once(harness: Harness) -> None:
+    """The proposal for the device's label rides on every upgrade request (percent-encoded), determined once."""
+
+    async def body() -> None:
+        asked: list[int] = []
+
+        def device_name() -> str:
+            asked.append(1)
+            return " Mac Studio M5 Ultra \u2013 Büro\n"
+
+        async with harness.env(options={"device_name": device_name}) as env:
+            env.hub.refuse_ws = 1
+            env.clock.on_sleep = lambda seconds: env.context.stopping.set() if seconds == HEARTBEAT_S else None
+            await asyncio.wait_for(env.sync.ws.run(env.context.stopping), 20)
+            encoded = "Mac%20Studio%20M5%20Ultra%20%E2%80%93%20B%C3%BCro"
+            assert env.hub.ws_names == [encoded, encoded]
+            assert asked == [1]
+
+    run(body)
+
+
+@pytest.mark.parametrize("outcome", ["none", "error"])
+def test_the_upgrade_without_a_hardware_name(harness: Harness, outcome: str) -> None:
+    async def body() -> None:
+        def device_name() -> str | None:
+            if outcome == "error":
+                raise RuntimeError("secret detail")
+            return None
+
+        async with harness.env(options={"device_name": device_name}) as env:
+            env.clock.on_sleep = lambda seconds: env.context.stopping.set() if seconds == HEARTBEAT_S else None
+            await asyncio.wait_for(env.sync.ws.run(env.context.stopping), 20)
+            assert env.hub.ws_names == [None]
+            log = env.log()
+            assert ("runner.sync device_name_failed error=RuntimeError\n" in log) is (outcome == "error")
+            assert "secret detail" not in log
+
+    run(body)
+
+
+def test_name_headers() -> None:
+    assert name_headers(None) == {}
+    assert name_headers(" \n ") == {}
+    assert name_headers("MacBook Pro M4 Max") == {NAME_HEADER: "MacBook%20Pro%20M4%20Max"}
 
 
 def test_beat_soon_sends_the_next_heartbeat_at_once(harness: Harness) -> None:

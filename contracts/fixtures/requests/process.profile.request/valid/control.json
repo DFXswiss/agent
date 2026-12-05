@@ -1,0 +1,8 @@
+{
+  "target": "control",
+  "vm": "arp-48c7da54",
+  "mode": "record",
+  "seconds": 30,
+  "rate": 100,
+  "gil": true
+}

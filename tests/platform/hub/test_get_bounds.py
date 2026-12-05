@@ -55,6 +55,7 @@ BOUNDS: dict[str, str] = {
     "/v1/device/subscriptions": "capped:40",
     "/v1/device/subscriptions/{id}": ONE,
     "/v1/device/mailboxes": "capped:200",  # KOR-74, ADR-099 section 2
+    "/v1/device/personal-rules/{owner}": ONE,  # ADR-478 section 3: the owner's record of one workgroup
     "/v1/device/logs": "paged",
     "/v1/device/platform-log": "paged",
     "/v1/device/pull": "paged",
@@ -69,9 +70,15 @@ BOUNDS: dict[str, str] = {
     "/v1/device/workgroups/{wg}/operations": "paged",
     "/v1/device/workgroups/{wg}/metrics": "capped:1000",
     "/v1/device/wraps": KEYS,
+    # ADR-470: the platform key - certificates and wraps are key material; the sealed credential keys come in pages of
+    # at most 500 with `next_after`
+    "/v1/platform/key": KEYS,
+    "/v1/device/platform-key": "capped:500",
     "/v1/github-identities/{id}": ONE,
     "/v1/subscriptions/{id}": ONE,
     "/v1/mailboxes/{id}": ONE,
+    "/v1/personal-rules/{id}": ONE,
+    "/v1/modes": "structural: the catalogue of working modes, fixed by the contract (at most 64 entries, ADR-098)",
     "/v1/workgroups/{wg}/agent-profiles": (
         "structural: the built-in roles and the own profiles of one organization and workgroup, each created by an"
         " explicit change of a writer or an admin (administrative set)"
@@ -95,7 +102,15 @@ BOUNDS: dict[str, str] = {
         "structural: one entry per own subscription (at most 40) and per other person's subscription the caller used,"
         " one row per person, over a span of at most 92 days"
     ),
+    "/v1/me/subscriptions/history": (
+        "structural: per own subscription (at most 40) and per granted token file one sample per step, at most 400"
+        " steps plus the newest sample before the span (SUB-HISTORY)"
+    ),
     "/v1/me/mailboxes": "capped:100",
+    "/v1/me/personal-rules": "capped:200",  # agent_hub.credentials.records.MAX_PERSONAL_RULES (ADR-478)
+    "/v1/me/push-subscriptions": "capped:20",  # agent_hub.push.store.PER_USER (ADR-456)
+    "/v1/push/key": ONE,
+    "/v1/me/orchestrator": "structural: the user's one hosted orchestrator (ADR-320)",
     "/v1/monitoring/overview": "capped:2000",
     "/v1/tasks/{task}/logs/{object}": "structural: the metadata of one stored log object",
     "/v1/tasks/{task}/logs/{object}/chunks/{index}": "structural: one chunk of a log object (bounded size)",
@@ -117,6 +132,8 @@ BOUNDS: dict[str, str] = {
         " the org"
     ),
     "/v1/orgs/{org}/catch-up": KEYS,
+    # ADR-477 section 7: the operator adds entries one by one with their source
+    "/v1/orgs/{org}/market-prices": "structural: the platform's market price list (administrative set)",
     "/v1/orgs/{org}/devices": "paged",
     "/v1/orgs/{org}/invites": "paged",
     "/v1/orgs/{org}/log": "paged",
@@ -125,6 +142,7 @@ BOUNDS: dict[str, str] = {
     "/v1/platform/log": "paged",
     "/v1/support/releases": "capped:1000",
     "/v1/platform/ui-health": "capped:10000",
+    "/v1/platform/fleet": "capped:30000",  # 10 000 devices and VMs, the orgs they name
     "/v1/platform/users/{user}": ONE,
     "/v1/platform/waiting": "capped:10000",
     "/v1/scopes/{scope_id}/events": "paged",
@@ -133,6 +151,8 @@ BOUNDS: dict[str, str] = {
     "/v1/stream": "structural: the live channel, bounded per connection (4 096 frames / 8 MiB, then resync)",
     "/v1/tasks/{task}": "capped:100",
     "/v1/tasks/{task}/charges": "paged",
+    # ADR-477: the breakdown holds at most 1000 sessions and 1000 work VMs; the summary covers all
+    "/v1/tasks/{task}/consumption": "capped:1000",
     "/v1/tasks/{task}/contexts": "capped:1000",
     "/v1/tasks/{task}/operations": "paged",
     "/v1/tasks/{task}/queue": "capped:10000",

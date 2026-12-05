@@ -4,7 +4,6 @@
   "title": "Session",
   "back": "Zurück zum Task",
   "tabs.label": "Ansichten der Session",
-  "tab.terminal": "Terminal",
   "tab.chat": "Chat",
   "tab.children": "Subagents",
   "chat.empty": "Diese Session hat noch keine Ausgabe.",

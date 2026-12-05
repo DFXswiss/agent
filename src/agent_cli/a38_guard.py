@@ -42,9 +42,11 @@ from .pr_guard_config import (
     _LOGIN_RE,
     CONFIG_PATH as PR_GUARD_CONFIG_PATH,
     PrGuardConfigError,
+    company_accounts,
     evaluate_a38_scope,
     load_pr_guard_config,
     one_review_for,
+    public_ci_on_github,
 )
 from .readme_only import (
     GUARD_WORKFLOW_PATH,
@@ -55,6 +57,7 @@ from .readme_only import (
     pull_is_markdown_only,
     pull_markdown_and_guard_docs,
 )
+from . import object_ids
 
 API_ORIGIN = "https://api.github.com"
 API_HOST = "api.github.com"
@@ -68,7 +71,7 @@ CENTRAL_REPO = "DFXswiss/agent"
 LOCAL_CI_BEGIN = "<!-- DFX-LOCAL-CI:v1 -->"
 LOCAL_CI_END = "<!-- /DFX-LOCAL-CI:v1 -->"
 LOCAL_CI_HINT_RE = re.compile(r"DFX-LOCAL-CI", re.IGNORECASE)
-HEAD_SHA_RE = re.compile(r"^[0-9a-f]{40}$")
+HEAD_SHA_RE = object_ids.FULL_RE
 REPO_RE = re.compile(r"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$")
 WORKFLOW_FILE_RE = re.compile(r"^\.github/workflows/[^/]+\.(yml|yaml)$")
 _COAUTHOR_LINE_RE = re.compile(r"(?im)^[ \t]*Co-Authored-By:\s*(.+?)\s*$")
@@ -327,14 +330,14 @@ def _validate_repo(repo: str) -> str:
 
 def _validate_sha(value: str, label: str) -> str:
     if not isinstance(value, str) or HEAD_SHA_RE.match(value.lower()) is None:
-        raise GuardError(f"{label} must be a 40-character lowercase hex SHA")
+        raise GuardError(f"{label} must be a 40- or 64-character lowercase hex SHA")
     return value.lower()
 
 
 def _validate_runtime_revision(value: str) -> str:
     if not isinstance(value, str) or HEAD_SHA_RE.fullmatch(value) is None:
         raise GuardError(
-            "A38_RUNTIME_REVISION must be a 40-character lowercase hexadecimal "
+            "A38_RUNTIME_REVISION must be a 40- or 64-character lowercase hexadecimal "
             "commit SHA; moving tags and branch refs are unsupported"
         )
     return value
@@ -363,14 +366,14 @@ def resolve_runtime_revision(
     except IndexError as exc:
         raise GuardError(
             "A38 runtime revision is unavailable; set A38_RUNTIME_REVISION to "
-            "the trusted 40-character runtime commit SHA"
+            "the trusted 40- or 64-character runtime commit SHA"
         ) from exc
     expected_file = (root / "src" / "agent_cli" / "a38_guard.py").resolve()
     git_dir = root / ".git"
     if loaded_file != expected_file or not git_dir.is_dir():
         raise GuardError(
             "A38 runtime revision is unavailable for this installed runtime; "
-            "set A38_RUNTIME_REVISION to the trusted 40-character runtime commit SHA"
+            "set A38_RUNTIME_REVISION to the trusted 40- or 64-character runtime commit SHA"
         )
 
     git_env = {
@@ -1191,12 +1194,12 @@ class GitHubApi:
         query = urllib.parse.parse_qs(parsed.query)
         existing_immutable = method_u == "GET" and (
             ("/contents/" in parsed.path and HEAD_SHA_RE.fullmatch(query.get("ref", [""])[0]) is not None)
-            or re.search(r"/git/trees/[0-9a-f]{40}$", parsed.path) is not None
-            or re.search(r"/git/blobs/[0-9a-f]{40}$", parsed.path) is not None
+            or re.search(rf"/git/trees/{object_ids.FULL}$", parsed.path) is not None
+            or re.search(rf"/git/blobs/{object_ids.FULL}$", parsed.path) is not None
         )
         commit_match = (
             re.search(
-                r"^/repos/[^/]+/[^/]+/commits/([0-9a-f]{40})$", parsed.path
+                rf"^/repos/[^/]+/[^/]+/commits/({object_ids.FULL})$", parsed.path
             )
             if method_u == "GET"
             else None
@@ -1606,6 +1609,58 @@ def _commit_attribution_reasons(
     return reasons
 
 
+def _human_coauthor(text: str, patterns: AttributionPatterns, company: frozenset[str]) -> bool:
+    """True when ``text`` has a ``Co-Authored-By`` trailer of a human.
+
+    A human trailer names no configured tool or noreply address and is no
+    company account: neither its display name nor the local part of its
+    GitHub noreply address (``<id>+<login>@users.noreply.github.com``) is a
+    listed login.
+    """
+    for match in _COAUTHOR_LINE_RE.finditer(text):
+        line = match.group(0)
+        if _coauthor_line_is_ai(line, patterns):
+            continue
+        rest = match.group(1)
+        email_m = _TRAILER_EMAIL_RE.search(rest)
+        name = (rest[: email_m.start()] if email_m else rest).strip().casefold()
+        local = email_m.group(1).split("@", 1)[0].casefold() if email_m else ""
+        login = local.split("+", 1)[1] if "+" in local else local
+        if name and name not in company and login not in company:
+            return True
+    return False
+
+
+def company_commit_reasons(
+    commit: Mapping[str, Any], patterns: AttributionPatterns, company: frozenset[str]
+) -> list[str]:
+    """A commit of a company account without a human co-author (ADR-113).
+
+    ``company`` holds the case-folded logins of ``company_accounts`` in the
+    trusted ``.github/pr-guard.json``. A commit whose GitHub author or
+    committer login is listed must name the person who gave the instruction
+    as ``Co-Authored-By``. Pure: no I/O. Empty when nothing is listed, the
+    commit is no company commit, or it names a human co-author.
+    """
+    if not company:
+        return []
+    logins = []
+    for role in ("author", "committer"):
+        person = commit.get(role)
+        login = person.get("login") if isinstance(person, dict) else None
+        if isinstance(login, str):
+            logins.append(login.casefold())
+    if not any(login in company for login in logins):
+        return []
+    inner = commit.get("commit")
+    message = inner.get("message") if isinstance(inner, dict) else None
+    if isinstance(message, str) and _human_coauthor(message, patterns, company):
+        return []
+    sha_raw = commit.get("sha")
+    sha7 = sha_raw[:7] if isinstance(sha_raw, str) and sha_raw else "unknown"
+    return [f"commit {sha7}: company account commit without a human co-author"]
+
+
 def _parse_default_branch(raw: Any, *, required: bool) -> str:
     """Validate repository default_branch; open PRs fail closed when missing."""
     if isinstance(raw, str) and raw:
@@ -1832,7 +1887,7 @@ def _file_blob_sha(entry: Mapping[str, Any], path: str) -> str | None:
 def _required_tree_sha(entry: Mapping[str, Any], path: str) -> str:
     sha = entry.get("sha")
     if not isinstance(sha, str) or HEAD_SHA_RE.fullmatch(sha) is None:
-        raise GuardError(f"git tree entry {path!r} missing a valid 40-character sha")
+        raise GuardError(f"git tree entry {path!r} missing a valid 40- or 64-character sha")
     return sha
 
 
@@ -1920,9 +1975,7 @@ def _prefetch_git_blobs(api: GitHubApi, repo: str, shas: set[str]) -> None:
                 continue
             if len(raw) > MAX_FILE_BYTES:
                 continue
-            digest = hashlib.sha1(
-                b"blob " + str(len(raw)).encode("ascii") + b"\0" + raw
-            ).hexdigest()
+            digest = object_ids.blob_id(raw, sha.lower())
             if digest != sha.lower():
                 continue
             if len(_blob_cache) < _BLOB_CACHE_LIMIT:
@@ -2190,6 +2243,18 @@ def _docs_report_waiver(reason: str) -> bool:
     return reason in {"markdown-only change set", "guard-docs change set"}
 
 
+PUBLIC_WAIVER = "public repository"
+"""Author-report waiver of a public target whose trusted pr-guard.json sets `public_ci_on_github` (ADR-552): its tests
+and checks run on GitHub Actions, which stay required; an A38 local CI report would repeat them in a work VM. Like the
+docs waivers it never holds Ready through red CI, and it never releases a deployment environment."""
+
+
+def still_waived(reason: str, pull: PullSnapshot) -> bool:
+    """True when a waiver that does not depend on the author's rights still holds for the re-fetched `pull`: a public
+    target for `PUBLIC_WAIVER`. The docs waivers re-read the file inventory themselves."""
+    return reason == PUBLIC_WAIVER and pull.private is False
+
+
 def _draft_docs_waiver_pass(assessment: Assessment) -> bool:
     """True when a draft independently confirmed docs-report waiver pass (markdown-only and guard-docs)."""
     return (
@@ -2419,6 +2484,16 @@ def build_comment_body(assessment: Assessment) -> str:
                 "Autor-Local-CI-Report nicht erforderlich, weil der Diff nur "
                 "Markdown und/oder .github/workflows/a38-guard.yml ist."
             )
+        elif assessment.write_ready_reason == PUBLIC_WAIVER:
+            en_tail = (
+                "author local-CI report not required because the repository is "
+                "public; its GitHub checks are the evidence and stay required."
+            )
+            de_tail = (
+                "Autor-Local-CI-Report nicht erforderlich, weil das Repository "
+                "öffentlich ist; seine GitHub-Prüfungen sind der Nachweis und "
+                "bleiben Pflicht."
+            )
         else:
             en_tail = (
                 "author local-CI report not required because a write "
@@ -2466,6 +2541,10 @@ def build_comment_body(assessment: Assessment) -> str:
                 "- Publish: an author local-CI report is optional for this guard-docs waiver; "
                 "if posted, use the PR author's account and preserve the report block.\n"
                 if assessment.write_ready_reason == "guard-docs change set"
+                else
+                "- Publish: no author local-CI report for a public repository; its tests run on "
+                "GitHub Actions and those checks must pass on this head.\n"
+                if assessment.write_ready_reason == PUBLIC_WAIVER
                 else
                 "- Publish: an author local-CI report is optional for this write-collaborator waiver; "
                 "if posted, use the PR author's account and preserve the report block.\n"
@@ -2553,6 +2632,10 @@ def _status_bits(assessment: Assessment) -> None:
             elif _docs_report_waiver(assessment.write_ready_reason):
                 assessment.description = truncate_desc(
                     f"pass: {assessment.write_ready_reason}; A38 report not required"
+                )
+            elif assessment.write_ready_reason == PUBLIC_WAIVER:
+                assessment.description = truncate_desc(
+                    "pass: public repository; GitHub checks are the evidence"
                 )
             else:
                 assessment.description = truncate_desc(
@@ -3419,6 +3502,13 @@ def assess_pull(
     elif not write_ready and guard_docs_only:
         write_ready = True
         write_ready_reason = "guard-docs change set"
+    elif (
+        not write_ready
+        and snap.private is False
+        and public_ci_on_github(trusted.config)
+    ):
+        write_ready = True
+        write_ready_reason = PUBLIC_WAIVER
     assessment = assess_from_parts(
         pull=snap,
         policy=policy,
@@ -3453,8 +3543,10 @@ def assess_pull(
         attribution.extend(
             find_tool_attribution(snap.body, source="PR body", patterns=patterns)
         )
+        company = company_accounts(trusted.config)
         for commit in commits:
             attribution.extend(_commit_attribution_reasons(commit, patterns))
+            attribution.extend(company_commit_reasons(commit, patterns, company))
     if attribution:
         assessment.ok = False
         assessment.status = "fail"
@@ -3744,7 +3836,10 @@ def publish_assessment(
                 ) and pull_is_guard_docs_only(
                     api, latest_pull.repo, latest_pull.number
                 )
-                if not still_ready and not docs_waiver:
+                public_waiver = still_waived(
+                    assessment.write_ready_reason, latest_pull
+                )
+                if not still_ready and not docs_waiver and not public_waiver:
                     raise GuardError(
                         "write-ready waiver changed before publish; retry assessment"
                     )
@@ -4241,7 +4336,7 @@ def _reconcile_workflow_run(
         }
     head_sha = run.get("head_sha")
     if not isinstance(head_sha, str) or HEAD_SHA_RE.fullmatch(head_sha) is None:
-        raise GuardError("workflow_run head_sha is not a lowercase 40-hex SHA")
+        raise GuardError("workflow_run head_sha is not a lowercase 40- or 64-hex SHA")
     repository = payload.get("repository")
     if not isinstance(repository, dict):
         raise GuardError("repo must be owner/name")

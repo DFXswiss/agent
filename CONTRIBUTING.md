@@ -2,8 +2,10 @@
 
 [REVIEW.md](REVIEW.md) is binding for every change and for every review of a change. Read it and this file at the base revision of the pull request. A pull request that changes either file does not replace that base text for the rest of its diff. The review does not change files.
 
+- **Everything is stored centrally** ([KONZEPT E-50](docs/platform/KONZEPT.md#e-50)): everything a session needs – passwords, tokens, keys, connected accounts, subscriptions, settings – is stored on agent.dfx.swiss and available on every device of the platform without a manual step per device. Never build something that keeps it only on one device, only in one browser or only with one local agent.
 - Branch from `develop`. Never push to `develop` or `main`.
 - Push the branch to this repository or to a fork of it. GitHub may hold the workflow runs of a pull request from a fork; the guard approves them as described in [docs/a38-guard.md](docs/a38-guard.md#how-fork-github-actions-are-meant-to-work).
+- Open the **draft** pull request before you write any code: the first step of a task that will change this repository is the branch, one signed initial commit (an empty commit is allowed), the push and the draft pull request ([docs/pull-request-lifecycle.md](docs/pull-request-lifecycle.md), "Draft publication"). A task that already holds written files without a draft opens it immediately, as the next rule says for a commit.
 - As soon as the first signed task commit exists, push and open a **draft** pull request immediately ([docs/pull-request-lifecycle.md](docs/pull-request-lifecycle.md)). Stay draft until **Ready for review** (below). A human merges; only then is the pull request completed.
 - Sign commits with the GitHub identity that owns the commits.
 - Public repository: English for commits and comments. The visible pull-request summary is an `EN:` block, optionally followed by a labeled `DE:` block.
@@ -11,6 +13,8 @@
 - Add or update tests in the same change.
 - The static script runs `pytest` on the exact clean signed final head before Ready for review. Model lanes never execute tests themselves. Tests need PostgreSQL (`AGENT_TEST_PG` or a local `initdb`). Full pytest is not a gate for the first draft publication.
 - Pytest (or any green local suite) is a **check**, not Ready for review and not completion.
+- **A moved target branch is never a reason to wait.** `develop` moves all the time. A moved target branch is never a reason to wait, to pause, to go idle, to defer tests or reviews, or to leave work unfinished. Merge the target into your branch only when GitHub reports a conflict for your pull request, when the platform names a migration number your branch must change, or when the owner orders it. "Final state", "final head" and "final head of the change" always mean the state of your own change: your planned commits are made and the review findings are fixed, whatever the target branch does.
+- **Migrations** (`.agent/migrations.json` names the series; [ADR-386](docs/platform/adr/386-migration-numbers-of-parallel-pull-requests.md), [ADR-504](docs/platform/adr/504-migration-ids-instead-of-numbers.md)). A migration on `develop` is never edited, renamed or removed; a change is a new migration. Refer to a migration everywhere by its full stem. A numbered series takes the next free number `NNNN_<name>.sql`. A series that `.agent/migration-ids.json` names takes an ID: create the file with `python scripts/new_migration.py <series> <name> --purpose "<one line>"` (the UTC time in 14 digits) and name a migration it builds on in a header line `-- requires: <stem>`. The status `agent/migrations` and the branch keeper name what to change; `--convert` and `--restamp` rename only your branch's own migrations. A duplicate that reached `develop` is repaired by moving only migrations no release shipped (`released.txt` of the series lists the shipped ones; `--restamp <file>... --repair`); the pull request names the duplicate, the release commits it compared with and the dependencies of the moved files.
 
 ## Complete test coverage is mandatory
 
@@ -47,43 +51,6 @@ Tests marked `timing` assert wall-clock bounds. Coverage tracing slows the measu
 coverage erase && coverage run -m pytest -m "not timing" && coverage combine && coverage report
 pytest -m timing
 ```
-
-## Visual regression tests (Playwright)
-
-The Playwright tests under `e2e/` render every page of the local dashboard (`agent dashboard`: the main page, the new-order page and each section page, plus their important variants such as a selected order, an opened subscription provider and the empty state) and compare screenshots against committed baselines in `e2e/screenshots/baseline/`.
-
-**These tests are a local development and code-review aid. They intentionally do NOT run in CI** and are not part of the A38 report.
-
-Their purpose is review quality: when a change affects a dashboard page, the affected screenshots are regenerated locally and committed together with the change. The reviewer then sees the visual difference (before → after) directly in the pull-request diff, instead of having to infer it from the HTML and JavaScript. Running them in CI would add no value for that purpose and would be flaky — the baselines are platform- and font-dependent — needlessly blocking pull requests.
-
-The pages come from the real dashboard server. `e2e/dashboard_server.py` starts a throwaway PostgreSQL cluster as the tests do, seeds a fresh `AGENT_HOME` with the placeholder fixtures under `tests/` (no personal data, no secrets, no network), freezes the server clock and serves the dashboard; the spec sets the browser clock to the same instant, so elapsed times and countdowns never change between runs. `playwright.config.ts` starts one seeded and one empty dashboard on ports 17845 and 17846.
-
-### Workflow
-
-1. Once: a virtual environment with the test extras and the Playwright package. The seed script starts its own PostgreSQL cluster, so a local PostgreSQL `initdb` must be installed; `AGENT_TEST_PG` is not used:
-   ```sh
-   python3 -m venv .venv && .venv/bin/pip install -e ".[test]"
-   npm ci
-   npx playwright install chromium
-   ```
-   `AGENT_E2E_PYTHON` names another Python with the same installation.
-2. Compare the pages with the baselines:
-   ```sh
-   npx playwright test
-   ```
-3. When your change affects a dashboard page, regenerate the affected screenshots and commit them with the change:
-   ```sh
-   npx playwright test -g "<test title>" --update-snapshots
-   ```
-
-### Rules
-
-- Only whoever may run tests for the pull request regenerates baselines: a human, or the static script that owns test execution. Model lanes never run Playwright, as they never run tests.
-- Regenerate only the screenshots your change actually affects — never update all baselines at once.
-- A pull request that changes a dashboard page (`src/agent_cli/static/*.html`, or the data `/api/state` and `/api/orders/` return to it) commits the new or updated baselines in the same change. A pull request that adds a page or a visual variant adds its test and baseline; a page without a baseline gets one. A pull request whose workflow cannot run Playwright, such as a coordinator order today, leaves its baselines to the next human or script change of that page.
-- Seed data lives in `e2e/dashboard_server.py` and reuses the fixtures under `tests/`; it stays free of personal data and secrets (accounts `@example.com`, placeholder drivers and logins).
-- Baselines are platform-specific (`*-chromium-darwin.png`); generate them on the same platform as the existing ones (macOS).
-- These tests are not a regression gate and do not fail the build. A missing or unrelated baseline change is a review note, not a defect ([REVIEW.md](REVIEW.md#dashboard-screenshots)).
 
 ## Local CI report (A38)
 
@@ -134,6 +101,14 @@ Title: the first eight characters of the session id, then ` - `, then the title.
 Visible summary: at most four sentences of English, then at most four sentences of German, labeled `EN:` / `DE:` on their own lines. Details go in `<details>`.
 
 Commit messages: a short English sentence ending with a period. No session-id prefix on commits. No force-push except rebasing an unmerged feature branch onto its current base. Do not squash the feature branch.
+
+## Work of other sessions
+
+Many sessions work in this repository at the same time. Read another session's branch, pull request, or workspace only to diagnose. Do not commit to, push, rebase, or close it, and do not change its task state, even to unblock it; report the blocker to its owner instead. The only exception is work a person or a coordinator order explicitly assigns for that pull request, such as a [conflicts mandate](docs/conflict-mandate.md).
+
+## Python versions
+
+The package supports Python 3.11 and later (`requires-python` in `pyproject.toml`); CI runs 3.12. Code must behave the same on every supported version. `Path.exists()` raises some `OSError`s up to Python 3.13 (for example a name that is too long) but returns `False` for every `OSError` from 3.14 on. Do not use it to tell a missing path from an unreadable one: call `stat()` and handle `FileNotFoundError` separately from other `OSError`s.
 
 ## Legacy hub `agent_core` (former repository agent-core)
 

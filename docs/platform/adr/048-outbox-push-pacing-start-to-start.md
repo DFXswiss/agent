@@ -2,6 +2,10 @@
 
 Status: Accepted (2026-11-23); amended by ADR-050 (a late push is sent once more)
 
+- [KONZEPT](../KONZEPT.md): §6, §14.6
+- Deviates from DESIGN.md: no
+- Summary: Outbox pushes are paced start to start (100 ms); the hub paces each device with a token bucket
+
 ## Context
 - PERF-03 (07-testing.md §2.2) requires runner outbox write → browser frame p95 < 300 ms on every topology and while
   30 sessions write (PERF-05). The final performance measurement (PFM-01, decisions PFM-01 items 8 and 12) missed it on

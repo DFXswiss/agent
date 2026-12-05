@@ -15,7 +15,10 @@ rate limits only and are never limited here.
 - `blocked` rows: the ADR-052 `401`/`403` block of an operator token file with the identity of the file's content it
   was found for (`model.operator` keeps them; a new content releases the block).
 
-The rows are read once per daemon (`load`); rows whose `until` passed are deleted then. The memory also holds the
+The rows are read once per daemon (`load`); rows whose `until` passed are deleted then. A caller that holds a store
+connection (the journal consumer in its transaction) passes it (`conn`): the rows are read and written on it, never on
+a second connection of the pool (review of HOT-42: a task that holds one connection and waits for another can wait for
+ever when every connection is held that way). The memory also holds the
 latest quota reading of each access (`readings`, never a token), a change counter for the operator quota
 snapshot (`version`) and the models an access does not cover (`models`, HOT-26: the provider answered "usage credits
 are required for this model"; per access key, model and the identity of the content that was refused, for
@@ -31,7 +34,8 @@ file with the most room first).
 from __future__ import annotations
 
 import time
-from collections.abc import Callable, Iterable, Mapping
+from collections.abc import AsyncIterator, Callable, Iterable, Mapping
+from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from typing import Any
@@ -144,15 +148,25 @@ def _stamp(value: float | None) -> datetime | None:
     return None if value is None else datetime.fromtimestamp(value, UTC)
 
 
-async def load(context: Any) -> Limits:
+@asynccontextmanager
+async def on(context: Any, held: Any = None) -> AsyncIterator[Any]:
+    """`held` when the caller holds a store connection, else one of the pool (module docstring)."""
+    if held is not None:
+        yield held
+        return
+    async with store_session(context.pool) as conn:
+        yield conn
+
+
+async def load(context: Any, conn: Any = None) -> Limits:
     """The limits of the store, once per daemon; rows whose `until` passed are released."""
     found = limits_for(context)
     if found.loaded:
         return found
     now = _stamp(found.wall())
-    async with store_session(context.pool) as conn:
-        await conn.execute("DELETE FROM runner.access_limit WHERE kind = 'exhausted' AND until <= %s", (now,))
-        cursor = await conn.execute(
+    async with on(context, conn) as db:
+        await db.execute("DELETE FROM runner.access_limit WHERE kind = 'exhausted' AND until <= %s", (now,))
+        cursor = await db.execute(
             "SELECT access_key, kind, until, readable, limited_at, identity FROM runner.access_limit"
         )
         rows = await cursor.fetchall()
@@ -170,11 +184,11 @@ async def load(context: Any) -> Limits:
     return found
 
 
-async def mark(context: Any, limit: Limit) -> None:
+async def mark(context: Any, limit: Limit, conn: Any = None) -> None:
     """Record `limit` (replaces an earlier row of its key)."""
-    found = await load(context)
-    async with store_session(context.pool) as conn:
-        await conn.execute(
+    found = await load(context, conn)
+    async with on(context, conn) as db:
+        await db.execute(
             "INSERT INTO runner.access_limit (access_key, kind, until, readable, limited_at, identity)"
             " VALUES (%s, %s, %s, %s, %s, %s) ON CONFLICT (access_key) DO UPDATE SET kind = EXCLUDED.kind,"
             " until = EXCLUDED.until, readable = EXCLUDED.readable, limited_at = EXCLUDED.limited_at,"
@@ -185,14 +199,14 @@ async def mark(context: Any, limit: Limit) -> None:
     found.version += 1
 
 
-async def release(context: Any, keys: Iterable[str]) -> None:
+async def release(context: Any, keys: Iterable[str], conn: Any = None) -> None:
     """Drop the rows of `keys` (released accesses, blocks of a renewed file)."""
-    found = await load(context)
+    found = await load(context, conn)
     gone = [key for key in keys if key in found.rows]
     if not gone:
         return
-    async with store_session(context.pool) as conn:
-        await conn.execute("DELETE FROM runner.access_limit WHERE access_key = ANY(%s)", (gone,))
+    async with on(context, conn) as db:
+        await db.execute("DELETE FROM runner.access_limit WHERE access_key = ANY(%s)", (gone,))
     for key in gone:
         del found.rows[key]
     found.version += 1

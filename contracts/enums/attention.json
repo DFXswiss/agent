@@ -10,7 +10,9 @@
         "connection_missing",
         "credit_empty",
         "device_missing",
-        "quota_choice"
+        "quota_choice",
+        "assigned",
+        "merge"
       ]
     },
     {
@@ -24,7 +26,9 @@
         "no_capacity",
         "operation_refused",
         "device_failed",
-        "limit_reached"
+        "limit_reached",
+        "vm_set_aside",
+        "quota_wait"
       ]
     },
     {
@@ -36,7 +40,7 @@
         "working",
         "operation",
         "subagents",
-        "quota_wait"
+        "github_wait"
       ]
     },
     {
@@ -44,7 +48,8 @@
       "order": "since_desc",
       "reasons": [
         "idle",
-        "closed"
+        "closed",
+        "unstarted"
       ]
     }
   ]

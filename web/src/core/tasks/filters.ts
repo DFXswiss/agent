@@ -14,16 +14,26 @@ export interface HubFilter {
   readonly urgency?: string | null;
   readonly assignee?: string | null;
   readonly topic?: string | null;
-  /** The overview of the open tasks (`working`, `waiting`, `no_agent`): the start page's three groups, read by the
-   * hub from the tasks' attention records (ADR-108). */
+  /** The situation of the open tasks (HOT-53: `answer`, `person`, `merge`, `decision`, `stuck`, `result`, `todo`,
+   * `working`): the start page's tiles, read by the hub from the tasks' attention records (query `situation`). */
   readonly overview?: string | null;
   readonly order?: string | null;
 }
 
 const NAMES = ['state', 'status', 'urgency', 'assignee', 'topic', 'overview', 'order'] as const;
 
-/** The overview of the open tasks: in progress, waiting for a question, no agent. */
-export const OVERVIEWS = ['working', 'waiting', 'no_agent'] as const;
+/** The situations of the open tasks, the tiles of the start page (HOT-53, `agent_hub.attention.derive.SITUATIONS`). */
+export const OVERVIEWS = [
+  'answer',
+  'person',
+  'merge',
+  'decision',
+  'stuck',
+  'paused',
+  'result',
+  'todo',
+  'working',
+] as const;
 export type Overview = (typeof OVERVIEWS)[number];
 
 /**
@@ -32,15 +42,28 @@ export type Overview = (typeof OVERVIEWS)[number];
  */
 export const byOverview = (key: string | null): boolean => parseFilter(key).overview != null;
 
-/** The orders of a task list: latest activity (the default), newest creation, most urgent first. */
-export const ORDERS = ['activity', 'created', 'urgency'] as const;
+/** The consumption figures a task list orders by, the largest first (ADR-477 sections 4 and 7): a row of such a list
+ * carries them as `consumption`. */
+export const FIGURE_ORDERS = ['tokens', 'value', 'core_time', 'memory_peak', 'runtime', 'equivalent'] as const;
+
+/** The orders of a task list: latest activity (the default), newest creation, most urgent first, or a consumption
+ * figure. */
+export const ORDERS = ['activity', 'created', 'urgency', ...FIGURE_ORDERS] as const;
 export type Order = (typeof ORDERS)[number];
 
-/** The order of a list key (latest activity when it names none). */
+/** The order of a list key (latest activity when it names none or an unknown one). */
 export const orderOf = (key: string | null): Order => {
   const order = parseFilter(key).order;
-  return order === 'created' || order === 'urgency' ? order : 'activity';
+  return (ORDERS as readonly string[]).includes(order ?? '') ? (order as Order) : 'activity';
 };
+
+/** A consumption figure of a row (-1 when it carries none or it was never measured, so it comes last, as the hub
+ * orders it). */
+export function figureOf(row: TaskRow, figure: string): number {
+  const figures = row.consumption;
+  const value = typeof figures === 'object' && figures !== null ? (figures as Record<string, unknown>)[figure] : null;
+  return typeof value === 'number' ? value : -1;
+}
 
 /** "No person", "no topic". */
 export const NONE = 'none';
@@ -89,7 +112,8 @@ export function filterParams(key: string | null, params: URLSearchParams, withOr
   const filter = parseFilter(key);
   for (const name of NAMES) {
     const value = filter[name];
-    if (value != null && (withOrder || name !== 'order')) params.set(name, value);
+    // the situation of the open tasks is the hub's query parameter `situation` (HOT-53)
+    if (value != null && (withOrder || name !== 'order')) params.set(name === 'overview' ? 'situation' : name, value);
   }
 }
 
@@ -100,6 +124,10 @@ const URGENCY_RANK: Readonly<Record<string, number>> = { low: 0, normal: 1, high
  * order of each list, so the merge of several lists keeps it.
  */
 export function comesAfter(order: Order, a: TaskRow, b: TaskRow): boolean {
+  if ((FIGURE_ORDERS as readonly string[]).includes(order)) {
+    const delta = figureOf(a, order) - figureOf(b, order);
+    return delta < 0 || (delta === 0 && a.task_id < b.task_id);
+  }
   const time = (row: TaskRow) => Date.parse(order === 'created' ? row.created_at : row.last_activity_at);
   const rank = (row: TaskRow) => URGENCY_RANK[row.urgency ?? 'normal'] ?? 1;
   const byRank = order === 'urgency' ? rank(a) - rank(b) : 0;

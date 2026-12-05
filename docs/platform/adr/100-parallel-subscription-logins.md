@@ -2,6 +2,10 @@
 
 Status: Accepted (2026-11-26)
 
+- [KONZEPT](../KONZEPT.md): [E-04](../KONZEPT.md#e-04), [E-25](../KONZEPT.md#e-25), [E-27](../KONZEPT.md#e-27), [E-31](../KONZEPT.md#e-31), [E-33](../KONZEPT.md#e-33)
+- Deviates from DESIGN.md: no
+- Summary: Subscriptions logged in side by side: an own mailbox in each subscription record, logins keyed by subscription (`slot` at the hub, the decrypted `subscription_id` at the runner), every login in its own browser sandbox (a login VM, `LOGIN_SANDBOX`), the real pages recognised by structure, a check for humans paused and done by the owner's click into the sealed picture (never circumvented, else link and code), registration with the consents given explicitly, several subscriptions added at once with progress each
+
 ## Context
 - Rule [E-33](../KONZEPT.md#e-33) (the client, 2026-11-26): platform operations run side by side, each in its own
   sandbox, no single slots; every subscription has its own mailbox. To five new subscriptions: "die 5 personen haben
@@ -55,8 +59,10 @@ Status: Accepted (2026-11-26)
   before (the primary record's login stays one at a time; a root without slot never replaces one with a slot and vice
   versa). The hub sets no further limit.
 - **Shared mailboxes** (aliases of one IMAP account): the sign-in mail is matched by sender and time only, so logins
-  that share a mailbox take turns from entering the address to reading the mail (one lock per mailbox on the device);
-  logins with different mailboxes are not held up.
+  that share a mailbox take turns from entering the address to `mail_turn_hold` (11 s) after reading the mail (one lock
+  per mailbox on the device), so the next login's mail window, which starts 5 s before its address, begins after the
+  mail the previous login took was received while the mail server's clock and the device's differ by less than 5 s
+  either way; logins with different mailboxes are not held up.
 - **Runner:** at most one flow per owner, kind and slot is active, and at most `MAX_SLOTS` (40, `MAX_SUBSCRIPTIONS`)
   slots per owner and kind (a further root is answered `busy`, so one user cannot queue unbounded logins on a
   device); the slot of `claude.login` is the
@@ -100,8 +106,9 @@ Status: Accepted (2026-11-26)
   check-email page, the registration page, a page with a check for humans) and the automation never reads its
   markers.
 - The sign-in mail: its link (`<origin>/magic-link#…`) is opened in the sandbox; without a link, the code of the mail
-  (six digits after "code") is typed into the code input. INBOX and the spam folder, the sender filter and the
-  limits of 05-runner §11.3 stay.
+  (six digits after "code") is typed into the code input. Both are read under the mail rules and limits of
+  05-runner §11.3: INBOX only, a sender address at exactly the provider's sender domain, received by the mail server
+  after the address was sent (with 5 s tolerance for the mail server's clock).
 - **A check for humans is never circumvented**: no disguise of the automated browser (no change of the user agent,
   of `navigator.webdriver`, of the automation flags), no solver, no third-party service, no repetition to wear the
   check down. When the classification says `challenge`, the login **pauses** and hands the check to its owner:

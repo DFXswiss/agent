@@ -5,7 +5,7 @@
 // entries, pictures only for rows in the window), refusal, failures, the work VM note, and a record of 5 000 actions
 // with bounded rows and decoded pictures.
 import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { Prefs } from '../../src/core/account/prefs';
 import type { BrowserContext } from '../../src/core/browser/watch';
 import type { BrowserListener } from '../../src/core/browser/watchlist';
@@ -38,6 +38,12 @@ afterEach(() => vi.useRealTimers());
 const shownPictures = () => document.querySelectorAll('img[src^="data:image/jpeg;base64,"]').length;
 
 describe('chat item browser.state', () => {
+  // the card is a lazy chunk: it is loaded once here, so no test waits for the module to be transformed and the
+  // card's `waitFor` keeps its default
+  beforeAll(async () => {
+    await import('../../src/ui/browser/StateCard');
+  });
+
   /** The chat item of `body` (its card is a lazy chunk: resolves once it is shown). */
   async function card(t: TaskWorld, body: unknown, sessionId: string | null = MAIN, at = START) {
     const { Component } = chatItem;

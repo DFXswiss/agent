@@ -1,0 +1,32 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/guest/orchestrator-export.response.json",
+  "title": "guest POST /v1/sessions/{id}/orchestrator/export response",
+  "description": "The claimed orchestrator's pairing and state directory (ADR-320 section 4).",
+  "type": "object",
+  "properties": {
+    "pairing_id": {
+      "$ref": "../common.json#/$defs/uuid"
+    },
+    "files": {
+      "type": "object",
+      "description": "the orchestrator tool's state directory: relative path -> b64u content (at most 64 files, 1 MiB)",
+      "maxProperties": 64,
+      "propertyNames": {
+        "type": "string",
+        "pattern": "^[A-Za-z0-9_.-]+(/[A-Za-z0-9_.-]+)*$",
+        "maxLength": 256
+      },
+      "additionalProperties": {
+        "type": "string",
+        "pattern": "^[A-Za-z0-9_-]*$",
+        "maxLength": 1398102
+      }
+    }
+  },
+  "required": [
+    "pairing_id",
+    "files"
+  ],
+  "additionalProperties": false
+}

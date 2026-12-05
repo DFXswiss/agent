@@ -242,7 +242,6 @@ def test_operations_table_is_consistent() -> None:
         expected.extend(param.name for param in operation.params)
         assert parameters == expected
     assert [op.name for op in order_ops.OPERATIONS if op.func is None] == ["wait"]
-    assert [op.name for op in order_ops.OPERATIONS if op.cli_only] == ["wait"]
     assert {op.name for op in order_ops.OPERATIONS if op.identity} == {
         op.name for op in order_ops.OPERATIONS if op.mode == "write"
     }
@@ -253,12 +252,6 @@ def test_operations_table_is_consistent() -> None:
         "events",
         "report",
     }
-    views = order_ops.view_operations()
-    assert list(views) == [name for name in names if name != "wait"]
-    for name, view in views.items():
-        assert set(view) == {"mode", "method", "path", "params", "fields", "nested"}
-        assert (view["method"] == "GET") == (view["mode"] == "read")
-        assert view["path"] == f"/api/orders/{name}"
     assert set(orders.RENDER) == set(names) - {"wait"}
 
 
@@ -1005,20 +998,20 @@ def test_operations_table_declares_the_new_parameters() -> None:
         "assessment",
     )
 
-    views = order_ops.view_operations()
+    nested = _nested_by_operation()
     expected = {
         "round_limit": ["max_rounds", "origin", "model", "limit"],
         "skipped_checks": ["key", "reason", "by", "at"],
     }
-    assert views["submit"]["nested"] == expected
-    assert views["show"]["nested"]["checks"] == [
+    assert nested["submit"] == expected
+    assert nested["show"]["checks"] == [
         "key",
         "status",
         "source",
         "evidence",
     ]
     for key, value in expected.items():
-        assert views["show"]["nested"][key] == value
+        assert nested["show"][key] == value
 
 
 def test_list_and_show_are_bounded(device, capsys) -> None:
@@ -2398,8 +2391,7 @@ def test_show_prints_an_unavailable_assessment_without_an_approach(
 def test_operations_table_declares_the_assessment_fields() -> None:
     show = next(op for op in order_ops.OPERATIONS if op.name == "show")
     assert "assessment" in show.fields
-    views = order_ops.view_operations()
-    assert views["show"]["nested"]["assessment"] == [
+    assert _nested_by_operation()["show"]["assessment"] == [
         "result",
         "reasoning",
         "approach",
@@ -2412,4 +2404,11 @@ def test_operations_table_declares_the_assessment_fields() -> None:
             op for op in order_ops.OPERATIONS if op.name == name
         )
         assert operation.nested[0][1][-1] == "opinion"
-    assert "wait" not in views
+
+
+def _nested_by_operation() -> dict[str, dict[str, list[str]]]:
+    """The nested keys of every operation of the table, by operation name."""
+    return {
+        operation.name: {path: list(keys) for path, keys in operation.nested}
+        for operation in order_ops.OPERATIONS
+    }

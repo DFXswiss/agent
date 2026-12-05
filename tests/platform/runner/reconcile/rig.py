@@ -378,11 +378,15 @@ class Rig:
         assert hub.violations == [], hub.violations
 
 
-def standard_world(*labels: str) -> World:
-    """A world with the given orgs (default: one org `a`) and the wraps of their default workgroup and org key."""
+def standard_world(*labels: str, private: bool = True) -> World:
+    """A world with the given orgs (default: one org `a`) and the wraps of their default workgroup and org key;
+    `private=False` makes them team organizations (ADR-113: company GitHub accounts act only there) with platform access
+    granted in the platform log (ADR-026: a team organization needs it on a platform device)."""
     world = World()
     for label in labels or ("a",):
-        spec = world.add_org(org_log(label))
+        spec = world.add_org(org_log(label, private=private))
+        if not private:
+            world.platform.add("org_platform_access", org=spec.org, granted=True)
         world.wraps.append(wrap_for(spec.founder, "wg", spec.default_wg, 1))
         world.wraps.append(wrap_for(spec.founder, "org", spec.org, 1))
     return world

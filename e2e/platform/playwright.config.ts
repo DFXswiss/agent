@@ -25,8 +25,9 @@ export default defineConfig({
     baseURL: env.hubOrigin,
     browserName: 'chromium',
     headless: true,
-    trace: 'retain-on-failure',
-    video: 'retain-on-failure',
+    // E-46: text only - the trace keeps the DOM snapshots and the actions as text, never a screencast; no video
+    trace: { mode: 'retain-on-failure', screenshots: false, snapshots: true, sources: true },
+    video: 'off',
     launchOptions: { args: chromiumArgs(env) },
   },
   projects: [

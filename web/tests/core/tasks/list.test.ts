@@ -19,7 +19,7 @@ import {
   titles,
 } from '../../../src/core/tasks/list';
 import { eventsTarget, NEWEST, PAGE_MAX } from '../../../src/core/net/pages';
-import { pullEvents, pullOnce } from '../../../src/core/tasks/pull';
+import { pullEvents, pullOnce, pullPages } from '../../../src/core/tasks/pull';
 import { signCert } from '../../../src/core/crypto/agent';
 import { actor } from '../log/world';
 import { taskRow, taskWorld, type TaskWorld } from './world';
@@ -206,6 +206,20 @@ describe('pulls', () => {
     await pullOnce(t.context, t.org, t.wg, { kinds: ['task.meta'] });
     expect(calls).toBe(3);
   });
+
+  it('says whether its page limit left older events out', async () => {
+    const t = await taskWorld();
+    t.client.on(`GET /v1/scopes/${t.wg}/events`, (_body, target) =>
+      target.includes(`before=${NEWEST}`)
+        ? { events: [{ scope_seq: 3, event: {} }], next_before: 3, head: 3 }
+        : { events: [{ scope_seq: 2, event: {} }], next_before: null, head: 3 },
+    );
+    expect(await pullPages(t.context, t.org, t.wg, { kinds: ['workvm.state'] })).toEqual({ count: 1, cut: true });
+    expect(await pullPages(t.context, t.org, t.wg, { kinds: ['workvm.state'], pages: 2 })).toEqual({
+      count: 2,
+      cut: false,
+    });
+  });
 });
 
 describe('directory and titles', () => {
@@ -303,6 +317,25 @@ describe('directory and titles', () => {
     expect(selectOwner(t.org, t.wg, 't1')(t.store.getState())).toBe(bot.id);
     putEvents(t.store, t.org, [entry(t.org, 1, { kind: 'org.profile' }, { name: 'Acme' })]);
     expect([...selectDirectory(t.org)(t.store.getState()).agents]).toEqual([[bot.id, t.me.id]]);
+    // an agent with its own identity writes its person's name (`ref` = its user, `acting`): it is the person's own
+    // name; a profile of another author for the person stays ignored; the newest own profile wins (ADR-082)
+    putEvents(t.store, t.org, [
+      entry(t.org, 2, { kind: 'member.profile', ref: t.me.id, author: bot.id }, { display_name: 'Ada Lovelace' }),
+      entry(t.org, 3, { kind: 'member.profile', ref: bot.id, author: bot.id }, { display_name: 'Not a person' }),
+      entry(t.org, 4, { kind: 'member.profile', ref: t.me.id, author: 'u-other' }, { display_name: 'Forged' }),
+    ]);
+    const named = selectDirectory(t.org)(t.store.getState());
+    expect(named.members.get(t.me.id)).toBe('Ada Lovelace');
+    expect(named.sources.get(t.me.id)).toEqual({ source: 'own', by: null });
+    putEvents(t.store, t.org, [
+      entry(t.org, 5, { kind: 'member.profile', ref: t.me.id, author: t.me.id }, { display_name: 'Ada' }),
+    ]);
+    expect(selectDirectory(t.org)(t.store.getState()).members.get(t.me.id)).toBe('Ada');
+    expect(selectDirectory(t.org)(t.store.getState()).ownNames.get(t.me.id)).toBe('Ada');
+    putEvents(t.store, t.org, [
+      entry(t.org, 6, { kind: 'member.profile', ref: t.me.id, author: bot.id }, { display_name: 'Ada L.' }),
+    ]);
+    expect(selectDirectory(t.org)(t.store.getState()).members.get(t.me.id)).toBe('Ada L.');
   });
 
   it('pulls the titles of a list once per workgroup, newest pages first, bounded per call and never per row', async () => {

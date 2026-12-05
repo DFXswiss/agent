@@ -284,6 +284,28 @@ def test_tarball_redirects_to_codeload(github: Any) -> None:
     assert github.state()["ok"] is True
 
 
+def test_contents_serve_a_file_or_a_directory_at_a_ref(github: Any) -> None:
+    """HOT-54: `GET …/contents/{path}` answers a file base64-encoded or a directory's entries, at `ref` or the default
+    branch; a path or ref the repository does not have is `404`."""
+    readme = github.get(f"{REPO}/contents/README.md")
+    assert {key: readme[key] for key in ("type", "name", "path", "encoding", "size")} == {
+        "type": "file",
+        "name": "README.md",
+        "path": "README.md",
+        "encoding": "base64",
+        "size": 12,
+    }
+    assert base64.b64decode(readme["content"]) == b"hello\nworld\n"
+    feature = github.get(f"{REPO}/contents/src/app.py?ref=feature")
+    assert (feature["name"], base64.b64decode(feature["content"])) == ("app.py", b"x = 2\n")
+    assert github.get(f"{REPO}/contents/src?ref=main") == [{"type": "file", "name": "app.py", "path": "src/app.py"}]
+    root = github.api("GET", f"{REPO}/contents/src/").json()
+    assert [item["name"] for item in root] == ["app.py"]
+    for missing in (f"{REPO}/contents/nope", f"{REPO}/contents/README.md?ref=nope", f"{REPO}/contents/READ"):
+        assert github.api("GET", missing).status == 404
+    assert github.state()["ok"] is True
+
+
 def test_public_tarball_needs_no_token_and_codeload_refuses_credentials(github: Any) -> None:
     redirect = github.api("GET", "/repos/octo-org/second/tarball/main")
     location = urlsplit(redirect.headers["location"])

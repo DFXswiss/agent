@@ -228,3 +228,7 @@ def test_the_guide_is_served_from_the_build(guide_hub: HubHarness) -> None:
     assert "content-security-policy" in response.headers
     # an agent's signed request gets the same guide
     assert stored_agent(guide_hub).client(guide_hub).get("/agents.md").text == text
+    # the file the web build emits from the guide's one source (ADR-492) goes out byte for byte
+    source = Path(__file__).resolve().parents[4] / "src" / "agent_platform" / "guide.md"
+    (guide_hub.config.static_dir / "agents.md").write_bytes(source.read_bytes())
+    assert guide_hub.anon.get("/agents.md").content == source.read_bytes()

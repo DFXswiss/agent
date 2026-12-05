@@ -1,0 +1,41 @@
+{
+  "step": "done",
+  "pulls": [
+    {
+      "repo": "Example-Org/example-repo",
+      "number": 18,
+      "found": true,
+      "title": "Opened by a company account",
+      "state": "open",
+      "draft": true,
+      "merged": false,
+      "mergeable": true,
+      "mergeable_state": "clean",
+      "head_ref": "feature/company",
+      "head_sha": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "head_repo": "Example-Org/example-repo",
+      "base_ref": "main",
+      "url": "https://github.com/Example-Org/example-repo/pull/18",
+      "updated_at": "2026-12-01T12:00:00Z",
+      "opened_by": "example-company"
+    },
+    {
+      "repo": "Example-Org/example-repo",
+      "number": 19,
+      "found": true,
+      "title": "Opener unknown",
+      "state": "closed",
+      "draft": false,
+      "merged": true,
+      "mergeable": null,
+      "mergeable_state": "unknown",
+      "head_ref": "feature/old",
+      "head_sha": "cccccccccccccccccccccccccccccccccccccccc",
+      "head_repo": null,
+      "base_ref": "main",
+      "url": "https://github.com/Example-Org/example-repo/pull/19",
+      "updated_at": "2026-12-01T12:00:00Z",
+      "opened_by": null
+    }
+  ]
+}

@@ -9,6 +9,10 @@ Amended by ADR-079 (2026-11-24): the platform no longer protects `main`, `master
 default; for the operator's account, as for every account, GitHub's own branch protection applies, and a workgroup may
 set its own list.
 
+- [KONZEPT](../KONZEPT.md): §9
+- Deviates from DESIGN.md: yes (as ADR-015)
+- Summary: Approved users connect GitHub at once with the operator's token on a platform device; second way beside ADR-015
+
 ## Context
 - ADR-015 connects a user's GitHub account through the device flow of a GitHub App. It needs a registered App
   (`GITHUB_CLIENT_ID`) and a user who confirms a code at GitHub.
@@ -26,7 +30,7 @@ set its own list.
 ## Decision
 - Two settings of the runner, both or neither, platform devices only (refused on org devices with
   `config_invalid`): `OPERATOR_GITHUB_TOKEN_FILE` (absolute path) and `OPERATOR_GITHUB_USERS` (comma-separated user
-  IDs).
+  IDs). A token file on a device's disk: Contradicts [E-50](../KONZEPT.md#e-50) (everything stored centrally), open in [KONZEPT part D](../KONZEPT.md#d-offen).
 - A `github.connect` whose verified request header names an approved user reads the file anew (the operator replaces
   it atomically), checks the token with `GET /user`, stores the credential `github {token, login, user_id, scopes,
   created_at}` under the user's `CK` exactly as the device flow does and answers `{step:"done", login}` (final).

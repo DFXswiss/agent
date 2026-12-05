@@ -6,11 +6,13 @@ vectors and golden fixtures. The contract packages author this directory in `age
 holds a byte-identical copy that is updated only by `scripts/sync-contracts.sh <agent-core checkout>` (the merge of
 an agent-core change that touches `contracts/` syncs it automatically) and is **never edited by hand**.
 
-`VERSION` is derived: the SHA-256 over the manifest lines `<sha256 of the file>  <path>\n` of every file in this
-directory except `VERSION`, sorted by POSIX path relative to `contracts/` (directories `node_modules`,
-`__pycache__`, `.pytest_cache` and files `.DS_Store` are skipped). `agent-core` regenerates it with
-`make contracts-version`; `tests/platform/test_contracts_version.py` fails in both repositories while it is stale,
-and the end-to-end orchestrator refuses to start when the two checkouts differ (CON-04).
+The contracts version is derived and never stored: the SHA-256 over the manifest lines `<sha256 of the file>  <path>\n`
+of every file in this directory except a file `VERSION` at its root, sorted by POSIX path relative to `contracts/`
+(directories `node_modules`, `__pycache__`, `.pytest_cache` and files `.DS_Store` are skipped).
+`scripts/contracts_version.py` computes it (`make contracts-version` prints it). A committed `contracts/VERSION` would
+conflict with every other pull request that touches `contracts/`, so `tests/platform/test_derived_files.py` fails
+while that file exists. The end-to-end orchestrator computes the version in both checkouts and refuses to start when
+they differ (CON-04).
 
 ## Layout
 
@@ -38,6 +40,14 @@ and the end-to-end orchestrator refuses to start when the two checkouts differ (
 | `fixtures/<schema path without .json>/{valid,invalid}/*.json` | examples per schema | the owner of the schema |
 | `tools/validate.mjs`, `package.json` | TypeScript-side harness (Ajv) | CTR-01 |
 | `changes/<package id>.md` | note of every later contract change (ADR-027 section 3) | the changing package |
+
+A change of the contracts the guest validates against (below `guest/` and `mcp/`, and the parts of other files they
+reference) also adds `src/agent_guest/contract_changes/<NAME>.json` with `python scripts/guest_version.py --record
+<NAME> --summary "<one sentence>"`: the guest version is derived from these files, and the runner gives the new fields
+only to guests with the change (`guest_features.Change("<NAME>")`, ADR-491). NAME is the ticket or ADR of the change,
+with a suffix when one ticket has several pull requests (`HOT-52-waiting`), so two pull requests never add the same
+file. A change that reached develop without its file, or two that crossed so that develop's guest contracts cannot be
+read, is repaired by a new one that names the commit (`--record <NAME> --summary "<one sentence>" --covers <commit>`).
 
 ## Rules
 

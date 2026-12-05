@@ -1,0 +1,50 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/api/push-subscriptions-create.request.json",
+  "title": "POST /v1/me/push-subscriptions request",
+  "description": "Body of POST /v1/me/push-subscriptions (03-api.md section 4.9): the subscription as PushSubscription.toJSON() gives it and the language of the notification texts. The endpoint must be https on a known push service (400 request_invalid otherwise).",
+  "type": "object",
+  "properties": {
+    "endpoint": {
+      "type": "string",
+      "minLength": 9,
+      "maxLength": 2048,
+      "pattern": "^https://[^ ]+$"
+    },
+    "keys": {
+      "type": "object",
+      "properties": {
+        "p256dh": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[A-Za-z0-9_-]+={0,2}$"
+        },
+        "auth": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[A-Za-z0-9_-]+={0,2}$"
+        }
+      },
+      "required": [
+        "p256dh",
+        "auth"
+      ],
+      "additionalProperties": false
+    },
+    "lang": {
+      "type": "string",
+      "enum": [
+        "de",
+        "en"
+      ]
+    }
+  },
+  "required": [
+    "endpoint",
+    "keys",
+    "lang"
+  ],
+  "additionalProperties": false
+}

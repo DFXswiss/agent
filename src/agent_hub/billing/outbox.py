@@ -13,15 +13,17 @@
   neither cause nor avoid a charge).
 - `runtime` (base handler claimed here): VM runtime attributed to a session of an org the pushing device serves (also
   a session that moved to another device since, so late items are not lost). Only a platform device is charged; the
-  item of an org device is acknowledged and ignored. `runtime_ms` may not exceed the interval `to - from`, and `to`
-  may not lie after the receive time by more than the clock skew allowance.
+  item of an org device (billing api 2, ADR-477 section 7) is validated and books no charge - its reserved capacity is
+  recorded by the extension `agent_hub.consumption.outbox` for the USD equivalent. `runtime_ms` may not exceed the
+  interval `to - from`, and `to` may not lie after the receive time by more than the clock skew allowance.
 
 Each charge is one row of `hub.charge` (unique per device, `origin_seq` and `part`: an outbox replay runs no handler,
 and the key refuses a second row should one ever run twice; an item that books several rows - the split of a
 per-device DFX key, `agent_hub.models.dfx` - numbers them), added to `hub.charge_daily` (org, UTC day of the
 measurement, workgroup, device, kind: amount and quantity; with its CHF equivalent at the rate of its day,
 `agent_hub.billing.fx`) and to `hub.charge_person_daily` (org, UTC day, the person the item names as `triggered_by`
-when that person is the author of a prompt event of the session's task - else, and for a charge without a session,
+(the user of an agent) when that person or one of the person's agents is the author of a prompt event of the session's
+task - else, and for a charge without a session,
 the nil UUID `UNATTRIBUTED` -, kind; KOR-46, ADR-083 section 2: a breakdown only, the charge stays the org's; the
 bookings of a per-device DFX key name nobody and count as unattributed), and left in `hub.charge_pending` for the
 settle job, which takes it from the org's credit (`agent_hub.billing.credit`); the push never locks the org's account.
@@ -32,7 +34,6 @@ booked.
 
 from __future__ import annotations
 
-import logging
 from collections.abc import Mapping
 from datetime import datetime, timedelta
 from typing import Any, cast
@@ -40,6 +41,7 @@ from uuid import UUID
 
 from psycopg.types.json import Jsonb
 
+from agent_hub.agents.store import acting_user
 from agent_hub.billing import credit, fx, prices
 from agent_hub.crypto.encoding import parse_time
 from agent_hub.crypto.ids import uuid7
@@ -49,7 +51,6 @@ from agent_hub.outbox.bodies import RuntimeBody, UsageBody
 from agent_hub.usage.budget import utc_day
 from agent_hub.usage.outbox import platform_work
 
-LOG = logging.getLogger("agent_hub.billing")
 SKEW = timedelta(seconds=300)
 """How far a measured time may lie after the hub's receive time (device clock skew)."""
 COUNTS = ("input_tokens", "output_tokens", "cache_read_tokens", "cache_write_tokens")
@@ -96,15 +97,24 @@ def measured(item: ItemContext, text: str | None) -> datetime:
     return min(parse_time(text), item.now)
 
 
+PROMPT_OF_PERSON = (
+    "SELECT 1 FROM hub.event WHERE task_id = %s AND kind = 'prompt'"
+    " AND (author_id = %s OR author_id IN (SELECT id FROM hub.agent WHERE user_id = %s)) LIMIT 1"
+)
+"""A prompt of the task written by the person or by one of the person's agents (ADR-082: an agent's prompt is its
+user's)."""
+
+
 def attributed(item: ItemContext, task: UUID | None, person: str | None) -> str | None:
-    """The `triggered_by` of an item when it is the author of a prompt event of the task, else None (a runner cannot
-    attribute consumption to an arbitrary member; a charge without a task names nobody; module docstring)."""
+    """The person of an item's `triggered_by` (the user of an agent, ADR-082) when that person or one of the person's
+    agents is the author of a prompt event of the task, else None (a runner cannot attribute consumption to an arbitrary
+    member; a charge without a task names nobody; module docstring). An agent is never less than its user: the
+    consumption of a task only the user's agent wrote to belongs to the user (11-agent-access.md section 6)."""
     if person is None or task is None:
         return None
-    found = item.connection.execute(
-        "SELECT 1 FROM hub.event WHERE task_id = %s AND kind = 'prompt' AND author_id = %s LIMIT 1", (task, person)
-    ).fetchone()
-    return None if found is None else person
+    user = acting_user(item.connection, UUID(person))
+    found = item.connection.execute(PROMPT_OF_PERSON, (task, user, user)).fetchone()
+    return None if found is None else str(user)
 
 
 def book(
@@ -203,7 +213,7 @@ def book_runtime(item: ItemContext, body: RuntimeBody) -> None:
     if body.runtime_ms > (end - start) / timedelta(milliseconds=1) or end > item.now + SKEW:
         raise HubError("request_invalid")
     if not platform_device(item):
-        LOG.info("billing.runtime ignored device_id=%s reason=org_device", item.device)
+        # the normal case of every org device since billing api 2 (one item per holder every 5 s): no log line
         return
     at = min(end, item.now)
     version = prices.in_force(item.connection, at)

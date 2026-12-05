@@ -11,6 +11,7 @@ import os
 import plistlib
 import signal
 import subprocess
+import sys
 import time
 from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import dataclass, field
@@ -22,6 +23,7 @@ import httpx
 import psycopg
 import pytest
 
+from agent_runner import admission
 from agent_runner.cli import run_cli
 from agent_runner.config import load_config
 from agent_runner.doctor import checks
@@ -31,6 +33,7 @@ from agent_runner.errors import RunnerError
 from agent_runner.identity import Device, ensure_private_dir, write_device, write_keys
 from agent_runner.login.relay import login_env
 from agent_runner.sync import outbox
+from agent_runner.vm import capacity as capacity_module
 from agent_runner.vm import golden as golden_module
 
 from ..assignments.orgkit import cluster_tools
@@ -174,14 +177,18 @@ def test_a_healthy_device_only_warns_about_the_test_mode(case: Case) -> None:
     assert (code, err) == (0, "")
     found = check_map(out)
     assert list(found) == [
-        "os", "lima", "vz", "postgresql", "golden", "landlock", "login_cli", "hub", "clock", "textfile",
-        "operator_subscriptions", "operator_github", "test_mode", "workvm_volume", "sync",
+        "os", "lima", "vz", "postgresql", "store_connections", "golden", "guest_stand", "golden_disk", "landlock",
+        "login_cli", "hub", "clock", "textfile", "operator_subscriptions", "operator_github", "test_mode",
+        "workvm_volume", "workvm_boundary", "service_throttle", "open_files", "workvm_queue", "sync",
     ]  # fmt: skip
     assert found["os"] == [("ok", "supported", "darwin")]
     assert found["lima"] == [("ok", "version", "2.3.1")]
     assert found["vz"] == [("ok", "available", None)]
     assert found["postgresql"] == [("ok", "reachable", "auth=trust_loopback")]
+    assert found["store_connections"] == [("ok", "free", "busy=0/-,lock_waits=0")]
     assert found["golden"] == [("ok", "ready", "g1")]
+    assert found["guest_stand"] == [("ok", "supported", "0")]
+    assert found["golden_disk"] == [("ok", "measured", "0")]
     assert found["landlock"] == [("ok", "abi", "4")]
     assert found["login_cli"] == [("ok", "version", PIN)]
     assert found["hub"] == [("ok", "pinned_key", "active")]
@@ -191,9 +198,81 @@ def test_a_healthy_device_only_warns_about_the_test_mode(case: Case) -> None:
     assert found["test_mode"] == [("warn", "test_mode_on", None)]
     assert found["operator_github"] == [("ok", "off", None)]
     assert found["workvm_volume"] == [("ok", "off", None)]
+    assert found["workvm_boundary"] == [("ok", "off", None)]
+    assert found["service_throttle"] == [("ok", "no_service", None)]
+    assert found["open_files"] == [("warn", "unknown", None)]  # no daemon start in this test
+    assert found["workvm_queue"] == [("ok", "empty", "waiting=0,oldest_s=0")]
     assert found["sync"] == [("ok", "clear", None)]
     assert out.splitlines()[-1] == "runner.doctor result=warn"
     assert case.stops == [case.home / "pg"]
+
+
+def test_doctor_fails_while_a_work_vm_request_waits_longer_than_a_minute(case: Case) -> None:
+    """Owner, 2026-12-03 (the release's operational check): a work VM request that has waited longer than 60 s fails
+    `workvm_queue`; a younger one is `moving`; the holds of refused sessions do not count."""
+    case.enroll()
+    case.golden()
+
+    def queue(out: str) -> tuple[str, str, int, int]:
+        [(result, detail, value)] = check_map(out)["workvm_queue"]
+        waiting, oldest = (int(part.split("=")[1]) for part in str(value).split(","))
+        return result, detail, waiting, oldest
+
+    with psycopg.connect(case.dsn, autocommit=True) as conn:
+        conn.execute(
+            "INSERT INTO runner.workvm_wait (ticket, kind, since, until) VALUES"
+            " ('00000000000000a1', 'session', now() - interval '1 hour', now() + interval '1 minute'),"
+            " ('00000000000000a2', 'work', now() - interval '10 seconds', NULL)"
+        )
+    code, out, _err = case.cli("doctor")
+    result, detail, waiting, oldest = queue(out)
+    assert (code, result, detail, waiting) == (0, "ok", "moving", 1)
+    assert 10 <= oldest < 60
+    with psycopg.connect(case.dsn, autocommit=True) as conn:
+        conn.execute(
+            "INSERT INTO runner.workvm_wait (ticket, kind, since) VALUES"
+            " ('00000000000000a3', 'work', now() - interval '377 seconds')"
+        )
+    code, out, _err = case.cli("doctor")
+    result, detail, waiting, oldest = queue(out)
+    assert (code, result, detail, waiting) == (1, "fail", "stuck", 2)
+    assert oldest >= 377
+    assert out.splitlines()[-1] == "runner.doctor result=fail"
+
+
+def test_the_work_vm_queue_check_without_the_store() -> None:
+    found = checks.check_workvm_queue(checks.StoreFacts())
+    assert (found.name, found.result, found.detail, found.value) == ("workvm_queue", "warn", "unknown", None)
+
+
+@pytest.mark.parametrize(
+    ("stored", "expected"),
+    [
+        (None, ("warn", "unknown", None)),
+        ("10240", ("warn", "unknown", None)),
+        ("x 1", ("warn", "unknown", None)),
+        ("256 4000", ("fail", "too_small", "limit=256,need=4000")),
+        ("20480 4000", ("ok", "enough", "limit=20480,need=4000")),
+    ],
+)
+def test_the_open_files_check(stored: str | None, expected: tuple[str, str, str | None]) -> None:
+    """HOT-61: the soft limit the daemon set at its last start against its need (`files.STATE_KEY`)."""
+    state = {} if stored is None else {"open_files": stored}
+    found = checks.check_open_files(checks.StoreFacts(reachable=True, state=state))
+    assert (found.name, found.result, found.detail, found.value) == ("open_files", *expected)
+
+
+def test_doctor_warns_while_the_service_runs_throttled(case: Case) -> None:
+    """HOT-61: a plist without `ProcessType=Interactive` leaves the runner under launchd's resource limits."""
+    case.enroll()
+    case.golden()
+    plist = case.home / "swiss.dfx.agent-runner.plist"
+    plist.write_bytes(plistlib.dumps({"Label": "swiss.dfx.agent-runner", "KeepAlive": True}))
+    assert check_map(case.cli("doctor")[1])["service_throttle"] == [("warn", "throttled", "default")]
+    plist.write_bytes(plistlib.dumps({"Label": "swiss.dfx.agent-runner", "ProcessType": "Background"}))
+    assert check_map(case.cli("doctor")[1])["service_throttle"] == [("warn", "throttled", "Background")]
+    plist.write_bytes(plistlib.dumps({"Label": "swiss.dfx.agent-runner", "ProcessType": "Interactive"}))
+    assert check_map(case.cli("doctor")[1])["service_throttle"] == [("ok", "interactive", "Interactive")]
 
 
 def test_doctor_shows_the_operator_subscriptions_and_the_operator_github_lines_together(
@@ -643,9 +722,17 @@ def test_status_of_a_working_device(case: Case) -> None:
         "INSERT INTO runner.vm (id, lima_name, golden_version, wg_id, org_id, state, control_token_hash, cpus,"
         " memory_mib, created_at) VALUES ('vm-00000001', 'arp-00000001', 'g1', %s, %s, 'running', 'x', 4, 8192, %s),"
         " ('vm-00000002', 'arp-00000002', 'g1', NULL, NULL, 'pool', 'x', 4, 8192, %s),"
-        " ('vm-00000003', 'arp-00000003', 'g1', NULL, NULL, 'deleted', 'x', 4, 8192, %s)",
-        pid("wg"), pid("org"), now, now, now,
+        " ('vm-00000003', 'arp-00000003', 'g1', %s, %s, 'deleted', 'x', 4, 8192, %s),"
+        " ('vm-00000004', 'arp-00000004', 'g1', %s, %s, 'stopped', 'x', 4, 8192, %s),"
+        " ('vm-00000005', 'arp-00000005', 'g1', %s, %s, 'running', 'x', 4, 8192, %s)",
+        pid("wg"), pid("org"), now, now, pid("wg"), pid("org"), now, pid("wg"), pid("org"), now,
+        pid("wg"), pid("org"), now,
     )  # fmt: skip
+    # closed for new sessions (`vm cordon`), by a requested replacement, by both; a deleted VM's cordon counts no more
+    for table, vm_id in (("vm_cordon", "vm-00000001"), ("vm_replace_request", "vm-00000001"),
+                         ("vm_replace_request", "vm-00000004"), ("vm_cordon", "vm-00000003")):  # fmt: skip
+        column = "cordoned_at" if table == "vm_cordon" else "requested_at"
+        case.sql(f"INSERT INTO runner.{table} (vm_id, {column}) VALUES (%s, %s)", vm_id, now)
     case.sql(
         "INSERT INTO runner.session (id, task_id, org_id, wg_id, vm_id, depth, state, created_at) VALUES"
         " (%s, %s, %s, %s, 'vm-00000001', 0, 'working', %s), (%s, %s, %s, %s, NULL, 1, 'stopped', %s)",
@@ -671,7 +758,12 @@ def test_status_of_a_working_device(case: Case) -> None:
     assert by_name["runner.status.outbox"] == [
         {"position": "known", "last_origin_seq": 3, "next_origin_seq": 4, "pushed_origin_seq": 1, "backlog": 2}
     ]
-    assert [vm["vm_id"] for vm in by_name["runner.status.vm"]] == ["vm-00000001", "vm-00000002"]
+    assert [(vm["vm_id"], vm["cordoned"]) for vm in by_name["runner.status.vm"]] == [
+        ("vm-00000001", "cordon,replace"),
+        ("vm-00000002", "no"),
+        ("vm-00000004", "replace"),
+        ("vm-00000005", "no"),
+    ]
     assert by_name["runner.status.vm"][1]["wg_id"] == "none"
     assert by_name["runner.status.session"] == [
         {"session_id": pid("s1"), "state": "working", "wg_id": pid("wg"), "vm_id": "vm-00000001", "depth": 0}
@@ -711,9 +803,152 @@ def test_status_after_a_store_wipe_shows_the_adopted_hub_position(case: Case) ->
     assert _outbox(case.dsn, lambda conn, key: outbox.enqueue(conn, key, "metrics", metrics)) == 42
 
 
-def test_status_hides_store_errors() -> None:
+def test_status_hides_store_errors(tmp_path: Path) -> None:
     with pytest.raises(RunnerError, match="store_unavailable"):
-        doctor_cli._rows("host=127.0.0.1 port=1 dbname=none connect_timeout=1")
+        doctor_cli._rows("host=127.0.0.1 port=1 dbname=none connect_timeout=1", tmp_path)
+
+
+def test_status_and_doctor_count_the_vms_per_guest_stand_and_the_disk_of_the_goldens(
+    case: Case, tmp_path: Path
+) -> None:
+    """HOT-38: VMs per golden (and so per guest stand), whether that guest is supported, the role of each golden and
+    the space its instance takes; doctor warns about VMs below the minimum and goldens the clean-up would remove."""
+    lima = tmp_path / "lima"
+    case.env["LIMA_HOME"] = str(lima)
+    ensure_private_dir(case.home)
+    goldens = [  # version, guest, state, minute of built_at
+        ("2.1.330-0.12.0-20261130", "0.12.0", "ready", 50),
+        ("2.1.330-0.7.0-20261128", "0.7.0", "retired", 40),
+        ("2.1.330-0.5.0-20261126", "0.5.0", "retired", 30),
+        ("2.1.330-0.2.0-20261124-2", "0.2.0", "retired", 20),
+        ("cache-tag", "0.12.0", "building", 10),
+    ]
+    for version, guest, state, minute in goldens:
+        name = version if version == "cache-tag" else f"golden-{version}"
+        case.sql(
+            "INSERT INTO runner.golden (version, lima_name, claude_version, guest_version, image_digest, built_at,"
+            " state) VALUES (%s, %s, '2.1.330', %s, 'sha256:x', %s, %s)",
+            version, name, guest, datetime(2026, 11, 30, 12, minute, tzinfo=UTC), state,
+        )  # fmt: skip
+    (lima / "golden-2.1.330-0.12.0-20261130").mkdir(parents=True)
+    (lima / "golden-2.1.330-0.12.0-20261130" / "diffdisk").write_bytes(b"x" * 8192)
+    (lima / "golden-2.1.330-0.5.0-20261126").mkdir()
+    (lima / "golden-2.1.330-0.5.0-20261126" / "basedisk").write_bytes(b"y" * 4096)
+    case.sql("UPDATE runner.golden SET lima_name = 'cache-golden-abc' WHERE version = '2.1.330-0.7.0-20261128'")
+    now = datetime(2026, 11, 30, 13, tzinfo=UTC)
+    vms = [
+        ("vm-00000001", "2.1.330-0.12.0-20261130", "running"),
+        ("vm-00000002", "2.1.330-0.2.0-20261124-2", "stopped"),
+        ("vm-00000003", "2.1.330-0.2.0-20261124-2", "running"),
+        ("vm-00000004", "gone-golden", "stopped"),
+        ("vm-00000005", "2.1.330-0.5.0-20261126", "deleted"),
+    ]
+    for vm_id, golden, state in vms:
+        case.sql(
+            "INSERT INTO runner.vm (id, lima_name, golden_version, wg_id, org_id, state, control_token_hash, cpus,"
+            " memory_mib, created_at) VALUES (%s, %s, %s, %s, %s, %s, 'x', 4, 8192, %s)",
+            vm_id, "arp-" + vm_id[3:], golden, pid("wg"), pid("org"), state, now,
+        )  # fmt: skip
+    code, out, _ = case.cli("--json", "status")
+    assert code == 0
+    facts = json.loads(out)["facts"]
+    shown = [{k: v for k, v in fact.items() if k != "fact"} for fact in facts if fact["fact"] == "runner.status.golden"]
+    sized = [item for item in shown if isinstance(item["bytes"], int)]
+    assert [item["version"] for item in sized] == ["2.1.330-0.12.0-20261130", "2.1.330-0.5.0-20261126"]
+    assert sized[0]["bytes"] >= 8192
+    assert sized[1]["bytes"] >= 4096
+    assert [{k: v for k, v in item.items() if k != "bytes"} for item in shown] == [
+        {"version": "2.1.330-0.12.0-20261130", "guest_version": "0.12.0", "state": "ready", "vms": 1,
+         "supported": True, "role": "current"},
+        {"version": "2.1.330-0.7.0-20261128", "guest_version": "0.7.0", "state": "retired", "vms": 0,
+         "supported": True, "role": "previous"},
+        {"version": "2.1.330-0.5.0-20261126", "guest_version": "0.5.0", "state": "retired", "vms": 0,
+         "supported": True, "role": "unused"},
+        {"version": "2.1.330-0.2.0-20261124-2", "guest_version": "0.2.0", "state": "retired", "vms": 2,
+         "supported": False, "role": "kept"},
+        {"version": "cache-tag", "guest_version": "0.12.0", "state": "building", "vms": 0, "supported": True,
+         "role": "kept"},
+        {"version": "gone-golden", "guest_version": "unknown", "state": "unknown", "vms": 1, "supported": False,
+         "role": "kept"},
+    ]  # fmt: skip
+    assert shown[1]["bytes"] == "unknown"  # a shared cache is not measured
+    [total] = [fact for fact in facts if fact["fact"] == "runner.status.goldens"]
+    assert total["count"] == 6
+    assert total["bytes"] == sized[0]["bytes"] + sized[1]["bytes"]
+    assert (total["unused"], total["unused_bytes"]) == (1, sized[1]["bytes"])
+    assert (total["min_guest"], total["vms_unsupported"]) == ("0.3.0", 3)
+    found = check_map(case.cli("doctor")[1])
+    assert found["guest_stand"] == [("warn", "guest_unsupported", "3")]
+    assert found["golden_disk"] == [("warn", "unused", "1")]
+    # once the old VMs and the unused golden are gone: all supported, the space in MiB
+    case.sql("UPDATE runner.vm SET state = 'deleted' WHERE id <> 'vm-00000001'")
+    case.sql("DELETE FROM runner.golden WHERE version IN ('2.1.330-0.5.0-20261126', '2.1.330-0.2.0-20261124-2')")
+    (lima / "golden-2.1.330-0.12.0-20261130" / "diffdisk").write_bytes(b"x" * (3 * checks.MIB))
+    found = check_map(case.cli("doctor")[1])
+    assert found["guest_stand"] == [("ok", "supported", "1")]
+    assert found["golden_disk"] == [("ok", "measured", "3")]
+
+
+def test_status_shows_the_work_vm_slots(case: Case, monkeypatch: pytest.MonkeyPatch) -> None:
+    """ADR-059 addendum 4: held (a VM that is not stopped, a pool entry), free, stopped and waiting, and what the
+    device's admission sees free; the slots follow what the admission admits - the RAM above the reserve with the
+    overcommit (no fixed number: a former `AGENT_RUNNER_WORKVM_SLOTS` is ignored); the host's base need is 4 GiB and
+    every VM adds its host share (ADR-075 addendum 4)."""
+    monkeypatch.setattr(capacity_module, "physical_memory_mib", lambda: 65536)  # 60 GiB, twice: 14 VMs of 8 GiB + 208
+    case.env["AGENT_RUNNER_WORKVM_SLOTS"] = "0"
+    [unbounded] = lines(case.cli("status")[1], "runner.status.workvm")
+    assert (unbounded["slots"], unbounded["held"], unbounded["disk_quota_gib"]) == ("14", "0", "none")
+    case.env["AGENT_RUNNER_MEMORY_RESERVE_MIB"] = "32768"  # a set reserve replaces the base need
+    assert lines(case.cli("status")[1], "runner.status.workvm")[0]["slots"] == "7"
+    del case.env["AGENT_RUNNER_WORKVM_SLOTS"]
+    case.env["AGENT_RUNNER_WORKVM_DISK_QUOTA_GIB"] = "500"
+    now = datetime(2026, 11, 26, 9, tzinfo=UTC)
+    for number, (slot, state) in enumerate(((0, "running"), (1, "stopped"), (1, "deleted"), (3, "stopped")), start=1):
+        scope_task = pid(f"t{number}")
+        case.sql(
+            "INSERT INTO runner.workvm (id, lima_name, slot, scope, task_id, requested_by, org_id, wg_id, size, cpus,"
+            " memory_mib, disk_gib, image, state, created_at, last_used_at) VALUES (%s, %s, %s, 'task', %s, %s, %s,"
+            " %s, 'standard', 4, 8192, 50, 'img', %s, %s, %s)",
+            f"wvm-0000000{number}", f"wp-wvm-{number}", slot, scope_task, scope_task, pid("org"), pid("wg"), state,
+            now, now,
+        )  # fmt: skip
+    case.sql(
+        "INSERT INTO runner.workvm_pool (lima_name, slot, image, memory_mib, state, created_at)"
+        " VALUES ('wp-wvm-pool', 2, 'img', 8192, 'ready', %s)",
+        now,
+    )
+    case.sql(
+        "INSERT INTO runner.workvm_wait (ticket, slot, since)"
+        " VALUES ('00000000000000aa', NULL, now() - interval '90 s'), ('00000000000000bb', 1, now())"
+    )
+    [found] = lines(case.cli("status")[1], "runner.status.workvm")
+    oldest = int(found.pop("oldest_wait_s"))
+    load = int(found.pop("cpu_load_pct"))  # of the machine running the test
+    cpu_max = str(round(admission.cpu_load_max(None) * 100))  # about 1-2 cores of the test machine stay free
+    assert found == {"slots": "7", "held": "2", "free": "5", "stopped": "2", "waiting": "2",
+                     "memory_free_mib": str(32768 - 2 * (8192 + 208)), "cpu_load_max_pct": cpu_max,
+                     "disk_used_gib": "200", "disk_quota_gib": "500"}  # fmt: skip
+    assert 90 <= oldest < 150
+    assert load >= 0
+    # the device's admission per kind: active instances and the queue (a session hold counts while it runs)
+    case.sql(
+        "INSERT INTO runner.workvm_wait (ticket, kind, since, until) VALUES ('00000000000000cc', 'session', now(),"
+        " now() + interval '60 s'), ('00000000000000ee', 'session', now(), now() - interval '1 s')"
+    )
+    kinds = {
+        fact["kind"]: (fact["active"], fact["waiting"])
+        for fact in lines(case.cli("status")[1], "runner.status.admission")
+    }
+    assert kinds == {"session": ("0", "1"), "work": ("1", "2"), "ci": ("0", "0")}
+
+
+def test_status_without_a_store_shows_no_work_vm_slots(case: Case) -> None:
+    exists = cluster_tools(case.dsn, case.stops)
+    missing = type(exists)(ensure=exists.ensure, stop=exists.stop, create_database=exists.create_database,
+                           exists=lambda path: False)  # fmt: skip
+    captured = case.make_host(case.env, cluster=missing)
+    assert run_cli(["status"], captured.host) == 0
+    assert lines(captured.stdout.getvalue(), "runner.status.workvm") == []
 
 
 def test_config_loading_needs_no_hub(case: Case) -> None:
@@ -756,6 +991,40 @@ def test_the_operator_subscriptions_are_counted_without_names(tmp_path: Path) ->
     assert org not in repr(found())
 
 
+def test_the_volume_check_follows_the_installed_work_vm_slots(monkeypatch: pytest.MonkeyPatch) -> None:
+    """No `WORKVM_SLOTS` any more (ADR-059 addendum 4): the slots follow the RAM, and the volume is checked once the
+    slot accounts are installed; a device without the accounts has none (`off`)."""
+    from types import SimpleNamespace  # noqa: PLC0415
+    from typing import cast  # noqa: PLC0415
+
+    from agent_runner.config import Config  # noqa: PLC0415
+    from agent_runner.doctor import cli as doctor_cli  # noqa: PLC0415
+    from agent_runner.vm import capacity as capacity_module  # noqa: PLC0415
+
+    def config(self_mode: bool = False) -> Config:
+        return cast(Config, SimpleNamespace(workvm_slots_self=self_mode, memory_reserve_mib=None, vm_prefix="dfx-",
+                                            workvm_ssh_port_base=47200))  # fmt: skip
+
+    asked: list[list[str]] = []
+
+    def installed(answer: bool) -> Any:
+        def probe(slots: Any) -> bool:
+            asked.append([account for _, account, _ in slots])
+            return answer
+
+        return probe
+
+    # the admission admits three standard VMs: the RAM above the base need with the overcommit (twice 12700 MiB)
+    monkeypatch.setattr(capacity_module, "physical_memory_mib", lambda: 4096 + 12700)
+    assert doctor_cli.workvm_slots(config(), installed(True)) == 3
+    assert doctor_cli.workvm_slots(config(), installed(False)) == 0
+    assert asked == [["dfx-wvm00", "dfx-wvm01", "dfx-wvm02"]] * 2
+    assert doctor_cli.workvm_slots(config(self_mode=True), installed(False)) == 3  # self mode: no accounts
+    monkeypatch.setattr(capacity_module, "physical_memory_mib", lambda: 4096 + 8400)
+    monkeypatch.setattr("agent_runner.workvm.service.installed", lambda slots: False)
+    assert doctor_cli.workvm_slots(config()) == 0  # the daemon's own probe
+
+
 def test_the_volume_of_the_work_vm_slots_must_hang_at_its_mount_point() -> None:
     """HOT-25: after a restart without the fstab entry the volume hangs under /Volumes; doctor names it, and warns while
     the entry for this volume's UUID is missing."""
@@ -769,8 +1038,8 @@ def test_the_volume_of_the_work_vm_slots_must_hang_at_its_mount_point() -> None:
     uuid = "0A1B2C3D-4E5F-4A6B-8C7D-9E0F1A2B3C4D"
     entry = f"UUID={uuid} /var/agent-workvm apfs rw\n"
 
-    def config(slots: int, self_mode: bool = False) -> Config:
-        return cast(Config, SimpleNamespace(workvm_slots=slots, workvm_slots_self=self_mode))
+    def config(self_mode: bool = False) -> Config:
+        return cast(Config, SimpleNamespace(workvm_slots_self=self_mode))
 
     def check(found: Volume | Exception | None, fstab: str | None = entry, slots: int = 2) -> checks.Check:
         def find() -> Volume | None:
@@ -778,7 +1047,7 @@ def test_the_volume_of_the_work_vm_slots_must_hang_at_its_mount_point() -> None:
                 raise found
             return found
 
-        return checks.check_workvm_volume(config(slots), find, lambda: fstab)
+        return checks.check_workvm_volume(config(), slots, find, lambda: fstab)
 
     here = Volume("disk3s7", uuid, "/private/var/agent-workvm")
 
@@ -787,7 +1056,7 @@ def test_the_volume_of_the_work_vm_slots_must_hang_at_its_mount_point() -> None:
         return done.result, done.detail, done.value
 
     assert check(None, slots=0) == checks.Check("workvm_volume", "ok", "off")
-    assert checks.check_workvm_volume(config(2, True), lambda: None, lambda: "") == checks.Check(
+    assert checks.check_workvm_volume(config(True), 2, lambda: None, lambda: "") == checks.Check(
         "workvm_volume", "ok", "self"
     )
     assert result(here) == ("ok", "mounted", "/var/agent-workvm")
@@ -799,9 +1068,84 @@ def test_the_volume_of_the_work_vm_slots_must_hang_at_its_mount_point() -> None:
     assert result(here, "UUID=OTHER /var/agent-workvm apfs rw\n") == ("warn", "fstab_missing", "/var/agent-workvm")
     assert result(here, None) == ("warn", "fstab_unreadable", "/etc/fstab")
     options = checks.DoctorOptions()
-    found = options.volume()
-    assert found is None or isinstance(found, Volume)
+    if sys.platform == "darwin":
+        found = options.volume()
+        assert found is None or isinstance(found, Volume)
+    else:  # no diskutil outside macOS (the runner device is a Mac): the volume is unreadable, never guessed
+        with pytest.raises(RunnerError, match="workvm_volume"):
+            options.volume()
     assert isinstance(options.fstab(), str | None)
+
+
+def test_the_boundary_of_the_work_vms_fails_without_a_running_watcher() -> None:
+    """HOT-57: after the update the watcher's LaunchDaemon was not loaded and `doctor` said nothing. Now the check
+    fails when no watcher runs (no fresh state), when the watcher reports a problem, and when the live filter does not
+    match the rendered anchor."""
+    from types import SimpleNamespace  # noqa: PLC0415
+    from typing import cast  # noqa: PLC0415
+
+    from agent_runner.config import Config  # noqa: PLC0415
+    from agent_runner.workvm.firewall import Status  # noqa: PLC0415
+
+    def config(self_mode: bool = False) -> Config:
+        return cast(Config, SimpleNamespace(workvm_slots_self=self_mode))
+
+    asked: list[str] = []
+
+    def check(state: str | None, status: Status | None, slots: int = 2, self_mode: bool = False) -> tuple[Any, ...]:
+        def boundary() -> Status | None:
+            asked.append("boundary")
+            return status
+
+        done = checks.check_workvm_boundary(config(self_mode), slots, lambda: state, boundary)
+        assert done.name == "workvm_boundary"
+        return done.result, done.detail, done.value
+
+    holds = Status((), "utun4")
+    assert check(None, holds, slots=0) == ("ok", "off", None)
+    assert check(None, holds, self_mode=True) == ("ok", "self", None)
+    assert asked == []
+    assert check(None, holds) == ("fail", "watcher_down", None)  # the incident
+    assert check("unhooked", holds) == ("fail", "watcher_unhooked", None)
+    assert asked == []  # the watcher is read first
+    assert check("ok utun4", None) == ("fail", "unreadable", None)
+    assert check("ok -", Status(("anchor_mismatch", "table_stale"), None)) == (
+        "fail",
+        "anchor_mismatch",
+        "anchor_mismatch,table_stale",
+    )
+    assert check("ok -", Status((), None)) == ("warn", "no_internet", None)
+    assert check("ok utun4", holds) == ("ok", "internet", "utun4")
+    options = checks.DoctorOptions()
+    assert options.boundary is None
+    assert isinstance(options.watcher_state(), str | None)
+
+
+def test_doctor_reads_the_boundary_of_the_installed_slots(monkeypatch: pytest.MonkeyPatch) -> None:
+    from types import SimpleNamespace  # noqa: PLC0415
+    from typing import cast  # noqa: PLC0415
+
+    from agent_runner.config import Config  # noqa: PLC0415
+    from agent_runner.doctor import cli as doctor_cli  # noqa: PLC0415
+    from agent_runner.vm import capacity as capacity_module  # noqa: PLC0415
+    from agent_runner.workvm import service as workvm_service  # noqa: PLC0415
+    from agent_runner.workvm.firewall import Status  # noqa: PLC0415
+
+    config = cast(
+        Config,
+        SimpleNamespace(workvm_slots_self=False, memory_reserve_mib=None, vm_prefix="dfx-", workvm_ssh_port_base=47200),
+    )
+    seen: list[Any] = []
+    monkeypatch.setattr(capacity_module, "physical_memory_mib", lambda: 4096 + 3 * 8400)
+    monkeypatch.setattr(workvm_service, "installed_slots", lambda slots: slots[:2])
+
+    def boundary_status(slots: Any) -> Status:
+        seen.append(slots)
+        return Status((), None)
+
+    monkeypatch.setattr(workvm_service, "boundary_status", boundary_status)
+    assert doctor_cli.read_boundary(config) == Status((), None)
+    assert seen == [[(0, "dfx-wvm00", 47200), (1, "dfx-wvm01", 47201)]]
 
 
 def test_the_fstab_reads_as_empty_when_missing_and_as_none_when_unreadable(

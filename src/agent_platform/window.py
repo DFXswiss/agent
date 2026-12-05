@@ -1,0 +1,778 @@
+"""The window of a cloud task (KONZEPT E-51 and E-56, ADR-484 and ADR-544; 11-agent-access.md section 8.4): a program on
+the desktop starts a normal task of agent.dfx.swiss and puts this terminal into the real Claude Code of its main
+session - a `tmux attach` over OpenSSH to the session's pane in its VM, exactly like a local `claude` in tmux.
+
+The task is an ordinary platform task: it is created with `tasks.task_create` (`POST /v1/tasks`, as `task create` and
+the browser do, here with `start`: the main session starts without a first prompt and Claude Code waits for the
+person), placed by the hub, and runs in a work VM with the platform harness on the platform's subscriptions. On the
+computer runs only the person's own `ssh`, while the window is open (`agent_platform.terminal`): no Claude Code, no
+model access, no runner, no VM, no service, nothing as root, no device. Closing the window, sleep, a lost network or a
+switched-off computer never stop, pause or change the session; opening it again attaches again.
+
+- `window install [--org ORG] [--wg WG]`: puts `DFX Cloud Task.command` on the desktop - a double click opens Terminal,
+  which runs `agent-platform window new --wg <wg>`. The workgroup is chosen here once (`choose_workgroup`): `--wg`,
+  else the default workgroup of `--org`, else of the account's only organization; with several, in a terminal, of the
+  one the person picks from a numbered list, otherwise `org_ambiguous` naming them (`orgs`). It ends what the local
+  session of KONZEPT E-47 left on this computer (ADR-484 section "The local session is removed",
+  `retire_local_session`): the icon `DFX Agent.command` on the desktop, the private tmux server of local sessions with
+  the Claude Code sessions in it, and the bridge that carried them to the platform; it says in words what it ended.
+  Nothing else is installed: `ssh` is part of macOS.
+- `window new [--wg WG]`: creates the task at once - no question - and opens its window.
+- `window open TASK`: the window of any task the person may read, also one not created here and on another computer.
+  In a terminal it says in one line that Claude Code is starting while the main session has no pane yet, then attaches
+  (`terminal.attach`) and gives this terminal to `ssh`: full screen, colours, resize, scrolling, mouse, copy and paste
+  and every key are tmux's own. A person who may only read the task watches (`tmux attach -r`); the hub refuses a person
+  who may not read it. `Ctrl-b d` detaches and ends the window; when the connection breaks (sleep, network), it
+  attaches again by itself; when the session's pane ends (the session ended or was replaced), it waits for the next
+  main session and attaches to it. Outside a terminal it opens Terminal with this command, and without Terminal (no
+  Mac) it names the command. Several windows run side by side, also for the same task. An image or a file dragged
+  into the window, or an image on this computer's clipboard pasted with Ctrl+V, reaches the session: it is uploaded
+  as a prompt attachment and the pane gets its path in the VM (`agent_platform.windowfiles`, ADR-544 section "Files
+  into the window"), for a device that announced it.
+- `window log TASK`: the task's text log from its beginning and live (E-46, the platform's record of the session): it
+  names every author by the name the web app shows (`View.who`: an agent by its person, a device as agent.dfx.swiss, an
+  ID only without a name) and says in plain words what the person needs to know: the hub not reachable (and again
+  reachable), the task waiting for a place to run with its reason, starting, a start that is stuck, working, waiting
+  for an answer, finished its turn, failed, closed.
+
+Nothing of the screen is read, drawn or recorded here (E-46): the window passes SSH's encrypted bytes between the
+person's `ssh` and the hub, looks at the person's keys only for a dragged file or a pasted image and stores none, and
+the text log prints text the hub holds anyway.
+"""
+
+from __future__ import annotations
+
+import argparse
+import contextlib
+import json
+import os
+import re
+import shlex
+import shutil
+import signal
+import stat
+import subprocess
+import sys
+import time
+from collections.abc import Callable, Mapping
+from dataclasses import dataclass, field
+from datetime import UTC, datetime
+from pathlib import Path
+from typing import Any
+
+from agent_platform import tasks, terminal, windowfiles
+from agent_platform.account import Account
+from agent_platform.commands import Context, Tree
+from agent_platform.devicereq import device_keys
+from agent_platform.diagnose import REASONS, start_stuck, task_next
+from agent_platform.errors import PlatformError
+from agent_platform.orgs import find_org
+from agent_runner.crypto.encoding import parse_time
+from agent_runner.crypto.errors import CryptoError
+from agent_runner.crypto.ids import is_uuid7, uuid7
+from agent_runner.crypto.log.state import AGENT, DEVICE, USER
+
+SOCKET_ROOT = Path("/tmp")
+TMUX_CANDIDATES = ("/opt/homebrew/bin/tmux", "/usr/local/bin/tmux", "/usr/bin/tmux")
+LSOF_CANDIDATES = ("/usr/sbin/lsof", "/usr/bin/lsof")
+SSH_CANDIDATES = ("/usr/bin/ssh",)
+OSASCRIPT = "/usr/bin/osascript"
+
+
+@dataclass
+class Local:
+    """This computer as the commands see it; tests replace the programs, the paths and the clock."""
+
+    environ: Mapping[str, str]
+    run: Callable[..., subprocess.CompletedProcess[str]] = subprocess.run
+    exists: Callable[[str], bool] = os.path.exists
+    which: Callable[[str], str | None] = shutil.which
+    uid: Callable[[], int] = os.getuid
+    isatty: Callable[[], bool] = field(default_factory=lambda: sys.stdin.isatty)
+    now: Callable[[], float] = time.time
+    sleep: Callable[[float], None] = time.sleep
+    socket_root: Path = SOCKET_ROOT
+    program: str = field(default_factory=lambda: os.path.abspath(sys.argv[0]))
+    ask: Callable[[str], str] = input
+    """A question in the terminal (the choice of the organization)."""
+    say: Callable[[str], object] = field(default_factory=lambda: sys.stderr.write)
+    kill: Callable[[int, int], None] = os.kill
+    pid: Callable[[], int] = os.getpid
+    attach: Callable[..., terminal.Attached] = terminal.attach
+    """One connection of this terminal to a session's pane (`agent_platform.terminal.attach`)."""
+
+    @property
+    def home(self) -> Path:
+        return Path(self.environ.get("HOME", str(Path.home())))
+
+    @property
+    def private(self) -> Path:
+        """The account's private directory of this program (`/tmp/dfx-agent-<uid>`)."""
+        return self.socket_root / f"dfx-agent-{self.uid()}"
+
+    def private_state(self) -> str:
+        """The private directory, decided once from `os.lstat`: `safe` when it is this account's own (a directory, no
+        link, owned by this account, closed to group and others), `missing` when there is none, `unsafe` for anything
+        else - a link, another owner, open to others, or one that cannot be read; nothing in it is trusted then."""
+        try:
+            info = os.lstat(self.private)
+        except FileNotFoundError:
+            return "missing"
+        except OSError:
+            return "unsafe"
+        unsafe = stat.S_ISLNK(info.st_mode) or not stat.S_ISDIR(info.st_mode)
+        return "unsafe" if unsafe or info.st_uid != self.uid() or info.st_mode & 0o077 else "safe"
+
+    def tmux(self) -> str | None:
+        """The tmux of the removed local sessions: the first of Homebrew and the system, else the one on `PATH`."""
+        return self.first(TMUX_CANDIDATES, "tmux")
+
+    def ssh(self) -> str | None:
+        """The person's `ssh`: the system's, else the one on `PATH`; None without one."""
+        return self.first(SSH_CANDIDATES, "ssh")
+
+    def first(self, candidates: tuple[str, ...], name: str) -> str | None:
+        """The first of `candidates` that exists, else `name` on `PATH`; None when there is none."""
+        for candidate in candidates:
+            if self.exists(candidate):
+                return candidate
+        return self.which(name)
+
+
+def local_for(environ: Mapping[str, str]) -> Local:
+    return Local(environ)
+
+
+def _ask_org(account: Account, local: Local, candidates: list[str]) -> str:
+    local.say(f"This account is in several organizations. Which one are {PURPOSE} for?\n")
+    for number, org in enumerate(candidates, start=1):
+        try:
+            name = account.names(org).org or org
+        except PlatformError:
+            name = org
+        local.say(f"  {number}. {name} ({org})\n")
+    answer = local.ask(f"Number (1-{len(candidates)}): ").strip()
+    if not answer.isdigit() or not 1 <= int(answer) <= len(candidates):
+        raise PlatformError("invalid_argument", reason="org_ambiguous", orgs=candidates)
+    return candidates[int(answer) - 1]
+
+
+def choose_workgroup(account: Account, local: Local, org: str | None, wg: str | None) -> tuple[str, str]:
+    """`(org, workgroup)` of the new tasks of this program (module docstring, `window install`)."""
+    for given in (org, wg):
+        if given is not None and not is_uuid7(given):
+            raise PlatformError("invalid_argument")
+    if wg is not None:
+        found = find_org(account, wg)
+        if org is not None and found != org:
+            raise PlatformError("invalid_argument", reason="wg_not_in_org")
+        return found, wg
+    if org is None:
+        candidates = [str(item["org_id"]) for item in account.me().get("orgs", [])]
+        if not candidates:
+            raise PlatformError("no_org")
+        if len(candidates) == 1:
+            org = candidates[0]
+        elif local.isatty():
+            org = _ask_org(account, local, candidates)
+        else:
+            raise PlatformError("invalid_argument", reason="org_ambiguous", orgs=candidates)
+    return org, str(account.org_log(org).state.default_wg)
+
+
+# --- what the local session of E-47 left on this computer ---
+
+OLD_ICON = "DFX Agent.command"
+"""The desktop icon of the removed local session (KONZEPT E-47, ADR-308)."""
+OLD_SERVER = "tmux"
+"""The removed local sessions' tmux server in the private directory: its sessions ran Claude Code."""
+OLD_LOCK = "bridge.lock"
+"""The lock the bridge of the removed local sessions held while it ran."""
+
+
+def retire_local_session(local: Local) -> list[str]:
+    """Ends what the removed local session (KONZEPT E-47) left on this computer and says each in words: the icon
+    `DFX Agent.command` (only that file), the old tmux server of local sessions (`kill-server`, which ends the Claude
+    Code sessions in it) and the process that holds the old bridge's lock (SIGTERM). The server and the lock are trusted
+    only in a safe private directory (`Local.private_state`): in `/tmp` another account could prepare that directory,
+    so that a foreign server or a lock held by other processes would be ended; a real old installation only ran in a
+    safe one. What it ended, in the order it was ended."""
+    ended: list[str] = []
+    icon = local.home / "Desktop" / OLD_ICON
+    if icon.is_symlink() or icon.is_file():
+        icon.unlink()
+        ended.append("icon")
+        local.say(f'Removed the old icon "DFX Agent" from the desktop: {COMMAND_FILE} replaces it.\n')
+    state = local.private_state()
+    if state != "safe":
+        if state == "unsafe":
+            local.say(
+                f"Left {local.private} alone: it is not this account's private directory (a link, another owner, open"
+                " to others or unreadable), so nothing in it is ended.\n"
+            )
+        return ended
+    binary = local.tmux()
+    old = local.private / OLD_SERVER
+    if binary is not None and local.exists(str(old)):
+        done = local.run([binary, "-S", str(old), "kill-server"], capture_output=True, text=True, check=False)
+        if done.returncode == 0:
+            ended.append("local_sessions")
+            local.say(
+                'Ended the local sessions of the old "DFX Agent" on this computer (their tmux server and the Claude'
+                " Code running in it); their tasks on agent.dfx.swiss keep their text log.\n"
+            )
+    lock = local.private / OLD_LOCK
+    lsof = local.first(LSOF_CANDIDATES, "lsof")
+    if lsof is not None and local.exists(str(lock)):
+        found = local.run([lsof, "-t", "--", str(lock)], capture_output=True, text=True, check=False)
+        pids = {int(word) for word in found.stdout.split() if word.isdigit()} - {local.pid()}
+        for pid in sorted(pids):
+            with contextlib.suppress(ProcessLookupError, PermissionError):
+                local.kill(pid, signal.SIGTERM)
+                ended.append(f"bridge:{pid}")
+                local.say(f"Ended the old bridge of the local sessions (process {pid}).\n")
+    return ended
+
+
+COMMAND_FILE = "DFX Cloud Task.command"
+COMMAND_TEXT = (
+    "#!/bin/sh\n# DFX Cloud Task: every double click starts a new task on agent.dfx.swiss and puts this window into its"
+    " Claude Code, which runs there (KONZEPT E-51, E-56; ADR-484, ADR-544)\n"
+    "exec {program} window new --wg {wg}\n"
+)
+PURPOSE = "new tasks of the DFX Cloud Task program"
+"""What the organization is chosen for (`choose_workgroup`), when the account has several."""
+TITLE = "DFX Cloud Task {when}"
+"""The title of a task the program starts: it has no text of its own (the person types into Claude Code)."""
+FOLLOW_WAIT_S = 10
+"""How long one read of the text log waits for news: the situation line is read again after each read, so a change of
+the task's state shows within this time (the 60 s default of `task follow` serves one call of an agent instead)."""
+RETRY_S = tasks.FOLLOW_POLL_S
+"""How often the window asks the hub again while it does not answer, or while Claude Code is not there yet: the poll
+interval of `task follow`."""
+HUB = "agent.dfx.swiss"
+_CONTROL = re.compile(r"[\x00-\x08\x0b-\x1f\x7f-\x9f]")
+ON_THIS_COMPUTER = frozenset({"invalid_argument", "state_damaged", "not_paired", "internal"})
+"""Error codes the agent tool raises on this computer before a request reaches the hub (`errors.NEXT`)."""
+INTERRUPTED = "Ctrl-C does not close this window; close the Terminal window (the task goes on).\n"
+HEADER = (
+    "Task {task} on agent.dfx.swiss. The session runs there, not on this computer: closing this window does not stop"
+    " it. Times are this computer's.\n\n"
+)
+PANE_STATES = frozenset({"agent_starting", "prompt_delivering", "working", "idle", "suspended", "resuming"})
+"""Main session states the window attaches in: the pane is there, or the device wakes a paused session for it."""
+STARTING = "Claude Code of this task is starting on agent.dfx.swiss; this window attaches as soon as it runs."
+OPENED = (
+    "Task {task}: Claude Code runs on agent.dfx.swiss. Ctrl-b d leaves it (it keeps running); `agent-platform window"
+    " open {task}` comes back.\n"
+)
+LOST = "The connection to Claude Code broke ({why}); it keeps running there. Connecting again ...\n"
+FAILED = "The terminal of Claude Code in its VM did not start; Claude Code keeps running there. Trying again ...\n"
+GONE = "Claude Code of this task ended there. This window attaches to the next session of the task.\n"
+AGAIN = "This window attaches as soon as a session of the task runs again."
+NO_TERMINAL = (
+    "This session has no terminal for you there (yet): it may still be starting, or its VM runs an older image;"
+    " this window tries again. `agent-platform window log {task}` shows the task's text log meanwhile.\n"
+)
+OUTDATED = (
+    "The device of this session runs an older runner without the terminal of this window; it attaches once the device"
+    " is updated. `agent-platform window log {task}` shows the task's text log meanwhile.\n"
+)
+
+
+def clean(text: str) -> str:
+    """A text of the hub as the terminal may show it: no control characters but line break and tab (an escape
+    sequence in a session's output must not act on the person's terminal)."""
+    return _CONTROL.sub("", text)
+
+
+def clock(stamp: object) -> str:
+    """The time of an event on this computer's clock, as the window's own lines say it; '' for none."""
+    try:
+        return time.strftime("%H:%M:%S", time.localtime(parse_time(stamp).timestamp()))
+    except CryptoError:
+        return ""
+
+
+def problem(error: PlatformError) -> str:
+    """What a failed call to the hub means, in words of the closed lists only."""
+    if error.code == "hub_unreachable":
+        return f"{HUB} is not reachable (network or hub)."
+    shown = error.to_json()  # the next step for the code and, where one is written, for its reason
+    hub_error = shown.get("hub_error") or shown.get("reason")
+    named = f" ({hub_error})" if isinstance(hub_error, str) else ""
+    # an error of this computer happened before anything reached the hub: it is no refusal of the hub; an error that
+    # carries the hub's own code (`hub_error`, for example `not_paired` for a key the hub does not know) is the hub's
+    local = error.code in ON_THIS_COMPUTER and "hub_error" not in error.fields
+    who = "This computer stopped it" if local else f"{HUB} refused it"
+    if error.code == "device_request_failed":
+        who = "The session's device did not finish it"  # the hub passed the request on; the device answered so
+    return f"{who}: {error.code}{named}. {shown['next']}"
+
+
+def _task_id(task: str) -> str:
+    if not is_uuid7(task):
+        raise PlatformError("invalid_argument")
+    return task
+
+
+# --- the program on the desktop ---
+
+
+def window_install(account: Account, local: Local, org: str | None, wg: str | None) -> dict[str, Any]:
+    """The desktop program for new cloud tasks of the chosen workgroup; it ends what the removed local session left on
+    this computer (module docstring, `retire_local_session`)."""
+    found_org, chosen = choose_workgroup(account, local, org, wg)
+    steps: list[str] = []
+    path = local.home / "Desktop" / COMMAND_FILE
+    path.parent.mkdir(parents=True, exist_ok=True)
+    text = COMMAND_TEXT.format(program=shlex.quote(local.program), wg=chosen)
+    if not path.exists() or path.read_text(encoding="utf-8") != text:
+        path.write_text(text, encoding="utf-8")
+        steps.append("icon")
+    path.chmod(0o755)
+    ended = retire_local_session(local)
+    return {"program": str(path), "org_id": found_org, "wg_id": chosen, "done": steps, "ended": ended}
+
+
+def window_new(account: Account, local: Local, wg: str | None) -> dict[str, Any]:
+    """A new task whose main session starts without a first prompt, then its window (module docstring)."""
+    _org, chosen = choose_workgroup(account, local, None, wg)
+    title = TITLE.format(when=time.strftime("%Y-%m-%d %H:%M", time.localtime(local.now())))
+    created = _create(account, local, chosen, title)
+    return {**created, **window_open(account, local, str(created["task_id"]))}
+
+
+def _create(account: Account, local: Local, wg: str, title: str) -> dict[str, Any]:
+    """`task_create` under one task ID chosen here: after a lost answer (`hub_unreachable`) the window looks the task
+    up before it sends it again, and sends it again only when the hub answers that it does not have it (`not_found`);
+    a send that was still in flight then and makes the hub answer `id_conflict` is looked up instead: a retry never
+    starts a second task with a second session, and the person never sees the first one as a conflict (ADR-484)."""
+    task = uuid7()
+    told = False
+    while True:
+        try:
+            return tasks.task_create(account, wg, None, title=title, task=task)
+        except PlatformError as error:
+            if told and error.fields.get("hub_error") == "id_conflict":
+                # an earlier send was still in flight when the lookup answered `not_found`: the task is there
+                if _stored(account, local, task):
+                    return {"task_id": task}
+                raise
+            if error.code != "hub_unreachable":
+                raise
+            if not told:
+                local.say(f"{problem(error)}\n")
+                told = True
+        if _stored(account, local, task):
+            return {"task_id": task}
+
+
+def _stored(account: Account, local: Local, task: str) -> bool:
+    """Whether the hub has `task`, asked until it answers (`hub_unreachable` is asked again, never taken as no)."""
+    while True:
+        local.sleep(RETRY_S)
+        try:
+            tasks.task_answer(account, task)
+        except PlatformError as error:
+            if error.code == "hub_unreachable":
+                continue
+            if error.fields.get("hub_error") == "not_found":
+                return False
+            raise
+        return True
+
+
+# --- the window ---
+
+
+def window_open(account: Account, local: Local, task: str) -> dict[str, Any]:
+    """Opens the window of `task` (module docstring); the task must be one the person may read."""
+    answer = tasks.task_answer(account, _task_id(task))
+    if not local.isatty():
+        command = shlex.join([local.program, "window", "open", task])
+        if not local.exists(OSASCRIPT):
+            # no terminal and no Terminal app (not a Mac): the task is there, the window opens with this command
+            return {"task_id": task, "opened": "none", "open": command}
+        script = f'tell application "Terminal" to do script {json.dumps(command)}'
+        local.run([OSASCRIPT, "-e", script, "-e", 'tell application "Terminal" to activate'], check=False)
+        return {"task_id": task, "opened": "terminal"}
+    ssh = local.ssh()
+    if ssh is None:
+        raise PlatformError("ssh_missing")
+    return Window(account, local, task, ssh, uuid7()).run(answer)
+
+
+@dataclass
+class Window:
+    """One window: its task, its own ID (the slot of its connections, `terminal.attach`) and the line said last."""
+
+    account: Account
+    local: Local
+    task: str
+    ssh: str
+    window: str
+    shown: str = ""
+    connections: int = 0
+
+    def say(self, line: str) -> None:
+        """Says `line` when it is not the one said last."""
+        if line != self.shown:
+            self.local.say(line)
+            self.shown = line
+
+    def run(self, answer: dict[str, Any]) -> dict[str, Any]:
+        """Attach until the person detaches (module docstring)."""
+        while True:
+            try:
+                main = tasks.main_session(answer)
+                state = None if main is None else main.get("state")
+                if main is not None and state in PANE_STATES and isinstance(main.get("device_id"), str):
+                    wg = answer["task"].get("wg_id")
+                    if self.once(str(main["session_id"]), str(main["device_id"]), wg if isinstance(wg, str) else None):
+                        return {"task_id": self.task, "opened": "attached", "connections": self.connections}
+                else:
+                    # no Claude Code yet: it starts (a new session), or the task waits for something the situation names
+                    starting = main is not None and state not in tasks.ENDED
+                    self.say(f"{STARTING if starting else situation(answer) + ' ' + AGAIN}\n")
+                    self.local.sleep(RETRY_S)
+                answer = tasks.task_answer(self.account, self.task)
+            except PlatformError as error:
+                if error.code == "device_request_failed" and error.fields.get("failure") == "no_terminal":
+                    self.say(NO_TERMINAL.format(task=self.task))
+                else:
+                    self.say(f"{problem(error)} Claude Code goes on there; this window tries again.\n")
+                self.local.sleep(RETRY_S)
+                # read the task again: the refused session may have ended and the task have a next one
+                with contextlib.suppress(PlatformError):
+                    answer = tasks.task_answer(self.account, self.task)
+            except KeyboardInterrupt:
+                self.local.say(INTERRUPTED)
+
+    def once(self, session: str, device: str, wg: str | None = None) -> bool:
+        """One connection to the session's pane; True when the person detached (the window ends). Files dragged or
+        pasted into the window reach the session of a device that places them (`windowfiles.FEATURE`) in the task's
+        workgroup `wg`; with another device the keys go to `ssh` unchanged."""
+        features = terminal.device_features(self.account, device)
+        if terminal.FEATURE not in features:
+            self.say(OUTDATED.format(task=self.task))
+            self.local.sleep(RETRY_S)
+            return False
+        keys = device_keys(self.account, device)
+        if keys is None:
+            raise PlatformError("no_device", reason="device_not_assigned")
+        self.say(OPENED.format(task=self.task))
+        files = wg if windowfiles.FEATURE in features else None
+        found = self.local.attach(self.account, session, self.window, (device, keys), ssh=self.ssh, wg=files)
+        self.connections += 1
+        self.shown = ""
+        if found.status == 0:
+            return True
+        if found.status == terminal.GONE:
+            self.say(GONE)
+        elif found.status == terminal.FAILED:
+            self.say(FAILED)
+            self.local.sleep(RETRY_S)
+        else:
+            self.say(LOST.format(why=found.local.reason))
+            self.local.sleep(RETRY_S)
+        return False
+
+
+# --- the text log (`window log`) ---
+
+
+@dataclass
+class View:
+    """What the text log of one task needs to show its events: the members' names, who each author of the org is and
+    the types of the operations seen so far."""
+
+    account: Account
+    org: str
+    names: dict[str, str] | None = None
+    provisional: set[str] = field(default_factory=set)
+    """Members whose shown name is not their own (an admin gave it, or the invitation, ADR-073)."""
+    principals: dict[str, tuple[str, str | None]] = field(default_factory=dict)
+    """`author -> (kind, parent)` of the verified org log: `user`, `agent` (with its user) or `device`."""
+    operations: dict[str, str] = field(default_factory=dict)
+
+    def who(self, author: str) -> str:
+        """The author's name from the same source as the web app (`web/src/ui/names/names.tsx` `personName`: the
+        verified profile names of the org, `Account.names`), also for the reader: an agent writes for its person and is
+        named by that person's name; a name an admin gave is marked `(provisional)` as in the web app; a device is the
+        platform (`agent.dfx.swiss`: a continuation or notice of the platform). An ID only where no name is known:
+        `member <id>`, `agent of member <id>`, `agent <id>` or `author <id>`."""
+        if self.names is None:
+            try:
+                found = self.account.names(self.org)
+                self.names = dict(found.members)
+                self.provisional = {key for key, source in found.sources.items() if source.get("source") != "own"}
+                state = self.account.org_log(self.org).state
+                self.principals = {p.id: (p.kind, p.parent) for p in state.principals.values()}
+            except PlatformError:
+                self.names = {}
+        kind, parent = self.principals.get(author, (None, None))
+        if kind == DEVICE:
+            return HUB
+        person = parent if kind == AGENT and parent else author
+        name = self.names.get(person)
+        if name:
+            return clean(f"{name} (provisional)" if person in self.provisional else name)
+        if kind == AGENT:
+            return f"agent of member {person[:8]}" if parent else f"agent {author[:8]}"
+        return f"member {author[:8]}" if kind == USER else f"author {author[:8]}"
+
+
+def _line(when: str, text: str) -> str:
+    return f"[{when}] {clean(text)}\n"
+
+
+def render(view: View, event: dict[str, Any]) -> str:
+    """One event of the text log as the window shows it; '' for one it leaves out (hook records)."""
+    kind, when = event["kind"], clock(event.get("ts"))
+    if event.get("locked"):
+        return _line(when, f"(a {kind} this computer cannot open: the workgroup key is missing here)")
+    if kind in BLOCKS:
+        return BLOCKS[kind](view, when, event)
+    return _line(when, LINES[kind](view, event["body"])) if kind in LINES else ""
+
+
+def _prompt(view: View, when: str, event: dict[str, Any]) -> str:
+    body = event["body"]
+    files = len(body.get("attachments") or [])
+    attached = f" ({files} file(s) attached, see the browser)" if files else ""
+    return f"\n{_line(when, view.who(event['author']) + ' wrote' + attached + ':')}{clean(body['text'])}\n\n"
+
+
+def _output(view: View, when: str, event: dict[str, Any]) -> str:
+    return f"{_line(when, 'Claude:')}{clean(str(event['body'].get('text', '')))}\n\n"
+
+
+def _params(view: View, when: str, event: dict[str, Any]) -> str:
+    """An operation the session requested; a question to a person (`human.question`, `human.approval`) in full."""
+    body = event["body"]
+    kind = str(body.get("type"))
+    view.operations[str(body.get("operation_id"))] = kind
+    params = body.get("params")
+    question = params.get("question") if isinstance(params, dict) else None
+    if isinstance(question, str):
+        return f"{_line(when, '? ' + kind + ' - the session asks a person:')}{clean(question)}\n\n"
+    return _line(when, "  operation " + kind)
+
+
+BLOCKS: dict[str, Callable[[View, str, dict[str, Any]], str]] = {
+    "prompt": _prompt,
+    "session.output": _output,
+    "operation.params": _params,
+}
+"""The kinds shown as a block of their own (who wrote, Claude's answer, a question to a person)."""
+
+
+def _tool(view: View, body: dict[str, Any]) -> str:
+    first = str(body.get("result_summary", "")).split("\n")[0][:200]
+    failed = f" - FAILED: {first}" if body.get("is_error") else ""
+    return f"  {body.get('name')} {body.get('input_summary', '')}{failed}"
+
+
+def _result(view: View, body: dict[str, Any]) -> str:
+    failed = body.get("error")
+    code = f" ({failed.get('code')})" if isinstance(failed, dict) and failed.get("code") else ""
+    return f"  operation {view.operations.get(str(body.get('operation_id')), '')} {body.get('status')}{code}"
+
+
+def _status(view: View, body: dict[str, Any]) -> str:
+    if body.get("state") == "waiting":
+        return f"! an operation waits for {body.get('waiting_for')}: see the task in the browser"
+    reason = f" ({body.get('reason')})" if body.get("reason") else ""
+    return f"{'!' if body.get('state') == 'failed' else ' '} session {body.get('state')}{reason}"
+
+
+def _fields(prefix: str, *names: str) -> Callable[[View, dict[str, Any]], str]:
+    return lambda _view, body: " ".join([prefix, *(str(body.get(name, "")) for name in names)])
+
+
+LINES: dict[str, Callable[[View, dict[str, Any]], str]] = {
+    "session.tool": _tool,
+    "operation.result": _result,
+    "session.status": _status,
+    "session.file": _fields("  file", "op", "path"),
+    "session.error": _fields("! the session reported an error:", "code"),
+    "workvm.run": _fields("  work VM", "kind", "state", "command"),
+    "workvm.state": _fields("  work VM", "state", "workvm_id"),
+}
+"""The kinds shown as one line each; the hook records (`session.hook`) are left out."""
+
+
+STATES = {
+    "closed": "The task is closed. A prompt opens it again.",
+    "idle": "The session finished its turn and waits for the next prompt.",
+    "starting": "The session is starting in its work VM.",
+}
+WORKS = "The session works."
+WAITS = "The session waits for an answer of a person (in its window, the browser or `agent-platform task answer`)."
+RECORDS = {
+    ("needs_decision", "question"): WAITS,
+    ("needs_decision", "approval"): WAITS,
+    ("needs_decision", "merge"): "The session finished its turn; its pull request waits for the merge.",
+    ("needs_decision", "quota_choice"): (
+        "The session waits for model quota; a person may let it go on with DFX access (agent-platform task"
+        " model-consent --task {task}), otherwise it goes on by itself when the quota is back."
+    ),
+    ("needs_decision", "assigned"): "The task waits for the person it is assigned to.",
+    ("blocked", "quota_wait"): "The session waits for model quota and goes on by itself when the quota is back.",
+    ("done", "unstarted"): "Nobody has started an agent on this task yet; a prompt starts it.",
+}
+"""What the hub's attention record of the task (`agent_hub.attention.derive`, the start page's situations) means for
+the person at the window, by category and reason."""
+CATEGORIES = {
+    "needs_decision": "The task waits for a decision of a person ({reason}); the browser shows which.",
+    "blocked": "The task is stuck ({reason}): somebody must push it; the browser shows what.",
+}
+"""The words for every other reason of the two categories that need a person."""
+
+
+def _record(row: dict[str, Any], record: object) -> str | None:
+    """The words of the task's attention record (`RECORDS`, else `CATEGORIES`), None for a record of another task or
+    of a category that needs nobody (`working`, `done`)."""
+    if not isinstance(record, dict) or record.get("task_id") != row.get("task_id"):
+        return None
+    key = (str(record.get("category")), str(record.get("reason")))
+    found = RECORDS.get(key) or CATEGORIES.get(key[0])
+    return None if found is None else found.format(task=row.get("task_id"), reason=key[1])
+
+
+def situation(answer: dict[str, Any]) -> str:
+    """The task's situation in one plain sentence (state, its reason and the next step); a closed task is closed even
+    when a question was left open; any other one that waits for a person or is stuck says why (`_record`)."""
+    row = answer["task"]
+    state = row.get("state")
+    if state == "scheduling":
+        return f"The task waits for a place to run ({tasks.waiting_reason(row)}): {task_next(row)}"
+    if state == "failed":
+        reason = row.get("state_reason") or "no reason given"
+        return f"The session failed ({reason}): {task_next(row)} A prompt starts it again."
+    said = None if state == "closed" else _record(row, answer.get("attention"))
+    if said is not None:
+        return said
+    if start_stuck(answer, datetime.now(UTC)):
+        return f"The session's start is stuck: {REASONS['session_start_stuck']}"
+    return STATES.get(str(state), WORKS)
+
+
+def window_log(account: Account, local: Local, task: str, rounds: int | None = None) -> dict[str, Any]:
+    """The text log of `task` from its beginning and live, with its situation and the hub's reachability in words;
+    `rounds` ends it after so many reads (tests), else it runs until the window closes."""
+    _task_id(task)
+    local.say(HEADER.format(task=task))
+    log = Log(account, local, task)
+    count = 0
+    while rounds is None or count < rounds:
+        count += 1
+        try:
+            log.read()
+        except KeyboardInterrupt:
+            local.say(INTERRUPTED)
+    return {"task_id": task, "rounds": count, "next_after": log.after}
+
+
+@dataclass
+class Log:
+    """The text log of one task as the window reads it: the position read so far, the line said last and the view."""
+
+    account: Account
+    local: Local
+    task: str
+    after: int = 0
+    shown: str = ""
+    view: View | None = None
+
+    def say(self, line: str, stamp: str = "") -> None:
+        """Says the situation `line` when it is not the one said last."""
+        if line != self.shown:
+            self.local.say(f"{line}{stamp}\n")
+            self.shown = line
+
+    def read(self) -> None:
+        """One read: the new events and the situation, or what failed and a pause before the next try."""
+        try:
+            found = tasks.task_follow(self.account, self.task, self.after, FOLLOW_WAIT_S if self.after else 0)
+            answer = tasks.task_answer(self.account, self.task)
+            view = self.view or View(self.account, find_org(self.account, str(answer["task"]["wg_id"])))
+        except PlatformError as error:
+            now = time.strftime("%H:%M:%S", time.localtime(self.local.now()))
+            retry = f"The session goes on there; this window tries again every {RETRY_S:.0f} s."
+            self.say(f"== {problem(error)} {retry}", f" ({now})")
+            self.local.sleep(RETRY_S)
+            return
+        self.view = view
+        for event in found["events"]:
+            self.local.say(render(view, event))
+        self.after = found["next_after"]
+        self.say(f"== {situation(answer)}")
+
+
+# --- command line ---
+
+
+def _install(account: Account, args: argparse.Namespace, context: Context) -> dict[str, Any]:
+    return window_install(account, local_for(context.environ), args.org, args.wg)
+
+
+def _new(account: Account, args: argparse.Namespace, context: Context) -> dict[str, Any]:
+    return window_new(account, local_for(context.environ), args.wg)
+
+
+def _open(account: Account, args: argparse.Namespace, context: Context) -> dict[str, Any]:
+    return window_open(account, local_for(context.environ), args.task)
+
+
+def _log(account: Account, args: argparse.Namespace, context: Context) -> dict[str, Any]:
+    return window_log(account, local_for(context.environ), args.task)
+
+
+WORDS = "fenster window cloud programm program schreibtisch desktop"
+
+
+def register(tree: Tree) -> None:
+    group = tree.group("window", "a cloud task's Claude Code in a terminal of this computer (KONZEPT E-51, E-56)")
+    sub = tree.command(
+        group,
+        "install",
+        _install,
+        "put the DFX Cloud Task program on the desktop: it starts a task on the platform and opens its Claude Code",
+        writes=True,
+        example="agent-platform window install",
+        words="schreibtischprogramm desktopprogramm installieren install icon " + WORDS,
+        then="a double click on DFX Cloud Task",
+    )
+    sub.add_argument("--org", help="the organization (default: the only one, else asked)")
+    sub.add_argument("--wg", help="the workgroup of the tasks (default: the organization's default workgroup)")
+    sub = tree.command(
+        group,
+        "new",
+        _new,
+        "a new task on the platform, its session opened in this terminal (tmux over SSH)",
+        writes=True,
+        example="agent-platform window new",
+        words="cloudtask cloudaufgabe neu terminal " + WORDS,
+        then="agent-platform window open <task_id>",
+    )
+    sub.add_argument("--wg", help="the workgroup (default: the default workgroup of the only organization)")
+    sub = tree.command(
+        group,
+        "open",
+        _open,
+        "attach this terminal to a task's session again (any task you may read, also from another computer)",
+        example="agent-platform window open <task_id>",
+        words="wiederöffnen reopen öffnen open wieder attach tmux ssh " + WORDS,
+    )
+    sub.add_argument("task", help="the task ID")
+    sub = tree.command(
+        group,
+        "log",
+        _log,
+        "the text log of a task, live and from its beginning",
+        example="agent-platform window log <task_id>",
+        words="textprotokoll textlog verlauf history live " + WORDS,
+    )
+    sub.add_argument("task", help="the task ID")

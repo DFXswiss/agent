@@ -12,13 +12,15 @@
 // - Live frames are applied in batches: at most one store update per `FRAME_MS` (HOT-05); each batch counts
 //   `changes`, which the counters follow (refetched at most once per second, `core/attention/load.ts`).
 // - A group may be narrowed by a `GroupFilter` (the lists behind the counters: "Waiting for me" is the decisions of the
-//   user's own tasks, "Finished today" the records finished since local midnight). A narrowed group is a group of its
+//   user's own tasks, "Finished today" the tasks closed since local midnight, list `closed`). A narrowed group is a group of its
 //   own; a changed record enters it only when it matches the filter (its owner known from a page and the same, its
 //   `since` not before the bound) and leaves it otherwise.
 //
 // - The start page's overview of the open tasks (`OVERVIEWS`, contracts/changes/HOME-COUNTS.md): the counters carry
 //   its three numbers, and the list `no_agent` (`GET …/attention?overview=no_agent`) is a group like a category's,
 //   ordered newest first; a record belongs to it by `overviewOf` (frames move it in and out like between categories).
+//   The start page's tiles are the situations (HOT-53, `SITUATIONS`): the list `situation:<name>` is a group as well,
+//   a record belongs to it by `situationOf`.
 //
 // The slice also exports `frames` (the live-channel frames it applies, `core/net/frames.ts`).
 import { parseTime } from '../../encoding/time';
@@ -31,7 +33,7 @@ export type Category = (typeof CATEGORIES)[number];
 
 /**
  * The overview of the open tasks on the start page (contracts/changes/HOME-COUNTS.md; the hub counts them,
- * `agent_hub.attention.derive.OVERVIEW`): "In progress" are the records of `working`, "Waiting for a person" those of
+ * `agent_hub.attention.derive.OVERVIEW`): "Running" are the records of `working`, "Needs a decision" those of
  * `needs_decision`, "No agent" those of `blocked` and `done` except `done/closed` (a closed task is not open).
  */
 export const OVERVIEWS = ['working', 'waiting', 'no_agent'] as const;
@@ -49,10 +51,75 @@ export function overviewOf(row: Pick<AttentionRow, 'category' | 'reason'>): Over
 }
 
 /**
- * A list of the view: one category, or `no_agent` (the open tasks of the overview "No agent"; "In progress" and
- * "Waiting for a person" are the lists of `working` and `needs_decision`, which hold exactly their tasks).
+ * The situation of an open task (HOT-53; the hub counts them, `agent_hub.attention.derive.SITUATIONS`): what really is
+ * the matter, one per record – a question or approval waits for its person (`answer`), a task assigned to a person who
+ * has not begun (`person`), a pull request waits for the merge (`merge`), another decision of a person (`decision`),
+ * stuck (`stuck`, every other `blocked` record), it waits for model quota (`paused`, `blocked/quota_wait`), the
+ * agent's result is ready and nobody booked it done (`result`,
+ * `done/idle`), nobody started an agent on it (`todo`, `done/unstarted`), an agent works (`working`). In the order of the start page's tiles.
  */
-export type ListKind = Category | 'no_agent';
+export const SITUATIONS = [
+  'answer',
+  'person',
+  'merge',
+  'decision',
+  'stuck',
+  'paused',
+  'result',
+  'todo',
+  'working',
+] as const;
+export type Situation = (typeof SITUATIONS)[number];
+/** The reasons of a situation inside its category; null: every other reason of the category. */
+const SITUATION_RULES: Readonly<Record<Situation, readonly [Category, readonly string[] | null]>> = {
+  answer: ['needs_decision', ['question', 'approval']],
+  person: ['needs_decision', ['assigned']],
+  merge: ['needs_decision', ['merge']],
+  decision: ['needs_decision', null],
+  stuck: ['blocked', null],
+  paused: ['blocked', ['quota_wait']],
+  result: ['done', null],
+  todo: ['done', ['unstarted']],
+  working: ['working', null],
+};
+
+/** The situation a record counts in; null for a closed task and a category this release does not know. */
+export function situationOf(row: Pick<AttentionRow, 'category' | 'reason'>): Situation | null {
+  if (row.category === 'done' && row.reason === 'closed') return null;
+  let fallback: Situation | null = null;
+  for (const name of SITUATIONS) {
+    const [category, reasons] = SITUATION_RULES[name];
+    if (category !== row.category) continue;
+    if (reasons === null) fallback = name;
+    else if (reasons.includes(row.reason)) return name;
+  }
+  return fallback;
+}
+
+/** The category a situation lies in (its list order). */
+export const situationCategory = (situation: Situation): Category => SITUATION_RULES[situation][0];
+
+/**
+ * A list of the view: one category, `no_agent` (the open tasks of the overview "No agent"; "In progress" and
+ * "Waiting for a person" are the lists of `working` and `needs_decision`, which hold exactly their tasks), one
+ * situation (HOT-53, `?situation=`), or `closed` (the closed tasks; "Finished today" with a bound).
+ */
+export type ListKind = Category | 'no_agent' | `situation:${Situation}` | 'closed';
+
+/** The list of a situation. */
+export const situationKind = (situation: Situation): ListKind => `situation:${situation}`;
+
+/** The situation of a list, null for another list. */
+export function kindSituation(kind: ListKind): Situation | null {
+  return kind.startsWith('situation:') ? (kind.slice('situation:'.length) as Situation) : null;
+}
+
+/** The category whose order a list has. */
+export function kindCategory(kind: ListKind): Category | 'no_agent' {
+  const situation = kindSituation(kind);
+  if (situation !== null) return situationCategory(situation);
+  return kind === 'closed' ? 'done' : (kind as Category | 'no_agent');
+}
 
 /** The list that shows the tasks of an overview number. */
 export const OVERVIEW_LIST: Readonly<Record<Overview, ListKind>> = {
@@ -62,22 +129,28 @@ export const OVERVIEW_LIST: Readonly<Record<Overview, ListKind>> = {
 };
 
 /** Whether a record belongs to the list `kind`. */
-export const inList = (kind: ListKind, row: Pick<AttentionRow, 'category' | 'reason'>): boolean =>
-  kind === 'no_agent' ? overviewOf(row) === 'no_agent' : row.category === kind;
+export function inList(kind: ListKind, row: Pick<AttentionRow, 'category' | 'reason'>): boolean {
+  if (kind === 'no_agent') return overviewOf(row) === 'no_agent';
+  if (kind === 'closed') return row.category === 'done' && row.reason === 'closed';
+  const situation = kindSituation(kind);
+  return situation === null ? row.category === kind : situationOf(row) === situation;
+}
 
 /** `attention_row` of the contracts (03-api.md section 4.6.0). */
 export interface AttentionRow {
   readonly task_id: string;
   readonly category: string;
   readonly reason: string;
-  readonly ref_kind: 'operation' | 'session' | null;
+  /** `user`: the person a task captured for another person waits for (`assigned`, ADR-351). */
+  readonly ref_kind: 'operation' | 'session' | 'user' | null;
   readonly ref_id: string | null;
   readonly since: string;
   readonly seq: number;
   readonly subagents_total: number;
   readonly subagents_active: number;
   readonly updated_at: string;
-  /** When a `quota_wait` / `quota_choice` record continues by itself (ADR-081 section 5); absent otherwise. */
+  /** When a `quota_wait` / `quota_choice` / `github_wait` record continues by itself (ADR-081 section 5, HOT-52);
+   *  absent otherwise. */
   readonly wait_until?: string | null;
 }
 
@@ -92,6 +165,18 @@ export interface AttentionSummary {
   readonly open_working: number;
   readonly open_waiting: number;
   readonly open_no_agent: number;
+  /** The closed part of `done_since`: "Finished today", by whoever booked it (HOT-53). */
+  readonly closed_since: number;
+  /** The situations of the open tasks (HOT-53): every task that is not closed counts in exactly one of them
+   * (`open_working` is the situation `working`). */
+  readonly open_answer: number;
+  readonly open_person: number;
+  readonly open_merge: number;
+  readonly open_decision: number;
+  readonly open_stuck: number;
+  readonly open_paused: number;
+  readonly open_result: number;
+  readonly open_todo: number;
 }
 
 export type GroupStatus = 'idle' | 'loading' | 'ready' | 'error';
@@ -167,7 +252,10 @@ export function isAttentionRow(value: unknown): value is AttentionRow {
     isText(value.task_id) &&
     isCategory(value.category) &&
     isText(value.reason) &&
-    (value.ref_kind === null || value.ref_kind === 'operation' || value.ref_kind === 'session') &&
+    (value.ref_kind === null ||
+      value.ref_kind === 'operation' ||
+      value.ref_kind === 'session' ||
+      value.ref_kind === 'user') &&
     (value.ref_id === null || isText(value.ref_id)) &&
     isTime(value.since) &&
     isCount(value.seq) &&
@@ -187,6 +275,15 @@ const SUMMARY_FIELDS = [
   'open_working',
   'open_waiting',
   'open_no_agent',
+  'closed_since',
+  'open_answer',
+  'open_person',
+  'open_merge',
+  'open_decision',
+  'open_stuck',
+  'open_paused',
+  'open_result',
+  'open_todo',
 ] as const;
 
 export function isSummary(value: unknown): value is AttentionSummary {
@@ -198,11 +295,21 @@ export function isSummary(value: unknown): value is AttentionSummary {
 export const groupKey = (org: string, category: ListKind, filter: GroupFilter = NO_FILTER): string =>
   [org, category, filter.owner ?? '', filter.after ?? ''].join(' ');
 
+/** The reason of a task captured for another person: it waits for that person, its `ref_id` (ADR-351). */
+export const ASSIGNED = 'assigned';
+
+/** Whether `row` waits for `user` (the hub's `mine`): of a task `user` owns, except one captured for another person,
+ *  or of a task captured for `user` by another person (ADR-351). */
+export function waitsFor(row: AttentionRow, user: string, owners: AttentionState['owners']): boolean {
+  if (row.reason === ASSIGNED) return row.ref_id === user;
+  return owners[row.task_id] === user;
+}
+
 /** Whether `row` belongs into `group` (its list, and its filter with the known `owners`). */
 export function matches(group: AttentionGroup, row: AttentionRow, owners: AttentionState['owners']): boolean {
   if (!inList(group.category, row)) return false;
   const { owner, after } = group.filter;
-  if (owner !== null && owners[row.task_id] !== owner) return false;
+  if (owner !== null && !waitsFor(row, owner, owners)) return false;
   return after === null || parseTime(row.since) >= parseTime(after);
 }
 
@@ -210,7 +317,7 @@ export function matches(group: AttentionGroup, row: AttentionRow, owners: Attent
 export function before(category: ListKind, a: AttentionRow, b: AttentionRow): boolean {
   const delta = parseTime(a.since) - parseTime(b.since);
   const ascending = delta < 0 || (delta === 0 && a.task_id < b.task_id);
-  return category === 'needs_decision' ? ascending : !ascending;
+  return kindCategory(category) === 'needs_decision' ? ascending : !ascending;
 }
 
 function sorted(category: ListKind, rows: AttentionState['rows'], ids: Iterable<string>): string[] {
@@ -300,6 +407,14 @@ function applyRows(
   if (fresh.length === 0) return state;
   const next = { ...state, rows: records, orgs };
   return { ...next, groups: place(next, fresh) };
+}
+
+/**
+ * The record of one task of `org` from the task's own read (`GET /v1/tasks/{task}`, the task page): stored like a
+ * page's record – an older one is ignored – and placed into the loaded groups it belongs to.
+ */
+export function putAttention(store: Store, org: string, row: AttentionRow): void {
+  store.update('attention', (state) => applyRows(state, [row], org, null));
 }
 
 /** A group starts loading. */

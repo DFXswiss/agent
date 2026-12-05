@@ -16,6 +16,9 @@ import {
   capacityDetails,
   capacityUse,
   type Capacity,
+  cpuDigits,
+  cpuLoad,
+  cpuUse,
   deviceLabel,
   deviceRows,
   enrollCommand,
@@ -25,6 +28,8 @@ import {
   loadCandidates,
   listedRows,
   loadOrgDevices,
+  lowReasons,
+  memoryShort,
   renameDevice,
   selectDeviceLabels,
   sessionsPerVm,
@@ -145,10 +150,14 @@ describe('labels, the command and capacity', () => {
     );
   });
 
-  it('computes the used share of the VM slots', () => {
-    expect(capacityUse(CAPACITY)).toEqual({ used: 2, total: 8, share: 0.25 });
-    expect(capacityUse({ ...CAPACITY, vm_slots_total: 0, vm_slots_free: 0 })).toEqual({ used: 0, total: 0, share: 0 });
-    expect(capacityUse({ ...CAPACITY, vm_slots_free: 12 })).toEqual({ used: 0, total: 8, share: 0 });
+  it('computes the used share of the memory, not of VM slots (ADR-364)', () => {
+    expect(capacityUse(CAPACITY)).toEqual({ used: 0, total: 8, share: 0 });
+    expect(capacityUse({ ...CAPACITY, vm_memory_used_mib: 2048 })).toEqual({ used: 2, total: 8, share: 0.25 });
+    // the slot counters do not matter any more: 54 of 59 "slots" taken at 26 % real use is 26 %
+    const host = { ...CAPACITY, vm_memory_budget_mib: 520_192, vm_slots_total: 59, vm_slots_free: 5 };
+    expect(capacityUse({ ...host, vm_memory_used_mib: 137_216 }).used).toBe(134);
+    expect(capacityUse({ ...CAPACITY, vm_memory_budget_mib: 0 })).toEqual({ used: 0, total: 0, share: 0 });
+    expect(capacityUse({ ...CAPACITY, vm_memory_used_mib: 12_288 })).toEqual({ used: 8, total: 8, share: 1 });
   });
 
   it('lists the reported capacity details in order and reads the session limit per VM (ADR-075)', () => {
@@ -176,6 +185,66 @@ describe('labels, the command and capacity', () => {
     expect(sessionsPerVm(CAPACITY)).toBeNull();
     expect(sessionsPerVm(null)).toBeNull();
   });
+
+  it('reads the CPU load, the free memory and the reasons of the warning by the runner’s rule (DEVICE-CPU)', () => {
+    const busy = {
+      ...CAPACITY,
+      vm_memory_budget_mib: 499_712,
+      cpus: 36,
+      memory_free_mib: 265_216,
+      cpu_load_pct: 167,
+      cpu_load_max_pct: 94,
+    };
+    expect(cpuUse(busy)).toEqual({
+      loadPct: 167,
+      boundPct: 94,
+      short: true,
+      load: 60.12,
+      bound: 33.84,
+      cores: 36,
+      share: 1,
+      digits: 0,
+    });
+    expect(cpuUse({ ...busy, cpu_load_pct: 94 })).toMatchObject({ share: 0.94, short: false });
+    // one percent over the bound: whole cores would print "34 of 36 cores · limit 34", so one decimal
+    expect(cpuUse({ ...busy, cpu_load_pct: 95 })).toMatchObject({ load: 34.2, short: true, digits: 1 });
+    expect(cpuDigits(0.48, 7.04)).toBe(1);
+    expect(cpuDigits(3.04, 3)).toBe(2);
+    expect(cpuDigits(1.001, 1)).toBe(2); // at most two decimals
+    expect(cpuDigits(5, 5)).toBe(1);
+    // the CPU verdict needs no cores (the hub's `Capacity.cpu_short`): the reason stays, only the bar needs them
+    expect(cpuLoad({ ...busy, cpus: undefined } as unknown as Capacity)).toEqual({
+      loadPct: 167,
+      boundPct: 94,
+      short: true,
+    });
+    expect(lowReasons({ ...busy, cpus: undefined } as unknown as Capacity)).toEqual(['cpu']);
+    expect(cpuLoad(CAPACITY)).toBeNull();
+    expect(memoryShort(busy)).toBe(false);
+    expect(lowReasons(busy)).toEqual(['cpu']);
+    // the tenth of the RAM above the reserve in exact integers: 49 971.2 MiB
+    expect(memoryShort({ ...busy, memory_free_mib: 49_971 })).toBe(true);
+    expect(memoryShort({ ...busy, memory_free_mib: 49_972 })).toBe(false);
+    expect(memoryShort({ ...busy, vm_memory_budget_mib: 0, memory_free_mib: 0 })).toBe(true);
+    expect(lowReasons({ ...busy, memory_free_mib: 0 })).toEqual(['cpu', 'memory']);
+    expect(lowReasons({ ...busy, cpu_load_pct: 10, memory_free_mib: 0 })).toEqual(['memory']);
+    // the cores stand in the CPU bar, so not in the details as well
+    expect(capacityDetails(busy)).toEqual([]);
+    expect(capacityDetails({ ...busy, cpu_load_pct: undefined } as unknown as Capacity)).toEqual([['cpus', 36]]);
+    // a runner that does not report them (or a malformed or incomplete report): no CPU bar, no reason
+    for (const capacity of [
+      CAPACITY,
+      { ...busy, cpus: undefined },
+      { ...busy, cpus: 0 },
+      { ...busy, cpu_load_pct: -1 },
+      { ...busy, cpu_load_max_pct: 1.5 },
+    ] as Capacity[]) {
+      expect(cpuUse(capacity)).toBeNull();
+    }
+    expect(memoryShort(CAPACITY)).toBeNull();
+    expect(memoryShort({ ...busy, memory_free_mib: -1 })).toBeNull();
+    expect(lowReasons(CAPACITY)).toEqual([]);
+  });
 });
 
 describe('the hub list', () => {
@@ -184,6 +253,8 @@ describe('the hub list', () => {
     const rows = [
       hubRow('d1', { assigned_org: true, vms: [{ vm_id: 'vm-1a2b3c4d', wg_id: 'w', state: 'running', sessions: 2 }] }),
       hubRow('d2', { kind: 'platform', last_seen_at: null }),
+      // ADR-471: whom a platform device serves and how much runs on it
+      hubRow('d3', { kind: 'platform', serves: { orgs: 3, joined_by_itself: true, sessions: 2, vms: 1 } }),
     ];
     w.client.on(`GET /v1/orgs/${w.org}/devices`, () => ({ devices: rows }));
     expect(await loadOrgDevices(w.context, w.org)).toEqual({ rows, nextBefore: null, truncated: false });
@@ -208,6 +279,11 @@ describe('the hub list', () => {
       { devices: [{ ...hubRow('d'), vms: [{ vm_id: 'vm-1', wg_id: 1, state: 'running', sessions: 1 }] }] },
       { devices: [{ ...hubRow('d'), vms: [{ vm_id: 'vm-1', wg_id: 'w', state: 1, sessions: 1 }] }] },
       { devices: [null] },
+      { devices: [{ ...hubRow('d'), serves: null }] },
+      { devices: [{ ...hubRow('d'), serves: { orgs: -1, joined_by_itself: true, sessions: 0, vms: 0 } }] },
+      { devices: [{ ...hubRow('d'), serves: { orgs: 1, joined_by_itself: 'yes', sessions: 0, vms: 0 } }] },
+      { devices: [{ ...hubRow('d'), serves: { orgs: 1, joined_by_itself: true, sessions: 'x', vms: 0 } }] },
+      { devices: [{ ...hubRow('d'), serves: { orgs: 1, joined_by_itself: true, sessions: 0 } }] },
     ];
     for (const body of bad) {
       w.client.on(`GET /v1/orgs/${w.org}/devices`, () => body);

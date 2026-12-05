@@ -13,7 +13,9 @@ instead of the mailbox's own; a malformed one of them is `upstream_error`):
 With `subscription_id` the login is the full login (`SUBSCRIPTION_LOGIN_ARGV`, section 11.6, ADR-092, KOR-71): the
 command gets `--email <address>` when an address is known (the automatic login's, else the one the record holds), the
 record stores `{token, refresh_token, expires_at, scopes, subscription_type?, rate_limit_tier?, email,
-kind:"oauth_login"}`, and a login without `user:profile` and `user:inference` ends `scope_missing`.
+kind:"oauth_login"}`, and a login without `user:profile` and `user:inference` ends `scope_missing`. An automatic login
+whose program reports no address or another address than the one the automation signed in with ends `token_invalid`
+and stores nothing.
 
 - `manual` (setup-token relay, section 11.2): start the login command (`relay.LoginSession`), response 1
   `{step:"authorize", url}`, wait for the follow-up with the code until shortly before the request expires, type it,
@@ -57,7 +59,7 @@ import time
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any
+from typing import Any, Protocol
 
 import httpx
 
@@ -110,7 +112,18 @@ class Failed(Exception):
         self.code = code
 
 
-def _line(flow: Flow, text: str) -> None:
+class LoginJob(Protocol):
+    """What the sandbox of a login reads of its flow: a request flow, or the platform's own login
+    (`login.unattended.Job`)."""
+
+    @property
+    def context(self) -> Any: ...
+
+    @property
+    def id(self) -> str: ...
+
+
+def _line(flow: LoginJob, text: str) -> None:
     flow.context.log.write(f"runner.login {text} request_id={flow.id}\n")
     flow.context.log.flush()
 
@@ -216,7 +229,11 @@ class HumanCheck:
     With `vnc` (the root asked for it, ADR-106) the check first answers `{step: "needs_human", vnc_available}` and,
     when the sandbox has a screen, offers it to the owner (`agent_runner.vnc.screens`, kind `login`, this request) until
     the check is gone or given up. While a VNC connection is open the owner works on the screen itself: no pictures are
-    sent and the check keeps waiting (`verify_wait` starts again on every look)."""
+    sent and the check keeps waiting (`verify_wait` starts again on every look).
+
+    The runner log names how the check ended, with the kind of the page seen last and, for a challenge, what made it
+    one (`kind=… why=…`): `verify_passed` (the page left the check), `verify_timeout`, `verify_relayed`, or
+    `verify_frames_used`."""
 
     def __init__(
         self, flow: Flow, opts: LoginOptions, *, extended: bool, progress: automation.Progress, vnc: bool = False
@@ -234,6 +251,7 @@ class HumanCheck:
         if picture is None or picture.digest == self.shown:
             return
         if self.frames >= VERIFY_FRAMES:
+            _line(self.flow, f"verify_frames_used frames={self.frames}")
             raise AutomationFailed("human_check")
         self.frames += 1
         self.shown = picture.digest
@@ -270,7 +288,7 @@ class HumanCheck:
     async def __call__(self, sandbox: Sandbox, page: Page) -> None:
         if not self.extended:
             raise AutomationFailed("human_check")
-        _line(self.flow, "verify_started")
+        _line(self.flow, f"verify_started {_seen(page)}")
         offer = await self.offer(sandbox)
         try:
             await self.wait(sandbox, page, offer)
@@ -282,29 +300,38 @@ class HumanCheck:
         loop = asyncio.get_running_loop()
         deadline = loop.time() + self.opts.verify_wait
         await self.show(sandbox)
+        seen = page
         while True:
             follow = await self.flow.wait_follow_up(min(self.opts.verify_tick, max(deadline - loop.time(), 0.0)))
             outcome = "none" if follow is None else await self.click(sandbox, page, follow)
             if outcome == "relay":
+                _line(self.flow, f"verify_relayed {_seen(seen)}")
                 raise AutomationFailed("human_check")
             watched = offer is not None and offer.viewers > 0
             if outcome == "clicked" or watched:  # only the owner gives the check its time again
                 deadline = loop.time() + self.opts.verify_wait
-            if (await automation.classify(sandbox)).kind != "challenge":
-                _line(self.flow, "verify_passed")
+            seen = await automation.classify(sandbox)
+            if seen.kind != "challenge":  # the page left the check: the login goes on with this page
+                _line(self.flow, f"verify_passed {_seen(seen)}")
                 await self.progress("verified")
                 return
             if loop.time() >= deadline:
+                _line(self.flow, f"verify_timeout {_seen(seen)} frames={self.frames}")
                 raise AutomationFailed("human_check")
             if not watched:
                 await self.show(sandbox)
+
+
+def _seen(page: Page) -> str:
+    """The page of a check for the runner log: its kind and, for a challenge, what made it one."""
+    return f"kind={page.kind}" if page.why is None else f"kind={page.kind} why={page.why}"
 
 
 def _fraction(value: object) -> bool:
     return isinstance(value, (int, float)) and not isinstance(value, bool) and 0 <= value <= 1
 
 
-async def _sandbox(flow: Flow, url: str, workdir: Path, opts: LoginOptions) -> Sandbox:
+async def _sandbox(flow: LoginJob, url: str, workdir: Path, opts: LoginOptions) -> Sandbox:
     """The login's own sandbox (`LOGIN_SANDBOX`, ADR-100 section 3)."""
     if opts.sandbox is not None:
         made: Sandbox = await opts.sandbox(flow, url, workdir)
@@ -450,7 +477,9 @@ async def _login(flow: Flow, session: LoginSession, opts: LoginOptions) -> None:
         assert plan is not None
         email = plan.email
     try:
-        login: str | FullLogin = await (session.finish_full(code, opts) if session.full else session.finish(code, opts))
+        login: str | FullLogin = await (
+            session.finish_full(code, opts, email) if session.full else session.finish(code, opts)
+        )
         await _store(flow, login, email, wanted)
     except LoginFailed as failed:
         await _fail(flow, failed.code, target, shape=failed.shape)

@@ -1,6 +1,6 @@
 // Settings section "Model access and quotas" of the active organization (ADR-081 section 6, `GET
-// /v1/orgs/{org}/quotas`): the summary ("Subscriptions: n available · m used up – next release 14:05"), the user's own
-// subscription (its windows, or honestly "not readable"), the operator's subscriptions when the organization may use
+// /v1/orgs/{org}/quotas`): first the card "My subscriptions" – its provider line is the one count of the subscriptions
+// (ADR-091 section 3b; this answer has none) –, then the user's own subscription (its windows, or honestly "not readable"), the operator's subscriptions when the organization may use
 // them (state, what is left of the binding window – `freePercent`, as on the page "My subscriptions" – or "quota not
 // readable", release), the last observed limit time of each, and whether DFX
 // access over OpenRouter is available. Read when the organization changes and on "Reload". The organization is named
@@ -24,7 +24,8 @@ import { useI18n } from '../../../i18n';
 import { useAppEnv } from '../../../shell/context';
 import { ActiveOrg } from '../../ActiveOrg';
 import { useReason } from '../github/reason';
-import { SummaryText, useClock } from './summary';
+import { SubscriptionsCard } from '../../../subscriptions/SubscriptionsCard';
+import { useClock } from './summary';
 import '../../../../core/i18n/lazy/model';
 
 function LimitLine({ limited, testId }: { readonly limited: Limited; readonly testId: string }) {
@@ -95,9 +96,9 @@ function Details({ quotas }: { readonly quotas: OrgQuotas }) {
   const { own, operator } = quotas;
   return (
     <>
-      <p className="font-medium" data-testid="model-quotas.summary">
-        <SummaryText summary={quotas.summary} />
-      </p>
+      {/* the one count of the subscriptions (ADR-091 section 3b): the same card as on the home page, never a second
+          figure of this answer */}
+      <SubscriptionsCard />
       <section className="flex flex-col gap-1" data-testid="model-quotas.own">
         <h3 className="font-semibold">{t('model.org.own')}</h3>
         {own.bars.length > 0 && (

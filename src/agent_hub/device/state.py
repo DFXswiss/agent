@@ -13,8 +13,8 @@ full form. This module writes the base fields
 and composes every other field from the sections other areas register as `<area>/device_state.py:SECTION`, a
 `Section(fields, provide)`: `provide(request)` returns exactly its `fields` (`sessions`, `pending_prompts`,
 `delivered_prompt_event_ids`, `prompt_queue` from the sessions area, `requests`/`credentials_changed` from requests and
-credentials, `pings` from notifications, `quota_poll_owners`/`platform_budget` from usage, `github_defaults` from
-github, `orchestrators` from agents, KOR-57). A field may be
+credentials, `pings` from notifications, `quota_poll_owners`/`platform_budget` from usage,
+`github_defaults`/`github_enablement` from github, `orchestrators` from agents, KOR-57). A field may be
 provided by one area only. A field no area provides is sent empty: `[]`, `{}` for
 `delivered_prompt_event_ids`, `null` for `platform_budget`, empty lists in `prompt_queue`. The optional fields of KOR-50
 (`model_fallback`, `dfx_keys`, `dfx_key_held`, from the models area) are left out while their value is `OMIT`:
@@ -54,6 +54,7 @@ SECTION_FIELDS: Mapping[str, Callable[[], Any]] = {
     "platform_budget": lambda: None,
     "billing": lambda: {"api": 1, "active": False, "orgs": {}},
     "github_defaults": list,
+    "github_enablement": list,
     "model_fallback": lambda: OMIT,
     "dfx_keys": lambda: OMIT,
     "dfx_key_held": lambda: OMIT,
@@ -67,6 +68,9 @@ SECTION_FIELDS: Mapping[str, Callable[[], Any]] = {
     "vm_switch_at": dict,  # HOT-24: the hub's time of each request of `vm_switch`
     "vm_upgrade_version": lambda: OMIT,  # HOT-24: always provided by `vmswitch` (2: `checkpoint_impossible` known)
     "agent_profiles": lambda: OMIT,
+    "task_modes": lambda: OMIT,
+    "restore_reports": lambda: OMIT,  # always provided by the sessions area (`agent_hub.contexts.start_failures`)
+    "platform_join": lambda: OMIT,  # ADR-471: the organizations a platform device may still join
 }
 """The fields sections provide, with the value of a field no area provides."""
 

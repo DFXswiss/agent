@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import types
+from pathlib import Path
 
 import pytest
 
@@ -57,6 +58,30 @@ def test_create_errors(
     reply = control_client.request("POST", "/v1/sessions", body)
     assert reply.status == status
     check_error(schemas, reply.json(), code)
+
+
+def test_create_renders_the_personal_rules_into_the_harness_file(
+    manager: sessions.SessionManager, control_client: ControlClient, schemas: SchemaSet, tmp_path: Path
+) -> None:
+    """ADR-344 section 4: the rules of the request are the last block of the session's harness file."""
+    body = request()
+    body["harness"] = {**body["harness"], "personal_rules": "# Mine\n\n- Answer in German.\n"}
+    assert schemas.errors("guest/sessions-create.request.json", body) == []
+    reply = control_client.request("POST", "/v1/sessions", body)
+    assert (reply.status, reply.json()) == (200, {"state": "sandbox_ready"})
+    text = (tmp_path / "run" / "harness" / f"{SESSION}.md").read_text(encoding="utf-8")
+    assert text.endswith("\n\n# Personal rules of the task owner\n\n# Mine\n\n- Answer in German.\n")
+
+
+@pytest.mark.parametrize("rules", [" \n", "a\x00b", "\ud800"])
+def test_unusable_personal_rules_are_refused(
+    manager: sessions.SessionManager, control_client: ControlClient, schemas: SchemaSet, rules: str
+) -> None:
+    body = request()
+    body["harness"] = {**body["harness"], "personal_rules": rules}
+    reply = control_client.request("POST", "/v1/sessions", body)
+    assert reply.status == 400
+    check_error(schemas, reply.json(), "request_invalid")
 
 
 def test_create_conflicts_and_sandbox_failure(

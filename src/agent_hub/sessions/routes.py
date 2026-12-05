@@ -1,4 +1,4 @@
-"""Routes of the sessions area (03-api.md section 4.6): `GET /v1/sessions/{session}` (`task:read`) and
+"""Routes of the sessions area (03-api.md section 4.6): `GET /v1/sessions/{session}` (`task:read`),
 `POST /v1/sessions/{session}/control` (`task:write`, `{action: "interrupt" | "stop"}`; the hint `session.control`
 reaches the device, the runner reports the resulting transitions)."""
 
@@ -34,7 +34,7 @@ def _session(context: HubContext, user: UUID, session: UUID) -> dict[str, Any]:
         if found is None:
             raise HubError("not_found")
         rights.require(connection, user, rights.TASK_READ, wg_id=found[0])
-        return read.get_session(connection, session)
+        return read.get_session(connection, session, context.clock(), context.config.device_online_seconds)
 
 
 @router.get("/v1/sessions/{session}", auth="browser", right="task:read", read_resource="session")

@@ -1,0 +1,20 @@
+<!doctype html>
+<html lang="de">
+<head><meta charset="utf-8"><title>Claude</title></head>
+<body>
+<main>
+  <div class="brand">Claude</div>
+  <section>
+    <p>Um fortzufahren, klicke auf den Link, der an folgende Adresse gesendet wurde:
+      <strong>subscriber@example.test</strong></p>
+    <button type="button" id="show-code">Verifizierungscode eingeben</button>
+    <form id="code-form" method="post" action="/login/code" style="display:none">
+      <input name="code" autocomplete="one-time-code" inputmode="numeric">
+      <button type="submit">E-Mail-Adresse bestätigen</button>
+    </form>
+    <p><a href="#">Andere E-Mail-Adresse verwenden</a></p>
+  </section>
+  <!--WIDGET-->
+</main>
+</body>
+</html>

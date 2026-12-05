@@ -99,6 +99,30 @@ def test_device_list_shows_the_vms_and_the_organization(tool: Tool, hub: HubFake
 # --- assignment to the organization: platform devices ---
 
 
+def test_a_device_that_joined_by_itself_joins_again(tool: Tool, hub: HubFake, account: User) -> None:
+    """ADR-471: unassigning a platform device that joined the organization by itself answers `joins_again`: it joins
+    again while the org has platform access."""
+    org = private_org(hub, account)
+    device, seq = hub.certify_device()
+    found = hub.orgs[org]
+    joined = {"type": "device_assign_org", "device": device, "platform_seq": seq}
+    found.log = build_batch(
+        found.log,
+        org=org,
+        author=device,
+        identity=hub.platform_devices[device],
+        fields=[joined],
+        ts=TS,
+        held={},
+        platform=hub.platform_state(),
+        held_only=True,
+    ).log
+    assert found.log.state.member(device).self_joined  # type: ignore[union-attr]
+    ended = tool.run("device", "unassign", "--org", org, "--device", device)[1]
+    assert (ended["ok"], ended["joins_again"]) == (True, True), ended
+    assert not hub.orgs[org].log.state.org_assigned(device)
+
+
 def test_platform_device_for_the_whole_organization(tool: Tool, hub: HubFake, account: User) -> None:
     org = private_org(hub, account)
     default = hub.orgs[org].log.state.default_wg
@@ -130,6 +154,7 @@ def test_platform_device_for_the_whole_organization(tool: Tool, hub: HubFake, ac
     # ending it rotates every workgroup and the org scope (nothing else is left)
     ended = tool.run("device", "unassign", "--org", org, "--device", device)[1]
     assert ended["ok"] is True, ended
+    assert ended["joins_again"] is False  # an admin assigned it: it does not join again by itself (ADR-471)
     expected = sorted([(ORG, org), (WG, default), (WG, wg2)])
     assert [(r["scope"], r["scope_id"]) for r in ended["rotated"]] == expected
     assert all(r["epoch"] == 2 for r in ended["rotated"])
@@ -224,6 +249,15 @@ def test_wg_placement(tool: Tool, hub: HubFake, account: User) -> None:
     assert chosen["placement"] == {"device_id": device, "vm_id": "vm-0000000a"}
     assert tool.run("wg", "placement", "--wg", wg)[1]["placement"] == {"device_id": device, "vm_id": "vm-0000000a"}
     assert tool.run("wg", "placement", "--wg", wg, "--auto")[1]["placement"] is None
+    # ADR-112: a test workgroup - alone the switch keeps the default device, with --device both go along
+    marked = tool.run("wg", "placement", "--wg", wg, "--vm-per-task", "on")[1]
+    assert (marked["placement"], marked["vm_per_task"]) == (None, True)
+    both = tool.run("wg", "placement", "--wg", wg, "--device", device, "--vm-per-task", "off")[1]
+    assert (both["placement"], both["vm_per_task"]) == ({"device_id": device, "vm_id": None}, False)
+    kept = tool.run("wg", "placement", "--wg", wg, "--vm-per-task", "on")[1]
+    assert (kept["placement"], kept["vm_per_task"]) == ({"device_id": device, "vm_id": None}, True)
+    assert tool.run("wg", "placement", "--wg", wg)[1]["vm_per_task"] is True
+    assert hub.vm_per_task == {wg}
     for argv in (
         ("wg", "placement", "--wg", "x"),
         ("wg", "placement", "--wg", wg, "--device", "x"),
@@ -235,6 +269,7 @@ def test_wg_placement(tool: Tool, hub: HubFake, account: User) -> None:
         assert tool.run(*argv)[1]["error"] == "invalid_argument", argv
     hub.hooks[("GET", f"/v1/workgroups/{wg}/placement")] = lambda b, r: (200, {"placement": "x"})
     assert tool.run("wg", "placement", "--wg", wg)[1]["reason"] == "response_invalid"
+    assert tool.run("wg", "placement", "--wg", wg, "--vm-per-task", "on")[1]["reason"] == "response_invalid"
 
 
 def test_task_create_with_placement_and_show(tool: Tool, hub: HubFake, account: User) -> None:
@@ -323,6 +358,46 @@ def test_task_show_prints_a_device_failure(tool: Tool, hub: HubFake, account: Us
     both = show(interrupted_at=since, failover_of=lost)["device_failure"]
     assert (both["interrupted_since"], both["continued_from"]) == (since, lost)
     assert both["text"].endswith(f"; continued after a device failure (from session {lost})")
+
+
+def test_task_show_names_the_agent_state_and_the_last_change(tool: Tool, hub: HubFake, account: User) -> None:
+    """The web's tab "Details" (06-web.md section 5.2b): the state of the agent from the task's attention record, the
+    later of the last activity and the last state change; an older hub sends no record."""
+    wg = hub.orgs[private_org(hub, account)].log.state.default_wg
+    task = tool.run("task", "create", "--wg", wg, "--text", "Hi")[1]["task_id"]
+    answer = hub.tasks[task]
+    row = answer["task"]
+    row |= {"state": "working", "main_session_id": uuid7()}
+
+    def show(record: object = None, **fields: object) -> Any:
+        row.update(fields)
+        answer["attention"] = record
+        return tool.run("task", "show", "--task", task)[1]
+
+    def record(category: str, reason: str, of: str = task) -> dict[str, object]:
+        return {"task_id": of, "category": category, "reason": reason}
+
+    assert show(record("working", "working"))["agent_state"] == "working"
+    assert show(record("needs_decision", "question"))["agent_state"] == "waiting"
+    assert show(record("blocked", "session_failed"))["agent_state"] == "no_agent"
+    assert show(record("done", "idle"))["agent_state"] == "no_agent"
+    # no usable record: a `done/closed` one the reopened row has overtaken, an unknown category, another task's
+    # record, none at all
+    assert show(record("done", "closed"))["agent_state"] == "unknown"
+    assert show(record("sleeping", "idle"))["agent_state"] == "unknown"
+    assert show(record("working", "working", uuid7()))["agent_state"] == "unknown"
+    assert show("junk")["agent_state"] == "unknown"
+    assert show(record("done", "closed"), main_session_id=None)["agent_state"] == "no_agent"
+    assert show(None)["agent_state"] == "no_agent"
+    # only the row says closed; the task's name stays under `task.agent`
+    shown = show(record("working", "working"), state="closed")
+    assert shown["agent_state"] == "closed"
+    assert "agent" not in shown
+    early, late = "2026-11-21T12:00:00.000Z", "2026-11-21T12:00:05.000Z"
+    assert show(last_activity_at=early, state_at=late)["last_change"] == late
+    assert show(last_activity_at=late, state_at=early)["last_change"] == late
+    assert show(last_activity_at="yesterday", state_at=early)["last_change"] == early
+    assert show(last_activity_at=None, state_at=7)["last_change"] is None
 
 
 # --- diagnose ---

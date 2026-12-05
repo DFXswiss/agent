@@ -2,6 +2,10 @@
 
 Status: Accepted (2026-11-24)
 
+- [KONZEPT](../KONZEPT.md): [§6](../KONZEPT.md#k-6), [Idee 36](../KONZEPT.md#k-idee-36), [Idee 37](../KONZEPT.md#k-idee-37), [Idee 46](../KONZEPT.md#k-idee-46), [A15](../KONZEPT.md#a-15)
+- Deviates from DESIGN.md: no
+- Summary: Who speaks in a shared session: the verified sender of every prompt reaches the session as a fail-closed hook line (never text), operations, sessions and consumption carry "triggered by", the queue is visible and a waiting prompt can be withdrawn by its author through the device that holds it
+
 Implements [Idee 36](../KONZEPT.md#k-idee-36) (every member with write access continues a session; interventions are
 attributed to each person; an ordered input queue), [A15](../KONZEPT.md#a-15) (every instruction carries the verified
 person who gave it, its consequences belong to that person, consumption stays with the organization),
@@ -120,7 +124,10 @@ stays traceable internally), [Idee 46](../KONZEPT.md#k-idee-46) (consumption ass
     a carry-over or a capacity retry). The runner makes the delivery row `withdrawn` (final, never delivered) when it
     is still `pending` - or creates it `withdrawn` when the routing has not reached it yet - and reports the outbox
     audit `session.prompt_withdrawn`; the hub then sets `withdrawn_at`. A row `registered` or later may already be
-    at the guest and is delivered.
+    at the guest and is delivered. Amendment (2026-12-02, instruction to a working session): the runner hands the
+    head prompt of a `working` main session to the guest at once, so that prompt is `registered` or later while the
+    turn runs and its withdrawal ends `too_late`; every prompt behind it stays `pending` and withdrawable
+    (`agent_runner.prompts.deliver`, 05-runner.md section 6.2).
   - Withdrawn prompts leave the routing by event ID (they never count as delivered), so the order of the rest is
     unchanged; at the runner `withdrawn` is final and never holds back a later prompt. Transitions and outbox audit
     items share the one ordered outbox, so the hub learns of a withdrawal before the acceptance of a later prompt.

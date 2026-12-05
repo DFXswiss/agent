@@ -32,6 +32,7 @@ from psycopg.rows import dict_row
 from agent_guest.config import load_config
 from agent_guest.control import ControlService
 from agent_runner.store.pool import open_pool
+from agent_runner.vm.capacity import NO_USAGE, Usage
 from agent_runner.vm.lifecycle import VmManager
 from agent_runner.vm.lima import Lima
 from agent_runner.vm.pool import SELFTEST_RESULT, VmEnv, VmSettings
@@ -41,6 +42,7 @@ from .conftest import SELFTEST_OK, FakeLimactl
 
 T = TypeVar("T")
 TOKEN_SET_RE = re.compile(r'^\.param\.AGENT_GUEST_CONTROL_TOKEN="([^"]*)"$')
+PARAM_SET_RE = re.compile(r'^\.param\.([A-Z0-9_]+)="([^"]*)"$')
 LIMA_YAML = """vmType: vz
 cpus: 4
 memory: 8GiB
@@ -49,6 +51,17 @@ param:
 provision:
 - mode: system
 """
+"""`lima.yaml` of a golden before the ADR-465 addendum (no operator-root parameter)."""
+LIMA_YAML_OPERATOR_ROOT = """vmType: vz
+cpus: 4
+memory: 8GiB
+param:
+  AGENT_GUEST_CONTROL_TOKEN: ""
+  AGENT_GUEST_OPERATOR_ROOT: ""
+provision:
+- mode: system
+"""
+"""`lima.yaml` of a golden of the ADR-465 addendum (images/golden.yaml declares `AGENT_GUEST_OPERATOR_ROOT`)."""
 
 
 @dataclass
@@ -121,6 +134,11 @@ class LimaWithGuests(FakeLimactl):
     # Instances whose guest does not come up at start (unhealthy VM).
     dead: set[str] = field(default_factory=set)
     starts: list[str] = field(default_factory=list)
+    lima_yaml: str = LIMA_YAML
+    """What `clone` writes: the template of the golden (`LIMA_YAML_OPERATOR_ROOT` for a golden of the addendum)."""
+    operator_root: dict[str, str] = field(default_factory=dict)
+    """Per instance: the `AGENT_GUEST_OPERATOR_ROOT` its guest booted with at the last start (as harden.sh reads it
+    from the staged parameter: `""` when the start did not set it and `lima.yaml` holds none)."""
 
     def directory(self, name: str) -> Path:
         return Path(self.instance_dir(name))
@@ -135,7 +153,7 @@ class LimaWithGuests(FakeLimactl):
         if result[0] == 0:
             directory = self.directory(args[-1])
             directory.mkdir(parents=True, exist_ok=True)
-            (directory / "lima.yaml").write_text(LIMA_YAML, encoding="utf-8")
+            (directory / "lima.yaml").write_text(self.lima_yaml, encoding="utf-8")
         return result
 
     def _start_stop(self, args: list[str]) -> tuple[int, str, str]:
@@ -155,18 +173,24 @@ class LimaWithGuests(FakeLimactl):
             item["status"] = "Stopped"
             return 0, "", ""
         token = None
+        path = directory / "lima.yaml"
         for value in args:
             match = TOKEN_SET_RE.fullmatch(value)
             if match:
                 token = match.group(1)
-        if token is not None:
-            path = directory / "lima.yaml"
-            path.write_text(
-                path.read_text(encoding="utf-8").replace(
-                    'AGENT_GUEST_CONTROL_TOKEN: ""', f'AGENT_GUEST_CONTROL_TOKEN: "{token}"'
-                ),
-                encoding="utf-8",
-            )
+            param = PARAM_SET_RE.fullmatch(value)
+            if param is None:
+                continue
+            key, setting = param.groups()
+            text = path.read_text(encoding="utf-8")
+            declared = re.search(rf'^(  {key}: )"[^"\n]*"$', text, re.MULTILINE)
+            if declared is None:
+                # Lima 2.x: a parameter no provisioning script uses is fatal before anything boots
+                return 1, "", f'level=fatal msg="field `param` key "{key}" is not used in any provision"\n'
+            path.write_text(text.replace(declared.group(0), f'{declared.group(1)}"{setting}"'), encoding="utf-8")
+        text = path.read_text(encoding="utf-8")
+        root = re.search(r'^  AGENT_GUEST_OPERATOR_ROOT: "([^"\n]*)"$', text, re.MULTILINE)
+        self.operator_root[name] = root.group(1) if root else ""
         self.starts.append(name)
         item["status"] = "Running"
         if name not in self.dead:
@@ -208,11 +232,17 @@ class Harness:
     clock: Any
     settings: VmSettings = SETTINGS
     # 32 GiB reserve + 4 slots of 8 GiB.
-    physical_mib: int = 32768 + 4 * 8192
+    physical_mib: int = 32768 + 4 * 8400
     now: datetime = NOW
     events: list[dict[str, Any]] = field(default_factory=list)
     logs: list[tuple[str, dict[str, str | int]]] = field(default_factory=list)
     unreachable: list[str] = field(default_factory=list)
+    other: Usage = NO_USAGE
+    """What the other areas hold (`VmEnv.other_usage`), e.g. work VMs that give way (ADR-059 addendum 4)."""
+    reclaimed: list[int] = field(default_factory=list)
+    """The MiB a workgroup VM asked the other areas for (`VmEnv.reclaim`); answered by letting them go."""
+    measured: int | None = None
+    """The memory the host really uses (`VmEnv.measured_used_mib`, ADR-364); None: unmeasured, the promise counts."""
 
     def __post_init__(self) -> None:
         # The token store creates its missing parents with the process umask; created while a guest of this process
@@ -226,7 +256,18 @@ class Harness:
         def log(name: str, fields: dict[str, str | int]) -> None:
             self.logs.append((name, fields))
 
+        async def other_usage() -> Usage:
+            return self.other
+
+        async def reclaim(need_mib: int) -> int:
+            """The other areas' VMs give way (as if idle) and are gone."""
+            self.reclaimed.append(need_mib)
+            released, self.other = self.other.memory_mib, NO_USAGE
+            return released
+
         return VmEnv(
+            other_usage=other_usage,
+            reclaim=reclaim,
             lima=Lima(self.fake, prefix=PREFIX),
             db=db,
             settings=self.settings,
@@ -237,6 +278,7 @@ class Harness:
             now=lambda: self.now,
             clock=self.clock,
             sleep=self.clock.sleep,
+            measured_used_mib=lambda: self.measured,
         )
 
     def run(self, body: Callable[[VmManager], Awaitable[T]], *, reconcile: bool = True) -> T:
@@ -263,13 +305,14 @@ class Harness:
             cursor = conn.execute(query, params)
             return list(cursor.fetchall()) if cursor.description else []
 
-    def add_golden(self, version: str = GOLDEN, *, state: str = "ready", minute: int = 0) -> str:
+    def add_golden(self, version: str = GOLDEN, *, state: str = "ready", minute: int = 0, guest: str = "0.1.0") -> str:
+        """A golden row (guest version `guest`) and its instance."""
         name = f"{PREFIX}golden-{version}"
         self.fake.add(name)
         self.sql(
             "INSERT INTO runner.golden (version, lima_name, claude_version, guest_version, image_digest, built_at,"
-            " state) VALUES (%s, %s, '2.1.330', '0.1.0', 'sha256:x', %s, %s)",
-            (version, name, NOW.replace(minute=minute), state),
+            " state) VALUES (%s, %s, '2.1.330', %s, 'sha256:x', %s, %s)",
+            (version, name, guest, NOW.replace(minute=minute), state),
         )
         return name
 

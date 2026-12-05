@@ -74,6 +74,8 @@ OUTBOX_AUDIT_ACTIONS = (
     "mail.read",
     "dfx.read",
     "session.continued",
+    "ci.job",
+    "session.pr_missing",
 )
 """A copy of `contracts/enums/outbox-audit-actions.json` (a test compares them)."""
 OPERATION_ERROR_CODES = (
@@ -110,6 +112,8 @@ OPERATION_ERROR_CODES = (
     "workspace_dirty",
     "device_failed",
     "repo_read_only",
+    "mode_not_instructed",
+    "mode_needs",
 )
 """A copy of `contracts/enums/operation-error-codes.json` (a test compares them)."""
 
@@ -142,6 +146,8 @@ VmId = Annotated[str, StringConstraints(pattern=r"^vm-[0-9a-f]{8}$")]
 LabelText = Annotated[str, StringConstraints(pattern=r"^[ -~]{1,64}$")]
 StateText = Annotated[str, StringConstraints(pattern=r"^[a-z_]{1,32}$")]
 Count = Annotated[int, Field(ge=0, le=MAX_SAFE_INTEGER)]
+Psi = Annotated[float, Field(ge=0, le=100, allow_inf_nan=False)]
+"""Memory pressure (PSI) in percent of wall time."""
 Positive = Annotated[int, Field(ge=1, le=MAX_SAFE_INTEGER)]
 Int4Positive = Annotated[int, Field(ge=1, le=MAX_INT4)]
 Int4Count = Annotated[int, Field(ge=0, le=MAX_INT4)]
@@ -180,6 +186,8 @@ OperationErrorCode = Literal[
     "workspace_dirty",
     "device_failed",
     "repo_read_only",
+    "mode_not_instructed",
+    "mode_needs",
 ]
 
 
@@ -247,14 +255,30 @@ class SessionTransitionBody(Strict):
     """KOR-50, ADR-081 section 4: when a session suspended for `model_quota_exhausted` continues by itself."""
     dfx_choice: bool | None = None
     """KOR-50, ADR-081 section 3: DFX access would be available but the owner's setting does not allow it."""
+    resync: Literal[True] | None = None
+    """HOT-44: the runner's full current state of the session after the hub refused one of its transitions."""
+    restored_object: Uuid7 | None = None
+    """The checkpoint a failed start had restored (`agent_hub.contexts.start_failures`); only with `failed`."""
 
     @model_validator(mode="after")
     def _optional_fields(self) -> SessionTransitionBody:
         _absent_not_null(
-            self, ("agent_version", "model_access", "model_id", "claude_session_id_present", "vm_id", "dfx_choice")
+            self,
+            (
+                "agent_version",
+                "model_access",
+                "model_id",
+                "claude_session_id_present",
+                "vm_id",
+                "dfx_choice",
+                "resync",
+                "restored_object",
+            ),
         )
         if self.state == "failed" and {"wait_until", "dfx_choice"} & self.model_fields_set:
             raise ValueError("a failed session does not wait")
+        if self.state != "failed" and "restored_object" in self.model_fields_set:
+            raise ValueError("only a failed start names its restored checkpoint")
         return self
 
 
@@ -377,11 +401,15 @@ class UsageBody(Strict):
 
 
 class RuntimeBody(Strict):
-    """`runtime` (KOR-31, ADR-062): VM runtime of a platform device attributed to one session."""
+    """`runtime` (KOR-31, ADR-062, ADR-477 section 7): the time a VM was held for one session, from every device of
+    billing api 2 (a platform device's item is also charged; the reserved capacity of every device is recorded for the
+    USD equivalent)."""
 
     session_id: Uuid7
     vm_id: Annotated[str, StringConstraints(pattern=r"^[a-z][a-z0-9-]{1,62}$")]
-    vm_kind: Literal["session", "work"]
+    vm_kind: Literal["session", "work", "ci", "mac"]
+    """`ci`: a CI VM (spec 16 section 17), priced by its size like a work VM and booked to the session's task; `mac`:
+    a dedicated Mac (ADR-325)."""
     size: Annotated[str, StringConstraints(pattern=r"^[a-z][a-z0-9_]{0,31}$")]
     from_: Time = Field(alias="from")
     to: Time
@@ -389,6 +417,16 @@ class RuntimeBody(Strict):
     triggered_by: Uuid7 | None = None
     """The person whose turn requested the VM (a work VM) or who acted while it was metered (a session VM; ADR-083
     section 2); null for several authors or none, absent from an older runner."""
+    cpus: Annotated[int, Field(ge=1, le=1024)] | None = None
+    memory_mib: Annotated[int, Field(ge=1, le=16_777_216)] | None = None
+    disk_gib: Annotated[int, Field(ge=1, le=1_048_576)] | None = None
+    """The VM's reserved capacity (ADR-477 section 7: the USD equivalent prices it); absent from an older runner and
+    for a dedicated Mac, never null."""
+
+    @model_validator(mode="after")
+    def _optional(self) -> RuntimeBody:
+        _absent_not_null(self, ("cpus", "memory_mib", "disk_gib"))
+        return self
 
 
 class QuotaWindow(Strict):
@@ -408,10 +446,18 @@ class QuotaLimited(Strict):
     readable: bool
 
 
+class QuotaNeed(Strict):
+    """What the subscription needs before it can be measured again (05-runner.md section 10.6a): the cause and what
+    stops the platform (null: the platform logs it in again by itself)."""
+
+    cause: Literal["token_expiring", "token_expired", "token_refused", "renewal_failed"]
+    blocker: Literal["mailbox_missing", "human_check", "login_failed", "manual"] | None
+
+
 class QuotaBody(Strict):
     """`quota`: the windows of one owner as fetched by the device (each window at most once), or `unavailable: true`
     without windows when the usage endpoint refused the owner's token (KOR-05); either form may carry the latest
-    observed limit (`limited`, KOR-50)."""
+    observed limit (`limited`, KOR-50) and the subscription's need (`need`, only towards `subscriptions.api >= 4`)."""
 
     owner_id: Uuid7
     subscription_id: Uuid7 | None = None
@@ -420,10 +466,16 @@ class QuotaBody(Strict):
     unavailable: Literal[True] | None = None
     fetched_at: Time
     limited: QuotaLimited | None = None
+    account_ref: Annotated[str, StringConstraints(pattern=r"^[0-9a-f]{64}$")] | None = None
+    """The account behind the measured token (HOT-39, ADR-081 section 8); only with windows."""
+    need: QuotaNeed | None = None
+    """What the subscription needs (2026-12-01); absent: nothing, or an older runner."""
 
     @model_validator(mode="after")
     def _windows_once(self) -> QuotaBody:
-        _absent_not_null(self, ("subscription_id", "unavailable", "limited"))
+        _absent_not_null(self, ("subscription_id", "unavailable", "limited", "account_ref", "need"))
+        if self.account_ref is not None and self.unavailable is not None:
+            raise ValueError("an unavailable quota names no account")
         # exactly one of the two forms of the contract: windows (at least one), or the marker without `windows`
         if ("unavailable" in self.model_fields_set) == ("windows" in self.model_fields_set) or (
             self.unavailable is None and not self.windows
@@ -499,12 +551,42 @@ class DfxKeyUsageBody(Strict):
 
 
 class SessionWaitBody(Strict):
-    """`session_wait` (KOR-50, ADR-081 sections 3 and 4): the model-quota wait of a session (null clears it)."""
+    """`session_wait` (KOR-50, ADR-081 sections 3 and 4): the model-quota wait of a session (null clears it); with
+    `cause: github_quota` the GitHub quota wait of its operations (HOT-52)."""
 
     session_id: Uuid7
     wait_until: Time | None
     dfx_choice: bool
+    cause: Literal["model_quota", "github_quota"] = "model_quota"
     at: Time
+
+
+class VmQueueCounts(Strict):
+    """The waiting VM starts of a device per kind (VM-QUEUE)."""
+
+    session: Count
+    work: Count
+    ci: Count
+
+
+class VmQueueEntry(Strict):
+    """One waiting VM start (`contracts/outbox/objects.json#/$defs/vm_queue_entry`)."""
+
+    kind: Literal["session", "work", "ci"]
+    task_id: Uuid7 | None
+    memory_mib: Count
+    cpus: Annotated[int, Field(ge=1, le=1024)] | None
+    since: Time
+    reason: Literal["cpu", "memory", "disk", "macos", "turn"] | None
+    hold: bool
+    """A session the device refused: the hub places its next attempt, here or on another device."""
+
+
+class VmQueue(Strict):
+    """The VM start queue of a device sample (VM-QUEUE): counts per kind and the oldest 100 entries."""
+
+    counts: VmQueueCounts
+    entries: list[VmQueueEntry] = Field(max_length=100)
 
 
 class MetricSample(Strict):
@@ -532,6 +614,22 @@ class MetricSample(Strict):
     state: StateText
     free_vm_slots: Int4Count | None
     free_mem_bytes: Count | None
+    cpus: Annotated[int, Field(strict=True, ge=1, le=1024)] | None = None
+    """VMs and work VMs only (platform overview): the configured vCPUs."""
+    # memory inside a VM or work VM and its light (08-monitoring.md section 1.1), all optional
+    guest_mem_total_bytes: Count | None = None
+    guest_mem_available_bytes: Count | None = None
+    mem_reserve_bytes: Count | None = None
+    swap_total_bytes: Count | None = None
+    mem_psi_some_avg10: Psi | None = None
+    mem_psi_some_avg60: Psi | None = None
+    mem_psi_full_avg10: Psi | None = None
+    mem_psi_full_avg60: Psi | None = None
+    oom_kills: Count | None = None
+    mem_state: Literal["ok", "tight", "full"] | None = None
+    mem_alarms: list[Literal["reserve", "pressure", "oom"]] | None = Field(default=None, max_length=3)
+    vm_queue: VmQueue | None = None
+    """Device samples only (VM-QUEUE): the device's VM start queue."""
 
     @model_validator(mode="after")
     def _id_of_the_kind(self) -> MetricSample:
@@ -541,6 +639,33 @@ class MetricSample(Strict):
             raise ValueError("the entity ID does not fit the entity kind")
         if (self.entity_kind == "workvm") != (self.session_id is not None):
             raise ValueError("a work VM sample names its session, no other sample does")
+        if self.cpus is not None and self.entity_kind not in ("vm", "workvm"):
+            raise ValueError("only a VM or work VM sample names its vCPUs")
+        memory = [self.guest_mem_total_bytes, self.guest_mem_available_bytes, self.mem_reserve_bytes, self.mem_state]
+        if any(value is not None for value in memory):
+            if self.entity_kind not in ("vm", "workvm"):
+                raise ValueError("only a VM or work VM sample has memory inside a VM")
+            if any(value is None for value in memory) or self.mem_alarms is None:
+                raise ValueError("the memory inside a VM comes with its total, available, reserve, light and alarms")
+            if len(set(self.mem_alarms)) != len(self.mem_alarms):
+                raise ValueError("each memory alarm at most once")
+            available, total = self.guest_mem_available_bytes, self.guest_mem_total_bytes
+            if available is not None and total is not None and available > total:
+                raise ValueError("the memory available inside a VM is at most its total")
+        elif self.mem_alarms is not None or any(
+            value is not None
+            for value in (
+                self.swap_total_bytes,
+                self.mem_psi_some_avg10,
+                self.mem_psi_some_avg60,
+                self.mem_psi_full_avg10,
+                self.mem_psi_full_avg60,
+                self.oom_kills,
+            )
+        ):
+            raise ValueError("the parts of the memory inside a VM come only with its light")
+        if self.vm_queue is not None and self.entity_kind != "device":
+            raise ValueError("only a device sample carries the VM start queue")
         return self
 
 
@@ -670,8 +795,30 @@ class Continued(Strict):
     """`session.continued` (HOT-28): the runner continued an interrupted turn itself; the person of that turn."""
 
     cause: Literal["credit", "model"]
-    prompt_id: Uuid7
+    continuation_id: Uuid7
+    """The continuation prompt's ID; a detail key never names a prompt (`agent_hub.audit.chain`, HOT-41)."""
     triggered_by: Uuid7 | None
+
+
+class CiJob(Strict):
+    """`ci.job` (spec 16 section 18.1): one step of the platform's own checks of a pull request head; IDs and closed
+    codes only."""
+
+    stage: Literal["accepted", "refused", "ended"]
+    event: Annotated[str, StringConstraints(pattern=r"^[a-z_]{1,64}$")]
+    basis: Literal["pull_request", "commit_pull_request", "repository_task"] | None
+    reason: Annotated[str, StringConstraints(pattern=r"^[a-z][a-z0-9_]{0,63}$")] | None
+    result: Annotated[str, StringConstraints(pattern=r"^[a-z][a-z0-9_]{0,31}$")] | None
+    size: Literal["standard", "large", "xlarge"] | None
+    duration_ms: Count | None
+    workvm_id: Annotated[str, StringConstraints(pattern=r"^wvm-[0-9a-f]{8}$")] | None
+
+
+class PrMissing(Strict):
+    """`session.pr_missing` (contracts/changes/DRAFT-PR.md): the session's task made its first change of a repository
+    without a pull request its guest knew; `since` is that change - never a repository, branch or path."""
+
+    since: Time
 
 
 AUDIT_DETAILS: dict[str, type[Strict]] = {
@@ -692,6 +839,8 @@ AUDIT_DETAILS: dict[str, type[Strict]] = {
     "mail.read": MailRead,
     "dfx.read": DfxRead,
     "session.continued": Continued,
+    "ci.job": CiJob,
+    "session.pr_missing": PrMissing,
 }
 
 
@@ -725,10 +874,13 @@ class AuditBody(Strict):
         "runner.alert",
         "session.context_restored",
         "session.context_fallback",
+        "runner.operator_github_users",
         "session.model_switched",
         "mail.read",
         "dfx.read",
         "session.continued",
+        "ci.job",
+        "session.pr_missing",
     ]
     result: Literal["ok", "denied", "rejected", "duplicate", "failed"]
     task_id: Uuid7 | None = None

@@ -85,6 +85,11 @@
             "dfx_choice": {
               "type": "boolean",
               "description": "KOR-50, ADR-081 section 3: with reason model_quota_exhausted, DFX access would be available but the owner's setting does not allow it (the task may ask for consent)"
+            },
+            "resync": {
+              "type": "boolean",
+              "const": true,
+              "description": "HOT-44: the runner's full current state of the session after the hub refused one of its transitions; the hub takes it from every state that has not begun to end (not stopping, stopped or failed)"
             }
           },
           "required": [
@@ -125,6 +130,15 @@
             },
             "vm_id": {
               "$ref": "../common.json#/$defs/vm_id"
+            },
+            "resync": {
+              "type": "boolean",
+              "const": true,
+              "description": "HOT-44: the runner's full current state of the session after the hub refused one of its transitions"
+            },
+            "restored_object": {
+              "$ref": "../common.json#/$defs/uuid",
+              "description": "the checkpoint this failed start had restored, before the restored agent ran (reason sandbox_failed or agent_start_failed); only to a hub whose device state sends restore_reports (agent_hub.contexts.start_failures)"
             }
           },
           "required": [
@@ -466,6 +480,14 @@
             },
             "limited": {
               "$ref": "#/$defs/quota_limited"
+            },
+            "account_ref": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{64}$",
+              "description": "HOT-39, ADR-081 section 8: the account behind the measured token, the hex SHA-256 of claude-account: and the lower-case account UUID of the provider's profile endpoint; only towards a hub with subscriptions.api >= 3"
+            },
+            "need": {
+              "$ref": "#/$defs/quota_need"
             }
           },
           "required": [
@@ -493,6 +515,9 @@
             },
             "limited": {
               "$ref": "#/$defs/quota_limited"
+            },
+            "need": {
+              "$ref": "#/$defs/quota_need"
             }
           },
           "required": [
@@ -503,6 +528,55 @@
           "additionalProperties": false
         }
       ]
+    },
+    "psi_percent": {
+      "anyOf": [
+        {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 100
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "description": "memory pressure inside a VM (PSI, percent of wall time); null on a kernel without PSI"
+    },
+    "quota_need": {
+      "type": "object",
+      "description": "SUB-NEED (05-runner.md section 10.6a): what the subscription needs before it can be measured again, only towards a hub with subscriptions.api >= 4; absent: nothing (the hub clears a stored need). cause: why it is or soon will be not measurable; blocker: what stops the platform, null while the platform logs it in again by itself",
+      "properties": {
+        "cause": {
+          "type": "string",
+          "enum": [
+            "token_expiring",
+            "token_expired",
+            "token_refused",
+            "renewal_failed"
+          ]
+        },
+        "blocker": {
+          "anyOf": [
+            {
+              "type": "string",
+              "enum": [
+                "mailbox_missing",
+                "human_check",
+                "login_failed",
+                "manual"
+              ]
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "cause",
+        "blocker"
+      ],
+      "additionalProperties": false
     },
     "metric_sample": {
       "type": "object",
@@ -644,6 +718,79 @@
               "type": "null"
             }
           ]
+        },
+        "cpus": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 1024,
+          "description": "entity_kind vm and workvm only, optional: the vCPUs configured for the VM (the platform overview GET /v1/platform/fleet shows them); a vm sample of a VM set aside after a failed restart carries state broken"
+        },
+        "guest_mem_total_bytes": {
+          "$ref": "../common.json#/$defs/count",
+          "description": "entity_kind vm and workvm only, optional (08-monitoring.md section 1.1): MemTotal inside the VM; guest_mem_total_bytes, guest_mem_available_bytes, mem_reserve_bytes, mem_state and mem_alarms come together, the other memory fields only with them"
+        },
+        "guest_mem_available_bytes": {
+          "$ref": "../common.json#/$defs/count"
+        },
+        "mem_reserve_bytes": {
+          "$ref": "../common.json#/$defs/count"
+        },
+        "swap_total_bytes": {
+          "anyOf": [
+            {
+              "$ref": "../common.json#/$defs/count"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "mem_psi_some_avg10": {
+          "$ref": "#/$defs/psi_percent"
+        },
+        "mem_psi_some_avg60": {
+          "$ref": "#/$defs/psi_percent"
+        },
+        "mem_psi_full_avg10": {
+          "$ref": "#/$defs/psi_percent"
+        },
+        "mem_psi_full_avg60": {
+          "$ref": "#/$defs/psi_percent"
+        },
+        "oom_kills": {
+          "anyOf": [
+            {
+              "$ref": "../common.json#/$defs/count"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "mem_state": {
+          "type": "string",
+          "enum": [
+            "ok",
+            "tight",
+            "full"
+          ]
+        },
+        "mem_alarms": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "enum": [
+              "reserve",
+              "pressure",
+              "oom"
+            ]
+          },
+          "maxItems": 3,
+          "description": "each alarm at most once (the hub refuses a repeated one)"
+        },
+        "vm_queue": {
+          "$ref": "#/$defs/vm_queue",
+          "description": "entity_kind device only (the hub refuses it on any other sample): the device's VM start queue at the time of the sample (VM-QUEUE, 08-monitoring.md section 4.2); absent from a runner before VM-QUEUE"
         }
       },
       "required": [
@@ -662,6 +809,117 @@
         "state",
         "free_vm_slots",
         "free_mem_bytes"
+      ],
+      "additionalProperties": false
+    },
+    "vm_queue": {
+      "type": "object",
+      "description": "the VM start queue of a device (VM-QUEUE): counts of every waiting request and hold per kind, and the oldest of them (at most 100), oldest first",
+      "properties": {
+        "counts": {
+          "type": "object",
+          "properties": {
+            "session": {
+              "$ref": "../common.json#/$defs/count"
+            },
+            "work": {
+              "$ref": "../common.json#/$defs/count"
+            },
+            "ci": {
+              "$ref": "../common.json#/$defs/count"
+            }
+          },
+          "required": [
+            "session",
+            "work",
+            "ci"
+          ],
+          "additionalProperties": false
+        },
+        "entries": {
+          "type": "array",
+          "maxItems": 100,
+          "items": {
+            "$ref": "#/$defs/vm_queue_entry"
+          }
+        }
+      },
+      "required": [
+        "counts",
+        "entries"
+      ],
+      "additionalProperties": false
+    },
+    "vm_queue_entry": {
+      "type": "object",
+      "description": "one waiting VM start: its kind (session: a workgroup VM for a session, work: a work, browser or test VM, ci: a CI VM), the task it is for (null when none or not known), the size it asked for, since when it waits and the reason of its last refusal by the device's admission (null before the first look and while nothing the admission judges holds it back)",
+      "properties": {
+        "kind": {
+          "type": "string",
+          "enum": [
+            "session",
+            "work",
+            "ci"
+          ]
+        },
+        "task_id": {
+          "anyOf": [
+            {
+              "$ref": "../common.json#/$defs/uuid"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "memory_mib": {
+          "$ref": "../common.json#/$defs/count"
+        },
+        "cpus": {
+          "anyOf": [
+            {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 1024
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "since": {
+          "$ref": "../common.json#/$defs/time"
+        },
+        "reason": {
+          "anyOf": [
+            {
+              "type": "string",
+              "enum": [
+                "cpu",
+                "memory",
+                "disk",
+                "macos",
+                "turn"
+              ]
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "hold": {
+          "type": "boolean",
+          "description": "true for a session the device refused for lack of capacity: the hub places its next attempt, here or on another device, and the hold ends with the next start of its task here or after 120 s; false for a request that waits in the device's queue"
+        }
+      },
+      "required": [
+        "kind",
+        "task_id",
+        "memory_mib",
+        "cpus",
+        "since",
+        "reason",
+        "hold"
       ],
       "additionalProperties": false
     },
@@ -710,7 +968,9 @@
           "type": "string",
           "enum": [
             "session",
-            "work"
+            "work",
+            "ci",
+            "mac"
           ]
         },
         "size": {
@@ -738,6 +998,24 @@
             }
           ],
           "description": "the person whose instruction this follows from (ADR-083 section 2): the acting user of the turn, or of the subagent.request of a child session; null when the turn had several authors or none"
+        },
+        "cpus": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 1024,
+          "description": "the vCPUs the VM reserved (ADR-477 section 7: the USD equivalent prices them); absent from an older runner and for a dedicated Mac"
+        },
+        "memory_mib": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 16777216,
+          "description": "the memory the VM reserved in MiB (ADR-477 section 7)"
+        },
+        "disk_gib": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 1048576,
+          "description": "the disk the VM reserved in GiB (ADR-477 section 7)"
         }
       },
       "required": [
@@ -2986,7 +3264,7 @@
               "pattern": "^[A-Za-z0-9_.:-]{1,128}$"
             },
             "detail": {
-              "description": "detail of audit rows with action session.continued: the runner handed a session the continuation prompt it writes itself for a turn it interrupted (HOT-28): after a credit pause (cause credit) or a model pause (cause model, ADR-081 sections 4 and 5). The continuation is no new instruction of a person; its turn keeps the acting user of the interrupted turn, named in triggered_by (null when that turn had none, ADR-070). The prompt ID is the continuation's, never its text. Metadata only (02-data-model.md section 2.9); every value is flat (string of printable ASCII up to 256 characters, integer, boolean or null) like the generic detail of api/org-audit.response.json.",
+              "description": "detail of audit rows with action session.continued: the runner handed a session the continuation prompt it writes itself for a turn it interrupted (HOT-28): after a credit pause (cause credit) or a model pause (cause model, ADR-081 sections 4 and 5). The continuation is no new instruction of a person; its turn keeps the acting user of the interrupted turn, named in triggered_by (null when that turn had none, or when that person no longer writes in the session's workgroup at the time the continuation is stored, ADR-070). continuation_id is the ID of the continuation prompt, never its text (HOT-41: no detail key names a prompt). Metadata only (02-data-model.md section 2.9); every value is flat (string of printable ASCII up to 256 characters, integer, boolean or null) like the generic detail of api/org-audit.response.json.",
               "type": "object",
               "properties": {
                 "cause": {
@@ -2996,7 +3274,7 @@
                     "model"
                   ]
                 },
-                "prompt_id": {
+                "continuation_id": {
                   "$ref": "../common.json#/$defs/uuid"
                 },
                 "triggered_by": {
@@ -3012,8 +3290,209 @@
               },
               "required": [
                 "cause",
-                "prompt_id",
+                "continuation_id",
                 "triggered_by"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "required": [
+            "action",
+            "result",
+            "target_kind",
+            "target_id",
+            "detail"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "action": {
+              "type": "string",
+              "const": "ci.job"
+            },
+            "result": {
+              "type": "string",
+              "enum": [
+                "ok",
+                "denied",
+                "rejected",
+                "duplicate",
+                "failed"
+              ]
+            },
+            "task_id": {
+              "$ref": "../common.json#/$defs/uuid"
+            },
+            "session_id": {
+              "$ref": "../common.json#/$defs/uuid"
+            },
+            "target_kind": {
+              "type": "string",
+              "pattern": "^[a-z_]{1,32}$"
+            },
+            "target_id": {
+              "type": "string",
+              "description": "an ID (UUID, vm-..., key or code), never content",
+              "pattern": "^[A-Za-z0-9_.:-]{1,128}$"
+            },
+            "detail": {
+              "description": "detail of audit rows with action ci.job: one step of the platform's own checks of a pull request head, no GitHub Actions (docs/platform/spec/16-ci-runners.md section 18.1): accepted (the checks of the head run, with the basis of its task), refused (not checked, with the reason; written under the repository's fixed task) or ended (one check ended and its VM went, with the check's state as result and the reason). Metadata only (02-data-model.md section 2.9): no repository, branch, workflow or person names.",
+              "type": "object",
+              "properties": {
+                "stage": {
+                  "type": "string",
+                  "enum": [
+                    "accepted",
+                    "refused",
+                    "ended"
+                  ]
+                },
+                "event": {
+                  "type": "string",
+                  "pattern": "^[a-z_]{1,64}$"
+                },
+                "basis": {
+                  "anyOf": [
+                    {
+                      "type": "string",
+                      "enum": [
+                        "pull_request",
+                        "commit_pull_request",
+                        "repository_task"
+                      ]
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "reason": {
+                  "anyOf": [
+                    {
+                      "type": "string",
+                      "pattern": "^[a-z][a-z0-9_]{0,63}$"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "result": {
+                  "anyOf": [
+                    {
+                      "type": "string",
+                      "pattern": "^[a-z][a-z0-9_]{0,31}$"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "size": {
+                  "anyOf": [
+                    {
+                      "type": "string",
+                      "enum": [
+                        "standard",
+                        "large",
+                        "xlarge"
+                      ]
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "duration_ms": {
+                  "anyOf": [
+                    {
+                      "type": "integer",
+                      "minimum": 0,
+                      "maximum": 9007199254740991
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "workvm_id": {
+                  "anyOf": [
+                    {
+                      "type": "string",
+                      "pattern": "^wvm-[0-9a-f]{8}$"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                }
+              },
+              "required": [
+                "stage",
+                "event",
+                "basis",
+                "reason",
+                "result",
+                "size",
+                "duration_ms",
+                "workvm_id"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "required": [
+            "action",
+            "result",
+            "target_kind",
+            "target_id",
+            "detail"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "action": {
+              "type": "string",
+              "const": "session.pr_missing"
+            },
+            "result": {
+              "type": "string",
+              "enum": [
+                "ok",
+                "denied",
+                "rejected",
+                "duplicate",
+                "failed"
+              ]
+            },
+            "task_id": {
+              "$ref": "../common.json#/$defs/uuid"
+            },
+            "session_id": {
+              "$ref": "../common.json#/$defs/uuid"
+            },
+            "target_kind": {
+              "type": "string",
+              "pattern": "^[a-z_]{1,32}$"
+            },
+            "target_id": {
+              "type": "string",
+              "description": "an ID (UUID, vm-..., key or code), never content",
+              "pattern": "^[A-Za-z0-9_.:-]{1,128}$"
+            },
+            "detail": {
+              "description": "detail of audit rows with action session.pr_missing: the session's task made its first change of a repository without a pull request its guest knew (contracts/changes/DRAFT-PR.md); since = the time of that change. The hub shows the task as \"no PR\" from since plus ten minutes on (task_row.no_pr_at) while it has no linked pull request that is open or merged. Metadata only (02-data-model.md section 2.9): no repository, branch or path; every value is flat (string of printable ASCII up to 256 characters, integer, boolean or null) like the generic detail of api/org-audit.response.json.",
+              "type": "object",
+              "properties": {
+                "since": {
+                  "$ref": "../common.json#/$defs/time"
+                }
+              },
+              "required": [
+                "since"
               ],
               "additionalProperties": false
             }
@@ -3592,7 +4071,7 @@
     },
     "body_session_wait": {
       "type": "object",
-      "description": "the model-quota wait of a session (KOR-50, ADR-081 sections 3 and 4): when it continues by itself (null clears the wait) and whether DFX access would be available but the crossing rule bars it; the hub keeps the newest report by `at` and accepts it only from the device the session runs on",
+      "description": "the model-quota wait of a session (KOR-50, ADR-081 sections 3 and 4): when it continues by itself (null clears the wait) and whether DFX access would be available but the crossing rule bars it; the hub keeps the newest report by `at` and accepts it only from the device the session runs on. With cause github_quota (HOT-52, only towards a hub with model_fallback.api 3 or more) it is instead the earliest end of the GitHub quota waits of the session's operations, kept apart from the model-quota wait; dfx_choice is then false",
       "properties": {
         "session_id": {
           "$ref": "../common.json#/$defs/uuid"
@@ -3609,6 +4088,14 @@
         },
         "dfx_choice": {
           "type": "boolean"
+        },
+        "cause": {
+          "type": "string",
+          "enum": [
+            "model_quota",
+            "github_quota"
+          ],
+          "description": "what the session waits for; absent: model_quota"
         },
         "at": {
           "$ref": "../common.json#/$defs/time"

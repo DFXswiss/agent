@@ -204,7 +204,8 @@ def test_a_sign_in_that_does_not_open_or_is_unusable_is_refused(
             unusable = await _refused(env)
             # released, but unusable: a new release does not help, the sign-in has to be stored again (E-05)
             assert (unusable.code, unusable.message) == ("rights_denied", access.UNUSABLE), changes
-        assert "release" in access.UNUSABLE and "stores it again" in access.UNUSABLE
+        assert "release" in access.UNUSABLE
+        assert "stores it again" in access.UNUSABLE
         store(env, sign_in_body(wgs=[OTHER_WG], api_url="http://dfx-api.example.test/v1"))
         await forget(env)
         assert (await _refused(env)).message == access.NOT_RELEASED  # not released here: the release comes first

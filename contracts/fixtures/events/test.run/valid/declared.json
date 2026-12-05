@@ -1,0 +1,31 @@
+{
+  "run_id": "tr-0123456789ab",
+  "operation_id": "0193000a-0000-7000-8000-0000000000c2",
+  "kind": "unit",
+  "command": "pytest -q",
+  "cwd": "/workspace",
+  "size": "xlarge",
+  "state": "running",
+  "exit_code": null,
+  "started_at": "2026-11-24T10:00:00.000Z",
+  "ended_at": null,
+  "duration_ms": 0,
+  "ready_ms": 1900,
+  "summary": null,
+  "log": null,
+  "tail": "",
+  "reason": null,
+  "resources": {
+    "declared": {
+      "cpus": 16,
+      "memory_mib": 32768,
+      "disk_gib": null,
+      "sources": [
+        "pyproject.toml:1"
+      ]
+    },
+    "size": "xlarge",
+    "reason": "declared",
+    "message": "Resource declaration pyproject.toml:1: cpus=16 memory=32GiB - xlarge 16 CPU / 32 GiB."
+  }
+}

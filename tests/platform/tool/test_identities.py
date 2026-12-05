@@ -17,6 +17,7 @@ from agent_platform.account import Account
 from agent_platform.credentials import valid_body
 from agent_platform.errors import PlatformError
 from agent_platform.hub import refused
+from agent_platform.resign import Resigner
 from agent_platform.state import Home
 from agent_runner.crypto.credential import new_header, open_credential, seal_credential
 from agent_runner.crypto.encoding import b64u_encode, body_json, parse_json
@@ -118,7 +119,7 @@ def company_refusal(tool: Tool, org: str) -> str:
 
 def test_accounts_lists_own_and_company_identities(tool: Tool, hub: HubFake, account: User) -> None:
     org, wg, device = assign_device(tool, hub, account)
-    assert tool.run("github", "accounts")[1] == {"ok": True, "identities": [], "defaults": []}
+    assert tool.run("github", "accounts")[1] == {"ok": True, "identities": [], "defaults": [], "enablement": []}
     main = primary(hub, account, {**BODY, "token": "ghu_minted"}, author=device)
     named = further(hub, account, {**BODY, "login": "octo-work", "name": "Octo Work", "signing_key": SIGNING_KEY})
     stale = further(hub, account, epoch=9)
@@ -209,9 +210,15 @@ def test_own_records_are_checked_like_the_primary_one(tool: Tool, hub: HubFake, 
         {**good, "defaults": [{**default, "scope": "team"}]},
         {**good, "defaults": [{**default, "set_at": None}]},
         {**good, "defaults": [5]},
+        {**good, "enablement": "x"},
+        {**good, "enablement": [{"identity_id": identity}]},
+        {**good, "enablement": [5]},
     ):
         hub.hooks[("GET", "/v1/me/github-identities")] = serve(answer_body)
         assert tool.run("github", "accounts")[1]["reason"] == "response_invalid", answer_body
+    # a hub before ADR-113 sends no enablement
+    hub.hooks[("GET", "/v1/me/github-identities")] = serve(good)
+    assert tool.run("github", "accounts")[1]["enablement"] is None
 
 
 # --- primary, remove ---
@@ -283,6 +290,19 @@ def test_defaults_and_task_identity(tool: Tool, hub: HubFake, account: User) -> 
     assert tool.run("github", "default", "set", "--wg", wg, "--identity", shared)[1]["scope"] == "wg"
     listed = tool.run("github", "accounts")[1]["defaults"]
     assert [(item["scope"], item["identity_id"]) for item in listed] == [("org", shared), ("wg", shared)]
+    # the workgroups of the company account (ADR-113): the complete list, sorted and without duplicates
+    assert tool.run("github", "enable", "--identity", shared, "--wg", wg, "--wg", wg)[1] == {
+        "ok": True,
+        "identity_id": shared,
+        "wg_ids": [wg],
+    }
+    assert tool.run("github", "accounts")[1]["enablement"] == [{"identity_id": shared, "wg_id": wg}]
+    assert tool.run("github", "enable", "--identity", shared, "--none")[1]["wg_ids"] == []
+    assert tool.run("github", "accounts")[1]["enablement"] == []
+    refused_enable = tool.run("github", "enable", "--identity", own, "--wg", wg)[1]
+    assert (refused_enable["hub_error"], refused_enable["status"]) == ("identity_forbidden", 403)
+    for enable_args in (("--identity", shared), ("--identity", shared, "--wg", "x"), ("--identity", "x", "--none")):
+        assert tool.run("github", "enable", *enable_args)[1]["error"] == "invalid_argument", enable_args
     assert tool.run("github", "default", "set", "--wg", wg, "--none")[1]["identity_id"] is None
     refused_own = tool.run("github", "default", "set", "--org", org, "--identity", own)[1]
     assert (refused_own["hub_error"], refused_own["status"]) == ("identity_forbidden", 403)
@@ -556,10 +576,87 @@ def test_further_accounts_follow_a_rotation(tool: Tool, hub: HubFake, account: U
     hub.hooks[("GET", f"/v1/github-identities/{gone}")] = lambda body, request: (404, {"error": "not_found"})
     hub.hooks[("PUT", f"/v1/github-identities/{busy}")] = lambda body, request: (409, {"error": "version_conflict"})
     assert tool.run("github", "rewrap")[1]["resealed"] == 0
+    # a rotation (it passes the re-signer) skips an own record written meanwhile as well: no error, the others move on
+    rotated = tool.run("credentials", "rotate", "--force")[1]
+    assert rotated["status"] == "rotated", rotated
+    assert "github_rewrap_error" not in rotated, rotated
+    assert state_of(hub).records[moved]["epoch"] == 3
     hub.hooks[("PUT", f"/v1/github-identities/{busy}")] = lambda body, request: (500, {"error": "unavailable"})
     assert tool.run("github", "rewrap")[1]["hub_error"] == "unavailable"
     rotated = tool.run("credentials", "rotate", "--force")[1]
     assert (rotated["status"], rotated["github_rewrap_error"]) == ("rotated", "unavailable")
+
+
+def test_the_repair_re_seals_a_current_record_a_replaced_agent_wrote(
+    tool: Tool, hub: HubFake, account: User, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """ADR-082 section 9.14 (`rewrap_own` with the re-signer `credkey` passes): a further record of the current epoch
+    is re-sealed only when a replaced agent of the re-signer wrote it last - not when it verifies as it is, not when it
+    does not open for another reason - and a concurrent write fails the step instead of waiting."""
+    assign_device(tool, hub, account)
+    fine = further(hub, account)
+    broken = further(hub, account, epoch=9)
+    replaced = uuid7()  # an agent of the user that a new pairing replaced (the stub below stands for its key)
+
+    def by_replaced() -> str:
+        fields = new_header(
+            id=uuid7(), owner=account.id, kind="github", version=1, epoch=1, author=replaced, ts=now_ms_text()
+        )
+        record = seal_credential(account.cred_keys[1], fields, body_json(BODY), account.identity.sig)
+        return add_record(hub, account.id, USER, record)
+
+    left_behind = by_replaced()
+    opened = Account.open(Home.from_env(tool.env))
+    try:
+        assert identities.rewrap_own(opened, Resigner(opened)) == 0  # nobody replaced: nothing to re-seal
+        monkeypatch.setattr(
+            Resigner, "key", lambda _self, author, _ts: account.identity.sig_public() if author == replaced else None
+        )
+        assert identities.rewrap_own(opened, Resigner(opened)) == 1
+        records = state_of(hub).records
+        assert (records[left_behind]["version"], records[left_behind]["record"]["header"]["author"]) == (
+            2,
+            opened.actor,
+        )
+        assert (records[fine]["version"], records[broken]["version"]) == (1, 1)
+        busy = by_replaced()
+        after = by_replaced()  # listed after the one that fails: it is re-sealed all the same
+        hub.hooks[("PUT", f"/v1/github-identities/{busy}")] = refusing(409, "version_conflict")
+        with pytest.raises(PlatformError) as caught:
+            identities.rewrap_own(opened, Resigner(opened))
+        assert caught.value.fields["hub_error"] == "version_conflict"
+        assert (records[busy]["version"], records[after]["version"]) == (1, 2)
+        assert identities.rewrap_own(opened) == 0  # `github rewrap`: only older epochs, a conflict waits
+    finally:
+        opened.close()
+
+
+def refusing(status: int, error: str) -> Any:
+    """A hook answering `status` with the hub error `error`."""
+    return lambda body, request: (status, {"error": error})
+
+
+def test_a_company_record_a_revoked_agent_wrote_names_the_reconnect(
+    tool: Tool, hub: HubFake, account: User, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """ADR-082 section 9.14: the devices refuse a company record whose newest version a revoked agent (one a new
+    pairing superseded) wrote, and only a device can open it - `github accounts` says so and names the reconnect into
+    the same record; a record of an author that is not revoked, or one that cannot be read, names nothing."""
+    org, _wg, _device = assign_device(tool, hub, account)
+    shared = company(hub, account, org)
+    assert "code" not in entries(tool)[shared]
+    monkeypatch.setattr(identities, "revoked_agents", lambda states: frozenset({account.id}))
+    found = entries(tool)[shared]
+    assert (found["status"], found["code"], found["next"]) == (
+        "company",
+        "author_not_writer",
+        f"agent-platform github connect --org {org} --identity {shared}",
+    )
+    for status, error in ((403, "forbidden"), (404, "not_found")):
+        hub.hooks[("GET", f"/v1/github-identities/{shared}")] = refusing(status, error)
+        assert "code" not in entries(tool)[shared], error
+    hub.hooks[("GET", f"/v1/github-identities/{shared}")] = serve({"record": "x"})
+    assert "code" not in entries(tool)[shared]
 
 
 # --- the identities of operations ---

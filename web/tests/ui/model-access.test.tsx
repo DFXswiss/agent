@@ -1,6 +1,7 @@
 // U-WEB-ui-model-access (KOR-50, ADR-081): the two fallback settings in the section "Model access", the section "Model
 // access and quotas" of the active organization (own subscription with windows or "not readable" and the last observed
-// limit, the operator's subscriptions, DFX access, the summary) and the model switch line of the task view.
+// limit, the operator's subscriptions, DFX access, the card "My subscriptions" as the one count) and the model switch
+// line of the task view.
 import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { formatClock, localTimeZone } from '../../src/core/i18n';
@@ -76,7 +77,6 @@ const QUOTAS = {
     ],
   },
   platform: { available: true },
-  summary: { usable: 1, exhausted: 2, next_release: LATER },
 };
 
 describe('fallback settings', () => {
@@ -127,21 +127,24 @@ describe('model access and quotas', () => {
     expect(section).toMatchObject({ id: 'model-quotas', order: 65, titleKey: 'model.org.title' });
   });
 
-  it('shows the own and the operator subscriptions with state, share and release, DFX access and the summary', async () => {
+  it('shows the own and the operator subscriptions with state, share and release, DFX access, and no count of its own', async () => {
     // before the releases (a window whose reset has passed is free again)
     vi.useFakeTimers({ now: Date.parse(AT), toFake: ['Date'] });
     const t = await taskWorld();
     let answer: () => unknown = () => QUOTAS;
     t.client.on(`GET /v1/orgs/${t.org}/quotas`, () => answer());
+    t.client.on('GET /v1/me/subscriptions', () => ({ subscriptions: [] }));
     // without an active organization nothing is read
     mount(t, [{ path: '/settings', element: <ModelQuotasSection /> }], '/settings');
     expect(screen.queryByTestId('model-quotas.loading')).toBeNull();
     expect(t.client.of(`GET /v1/orgs/${t.org}/quotas`)).toHaveLength(0);
     act(() => setActiveOrg(t.store, t.org));
-    expect(await screen.findByTestId('model-quotas.summary')).toHaveTextContent(
-      `Subscriptions: 1 available · 2 used up – next release ${clock(LATER)}`,
-    );
-    const bars = screen.getByTestId('model-quotas.own.bars');
+    const bars = await screen.findByTestId('model-quotas.own.bars');
+    // the one count of the subscriptions is the card "My subscriptions" (ADR-091 section 3b), never a second figure
+    // of this answer (a hub of an older release still sends one)
+    expect(await screen.findByTestId('subscriptions.card')).toBeVisible();
+    expect(screen.queryByTestId('model-quotas.summary')).toBeNull();
+    expect(screen.queryByText(/available · \d+ used up/)).toBeNull();
     // what is left, as on the page "My subscriptions"
     expect(bars).toHaveTextContent(`5 hours: 0% free · release ${clock(LATER)}`);
     expect(bars).toHaveTextContent('Week, opus: 70% free');
@@ -176,7 +179,6 @@ describe('model access and quotas', () => {
     });
     fireEvent.click(screen.getByTestId('model-quotas.reload'));
     expect(await screen.findByTestId('model-quotas.own.unreadable')).toHaveTextContent('Not readable');
-    expect(screen.getByTestId('model-quotas.summary')).toHaveTextContent('Subscriptions: 0 available · 0 used up');
     expect(screen.queryByTestId('model-quotas.own.limited')).toBeNull();
     expect(screen.getByTestId('model-quotas.operator.empty')).toBeVisible();
     expect(screen.getByTestId('model-quotas.platform')).toHaveAttribute('data-available', 'no');
@@ -185,7 +187,6 @@ describe('model access and quotas', () => {
       own: { windows: [], unreadable: null, limited: null },
       operator: { granted: false, subscriptions: [] },
       platform: { available: false },
-      summary: { usable: 0, exhausted: 0, next_release: null },
     });
     fireEvent.click(screen.getByTestId('model-quotas.reload'));
     expect(await screen.findByTestId('model-quotas.own.none')).toBeVisible();
@@ -224,14 +225,14 @@ describe('model switch line', () => {
     rows = [switchRow(1)];
     act(() => putSession(t.store, { ...session, state: 'suspended' } as never, [], 0));
     expect(await screen.findByTestId('task.model-switch')).toHaveTextContent(
-      `Model switched: Claude subscription → DFX access over OpenRouter (deepseek/flash) · used up until ${clock(LATER)}`,
+      `Model switched: own subscription → DFX access over OpenRouter (deepseek/flash) · used up until ${clock(LATER)}`,
     );
     const cases: [Record<string, unknown>, string | RegExp][] = [
-      [{ cause: 'exhausted', until: null, from_model: 'claude-opus' }, 'Claude subscription (claude-opus) → '],
+      [{ cause: 'exhausted', until: null, from_model: 'claude-opus' }, 'own subscription (claude-opus) → '],
       [{ cause: 'unusable', to_access: 'api_key', to_model: null }, '→ API key · former access could not be used'],
       [
         { cause: 'exhausted', until: null, from_access: 'operator', to_model: null },
-        'operator subscription → DFX access',
+        "organization's subscription → DFX access",
       ],
       [
         { cause: 'released', from_access: 'platform', to_access: 'subscription', to_model: null },
@@ -239,7 +240,7 @@ describe('model switch line', () => {
       ],
       [
         { cause: 'renewed', from_access: 'operator', to_access: 'operator', to_model: null, until: null },
-        /^Access renewed – continuing \(operator subscription\)$/,
+        /^Access renewed – continuing \(organization's subscription\)$/,
       ],
       [
         { cause: 'model_unavailable', from_access: 'operator', to_access: 'operator', to_model: 'claude-fable' },
@@ -247,7 +248,7 @@ describe('model switch line', () => {
       ],
       [
         { cause: 'model_unavailable', from_access: 'operator', to_access: 'operator', to_model: null },
-        /^Waiting: no subscription with access to operator subscription free$/,
+        /^Waiting: no subscription with access to organization's subscription free$/,
       ],
       [
         { cause: 'released', from_access: 'platform', to_access: 'subscription', to_model: null },

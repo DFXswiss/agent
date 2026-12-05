@@ -31,6 +31,12 @@ NEXT: dict[str, str] = {
     ),
     "no_pending_pairing": "No pairing is pending; start one with `agent-platform pair --hub <url> --remote`.",
     "pairing_busy": "Another `agent-platform pair --wait` is running for this pairing; wait for it to finish.",
+    "already_paired": (
+        "This computer already holds a pairing (`agent_id`): keep using it (`agent-platform status`). A new pairing "
+        "replaces that agent and revokes it, so replace it only on purpose: run the same command with `--replace "
+        '--reason "<why>"`; the reason is shown where the new pairing is confirmed and kept in replacements.jsonl of '
+        "the state directory."
+    ),
     "pairing_failed": (
         "Pair again; the confirmation did not match this agent (or the code from the page was wrong). Ask the user "
         "for a new connection; on an account of an agent alone its agent confirms again with "
@@ -41,6 +47,17 @@ NEXT: dict[str, str] = {
         "Use Claude Code once, then run `agent-platform claude sync`, or run `agent-platform claude setup-token`."
     ),
     "claude_cli_missing": "Install Claude Code (the `claude` program) or set AGENT_PLATFORM_CLAUDE.",
+    "claude_account_unreadable": (
+        "The provider's profile of this computer's Claude Code token could not be read (network or provider), so "
+        "nothing was stored; run `agent-platform claude sync` again in a few minutes."
+    ),
+    "subscription_duplicate_account": (
+        "This computer's Claude Code is signed in with an account that is already a subscription of one of your "
+        "organizations, so it is not stored as an own subscription (it would spend the same quota twice and first). "
+        "Nothing to do: the organization's subscription serves your sessions. An own subscription needs another "
+        "account in Claude Code; an older copy is marked `duplicate` in `agent-platform subscriptions list` and is "
+        "removed with `agent-platform subscriptions remove --id <id>`."
+    ),
     "github_login_missing": (
         "This computer has no GitHub CLI login: run `gh auth login` (or set AGENT_PLATFORM_GH to the `gh` program), "
         "then `agent-platform github connect --from-gh` again; or pipe a token: "
@@ -97,8 +114,8 @@ NEXT: dict[str, str] = {
     ),
     "release_unavailable": (
         "The hub offers no runner package this tool trusts (see `reason`); update this tool (run the lines of "
-        "`agent-platform guide --topic install-tool` again) and run the command again, or ask the operator of the "
-        "platform to publish a release."
+        "`agent-platform guide --topic install-tool` again) and run the command again, or ask DFX to publish a "
+        "release."
     ),
     "admin_cancelled": (
         "The macOS dialog was cancelled. Tell the user in one sentence that it installs the DFX execution service on "
@@ -120,6 +137,26 @@ NEXT: dict[str, str] = {
         "supported; `clean`, `closed`, `merged` or a code such as `not_found` need nothing. `--anyway` sends the "
         "instruction without this check."
     ),
+    "ssh_missing": (
+        "This computer has no `ssh`, which the window of a cloud task needs to reach Claude Code: macOS has it at "
+        "/usr/bin/ssh; elsewhere install the OpenSSH client and run the command again. The task on agent.dfx.swiss is "
+        "not affected."
+    ),
+    "kas_refused": (
+        "The KAS API of the mail provider refused the stored KAS login or answered in a form this tool does not read "
+        "(see `reason`), so nothing was changed. Check the login with `agent-platform credentials list` and store it "
+        "again with `agent-platform credentials set-kas --login <login>` (password on stdin); `unreachable` means "
+        "the provider could not be reached: run the command again later."
+    ),
+    "kas_incomplete": (
+        "At least one subscription failed (see `subscriptions`: `result` `failed` with its `reason`); the others are "
+        "done. `kas_<code>` with `password_replaced` false: the provider refused the new password, the mail account is "
+        'unchanged; with `password_replaced` "unknown" (`kas_unreachable`, `kas_response_invalid`, `kas_fault`) the '
+        "provider may have replaced it already, run the command again with `--id` to set a known one. `store_failed`: "
+        "the password was replaced at the provider but not stored, run the command again with `--id`. `check_failed` "
+        "or `check_unfinished`: the mailbox is stored but a device could not sign in to it yet; check it with "
+        "`agent-platform subscriptions mailbox --id <subscription_id> --check`."
+    ),
 }
 CODES = frozenset(NEXT)
 # A different next step for one reason of a code (the texts are fixed here as well).
@@ -138,6 +175,11 @@ NEXT_FOR_REASON: dict[tuple[str, str], str] = {
         "connected although it kept nothing. Ask your user to disconnect it in the settings (Connected agents), "
         "then pair again."
     ),
+    ("invalid_argument", "org_ambiguous"): (
+        "More than one organization fits (`orgs` names them when known): name one with `--org <org_id>` and, for "
+        "another workgroup than its default one, `--wg <wg_id>`. `agent-platform org list` shows their names; in a "
+        "terminal `agent-platform window install` asks."
+    ),
     ("invalid_argument", "owner_root"): (
         "Run `device add` as the account that is to own the device, not as root; if that account may use sudo "
         "without a password, it needs no dialog."
@@ -153,6 +195,10 @@ NEXT_FOR_REASON: dict[tuple[str, str], str] = {
     ("invalid_argument", "already_released"): (
         "The workgroup is already released to DFX support with this access (`access`): see `wg support list`; "
         "`wg support grant` with the other access changes it, `wg support revoke` ends it."
+    ),
+    ("invalid_argument", "rules_invalid"): (
+        "The personal rules come as Markdown on stdin: at least one character that is not white space, at most 20000 "
+        "characters, no NUL character (`agent-platform rules set < rules.md`)."
     ),
     ("invalid_argument", "period_invalid"): (
         "The period of an analysis is `--days` (1-92) or `--since`, with an optional `--until`: ISO-8601 times with a "
@@ -171,6 +217,23 @@ NEXT_FOR_REASON: dict[tuple[str, str], str] = {
         "the screen over with `agent-platform vnc`, both with this tool signed in as the user; an agent may only give "
         "the automation up (`subscriptions check --relay`)."
     ),
+    ("invalid_argument", "owner_only"): (
+        "This command replaces passwords at the mail provider, so only the account's own identity runs it: run it with "
+        "this tool holding that identity (`agent-platform status` names the mode), not with an agent identity of its "
+        "own."
+    ),
+    ("invalid_argument", "kas_missing"): (
+        "No KAS login is stored: store it once with `printf '%s' \"$KAS_PASSWORD\" | agent-platform credentials "
+        "set-kas --login <login>`, then run the command again."
+    ),
+    ("invalid_argument", "kas_target"): (
+        "`--all-missing` and `--dry-run` go only with `--from-kas`. Name exactly one target of `--from-kas`: "
+        "`--id <subscription_id>` or `--all-missing`; no other mailbox option, `--clear` or `--check` goes with it."
+    ),
+    ("invalid_argument", "kas"): (
+        "The KAS login is 1 to 32 lower case letters and digits (`--login`), the password 1 to 1024 characters on "
+        "stdin."
+    ),
     ("invalid_argument", "vnc_target"): (
         "Name exactly one screen: `--login <request_id>` (a Claude login waiting for a check for humans), "
         "`--session <session_id>` or `--task <task_id>` (an open platform browser)."
@@ -178,9 +241,55 @@ NEXT_FOR_REASON: dict[tuple[str, str], str] = {
     ("no_device", "session_not_running"): (
         "The session runs on no device now; start it again (`agent-platform task prompt`) and run the command again."
     ),
+    ("hub_refused", "author_not_writer"): (
+        "The newest version of this record was written by an author this account does not accept now, so it does not "
+        "verify and nothing is written over it. Look at the record's entry in `subscriptions list`, `mailbox list`, "
+        "`github accounts` or `credentials list` and run the step it names as `next` (`agent-platform credentials "
+        "rotate --force` re-signs what a replaced agent of this account wrote; a company account is connected again). "
+        "Without a `next` the author may be removed or foreign, or the verdict waits for an organization log the hub "
+        "does not serve now: list it again later, and remove and add the record only when it stays so."
+    ),
+    ("invalid_argument", "replace_reason"): (
+        '`--replace` and `--reason "<why>"` go together: the reason is one line of 1 to 200 characters. With '
+        "`--message` the page shows the reason in front of the message, and both together must fit the 500 characters "
+        "of the request's message: shorten one of them."
+    ),
+    ("hub_refused", "mode_needs_instruction"): (
+        "An agent inside a platform session cannot switch on a mode; ask the person, or use the operation task.mode "
+        "with a quote of the instruction."
+    ),
+    ("hub_refused", "mode_needs"): (
+        "The mode needs other modes that are off (`missing`, when the hub names them; `modes list` shows what each "
+        "mode needs). Switch them on together, the needed ones first: `task mode on --task <task_id> --mode <needed> "
+        "--mode <name>`, or with a new task `task create --mode <needed> --mode <name>`."
+    ),
+    ("not_found", "mode_or_task"): (
+        "The task or the mode is not known: check the task ID with `task list --wg <wg_id>` and the mode's name with "
+        "`modes list`."
+    ),
     ("device_request_failed", "github_not_connected"): (
         "No GitHub connection may read this pull request: connect one with `agent-platform github connect --from-gh` "
         "or `agent-platform github connect --token -`, then run the command again."
+    ),
+    ("invalid_argument", "too_many_files"): (
+        "At most 10 files go with one prompt or one drop into the window of a task; send the others separately."
+    ),
+    ("invalid_argument", "size_exceeded"): (
+        "The file (`file`) is empty or larger than 32 MiB, the limit of an attachment; send a smaller one."
+    ),
+    ("invalid_argument", "file_unreadable"): (
+        "The file (`file`) cannot be read on this computer; check its path and its permissions, then send it again."
+    ),
+    ("device_request_failed", "timeout"): (
+        "The session's device did not answer in time; do it again in a moment (`agent-platform task show --task "
+        "<task_id>` shows whether the session still runs)."
+    ),
+    ("device_request_failed", "upstream_error"): (
+        "The session's device could not open the file or put it into the session's workspace; do it again, or attach "
+        "the file to a prompt instead (`agent-platform task prompt --task <task_id> --file <path>`)."
+    ),
+    ("device_request_failed", "upstream_unreachable"): (
+        "The session's device could not reach the hub, the session's VM or its guest; do it again in a moment."
     ),
 }
 

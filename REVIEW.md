@@ -34,6 +34,53 @@ Quality judges the diff against these files, read at the base revision. Logic ju
 
 A missed reuse is a defect unless the pull request names the element and the different job, as the deviation section says. A hard requirement, or a contradiction of `CONTRIBUTING.md`, stays a defect even when the pull request discusses it. Zero defects means no such violation remains.
 
+## One presentation per page (web client)
+
+A change to a page of the web client that shows the same information twice on that page is a defect: a second
+rendering of the same data, such as a card list and a table of the same rows. The rule is
+[06-web.md section 12.3b](docs/platform/spec/06-web.md#123b-one-presentation-per-piece-of-information).
+
+## Text only (E-46)
+
+A change that records or stores screen, terminal or video content is a defect: a recorder, `tmux pipe-pane`, an asciicast or video file, a screencast or screenshot series, an event kind, journal kind or stream frame of such content, or a test setting that records video. The live transmission of terminal text that is stored nowhere is not a defect ([E-46](docs/platform/KONZEPT.md#e-46), note of 2026-12-04). `tests/platform/test_text_only.py` stays green, and its `ALLOWED` list gets an entry only for a path that deletes old recordings.
+
+## Corrections develop needed again and again
+
+Each rule below names a mistake that merged pull requests had to correct afterwards, with the pull requests that show
+it. No test of this repository catches these mistakes. Each of these is a defect:
+
+- **A new formula, old data.** A change to the formula of a figure that is also stored (samples, history points) does
+  not state and test what happens to the values stored under the old formula (#429, #443, #445).
+- **A removed kind stays behind.** A change that removes or replaces a message, event or field leaves a producer,
+  consumer, fixture, vector, end-to-end spec or test of the old form behind, or adds no fixture that the old form is
+  refused (#357, #358, #395 removed what #357 left behind).
+- **A changed rule, an old text.** A change of a platform rule (placement, rights, a process) leaves the old statement
+  in a specification, ADR, guide or concept document. The change searches those for the old statement first (#486
+  and its follow-up #501, #261 and its follow-up #267).
+- **A continuation without its acting user.** A continuation the runner writes itself for a turn it interrupted (a
+  credit or model pause) does not keep the acting user of the interrupted turn (`triggered_by` of `session.continued`,
+  [03-api.md](docs/platform/spec/03-api.md); none when that turn had none) for rights, credentials and audit alike. Its
+  instruction still comes from the platform, not from a person (#280, #312).
+- **A choice that ignores starts in flight.** A choice of a VM, subscription or start slot does not count the starts
+  already in flight, or a released scope leaves its own start running (#278, #304, #441, #452, #461).
+- **Blocking work in the wrong place.** File, archive or network work, or a wait, runs on the runner's event loop or
+  inside a transaction that holds a shared lock; or a helper creates threads or files without a bound (#327, #362,
+  #499, #503).
+- **A rejection wider or narrower than its cause.** An item is rejected for an error that is not its own content (a
+  hub state, a database or an infrastructure error must fail the call instead), or a rejection leaves the two sides
+  in different states without the state the other side needs to reconcile (#326, #332, #355).
+- **An automatic write on uncertain data.** The platform writes something by itself (a name, a cleanup, a skip of a
+  report) where its data is incomplete, unreadable, pending or evicted. Absence from a verified projection does not
+  prove absence (#337, #338, #341, #401).
+- **A side effect before the preparation is complete.** An action of several parts starts its first side effect
+  (an upload, a send, taking work items) before every part is prepared, or does not put back what it took when it
+  ends early (#373, #494).
+- **A double that drifts from the real tool.** A change to how an adapter talks to an external program or service
+  does not change its double in the same pull request, or the double does not reproduce the behavior the change
+  relies on (screen redraws, redirects, keychain answers, pool sizes) (#236, #271, #293, #313).
+- **A background import without a catch.** A dynamic `import()` the web client starts without awaiting it has no
+  rejection handler (#368).
+
 ## Test coverage
 
 The rule [Complete test coverage is mandatory](CONTRIBUTING.md#complete-test-coverage-is-mandatory) is a hard requirement. Each of these is a defect:
@@ -41,7 +88,3 @@ The rule [Complete test coverage is mandatory](CONTRIBUTING.md#complete-test-cov
 - A function the pull request adds or changes is not fully covered, line and branch, by the tests of the same pull request.
 - The pull request lowers `fail_under` in `pyproject.toml`, or the floor value of its measured total (the total minus 0.1, rounded down to one decimal) is above `fail_under` and `fail_under` is not raised to it.
 - A test offered as coverage replaces the function it claims to cover, or calls an external service instead of a mock.
-
-## Dashboard screenshots
-
-Baselines are a review aid, not a gate, and only a human or the static script that owns test execution can regenerate them ([Visual regression tests (Playwright)](CONTRIBUTING.md#visual-regression-tests-playwright)). The review therefore reports each of these only as a note, never as a defect: a pull request that changes what a dashboard page shows — `src/agent_cli/static/*.html`, or the data the dashboard routes return to it — without the affected baselines under `e2e/screenshots/baseline/`; a new page or visual variant without its test and baseline; and a baseline that changed without a change to the page or its data. Such a note does not count toward the defects, a pass whose only notes are these is approved, and a note is never sent back to an implementer lane, which cannot run Playwright. A baseline that does not match a page the pull request did not touch is not even a note.

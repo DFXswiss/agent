@@ -1,4 +1,4 @@
-"""`task close|operations|overview` and `session show|stop|interrupt|terminal` against the hub double: rows checked
+"""`task close|operations|overview` and `session show|stop|interrupt` against the hub double: rows checked
 like the web, events opened and verified (session kinds with the session's device as author)."""
 
 from __future__ import annotations
@@ -41,12 +41,32 @@ def test_session_show_and_control(tool: Tool, hub: HubFake, account: User) -> No
     code, shown = tool.run("session", "show", "--session", session)
     assert code == 0, shown
     assert (shown["session"]["session_id"], shown["children"]) == (session, [child])
-    assert set(shown) == {"ok", "session", "transitions", "usage", "vm", "children", "runtime_s", "device_reachable"}
+    assert set(shown) == {
+        "ok",
+        "session",
+        "transitions",
+        "usage",
+        "vm",
+        "children",
+        "undelivered_control",
+        "subscriptions",
+        "runtime_s",
+        "device_reachable",
+    }
+    assert shown["undelivered_control"] is None
+    # a session no subscription served (ADR-103 section 5): `none`, with its access
+    assert shown["subscriptions"] == {"access": None, "now": "none", "served": [], "unattributed_tokens": 0}
+    late = {"action": "stop", "at": "2026-12-03T17:00:00.000Z", "since": "2026-12-03T17:01:00.000Z"}
+    state_of(hub).undelivered[session] = {**late, "reason": "not_carried_out"}
+    assert tool.run("session", "show", "--session", session)[1]["undelivered_control"]["reason"] == "not_carried_out"
     assert tool.run("session", "interrupt", "--session", session)[1]["action"] == "interrupt"
     assert state_of(hub).rows[session]["state"] == "working"
     assert tool.run("session", "stop", "--session", session)[1] == {"ok": True, "session_id": session, "action": "stop"}
     assert state_of(hub).controls == [(session, "interrupt"), (session, "stop")]
     assert state_of(hub).rows[session]["state"] == "stopped"
+    placed = add_session(hub, task, device=uuid7())
+    assert tool.run("session", "stop", "--session", placed)[1]["action"] == "stop"
+    assert state_of(hub).rows[placed]["state"] == "stopping"  # the device's reconcile stops it, hint or not
     assert tool.run("session", "stop", "--session", uuid7())[1]["hub_error"] == "not_found"
     assert tool.run("session", "show", "--session", "nope")[1]["error"] == "invalid_argument"
     hub.hooks[("GET", f"/v1/sessions/{session}")] = lambda body, request: (200, {"session": {"session_id": session}})
@@ -105,52 +125,15 @@ def test_operations_with_their_verified_events(tool: Tool, hub: HubFake, account
     assert tool.run("task", "operations", "--task", task)[1]["reason"] == "response_invalid"
 
 
-def test_terminal_output_as_text(tool: Tool, hub: HubFake, account: User) -> None:
-    org, wg, device = assign_device(tool, hub, account)
-    task = new_task(tool, wg)
-    session = add_session(hub, task, device=device)
-    place = {"wg": wg, "task": task, "session": session}
-    chunk = {
-        "offset_ms_start": 0,
-        "frames": [[5, "o", "x"], [0, "o", "\x1b[1mhi\x1b[0m\r\n"], [7, "m", "restart"]],
-        "cols": 80,
-        "rows": 24,
-    }
-    device_event(hub, account, device, "session.terminal", chunk, **place)
-    device_event(hub, account, device, "session.terminal", {**chunk, "frames": []}, **place)
-    device_event(hub, account, device, "session.terminal", {**chunk, "frames": [[-1, "o", "y"]]}, **place)
-    device_event(hub, account, device, "session.terminal", {**chunk, "frames": [[1, "o", 7]]}, **place)
-    code, shown = tool.run("session", "terminal", "--session", session)
-    assert code == 0, shown
-    assert (shown["output"], shown["text"]) == ("\x1b[1mhi\x1b[0m\r\nx", "hi\nx")
-    assert (shown["chunks"], shown["unverified"], shown["locked"]) == (1, 3, 0)
-    last = shown["next_after"]
-    device_event(hub, account, device, "session.terminal", {**chunk, "frames": [[9, "o", "\x1b]0;t\x07z\r"]]}, **place)
-    more = tool.run("session", "terminal", "--session", session, "--after", str(last))[1]
-    assert (more["output"], more["text"], more["next_after"]) == ("\x1b]0;t\x07z\r", "z\n", last + 1)
-    # a chunk of another session that the hub hands over, and a chunk the session's device did not write
-    other = add_session(hub, task, device=device)
-    foreign = device_event(hub, account, device, "session.terminal", chunk, wg=wg, task=task, session=other)
-    hub.hooks[("GET", f"/v1/scopes/{wg}/events")] = lambda body, request: (
-        200,
-        {"events": [foreign, "x"], "next_after": None},
-    )
-    assert tool.run("session", "terminal", "--session", session)[1]["unverified"] == 2
-    pages = iter([(200, {"events": [], "next_after": 50}), (200, {"events": [], "next_after": None})])
-    hub.hooks[("GET", f"/v1/scopes/{wg}/events")] = lambda body, request: next(pages)
-    assert tool.run("session", "terminal", "--session", session)[1]["next_after"] == 0
-    hub.hooks[("GET", f"/v1/scopes/{wg}/events")] = lambda body, request: (200, {"events": None})
-    assert tool.run("session", "terminal", "--session", session)[1]["reason"] == "response_invalid"
-    del hub.hooks[("GET", f"/v1/scopes/{wg}/events")]
-    state_of(hub).rows[session]["device_id"] = uuid7()
-    assert tool.run("session", "terminal", "--session", session)[1]["unverified"] == 5
-    state_of(hub).rows[session]["device_id"] = None
-    # without the workgroup key every chunk is locked
-    hub.wraps[:] = [wrap for wrap in hub.wraps if wrap["scope"] != "wg" or wrap["recipient_id"] != account.id]
-    locked = tool.run("session", "terminal", "--session", session)[1]
-    assert (locked["locked"], locked["chunks"], locked["unverified"]) == (5, 0, 0)
-    assert tool.run("session", "terminal", "--session", session, "--after", "-1")[1]["error"] == "invalid_argument"
-    assert org
+def test_there_is_no_terminal_command(tool: Tool, hub: HubFake, account: User) -> None:
+    """E-46: the terminal is never recorded, so the tool offers no command to read it; `session show` points to the
+    text protocol of the task."""
+    task = new_task(tool, default_wg(hub, account))
+    session = add_session(hub, task)
+    code, refused = tool.run("session", "terminal", "--session", session)
+    assert code != 0, refused
+    assert not hasattr(sessions, "session_terminal")
+    assert not [request for request in hub.requests if "session.terminal" in json.dumps(request.query)]
 
 
 def test_task_overview(tool: Tool, hub: HubFake, account: User) -> None:
@@ -189,8 +172,7 @@ def test_task_overview(tool: Tool, hub: HubFake, account: User) -> None:
     assert private_org(hub, account) == org
 
 
-def test_screen_text() -> None:
-    assert sessions.screen_text("a\x1b[2Kb\x1b(Bc\x07\r\nd\re") == "abc\nd\ne"
+def test_search_text() -> None:
     assert sessions.search_text("  ÄBC ") == "äbc"
 
 

@@ -39,8 +39,8 @@ EVENT = {"header": {}, "ct": "", "sig": ""}
 def _stream(
     *, monitoring: bool = False, buffer: int = 10, watched: frozenset[uuid.UUID] = frozenset()
 ) -> BrowserStream:
-    query = StreamQuery(ORG, watched, {}, monitoring)
-    return BrowserStream(USER, query, frozenset({ORG, WG}), watched, buffer=buffer)
+    query = StreamQuery(ORG, {}, monitoring, browsers=watched)
+    return BrowserStream(USER, query, frozenset({ORG, WG}), buffer=buffer, browsers=watched)
 
 
 def _event(seq: int, *, scope: uuid.UUID = WG, kind: str = "session.output", org: uuid.UUID = ORG) -> LiveEvent:
@@ -80,11 +80,12 @@ def test_event_filters() -> None:
     stream.offer_event(_event(3, org=uuid.UUID(int=9)))  # another org
     stream.offer_event(_event(3, scope=uuid.UUID(int=8)))  # unreadable scope
     stream.offer_event(_event(2))  # already sent
-    stream.offer_event(_event(3, kind="session.terminal"))
-    other = LiveEvent(ORG, WG, 4, "session.terminal", uuid.UUID(int=7), EVENT)
+    stream.offer_event(_event(3, kind="browser.action"))
+    other = LiveEvent(ORG, WG, 4, "browser.action", uuid.UUID(int=7), EVENT)
     stream.offer_event(other)  # not watched
-    stream.offer_event(LiveEvent(ORG, WG, 5, "session.terminal", None, EVENT))
-    assert _frames(stream) == ["event: terminal"]
+    stream.offer_event(LiveEvent(ORG, WG, 5, "browser.action", None, EVENT))
+    assert _frames(stream) == ["event: browser_action"]
+    assert stream.watching() == {"browser": frozenset({SESSION})}
 
 
 def test_published_filters_and_closing() -> None:

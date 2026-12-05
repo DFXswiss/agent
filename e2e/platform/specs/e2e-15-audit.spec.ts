@@ -94,16 +94,14 @@ async function decryptScope(
   const user = await PageUser.open(page, onboarded.recoveryCode);
   const log = await user.log(onboarded.org);
   const keys = await user.keys(onboarded.org, log);
-  // Every kind and page; `session.terminal` is listed only when asked for (03-api.md section 4.4).
+  // Every kind and page (text only since KONZEPT E-46: no recording kind exists any more).
   const events: ScopeEvent[] = [];
-  for (const kinds of ['', '&kinds=session.terminal']) {
-    for (let after = 0; ;) {
-      const target = `/v1/scopes/${uuid(scope)}/events?after=${after}&limit=1000${kinds}`;
-      const page = (await user.request('GET', target)) as { events: ScopeEvent[]; next_after: number | null };
-      events.push(...page.events);
-      if (page.next_after === null) break;
-      after = page.next_after;
-    }
+  for (let after = 0; ;) {
+    const target = `/v1/scopes/${uuid(scope)}/events?after=${after}&limit=1000`;
+    const page = (await user.request('GET', target)) as { events: ScopeEvent[]; next_after: number | null };
+    events.push(...page.events);
+    if (page.next_after === null) break;
+    after = page.next_after;
   }
   const authors = await orchestrator.hubQuery<{ id: string; sig_pub: string }>(
     `SELECT e.id, encode(coalesce(d.sig_pub, u.sig_pub), 'hex') AS sig_pub FROM hub.event e

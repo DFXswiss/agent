@@ -1,5 +1,7 @@
 """Shared parts of the GitHub executors and pre-checks (05-runner.md section 12.1, 03-api.md section 9, ADR-015).
 
+- `client_of(context, body, label)`: the client of an opened body; its rate gate is the GitHub account's
+  (`quota_owner`, HOT-52), so every record of one account shares one quota.
 - `actor_client(context, operation)`: a client with the token of the operation's **acting user** - the person whose
   instruction started the turn (`credentials.acting`, the only place that decides it and opens the credential;
   HOT-14, ADR-070, replacing the task owner's credential of ADR-015) - decrypted from the credential cache only for
@@ -32,7 +34,7 @@ from typing import Any
 
 from agent_runner.credentials import acting, identities
 from agent_runner.credentials.cache import CredentialUnavailable, RecordRefused
-from agent_runner.github import reach
+from agent_runner.github import gitobj, reach
 from agent_runner.github.client import TOKEN_RE, GitHubClient, GitHubError, settings_for
 from agent_runner.operations.extensions import OperationContext, OperationFailed
 from agent_runner.operations.records import Operation
@@ -40,7 +42,8 @@ from agent_runner.orgs.db import session
 from agent_runner.sync.http import HubRefusal, HubTransportError
 
 URL_RE = re.compile(r"^https://[!-~]{1,2048}$")
-SHA_RE = re.compile(r"^[0-9a-f]{40}$")
+SHA_RE = gitobj.OID_RE
+"""A full object ID of a SHA-1 or a SHA-256 repository (`gitobj.OID_RE`, `contracts/ops/objects.json#/$defs/sha`)."""
 LOGIN_RE = re.compile(r"^[A-Za-z0-9-]{1,39}(\[bot\])?$")
 REPO_RE = re.compile(r"^[A-Za-z0-9-]{1,39}/[A-Za-z0-9._-]{1,100}$")
 TIME_RE = re.compile(
@@ -63,13 +66,23 @@ class NotConnected(Exception):
     """The acting user has no usable GitHub credential on this device."""
 
 
+def quota_owner(body: Mapping[str, Any], label: str) -> str:
+    """Whose rate gate a client uses (HOT-52): GitHub counts requests per account, so every record of one GitHub
+    account (`user_id`, the account ID the identity check of ADR-078 section 4 confirmed) shares one gate - a person's
+    own record and company records of the same account alike; a record without one keeps the gate of its owner."""
+    account = body.get("user_id")
+    if isinstance(account, int) and not isinstance(account, bool):
+        return f"account:{account}"
+    return label
+
+
 @asynccontextmanager
 async def client_of(context: Any, body: Mapping[str, Any], label: str) -> AsyncIterator[GitHubClient]:
     """A client with the token of an opened body (`NotConnected` without a usable token)."""
     token = body.get("token")
     if not isinstance(token, str) or not TOKEN_RE.fullmatch(token):
         raise NotConnected
-    client = settings_for(context).client(token, label)
+    client = settings_for(context).client(token, quota_owner(body, label))
     source = body.get("source")
     client.source = source if isinstance(source, str) else "device_flow"  # the kind of connection (`reach`, KOR-65)
     del token

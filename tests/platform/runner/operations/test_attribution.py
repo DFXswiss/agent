@@ -16,7 +16,7 @@ from agent_runner.orgs.keys import store_scope_key
 
 from ..credentials.identity_kit import IdentityHub, identity_body, operation_of, session_of
 from ..credentials.kit import ck, pid
-from ..reconcile.rig import Rig
+from ..reconcile.rig import Rig, standard_world
 from ..sessions.kit import ORG, OWNER
 from .kit import ok, run, setup
 
@@ -93,6 +93,23 @@ def test_a_subagent_may_only_get_an_identity_the_acting_human_may_use(rig: Rig) 
         kit_.hub.decisions.append({"state": "accepted", "child_session_id": pid("child2")})
         await kit_.run(sid, "subagent.request", SUBAGENT)
         assert "github_identity" not in kit_.hub.requests[-1]
+
+    run(rig, body, standard_world(private=False))  # a team organization: its company accounts may act (ADR-113)
+
+
+def test_a_subagent_gets_no_company_identity_in_a_private_organization(rig: Rig) -> None:
+    """ADR-113 section 1: a private organization acts with the person's own account only."""
+
+    async def body(env: Any) -> None:
+        hub = IdentityHub(env.hub).install()
+        async with session(env.pool) as conn:
+            await store_scope_key(conn, env.sync.storage_key, ("cred", ORG, 1), ck(ORG), source="wrap")
+        company = hub.add(identity_body(login="octo-org"), owner=ORG, kind="org")
+        kit_ = await setup(env, executors={"subagent.request": ok})
+        sid = await kit_.session()
+        op = await kit_.run(sid, "subagent.request", {**SUBAGENT, "github_identity": company})
+        assert op.answer is not None
+        assert (op.answer["status"], op.answer["error"]["code"]) == ("rejected", "identity_forbidden")
 
     run(rig, body)
 

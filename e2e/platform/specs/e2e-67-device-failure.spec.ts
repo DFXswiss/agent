@@ -252,7 +252,7 @@ test('@E2E-67 @R-14.6 @needs-vm @needs-workvm a session of a failed device conti
     const B = (await spawnRunner(orchestrator, { pool_size: 1 })).name;
     spawned.push(B);
     // test runs in fresh VMs on both devices (cold clones: no work VM pool)
-    await orchestrator.call('POST', '/runners/workvm', { slots: 2, max_per_task: 2, pool_size: 0 });
+    await orchestrator.call('POST', '/runners/workvm', { enable: true, pool_size: 0 });
     const deviceA = await platformRunner(orchestrator, A);
     const deviceB = await platformRunner(orchestrator, B);
 
@@ -274,7 +274,7 @@ test('@E2E-67 @R-14.6 @needs-vm @needs-workvm a session of a failed device conti
     await expectDevice(orchestrator, deviceB, { online: false });
     const [task] = await user.createTasks(org, wg, [WORK]);
     await navigate(page, `/o/${org}/t/${task!}`);
-    await openChat(page); // the chat is the second tab (KONZEPT E-43)
+    await openChat(page); // the chat is the third tab (ADR-105)
     await expectAnswerInChat(page, WORK_ANSWER);
     const [lost] = await sessionsOf(orchestrator, task!);
     expect(lost!.device_id).toBe(deviceA);
@@ -467,7 +467,7 @@ test('@E2E-67 @R-14.6 @needs-vm @needs-workvm a session of a failed device conti
     ]);
   } finally {
     for (const name of spawned) await removeRunner(orchestrator, name).catch(() => undefined);
-    await orchestrator.call('POST', '/runners/workvm', { slots: 0 }).catch(() => undefined);
+    await orchestrator.call('POST', '/runners/workvm', { enable: false }).catch(() => undefined);
     await orchestrator.setFailover(null, null).catch(() => undefined);
   }
   await closingChecks(orchestrator, true);
@@ -503,7 +503,7 @@ test('@E2E-67 @R-14.6 @needs-vm an organization whose only own device failed wai
 
     const [task] = await user.createTasks(org, wg, [SOLO_WORK]);
     await navigate(page, `/o/${org}/t/${task!}`);
-    await openChat(page); // the chat is the second tab (KONZEPT E-43)
+    await openChat(page); // the chat is the third tab (ADR-105)
     await expectAnswerInChat(page, SOLO_ANSWER);
     const [lost] = await sessionsOf(orchestrator, task!);
     expect(lost!.device_id).toBe(device);

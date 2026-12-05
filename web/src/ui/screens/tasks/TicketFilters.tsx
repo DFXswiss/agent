@@ -1,5 +1,5 @@
-// The ticket filters of both task lists (E-41, ADR-107 sections 2 and 7): the overview of the open tasks (the start
-// page's three groups, ADR-108), status, urgency, person and topic go to the hub (the list key,
+// The ticket filters of both task lists (E-41, ADR-107 sections 2 and 7): the situation of the open tasks (the start
+// page's tiles, HOT-53), status, urgency, person and topic go to the hub (the list key,
 // `core/tasks/filters.ts`); GitHub organisation and repository are sealed and filtered in the browser over the loaded
 // rows with the bounded scan of the title search (`scan.ts`).
 import { useId, useMemo } from 'react';
@@ -10,7 +10,7 @@ import { usePeopleOf, useTopicsOf } from './tickets';
 
 /** The chosen ticket filters ("" = any). */
 export interface TicketFilterValues {
-  /** `working`, `waiting`, `no_agent` or "". */
+  /** A situation of the open tasks (`answer`, `person`, `merge`, `decision`, `stuck`, `result`, `todo`, `working`) or "". */
   readonly overview: string;
   readonly status: string;
   readonly urgency: string;

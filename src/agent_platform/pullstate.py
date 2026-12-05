@@ -5,8 +5,9 @@
 `valid_response` is the tool's check of a device's `done` answer (`devicereq.response_body`): exactly the keys of the
 contract, 1 to 50 pull requests, each either found (`title`, `state` `open`/`closed`, `draft`, `merged`, `mergeable`
 true, false or null, `mergeable_state`, `head_ref`, `head_sha`, `head_repo` or null, `base_ref`, the `url`,
-`updated_at`; the limits of `web/src/core/requests/bodies.ts`) or not found with one of `NOT_FOUND_CODES`. Anything
-else is not shown as content.
+`updated_at`; the limits of `web/src/core/requests/bodies.ts`; optionally `migrations`, the migration check of HOT-54
+and ADR-504 section 6, `valid_migrations`) or not found with one of `NOT_FOUND_CODES`. Anything else is not shown as
+content.
 
 `merge_state` is what a person reads off the state: `merged`, `closed`, `checking` while GitHub has not computed
 `mergeable` yet (null: never "no conflict"), `conflict` for `mergeable: false` alone (`mergeable_state` is display
@@ -23,7 +24,8 @@ from typing import Any
 PULLS_MAX = 50
 REPO_RE = re.compile(r"[A-Za-z0-9-]{1,39}/[A-Za-z0-9._-]{1,100}")
 """`owner/name` as GitHub spells it (03-api.md section 9)."""
-SHA_RE = re.compile(r"[0-9a-f]{40}")
+SHA_RE = re.compile(r"[0-9a-f]{40}|[0-9a-f]{64}")
+"""A full object ID: 40 hex digits (SHA-1 repository) or 64 (SHA-256; `contracts/ops/objects.json#/$defs/sha`)."""
 REF_RE = re.compile(r"[!-~]{1,255}")
 MERGEABLE_STATE_RE = re.compile(r"[a-z_]{1,32}")
 URL_RE = re.compile(r"https://[!-~]{1,2040}|http://(127\.0\.0\.1|localhost)(:[0-9]{1,5})?(/[!-~]{0,2000})?")
@@ -52,6 +54,14 @@ FOUND_KEYS = frozenset(
 )
 MISSING_KEYS = frozenset({"repo", "number", "found", "code"})
 MERGE_STATES = ("merged", "closed", "checking", "conflict", "clean")
+MIGRATION_CODES = ("changed", "name", "taken", "duplicate", "gap", "requires")
+MIGRATION_KEYS = frozenset({"blocked", "findings", "added", "overlaps"})
+MIGRATION_LIST_MAX = 20
+SERIES_RE = re.compile(r"[a-z][a-z0-9_-]{0,31}")
+FILE_MAX = 255
+VERSION_MAX = 99_999_999_999_999
+"""The largest version: an ID of 14 digits (ADR-504 section 1); every number of four digits is below it."""
+FIRST_ID = 10_000_000_000_000
 
 
 def _number(value: object) -> bool:
@@ -62,10 +72,66 @@ def _match(value: object, pattern: re.Pattern[str], most: int = 2048) -> bool:
     return isinstance(value, str) and len(value) <= most and pattern.fullmatch(value) is not None
 
 
+def _version(value: object) -> bool:
+    return isinstance(value, int) and not isinstance(value, bool) and 0 <= value <= VERSION_MAX
+
+
+def _finding(item: object) -> bool:
+    if not isinstance(item, dict) or set(item) != {"series", "code", "file", "free"}:
+        return False
+    file, free = item["file"], item["free"]
+    return (
+        _match(item["series"], SERIES_RE)
+        and item["code"] in MIGRATION_CODES
+        and isinstance(file, str)
+        and 1 <= len(file) <= FILE_MAX
+        and (free is None or _number(free))
+    )
+
+
+def _added(item: object) -> bool:
+    """A new migration; `late` (optional) is the ID of its series on the base it applies after."""
+    if not isinstance(item, dict) or set(item) - {"late"} != {"series", "version"}:
+        return False
+    late = item.get("late", FIRST_ID)
+    return (
+        _match(item["series"], SERIES_RE)
+        and _version(item["version"])
+        and isinstance(late, int)
+        and not isinstance(late, bool)
+        and FIRST_ID <= late <= VERSION_MAX
+    )
+
+
+def _overlap(item: object) -> bool:
+    return (
+        isinstance(item, dict)
+        and set(item) == {"number", "series", "version"}
+        and _number(item["number"])
+        and _match(item["series"], SERIES_RE)
+        and _version(item["version"])
+    )
+
+
+def valid_migrations(value: object) -> bool:
+    """A `migration_check` of the contract (HOT-54)."""
+    if not isinstance(value, dict) or set(value) != MIGRATION_KEYS or not isinstance(value["blocked"], bool):
+        return False
+    return all(
+        isinstance(value[key], list) and len(value[key]) <= MIGRATION_LIST_MAX and all(map(check, value[key]))
+        for key, check in (("findings", _finding), ("added", _added), ("overlaps", _overlap))
+    )
+
+
 def _found(item: dict[str, Any]) -> bool:
     head_repo = item.get("head_repo")
+    keys = set(item)
+    if "migrations" in keys:
+        if not valid_migrations(item["migrations"]):
+            return False
+        keys.discard("migrations")
     return (
-        set(item) == FOUND_KEYS
+        keys == FOUND_KEYS
         and isinstance(item["title"], str)
         and len(item["title"]) <= TITLE_MAX
         and item["state"] in ("open", "closed")

@@ -155,7 +155,9 @@ def test_left_over_vms_fail_the_iteration(world: World) -> None:
 
 
 def test_node_prechecks_stop_the_iteration(world: World) -> None:
-    (world.agent / "contracts" / "VERSION").write_text("0" * 64 + "\n")
+    (world.agent / "contracts").unlink()
+    (world.agent / "contracts").mkdir()
+    (world.agent / "contracts" / "common.json").write_text("{}\n")
     with socket.socket() as busy:
         busy.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
         busy.bind(("127.0.0.1", config_of(world).port("control")))

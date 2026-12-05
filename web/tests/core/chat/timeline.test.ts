@@ -101,7 +101,7 @@ const sessions = (...rows: { row: SessionRow; transitions?: { seq: number; state
 const scope = (...entries: EventEntry[]) => ({ entries: new Map(entries.map((entry) => [entry.scopeSeq, entry])) });
 
 describe('timeline', () => {
-  it('orders the task events by time and seq, hides titles, agent names, terminal and non-deny hooks, keeps unverifiable rows', () => {
+  it('orders the task events by time and seq, hides titles, agent names, browser actions and non-deny hooks, keeps unverifiable rows', () => {
     const items = buildTimeline({
       task: task(),
       sessions: {},
@@ -111,14 +111,14 @@ describe('timeline', () => {
         event(3, 'session.output', { session: MAIN }),
         event(4, 'session.hook', { session: MAIN, body: { decision: 'allow' } }),
         event(5, 'session.hook', { session: MAIN, body: { decision: 'deny', tool: 'Bash' } }),
-        event(6, 'session.terminal', { session: MAIN }),
+        event(6, 'browser.action', { session: MAIN }),
         event(7, 'session.tool', { session: MAIN, ts: '2026-11-21T12:00:03.000Z' }),
         event(8, 'unverifiable', { status: 'unverifiable', session: MAIN }),
         event(9, 'prompt', { task: 'other' }),
         event(10, 'prompt', { status: 'pending' }),
         event(11, 'prompt', { status: 'locked' }),
         event(12, 'prompt', { status: 'unverifiable', task: 'other' }),
-        { ...event(13, 'x', { status: 'unverifiable' }), event: { header: { task: TASK, kind: 'session.terminal' } } },
+        { ...event(13, 'x', { status: 'unverifiable' }), event: { header: { task: TASK, kind: 'browser.action' } } },
         event(14, 'task.agent_name'),
       ),
     });
@@ -255,6 +255,29 @@ describe('timeline', () => {
     expect(items.filter((item) => item.kind === 'session.status').map((item) => item.key)).toEqual(['e2', 'e3']);
     expect(items.find((item) => item.key === 'e3')!.waiting!.operations).toHaveLength(2);
     expect(buildTimeline({ ...input, session: MAIN }).map((item) => item.key)).toEqual(['e2', 'e3']);
+  });
+
+  it('keeps every hook decision in the full view of the tab "Claude Code" (ADR-105 addendum)', () => {
+    const store = createStore();
+    putTasks(store, [task()]);
+    putEvents(store, WG, [
+      event(1, 'session.hook', { session: MAIN, body: { decision: 'allow' } }),
+      event(2, 'session.hook', { session: MAIN, body: { event: 'summary', decision: 'allow' } }),
+      event(3, 'session.hook', { session: MAIN, body: { decision: 'deny', tool: 'Bash' } }),
+    ]);
+    expect(selectTimeline(WG, TASK)(store.getState()).map((item) => item.key)).toEqual(['e3']);
+    const full = selectTimeline(WG, TASK, undefined, true);
+    expect(full(store.getState()).map((item) => item.key)).toEqual(['e1', 'e2', 'e3']);
+    expect(full(store.getState())).toBe(full(store.getState()));
+    // incremental: a new routine decision appears in the full view only
+    putEvents(store, WG, [event(4, 'session.hook', { session: MAIN, body: { decision: 'none' } })]);
+    expect(full(store.getState()).map((item) => item.key)).toEqual(['e1', 'e2', 'e3', 'e4']);
+    expect(selectTimeline(WG, TASK, MAIN, true)(store.getState()).map((item) => item.key)).toEqual([
+      'e1',
+      'e2',
+      'e3',
+      'e4',
+    ]);
   });
 
   it('selects and memoizes the timeline of a task in the store', () => {

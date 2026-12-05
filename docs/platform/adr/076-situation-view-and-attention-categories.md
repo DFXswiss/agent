@@ -1,6 +1,11 @@
 # ADR-076: The situation view – every task in one attention category the hub derives from metadata
 
 Status: Accepted (2026-11-24)
+Changed 2026-12-02 by [ADR-484](484-cloud-task-window.md): the local session of E-47 is removed, and with it the attention rule for a local main session (rule 4).
+
+- [KONZEPT](../KONZEPT.md): [§6](../KONZEPT.md#k-6), [§12](../KONZEPT.md#k-12), [Idee 31](../KONZEPT.md#k-idee-31), [Idee 32](../KONZEPT.md#k-idee-32)
+- Deviates from DESIGN.md: no
+- Summary: The situation view: every task has one attention record (needs decision, stuck, running, finished) that the hub derives from metadata it already holds; agents ask with `human.question` / `human.approval`; one notification per occasion
 
 ## Context
 - The concept makes autonomous work the main purpose: "Das Dashboard priorisiert Agentenstatus, Fortschritt,
@@ -33,9 +38,12 @@ Status: Accepted (2026-11-24)
 | Category | Group in the view | Reasons (plain words in the view) |
 |---|---|---|
 | `needs_decision` | "Needs your decision" (longest waiting first) | `question` "The agent has a question", `approval` "The agent asks for your approval", `connection_missing` "GitHub is not connected", `credit_empty` "The balance is used up", `device_missing` "No computer is assigned to this workgroup" |
-| `blocked` | "Stuck" (newest first) | `session_failed` "The agent stopped with an error", `guest_error` "The agent's computer had a problem", `device_unreachable` "The computer is not reachable", `model_access_missing` "No access to an AI model", `no_capacity` "All computers are busy", `operation_refused` "An action was refused", `limit_reached` "A limit of the platform was reached" (ADR-088) |
+| `blocked` | "Stuck" (newest first) | `session_failed` "The agent stopped with an error", `guest_error` "The agent's computer had a problem", `device_unreachable` "The computer is not reachable", `model_access_missing` "No access to an AI model", `no_capacity` "All computers are busy", `operation_refused` "An action was refused", `limit_reached` "A limit of the platform was reached" (ADR-088), `vm_set_aside` "The workgroup's computer would not start again – the operator was alerted" (HOT-34) |
 | `working` | "Running" (newest first) | the phase: `queued` "Waiting for a computer", `starting` "Starting", `working` "Working", `operation` "Running an action", `subagents` "Helpers are working" |
 | `done` | "Recently finished" (newest first) | `idle` "Finished – waiting for you to close or continue", `closed` "Closed" |
+
+Note (2026-12-02): the words a card shows for its state are those of 06-web.md section 4.0 "One state per card"
+("Result ready – waiting for you" for `idle`, …); the words of this table remain the reasons' plain words beside them.
 
 ### 2. Derivation (deterministic, first rule that applies)
 Inputs: the task row, its main session (newest of depth 0) with the end of its previous turn (its last `idle` before
@@ -48,7 +56,9 @@ session created after the end of its previous turn and decided after the last hu
 2. Task `failed` → by the main session's reason: `budget_exceeded`, `credit_exhausted` (KOR-31) → `needs_decision/credit_empty`; `unassigned` →
    `needs_decision/device_missing`; `model_access_unavailable` → `blocked/model_access_missing`; `device_offline`,
    `device_shutdown` → `blocked/device_unreachable`; `vm_start_failed`, `guest_unreachable`, `sandbox_failed` →
-   `blocked/guest_error`; `capacity_exhausted` → `blocked/no_capacity`; every other reason → `blocked/session_failed`
+   `blocked/guest_error`; `capacity_exhausted` → `blocked/no_capacity`; `vm_set_aside` → `blocked/vm_set_aside` (HOT-34: the
+   workgroup's VM would not start again and was set aside, the operator is alerted; "Try again" makes the replacement
+   again); every other reason → `blocked/session_failed`
    (ref: the session).
 3. The main session is not `working` (it ended its turn; the task may still be `working` because subagents run) and
    the newest operation of its last turn that matters is
@@ -66,7 +76,9 @@ session created after the end of its previous turn and decided after the last hu
    `needs_decision/device_missing`; `device_offline`, `placement_offline` → `blocked/device_unreachable`;
    `credit_exhausted` → `needs_decision/credit_empty`; `capacity_exhausted`, `wg_vm_limit`, `placement_full`,
    `keys_pending` (a key of an organization device is still on its way) → `working/queued`; without a known reason:
-   no active device assigned to the workgroup → `needs_decision/device_missing`, otherwise `working/queued`.
+   no active device assigned to the workgroup → `needs_decision/device_missing`, otherwise `working/queued`. (The
+   rule for a local main session of ADR-308, `working/starting` before all of these, is gone with the local session,
+   [ADR-484](484-cloud-task-window.md).)
 5. Task `starting` → `working/starting`. Task `working` → an operation of the task `accepted` or `executing` →
    `working/operation`; no session of depth 0 `working` but a subagent `working` → `working/subagents`; else
    `working/working`.

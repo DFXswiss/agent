@@ -3,6 +3,7 @@
 // passkey, then the screen loads again), hub unavailable and any other load error (catalog text, error code, "Try
 // again"). `LoadError` picks the page for an error code.
 import { Link } from 'react-router-dom';
+import { APP_START } from '../login/StartRedirect';
 import { useI18n } from '../../i18n';
 import { useRenewal } from '../../shell/RenewalNotice';
 import { ERROR_BUTTON, ERROR_LINK, ErrorLayout } from './ErrorLayout';
@@ -19,7 +20,7 @@ export function NotAvailable({ testId }: { readonly testId: string }) {
       title={t('error-pages.not-available.title')}
       body={t('error-pages.not-available.body')}
     >
-      <Link className={ERROR_LINK} to="/" data-testid="not-available.home">
+      <Link className={ERROR_LINK} to={APP_START} data-testid="not-available.home">
         {t('error-pages.home')}
       </Link>
     </ErrorLayout>

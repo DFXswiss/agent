@@ -2,6 +2,9 @@
 
 Status: Accepted (2026-11-21)
 
+- [KONZEPT](../KONZEPT.md): – (PROJECT.md)
+- Deviates from DESIGN.md: yes (procedural: line 5, §24.10, §25.21)
+
 ## Context
 - `PROJECT.md` decision 1: the platform is built in the existing repositories (`agent-core` for hub and web, `agent` for the runner) on integration branches; legacy code stays untouched until cutover.
 - `agent-core` today is a single-process hub (SQLite + PostgreSQL Team Record, GitHub OAuth, plaintext replica). `agent` is a CLI/daemon with a local PostgreSQL store. Both are governed by `agent/DESIGN.md`, which refuses several core ideas of KONZEPT (see ADR-002, 003, 004, 016).

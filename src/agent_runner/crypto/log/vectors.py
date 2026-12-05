@@ -474,11 +474,45 @@ def orgwide_builder() -> LogBuilder:
 ORGWIDE_COUNT = 15
 
 
+def platform_join_builder() -> LogBuilder:
+    """A platform device joins the organization by itself (ADR-471, E-50): `device_assign_org` signed by the device
+    with the key of its certification; it reads every workgroup, also a later one, until an admin takes it out (it
+    stays a principal); it then joins again by itself (as after the org lost and regained platform access); an admin
+    takes it out once more and assigns it by an own entry, which ends its own join for good: taken out again, it stays
+    out."""
+    log = LogBuilder()
+    log.genesis()  # 0
+    log.add("wg_create", "alice", wg=W1, epoch=1)  # 1
+    log.add("device_assign_org", "pdev", device=pid("pdev"), platform_seq=PDEV_SEQ)  # 2 (by itself)
+    log.add("wg_create", "alice", wg=W2, epoch=1)  # 3 (the platform device reads it as well)
+    log.add("device_unassign_org", "alice", device=pid("pdev"))  # 4 (an admin takes it out)
+    log.add("rotate", "alice", scope="org", scope_id=ORG, epoch=2)  # 5
+    log.add("rotate", "alice", scope="wg", scope_id=W0, epoch=2)  # 6
+    log.add("rotate", "alice", scope="wg", scope_id=W1, epoch=2)  # 7
+    log.add("rotate", "alice", scope="wg", scope_id=W2, epoch=2)  # 8
+    log.add("device_assign_org", "pdev", device=pid("pdev"), platform_seq=PDEV_SEQ)  # 9 (by itself again)
+    log.add("device_unassign_org", "alice", device=pid("pdev"))  # 10 (an admin takes it out once more)
+    log.add("device_assign_org", "alice", device=pid("pdev"), platform_seq=PDEV_SEQ)  # 11 (an admin assigns it)
+    log.add("device_unassign_org", "alice", device=pid("pdev"))  # 12 (and takes it out: it stays out)
+    log.add("rotate", "alice", scope="org", scope_id=ORG, epoch=3)  # 13
+    log.add("rotate", "alice", scope="wg", scope_id=W0, epoch=3)  # 14
+    log.add("rotate", "alice", scope="wg", scope_id=W1, epoch=3)  # 15
+    log.add("rotate", "alice", scope="wg", scope_id=W2, epoch=3)  # 16
+    return log
+
+
+PLATFORM_JOIN_COUNT = 17
+SELF_JOINED_COUNT = 10
+"""The platform-join log after the device joined again by itself: it serves the org only by its own join."""
+REMOVABLE_COUNT = 9
+"""The platform-join log while the device that joined by itself is a principal without an assignment."""
+
+
 def agents_builder() -> LogBuilder:
     """A log with agents (ADR-082): alice creates the org through her agent `bot`, which then works with her admin
     rights; bob accepts through his agent `bot2`; carol adds `bot3` herself, removes it, and `bot4` adds itself with
     the next generation; bob's `bot5` replaces `bot2`; bob is removed (with `bot5`) and rejoins through `bot5`; `bot4`
-    leaves and the pending rotations are done."""
+    leaves and the pending rotations are done; bob confirms the org (`trust`, ADR-082 section 9.1 as amended)."""
     log = LogBuilder()
     log.genesis(agent="bot")  # 0 (signed by bot, adds bot gen 1)
     log.add("wg_create", "bot", wg=W1, epoch=1)  # 1 (alice gets write on W1)
@@ -500,10 +534,11 @@ def agents_builder() -> LogBuilder:
     log.add("remove", "bot4", subject=pid("bot4"))  # 17 (the agent leaves: rotation pending)
     log.add("rotate", "alice", scope="org", scope_id=ORG, epoch=2)  # 18
     log.add("rotate", "alice", scope="wg", scope_id=W0, epoch=2)  # 19
+    log.add("trust", "bob", subject=pid("bob"))  # 20 (bob confirms the org himself)
     return log
 
 
-AGENTS_COUNT = 20
+AGENTS_COUNT = 21
 ORG_B = pid("org/b")
 WB = pid("wg/b")
 
@@ -616,6 +651,7 @@ class Context:
                 session_device=a.get("session_device"),
                 excluded=a.get("excluded", []),
                 support=self.roster(a),
+                session_starter=a.get("session_starter"),
             ),
             "check_replay": lambda a: events.check_replay(a["stored"], a["incoming"]),
         }
@@ -734,6 +770,7 @@ def build_log() -> Json:
     recert = recertified_builder()
     admit = admit_builder()
     orgwide = orgwide_builder()
+    joined = platform_join_builder()
     agents = agents_builder()
     ctx = Context(
         {
@@ -742,6 +779,7 @@ def build_log() -> Json:
             "platform_recertified": recert.entries,
             "admit": admit.entries,
             "orgwide": orgwide.entries,
+            "platform_join": joined.entries,
             "agents": agents.entries,
             "support": support_builder().entries,
         }
@@ -1148,6 +1186,7 @@ def build_log() -> Json:
         ),
         neg("L10_lh_beyond_head", "require_lh", _main_args(27, lh=27), "log_fork"),
         *_admit_negatives(ctx, admit),
+        *_platform_join_negatives(ctx, joined),
     ]
     agents_valid, agents_invalid = _agent_log_part(ctx, agents)
     invalid += agents_invalid
@@ -1166,6 +1205,7 @@ def build_log() -> Json:
             "platform_recertified": recert.entries,
             "admit": admit.entries,
             "orgwide": orgwide.entries,
+            "platform_join": joined.entries,
             "agents": agents.entries,
             "support": support_builder().entries,
         },
@@ -1177,6 +1217,20 @@ def build_log() -> Json:
                 "excluded": sorted(
                     platform.verify_platform_log(recert.entries, sig_pk("root")).state.excluded(verified.state)
                 ),
+            },
+            # ADR-471: a device that joined by itself counts while the org has platform access (granted at platform
+            # seq 5) and is excluded once the platform state gives it none (`granted: false` at seq 10); an admin's own
+            # assignment afterwards makes it count again
+            {"platform": _platform_ref(10), "log": _ref("platform_join", SELF_JOINED_COUNT), "excluded": []},
+            {
+                "platform": _platform_ref(PLATFORM_COUNT),
+                "log": _ref("platform_join", SELF_JOINED_COUNT),
+                "excluded": [pid("pdev")],
+            },
+            {
+                "platform": _platform_ref(PLATFORM_COUNT),
+                "log": _ref("platform_join", PLATFORM_JOIN_COUNT),
+                "excluded": [],
             },
         ],
         "valid": {
@@ -1197,6 +1251,7 @@ def build_log() -> Json:
         ],
         "lh": {"log": _ref("main", 27), "needs_refresh": [{"lh": 26, "refresh": False}, {"lh": 27, "refresh": True}]},
         "orgwide": _orgwide_valid(orgwide, plat),
+        "platform_join": _platform_join_valid(joined, plat),
         "agents_valid": agents_valid,
         "support_valid": support_valid,
         "invalid": invalid,
@@ -1610,6 +1665,92 @@ def _orgwide_valid(orgwide: LogBuilder, plat: PlatformBuilder) -> Json:
         "projections": [s.projection() for s in verified.states],
         "device_wgs": [{device: s.device_wgs(device) for device in devices} for s in verified.states],
     }
+
+
+def _join_args(count: int, **extra: object) -> Json:
+    return {"log": _ref("platform_join", count), "founder": sig_pk("alice"), "platform": _platform_ref(), **extra}
+
+
+def _platform_join_valid(joined: LogBuilder, plat: PlatformBuilder) -> Json:
+    """States of the log in which a platform device joins by itself (ADR-471): projections and, per state, the
+    workgroups the device is assigned to."""
+    verified = verify.verify_log(
+        joined.entries, sig_pk("alice"), platform=platform.verify_platform_log(plat.entries, sig_pk("root")).state
+    )
+    return {
+        "log": _ref("platform_join", PLATFORM_JOIN_COUNT),
+        "platform": _platform_ref(),
+        "heads": [{"seq": s.seq, "hash": s.head} for s in verified.states],
+        "projections": [s.projection() for s in verified.states],
+        "device_wgs": [{pid("pdev"): s.device_wgs(pid("pdev"))} for s in verified.states],
+    }
+
+
+def _platform_join_negatives(ctx: Context, joined: LogBuilder) -> list[Json]:
+    """log.json, ADR-471: a platform device joining by itself needs the key of its own certification, at the hub
+    platform access and a valid certification; it never joins by itself while it is assigned, after an admin's
+    `remove` or after an admin's own assignment."""
+    neg = ctx.negative
+
+    def broken(seq: int, build: Callable[[LogBuilder], object], **extra: object) -> Json:
+        prefix = LogBuilder(ORG, joined.entries[:seq])
+        build(prefix)
+        return _join_args(seq, entries=prefix.entries[seq:], **extra)
+
+    def join(signer: str = "pdev", **fields: object) -> Callable[[LogBuilder], object]:
+        body = {"device": pid("pdev"), "platform_seq": PDEV_SEQ, **fields}
+        return lambda b: b.add("device_assign_org", "pdev", signer=signer, **body)
+
+    def hub(seq: int, entry: Json, **extra: object) -> Json:
+        return {**_join_args(seq), "append": [entry], "now": ts(30), **extra}
+
+    qdev = LogBuilder(ORG, joined.entries[:2])
+    qdev_join = qdev.add("device_assign_org", "qdev", device=pid("qdev"), platform_seq=QDEV_SEQ)
+    without_state = broken(2, join())
+    del without_state["platform"]
+    return [
+        neg("platform_join_wrong_key", "verify_log", broken(2, join(signer="hub")), "log_signature"),
+        neg(
+            "platform_join_other_certification",
+            "verify_log",
+            broken(2, join(platform_seq=QDEV_SEQ)),
+            "log_signature",
+        ),
+        neg(
+            "platform_join_without_platform_seq",
+            "verify_log",
+            broken(2, lambda b: b.add("device_assign_org", "pdev", device=pid("pdev"))),
+            "log_signature",
+        ),
+        neg("platform_join_without_platform_state", "verify_log", without_state, "log_signature"),
+        neg("platform_join_while_assigned", "verify_log", broken(SELF_JOINED_COUNT, join()), "log_rights"),
+        neg(
+            "platform_join_after_admin_removed_it",
+            "verify_log",
+            broken(REMOVABLE_COUNT, lambda b: (b.add("remove", "alice", subject=pid("pdev")), join()(b))),
+            "log_rights",
+        ),
+        neg("platform_join_after_admin_assignment", "verify_log", broken(PLATFORM_JOIN_COUNT, join()), "log_rights"),
+        # joining again under a new certification of the same device (its old key compromised) would make the old key
+        # valid again: only the certification it joined with
+        neg(
+            "platform_join_again_under_another_certification",
+            "verify_log",
+            broken(
+                REMOVABLE_COUNT,
+                join(signer="pdev-new", platform_seq=PDEV_RECERT_SEQ),
+                platform=_platform_ref(len(recertified_builder().entries), "platform_recertified"),
+            ),
+            "log_rights",
+        ),
+        neg("platform_join_without_platform_access", "append_log", hub(2, joined.entries[2]), "log_rights"),
+        neg(
+            "platform_join_decertified",
+            "append_log",
+            hub(2, qdev_join, platform_access=True),
+            "log_rights",
+        ),
+    ]
 
 
 # --- platform-log.json ---
@@ -2620,6 +2761,12 @@ def build_wraps() -> Json:
             "agents": agents.entries,
             "agents_other_org": other.entries,
             "edge_agent": agent_section.pop("edge_agent"),
+            "agents_self_added": agent_section.pop("agents_self_added"),
+            "agents_repaired": agent_section.pop("agents_repaired"),
+            "agents_trusted": agent_section.pop("agents_trusted"),
+            "agents_join_revoked": agent_section.pop("agents_join_revoked"),
+            "agents_trust_kept": agent_section.pop("agents_trust_kept"),
+            "agents_other_org_gen3": agent_section.pop("agents_other_org_gen3"),
             **{name: log.entries for name, log in revocation_logs.items()},
             "support": support_builder().entries,
         },
@@ -2649,11 +2796,52 @@ def build_wraps() -> Json:
     }
 
 
+def _confirmation_logs(ctx: Context, agents: LogBuilder) -> list[tuple[str, int, LogBuilder]]:
+    """The logs of the explicit confirmation (ADR-082 section 9.1 as amended), each `(name, length, builder)`, also kept
+    in `ctx.logs`."""
+    # the org `bot` joined for alice after `bot6` superseded it (section 9.1 as amended): neither the successor adding
+    # itself nor alice's re-pair batch confirms that membership; only her explicit `trust` does
+    self_added = agents.copy()
+    self_added.agent_add("bot6", "bot6", "alice", 2)  # 20
+    repaired = agents.copy()
+    repaired.agent_add("alice", "bot6", "alice", 2)  # 20
+    trusted = self_added.copy()
+    trusted.add("trust", "bot6", subject=pid("alice"))  # 21, by her current agent for her
+    # ...until the confirming agent `bot6` is superseded as well (`bot7` of generation 3 in the other org)
+    third = other_org_builder()
+    third.agent_add("alice", "bot7", "alice", 3)  # 2
+    # alice removed `bot` herself (the clean-up), added `bot6` and then confirmed the org: the removal blocks nothing
+    revoked_join = agents.copy()
+    revoked_join.add("remove", "alice", subject=pid("bot"))  # 20
+    revoked_join.agent_add("alice", "bot6", "alice", 2)  # 21
+    revoked_join.add("trust", "alice", subject=pid("alice"))  # 22
+    # alice confirmed the org herself; `bot`, superseded elsewhere but still active here, signs `trust` as well: her own
+    # confirmation stays, so the device stays a reader
+    kept = agents.copy()
+    kept.add("trust", "alice", subject=pid("alice"))  # 20
+    kept.add("trust", "bot", subject=pid("alice"))  # 21
+    found = [
+        ("agents_self_added", AGENTS_COUNT + 1, self_added),
+        ("agents_repaired", AGENTS_COUNT + 1, repaired),
+        ("agents_trusted", AGENTS_COUNT + 2, trusted),
+        ("agents_other_org_gen3", 3, third),
+        ("agents_join_revoked", AGENTS_COUNT + 3, revoked_join),
+        ("agents_trust_kept", AGENTS_COUNT + 2, kept),
+    ]
+    for name, _count, builder in found:
+        ctx.logs[name] = builder.entries
+    return found
+
+
 def _agent_wraps_part(ctx: Context, agents: LogBuilder, edge: LogBuilder) -> tuple[Json, list[Json]]:
     """log-wraps.json, ADR-082: wraps to and by agents, credential readers over two logs, catch-up of agents."""
     founder = sig_pk("alice")
     agents_ref = {"log": _ref("agents", AGENTS_COUNT), "founder": founder}
     other_ref = {"log": _ref("agents_other_org", 2), "founder": founder}
+    confirmation = _confirmation_logs(ctx, agents)
+    self_added_ref, repaired_ref, trusted_ref, third_ref, revoked_join_ref, kept_ref = (
+        {"log": _ref(name, count), "founder": founder} for name, count, _builder in confirmation
+    )
 
     def args(wrapper: str, scope: str, scope_id: str, epoch: int, recipient: str, **extra: object) -> Json:
         wrapped = make_wrap(wrapper, scope, scope_id, epoch, recipient)
@@ -2677,6 +2865,9 @@ def _agent_wraps_part(ctx: Context, agents: LogBuilder, edge: LogBuilder) -> tup
         ("cred_owner_for_its_agent", cred("alice", "bot", [agents_ref])),
         ("cred_agent_for_device", cred("bot", "device", [agents_ref])),
         ("cred_superseding_agent", cred("alice", "bot6", [agents_ref, other_ref])),
+        ("cred_device_of_org_the_user_confirmed", cred("alice", "device", [trusted_ref, other_ref])),
+        ("cred_device_of_org_confirmed_after_the_clean_up", cred("alice", "device", [revoked_join_ref, other_ref])),
+        ("cred_device_kept_when_the_old_agent_signs_trust", cred("alice", "device", [kept_ref, other_ref])),
     ):
         ctx.run("check_cred_wrap", case)
         cred_valid.append({"name": name, "args": case})
@@ -2710,6 +2901,24 @@ def _agent_wraps_part(ctx: Context, agents: LogBuilder, edge: LogBuilder) -> tup
             "wrap_unauthorized",
         ),
         neg(
+            "cred_no_consent_after_the_successor_adds_itself",
+            "check_cred_wrap",
+            cred("alice", "device", [self_added_ref, other_ref]),
+            "wrap_unauthorized",
+        ),
+        neg(
+            "cred_no_consent_after_the_re_pair_batch",
+            "check_cred_wrap",
+            cred("alice", "device", [repaired_ref, other_ref]),
+            "wrap_unauthorized",
+        ),
+        neg(
+            "cred_no_consent_once_the_confirming_agent_is_superseded",
+            "check_cred_wrap",
+            cred("alice", "device", [trusted_ref, third_ref]),
+            "wrap_unauthorized",
+        ),
+        neg(
             "cred_left_agent_is_no_reader",
             "check_cred_wrap",
             {**cred("carol", "bot4", [agents_ref]), "wrap": make_wrap("carol", "cred", pid("carol"), 1, "bot4")},
@@ -2721,6 +2930,12 @@ def _agent_wraps_part(ctx: Context, agents: LogBuilder, edge: LogBuilder) -> tup
         for logs, owner in (
             ([agents_ref], "alice"),
             ([agents_ref, other_ref], "alice"),
+            ([self_added_ref, other_ref], "alice"),
+            ([repaired_ref, other_ref], "alice"),
+            ([trusted_ref, other_ref], "alice"),
+            ([trusted_ref, third_ref], "alice"),
+            ([revoked_join_ref, other_ref], "alice"),
+            ([kept_ref, other_ref], "alice"),
             ([agents_ref], "bob"),
             ([agents_ref], "carol"),
         )
@@ -2788,6 +3003,7 @@ def _agent_wraps_part(ctx: Context, agents: LogBuilder, edge: LogBuilder) -> tup
             ],
         },
         "edge_agent": edge_agent.entries,
+        **{name: builder.entries for name, _count, builder in confirmation},
     }
     return section, invalid
 
@@ -2920,6 +3136,11 @@ def build_events() -> Json:
             "alice", "member.name", "org", ORG, 3, lh=26, label="member-name-inv", ref=secrets("bob").invite_id
         ),
         "settings": ev("alice", "settings.workgroup", "wg", W1, 2, lh=26, label="settings", wg=W1),
+        # the text log of a local session, by the person who started it (ADR-308 second revision): readers check the
+        # write right, the hub also that the author started the session (`session_starter`, E7)
+        "local_output": ev(
+            "alice", "session.output", "wg", W1, 2, lh=26, label="local-output", wg=W1, task=TASK, session=SESSION
+        ),
     }
     valid = []
     for name, sealed in reader_cases.items():
@@ -2938,6 +3159,10 @@ def build_events() -> Json:
         ),
         ("settings", _main_args(full, event=reader_cases["settings"], now=now)),
         ("grace_previous_epoch", _main_args(full, event=grace_event, now=ts(23), rotated_at=ts(18))),
+        (
+            "local_output",
+            _main_args(full, event=reader_cases["local_output"], now=now, session_starter=pid("alice")),
+        ),
     ):
         ctx.run("check_event_hub", args)
         hub_valid.append({"name": name, "args": args})
@@ -2980,18 +3205,18 @@ def build_events() -> Json:
             "kind_not_allowed",
         ),
         neg(
-            "E3_output_by_user",
+            "E3_hook_by_user",
             "check_event",
             _main_args(
                 full,
                 event=ev(
                     "alice",
-                    "session.output",
+                    "session.hook",
                     "wg",
                     W1,
                     2,
                     lh=26,
-                    label="user-output",
+                    label="user-hook",
                     wg=W1,
                     task=TASK,
                     session=SESSION,
@@ -3178,6 +3403,18 @@ def build_events() -> Json:
             "author_not_writer",
         ),
         neg(
+            "hub_E7_local_session_of_another_starter",
+            "check_event_hub",
+            _main_args(full, event=reader_cases["local_output"], now=now, session_starter=pid("bob")),
+            "author_not_writer",
+        ),
+        neg(
+            "hub_E7_session_not_local",
+            "check_event_hub",
+            _main_args(full, event=reader_cases["local_output"], now=now),
+            "author_not_writer",
+        ),
+        neg(
             "E9_same_id_other_bytes",
             "check_replay",
             {
@@ -3257,12 +3494,12 @@ def _agent_events_part(ctx: Context) -> tuple[Json, list[Json]]:
             "author_not_writer",
         ),
         neg(
-            "agent_writes_session_output",
+            "agent_writes_session_hook",
             "check_event",
             _agents_args(
                 AGENTS_COUNT,
                 event=ev(
-                    "bot", "session.output", "wg", W1, 2, lh=8, label="agent-output", wg=W1, task=TASK, session=SESSION
+                    "bot", "session.hook", "wg", W1, 2, lh=8, label="agent-hook", wg=W1, task=TASK, session=SESSION
                 ),
             ),
             "kind_not_allowed",

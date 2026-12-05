@@ -13,7 +13,7 @@ import { orgEntry } from '../../src/core/store/slices/orgs';
 import { setActiveOrg } from '../../src/core/store/slices/session';
 import { type TaskRow } from '../../src/core/store/slices/tasks';
 import { PromptAttachments, dataUrl } from '../../src/ui/attachments/PromptAttachments';
-import { sizeText } from '../../src/ui/composer/Attachments';
+import { filesOf, sizeText } from '../../src/ui/composer/Attachments';
 import { Composer } from '../../src/ui/composer/Composer';
 import { ChatComposer } from '../../src/ui/task-tabs/chat/ChatComposer';
 import { taskRow, type TaskWorld, taskWorld } from '../core/tasks/world';
@@ -127,16 +127,19 @@ describe('composer', () => {
       return created(t, body);
     });
     fireEvent.change(screen.getByTestId('composer.prompt'), { target: { value: 'Look' } });
-    await choose('composer.attach.input', [file('a.txt', [1, 2, 3])]);
+    await choose('composer.attach.input', [file('a.txt', [1, 2, 3]), file('b.txt', [4])]);
     fireEvent.click(screen.getByTestId('composer.send'));
     await waitFor(() => expect(screen.getByTestId('composer.error')).toHaveAttribute('data-code', 'unavailable'));
-    expect(objects).toHaveLength(1);
+    expect(objects).toHaveLength(2);
     const methods = t.client.calls.filter((call) => call.method !== 'GET').map((call) => call.method);
-    expect(methods).toEqual(['PUT', 'POST', 'POST']);
-    expect(screen.getByTestId('composer.attachments.item')).toHaveAttribute('data-uploaded', 'true');
+    expect(methods).toEqual(['PUT', 'POST', 'PUT', 'POST', 'POST']);
+    // each file is marked uploaded on its own, the other entries stay as they are
+    for (const item of screen.getAllByTestId('composer.attachments.item')) {
+      expect(item).toHaveAttribute('data-uploaded', 'true');
+    }
     fireEvent.click(screen.getByTestId('composer.send'));
     await waitFor(() => expect(router.router.state.location.pathname).toMatch(/\/t\//));
-    expect(objects).toHaveLength(1);
+    expect(objects).toHaveLength(2);
     const [first, second] = t.client.of('POST /v1/tasks');
     expect(JSON.stringify(first!.body)).toBe(JSON.stringify(second!.body));
   });
@@ -296,7 +299,8 @@ describe('chat', () => {
     expect(screen.queryByTestId('chat.attachments')).toBeNull();
   });
 
-  it('formats sizes and picture addresses', () => {
+  it('formats sizes and picture addresses, and finds no files without a transfer', () => {
+    expect(filesOf(null)).toEqual([]);
     expect(sizeText(10, 'en')).toBe('10 B');
     expect(sizeText(5 * 1024 * 1024, 'de')).toBe('5 MB');
     expect(dataUrl('image/gif', new Uint8Array([71, 73, 70]))).toBe('data:image/gif;base64,R0lG');

@@ -2,7 +2,10 @@
 
 - `event.appended` (events) of a `whiteboard.entry` with `notify` 1: the `notification` frames of the rows the storing
   transaction wrote and the `ping` hints to the devices of the pinged sessions;
-- `task.state` (sessions): `task.idle` / `task.failed` to the owner;
+- `event.appended` of a task-level `whiteboard.entry`: the `notification` frames of the `task.reply` rows the storing
+  transaction wrote (with `notify` 0) and the `ping` hint to the device of the session that captured the task with
+  `person.request` (ADR-351);
+- `task.state` (sessions): `task.idle` / `task.failed` to the owner; `closed`: `task.reply` (ADR-351);
 - `task.attention` (attention, KOR-39): `task.attention` to the owner; `operator.request` to the operators and
   `device.needed` to the admins (ADR-079);
 - `invite.accepted` (invites): `invite.accepted` to the inviting admin;
@@ -95,15 +98,43 @@ def _rows(produce: Callable[[Any, Any], list[rules.Notification]]) -> Work:
     return work
 
 
+def _reply(ref: str, rows_of: Callable[[Any], list[rules.Notification]]) -> Work:
+    """The `task.reply` rows of `rows_of` and the hints to the session that captured the task (ADR-351)."""
+
+    def work(context: Any) -> None:
+        with transaction(context.pool) as connection:
+            rows = rows_of(connection)
+            hints = pings.asker_hints(connection, ref)
+        rules.publish_rows(rows)
+        for device, body in hints:
+            hint(device, "ping", body)
+
+    return work
+
+
 def on_event(_name: str, ids: Mapping[str, Any]) -> None:
-    """`event.appended`: the live part of a notified whiteboard entry."""
-    if ids["kind"] == rules.WHITEBOARD and ids["notify"] == 1:
+    """`event.appended`: the live part of a notified whiteboard entry, and of the `task.reply` rows and the asking
+    session's ping of a task-level entry (ADR-351)."""
+    if ids["kind"] != rules.WHITEBOARD:
+        return
+    if ids["notify"] == 1:
         _queue(_whiteboard(UUID(ids["ref"]), ids["event_id"]))
+    if "task_id" in ids:
+        entry, broadcast = UUID(ids["ref"]), ids["notify"] == 1
+
+        def rows_of(connection: Any) -> list[rules.Notification]:
+            return [] if broadcast else rules.reply_rows(connection, entry)
+
+        _queue(_reply(str(entry), rows_of))
 
 
 def on_task_state(_name: str, ids: Mapping[str, Any]) -> None:
-    """`task.state` (`task_id`, `state`)."""
+    """`task.state` (`task_id`, `state`); `closed`: `task.reply` of a task assigned to another person and the asking
+    session's ping (ADR-351)."""
     task, state = ids["task_id"], ids["state"]
+    if state == "closed":
+        _queue(_reply(str(task), lambda connection: rules.closed_rule(connection, task)))
+        return
     _queue(_rows(lambda connection, _now: rules.task_rule(connection, task, state)))
 
 

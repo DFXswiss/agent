@@ -245,6 +245,8 @@ def append(
             (seq, canonical(stored).decode("ascii"), entry_hash(stored), body["type"], _subject(body), now),
         )
         projection.apply(connection, body, seq, now)
+        if body["type"] in ("org_platform_access", "platform_policy"):
+            projection.mark_lost_access(connection)
         if body["type"] == "device_decertify":
             projection.mark_rotation_pending(connection, cast(str, body["device"]))
             decertified.append(cast(str, body["device"]))

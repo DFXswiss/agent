@@ -46,7 +46,7 @@ import psycopg
 from agent_hub.crypto.ids import uuid7
 from agent_hub.scheduler import load, settings
 from agent_hub.scheduler.core import CAPACITY_EXHAUSTED, Decision, NoPlacement
-from agent_hub.sessions import prompts
+from agent_hub.sessions import failover, prompts
 from agent_hub.sessions.effects import Effects
 from agent_hub.sessions.lifecycle import create_main_session
 from agent_hub.sessions.taskstate import HUB, TaskRow
@@ -114,13 +114,11 @@ def planned(connection: Connection, task: TaskRow, session_id: UUID, now: dateti
         return None
     created: datetime = newest[0][1]
     at = max(now, refused.pending[-1].received_at + prompts.TICK, created + prompts.TICK)
-    marks = cast(
-        tuple[UUID | None, UUID | None],
-        connection.execute(
-            "SELECT failover_of, restore_object FROM hub.session WHERE id = %s", (session_id,)
-        ).fetchone(),
+    return Attempt(
+        created=at,
+        triggered_by=prompts.first_author(connection, refused.pending),
+        failover=failover.marks(connection, session_id),
     )
-    return Attempt(created=at, triggered_by=prompts.first_author(refused.pending), failover=(marks[0], marks[1]))
 
 
 def start(connection: Connection, task: TaskRow, attempt: Attempt, effects: Effects, reason: str = REASON) -> TaskRow:

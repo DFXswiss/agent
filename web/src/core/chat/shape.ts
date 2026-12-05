@@ -76,6 +76,50 @@ const LOG_REF_SHAPE: Readonly<Record<keyof LogRef, Check>> = {
 /** A `log_ref` value: null or the object reference. */
 export const logRef: Check = (value) => value === null || matches(value, LOG_REF_SHAPE);
 
+/** `workvm_need` of `contracts/ops/objects.json`: what the resource declarations of a job's scripts ask for (ADR-390). */
+export interface WorkvmNeed {
+  readonly cpus: number;
+  readonly memory_mib: number;
+  readonly disk_gib: number | null;
+  /** Each declaration as `path:line`. */
+  readonly sources: readonly string[];
+}
+
+export const WORKVM_SIZES = ['standard', 'large', 'xlarge'] as const;
+export type WorkvmSize = (typeof WORKVM_SIZES)[number];
+export const RESOURCE_REASONS = ['declared', 'not_declared', 'enlarged'] as const;
+export type ResourceReason = (typeof RESOURCE_REASONS)[number];
+
+/** `workvm_resources`: the size a job got and why (ADR-390). */
+export interface WorkvmResources {
+  readonly declared: WorkvmNeed | null;
+  readonly size: WorkvmSize;
+  readonly reason: ResourceReason;
+  readonly message: string;
+}
+
+/** `path:line` without control characters, at most 4200 code points. */
+const source: Check = (value) =>
+  typeof value === 'string' &&
+  /^.+:[0-9]+$/su.test(value) &&
+  [...value].length <= 4200 &&
+  [...value].every((char) => char.codePointAt(0)! >= 0x20);
+const NEED_SHAPE: Readonly<Record<keyof WorkvmNeed, Check>> = {
+  cpus: integer(1, 256),
+  memory_mib: integer(1, 4194304),
+  disk_gib: nullable(integer(1, 65536)),
+  sources: (value) => Array.isArray(value) && value.length >= 1 && value.length <= 16 && value.every(source),
+};
+const RESOURCES_SHAPE: Readonly<Record<keyof WorkvmResources, Check>> = {
+  declared: (value) => value === null || matches(value, NEED_SHAPE),
+  size: oneOf(...WORKVM_SIZES),
+  reason: oneOf(...RESOURCE_REASONS),
+  message: (value) => typeof value === 'string' && /^[ -~]{1,1024}$/.test(value),
+};
+
+/** A `workvm_resources` value (the optional `resources` of a `workvm.run` or `test.run` body). */
+export const resources: Check = (value) => matches(value, RESOURCES_SHAPE);
+
 /** The scope's entries in scope order. */
 export const sortedEntries = (scope: ScopeEvents | undefined) =>
   [...(scope?.entries.values() ?? [])].sort((a, b) => a.scopeSeq - b.scopeSeq);

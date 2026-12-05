@@ -8,7 +8,11 @@
   verified prompt event (`verify.check_route`) and recorded as a `prompt_delivery` row (`queue.route`). A prompt the
   device has not pulled yet triggers one inbox pull; when the scope's cursor passed its `scope_seq` and it is still
   missing, the inbox refused it, and so is the routing (`prompt_unverified`). The hub's `delivered_prompt_event_ids`
-  are adopted first (`queue.adopt_delivered`): after a store wipe they are never delivered again.
+  are adopted first (`queue.adopt_delivered`): after a store wipe they are never delivered again. A routing that
+  cannot take effect yet is never silent (a session waiting in `prompt_delivering` for it must have a reason in the
+  log): `route_elsewhere` (the row stays with another session - `holder`, `holder_state`, `row_state`) and
+  `route_waiting` (the event is not pulled yet: its scope's `cursor` is below `seq`), each once per prompt, session
+  and daemon; the routing comes again with every reconcile (30 s) and takes effect as soon as it can.
 - **Order** (`advance`): per session one lock and strictly the `scope_seq` order of the open rows; the next prompt
   waits until the previous one is accepted or ended (`refused`/`failed`). A head prompt waits up to `HOLD_S` for an
   earlier stored prompt of its task that is not routed yet (a lost hint), so it is not overtaken. A routed prompt
@@ -29,8 +33,19 @@
 - **Hand-over by session state**:
   * `idle`, `prompt_delivering` (a start without initial prompt): write-ahead `registered`, decrypt into memory,
     `POST /v1/sessions/{id}/prompts` (hash registered first, the guest then types it), `typed`;
+  * `working` (a main session in a turn, `WORKING`): the same hand-over at once. A turn can last hours (the agent
+    waits for test runs and subagents), and an instruction that waited for its end never arrived, also not a stop
+    (observed 2026-12-02). The guest holds the prompt until the turn ends (`agent_guest.delivery`: a `working`
+    session is waited for) and meanwhile tells the agent in every tool answer that an instruction waits, so it ends
+    its turn (`agent_guest.waiting`); an interrupt ends the turn at once and the guest types the prompt without a
+    round trip through the runner. Only the head goes over: the next prompt still waits for its acceptance, and a
+    prompt held by the guest can no longer be withdrawn (`withdraw`). Only a guest that knows this gets it
+    (`guest_features.INSTRUCTION_WAITING`); an older one gets the prompt when the turn ends, as before. A row the
+    guest held when its session was suspended (a credit or model pause, a device restart) goes back to `registered`
+    and is handed over again in whatever state the resumed session is - also `working` on the pause's own
+    continuation (`typed` and `RESUMABLE`);
   * `suspended`, `resuming`: `resume.Resumer` (`--resume`), then as above;
-  * `working` and the start states before `prompt_delivering`: wait (woken by the next `session.state`);
+  * the start states before `prompt_delivering`: wait (woken by the next `session.state`);
   * `stopping`, `stopped`, `failed`: nothing; the rows move with the hub's next routing to a new session.
 
   The initial prompt of a start goes on the agent's command line (`first.py`, channel `start`); it is never sent
@@ -49,11 +64,23 @@
   `state_conflict`; so a repeat never types or accepts a prompt twice. A row `typed` whose session is ready again
   without a result after `TYPED_RETRY_S` (the guest's in-memory queue was lost with a restart of its control
   process) is sent again the same way.
-- **Idle -> suspend** (`suspend_idle`): a main session `idle` for `SESSION_IDLE_SECONDS` without open prompts gets the
+- **Idle -> suspend** (`suspend_idle`): a main session `idle` (or `prompt_delivering` without an open prompt: it
+  started or was woken without a prompt and waits in its terminal, KONZEPT E-56) for `SESSION_IDLE_SECONDS` gets the
   guest control action `suspend` (unit stopped, directories and transcript kept) and becomes `suspended`. Idle times
-  are kept in memory; after a daemon restart a session counts as idle from the first time it is seen.
+  are kept in memory; after a daemon restart a session counts as idle from the first time it is seen. `pause` does
+  the same at once for the idle sessions of a VM that moves to the newest golden (HOT-38, `prompts/vm_retire.py`).
+  Neither touches a session a person's terminal is attached to (`terminal.attached`, KONZEPT E-56).
+- **Wake for a terminal** (`wake_session`): a person opens the window of a suspended main session
+  (`terminal.attach`): it is resumed without a prompt, as for a prompt but with nothing to deliver; the person's
+  terminal attaches once its pane is there.
+- **Files into the window** (`place_files`): files a person dragged or pasted into the window of a main session
+  (a `terminal.attach` follow-up, ADR-544) are fetched, checked and opened like the files of a prompt and imported
+  into `attachments/window-<follow-up id>/` of the workspace; the window types their paths into the pane.
 - **Controls** (`control`, from the hint `session.control`): `interrupt` -> guest `interrupt` (`Escape`); `stop` ->
-  the session area's stop. Nothing else reaches a pane (ADR-016).
+  the session area's stop. Nothing else of the runner reaches a pane (ADR-016); a person's terminal does (E-56). The
+  hint may be lost (2026-12-03), so neither depends on it: a stop the hub accepted lists the session `stopping`, which
+  the session area's reconcile stops, and an interrupt that has not taken effect is named in the device state
+  (`interrupt_at`, `interrupts`) and carried out once.
 """
 
 from __future__ import annotations
@@ -62,13 +89,14 @@ import asyncio
 import contextlib
 import os
 import re
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Any, cast
 
 from psycopg import AsyncConnection
 
+from agent_guest.sandbox import unit
 from agent_runner.billing import pause
 from agent_runner.errors import RunnerError
 from agent_runner.guestlink.errors import GuestError, GuestRefused
@@ -87,6 +115,9 @@ from agent_runner.sessions.extensions import InitialPrompt
 from agent_runner.sessions.failover import failover_of
 from agent_runner.sessions.records import LocalSession
 from agent_runner.sessions.stop import stop_guest
+from agent_runner.subagents import guest_features
+from agent_runner.sync.hints import MAX_SKEW_S
+from agent_runner.terminal import attached
 
 ATTRIBUTE = "prompt_deliverer"
 PERIOD_S = 5.0
@@ -98,13 +129,24 @@ reconcile, every 30 s, routes it) before it is delivered anyway."""
 BACKOFF_MIN_S = 1.0
 BACKOFF_MAX_S = 30.0
 REFRESH_TIMEOUT_S = 2.0
+NOTED_MAX = 10_000
+"""Routings the daemon remembers having said (`Deliverer._note`), like the inbox's memory of handled events."""
 UNVERIFIED = "prompt_unverified"
 GUEST_REFUSED = "prompt_guest_refused"
 SENDABLE = frozenset({"idle", "prompt_delivering"})
+WORKING = "working"
+"""A main session in a turn: its next prompt is handed to the guest at once, which holds it until the turn ends and
+tells the agent in its tool answers that an instruction waits (module docstring)."""
 RESUMABLE = frozenset({"suspended", "resuming"})
+SUSPENDABLE = frozenset({"idle", "prompt_delivering"})
+"""States of a main session without an open prompt that `suspend_idle` suspends after the idle time (module
+docstring)."""
+WAITING_TERMINAL = guest_features.Change("ADR-544")
+"""The guest change that suspends a session waiting in its terminal (`prompt_delivering`); an older guest refuses it."""
 ENDED = frozenset({"stopping", "stopped", "failed"})
 CONTROL_ACTIONS = frozenset({"interrupt", "stop"})
 _UUID_RE = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$")
+_TIME_RE = re.compile(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z")
 
 
 @dataclass(frozen=True)
@@ -136,6 +178,25 @@ def parse_pending(desired: Mapping[str, Any]) -> list[Routing]:
     return sorted(found, key=lambda item: (item.session_id, item.scope_seq))
 
 
+def parse_interrupts(desired: Mapping[str, Any]) -> dict[str, float]:
+    """`interrupt_at` of the desired sessions as Unix seconds by session ID (an older hub sends none); a malformed one
+    fails the step like any malformed field of the device state."""
+    found: dict[str, float] = {}
+    for item in wire.array(desired.get("sessions", []), "sessions"):
+        data = wire.obj(item, "sessions")
+        at = data.get("interrupt_at")
+        if at is None:
+            continue
+        if not isinstance(at, str) or not _TIME_RE.fullmatch(at):
+            raise wire.ResponseInvalid("sessions")
+        try:
+            moment = datetime.strptime(at, "%Y-%m-%dT%H:%M:%S.%fZ").replace(tzinfo=UTC)
+        except ValueError:  # the form of a time, but no time (month 13, hour 25)
+            raise wire.ResponseInvalid("sessions") from None
+        found[wire.uuid_text(data.get("session_id"), "sessions")] = moment.timestamp()
+    return found
+
+
 def parse_delivered(desired: Mapping[str, Any]) -> dict[str, list[str]]:
     data = wire.obj(desired.get("delivered_prompt_event_ids", {}), "delivered_prompt_event_ids")
     return {
@@ -165,11 +226,18 @@ class Deliverer:
         self.resumer = Resumer(env)
         self.trigger = asyncio.Event()
         self.locks: dict[str, asyncio.Lock] = {}
+        self.wanted: dict[str, int] = {}
+        """Sessions whose `advance` waits for the lock, with the number of waiting calls: the branch keeper gives way to
+        them (review of HOT-43)."""
         self.idle_since: dict[str, float] = {}
         self.not_before: dict[str, float] = {}
         self.delays: dict[str, float] = {}
         self.stops: set[str] = set()
         self.refused: set[tuple[str, str]] = set()
+        self.noted: set[tuple[str, str, str]] = set()
+        """`(kind, event, session)` of the routings said once: `elsewhere` and `missing` (`_note`)."""
+        self.interrupted: dict[str, float] = {}
+        """Per session the device time of the last interrupt this daemon carried out (`control`, `interrupts`)."""
 
     # -- small helpers -------------------------------------------------------------------------------------------
 
@@ -206,6 +274,14 @@ class Deliverer:
             target_kind="event",
             target_id=event_id,
         )
+
+    async def _refuse(
+        self, conn: AsyncConnection[Any], session: LocalSession, event_id: str, code: str, expected: Sequence[str]
+    ) -> None:
+        """Refuse the session's row (from a state of `expected`) and audit it - only while the row is still this
+        session's: one the hub routed to another session meanwhile is that session's to deliver (`queue.set_state`)."""
+        if await queue.set_state(conn, event_id, "refused", expected=expected, session_id=session.id):
+            await self.reject(conn, code, event_id, session.id)
 
     # -- observations (journal) ----------------------------------------------------------------------------------
 
@@ -245,8 +321,36 @@ class Deliverer:
             await self.reject(conn, refused.code, routing.event_id, routing.session_id)
             return "refused"
         failover = failover_of(self.env.desired, routing.session_id)
-        return await queue.route(
+        found = await queue.route(
             conn, prompt, routing.session_id, failover_from=None if failover is None else failover.from_session
+        )
+        if found == "elsewhere":
+            await self._elsewhere(conn, routing)
+        return found
+
+    def _note(self, kind: str, routing: Routing) -> bool:
+        """True the first time this daemon notes `kind` for the routing's prompt and session (one log line each). The
+        memory is bounded (`NOTED_MAX`, then it starts over: a routing still waiting is said once more)."""
+        key = (kind, routing.event_id, routing.session_id)
+        if key in self.noted:
+            return False
+        if len(self.noted) >= NOTED_MAX:
+            self.noted.clear()
+        self.noted.add(key)
+        return True
+
+    async def _elsewhere(self, conn: AsyncConnection[Any], routing: Routing) -> None:
+        """The hub routes a prompt to a session while its row stays with another one: said once (module docstring,
+        "Routing") with the holder, the holder's state here and the row's state. The routing comes again with every
+        reconcile and moves the row as soon as `queue.route` allows it."""
+        if not self._note("elsewhere", routing):
+            return
+        row = await queue.delivery(conn, routing.event_id)
+        assert row is not None  # `queue.route` wrote or kept it in this transaction
+        holder = await records.get(conn, row.session_id)
+        self.line(
+            f"route_elsewhere session_id={routing.session_id} event_id={routing.event_id} holder={row.session_id}"
+            f" holder_state={'unknown' if holder is None else holder.state} row_state={row.state}"
         )
 
     async def _route_all(self, routings: list[Routing], via_agent: frozenset[str]) -> list[Routing]:
@@ -265,12 +369,19 @@ class Deliverer:
             await asyncio.wait_for(self.env.refresh_profiles(), REFRESH_TIMEOUT_S)
 
     async def _unverified(self, missing: list[Routing]) -> None:
-        """Routings of events the inbox passed without storing (refused or unreadable): refused, audited."""
+        """Routings of events the inbox passed without storing (refused or unreadable): refused, audited. One the inbox
+        has not reached yet (its scope waits, for example for a key: `runner.inbox key_waiting`) is said once and
+        routed again with the next reconcile."""
         async with self.env.transaction() as conn:
             cursors = await load_cursors(conn, sorted({routing.scope_id for routing in missing}))
             for routing in missing:
                 if cursors[routing.scope_id] >= routing.scope_seq:
                     await self.reject(conn, UNVERIFIED, routing.event_id, routing.session_id)
+                elif self._note("missing", routing):
+                    self.line(
+                        f"route_waiting session_id={routing.session_id} event_id={routing.event_id}"
+                        f" scope={routing.scope_id} seq={routing.scope_seq} cursor={cursors[routing.scope_id]}"
+                    )
 
     async def route(self, routings: list[Routing], via_agent: frozenset[str] = frozenset()) -> None:
         missing = await self._route_all(routings, via_agent)
@@ -286,6 +397,7 @@ class Deliverer:
         delivered = parse_delivered(desired)
         routings = parse_pending(desired)
         via_agent, withdrawn = hub_queue.parse(desired)
+        interrupts = parse_interrupts(desired)
         async with self.env.transaction() as conn:
             adopted = await queue.adopt_delivered(conn, delivered)
         if adopted:
@@ -293,7 +405,34 @@ class Deliverer:
         await self.route(routings, via_agent)
         if withdrawn:
             await self.withdraw(withdrawn)
+        await self.interrupts(interrupts)
         self.wake()
+
+    async def interrupts(self, wanted: Mapping[str, float]) -> None:
+        """The interrupts of the device state (`interrupt_at` of a desired session: one the hub accepted that has not
+        taken effect, `agent_hub.sessions.controls`), carried out also when their hint `session.control` never
+        arrived. Each is carried out once and never against a later turn: not when this daemon interrupted the session
+        at or after that time already (by the hint), not when the guest accepted a prompt since (a new turn - after a
+        restart of the daemon, too: `queue.last_accepted`; a prompt only handed over and held for the running turn
+        does not count), both within the clock skew the runner accepts (`sync.hints.MAX_SKEW_S`: a turn a person
+        interrupts within that time of its start is not interrupted again here, and `session show` names it), and only
+        while the session works here - one that is idle here already ended its turn, and its report is on its way to
+        the hub. One that failed is tried again with the next reconcile."""
+        for session_id in [known for known in self.interrupted if known not in wanted]:
+            del self.interrupted[session_id]  # nothing to carry out any more: forgotten
+        for session_id, asked in sorted(wanted.items()):
+            since = asked - MAX_SKEW_S
+            if self.interrupted.get(session_id, float("-inf")) >= since:
+                continue
+            async with self.env.transaction() as conn:
+                session = await records.get(conn, session_id)
+                accepted = await queue.last_accepted(conn, session_id)
+            if session is None or session.state != WORKING:
+                continue
+            if accepted is not None and accepted.timestamp() >= since:
+                continue
+            if await self.control(session_id, "interrupt"):
+                self.line(f"interrupt_taken session_id={session_id} at={records.time_text(asked)}")
 
     async def withdraw(self, event_ids: frozenset[str]) -> None:
         """Withdraw the prompts of `prompt_queue.withdrawn` (module docstring); each one reported once."""
@@ -367,7 +506,13 @@ class Deliverer:
                         return None
                     text = opened.text
                     if not await queue.set_state(
-                        conn, head.event_id, "registered", expected=("pending",), channel="start", attempt=True
+                        conn,
+                        head.event_id,
+                        "registered",
+                        expected=("pending",),
+                        channel="start",
+                        attempt=True,
+                        session_id=session.id,
                     ):
                         # withdrawn meanwhile (a concurrent reconcile): never handed over
                         continue
@@ -388,8 +533,7 @@ class Deliverer:
             assert prompt is not None
             return await open_prompt(conn, self.env.storage_key, prompt)
         except PromptRefused as refused:
-            await queue.set_state(conn, head.event_id, "refused", expected=queue.OPEN)
-            await self.reject(conn, refused.code, head.event_id, session.id)
+            await self._refuse(conn, session, head.event_id, refused.code, queue.OPEN)
             self.line(f"refused session_id={session.id} event_id={head.event_id} code={refused.code}")
             raise
 
@@ -399,7 +543,17 @@ class Deliverer:
         """Hand the session's next prompt to the guest when its state allows it (see the module docstring)."""
         if self.env.clock() < self.not_before.get(session_id, 0.0):
             return
-        async with self.lock(session_id):
+        lock = self.lock(session_id)
+        # a holder of the lock (the branch keeper) stops at its next safe point; counted, so a second `advance` waiting
+        # for the same session keeps it wanted after the first took the lock
+        self.wanted[session_id] = self.wanted.get(session_id, 0) + 1
+        try:
+            await lock.acquire()
+        finally:
+            self.wanted[session_id] -= 1
+            if self.wanted[session_id] <= 0:
+                del self.wanted[session_id]
+        try:
             while True:
                 async with self.env.transaction() as conn:
                     session = await records.get(conn, session_id)
@@ -408,6 +562,8 @@ class Deliverer:
                     return
                 if not await self._head(session, rows[0]):
                     return
+        finally:
+            lock.release()
 
     async def _head(self, session: LocalSession, head: queue.Delivery) -> bool:
         """Act on the head row; True when the next row may be looked at at once (this one was refused)."""
@@ -415,13 +571,26 @@ class Deliverer:
         if head.state != "pending":
             in_start = state in records.START_CHAIN
             ready = state in SENDABLE and not (in_start and head.channel == "start")
-            due = (head.state == "registered" and head.channel == "prompt") or head.age >= TYPED_RETRY_S
+            due = (head.state == "registered" and head.channel == "prompt") or (
+                head.age >= TYPED_RETRY_S and self._ready_for(session) >= TYPED_RETRY_S
+            )
             if ready and due:
                 await self._send(session, head)
-            elif state in RESUMABLE and head.channel == "prompt" and head.state == "registered":
+            elif state == WORKING and head.state == "registered" and head.channel == "prompt":
+                if await self._holds_while_working(session):
+                    await self._send(session, head)
+            elif state in RESUMABLE and head.channel == "prompt" and head.state in ("registered", "typed"):
+                if head.state == "typed":
+                    # the guest held it for a working session and let it go with the suspension (a credit or model
+                    # pause, a device restart): to be handed over again, whoever resumes the session and whatever
+                    # state it is in then - also `working` on the pause's own continuation
+                    async with self.env.transaction() as conn:
+                        await queue.set_state(
+                            conn, head.event_id, "registered", expected=("typed",), session_id=session.id
+                        )
                 await self._resume_then_send(session, head)
             return False
-        if state in SENDABLE or state in RESUMABLE:
+        if state in SENDABLE or state in RESUMABLE or (state == WORKING and await self._holds_while_working(session)):
             async with self.env.transaction() as conn:
                 held = (
                     head.task_id is not None
@@ -437,11 +606,25 @@ class Deliverer:
                     opened = await self._checked_prompt(conn, session, head)
                 except PromptRefused:
                     return True
-            if state in SENDABLE:
+            if state in SENDABLE or state == WORKING:
                 await self._send(session, head, opened)
             else:
                 await self._resume_then_send(session, head, opened)
         return False
+
+    async def _holds_while_working(self, session: LocalSession) -> bool:
+        """The guest of the session's VM holds a prompt for a working session, tells the agent and keeps it through a
+        pause (`guest_features.INSTRUCTION_WAITING`); an older guest gets the prompt when the turn ends, as before."""
+        async with self.env.transaction() as conn:
+            return await guest_features.current_guest(conn, session.vm_id, guest_features.INSTRUCTION_WAITING)
+
+    def _ready_for(self, session: LocalSession) -> float:
+        """Seconds the session has been ready for a prompt: for `idle` since the journal reported it (counted from now
+        when not seen yet, as for the idle suspension), so a prompt the guest held through a long turn is not sent
+        again the moment that turn ends; for `prompt_delivering` the time is not known here and does not hold back."""
+        if session.state != "idle":
+            return TYPED_RETRY_S
+        return self.env.clock() - self.idle_since.setdefault(session.id, self.env.clock())
 
     async def _resume_then_send(
         self, session: LocalSession, head: queue.Delivery, opened: Opened | None = None
@@ -475,15 +658,23 @@ class Deliverer:
                         raise PromptRefused(UNVERIFIED)
                     opened = await open_prompt(conn, env.storage_key, prompt)
                 except PromptRefused as refused:
-                    await queue.set_state(conn, head.event_id, "refused", expected=queue.OPEN)
-                    await self.reject(conn, refused.code, head.event_id, session.id)
+                    await self._refuse(conn, session, head.event_id, refused.code, queue.OPEN)
                     return
-            # the journal may have ended the row (accepted, failed) since it was read: never reopen a final row
+            # the journal may have ended the row (accepted, failed) since it was read: never reopen a final row; and a
+            # row the hub routed to another session meanwhile (a long resume of this one) is no longer this one's
             handed = await queue.set_state(
-                conn, head.event_id, "registered", expected=queue.OPEN, channel="prompt", attempt=True
+                conn,
+                head.event_id,
+                "registered",
+                expected=queue.OPEN,
+                channel="prompt",
+                attempt=True,
+                session_id=session.id,
             )
             line = await speaker.for_prompt(conn, env.storage_key, head.event_id, opened.text, via_agent=head.via_agent)
         if not handed:
+            # the row ended meanwhile (accepted, refused, withdrawn): never silent, the log names it
+            self.line(f"not_handed session_id={session.id} event_id={head.event_id}")
             return
         row = await vm_running(env, session)
         if row is None:
@@ -493,7 +684,7 @@ class Deliverer:
         if not await self._hand_over(session, head, row, opened, line):
             return
         async with env.transaction() as conn:
-            await queue.set_state(conn, head.event_id, "typed", expected=("registered",))
+            await queue.set_state(conn, head.event_id, "typed", expected=("registered",), session_id=session.id)
             await records.update(conn, session.id, last_prompt_at=datetime.fromtimestamp(env.wall(), UTC))
         self._settled(session.id)
         self.line(f"sent session_id={session.id} event_id={head.event_id}")
@@ -517,8 +708,7 @@ class Deliverer:
         except PromptRefused as refused:
             # an attachment the hub does not hold complete or that does not verify or open (ADR-109 section 5)
             async with env.transaction() as conn:
-                await queue.set_state(conn, head.event_id, "refused", expected=("registered",))
-                await self.reject(conn, refused.code, head.event_id, session.id)
+                await self._refuse(conn, session, head.event_id, refused.code, ("registered",))
             self.line(f"refused session_id={session.id} event_id={head.event_id} code={refused.code}")
             return False
         except GuestRefused as exc:
@@ -534,39 +724,72 @@ class Deliverer:
         """The checked and opened files of a prompt (none for a prompt of text only; `attachments.py`)."""
         if not opened.attachments:
             return []
+        return await self._opened(session, opened.attachments)
+
+    async def _opened(
+        self, session: LocalSession, refs: Sequence[Mapping[str, Any]]
+    ) -> list[tuple[Mapping[str, Any], bytes]]:
+        """The files of `refs`, fetched, checked and opened with the keys of the session's workgroup."""
         if self.attachments is None:
             raise RunnerError(attachments.UNAVAILABLE)
-        epochs = sorted({cast(int, ref["epoch"]) for ref in opened.attachments})
+        epochs = sorted({cast(int, ref["epoch"]) for ref in refs})
         async with self.env.transaction() as conn:
             keys = {
                 epoch: await load_scope_key(conn, self.env.storage_key, "wg", session.wg_id, epoch) for epoch in epochs
             }
-        return await self.attachments.files(opened.attachments, keys)
+        return await self.attachments.files(refs, keys)
 
     async def _import(
         self, guest: Any, session: LocalSession, head: queue.Delivery, files: list[tuple[Mapping[str, Any], bytes]]
     ) -> None:
         """The files into `attachments/<event id>/` of the session's workspace (the guest's import, `replace`)."""
-        with attachments.archive(files) as tar:
-            size = os.fstat(tar.fileno()).st_size
-            await guest.import_files(
-                session.id, attachments.directory(head.event_id), attachments.stream(tar), replace=True, size=size
-            )
+        await self._import_into(guest, session.id, attachments.directory(head.event_id), files)
         self.line(f"attachments_imported session_id={session.id} event_id={head.event_id} files={len(files)}")
+
+    async def _import_into(
+        self, guest: Any, session_id: str, directory: str, files: list[tuple[Mapping[str, Any], bytes]]
+    ) -> None:
+        """The files into `directory` of the session's workspace (the guest's import, `replace`); the tar (up to ten
+        files of 32 MiB) is written in a worker thread, so the loop goes on with the other sessions and terminals."""
+        with await asyncio.to_thread(attachments.archive, files) as tar:
+            size = os.fstat(tar.fileno()).st_size
+            await guest.import_files(session_id, directory, attachments.stream(tar), replace=True, size=size)
+
+    async def place_files(self, session_id: str, directory: str, refs: Sequence[Mapping[str, Any]]) -> list[str]:
+        """Files a person dragged or pasted into the window of a main session (`terminal.attach` follow-up, ADR-544
+        section "Files into the window"): fetched, checked and opened like the files of a prompt, imported into
+        `directory` of the session's workspace; their paths in the session's sandbox, in the order of `refs`.
+        `PromptRefused` for a file that is not complete at the hub or does not verify, `RunnerError` (also
+        `vm_not_running`) or `GuestError` while the hub, the VM or its guest cannot be reached."""
+        async with self.env.transaction() as conn:
+            session = await records.get(conn, session_id)
+        if session is None:
+            raise RunnerError("vm_not_running")
+        files = await self._opened(session, refs)
+        row = await vm_running(self.env, session)
+        if row is None:
+            raise RunnerError("vm_not_running")
+        async with await self.env.client(row) as guest:
+            await self._import_into(guest, session.id, directory, files)
+        self.line(f"window_files_imported session_id={session.id} files={len(files)}")
+        work = f"{unit.session_dir(session.id)}/work/{directory}"
+        names = [attachments.workspace_name(number, str(ref["name"])) for number, (ref, _data) in enumerate(files, 1)]
+        return [f"{work}/{name}" for name in names]
 
     async def _guest_refused(self, session: LocalSession, head: queue.Delivery, error: str | None) -> None:
         """The guest refused the registration: `state_conflict` (accepted before, or its session ended - the journal
-        tells) leaves the prompt with the guest; `not_found` makes it routable again; anything else refuses it."""
+        tells) leaves the prompt with the guest; `not_found` makes it routable again; anything else refuses it. Only
+        while the row is still this session's (`queue.set_state`, `session_id`)."""
         env = self.env
+        sid, event_id = session.id, head.event_id
         async with env.transaction() as conn:
             if error == "state_conflict":
-                await queue.set_state(conn, head.event_id, "typed", expected=("registered",))
+                await queue.set_state(conn, event_id, "typed", expected=("registered",), session_id=sid)
             elif error == "not_found":
-                await queue.set_state(conn, head.event_id, "pending", expected=("registered",))
-                self._backoff(session.id)
+                await queue.set_state(conn, event_id, "pending", expected=("registered",), session_id=sid)
+                self._backoff(sid)
             else:
-                await queue.set_state(conn, head.event_id, "refused", expected=("registered",))
-                await self.reject(conn, GUEST_REFUSED, head.event_id, session.id)
+                await self._refuse(conn, session, event_id, GUEST_REFUSED, ("registered",))
         self.line(f"guest_refused session_id={session.id} event_id={head.event_id} error={error}")
 
     # -- idle -> suspend -----------------------------------------------------------------------------------------
@@ -579,11 +802,23 @@ class Deliverer:
             busy = set(await queue.sessions_with_open_rows(conn))
             # the main orchestrator's session stays: a suspend would end its keys in the VM (05-runner.md section 17.6)
             busy |= await orchestrator_store.session_ids(conn)
-        idle = {session.id: session for session in local if session.state == "idle"}
+            # a session waiting in its terminal is suspended only by a guest that takes it (an older one refuses)
+            busy |= {
+                session.id
+                for session in local
+                if session.state == "prompt_delivering"
+                and not await guest_features.current_guest(conn, session.vm_id, WAITING_TERMINAL)
+            }
+        # a person's terminal is or was on its pane (KONZEPT E-56): nobody suspends it, and its idle time restarts
+        on_pane = attached.touched()
+        idle = {session.id: session for session in local if session.state in SUSPENDABLE}
         for session_id in list(self.idle_since):
             if session_id not in idle:
                 del self.idle_since[session_id]
         for session_id, session in idle.items():
+            if session_id in on_pane:
+                self.idle_since[session_id] = now  # the idle time counts from when the last terminal left
+                continue
             since = self.idle_since.setdefault(session_id, now)
             if now - since < self.idle_seconds or session_id in busy:
                 continue
@@ -594,7 +829,7 @@ class Deliverer:
         async with self.lock(session.id):
             async with env.transaction() as conn:
                 current = await records.get(conn, session.id)
-            if current is None or current.state != "idle":
+            if current is None or current.state not in SUSPENDABLE:
                 return
             row = await vm_running(env, current)
             if row is None:
@@ -614,6 +849,41 @@ class Deliverer:
                 await records.advance(conn, env.outbox, session.id, "suspended", at=env.at())
             self.idle_since.pop(session.id, None)
             self.line(f"suspended session_id={session.id}")
+
+    async def wake_session(self, session_id: str) -> str | None:
+        """Resume a suspended main session for a person's terminal without a prompt (module docstring, "Wake for a
+        terminal"), under the session's lock like a delivery; the resume's outcome, None when there is nothing to wake
+        (not a main session, not suspended, or the organization's credit is used up: it stays paused)."""
+        async with self.lock(session_id):
+            async with self.env.transaction() as conn:
+                session = await records.get(conn, session_id)
+            if session is None or session.depth != 0 or session.state not in RESUMABLE:
+                return None
+            if pause.deferred(self.env, session):
+                return None
+            outcome = await self.resumer.resume(session)
+            self.line(f"woken session_id={session_id} outcome={outcome}")
+            return outcome
+
+    async def pause(self, session_ids: Sequence[str]) -> dict[str, bool]:
+        """Pause idle main sessions now, before their VM moves to the newest golden (`prompts/vm_retire.py`, HOT-38):
+        the same suspend as after `SESSION_IDLE_SECONDS`, with the same exceptions (a session with an open prompt, the
+        main orchestrator's session, a session a person's terminal is attached to). True for a session that is
+        `suspended` afterwards."""
+        env = self.env
+        async with env.transaction() as conn:
+            busy = set(await queue.sessions_with_open_rows(conn)) | await orchestrator_store.session_ids(conn)
+        busy |= attached.sessions()
+        found: dict[str, bool] = {}
+        for session_id in session_ids:
+            async with env.transaction() as conn:
+                session = await records.get(conn, session_id)
+            if session is not None and session.depth == 0 and session.state == "idle" and session_id not in busy:
+                await self._suspend(session)
+                async with env.transaction() as conn:
+                    session = await records.get(conn, session_id)
+            found[session_id] = session is not None and session.depth == 0 and session.state == "suspended"
+        return found
 
     # -- controls ------------------------------------------------------------------------------------------------
 
@@ -640,6 +910,10 @@ class Deliverer:
             self.line(f"control_failed session_id={session_id} action={action} code={exc.code}")
             return False
         self.line(f"control session_id={session_id} action={action}")
+        self.interrupted[session_id] = env.wall()
+        # the turn ended: a waiting prompt goes over now, not with the next round
+        self._settled(session_id)
+        self.wake()
         return True
 
     # -- loop ----------------------------------------------------------------------------------------------------

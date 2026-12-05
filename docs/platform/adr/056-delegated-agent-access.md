@@ -1,7 +1,14 @@
 # ADR-056: Delegated agent access – the user's own AI agent sets up the account
 
 Status: Accepted (2026-11-23); amended 2026-11-23 by the owner's decision "Nachtrag 2" (one main orchestrator
-per user, concept idea 34; §4a, §9)
+per user, concept idea 34; §4a, §9); §4a and the confirmation exception of §4 superseded by ADR-563 §10.4 and §10.5
+(rule E-55, 2026-12-04; built by AUTH-07): a new main orchestrator is confirmed by a fresh proof of any sign-in method
+of the account (passkey, password or access key), never by the delegated agent key alone; one main orchestrator per
+user stays.
+
+- [KONZEPT](../KONZEPT.md): §1, §4, §5, §8
+- Deviates from DESIGN.md: no
+- Summary: Delegated agent access: the user's own AI agent pairs with one passkey gesture (loopback handover secret, sealed identity, scoped allow-list) and sets the account up, incl. the transfer of the local Claude Code login
 
 ## Context
 - Only the user's browser can set up an account today: connect the Claude subscription (OAuth dialog with a code),
@@ -156,6 +163,9 @@ inside the registration (§6).
   confirms the pairing and hands over to the loopback.
 - The screens are those of KOR-22 (no recovery-code step); a pairing parameter only removes the name field and adds
   the agent block and the handover.
+- *Superseded in part by ADR-563 §1 (rule E-55, built by AUTH-04 … AUTH-06):* the user creates a sign-in method of
+  their choice – a passkey, an email and password, or a key file – and nothing else; the pairing is confirmed by the
+  fresh proof of that method.
 
 ### 7. The Claude subscription: transfer of the local login token
 - The agent tool reads the access token of the local Claude Code login **read-only** (macOS: the login keychain item
@@ -187,7 +197,8 @@ inside the registration (§6).
   every output is one JSON object on stdout, every failure has a stable `error` code and a `next` step from fixed
   lists, no secret is ever printed (the invitation link of `org invite` is the one marked secret field). It reuses
   `agent_runner.crypto` (formats) and the runner's signed HTTP client and pins the hub key at pairing.
-- A public guide for agents (`docs/platform/agents.md`; served by the hub as `/agents.md` and shipped inside the
+- A public guide for agents (one source `src/agent_platform/guide.md` since ADR-492, which replaced the committed
+  copies in the documentation and the web client; served by the hub as `/agents.md` and shipped inside the
   tool as `agent-platform guide`, so an agent never needs to take instructions from the hub) says step by step what
   an agent does when its user says "set up agent.dfx.swiss for me".
 

@@ -98,6 +98,15 @@ def test_a_member_never_sees_a_workgroup_it_cannot_read(situation: Situation) ->
         "open_working": 0,
         "open_waiting": 0,
         "open_no_agent": 1,
+        "closed_since": 0,
+        "open_answer": 0,
+        "open_person": 0,
+        "open_merge": 0,
+        "open_decision": 0,
+        "open_stuck": 1,
+        "open_paused": 0,
+        "open_result": 0,
+        "open_todo": 0,
     }
     assert _get(scene.writer, situation.desk.org, "/summary").json()["needs_decision"] == 1
     assert _get(scene.writer, situation.desk.org, "/summary").json()["open_waiting"] == 1
@@ -143,7 +152,7 @@ def test_the_overview_counts_every_open_task_once_and_lists_it(situation: Situat
     minutes = [now - timedelta(minutes=value) for value in (4, 1, 6)]
     running = _records(situation, wg, scene.writer.id, ("working", "working"), minutes[:1])
     running += _records(situation, wg, scene.writer.id, ("working", "queued"), minutes[1:2])
-    running += _records(situation, wg, scene.writer.id, ("working", "quota_wait"), minutes[2:])
+    running += _records(situation, wg, scene.writer.id, ("working", "starting"), minutes[2:])
     waiting = _records(situation, wg, scene.writer.id, ("needs_decision", "question"), minutes[:1])
     waiting += _records(situation, wg, scene.writer.id, ("needs_decision", "approval"), minutes[2:])
     waiting += _records(situation, wg, scene.writer.id, ("needs_decision", "device_missing"), minutes[1:2])

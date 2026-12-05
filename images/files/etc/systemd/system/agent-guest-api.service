@@ -14,6 +14,8 @@ Group=platform
 WorkingDirectory=/opt/agent-guest
 # Session tokens are accepted only from the UID of their session (agent_guest/peer.py).
 Environment=AGENT_GUEST_PEER_TABLE=/proc/net/tcp
+# Freed memory of all threads collects in two malloc arenas instead of up to eight per CPU (agent_guest/memory.py).
+Environment=MALLOC_ARENA_MAX=2
 ExecStart=/usr/bin/python3 -E -s -m agent_guest.server
 Restart=always
 RestartSec=1s

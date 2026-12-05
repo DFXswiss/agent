@@ -1,5 +1,7 @@
 {
-  "brand": "agent.dfx.swiss",
+  "brand": "Agent",
+  "logo.alt": "DFX",
+  "loading": "Wird geladen",
   "nav.label": "Hauptnavigation",
   "settings": "Einstellungen",
   "signin": "Anmelden",

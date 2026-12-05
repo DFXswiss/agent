@@ -7,7 +7,7 @@
 //   used up (ADR-081 section 5), "Choose automatically" while a task pinned to a failed device waits for it (ADR-087
 //   section 3; an unpinned task continues on another device or there by itself), "Try again" only where a new attempt
 //   can help, nothing else for a refused action ("Open task" is always offered);
-// - the text of a reason that continues by itself at a time (`quota_wait`, `quota_choice`) names that time
+// - the text of a reason that continues by itself at a time (`quota_wait`, `quota_choice`, `github_wait`) names that time
 //   (`reason-text.ts`, only for the lazily loaded view);
 // - the prompt of an approval: exactly `Approved.` or `Declined.` (English in every locale, so the agent reads the
 //   same), then a blank line and the comment when one was given;
@@ -15,13 +15,24 @@
 //   `operation.params` event of the record's operation, and only for the two asking operation types;
 // - the window of a group (`groupWindow`): at most `WINDOW` entries in the DOM, moved by `STEP` (HOT-05).
 import { selectOperationParts } from '../operations/parts';
-import { type AttentionRow, attentionGroup, CATEGORIES, type Category } from '../store/slices/attention';
+import type { AttentionRow, Category } from '../store/slices/attention';
 import type { TaskRow } from '../store/slices/tasks';
 import type { StoreState } from '../store/store';
 
 /** The reasons of each category, in the order of ADR-076 section 1. */
 export const REASONS: Readonly<Record<Category, readonly string[]>> = {
-  needs_decision: ['question', 'approval', 'connection_missing', 'credit_empty', 'device_missing', 'quota_choice'],
+  needs_decision: [
+    'question',
+    'approval',
+    'connection_missing',
+    'credit_empty',
+    'device_missing',
+    'quota_choice',
+    // a task captured for another person waits for that person (ADR-351); its next step is "Open task"
+    'assigned',
+    // its own pull request waits for the merge (HOT-53); the entry names the pull request (`PullLine`)
+    'merge',
+  ],
   blocked: [
     'session_failed',
     'guest_error',
@@ -31,9 +42,14 @@ export const REASONS: Readonly<Record<Category, readonly string[]>> = {
     'operation_refused',
     'device_failed',
     'limit_reached',
+    'vm_set_aside',
+    // no agent works while a session waits for model quota: stuck with the time it continues, never "Running"
+    'quota_wait',
   ],
-  working: ['queued', 'starting', 'working', 'operation', 'subagents', 'quota_wait'],
-  done: ['idle', 'closed'],
+  // `github_wait`: an operation waits for the GitHub account's quota and goes on by itself at a time (HOT-52)
+  working: ['queued', 'starting', 'working', 'operation', 'subagents', 'github_wait'],
+  // `unstarted`: nobody started an agent on the task (HOT-53)
+  done: ['idle', 'closed', 'unstarted'],
 };
 
 /** The message key of a reason's plain words (`attention` catalog). */
@@ -53,6 +69,8 @@ export const RETRY_REASONS: ReadonlySet<string> = new Set([
   'guest_error',
   'device_unreachable',
   'no_capacity',
+  // the runner makes the replacement of a VM set aside again (HOT-34)
+  'vm_set_aside',
 ]);
 
 export type Action =
@@ -190,14 +208,17 @@ export function selectTaskRows(ids: readonly string[]): (state: StoreState) => r
   };
 }
 
-/** Whether every group of `org` answered and none has an entry (the organization shows no task). */
+/**
+ * Whether the organization shows no task: its counters are known and count no open task and none finished today (the
+ * start page shows one list at a time, so its counters answer for all of them).
+ */
 export const selectNoTask =
   (org: string) =>
-  (state: StoreState): boolean =>
-    CATEGORIES.every((category) => {
-      const group = attentionGroup(state.attention, org, category);
-      return group.status === 'ready' && group.ids.length === 0;
-    });
+  (state: StoreState): boolean => {
+    const summary = state.attention.summaries[org];
+    if (summary === undefined) return false;
+    return summary.open_waiting + summary.open_no_agent + summary.open_working + summary.done_since === 0;
+  };
 
 /** The text of a count badge: the number, `99+` above 99. */
 export const badgeText = (count: number): string => (count > 99 ? '99+' : String(count));

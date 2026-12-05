@@ -15,7 +15,9 @@ after an error answer (``size_exceeded``). Ops are the core ops of the control p
 Interface:
 
 * ``ApiSockServer(path, ops, context)`` - threading unix-socket server (bound by the caller, see ``control.py``)
-* ``ApiClient(path, timeout=15.0)`` - thread-safe client with a small connection pool:
+* ``ApiClient(path, timeout=15.0)`` - thread-safe client with a small connection pool; a pooled connection whose
+  other end went away while idle (the control process started again: end of file, broken pipe, reset) empties the
+  pool and the request goes once more on a new connection, so a restart of the other end fails no hook (HOT-42);
   ``call(op, args, timeout=None) -> dict`` raises ``ApiSockError(code, detail)``; helpers ``hello()``,
   ``resolve_session(token, peer_uid=None) -> dict | None`` (raises ``AuthLimited`` while the failure limit of the
   connecting UID holds, ``authguard.py``), ``append(kind, body, session_id=None) -> int``,
@@ -39,6 +41,9 @@ from agent_guest.routing import parse_json
 MAX_LINE = 4 * 1024 * 1024
 POOL_SIZE = 8
 WAIT_MARGIN = 5.0
+SENT = "sent"
+"""``ApiSockError.detail`` of an ``unavailable`` after the request was sent: the op may have run, so it must not be
+repeated blindly (HOT-51 stage 2, ``hooks._again``)."""
 
 ApiOp = Callable[[Any, dict[str, Any]], dict[str, Any]]
 
@@ -92,7 +97,9 @@ class ApiSockHandler(socketserver.StreamRequestHandler):
 
     def _answer(self, line: bytes) -> dict[str, Any]:
         try:
-            message = parse_json(line)
+            # not behind the gate for large bodies (routing.py): a line comes only from the local API process, at most
+            # MAX_LINE, and may be a hook decision, which must never wait for other parses (HOT-55)
+            message = parse_json(line, gated=False)
         except ValueError:
             return {"id": None, "ok": False, "error": "request_invalid"}
         ident = message.get("id") if isinstance(message, dict) else None
@@ -120,6 +127,22 @@ class ApiSockHandler(socketserver.StreamRequestHandler):
         return {"id": ident, "ok": True, "result": result}
 
 
+def _gone(connection: _Connection) -> bool:
+    """Whether the other end closed an idle pooled connection (a peek without waiting reads the end of file or fails);
+    nothing is read from a live one."""
+    sock = connection.socket
+    timeout = sock.gettimeout()
+    try:
+        sock.setblocking(False)
+        return sock.recv(1, socket.MSG_PEEK) == b""
+    except BlockingIOError:
+        return False
+    except OSError:
+        return True
+    finally:
+        sock.settimeout(timeout)
+
+
 class _Connection:
     def __init__(self, path: str, timeout: float) -> None:
         self.socket = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
@@ -144,13 +167,17 @@ class ApiClient:
         self._lock = threading.Lock()
         self._next = 0
 
-    def _acquire(self, timeout: float) -> _Connection:
-        with self._lock:
-            connection = self._idle.pop() if self._idle else None
+    def _acquire(self, timeout: float, *, fresh: bool = False) -> tuple[_Connection, bool]:
+        """A connection and whether it was reused from the pool (`fresh`: always a new one)."""
+        connection = None
+        if not fresh:
+            with self._lock:
+                connection = self._idle.pop() if self._idle else None
+        reused = connection is not None
         if connection is None:
             connection = _Connection(self.path, timeout)
         connection.socket.settimeout(timeout)
-        return connection
+        return connection, reused
 
     def _release(self, connection: _Connection) -> None:
         with self._lock:
@@ -170,19 +197,43 @@ class ApiClient:
             self._next += 1
             ident = self._next
         limit = self.timeout if timeout is None else timeout
-        try:
-            connection = self._acquire(limit)
-        except OSError:
-            raise ApiSockError("unavailable") from None
-        try:
-            connection.socket.sendall(encode({"id": ident, "op": op, "args": dict(args or {})}))
-            line = connection.reader.readline(MAX_LINE + 1)
-            answer = parse_json(line)
-            if not isinstance(answer, dict) or answer.get("id") != ident:
-                raise ValueError("answer does not match the request")
-        except (OSError, ValueError):
-            connection.close()
-            raise ApiSockError("unavailable") from None
+        request = encode({"id": ident, "op": op, "args": dict(args or {})})
+        fresh = False
+        while True:
+            try:
+                connection, reused = self._acquire(limit, fresh=fresh)
+            except OSError:
+                raise ApiSockError("unavailable") from None
+            if reused and _gone(connection):
+                # a pooled connection whose other end went away while it was idle (the control process started
+                # again): nothing was sent on it - the pool is emptied and a new connection is taken (HOT-42)
+                connection.close()
+                self.close()
+                fresh = True
+                continue
+            try:
+                connection.socket.sendall(request)
+            except (BrokenPipeError, ConnectionResetError):
+                # the send itself failed: the request did not reach the control process, once more on a new one
+                connection.close()
+                if reused:
+                    self.close()
+                    fresh = True
+                    continue
+                raise ApiSockError("unavailable") from None
+            except OSError:
+                connection.close()
+                raise ApiSockError("unavailable") from None
+            try:
+                # once sent, the op may have run: an end of file or a reset now is `unavailable`, never a resend
+                # (an `append` must not run twice; review of HOT-42)
+                answer = parse_json(connection.reader.readline(MAX_LINE + 1))
+                if not isinstance(answer, dict) or answer.get("id") != ident:
+                    raise ValueError("answer does not match the request")
+            except (OSError, ValueError):
+                connection.close()
+                raise ApiSockError("unavailable", [SENT]) from None
+            break
         self._release(connection)
         if answer.get("ok") is not True:
             raise ApiSockError(str(answer.get("error")), list(answer.get("detail", [])))
@@ -211,6 +262,7 @@ class ApiClient:
         return str(result["pending_id"])
 
     def pending_wait(self, pending_id: str, session_id: str, timeout: float) -> dict[str, Any] | None:
+        """The runner's answer to a pending call, None after `timeout`."""
         result = self.call(
             "pending.wait",
             {"pending_id": pending_id, "session_id": session_id, "timeout": timeout},

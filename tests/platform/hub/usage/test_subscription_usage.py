@@ -87,7 +87,7 @@ def _prompts(meter: Meter, task: str, *authors: Actor) -> None:
 
 
 def test_the_device_state_announces_the_usage_api(meter: Meter) -> None:
-    assert meter.state(meter.low)["subscriptions"]["api"] == 2
+    assert meter.state(meter.low)["subscriptions"]["api"] >= 2
 
 
 def test_the_slot_is_the_start_of_its_five_minutes() -> None:

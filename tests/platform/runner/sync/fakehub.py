@@ -84,6 +84,8 @@ class FakeHub:
     stored: dict[int, bytes] = field(default_factory=dict)
     epochs: dict[str, int] = field(default_factory=dict)
     reject: Callable[[dict[str, Any]], str | None] = lambda item: None
+    # the hub's session state named in the result of a rejected item (HOT-44), None: not named
+    hub_state: Callable[[dict[str, Any]], str | None] = lambda item: None
     device_state: dict[str, Any] | None = None
     # observation and fault injection
     requests: list[Received] = field(default_factory=list)
@@ -94,6 +96,7 @@ class FakeHub:
     frames: list[dict[str, Any]] = field(default_factory=list)
     connections: int = 0
     ws_features: list[str | None] = field(default_factory=list)
+    ws_names: list[str | None] = field(default_factory=list)
     refuse_ws: int = 0
     redirect_ws: int = 0
     to_send: asyncio.Queue[str | None] = field(default_factory=asyncio.Queue)
@@ -268,7 +271,11 @@ class FakeHub:
             if error is None:
                 results.append({"origin_seq": seq, "status": "ok"})
             else:
-                results.append({"origin_seq": seq, "status": "rejected", "error": error})
+                result = {"origin_seq": seq, "status": "rejected", "error": error}
+                state = self.hub_state(item)
+                if state is not None:
+                    result["state"] = state
+                results.append(result)
             staged[seq] = raw
             last = seq
         self.stored.update(staged)
@@ -284,6 +291,7 @@ class FakeHub:
     def process_request(self, connection: ServerConnection, request: Request) -> Response | None:
         headers = {k.lower(): v for k, v in request.headers.raw_items()}
         self.ws_features.append(headers.get("agent-features"))
+        self.ws_names.append(headers.get("agent-device-name"))
         if self.refuse_ws > 0:
             self.refuse_ws -= 1
             return connection.respond(503, "unavailable\n")

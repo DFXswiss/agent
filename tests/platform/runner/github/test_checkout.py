@@ -20,7 +20,7 @@ import pytest
 
 from agent_guest.schema import SchemaSet
 from agent_runner.crypto.ids import uuid7
-from agent_runner.github import checkout, snapshot
+from agent_runner.github import archives, checkout, snapshot
 from agent_runner.github.client import GitHubOptions
 from agent_runner.guestlink.errors import GuestProtocolError, GuestRefused, GuestUnreachable
 from agent_runner.operations.extensions import OperationContext, OperationFailed
@@ -66,6 +66,7 @@ def test_checkout_of_the_default_branch_fills_the_workspace(store_dsn: str, star
         assert r.ok.hub.requests[0]["dedupe"] is not None
         assert op.checked is not None
         assert op.checked["data"]["commit_sha"] == sha
+        assert op.checked["data"]["public"] is False  # private: its tests stay in the work VMs (ADR-552)
         assert op.checked["data"]["identity_owner"] == op.checked["data"]["acting_user"]  # the owner's own record
         root = r.guest.work(sid) / "repos" / "octo-org" / "hello"
         assert sorted(str(p.relative_to(root)) for p in root.rglob("*")) == [
@@ -76,11 +77,15 @@ def test_checkout_of_the_default_branch_fills_the_workspace(store_dsn: str, star
             "src/app.py",
         ]
         assert (root / "logo.bin").read_bytes() == BINARY
-        assert stat.S_IMODE((root / "run.sh").stat().st_mode) == 0o600
+        # HOT-62: the execute bit of a `100755` file survives the checkout, every other file stays `0600`
+        assert stat.S_IMODE((root / "run.sh").stat().st_mode) == 0o700
+        assert stat.S_IMODE((root / "README.md").stat().st_mode) == 0o600
+        assert stat.S_IMODE((root / "src" / "app.py").stat().st_mode) == 0o600
+        assert op.checked["data"]["modes"] is True  # the test VM's guest is the current one (`FILE_MODES`)
         assert stat.S_IMODE((root / "src").stat().st_mode) == 0o700
         assert r.guest.imports == [(sid, "repos/octo-org/hello", True)]
         assert r.scratch() == []
-        assert f"runner.github checkout operation_id={op.id} files=4 skipped=1" in r.ok.lines
+        assert f"runner.github checkout operation_id={op.id} files=4 skipped=1 cached=0" in r.ok.lines
 
     run10(store_dsn, github, tmp_path, body)
 
@@ -133,7 +138,8 @@ def test_checkout_precheck_refusals(store_dsn: str, start_github: Any, tmp_path:
         }
         github.faults({"route": "GET /repos/{owner}/{repo}/commits/{ref}", "kind": "error", "status": 502})
         failing = await r.run(sid, "github.checkout", {"repo": REPO})
-        assert refused(failing) == "upstream_error"
+        # GitHub failed: held and checked again (HOT-52), rejected only at the end of the wait
+        assert refused(await r.ok.gave_up(failing)) == "upstream_error"
         assert r.guest.imports == []
 
     run10(store_dsn, github, tmp_path, body, allowed=(REPO, "octo-org/hidden"))
@@ -184,7 +190,7 @@ def test_checkout_size_limit_and_retryable_guest(
 
     async def body(r: R10) -> None:
         sid = await r.session()
-        monkeypatch.setattr(checkout, "ARCHIVE_LIMIT", 100)
+        monkeypatch.setattr(archives, "ARCHIVE_LIMIT", 100)
         small = await r.run(sid, "github.checkout", {"repo": REPO})
         assert (small.state, small.error_code) == ("failed", "size_exceeded")
         monkeypatch.undo()
@@ -211,7 +217,7 @@ def test_a_packed_archive_over_the_limit_is_size_exceeded(
 
     async def body(r: R10) -> None:
         sid = await r.session()
-        monkeypatch.setattr(checkout, "ARCHIVE_LIMIT", 2000)  # the gzip archive fits, the plain tar does not
+        monkeypatch.setattr(archives, "ARCHIVE_LIMIT", 2000)  # the gzip archive fits, the plain tar does not
         op = await r.run(sid, "github.checkout", {"repo": REPO})
         assert (op.state, op.error_code) == ("failed", "size_exceeded")
 

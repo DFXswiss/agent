@@ -8,8 +8,10 @@ from typing import Any
 
 from agent_runner.errors import RunnerError
 from agent_runner.guestlink.errors import GuestRefused, GuestUnreachable
+from agent_runner.profiles import session_request as profiles_request
 from agent_runner.prompts import resume
 from agent_runner.prompts.resume import RESTART_LINE, Resumer, desired_of
+from agent_runner.sessions.extensions import RequestAmender
 
 from ..reconcile.rig import Rig
 from ..sessions.kit import TASK, desired, session_id, wire
@@ -138,6 +140,40 @@ def test_a_follow_up_prompt_resumes_a_suspended_session_with_resume(rig: Rig) ->
     run(rig, body)
 
 
+def test_a_resume_on_the_own_vm_runs_the_amenders_that_hold_for_every_start(rig: Rig) -> None:
+    """ADR-320 §3: the amenders marked `on_resume` (the rights profile) amend the request of a resume on the session's
+    own VM as well, the others (restore) only that of a moved session; before, the guest of a resumed session lost its
+    profile and with it the orchestrator's tool lock."""
+
+    async def body(env: Any) -> None:
+        pk = await setup(env)
+        seen: list[str] = []
+
+        async def every(_context: Any, session: Any, request: dict[str, Any]) -> None:
+            seen.append("every")
+            request["profile"] = {"name": "orchestrator", "operations": ["subagent.request"], "reads": "all"}
+
+        async def moved_only(_context: Any, session: Any, request: dict[str, Any]) -> None:
+            seen.append("moved")
+
+        pk.kit.session_env.amenders = [
+            RequestAmender("test.every", every, on_resume=True),
+            RequestAmender("test.moved", moved_only),
+        ]
+        sid = await pk.add_session(state="suspended")
+        event_id = add_prompt(env, 1, "follow", text="Und jetzt?")
+        await pull(env)
+        await pk.route(sid, 1, event_id)
+        await pk.deliverer.advance(sid)
+        request = next(value for name, value in pk.guest.calls if name == "create_session")
+        assert request["resume_claude_session_id"] == CLAUDE_ID
+        assert request["profile"]["name"] == "orchestrator"
+        assert seen == ["every"]
+        assert [item.on_resume for item in profiles_request.AMENDERS] == [True]
+
+    run(rig, body)
+
+
 def test_resume_retries_and_failures(rig: Rig) -> None:
     async def body(env: Any) -> None:
         pk = await setup(env, guest=PromptGuest())
@@ -209,7 +245,7 @@ def test_resume_failure_reasons(rig: Rig) -> None:
         fallback = [item for item in await env.audits() if item["action"] == "session.context_fallback"]
         assert [item["detail"] for item in fallback] == [{"reason": "context_missing"}]
         # its VM row is gone (the session names none any more): the choice of the workgroup applies (ADR-075)
-        assert pk.kit.vms.calls[-1] == {"session_id": None, "prefer": [], "new_allowed": True}
+        assert pk.kit.vms.calls[-1] == {"session_id": None, "prefer": []}
 
     async def unreachable_vm(env: Any) -> None:
         pk = await setup(env)
@@ -326,8 +362,9 @@ def test_an_unhealthy_guest_fails_the_resume_after_the_attempt_limit(rig: Rig) -
 
 def test_after_a_device_restart_the_waiting_prompt_of_a_working_session_is_delivered(rig: Rig) -> None:
     """HOT-25: the device restarted (power cut) while a main session worked. Its VM is `stopped`, the store still says
-    `working`, and a follow-up prompt waits for it. The session area suspends it (`device_restart`); the next round of
-    the deliverer resumes it on its VM with `--resume` and types the waiting prompt."""
+    `working`, and a follow-up prompt waits for it at the guest (handed over at once, held for the end of the turn).
+    The session area suspends it (`device_restart`); the guest's hold is gone with its session, so the next round of
+    the deliverer resumes it on its VM with `--resume` and hands the waiting prompt over again."""
     from agent_runner.sessions.service import SessionService  # noqa: PLC0415
 
     async def body(env: Any) -> None:
@@ -337,7 +374,8 @@ def test_after_a_device_restart_the_waiting_prompt_of_a_working_session_is_deliv
         await pull(env)
         await pk.route(sid, 1, event_id)
         await pk.deliverer.advance(sid)
-        assert pk.guest.texts() == []  # working: the prompt waits
+        assert pk.guest.texts() == ["Weiter nach dem Stromausfall"]  # working: the guest holds it
+        assert (await pk.row(event_id)).state == "typed"
         row = await pk.vm()
         async with env.pool.connection() as conn:
             await conn.execute("UPDATE runner.vm SET state = 'stopped' WHERE id = %s", (row.id,))  # the restart
@@ -347,7 +385,7 @@ def test_after_a_device_restart_the_waiting_prompt_of_a_working_session_is_deliv
         request = next(value for name, value in pk.guest.calls if name == "create_session")
         assert (request["session_id"], request["resume_claude_session_id"]) == (sid, CLAUDE_ID)
         assert pk.kit.vms.calls[-1]["prefer"] == [row.id]  # its own VM, started again
-        assert pk.guest.texts() == ["Weiter nach dem Stromausfall"]
+        assert pk.guest.texts() == ["Weiter nach dem Stromausfall"] * 2
         await pk.journal(sid, state="prompt_accepted", prompt_id=event_id, at=AT)
         assert (await pk.row(event_id)).state == "accepted"
 

@@ -42,6 +42,8 @@ class FakeTool:
     serving: bool = False
     stops: int = 0
     on_claim: Callable[[], None] | None = None
+    files: dict[str, str] = field(default_factory=lambda: {"state.json": "e30"})
+    """The tool's state directory (``export_state``/``import_state``)."""
 
     def run(self, args: list[str], stdin: Mapping[str, Any]) -> dict[str, Any]:
         name = " ".join(args)
@@ -63,6 +65,16 @@ class FakeTool:
     def stop(self) -> None:
         self.serving = False
         self.stops += 1
+
+    def export_state(self) -> dict[str, str]:
+        if "export" in self.fail:
+            raise ToolFailed(self.fail["export"])
+        return dict(self.files)
+
+    def import_state(self, files: Mapping[str, str]) -> None:
+        if "import" in self.fail:
+            raise ToolFailed(self.fail["import"])
+        self.files = dict(files)
 
 
 @dataclass

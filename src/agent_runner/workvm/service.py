@@ -1,12 +1,17 @@
 """Production wiring of the work VMs (docs/platform/spec/13-work-vm.md sections 6 and 7).
 
-`workvms_for(context)` builds the daemon's `WorkVms` once (None on a device without work VM slots or before
-enrollment). Slots are the accounts `<prefix>wvm00 …` (`accounts.slot_accounts`), or the runner's own account in
-`TEST_MODE` with `WORKVM_SLOTS_SELF`. The boundary check (`boundary_ok`) renders the pf anchor for the slot accounts
-and compares it with the live filter (`firewall.check`, read through `sudo -n` with the exact read commands sudoers
-allows), cached for `BOUNDARY_TTL` seconds. The boundary holds whether or not the device's Cloudflare client is up;
-without it the work VMs have no internet (`internet` false). Self mode needs no filter (refused outside `TEST_MODE`
-by the configuration).
+`workvms_for(context)` builds the daemon's `WorkVms` once (None before enrollment and on a device where `agent-runner
+workvm install` did not run: its first slot account is missing). Slots are the accounts `<prefix>wvm00 …`
+(`accounts.slot_accounts`; their number `accounts.slot_count`: what the admission admits, the RAM above the reserve
+times the overcommit, no setting, ADR-059 addendum 4), or
+the runner's own account in `TEST_MODE` with `WORKVM_SLOTS_SELF`. A new VM is admitted by the device's one admission
+(`agent_runner.admission.of(context)`, shared with the workgroup VMs: fewest active first, CPU, the RAM above the
+reserve that every
+VM and every admitted workgroup VM in flight leave) and the disk quota. The boundary check (`boundary_ok`) renders the
+pf anchor for the slot accounts and compares it with the live filter (`firewall.check`, read through `sudo -n` with the
+exact read commands sudoers allows), cached for `BOUNDARY_TTL` seconds. The boundary holds whether or not the device's
+Cloudflare client is up; without it the work VMs have no internet (`internet` false). Self mode needs no filter (refused
+outside `TEST_MODE` by the configuration).
 
 The lease of the tools with internet egress (`Deps.hub_lease`, ADR-087 section 4) is `sync.lease.held` over the
 daemon's hub client and the last desired state.
@@ -29,6 +34,7 @@ from __future__ import annotations
 
 import asyncio
 import hashlib
+import pwd
 import subprocess
 import time
 from collections.abc import Callable, Mapping, Sequence
@@ -36,6 +42,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
+from agent_runner import admission
 from agent_runner.billing import state as billing_state
 from agent_runner.errors import RunnerError
 from agent_runner.sessions.events import session_event
@@ -43,8 +50,7 @@ from agent_runner.sessions.records import LocalSession
 from agent_runner.sync import lease
 from agent_runner.sync.http import HubClient, HubTransportError
 from agent_runner.vm import records as vm_records
-from agent_runner.vm.capacity import physical_memory_mib
-from agent_runner.vm.lima import Lima
+from agent_runner.vm.capacity import Usage, compute, measured_used_mib, physical_memory_mib
 from agent_runner.workvm import accounts, firewall, records, volume
 from agent_runner.workvm.browser import Browsers, BrowserSettings
 from agent_runner.workvm.browser_live import Link, LiveStreams, spawn_process
@@ -52,13 +58,21 @@ from agent_runner.workvm.jobs import WorkVmError
 from agent_runner.workvm.manager import Deps, Identity, Settings, WorkVms
 from agent_runner.workvm.records import WorkVm
 from agent_runner.workvm.shell import SlotCommand, VmShell
-from agent_runner.workvm.testrun import Store, TestRuns, read_output
+from agent_runner.workvm.testrun import Spool, Store, TestRuns, read_output
 
 ATTRIBUTE = "_workvms"
+ABSENT_ATTRIBUTE = "_workvms_absent"
 RUNS_ATTRIBUTE = "_testruns"
 BROWSERS_ATTRIBUTE = "_browsers"
 MIB = 1024 * 1024
 BOUNDARY_TTL = 60.0
+WATCHER_RECHECK = 10.0
+"""While only the watcher is missing (`watcher_down`) the check is repeated this soon, so a device whose watcher is
+back (the reload of `workvm install`) offers work VMs again within seconds."""
+WATCHER_GRACE = 180.0
+"""How long a missing watcher alone (`watcher_down`, the filter itself matches) is borne before the boundary counts as
+not holding (HOT-57): the reload of every `workvm install` leaves a gap of seconds without a fresh state, and the pf
+anchor stays loaded without the watcher. New work VMs wait for it; running ones go only after this time."""
 VOLUME_TTL = 60.0
 IMAGES_DIR = Path("/var/agent-workvm/images")
 BANDWIDTH_MBIT = 500
@@ -86,10 +100,13 @@ def runs_of(context: Any, workvms: WorkVms) -> TestRuns:
     if isinstance(found, TestRuns):
         return found
     deps = workvms.deps
+    capturer = Capturer(context, deps.shell_for)
     runs = TestRuns(
         workvms=workvms,
         store=Store(db=deps.db, emit=deps.emit, now=deps.now, log=deps.log),
-        capture=Capturer(context, deps.shell_for),
+        capture=capturer,
+        capture_spool=capturer.spooled,
+        spool_keep=int(context.config.log_max_mib) * MIB,
     )
     setattr(context, RUNS_ATTRIBUTE, runs)
     return runs
@@ -176,6 +193,63 @@ class Capturer:
         )
         return await store_log(env, owner, ref=ref or job_id, total=output_bytes, pieces=pieces)
 
+    async def spooled(self, identity: Identity, spool: Spool, output_bytes: int, ref: str) -> dict[str, Any] | None:
+        """Stores the host mirror of a test run's output (HOT-45: the log no longer needs the VM)."""
+        from agent_runner.contexts.env import contexts_for  # noqa: PLC0415 - the context area imports the sessions
+        from agent_runner.contexts.logs import Owner, store_log  # noqa: PLC0415
+
+        env = contexts_for(self.context)
+        if env is None:
+            return None
+        owner = Owner(identity.org_id, identity.wg_id, identity.task_id, identity.session_id)
+        return await store_log(env, owner, ref=ref, total=output_bytes, pieces=spool.pieces())
+
+
+async def audit_alert(context: Any, target: str, alert: str, seconds: int) -> None:
+    """An audit row `runner.alert` `{alert, value: <seconds>}` with target the work VM `target` (its ID), through the
+    outbox to the hub; nothing before enrollment (no sessions service)."""
+    from agent_runner.sessions.service import service_for  # noqa: PLC0415 - the service imports the extensions
+
+    service = service_for(context)
+    if service is None:
+        return
+    env = service.env
+    row = {
+        "action": "runner.alert",
+        "result": "failed",
+        "target_kind": "workvm",
+        "target_id": target,
+        "detail": {"alert": alert, "value": seconds},
+    }
+    async with env.transaction() as conn:
+        await env.outbox.enqueue(conn, "audit", row)
+
+
+class Alarm:
+    """The alarm of a work VM that does not answer (HOT-45): an audit row `runner.alert` `{alert:
+    "workvm_unresponsive", value: <seconds>}` with target the work VM (`audit_alert`)."""
+
+    def __init__(self, context: Any) -> None:
+        self.context = context
+
+    async def __call__(self, vm: WorkVm, seconds: int) -> None:
+        await audit_alert(self.context, vm.id, "workvm_unresponsive", seconds)
+
+
+START_WAIT_ALERT = "workvm_start_wait"
+
+
+class SlowStartAlarm:
+    """The alarm of a start that waited longer than `manager.SLOW_QUEUE_SECONDS` in the queue (owner, 2026-12-03): an
+    audit row `runner.alert` `{alert: "workvm_start_wait", value: <seconds>}` with target the work VM (`audit_alert`)
+    - the release's operational check counts these rows after the restart."""
+
+    def __init__(self, context: Any) -> None:
+        self.context = context
+
+    async def __call__(self, target: str, seconds: int, _held_back: str) -> None:
+        await audit_alert(self.context, target, START_WAIT_ALERT, seconds)
+
 
 def run_command(argv: Sequence[str], timeout: float) -> subprocess.CompletedProcess[str]:
     try:
@@ -184,39 +258,135 @@ def run_command(argv: Sequence[str], timeout: float) -> subprocess.CompletedProc
         return subprocess.CompletedProcess(list(argv), 1, "", "")
 
 
-class Boundary:
-    """The cached boundary check of the device (host filter; egress through the device's Cloudflare client)."""
+BOUNDARY_ALERT = "workvm_boundary"
 
-    def __init__(self, config: Any, slots: Sequence[tuple[int, str, int]], run: Any = run_command) -> None:
+
+class BoundaryAlarm:
+    """The alarm of a boundary that does not hold (HOT-57): an audit row `runner.alert` `{alert: "workvm_boundary",
+    value: <number of problems>}` with target kind `workvm_boundary` and as target the first problem code (for
+    example `watcher_down`, `anchor_mismatch`), through the outbox to the hub; an operator sees it in the audit."""
+
+    def __init__(self, context: Any) -> None:
+        self.context = context
+
+    async def __call__(self, problems: Sequence[str]) -> None:
+        from agent_runner.sessions.service import service_for  # noqa: PLC0415 - the service imports the extensions
+
+        service = service_for(self.context)
+        if service is None:
+            return
+        env = service.env
+        alert = {
+            "action": "runner.alert",
+            "result": "failed",
+            "target_kind": BOUNDARY_ALERT,
+            "target_id": problems[0] if problems else "unknown",
+            "detail": {"alert": BOUNDARY_ALERT, "value": len(problems)},
+        }
+        async with env.transaction() as conn:
+            await env.outbox.enqueue(conn, "audit", alert)
+
+
+async def _no_boundary_alarm(_problems: Sequence[str]) -> None:
+    return None
+
+
+def boundary_status(
+    slots: Sequence[tuple[int, str, int]],
+    run: Any = run_command,
+    watcher_state: Callable[[], str | None] = firewall.read_state,
+) -> firewall.Status | None:
+    """The device's boundary as the runner account sees it: the watcher's fresh state (`firewall.state_problem`, first
+    problem) and the live filter against the rendered anchor (`firewall.check` through `sudo -n`); None when a slot's
+    UID cannot be read or the anchor refuses it (fail-closed)."""
+    found: list[firewall.Slot] = []
+    for index, account, port in slots:
+        uid = run(["/usr/bin/id", "-u", account], 10.0)
+        if uid.returncode != 0 or not uid.stdout.strip().isdigit():
+            return None
+        found.append(firewall.Slot(index=index, account=account, uid=int(uid.stdout.strip()), ssh_port=port))
+    try:
+        status = firewall.check(firewall.sudo_run(run), found, BANDWIDTH_MBIT)
+    except RunnerError:  # a slot UID or port the anchor refuses: fail closed, never raise
+        return None
+    problem = firewall.state_problem(watcher_state())
+    if problem is None:
+        return status
+    return firewall.Status((problem, *status.problems), status.egress, status.table_missing)
+
+
+class Boundary:
+    """The cached boundary check of the device (host filter and its watcher; egress through the device's Cloudflare
+    client). Calling it answers whether a new work VM may start: everything holds (`ok`). `holds` answers whether the
+    running ones may stay: `ok`, or only the watcher is missing (`watcher_down`) and for less than `WATCHER_GRACE`
+    (HOT-57: the reload of `workvm install` must not tear down the work VMs of a device being updated; the anchor stays
+    loaded without the watcher). While only the watcher is missing the check is repeated after `WATCHER_RECHECK`.
+    When it stops holding the alarm goes up once: log line `runner.alert workvm_boundary problems=<codes>` and `alert`
+    (`BoundaryAlarm`: audit row); `runner.workvm boundary_restored` when it is `ok` again. `problems` keeps the codes of
+    the last check (`unreadable`: no status could be read)."""
+
+    def __init__(
+        self,
+        config: Any,
+        slots: Sequence[tuple[int, str, int]],
+        run: Any = run_command,
+        *,
+        watcher_state: Callable[[], str | None] = firewall.read_state,
+        log: Callable[[str], None] = lambda _text: None,
+        alert: Callable[[Sequence[str]], Any] = _no_boundary_alarm,
+    ) -> None:
         self.config = config
         self.slots = slots
         self.run = run
+        self.watcher_state = watcher_state
+        self.log = log
+        self.alert = alert
         self.checked_at = -BOUNDARY_TTL
         self.ok = False
         self.internet = False
+        self.problems: tuple[str, ...] = ()
+        self.alerted = False
+        self.held = False
+        self.down_since: float | None = None
 
     async def __call__(self) -> bool:
-        if self.config.workvm_slots_self:
-            self.internet = bool(self.config.test_mode)
-            return self.internet
-        if time.monotonic() - self.checked_at < BOUNDARY_TTL:
-            return self.ok
-        status = await asyncio.to_thread(self._check)
-        self.ok, self.internet = status is not None and not status.problems, status is not None and status.internet
-        self.checked_at = time.monotonic()
+        await self._refresh()
         return self.ok
 
-    def _check(self) -> firewall.Status | None:
-        slots: list[firewall.Slot] = []
-        for index, account, port in self.slots:
-            uid = self.run(["/usr/bin/id", "-u", account], 10.0)
-            if uid.returncode != 0 or not uid.stdout.strip().isdigit():
-                return None
-            slots.append(firewall.Slot(index=index, account=account, uid=int(uid.stdout.strip()), ssh_port=port))
-        try:
-            return firewall.check(firewall.sudo_run(self.run), slots, BANDWIDTH_MBIT)
-        except RunnerError:  # a slot UID or port the anchor refuses: fail closed, never raise
-            return None
+    async def holds(self) -> bool:
+        """The running work VMs may stay (see the class)."""
+        await self._refresh()
+        return self.held
+
+    async def _refresh(self) -> None:
+        if self.config.workvm_slots_self:
+            self.internet = self.ok = self.held = bool(self.config.test_mode)
+            return
+        ttl = WATCHER_RECHECK if self.down_since is not None else BOUNDARY_TTL
+        if time.monotonic() - self.checked_at < ttl:
+            return
+        status = await asyncio.to_thread(boundary_status, self.slots, self.run, self.watcher_state)
+        self.problems = ("unreadable",) if status is None else status.problems
+        self.ok, self.internet = not self.problems, status is not None and status.internet
+        self.checked_at = now = time.monotonic()
+        if self.problems == ("watcher_down",):
+            self.down_since = now if self.down_since is None else self.down_since
+        else:
+            self.down_since = None
+        self.held = self.ok or (self.down_since is not None and now - self.down_since < WATCHER_GRACE)
+        await self._alarm()
+
+    async def _alarm(self) -> None:
+        if not self.held and not self.alerted:
+            self.alerted = True
+            self.log(f"runner.alert {BOUNDARY_ALERT} problems={','.join(self.problems)}")
+            try:
+                await self.alert(self.problems)
+            except Exception as error:  # the alarm is best effort; the log line above keeps it
+                self.log(f"runner.workvm boundary_alert_failed error={type(error).__name__}")
+        elif self.ok and self.alerted:
+            self.alerted = False
+            self.log("runner.workvm boundary_restored")
 
 
 def image_disk(image: str, images: Path | None = None) -> Path:
@@ -263,7 +433,7 @@ class Bases:
     async def __call__(self, slot: int, image: str) -> str:
         if self.images is None:
             return image
-        lima = Lima(self.command.sync_runner(slot), prefix=self.prefix)
+        lima = self.command.lima(slot, self.prefix)
         name = lima.name("wbase-" + hashlib.sha256(image.encode()).hexdigest()[:8])
         if await asyncio.to_thread(lima.get, name) is None:
             disk = image_disk(image, self.images)
@@ -276,6 +446,56 @@ class Bases:
                 path.chmod(0o644)
             await asyncio.to_thread(lima.create, name, str(path))
         return name
+
+
+def installed(slots: Sequence[tuple[int, str, int]]) -> bool:
+    """The work VMs of this device are installed: the first slot account exists (`agent-runner workvm install`)."""
+    return run_command(["/usr/bin/id", "-u", slots[0][1]], 10.0).returncode == 0
+
+
+def installed_slots(slots: Sequence[tuple[int, str, int]]) -> list[tuple[int, str, int]]:
+    """The slots whose account exists, from the first one on (HOT-45). The RAM decides how many there could be
+    (`accounts.slot_count`), but only `agent-runner workvm install` (root) creates the accounts: a device installed with
+    fewer (an older install, less RAM or a larger reserve then) offers those it has instead of failing its boundary
+    check for an account that does not exist, and logs `slots_short` (run `workvm install` again to add the others)."""
+    found: list[tuple[int, str, int]] = []
+    for slot in slots:
+        if not installed([slot]):
+            break
+        found.append(slot)
+    return found
+
+
+def _anchor_text(path: str = firewall.ANCHOR_PATH) -> str:
+    try:
+        return Path(path).read_text(encoding="utf-8")
+    except (OSError, UnicodeError):
+        return ""
+
+
+def _account_of(uid: int) -> str | None:
+    try:
+        return pwd.getpwuid(uid).pw_name
+    except KeyError:
+        return None
+
+
+def retired_slots(
+    prefix: str,
+    count: int,
+    port_base: int,
+    anchor_text: Callable[[], str] = _anchor_text,
+    account_of: Callable[[int], str | None] = _account_of,
+) -> frozenset[int]:
+    """The slots beyond `count` that `workvm install` retired (HOT-57): their account's UID is blocked entirely by the
+    anchor file it wrote (`firewall.retired_uids`). Unknown (no file, an unknown UID): not retired."""
+    index_of = {account: index for index, account, _ in accounts.slot_accounts(prefix, firewall.MAX_SLOTS, port_base)}
+    found = set()
+    for uid in firewall.retired_uids(anchor_text()):
+        index = index_of.get(account_of(uid) or "")
+        if index is not None and index >= count:
+            found.add(index)
+    return frozenset(found)
 
 
 def _logger(context: Any) -> Any:
@@ -315,39 +535,59 @@ def workvms_for(context: Any) -> WorkVms | None:
     if found is not None:
         return found
     config = context.config
-    if config.workvm_slots == 0:
+    if getattr(context, ABSENT_ATTRIBUTE, False):
         return None
+    count = accounts.slot_count(physical_memory_mib(), config.memory_reserve_mib)
+    slots = accounts.slot_accounts(config.vm_prefix, count, config.workvm_ssh_port_base)
+    if not config.workvm_slots_self:
+        slots = installed_slots(slots)
+        if not slots:
+            setattr(context, ABSENT_ATTRIBUTE, True)  # not installed: no work VMs until the next start
+            return None
+        if len(slots) < count:
+            _logger(context)(f"runner.workvm slots_short installed={len(slots)} possible={count}")
+            count = len(slots)
     from agent_runner.sessions.service import service_for  # noqa: PLC0415 - the service imports the extension points
 
     service = service_for(context)
     if service is None:
         return None
-    slots = accounts.slot_accounts(config.vm_prefix, config.workvm_slots, config.workvm_ssh_port_base)
     command = SlotCommand(() if config.workvm_slots_self else tuple(account for _, account, _ in slots))
     db = service.env.db
     wall = service.env.wall
+    device_admission = admission.of(context)
 
     async def free_memory_mib() -> int:
-        held = ("pool", "assigning", "running", "stopping")
-        workgroup = sum(memory for state, memory in await vm_records.slot_rows(db) if state in held)
-        work = await records.memory_in_use(db)
-        return int(physical_memory_mib()) - int(config.memory_reserve_mib) - workgroup - work
+        """The RAM a new VM may take now (ADR-364), negative when the host is short: the memory the host really has
+        free beyond its base need and the bounded promise of the VMs of every kind (`vm.capacity.compute`; without a
+        measurement the promise counts), less a workgroup VM admitted and in flight."""
+        count = len(await records.live(db, *records.MEMORY_STATES)) + len(await records.pool(db))
+        found = compute(
+            physical_mib=int(physical_memory_mib()),
+            reserve_mib=config.memory_reserve_mib,
+            vm_memory_mib=config.vm_memory_mib,
+            vms=await vm_records.slot_rows(db),
+            other=Usage(vms=count, memory_mib=await records.memory_in_use(db)),
+            measured_used_mib=await asyncio.to_thread(measured_used_mib),
+        )
+        return found.balance_mib - device_admission.pending()
 
     def shell_for(vm: WorkVm) -> VmShell:
         return VmShell(command, vm.slot, vm.lima_name)
 
     settings = Settings(
-        slots=config.workvm_slots,
+        slots=count,
         max_size=config.workvm_max_size,
         idle_seconds=config.workvm_idle_seconds,
         queue_seconds=config.workvm_queue_seconds,
-        max_per_task=config.workvm_max_per_task,
-        max_per_org=config.workvm_max_per_org,
-        max_per_owner=config.workvm_max_per_owner,
         ssh_port_base=config.workvm_ssh_port_base,
         test_mode=config.test_mode,
         pool_size=config.workvm_pool_size,
         disk_quota_gib=config.workvm_disk_quota_gib,
+        keep_stopped_seconds=config.workvm_keep_stopped_seconds,
+        retired=frozenset()
+        if config.workvm_slots_self
+        else retired_slots(config.vm_prefix, count, config.workvm_ssh_port_base),
     )
 
     async def emit(identity: Identity, kind: str, body: Mapping[str, Any]) -> None:
@@ -371,11 +611,12 @@ def workvms_for(context: Any) -> WorkVms | None:
         async with service.env.transaction() as conn:
             await session_event(conn, service.env.outbox, local, kind=kind, body=body, ts=service.env.at())
 
+    boundary = Boundary(config, slots, log=_logger(context), alert=BoundaryAlarm(context))
     deps = Deps(
         db=db,
         settings=settings,
         now=lambda: datetime.fromtimestamp(wall(), UTC),
-        lima_for=lambda slot: Lima(command.sync_runner(slot), prefix=config.vm_prefix),
+        lima_for=lambda slot: command.lima(slot, config.vm_prefix),
         shell_for=shell_for,
         base_for=Bases(
             command,
@@ -384,8 +625,10 @@ def workvms_for(context: Any) -> WorkVms | None:
             None if config.workvm_slots_self else IMAGES_DIR,
             _logger(context),
         ),
-        boundary_ok=Boundary(config, slots),
+        boundary_ok=boundary,
+        boundary_holds=boundary.holds,
         free_memory_mib=free_memory_mib,
+        admission=device_admission,
         log=_logger(context),
         emit=emit,
         sleep=context.host.sleep,
@@ -396,6 +639,8 @@ def workvms_for(context: Any) -> WorkVms | None:
         capture=Capturer(context, shell_for),
         hub_lease=lambda: lease.held(runtime_client(context), service.env.desired),
         volume_ok=VolumeCheck(config.workvm_slots_self),
+        alert=Alarm(context),
+        slow_start=SlowStartAlarm(context),
     )
     return install(context, WorkVms(deps))
 

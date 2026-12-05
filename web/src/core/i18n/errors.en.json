@@ -41,8 +41,8 @@
   },
   "author_not_writer": {
     "title": "Author without write access",
-    "body": "The entry was written by someone without write access and was not shown.",
-    "action": "No action needed."
+    "body": "The entry was written by someone without write access (or no longer with it) and is neither shown nor used.",
+    "action": "If an earlier agent of yours that was replaced since wrote it, agent-platform credentials rotate --force re-signs it. Otherwise no action is needed."
   },
   "branch_exists": {
     "title": "Branch exists",
@@ -60,8 +60,8 @@
     "action": "Raise the budget or wait for the next period."
   },
   "capacity_exhausted": {
-    "title": "All slots busy",
-    "body": "All execution slots are busy – the task starts as soon as one is free.",
+    "title": "Devices fully used",
+    "body": "No execution device has enough free memory or CPU right now – the task starts as soon as there is room.",
     "action": "No action needed."
   },
   "ceremony_invalid": {
@@ -136,8 +136,8 @@
   },
   "credit_exhausted": {
     "title": "Credit used up",
-    "body": "Paid resources are paused until the operator adds credit. Own devices with own model access keep working.",
-    "action": "Ask the operator to add credit."
+    "body": "Paid resources are paused until DFX adds credit. Own devices with own model access keep working.",
+    "action": "Ask DFX to add credit."
   },
   "decrypt_failed": {
     "title": "Cannot be opened",
@@ -319,6 +319,16 @@
     "body": "A platform limit was reached.",
     "action": "Wait until running work finishes, then try again."
   },
+  "local_session_removed": {
+    "title": "Local session removed",
+    "body": "Local sessions on a person's own computer (the icon \"DFX Agent\") were removed; this one was still running and was ended. Its text log stays here.",
+    "action": "Write a prompt to go on with this task on agent.dfx.swiss. On your Mac, \"agent-platform window install\" puts the DFX Cloud Task program on the desktop and ends what is left of the old local session."
+  },
+  "local_unreachable": {
+    "title": "Local session not reachable",
+    "body": "Nothing was heard from the computer of this local session for 10 minutes: it slept, lost its network or was switched off.",
+    "action": "The local session no longer exists (it was replaced by the DFX Cloud Task program). Write a prompt to go on with this task on agent.dfx.swiss."
+  },
   "log_accept": {
     "title": "Invalid acceptance",
     "body": "An invitation acceptance in the membership history is invalid.",
@@ -398,6 +408,21 @@
     "title": "Not possible",
     "body": "Closed, merged or a fork.",
     "action": "Open it at GitHub."
+  },
+  "mode_needs": {
+    "title": "This working mode needs another one",
+    "body": "A working mode that needs another one can only be switched on together with it.",
+    "action": "Switch on the needed working modes as well."
+  },
+  "mode_needs_instruction": {
+    "title": "Only an instruction can switch this on",
+    "body": "An agent that works in a session switches on a working mode only when a person's instruction asks for it.",
+    "action": "Ask for the working mode in your instruction to the task."
+  },
+  "mode_not_instructed": {
+    "title": "Not asked for by a person",
+    "body": "Only a person's instruction can switch on a working mode; the session quoted none.",
+    "action": "Name the working mode in your instruction, or switch it on on the task page."
   },
   "model_access_unavailable": {
     "title": "No model access",
@@ -532,11 +557,11 @@
   "platform_access_denied": {
     "title": "No platform devices",
     "body": "This organization may not use platform execution devices.",
-    "action": "Add your own device or ask the operator for platform access."
+    "action": "Add your own device or ask DFX for platform access."
   },
   "platform_access_required": {
     "title": "No execution device yet",
-    "body": "This organization has no execution device yet – the operator has been notified.",
+    "body": "This organization has no execution device yet – DFX has been notified.",
     "action": "No action needed; you can also add your own device."
   },
   "platform_invite_required": {
@@ -567,12 +592,17 @@
   "quota_exceeded": {
     "title": "Storage limit reached",
     "body": "The saved context of this task exceeds the storage limit.",
-    "action": "Ask the operator to raise the limit; the device keeps its local copy."
+    "action": "Ask DFX to raise the limit; the device keeps its local copy."
   },
   "rate_limited": {
     "title": "Too many attempts",
     "body": "Too many requests in a short time.",
     "action": "Wait a moment and try again."
+  },
+  "recovering": {
+    "title": "Starting again after a fault",
+    "body": "The session failed for a reason of the platform; the platform starts it again by itself with the unanswered instruction.",
+    "action": "No action needed."
   },
   "recovery_code_length": {
     "title": "Recovery code incomplete",
@@ -654,10 +684,20 @@
     "body": "The content is larger than allowed.",
     "action": "Shorten the content and try again."
   },
+  "stalled": {
+    "title": "Session stalled",
+    "body": "The session stayed longer in a start, resume or stop than the platform allows, so the platform ended it.",
+    "action": "No action needed while the platform starts it again; if that does not help either, retry the task."
+  },
   "statement_invalid": {
     "title": "Sign-in statement invalid",
     "body": "The sign-in statement could not be verified.",
     "action": "Start the sign-in again."
+  },
+  "subscription_duplicate_account": {
+    "title": "Already an organization subscription",
+    "body": "This Claude account is already a subscription of one of your organizations. As your own subscription it would use the same quota twice.",
+    "action": "Nothing to do: your sessions use the organization's subscription. Log in with another account to store an own subscription."
   },
   "time_skew": {
     "title": "Clock out of sync",
@@ -714,6 +754,11 @@
     "body": "This item was changed meanwhile.",
     "action": "Reload and apply your change again."
   },
+  "vm_set_aside": {
+    "title": "Workgroup VM set aside",
+    "body": "The virtual machine of this workgroup would not start again and was set aside for DFX; a new one could not be made yet.",
+    "action": "Retry the task: the next attempt makes a new VM and continues from the last checkpoint."
+  },
   "vm_start_failed": {
     "title": "VM did not start",
     "body": "The virtual machine for this workgroup could not be started.",
@@ -732,7 +777,7 @@
   "workvm_unavailable": {
     "title": "Work VM unavailable",
     "body": "This device cannot start a work VM right now (no slot configured, no work image, or the network boundary check failed).",
-    "action": "Try again later or ask the operator to check the device."
+    "action": "Try again later or ask DFX to check the device."
   },
   "wrap_unauthorized": {
     "title": "Unauthorized share",

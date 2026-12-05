@@ -78,9 +78,9 @@ SPEC_GUEST = {
     ),
     ("POST", "/v1/sessions/{id}/prompts"): ("prompt_id text speaker", "state"),  # speaker: ADR-083
     ("POST", "/v1/sessions/{id}/control"): ("action", ""),
-    ("POST", "/v1/sessions/{id}/files/import"): ("dir replace", "files bytes"),
+    ("POST", "/v1/sessions/{id}/files/import"): ("dir replace changes", "files bytes"),
     # known and omitted: contracts/changes/FIX-02.md
-    ("POST", "/v1/sessions/{id}/files/export"): ("dir paths known", "files skipped omitted"),
+    ("POST", "/v1/sessions/{id}/files/export"): ("dir paths known head", "files skipped omitted"),
     # context checkpoints: contracts/changes/KOR-33.md
     ("POST", "/v1/sessions/{id}/context/export"): (
         "workspace_max_bytes transcript_max_bytes",
@@ -96,20 +96,30 @@ SPEC_GUEST = {
     ("POST", "/v1/sessions/{id}/orchestrator/keys"): ("hub_url hub_key platform_root_key", "pairing_id pub pop fp"),
     ("POST", "/v1/sessions/{id}/orchestrator/handover"): ("pairing_id ct user_id user_pub", ""),
     ("POST", "/v1/sessions/{id}/orchestrator/end"): ("pairing_id", ""),
+    # the hosted orchestrator moves with its session: contracts/changes/ADR-320.md (05-runner.md section 17.7)
+    ("POST", "/v1/sessions/{id}/orchestrator/export"): ("", "pairing_id files"),
+    ("POST", "/v1/sessions/{id}/orchestrator/import"): ("pairing_id files", ""),
     ("POST", "/v1/relay/{id}/answer"): ("status headers body error", ""),
     ("GET", "/v1/metrics"): ("", "vm sessions"),
+    ("POST", "/v1/profile"): (
+        "process mode seconds rate threads gil idle native subprocesses",
+        "process mode pid format bytes sha256 data",
+    ),
 }
 # The export response schema describes the manifest member of the tar stream (decision), not a JSON body.
 SPEC_GUEST_TAR = {("POST", "/v1/sessions/{id}/files/export"), ("POST", "/v1/sessions/{id}/context/export")}
 # 03-api.md section 7.1, nested objects.
 SPEC_GUEST_NESTED = {
-    ("guest/sessions-create.request.json", "/properties/harness"): "context_markdown",
+    ("guest/sessions-create.request.json", "/properties/harness"): "context_markdown personal_rules",  # ADR-344
     ("guest/sessions-create.request.json", "/properties/model"): "access model_id env",
     ("guest/sessions-create.request.json", "/properties/initial_prompt"): "prompt_id text speaker",
     ("guest/sessions-create.request.json", "/properties/limits"): "memory_max cpu_quota tasks_max runtime_max_sec",
     ("guest/sessions-create.request.json", "/properties/restore"): "claude_session_id object_id note",
     ("guest/objects.json", "/$defs/vm_metrics"): "cpu_usage_usec mem_used_bytes mem_total_bytes disk_used_bytes"
-    " disk_total_bytes net_rx_bytes net_tx_bytes uptime_seconds load1",
+    " disk_total_bytes net_rx_bytes net_tx_bytes uptime_seconds load1"
+    # memory inside the VM, optional (08-monitoring.md section 1.1, contracts/changes/FLEET.md)
+    " mem_free_bytes swap_total_bytes mem_psi_some_avg10 mem_psi_some_avg60 mem_psi_full_avg10 mem_psi_full_avg60"
+    " oom_kills",
     # The optional counters after `state` were added by RUN-15 (contracts/changes/RUN-15.md), `sandbox_denials` by
     # KOR-60 (contracts/changes/KOR-60.md).
     ("guest/objects.json", "/$defs/session_metrics"): "session_id cpu_usage_usec mem_current_bytes mem_max_bytes"
@@ -170,8 +180,9 @@ SPEC_JOURNAL = {
     "session.tool": "tool_use_id name input_summary input result_summary is_error duration_ms",
     "session.hook": "event tool decision reason path",
     "session.file": "path op sha256 size patch",
-    "session.terminal": "offset_ms_start frames cols rows",
     "session.tools_ready": "tools at",
+    # contracts/changes/DRAFT-PR.md: a task changed a repository for ten minutes without a pull request
+    "session.pr_missing": "since at",
     "usage": "request_id model provider input_tokens output_tokens cache_read_tokens cache_write_tokens"
     " thinking_tokens cost_usd context_window_tokens request_bytes response_bytes status",
     "operation.request": "pending_id operation_id type params idempotency_key requested_at",
@@ -256,8 +267,9 @@ SPEC_TOOLS = {
     "get_task_messages": ("task_id after limit", "messages=seq,kind,author_id,ts,text next_after"),
     "get_whiteboard": ("level task_id workgroup_id", "entries=entry_id,author_id,created_at,updated_at,text"),
     "get_notifications": ("", "notifications=ping_id,kind,level,ref,at"),
-    "request_operation": ("type params idempotency_key", "operation_id status result error duplicate_of"),
-    "get_operation": ("operation_id wait_seconds", "operation_id status result error duplicate_of"),
+    # HOT-52: a pending answer names its GitHub wait (`waiting`)
+    "request_operation": ("type params idempotency_key", "operation_id status result error duplicate_of waiting"),
+    "get_operation": ("operation_id wait_seconds", "operation_id status result error duplicate_of waiting"),
     "list_operations": ("limit", "operations=operation_id,type,state,error_code,created_at"),
     # ADR-097 section 3 (contracts/changes/KOR-53.md): the analysis reads of one workgroup; the alternatives of
     # list_audit and list_workgroup_operations (rows or groups) are in SPEC_NESTED
@@ -279,25 +291,27 @@ SPEC_TOOLS = {
     ),
     "get_subagent_result": ("session_id wait_seconds", "session_id state final_text finished_at instruction_id"),
     # 13-work-vm.md section 3 (contracts/changes/KOR-29.md): the work VM tools, answered through workvm.call;
-    # workvm_exec and workvm_browse also answer a work VM still starting (contracts/changes/KOR-29-implicit-start.md)
+    # workvm_exec and workvm_browse also answer a work VM still starting (contracts/changes/KOR-29-implicit-start.md);
+    # workvm_exec names the size its script declared (contracts/changes/ADR-390.md)
     "workvm_exec": (
-        "command cwd env stdin timeout_seconds wait_seconds sync",
-        "job_id command state exit_code output output_start output_bytes duration_ms synced"
+        "target command cwd env stdin timeout_seconds wait_seconds sync",
+        "job_id command state exit_code output output_start output_bytes duration_ms synced resources"
         " workvm_id started_at queue_position message",
     ),
     "workvm_output": (
-        "job_id offset limit wait_seconds",
+        "target job_id offset limit wait_seconds",
         "job_id command state exit_code output output_start output_bytes duration_ms synced",
     ),
     "workvm_kill": (
-        "job_id signal",
+        "target job_id signal",
         "job_id command state exit_code output output_start output_bytes duration_ms synced",
     ),
-    "workvm_status": ("", "workvm jobs=job_id,command,state,exit_code,started_at,duration_ms"),
-    "workvm_sync": ("direction path", "direction path files bytes deleted skipped"),
+    "workvm_status": ("target", "mac workvm jobs=job_id,command,state,exit_code,started_at,duration_ms"),
+    "workvm_sync": ("target direction path", "direction path files bytes deleted skipped"),
     "workvm_browse": (
         "url action selector text wait_ms path",
-        "url final_url status title text screenshot job_id workvm_id state started_at queue_position message",
+        # the starting answer is shared with workvm_exec, whose start names its size (ADR-390)
+        "url final_url status title text screenshot job_id workvm_id state started_at queue_position message resources",
     ),
     # 13-work-vm.md section 13.4 (contracts/changes/KOR-44.md): the platform browser tools, answered through
     # workvm.call; every one answers output_browser (its nested rows: SPEC_NESTED)
@@ -317,7 +331,10 @@ SPEC_TOOLS = {
     "browser_download": ("target url path snapshot", BROWSER_ANSWER),
     "browser_screenshot": ("path full_page snapshot", BROWSER_ANSWER),
     # ADR-110 section 5 (contracts/changes/DBG-01.md): the query DTO of the operation dfx.debug, its outcome
-    "dfx_debug": ("table select where groupBy orderBy limit offset", "operation_id status result error duplicate_of"),
+    "dfx_debug": (
+        "table select where groupBy orderBy limit offset",
+        "operation_id status result error duplicate_of waiting",
+    ),
 }
 BROWSER_TOOLS = frozenset(tool for tool in SPEC_TOOLS if tool.startswith("browser_"))
 WORKVM_TOOLS = (
@@ -423,6 +440,8 @@ SPEC_NESTED = {
     " subagent_max_total subagent_max_runtime_seconds",
     ("mcp/objects.json", "/$defs/output_get_task/properties/sessions/items"): "id state depth parent_session_id",
     ("mcp/objects.json", "/$defs/output_get_task/properties/operations/items"): "id type state",
+    # HOT-52: why a pending operation waits for GitHub and until when
+    ("mcp/objects.json", "/$defs/operation_waiting"): "reason until message",
     # ADR-097 section 3 (KOR-53): the rows of the analysis reads
     ("mcp/objects.json", "/$defs/output_get_usage/properties/total/anyOf/0"): "sessions tasks requests input_tokens"
     " output_tokens cache_read_tokens cache_write_tokens cost_micro_usd charged_micro_usd runtime_ms operations"
@@ -579,7 +598,11 @@ SPEC_HOOK_EVENTS = (
     " InstructionsLoaded CwdChanged"
 )
 # 03-api.md section 8.2, verbatim.
-SPEC_PROMPT_BLOCK = "Prompts are accepted only from agent.dfx.swiss."
+SPEC_PROMPT_BLOCK = (
+    "Not taken by agent.dfx.swiss: a platform prompt is being delivered into this session, the delivery of this same"
+    " text just failed, or the check could not be made. Send it again once the session is idle; the text of a failed"
+    " prompt is taken again 10 minutes after its failure."
+)
 SPEC_NOTICE = (
     "agent.dfx.swiss notice: <n> new item(s) available (<kinds>). Use mcp__platform__get_notifications to see them."
 )
@@ -690,19 +713,24 @@ SPEC_OPS: dict[str, tuple[str, str, str, int | None]] = {
     "github.list_repositories": ("github_identity", "repositories", "", None),
     "github.checkout": ("repo ref github_identity", "repo commit_sha dir files bytes", "repo ref session", 600),
     "github.get_pull_request": (
-        "repo number github_identity",
-        "number title body state draft mergeable mergeable_state head base url files comments truncated",
+        "repo number brief github_identity",
+        "number title body state draft mergeable mergeable_state head base url files comments truncated brief checks",
         "",
         None,
     ),
     "github.create_branch": ("repo branch from github_identity", "branch sha fork", "repo branch", 86400),
     "github.commit": (
-        "repo branch message paths github_identity author committer co_authors signing merge decisions",
+        "repo branch message paths github_identity author committer co_authors signing merge decisions allow_empty",
         "commit_sha parent_sha tree_sha files_changed merge_parent fork",
         "repo branch parent_sha tree_sha",
         86400,
     ),
-    "github.push": ("repo branch commit_sha github_identity", "branch sha url fork", "repo branch commit_sha", 86400),
+    "github.push": (
+        "repo branch commit_sha github_identity",
+        "branch sha url fork commits",
+        "repo branch commit_sha",
+        86400,
+    ),
     "github.create_pull_request": (
         "repo head base title body draft github_identity",
         "number url id draft existing fork",
@@ -751,10 +779,13 @@ SPEC_OPS: dict[str, tuple[str, str, str, int | None]] = {
     "subagent.instruct": ("session_id prompt", "session_id instruction_id", "", None),
     "subagent.stop": ("session_id", "session_id state", "", None),
     "task.set_title": ("title", "", "", None),
+    "task.complete": ("result", "", "", None),
+    # ADR-098 section 3 (contracts/changes/KOR-75.md)
+    "task.mode": ("mode on quote", "mode on", "", None),
     # 13-work-vm.md section 2 (contracts/changes/KOR-29.md)
     "workvm.request": (
-        "size scope",
-        "workvm_id state scope size cpus memory_mib disk_gib created ready_ms",
+        "size scope command cwd",
+        "workvm_id state scope size cpus memory_mib disk_gib created ready_ms resources",
         "",
         None,
     ),
@@ -762,7 +793,7 @@ SPEC_OPS: dict[str, tuple[str, str, str, int | None]] = {
     # KOR-43 (ADR-080 section 1; 13-work-vm.md section 12)
     "test.run": (
         "kind command cwd timeout_seconds size",
-        "run_id state exit_code duration_ms ready_ms summary log tail reason",
+        "run_id state exit_code duration_ms ready_ms summary log tail reason resources",
         "",
         None,
     ),
@@ -777,6 +808,8 @@ SPEC_OPS: dict[str, tuple[str, str, str, int | None]] = {
     # KOR-39 (ADR-076 section 3)
     "human.question": ("question", "", "", None),
     "human.approval": ("question", "", "", None),
+    # ADR-351: another person, through a task the hub captures for that person
+    "person.request": ("person title text urgency", "task_id", "", None),
     # ADR-078 (contracts/changes/KOR-47.md)
     "github.list_identities": ("", "acting_user current identities co_authors", "", None),
     "github.merge_base": (
@@ -815,6 +848,25 @@ SPEC_OPS: dict[str, tuple[str, str, str, int | None]] = {
         "",
         None,
     ),
+    # ADR-325 (17-dedicated-mac.md sections 2 and 5)
+    "mac.request": (
+        "purpose duration_minutes scope",
+        "mac_id state scope box model chip cpus memory_gib disk_gib account until created ready_ms",
+        "",
+        None,
+    ),
+    "mac.release": ("scope", "released mac_id", "", None),
+    # contracts/changes/FIX-02.md: the task's own fork branch replayed onto its upstream, moved with a lease
+    "github.rebase": (
+        "repo branch onto upstream expected_sha github_identity",
+        "branch onto upstream old_sha new_sha base_sha commits up_to_date url written",
+        "",
+        None,
+    ),
+    # contracts/changes/HOT-58.md: head and base commit as a Git bundle for the work VM
+    "github.bundle": ("repo ref base github_identity", "repo head_sha base_sha path objects bytes", "", None),
+    # contracts/changes/FIX-03.md: the commits of a pull request with GitHub's verification
+    "github.list_commits": ("repo number github_identity", "commits truncated", "", None),
 }
 SPEC_REPO = "^[A-Za-z0-9-]{1,39}/[A-Za-z0-9._-]{1,100}$"
 # 03-api.md section 9: (type, field, longest valid value length).
@@ -827,10 +879,14 @@ SPEC_TEXT_LIMITS = [
     ("subagent.request", "prompt", 32768),
     ("subagent.instruct", "prompt", 32768),
     ("task.set_title", "title", 120),
+    ("task.complete", "result", 280),
     ("human.question", "question", 4000),
     ("human.approval", "question", 4000),
+    ("person.request", "text", 4000),
+    ("person.request", "title", 120),
     ("mail.find", "from", 200),
     ("mail.find", "subject", 200),
+    ("mac.request", "purpose", 500),
 ]
 SPEC_PROTECTED_DEFAULT: list[str] = []
 

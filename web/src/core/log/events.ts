@@ -41,6 +41,7 @@ export const ORG_MEMBER_SELF = 'org_member_self';
 export const WG_WRITE = 'wg_write';
 export const DEVICE_ASSIGNED_WG = 'device_assigned_wg';
 export const DEVICE_ASSIGNED_WG_SESSION = 'device_assigned_wg_session';
+export const LOCAL_SESSION_STARTER = 'local_session_starter';
 export const WG_RELEASE = 'wg_release';
 export const RIGHTS: Readonly<Record<string, string>> = {
   [ORG_ADMIN]: 'author is an admin of the org',
@@ -49,6 +50,8 @@ export const RIGHTS: Readonly<Record<string, string>> = {
   [WG_WRITE]: 'author has write access to the workgroup',
   [DEVICE_ASSIGNED_WG]: 'author device is assigned to the workgroup',
   [DEVICE_ASSIGNED_WG_SESSION]: 'author device is assigned to the workgroup and the session runs on it',
+  [LOCAL_SESSION_STARTER]:
+    "author (an agent: its user) has write access to the workgroup and started the header's local session",
   [WG_RELEASE]: 'author is an admin of the org or has write access to the workgroup, which is not archived',
 };
 export const NOTIFY_ALLOWED: readonly string[] = ['whiteboard.entry'];
@@ -60,10 +63,8 @@ export const SUPPORT_KINDS: ReadonlySet<string> = new Set([
   'whiteboard.edit',
   'whiteboard.delete',
 ]);
-export const SIZE_LIMITS: Readonly<Record<string, number>> = {
-  default_ct_bytes: eventFormat.MAX_CT_BYTES,
-  'session.terminal': eventFormat.MAX_TERMINAL_CT_BYTES,
-};
+/** E8: one limit for every kind (KONZEPT E-46: no terminal recording, so no kind of its own). */
+export const SIZE_LIMITS: Readonly<Record<string, number>> = { default_ct_bytes: eventFormat.MAX_CT_BYTES };
 const EVENT_KEYS = ['header', 'ct', 'sig'];
 
 /**
@@ -94,6 +95,7 @@ const ORG_ENTRY = { wg: 'empty', task: 'empty', ref: 'entry' };
 const WG_ENTRY = { wg: 'scope_id', ref: 'entry' };
 const WG_TASK = { wg: 'scope_id', task: 'set', session: 'empty', ref: 'empty' };
 const SESSION = { wg: 'scope_id', task: 'set', session: 'set' };
+const LEVEL_RULES = { task: 'empty', session: 'empty', ref: 'empty' };
 const ORG_LEVEL = 'org level';
 const WG_LEVEL = 'wg level: task empty; task level: task set';
 
@@ -111,6 +113,9 @@ export const KIND_RULES: readonly KindRule[] = [
     rule(kind, 'wg', [USER], WG_WRITE, WG_ENTRY, WG_LEVEL),
   ]),
   rule('settings.workgroup', 'wg', [USER], WG_WRITE, { wg: 'scope_id' }),
+  // the rules of the organization and of the workgroup for every new session there (ADR-478 section 2)
+  rule('rules.org', 'org', [USER], ORG_ADMIN, { wg: 'empty', ...LEVEL_RULES }),
+  rule('rules.workgroup', 'wg', [USER], WG_WRITE, { wg: 'scope_id', ...LEVEL_RULES }),
   // the names a support person needs (org, workgroup, members), sealed under the workgroup key (ADR-096)
   rule(
     'support.info',
@@ -121,12 +126,25 @@ export const KIND_RULES: readonly KindRule[] = [
     'written by the releasing client with a support release',
   ),
   rule('task.meta', 'wg', [USER], WG_WRITE, WG_TASK),
-  rule('task.meta', 'wg', [DEVICE], DEVICE_ASSIGNED_WG, WG_TASK, 'only as result of the operation task.set_title'),
+  rule(
+    'task.meta',
+    'wg',
+    [DEVICE],
+    DEVICE_ASSIGNED_WG,
+    WG_TASK,
+    'only as result of the operation task.set_title or person.request',
+  ),
   // the name a person gives the main agent of a task (ADR-095 section 2)
   rule('task.agent_name', 'wg', [USER], WG_WRITE, WG_TASK),
   rule('prompt', 'wg', [USER], WG_WRITE, WG_TASK),
-  ...['output', 'tool', 'hook', 'file', 'terminal', 'status', 'error'].map((name) =>
+  // a text message of the starter of a local session (ADR-308 section 6)
+  rule('session.input', 'wg', [USER], WG_WRITE, { wg: 'scope_id', task: 'set', session: 'set', ref: 'empty' }),
+  ...['output', 'tool', 'hook', 'file', 'status', 'error'].map((name) =>
     rule(`session.${name}`, 'wg', [DEVICE], DEVICE_ASSIGNED_WG_SESSION, SESSION),
+  ),
+  // the text log of a local session, written by its starter's agent on the starter's own computer (ADR-308)
+  ...['output', 'tool', 'status'].map((name) =>
+    rule(`session.${name}`, 'wg', [USER], LOCAL_SESSION_STARTER, SESSION, 'only for a local session'),
   ),
   rule('operation.params', 'wg', [DEVICE], DEVICE_ASSIGNED_WG, { wg: 'scope_id', ref: 'operation' }),
   rule('operation.result', 'wg', [DEVICE], DEVICE_ASSIGNED_WG, { wg: 'scope_id', ref: 'operation' }),
@@ -136,6 +154,7 @@ export const KIND_RULES: readonly KindRule[] = [
   rule('test.run', 'wg', [DEVICE], DEVICE_ASSIGNED_WG_SESSION, SESSION),
   rule('browser.action', 'wg', [DEVICE], DEVICE_ASSIGNED_WG_SESSION, SESSION),
   rule('browser.state', 'wg', [DEVICE], DEVICE_ASSIGNED_WG_SESSION, SESSION),
+  rule('mac.state', 'wg', [DEVICE], DEVICE_ASSIGNED_WG_SESSION, SESSION),
 ];
 const BY_KEY = new Map(KIND_RULES.flatMap((r) => r.authors.map((author) => [`${r.kind} ${r.scope} ${author}`, r])));
 
@@ -212,6 +231,9 @@ export function hasRight(kind: KindRule, state: OrgState, header: F.Fields, supp
       );
     case WG_RELEASE:
       return state.writable(scopeId) && state.canRelease(author, scopeId);
+    case LOCAL_SESSION_STARTER:
+      // readers: the write right; that the author started the session is the hub's binding (E7, `sessionStarter`)
+      return state.canWriteWg(author, scopeId);
     default: // device_assigned_wg, device_assigned_wg_session
       return state.assigned(author, scopeId) && state.writable(scopeId);
   }
@@ -329,7 +351,8 @@ export function checkEpoch(
  * The hub's checks: reader checks, E5 at receipt, E6, E7. `rotatedAt` is the receipt time of the entry that created
  * the scope's current epoch; `sessionDevice` the device the header's session runs on (null if unknown, which fails
  * E7 for session kinds); `support` the current support roster (ADR-096: a person that left support writes nothing
- * new). Clients use it to predict the hub's answer (e.g. before sending an outbox item).
+ * new); `sessionStarter` the person who started the header's session when it is a local session (ADR-308, second
+ * revision; null otherwise). Clients use it to predict the hub's answer (e.g. before sending an outbox item).
  */
 export async function checkEventHub(
   event: unknown,
@@ -339,6 +362,7 @@ export async function checkEventHub(
   sessionDevice: string | null,
   excluded: Iterable<string> = [],
   support: Roster = NO_ROSTER,
+  sessionStarter: string | null = null,
 ): Promise<F.Fields> {
   const skip = [...excluded];
   const { header, rule: found } = await checkEvent(event, log, { excluded: skip, support });
@@ -348,6 +372,8 @@ export async function checkEventHub(
     fail('author_not_writer');
   checkEpoch(state, header, now, rotatedAt, skip, support);
   if (found.right === DEVICE_ASSIGNED_WG_SESSION && sessionDevice !== header.author) fail('author_not_writer');
+  if (found.right === LOCAL_SESSION_STARTER && (sessionStarter === null || state.acting(author) !== sessionStarter))
+    fail('author_not_writer');
   return header;
 }
 

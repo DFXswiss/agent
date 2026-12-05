@@ -82,6 +82,21 @@ def ping_hints(connection: Connection, entry_id: UUID) -> list[tuple[UUID, dict[
     return [(device, hint_body(level, org, wg, task, entry_id)) for device, level, org, wg, task in rows]
 
 
+def asker_hints(connection: Connection, ref: str) -> list[tuple[UUID, dict[str, Any]]]:
+    """`(device, hint body)` for the undelivered pings of `ref` of sessions outside the entry's own task - the session
+    that captured the task with `person.request` (ADR-351): the hint names the session's own task, so its runner finds
+    the session in scope and fetches the durable ping. Sorted by device."""
+    rows = connection.execute(
+        "SELECT DISTINCT s.device_id, s.org_id, s.wg_id, s.task_id FROM hub.session_ping p"
+        " JOIN hub.session s ON s.id = p.session_id WHERE p.kind = %s AND p.level = %s AND p.ref = %s"
+        " AND p.delivered_at IS NULL AND s.device_id IS NOT NULL AND s.state <> ALL(%s)"
+        " AND NOT EXISTS (SELECT 1 FROM hub.whiteboard_entry w WHERE w.id::text = p.ref AND w.task_id = s.task_id)"
+        " ORDER BY s.device_id",
+        (ENTRY, TASK, ref, list(INACTIVE)),
+    ).fetchall()
+    return [(device, hint_body(TASK, org, wg, task, UUID(ref))) for device, org, wg, task in rows]
+
+
 def undelivered(connection: Connection, device_id: UUID) -> list[dict[str, Any]]:
     """The undelivered pings of the sessions on the device that have not ended, oldest first."""
     rows = connection.execute(

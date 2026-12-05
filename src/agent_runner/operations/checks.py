@@ -6,7 +6,7 @@ booleans; the guest's `local_check:"passed"` is only a hint) and adds the rules 
 
 1. type known (`unknown_type`), parameters (`params_invalid` with every JSON pointer, at most 32): required and
    unknown keys, types, lengths in code points, `repo`, branch rules (`refs/heads/` removed first), `ref` (branch or
-   tag name or 7-40 hex SHA), full SHAs, PR numbers, single-line title, model ID syntax, label names, pages, the
+   tag name or 7-64 hex SHA), full SHAs, PR numbers, single-line title, model ID syntax, label names, pages, the
    question of `human.question` / `human.approval` (1-4000 characters); `github_identity`, `author`, `committer` and
    `co_authors` are identity and user IDs (canonical UUIDs, never free text); `github.commit`: a message without a
    trailer-like line `co-authored-by:`, `signed-off-by:` or `committed-by:` (any case, leading spaces allowed) and
@@ -24,7 +24,8 @@ booleans; the guest's `local_check:"passed"` is only a hint) and adds the rules 
 5. a GitHub identity may be available for the acting user (`github_not_connected`, every `github.*` type but
    `github.list_identities`; `credentials.acting`; which identity, and whether the acting user may use it, the
    pre-check decides, KOR-47);
-6. `github.push`: the commit was created by an earlier `github.commit` of this task (`not_found`);
+6. `github.push`: the commit was created by an earlier `github.commit` of this task (`not_found`); `github.rebase`:
+   an `expected_sha` was created by this task (`not_found`; its pre-check proves the branch head is such a commit);
 7. `subagent.request`: `model_id` is allowed by the model catalog for at least one access kind
    (`model_not_allowed`); which access serves it - possibly another one than the parent's - and whether the owner's
    preference, settings and the task's consent allow that access, the subagent area decides at the start
@@ -62,6 +63,8 @@ _UUID_RE = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-
 TRAILER_RE = re.compile(r"^[ \t]*(co-authored-by|signed-off-by|committed-by):", re.IGNORECASE | re.MULTILINE)
 """A trailer-like line that would name an author (KOR-47, ADR-078 section 4)."""
 MAX_CO_AUTHORS = 10
+MODE_RE = re.compile(r"^[a-z][a-z0-9_]{0,31}$")
+"""`contracts/common.json#/$defs/mode_name` (ADR-098 section 1)."""
 LABEL_RE = re.compile(r"^[^,\x00-\x1f\x7f]{1,100}$")
 """A label name of the issue types: no comma (GitHub joins label filters with commas), no control character."""
 MAX_LABELS = 20
@@ -203,8 +206,10 @@ class TypeRules:
 TYPES: Mapping[str, TypeRules] = {
     "github.list_repositories": TypeRules({"github_identity": UUID}, ()),
     "github.checkout": TypeRules({"repo": REPO, "ref": REF, "github_identity": UUID}, ("repo",)),
+    # HOT-58: head and base commit as a Git bundle for the work VM
+    "github.bundle": TypeRules({"repo": REPO, "ref": REF, "base": REF, "github_identity": UUID}, ("repo",)),
     "github.get_pull_request": TypeRules(
-        {"repo": REPO, "number": _number, "github_identity": UUID}, ("repo", "number")
+        {"repo": REPO, "number": _number, "brief": BOOL, "github_identity": UUID}, ("repo", "number")
     ),
     "github.create_branch": TypeRules(
         {"repo": REPO, "branch": BRANCH, "from": REF, "github_identity": UUID}, ("repo", "branch", "from")
@@ -222,6 +227,7 @@ TYPES: Mapping[str, TypeRules] = {
             "signing": _one_of("none", "key"),
             "merge": lambda value: value is True,
             "decisions": _decisions,
+            "allow_empty": lambda value: value is True,
         },
         ("repo", "branch", "message"),
     ),
@@ -231,6 +237,8 @@ TYPES: Mapping[str, TypeRules] = {
     # ADR-094 section 4 (KOR-51)
     "github.list_reviews": TypeRules({"repo": REPO, "number": _number, "github_identity": UUID}, ("repo", "number")),
     "github.get_checks": TypeRules({"repo": REPO, "ref": REF, "github_identity": UUID}, ("repo", "ref")),
+    # FIX-03: the commits of a pull request with GitHub's verification
+    "github.list_commits": TypeRules({"repo": REPO, "number": _number, "github_identity": UUID}, ("repo", "number")),
     "github.merge": TypeRules(
         {
             "repo": REPO,
@@ -266,6 +274,18 @@ TYPES: Mapping[str, TypeRules] = {
     ),
     "github.push": TypeRules(
         {"repo": REPO, "branch": BRANCH, "commit_sha": SHA, "github_identity": UUID}, ("repo", "branch", "commit_sha")
+    ),
+    # FIX-02: the task's own branch of a fork replayed onto a branch of its upstream, moved with a lease
+    "github.rebase": TypeRules(
+        {
+            "repo": REPO,
+            "branch": BRANCH,
+            "onto": BRANCH,
+            "upstream": REPO,
+            "expected_sha": SHA,
+            "github_identity": UUID,
+        },
+        ("repo", "branch", "onto"),
     ),
     "github.create_pull_request": TypeRules(
         {
@@ -379,9 +399,26 @@ TYPES: Mapping[str, TypeRules] = {
     ),
     "subagent.stop": TypeRules({"session_id": UUID}, ("session_id",)),
     "task.set_title": TypeRules({"title": rules.title_valid}, ("title",)),
+    "task.complete": TypeRules({"result": rules.result_valid}, ("result",)),
+    # ADR-098 section 3 (KOR-75): whether the quote is the person's is the modes area's pre-check
+    "task.mode": TypeRules(
+        {
+            "mode": lambda value: isinstance(value, str) and MODE_RE.fullmatch(value) is not None,
+            "on": BOOL,
+            "quote": _text(3, 1000),
+        },
+        ("mode", "on"),
+    ),
     # docs/platform/spec/13-work-vm.md section 2 (ADR-059)
     "workvm.request": TypeRules(
-        {"size": _one_of("standard", "large", "xlarge"), "scope": _one_of("task", "session")}, ()
+        {
+            "size": _one_of("standard", "large", "xlarge"),
+            "scope": _one_of("task", "session"),
+            # the command the VM is for: its script's resource declaration decides the size (ADR-390)
+            "command": _text(1, 65536),
+            "cwd": lambda value: isinstance(value, str) and _CWD_RE.fullmatch(value) is not None,
+        },
+        (),
     ),
     "workvm.release": TypeRules({"scope": _one_of("task", "session")}, ()),
     # docs/platform/spec/13-work-vm.md section 12 (ADR-080)
@@ -404,8 +441,24 @@ TYPES: Mapping[str, TypeRules] = {
         (),
     ),
     "browser.close": TypeRules({}, ()),
+    # docs/platform/spec/17-dedicated-mac.md section 2 (ADR-325)
+    "mac.request": TypeRules(
+        {"purpose": _text(1, 500), "duration_minutes": _range(15, 10080), "scope": _one_of("task", "session")},
+        ("purpose",),
+    ),
+    "mac.release": TypeRules({"scope": _one_of("task", "session")}, ()),
     "human.question": TypeRules({"question": QUESTION}, ("question",)),
     "human.approval": TypeRules({"question": QUESTION}, ("question",)),
+    # ADR-351: another person of the organization, reached through a task the hub captures for that person
+    "person.request": TypeRules(
+        {
+            "person": UUID,
+            "title": rules.title_valid,
+            "text": QUESTION,
+            "urgency": _one_of("low", "normal", "high", "urgent"),
+        },
+        ("person", "title", "text"),
+    ),
     # ADR-099 section 4
     "mail.find": TypeRules(
         {
@@ -445,6 +498,7 @@ BRANCH_FIELDS: Mapping[str, tuple[str, ...]] = {
     "github.create_branch": ("branch",),
     "github.commit": ("branch",),
     "github.push": ("branch",),
+    "github.rebase": ("branch", "onto"),
     "github.create_pull_request": ("head", "base"),
     "github.list_pull_requests": ("base",),
 }
@@ -452,6 +506,7 @@ PROTECTED_FIELD: Mapping[str, str] = {
     "github.create_branch": "branch",
     "github.commit": "branch",
     "github.push": "branch",
+    "github.rebase": "branch",
     "github.create_pull_request": "head",
 }
 
@@ -467,7 +522,8 @@ class CheckRequest:
     """A GitHub identity may be available for the acting user on this device (`github.identity.available`); the
     pre-check's resolution decides which one (KOR-47)."""
     task_commits: frozenset[str]
-    """Commit SHAs of the task's succeeded `github.commit` operations."""
+    """Commit SHAs the task created: its succeeded `github.commit` operations and the heads its `github.rebase`
+    operations wrote, also on another device of the workgroup (`results.own_commits`)."""
 
 
 def _pointer(name: str) -> str:
@@ -586,6 +642,8 @@ def check(request: CheckRequest) -> dict[str, Any]:
         raise CheckFailed("github_not_connected", message=NOT_CONNECTED)
     if op_type == "github.push" and out["commit_sha"] not in request.task_commits:
         raise CheckFailed("not_found", message="The commit was not created by a commit operation of this task.")
+    if op_type == "github.rebase" and "expected_sha" in out and out["expected_sha"] not in request.task_commits:
+        raise CheckFailed("not_found", message="The expected head was not created by this task.")
     if op_type == "subagent.request" and "model_id" in out:
         catalog = request.catalog
         if request.session.model_access is None or not any(

@@ -6,11 +6,14 @@ subscription's mailbox. Every page is recognised by its structure (`agent_runner
 double's markers) and handled once, then the automation waits for a different page (`page_timeout` per step):
 
 - `challenge` - a check for humans: handed to the owner (`human`, `HumanCheck` of `requests.py`); it returns when the
-  check is gone, else the automation gives up (`human_check`). Never circumvented;
+  check is gone, else the automation gives up (`human_check`). Never circumvented. The owner may send the address
+  from within the check, so while the mail is still awaited the mailbox's turn and the time of the mail start with
+  it;
 - `email` - the address is typed and the continue button pressed - progress `email_entered`;
-- `check_email` - the mailbox is polled every `mail_poll` seconds until `mail_wait` (INBOX and the spam folder, sender
-  filter): the sign-in link is opened (progress `magic_link_received`), else - when the page has a code input - the
-  code of the mail is typed (`mail_code_received`);
+- `check_email` - the mailbox is polled every `mail_poll` seconds until `mail_wait` (`mailcode`: INBOX only, a sender
+  address at exactly the domain `mail_from`, received after the address was sent): the sign-in link is opened (progress
+  `magic_link_received`), else - when the page has a code input - the code of the mail is typed
+  (`mail_code_received`);
 - `register` - a new account: the name and date of birth of `plan.account` are filled, only the boxes whose consent
   the owner gave are ticked (`account_missing`, `consent_missing` otherwise) - progress `registered`;
 - `authorize` - the allow button; `code` - progress `authorized`, the code is read;
@@ -30,7 +33,7 @@ from dataclasses import dataclass
 from typing import Any
 from urllib.parse import urlsplit
 
-from agent_cli.account_login import Mailbox, newest_magic_link
+from agent_cli.account_login import Mailbox
 from agent_cli.store import StoreError
 from agent_runner.login import mailcode
 from agent_runner.login.pages import CLASSIFY, Page, parse
@@ -60,8 +63,8 @@ REASONS = frozenset(
 """The `reason` values of the fall-back response (`contracts/requests/claude.login.response.json`)."""
 MAX_STEPS = 16
 _MAIL_LOCKS: dict[tuple[int, str, int, str], asyncio.Lock] = {}
-"""One lock per mailbox: logins that share a mailbox (aliases) take turns from the address entered to the mail read,
-so none takes the sign-in mail of another (ADR-100 section 2)."""
+"""One lock per mailbox: logins that share a mailbox (aliases) take turns from the address entered to `mail_turn_hold`
+after the mail read, so none takes the sign-in mail of another (ADR-100 section 2)."""
 
 
 def mail_lock(mailbox: Mailbox) -> asyncio.Lock:
@@ -162,6 +165,10 @@ class Driver:
         self.loop = asyncio.get_running_loop()
         self.lock = mail_lock(plan.mailbox)
         self.holding = False
+        self.turn_ends = float("-inf")
+        """The loop time before which a release of the turn waits (`release`)."""
+        self.read = False
+        """Whether the awaited mail was read (and no address entered since): a later check needs no turn."""
 
     async def next_page(self, leave: str | None) -> Page:
         """The first page that is neither transient nor `leave`, within `page_timeout` (else `unknown_page`)."""
@@ -181,9 +188,15 @@ class Driver:
             self.release()
 
     def release(self) -> None:
+        """Give the mailbox's turn up; after a mail was read only `mail_turn_hold` later (`check_email`), so the next
+        login's mail window starts after the mail this login took."""
         if self.holding:
             self.holding = False
-            self.lock.release()
+            wait = self.turn_ends - self.loop.time()
+            if wait > 0:
+                self.loop.call_later(wait, self.lock.release)
+            else:
+                self.lock.release()
 
     async def _run(self) -> str:
         await self.sandbox.goto(self.url)
@@ -205,16 +218,28 @@ class Driver:
             page = await self.next_page(page.kind)
         raise AutomationFailed("unknown_page")
 
-    async def challenge(self, page: Page) -> None:
-        await self.human(self.sandbox, page)
-
-    async def email(self, page: Page) -> None:
+    async def hold(self) -> None:
+        """Take the mailbox's turn (`mail_lock`) unless this login holds it; `mail_timeout` when it does not come."""
         if not self.holding:
             try:
                 await asyncio.wait_for(self.lock.acquire(), timeout=max(self.end - self.loop.time(), 0.0))
             except TimeoutError:
                 raise AutomationFailed("mail_timeout") from None
             self.holding = True
+
+    async def challenge(self, page: Page) -> None:
+        # The owner may send the address from within the check (a widget on the e-mail page): the mail of this login
+        # is then sent before the check ends, so its turn and its time start with the check. A check after the mail
+        # was read (on the authorize page, say) takes no turn: the turn runs from the address to the mail read.
+        if not self.read:
+            await self.hold()
+            if self.since is None:
+                self.since = self.clock()
+        await self.human(self.sandbox, page)
+
+    async def email(self, page: Page) -> None:
+        await self.hold()
+        self.read = False
         await self.sandbox.type(target("email"), self.plan.email)
         self.since = self.clock()
         await self.sandbox.click(target("continue"))
@@ -225,7 +250,7 @@ class Driver:
         since = self.since if self.since is not None else self.clock()
         try:
             link = await asyncio.to_thread(
-                newest_magic_link,
+                mailcode.newest_link,
                 mailbox,
                 since,
                 pattern=magic_pattern(self.url),
@@ -256,6 +281,8 @@ class Driver:
                 raise AutomationFailed("mail_timeout")
             await asyncio.sleep(self.opts.mail_poll)
         kind, value = found
+        self.read = True
+        self.turn_ends = self.loop.time() + self.opts.mail_turn_hold
         self.release()
         if kind == "link":
             await self.progress("magic_link_received")

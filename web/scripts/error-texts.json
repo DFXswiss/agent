@@ -98,13 +98,13 @@
   "author_not_writer": {
     "en": {
       "title": "Author without write access",
-      "body": "The entry was written by someone without write access and was not shown.",
-      "action": "No action needed."
+      "body": "The entry was written by someone without write access (or no longer with it) and is neither shown nor used.",
+      "action": "If an earlier agent of yours that was replaced since wrote it, agent-platform credentials rotate --force re-signs it. Otherwise no action is needed."
     },
     "de": {
       "title": "Autor ohne Schreibrecht",
-      "body": "Der Eintrag stammt von jemandem ohne Schreibrecht und wird nicht angezeigt.",
-      "action": "Keine Aktion nötig."
+      "body": "Der Eintrag stammt von jemandem ohne (oder nicht mehr mit) Schreibrecht und wird weder angezeigt noch verwendet.",
+      "action": "Hat ihn ein früherer, inzwischen ersetzter Agent von dir geschrieben, signiert agent-platform credentials rotate --force ihn neu. Sonst ist keine Aktion nötig."
     }
   },
   "branch_exists": {
@@ -145,13 +145,13 @@
   },
   "capacity_exhausted": {
     "en": {
-      "title": "All slots busy",
-      "body": "All execution slots are busy – the task starts as soon as one is free.",
+      "title": "Devices fully used",
+      "body": "No execution device has enough free memory or CPU right now – the task starts as soon as there is room.",
       "action": "No action needed."
     },
     "de": {
-      "title": "Alle Plätze belegt",
-      "body": "Alle Ausführungsplätze sind belegt – der Task startet, sobald einer frei ist.",
+      "title": "Geräte ausgelastet",
+      "body": "Kein Ausführungsgerät hat gerade genug freien Arbeitsspeicher oder CPU – der Task startet, sobald wieder Platz ist.",
       "action": "Keine Aktion nötig."
     }
   },
@@ -326,13 +326,13 @@
   "credit_exhausted": {
     "en": {
       "title": "Credit used up",
-      "body": "Paid resources are paused until the operator adds credit. Own devices with own model access keep working.",
-      "action": "Ask the operator to add credit."
+      "body": "Paid resources are paused until DFX adds credit. Own devices with own model access keep working.",
+      "action": "Ask DFX to add credit."
     },
     "de": {
       "title": "Guthaben aufgebraucht",
-      "body": "Bezahlte Ressourcen sind pausiert, bis der Betreiber Guthaben auflädt. Eigene Geräte mit eigenem Modellzugang arbeiten weiter.",
-      "action": "Bitte den Betreiber, Guthaben aufzuladen."
+      "body": "Bezahlte Ressourcen sind pausiert, bis DFX Guthaben auflädt. Eigene Geräte mit eigenem Modellzugang arbeiten weiter.",
+      "action": "Bitte DFX, Guthaben aufzuladen."
     }
   },
   "decrypt_failed": {
@@ -753,6 +753,30 @@
       "title": "Limit erreicht",
       "body": "Ein Plattform-Limit wurde erreicht.",
       "action": "Warte, bis laufende Arbeiten beendet sind, und versuche es dann noch einmal."
+    }
+  },
+  "local_session_removed": {
+    "en": {
+      "title": "Local session removed",
+      "body": "Local sessions on a person's own computer (the icon \"DFX Agent\") were removed; this one was still running and was ended. Its text log stays here.",
+      "action": "Write a prompt to go on with this task on agent.dfx.swiss. On your Mac, \"agent-platform window install\" puts the DFX Cloud Task program on the desktop and ends what is left of the old local session."
+    },
+    "de": {
+      "title": "Lokale Session entfernt",
+      "body": "Lokale Sessions auf dem eigenen Rechner (das Icon „DFX Agent“) wurden entfernt; diese lief noch und wurde beendet. Ihr Textprotokoll bleibt hier.",
+      "action": "Schreib einen Prompt, um diese Aufgabe auf agent.dfx.swiss weiterzuführen. Auf deinem Mac legt „agent-platform window install“ das Programm DFX Cloud Task auf den Schreibtisch und beendet, was von der alten lokalen Session übrig ist."
+    }
+  },
+  "local_unreachable": {
+    "en": {
+      "title": "Local session not reachable",
+      "body": "Nothing was heard from the computer of this local session for 10 minutes: it slept, lost its network or was switched off.",
+      "action": "The local session no longer exists (it was replaced by the DFX Cloud Task program). Write a prompt to go on with this task on agent.dfx.swiss."
+    },
+    "de": {
+      "title": "Lokale Session nicht erreichbar",
+      "body": "Vom Rechner dieser lokalen Session kam 10 Minuten lang nichts: Er schlief, war ohne Netz oder ausgeschaltet.",
+      "action": "Die lokale Session gibt es nicht mehr (das Programm DFX Cloud Task ersetzt sie). Schreib einen Prompt, um diese Aufgabe auf agent.dfx.swiss weiterzuführen."
     }
   },
   "log_accept": {
@@ -1263,23 +1287,23 @@
     "en": {
       "title": "No platform devices",
       "body": "This organization may not use platform execution devices.",
-      "action": "Add your own device or ask the operator for platform access."
+      "action": "Add your own device or ask DFX for platform access."
     },
     "de": {
       "title": "Keine Plattform-Geräte",
       "body": "Diese Organisation darf keine Ausführungsgeräte der Plattform verwenden.",
-      "action": "Füge ein eigenes Gerät hinzu oder bitte den Betreiber um Plattformzugang."
+      "action": "Füge ein eigenes Gerät hinzu oder bitte DFX um Plattformzugang."
     }
   },
   "platform_access_required": {
     "en": {
       "title": "No execution device yet",
-      "body": "This organization has no execution device yet – the operator has been notified.",
+      "body": "This organization has no execution device yet – DFX has been notified.",
       "action": "No action needed; you can also add your own device."
     },
     "de": {
       "title": "Noch kein Ausführungsgerät",
-      "body": "Diese Organisation hat noch kein Ausführungsgerät – der Betreiber wurde benachrichtigt.",
+      "body": "Diese Organisation hat noch kein Ausführungsgerät – DFX wurde benachrichtigt.",
       "action": "Keine Aktion nötig; du kannst auch ein eigenes Gerät hinzufügen."
     }
   },
@@ -1347,12 +1371,12 @@
     "en": {
       "title": "Storage limit reached",
       "body": "The saved context of this task exceeds the storage limit.",
-      "action": "Ask the operator to raise the limit; the device keeps its local copy."
+      "action": "Ask DFX to raise the limit; the device keeps its local copy."
     },
     "de": {
       "title": "Speichergrenze erreicht",
       "body": "Der gesicherte Kontext dieser Aufgabe überschreitet die Speichergrenze.",
-      "action": "Bitte den Betreiber, die Grenze zu erhöhen; das Gerät behält seine lokale Kopie."
+      "action": "Bitte DFX, die Grenze zu erhöhen; das Gerät behält seine lokale Kopie."
     }
   },
   "rate_limited": {
@@ -1559,6 +1583,18 @@
       "action": "Starte die Anmeldung noch einmal."
     }
   },
+  "subscription_duplicate_account": {
+    "en": {
+      "title": "Already an organization subscription",
+      "body": "This Claude account is already a subscription of one of your organizations. As your own subscription it would use the same quota twice.",
+      "action": "Nothing to do: your sessions use the organization's subscription. Log in with another account to store an own subscription."
+    },
+    "de": {
+      "title": "Bereits ein Abo der Organisation",
+      "body": "Dieses Claude-Konto ist bereits ein Abo einer deiner Organisationen. Als eigenes Abo würde es dasselbe Kontingent doppelt verbrauchen.",
+      "action": "Nichts zu tun: Deine Sessions nutzen das Abo der Organisation. Melde dich mit einem anderen Konto an, um ein eigenes Abo zu speichern."
+    }
+  },
   "time_skew": {
     "en": {
       "title": "Clock out of sync",
@@ -1691,6 +1727,18 @@
       "action": "Lade neu und wende deine Änderung noch einmal an."
     }
   },
+  "vm_set_aside": {
+    "en": {
+      "title": "Workgroup VM set aside",
+      "body": "The virtual machine of this workgroup would not start again and was set aside for DFX; a new one could not be made yet.",
+      "action": "Retry the task: the next attempt makes a new VM and continues from the last checkpoint."
+    },
+    "de": {
+      "title": "VM der Workgroup ausgesondert",
+      "body": "Die virtuelle Maschine dieser Workgroup startete nicht mehr und wurde für DFX beiseitegestellt; eine neue konnte noch nicht angelegt werden.",
+      "action": "Starte den Task noch einmal: Der nächste Versuch legt eine neue VM an und macht beim letzten Checkpoint weiter."
+    }
+  },
   "vm_start_failed": {
     "en": {
       "title": "VM did not start",
@@ -1731,12 +1779,12 @@
     "en": {
       "title": "Work VM unavailable",
       "body": "This device cannot start a work VM right now (no slot configured, no work image, or the network boundary check failed).",
-      "action": "Try again later or ask the operator to check the device."
+      "action": "Try again later or ask DFX to check the device."
     },
     "de": {
       "title": "Arbeits-VM nicht verfügbar",
       "body": "Dieses Gerät kann gerade keine Arbeits-VM starten (kein Platz eingerichtet, kein Arbeits-Image oder die Prüfung der Netzgrenze ist fehlgeschlagen).",
-      "action": "Versuche es später noch einmal oder bitte den Betreiber, das Gerät zu prüfen."
+      "action": "Versuche es später noch einmal oder bitte DFX, das Gerät zu prüfen."
     }
   },
   "wrap_unauthorized": {
@@ -1763,6 +1811,42 @@
       "action": "Nichts zu tun – die Aufgabe geht von selbst weiter. Ist sie an dieses Gerät gebunden, lass die Plattform automatisch eines wählen."
     }
   },
+  "mode_needs": {
+    "en": {
+      "title": "This working mode needs another one",
+      "body": "A working mode that needs another one can only be switched on together with it.",
+      "action": "Switch on the needed working modes as well."
+    },
+    "de": {
+      "title": "Diese Arbeitsweise braucht eine andere",
+      "body": "Eine Arbeitsweise, die eine andere braucht, kann nur zusammen mit ihr eingeschaltet werden.",
+      "action": "Schalte die benötigten Arbeitsweisen mit ein."
+    }
+  },
+  "mode_needs_instruction": {
+    "en": {
+      "title": "Only an instruction can switch this on",
+      "body": "An agent that works in a session switches on a working mode only when a person's instruction asks for it.",
+      "action": "Ask for the working mode in your instruction to the task."
+    },
+    "de": {
+      "title": "Nur eine Anweisung kann das einschalten",
+      "body": "Ein Agent, der in einer Session arbeitet, schaltet eine Arbeitsweise nur ein, wenn die Anweisung einer Person das verlangt.",
+      "action": "Verlange die Arbeitsweise in deiner Anweisung an die Aufgabe."
+    }
+  },
+  "mode_not_instructed": {
+    "en": {
+      "title": "Not asked for by a person",
+      "body": "Only a person's instruction can switch on a working mode; the session quoted none.",
+      "action": "Name the working mode in your instruction, or switch it on on the task page."
+    },
+    "de": {
+      "title": "Von keiner Person verlangt",
+      "body": "Nur die Anweisung einer Person kann eine Arbeitsweise einschalten; die Session hat keine zitiert.",
+      "action": "Nenne die Arbeitsweise in deiner Anweisung oder schalte sie auf der Aufgabenseite ein."
+    }
+  },
   "repo_read_only": {
     "en": {
       "title": "Repository is read-only for this account",
@@ -1773,6 +1857,30 @@
       "title": "Repository für dieses Konto nur lesbar",
       "body": "Das GitHub-Konto darf dieses Repository lesen, aber nicht schreiben, und ein Fork davon ist nicht möglich: Die Organisation erlaubt keine Forks, oder GitHub hat einen abgelehnt.",
       "action": "Bitte die Verantwortlichen des Repositorys, dem Konto Schreibrecht zu geben oder Forks zu erlauben, und lass den Agenten es dann noch einmal versuchen."
+    }
+  },
+  "stalled": {
+    "en": {
+      "title": "Session stalled",
+      "body": "The session stayed longer in a start, resume or stop than the platform allows, so the platform ended it.",
+      "action": "No action needed while the platform starts it again; if that does not help either, retry the task."
+    },
+    "de": {
+      "title": "Session hing fest",
+      "body": "Die Session blieb länger im Start, im Wiederaufnehmen oder im Anhalten, als die Plattform erlaubt; die Plattform hat sie beendet.",
+      "action": "Keine Aktion nötig, solange die Plattform sie neu startet; hilft auch das nicht, starte den Task noch einmal."
+    }
+  },
+  "recovering": {
+    "en": {
+      "title": "Starting again after a fault",
+      "body": "The session failed for a reason of the platform; the platform starts it again by itself with the unanswered instruction.",
+      "action": "No action needed."
+    },
+    "de": {
+      "title": "Startet nach einer Störung neu",
+      "body": "Die Session ist aus einem Grund der Plattform gescheitert; die Plattform startet sie selbst neu, mit der unbeantworteten Anweisung.",
+      "action": "Keine Aktion nötig."
     }
   }
 }

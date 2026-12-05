@@ -59,10 +59,13 @@ VALID: dict[str, dict[str, Any]] = {
     },
     "github.list_repositories": {},
     "github.checkout": {"repo": REPO, "ref": "v1.2.3"},
+    "github.bundle": {"repo": REPO, "ref": "feature/x", "base": "develop"},
+    "github.list_commits": {"repo": REPO, "number": 7},
     "github.get_pull_request": {"repo": REPO, "number": 7},
     "github.create_branch": {"repo": REPO, "branch": "feature/x", "from": "main"},
     "github.commit": {"repo": REPO, "branch": "feature/x", "message": "Fix it.", "paths": ["src/app.py"]},
     "github.push": {"repo": REPO, "branch": "feature/x", "commit_sha": SHA},
+    "github.rebase": {"repo": REPO, "branch": "feature/x", "onto": "develop", "upstream": REPO, "expected_sha": SHA},
     "github.create_pull_request": {"repo": REPO, "head": "feature/x", "base": "main", "title": "Fix", "body": ""},
     "github.comment": {"repo": REPO, "number": 7, "body": "Looks good."},
     "github.list_issues": {"repo": REPO, "state": "all", "labels": ["bug", "help wanted"], "per_page": 1},
@@ -127,6 +130,14 @@ def refused(op_type: str, params: dict[str, Any], **changes: Any) -> CheckFailed
 def with_(op_type: str, **changes: Any) -> dict[str, Any]:
     params = {**VALID[op_type], **changes}
     return {k: v for k, v in params.items() if v is not None}
+
+
+def test_a_work_vm_request_names_the_command_its_vm_is_for() -> None:
+    """ADR-390: `command` (the script whose resource declaration decides the size) and its `cwd` in the VM."""
+    params = {"size": "large", "scope": "session", "command": "bash ci.sh", "cwd": "/workspace/repo"}
+    assert checks.check(request("workvm.request", params)) == checks.effective("workvm.request", params, SETTINGS)
+    for bad in ({"cwd": "repo"}, {"cwd": 1}, {"command": ""}, {"command": "x" * 65537}):
+        assert refused("workvm.request", bad).code == "params_invalid", bad
 
 
 def test_the_rule_table_covers_every_type_with_the_contract_keys() -> None:
@@ -389,6 +400,15 @@ def test_other_types_need_no_github_connection(op_type: str) -> None:
 def test_push_needs_a_commit_of_this_task() -> None:
     failed = refused("github.push", VALID["github.push"], task_commits=frozenset({"b" * 40}))
     assert failed.code == "not_found"
+
+
+def test_a_rebase_lease_names_a_head_of_this_task_and_never_a_protected_branch() -> None:
+    """FIX-02: `expected_sha` is a commit of this task's own commit or rebase operations; without it the executor
+    checks the branch head instead. A protected branch is never rebased."""
+    failed = refused("github.rebase", VALID["github.rebase"], task_commits=frozenset({"b" * 40}))
+    assert failed.code == "not_found"
+    checks.check(request("github.rebase", with_("github.rebase", expected_sha=None), task_commits=frozenset()))
+    assert refused("github.rebase", with_("github.rebase", branch="main")).code == "branch_protected"
 
 
 def test_subagent_models_come_from_the_catalog_of_any_access_kind() -> None:

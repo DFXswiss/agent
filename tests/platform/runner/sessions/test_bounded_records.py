@@ -9,7 +9,7 @@ import pytest
 
 from agent_runner.crypto.encoding import body_json
 from agent_runner.sessions import clip as clip_module
-from agent_runner.sessions.clip import MARKER, clip
+from agent_runner.sessions.clip import FIELD_CAP, MARKER, cap, clip
 
 from ..reconcile.rig import Rig
 from .kit import session_id
@@ -101,9 +101,43 @@ def test_oversized_records_arrive_clipped_instead_of_skipped(rig: Rig) -> None:
         await consume(found, reader)
         assert reader.skipped == 0
         events = {header["kind"]: body for header, body in await found.pushed_events()}
-        assert events["session.tool"]["input"] == MARKER.format(n=65536)
-        assert kept(events["session.tool"]["result_summary"]) > 0
-        assert events["session.output"]["truncated"] is True
+        # HOT-37: a tool's fields are capped first, so the body fits without the event bound's clipping
+        for name in ("input", "result_summary"):
+            value = events["session.tool"][name]
+            assert len(value) == FIELD_CAP
+            assert value == ESC[: kept(value)] + MARKER.format(n=65536 - kept(value))
+        assert events["session.output"]["truncated"] is True  # the conversation is only clipped at the event bound
+
+    run(rig, scenario)
+
+
+def test_tool_fields_and_file_patches_are_capped() -> None:
+    """HOT-37 (ADR-111 section 3): no full copies of large tool results or patches in the hub."""
+    long = "r" * (FIELD_CAP + 500)
+    body = {**TOOL, "result_summary": long, "input": "short"}
+    capped = cap("session.tool", body)
+    keep = kept(capped["result_summary"])
+    assert len(capped["result_summary"]) == FIELD_CAP
+    assert capped["result_summary"] == long[:keep] + MARKER.format(n=len(long) - keep)
+    assert capped["input"] == "short"
+    assert body["result_summary"] == long  # the record itself is not changed
+    assert cap("session.tool", TOOL) is TOOL
+    patch = {"path": "a.py", "op": "edit", "sha256": "0" * 64, "size": 1, "patch": "p" * (FIELD_CAP + 1)}
+    assert len(cap("session.file", patch)["patch"]) == FIELD_CAP
+    output = {"message_id": "m1", "role": "assistant", "text": long, "turn": 1}
+    assert cap("session.output", output) is output  # the conversation is never capped
+    assert cap("session.tool", {**TOOL, "input": {"not": "text"}})["input"] == {"not": "text"}
+
+
+def test_capped_records_reach_the_hub(rig: Rig) -> None:
+    async def scenario(env: Any) -> None:
+        found, reader = await started(env)
+        sid = session_id()
+        patch = {"path": "a.py", "op": "edit", "sha256": "0" * 64, "size": 1, "patch": "p" * 20000}
+        found.guest.emit(sid, "session.file", patch)
+        await consume(found, reader)
+        events = {header["kind"]: body for header, body in await found.pushed_events()}
+        assert len(events["session.file"]["patch"]) == FIELD_CAP
 
     run(rig, scenario)
 

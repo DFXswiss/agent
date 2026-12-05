@@ -156,7 +156,10 @@ def build() -> Json:
     """The section `context` (module docstring)."""
     wk, salt, device = fixed("context/wg-key"), fixed("context/salt"), _device()
     pk = b64u_encode(device.sig_public())
-    compressed = gzip.compress(ARCHIVE, compresslevel=6, mtime=0)
+    raw = gzip.compress(ARCHIVE, compresslevel=6, mtime=0)
+    # The header's OS byte depends on the platform and the Python version (0x03 Linux 3.12, 0x13 macOS 3.12, 0xff from
+    # 3.13 on); the vectors keep 0x03 so that `make_vectors.py --check` agrees everywhere.
+    compressed = raw[:9] + b"\x03" + raw[10:]
     nonce = fixed("context/nonce/0", 12)
     manifest, sig, sealed = context.seal_context(
         wk, IDS, epoch=2, ts=TS, compressed=compressed, author=device.sig, salt=salt, nonces=[nonce]

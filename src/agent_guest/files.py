@@ -21,8 +21,9 @@ Import (``import_tar``), body ``application/x-tar`` of at most ``MAX_IMPORT_BYTE
   that appears twice or a malformed archive; more than ``MAX_ENTRIES`` members, ``MAX_IMPORT_BYTES`` of content or
   an extended header over ``MAX_HEADER`` is ``size_exceeded``
 * the archive is extracted completely into the staging directory first (files ``0600``, directories ``0700``, owner
-  the session user and its primary group, i.e. the session's own group); a refused archive leaves the workspace as it
-  was
+  the session user and its primary group, i.e. the session's own group); a file member whose owner execute bit is set
+  becomes ``0700`` (``EXEC_MODE``: git's ``100755``, HOT-62), every other permission bit of a member is ignored; a
+  refused archive leaves the workspace as it was
 * then the result is moved into place with one ``rename``: the parents of ``dir`` are created where missing (``0700``,
   session user) - an existing parent that is a link or not a directory is ``path_invalid``; with ``replace=true`` an
   existing ``dir`` (whatever it is, a link included) is first moved into the staging directory and removed there;
@@ -31,6 +32,22 @@ Import (``import_tar``), body ``application/x-tar`` of at most ``MAX_IMPORT_BYTE
 * ``guard(dir, tree_fd)`` (optional) is called with the extracted staging tree before it is moved and returns the
   context the move runs in: the workspace scanner surveys the tree and makes it its baseline (``scanner.py``
   ``materializing``, HOT-06), so an import is never reported as file changes of the session
+* the members are extracted below the directories of the member before (``_Chain``): one open per new directory,
+  not one per parent and member (HOT-52 stage 4)
+
+Import of changes (``import_changes``, ``replace=true&changes=true``, HOT-52 stage 4): the caller knows what the
+directory holds and sends only what differs. The first member is ``CHANGES`` = JSON
+``{expect: {path: blob|null}, delete: [path]}`` (at most ``MAX_CHANGES_BYTES``): ``expect`` names every path the
+import writes or deletes with the git blob SHA its file must have now (``null``: no file there); every other
+member is a regular file of ``expect`` that is not in ``delete``, and every such path has its member (else
+``request_invalid``). ``dir`` must exist (``not_found``). The members are extracted into the staging directory as
+above; then, inside ``guard(dir, tree_fd, written, deleted)`` (the scanner's ``changing``), every expected file is
+checked - another content, a link, a directory or a file of another owner there is ``state_conflict`` and nothing
+changes; a change of the session during the moves that follow makes a move or an unlink fail with ``state_conflict``
+too, with the files before it already in place, and the caller imports the whole tree - and each written file is
+moved into place with one ``rename`` (missing parents created as above), each
+deleted one unlinked. Files the import does not name are never opened. Answer ``{files, bytes}`` of the written
+files.
 
 Export (``export_tar``), ``{dir, paths?}`` with ``paths`` relative to ``dir``:
 
@@ -46,8 +63,10 @@ Export (``export_tar``), ``{dir, paths?}`` with ``paths`` relative to ``dir``:
   while the session writes; at most ``MAX_ENTRIES`` entries of any kind (files, directories, skipped entries - so a
   session cannot make the root process build a huge manifest) and ``MAX_EXPORT_BYTES`` bytes (``size_exceeded``)
 * the answer is ``application/x-tar`` whose first member is ``.agent-export-manifest.json`` = canonical JSON
-  ``{files:[{path,size,sha256}], skipped:[{path,reason}]}`` (sorted by path), followed by the files (``0600``,
-  owner 0, time 0); the header ``X-Manifest-Sha256`` is the manifest's SHA-256 (decisions CTR-02 no. 8)
+  ``{files:[{path,size,sha256,mode}], skipped:[{path,reason}]}`` (sorted by path), followed by the files (``0600``,
+  owner 0, time 0); the header ``X-Manifest-Sha256`` is the manifest's SHA-256 (decisions CTR-02 no. 8). ``mode`` is
+  git's mode of the file (HOT-62): ``100755`` when its owner execute bit is set (read with the same ``fstat`` as its
+  content), else ``100644``
 * ``known`` (optional; the work VM mirror, FIX-02): keys ``known_key(path, sha256)`` of files the caller already
   has. A file whose key is listed stays in ``files`` with its size and SHA-256, but its content is left out of the
   archive; the manifest then has a third list ``omitted`` (sorted paths) - always present when ``known`` was given,
@@ -59,8 +78,10 @@ from __future__ import annotations
 import contextlib
 import errno
 import hashlib
+import json
 import os
 import pwd
+import re
 import shutil
 import stat
 import tarfile
@@ -81,7 +102,10 @@ MAX_ENTRIES = 100_000
 MAX_DEPTH = 128
 MAX_PATH = 4096
 FILE_MODE = 0o600
+EXEC_MODE = 0o700
 DIR_MODE = 0o700
+MODE_FILE = "100644"
+MODE_EXEC = "100755"
 MANIFEST = ".agent-export-manifest.json"
 CHUNK = 1024 * 1024
 SPOOL_MEMORY = 1024 * 1024
@@ -97,6 +121,10 @@ MAX_HEADER = 64 * 1024
 KNOWN_KEY_LENGTH = 32
 MAX_EXPORT_REQUEST = 4 * 1024 * 1024
 """Body limit of ``files/export``: room for ``MAX_ENTRIES`` known keys (34 bytes each in JSON)."""
+CHANGES = ".agent-import-changes.json"
+MAX_CHANGES_BYTES = 16 * 1024 * 1024
+_BLOB_RE = re.compile(r"[0-9a-f]{40}|[0-9a-f]{64}")
+"""A blob ID of a SHA-1 (40 hex digits) or a SHA-256 repository (64): `git_blob` hashes in the format of the ID."""
 HEADER_TYPES = frozenset(
     {tarfile.XHDTYPE, tarfile.XGLTYPE, tarfile.SOLARIS_XHDTYPE, tarfile.GNUTYPE_LONGNAME, tarfile.GNUTYPE_LONGLINK}
 )
@@ -106,10 +134,12 @@ class FilesError(Exception):
     """A refused import or export; ``code`` is a guest error code (``guest/error.response.json``); ``link`` marks a
     ``path_invalid`` caused by a symbolic link (rather than a file where a directory was expected)."""
 
-    def __init__(self, code: str, *, link: bool = False) -> None:
+    def __init__(self, code: str, *, link: bool = False, cause: str | None = None) -> None:
         super().__init__(code)
         self.code = code
         self.link = link
+        self.cause = cause
+        """Why, as a code, where the code alone does not tell (`unavailable`: `file_changed`, ...)."""
 
 
 @dataclass(frozen=True)
@@ -123,7 +153,7 @@ def owner_of(session: Session) -> Owner:
     try:
         return Owner(session.uid, pwd.getpwuid(session.uid).pw_gid)
     except KeyError:
-        raise FilesError("unavailable") from None
+        raise FilesError("unavailable", cause="owner_unknown") from None
 
 
 def known_key(path: str, sha256: str) -> str:
@@ -228,6 +258,8 @@ class _Extracted:
     bytes: int = 0
     entries: int = 0
     seen: set[str] = field(default_factory=set)
+    regular: dict[str, int] = field(default_factory=dict)
+    """Path and size of every regular member."""
 
 
 def _member_path(name: str) -> str | None:
@@ -252,9 +284,55 @@ def _copy(reader: IO[bytes], size: int, fd: int) -> None:
 
 
 Modes = Callable[[str, tarfile.TarInfo], int]
-"""The file mode an extracted regular member gets (default ``FILE_MODE``)."""
+"""The file mode an extracted regular member gets (default ``imported_mode``)."""
+
+
+def imported_mode(_path: str, member: tarfile.TarInfo) -> int:
+    """The mode of an imported file: ``EXEC_MODE`` when the member's owner execute bit is set, else ``FILE_MODE``
+    (module docstring, HOT-62)."""
+    return EXEC_MODE if member.mode & stat.S_IXUSR else FILE_MODE
+
+
+def git_mode(st_mode: int) -> str:
+    """Git's mode of a regular file with ``st_mode``: ``100755`` when its owner may execute it, else ``100644``."""
+    return MODE_EXEC if st_mode & stat.S_IXUSR else MODE_FILE
+
+
 LinkCheck = Callable[[str, str], bool]
 """Whether a symbolic link member ``(path, target)`` may be created (default: none may)."""
+
+
+class _Chain:
+    """The directories of the last extracted member, open from the tree down (HOT-52 stage 4): a member below the
+    same directories reuses them instead of opening every parent again from the tree root - an archive lists a
+    directory's files together, so most members cost no directory open at all. At most ``MAX_DEPTH`` descriptors
+    are open; ``close`` closes them."""
+
+    def __init__(self, tree: int, owner: Owner) -> None:
+        self.tree = tree
+        self.owner = owner
+        self.names: list[str] = []
+        self.fds: list[int] = []
+
+    def parent(self, parts: Sequence[str]) -> int:
+        """A new descriptor of the directory ``parts`` below the tree (created for the owner where missing)."""
+        keep = 0
+        while keep < min(len(parts), len(self.names)) and parts[keep] == self.names[keep]:
+            keep += 1
+        self._cut(keep)
+        for part in parts[keep:]:
+            found = walk(self.fds[-1] if self.fds else self.tree, [part], create=self.owner)
+            self.names.append(part)
+            self.fds.append(found)
+        return os.dup(self.fds[-1] if self.fds else self.tree)
+
+    def _cut(self, keep: int) -> None:
+        while len(self.fds) > keep:
+            os.close(self.fds.pop())
+            self.names.pop()
+
+    def close(self) -> None:
+        self._cut(0)
 
 
 def _extract_member(
@@ -265,11 +343,12 @@ def _extract_member(
     path: str,
     *,
     modes: Modes | None = None,
+    chain: _Chain | None = None,
 ) -> None:
     parts = path.split("/")
     parent = -1
     try:
-        parent = walk(tree, parts[:-1], create=owner)
+        parent = walk(tree, parts[:-1], create=owner) if chain is None else chain.parent(parts[:-1])
         if member.isdir():
             with contextlib.suppress(FileExistsError):
                 os.mkdir(parts[-1], DIR_MODE, dir_fd=parent)
@@ -283,7 +362,7 @@ def _extract_member(
             os.symlink(member.linkname, parts[-1], dir_fd=parent)
             os.chown(parts[-1], owner.uid, owner.gid, dir_fd=parent, follow_symlinks=False)
             return
-        mode = FILE_MODE if modes is None else modes(path, member)
+        mode = imported_mode(path, member) if modes is None else modes(path, member)
         fd = os.open(parts[-1], CREATE_FLAGS, mode, dir_fd=parent)
         try:
             _own(fd, owner, mode)
@@ -339,7 +418,8 @@ def _extract(
     staging (``contexts.stage``, KOR-33) passes ``modes`` (execute bits kept) and ``link_ok`` (symbolic links it
     allows; never followed afterwards: every later member is opened through ``walk`` without following links)."""
     done = _Extracted()
-    with _open_archive(stream) as archive:
+    chain = _Chain(tree, owner)
+    with contextlib.closing(chain), _open_archive(stream) as archive:
         while True:
             try:
                 member = archive.next()
@@ -362,10 +442,11 @@ def _extract(
             if member.isreg():
                 done.files += 1
                 done.bytes += member.size
+                done.regular[path] = member.size
                 if done.bytes > limit:
                     raise FilesError("size_exceeded")
             try:
-                _extract_member(archive, member, tree, owner, path, modes=modes)
+                _extract_member(archive, member, tree, owner, path, modes=modes, chain=chain)
             except tarfile.TarError:
                 raise FilesError("request_invalid") from None
 
@@ -432,6 +513,174 @@ def import_tar(
     return {"files": done.files, "bytes": done.bytes}
 
 
+ChangeGuard = Callable[[str, int, Sequence[str], Sequence[str]], AbstractContextManager[object]]
+"""``guard(dir, tree_fd, written, deleted)`` of ``import_changes``: the context the check and the moves run in."""
+
+
+def import_changes(
+    session: Session, directory: str, stream: Readable, *, guard: ChangeGuard | None = None
+) -> dict[str, int]:
+    """Import only the changes of the tar ``stream`` into the existing ``directory`` (module docstring)."""
+    parts = segments(directory)
+    owner = owner_of(session)
+    path = make_stage(session)
+    try:
+        stage = os.open(path, DIR_FLAGS)
+        try:
+            os.mkdir("tree", DIR_MODE, dir_fd=stage)
+            tree = open_dir(stage, "tree")
+            try:
+                _own(tree, owner, DIR_MODE)
+                done = _extract(stream, tree, owner, MAX_IMPORT_BYTES)
+                expect, deleted = _read_changes(tree, done)
+                written = sorted(set(expect) - set(deleted))
+                workspace = open_workspace(session)
+                try:
+                    target = walk(workspace, parts)
+                except FilesError as error:
+                    if error.code == "not_found":
+                        raise
+                    raise FilesError("state_conflict") from None  # `dir` is a link or a file since the export
+                finally:
+                    os.close(workspace)
+                try:
+                    moving = (
+                        contextlib.nullcontext()
+                        if guard is None
+                        else guard("/".join(parts), tree, written, sorted(deleted))
+                    )
+                    with moving:
+                        for name, blob in sorted(expect.items()):
+                            if _current_blob(target, name, owner, blob) != blob:
+                                raise FilesError("state_conflict")
+                        for name in written:
+                            _move(tree, target, name, owner)
+                        for name in sorted(deleted):
+                            _unlink(target, name)
+                finally:
+                    os.close(target)
+            finally:
+                os.close(tree)
+        finally:
+            os.close(stage)
+    finally:
+        remove_stage(path)
+    return {"files": len(written), "bytes": sum(done.regular[name] for name in written)}
+
+
+def _read_changes(tree: int, done: _Extracted) -> tuple[dict[str, str | None], set[str]]:
+    """``expect`` and ``delete`` of the ``CHANGES`` member (removed from the tree), checked against the members."""
+    if next(iter(done.regular), None) != CHANGES:  # the first member (a file of that name elsewhere is no list)
+        raise FilesError("request_invalid")
+    size = done.regular.pop(CHANGES)
+    if size > MAX_CHANGES_BYTES:
+        raise FilesError("request_invalid")
+    fd = os.open(CHANGES, READ_FLAGS, dir_fd=tree)
+    try:
+        raw = b"".join(iter(lambda: os.read(fd, CHUNK), b""))
+    finally:
+        os.close(fd)
+    os.unlink(CHANGES, dir_fd=tree)
+    try:
+        data = json.loads(raw)
+    except (ValueError, RecursionError):
+        raise FilesError("request_invalid") from None
+    if not isinstance(data, dict) or set(data) != {"expect", "delete"}:
+        raise FilesError("request_invalid")
+    expect, delete = data["expect"], data["delete"]
+    if not isinstance(expect, dict) or not isinstance(delete, list):
+        raise FilesError("request_invalid")
+    for name, blob in expect.items():
+        if not path_ok(name) or not (blob is None or (isinstance(blob, str) and _BLOB_RE.fullmatch(blob))):
+            raise FilesError("request_invalid")
+    if not all(isinstance(name, str) and name in expect for name in delete):
+        raise FilesError("request_invalid")
+    deleted = set(delete)
+    if len(deleted) != len(delete):
+        raise FilesError("request_invalid")
+    if set(done.regular) != set(expect) - deleted:
+        raise FilesError("request_invalid")
+    return expect, deleted
+
+
+def git_blob(fd: int, *, sha256: bool = False) -> str:
+    """The git blob SHA of the open file (``blob <size>\\0`` and the content; SHA-1, or SHA-256 for a SHA-256
+    repository)."""
+    size = os.fstat(fd).st_size
+    header = f"blob {size}\0".encode("ascii")
+    digest = hashlib.sha256(header) if sha256 else hashlib.sha1(header, usedforsecurity=False)
+    read = 0
+    while data := os.read(fd, CHUNK):
+        digest.update(data)
+        read += len(data)
+        if read > size:
+            raise FilesError("state_conflict")  # growing meanwhile: never read to its end
+    if read != size:
+        raise FilesError("state_conflict")  # written meanwhile
+    return digest.hexdigest()
+
+
+def _current_blob(target: int, name: str, owner: Owner, like: str | None = None) -> str | None:
+    """The blob of ``name`` below ``target`` now, in the object format of the expected blob ``like`` (64 hex digits:
+    SHA-256); None when there is no such file (a link, a directory or a file of another owner is ``state_conflict``)."""
+    parts = name.split("/")
+    try:
+        parent = walk(target, parts[:-1])
+    except FilesError as error:
+        if error.code == "not_found":
+            return None
+        raise FilesError("state_conflict") from None
+    try:
+        try:
+            fd = os.open(parts[-1], READ_FLAGS, dir_fd=parent)
+        except FileNotFoundError:
+            return None
+        except OSError:
+            raise FilesError("state_conflict") from None
+        try:
+            info = os.fstat(fd)
+            if not stat.S_ISREG(info.st_mode) or info.st_uid != owner.uid or info.st_size > MAX_EXPORT_BYTES:
+                raise FilesError("state_conflict")  # a file no import writes; a huge one is never read to its end
+            return git_blob(fd, sha256=like is not None and len(like) == 64)
+        finally:
+            os.close(fd)
+    finally:
+        os.close(parent)
+
+
+def _move(tree: int, target: int, name: str, owner: Owner) -> None:
+    parts = name.split("/")
+    source = walk(tree, parts[:-1])
+    try:
+        try:
+            parent = walk(target, parts[:-1], create=owner)
+        except FilesError:
+            raise FilesError("state_conflict") from None  # a parent the session made a link or a file meanwhile
+        try:
+            os.rename(parts[-1], parts[-1], src_dir_fd=source, dst_dir_fd=parent)
+        except OSError:
+            raise FilesError("state_conflict") from None
+        finally:
+            os.close(parent)
+    finally:
+        os.close(source)
+
+
+def _unlink(target: int, name: str) -> None:
+    parts = name.split("/")
+    try:
+        parent = walk(target, parts[:-1])
+    except FilesError:
+        return  # checked to be absent or a file a moment ago: gone with its directory
+    try:
+        with contextlib.suppress(FileNotFoundError):
+            os.unlink(parts[-1], dir_fd=parent)
+    except OSError:
+        raise FilesError("state_conflict") from None  # changed by the session since the check (a directory now)
+    finally:
+        os.close(parent)
+
+
 # -- export --------------------------------------------------------------------------------------------------------
 
 
@@ -454,6 +703,8 @@ class _Export:
     """``known`` of the request (None: send every file)."""
     left_out: list[str] = field(default_factory=list)
     """The files whose content was left out because their key was known (the manifest's ``omitted``)."""
+    head: int | None = None
+    """``head`` of the request: only the first bytes of each file (None: the whole file)."""
 
     def count(self, more: int = 1) -> None:
         self.entries += more
@@ -475,9 +726,10 @@ class _Export:
         digest = hashlib.sha256()
         size = 0
         with tempfile.SpooledTemporaryFile(max_size=SPOOL_MEMORY, dir=self.stage) as spool:
-            while True:
+            while self.head is None or size < self.head:
+                want = CHUNK if self.head is None else min(CHUNK, self.head - size)
                 try:
-                    data = os.read(fd, CHUNK)
+                    data = os.read(fd, want)
                 except OSError:
                     self.skip(path, "unreadable")
                     return
@@ -496,7 +748,7 @@ class _Export:
                 self.archive.addfile(member_info(self.prefix + path, size, self.mode), spool)
         self.bytes += size
         self.added.add(path)
-        self.files.append({"path": path, "size": size, "sha256": sha256})
+        self.files.append({"path": path, "size": size, "sha256": sha256, "mode": git_mode(info.st_mode)})
 
     def entry(self, parent: int, name: str, path: str, depth: int) -> None:
         """One directory entry ``name`` of ``parent`` (``path`` relative to the exported directory)."""
@@ -626,10 +878,16 @@ class Exported:
 
 
 def export_tar(
-    session: Session, directory: str, paths: Sequence[str] | None = None, known: Sequence[str] | None = None
+    session: Session,
+    directory: str,
+    paths: Sequence[str] | None = None,
+    known: Sequence[str] | None = None,
+    first_bytes: int | None = None,
 ) -> Exported:
     """Export ``directory`` of the session's workspace (``.``: the whole workspace), or the listed ``paths`` below it;
-    without the content of the ``known`` files (see the module docstring)."""
+    without the content of the ``known`` files (see the module docstring); with ``first_bytes`` (the request's
+    ``head``) only the first bytes of each file (the manifest's size and sha256 are those of the bytes sent; ADR-390
+    reads a script's first lines)."""
     parts = [] if directory == WHOLE_WORKSPACE else segments(directory)
     for path in paths or ():
         segments(path)
@@ -649,6 +907,7 @@ def export_tar(
                     archive,
                     limit=MAX_EXPORT_BYTES,
                     known_keys=None if known is None else frozenset(known),
+                    head=first_bytes,
                 )
                 if paths is None:
                     export.children(root, "", 0)

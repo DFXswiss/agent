@@ -26,25 +26,30 @@ EMPTY_SECTIONS: dict[str, Any] = {
     "credentials_changed": [],
     "quota_poll_owners": [],
     "platform_budget": None,
-    "billing": {"api": 1, "active": False, "orgs": {}},
+    "billing": {"api": 2, "active": False, "orgs": {}},  # 2: reservations of every device (ADR-477 section 7)
     "github_defaults": [],
-    "model_fallback": {"api": 2},  # KOR-50; dfx_keys only for the issuer, dfx_key_held only for org devices
+    "github_enablement": [],
+    "model_fallback": {"api": 3},  # KOR-50, 3: session_wait cause (HOT-52); dfx_keys only for the issuer, dfx_key_held
+    # only for org devices
     "prompt_queue": {"via_agent": [], "withdrawn": []},
     "failover_seconds": 300,  # ADR-087
     "failovers": [],
     "limits": {
         "api": 1,
         "subagent_max_depth": 5,
-        "subagent_max_running": 50,
+        "subagent_max_running": 0,  # no number running at once (ADR-075 addendum 2)
         "subagent_max_total": 0,
         "subagent_max_runtime_seconds": 0,
     },
     "orchestrators": [],  # KOR-57 (ADR-082 section 6)
-    "subscriptions": {"api": 2, "shared": []},  # KOR-69 (ADR-090 sections 3 and 4), KOR-75 (ADR-103)
+    # KOR-69 (ADR-090 sections 3 and 4), KOR-75 (ADR-103), HOT-39 (ADR-081 section 8)
+    "subscriptions": {"api": 4, "shared": [], "duplicates": []},
     "vm_switch": [],  # KOR-70 (ADR-093 section 5)
     "vm_switch_at": {},  # HOT-24 (ADR-093 addendum)
     "vm_upgrade_version": 2,
     "agent_profiles": {"api": 1, "sessions": {}, "workgroups": {}},  # KOR-51
+    "task_modes": {"api": 1, "tasks": {}},  # KOR-75
+    "restore_reports": True,  # agent_hub.contexts.start_failures
 }
 
 
@@ -53,7 +58,7 @@ def test_the_limits_section_carries_the_subagent_settings(fleet: Fleet) -> None:
     device, _ = fleet.platform_device()
     app_state = fleet.hub.app.state
     original = app_state.hub
-    settings = SubagentLimits(max_depth=0, max_running=7, max_total=100, max_runtime_seconds=3600)
+    settings = SubagentLimits(max_depth=0, max_total=100, max_runtime_seconds=3600)
     app_state.hub = replace(original, config=replace(original.config, subagent_limits=settings))
     try:
         answer = fleet.client(device).get("/v1/device/state").json()
@@ -62,7 +67,7 @@ def test_the_limits_section_carries_the_subagent_settings(fleet: Fleet) -> None:
     assert answer["limits"] == {
         "api": 1,
         "subagent_max_depth": 0,
-        "subagent_max_running": 7,
+        "subagent_max_running": 0,
         "subagent_max_total": 100,
         "subagent_max_runtime_seconds": 3600,
     }

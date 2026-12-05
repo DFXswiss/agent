@@ -81,16 +81,17 @@ def test_the_start_chain_drives_session_and_task(
 
 
 def test_failure_carries_its_reason_to_the_task(desk: Desk, published: MemoryPublisher) -> None:
+    """A failure the platform does not answer with its own next attempt (those: `test_recovery.py`) ends the task."""
     task, session = desk.started()
     desk.transition(session, "vm_assigning")
-    desk.transition(session, "failed", "vm_start_failed", model_access="subscription")
+    desk.transition(session, "failed", "runtime_exceeded", model_access="subscription")
     detail = desk.task(task)
-    assert (detail["state"], detail["state_reason"]) == ("failed", "vm_start_failed")
+    assert (detail["state"], detail["state_reason"]) == ("failed", "runtime_exceeded")
     session_row = desk.session(session)
-    assert (session_row["state"], session_row["state_reason"]) == ("failed", "vm_start_failed")
+    assert (session_row["state"], session_row["state_reason"]) == ("failed", "runtime_exceeded")
     assert session_row["ended_at"] is not None
     assert [row[3] for row in audit_rows(desk, "session.failed")] == [
-        {"reason": "vm_start_failed", "model_access": "subscription"}
+        {"reason": "runtime_exceeded", "model_access": "subscription"}
     ]
 
 
@@ -120,7 +121,7 @@ def test_a_working_child_makes_the_task_working(desk: Desk) -> None:
     ("path", "state", "reason"),
     [
         (["prompt_delivering"], "vm_assigning", None),
-        (["prompt_delivering", "working"], "suspended", None),
+        (["prompt_delivering", "working"], "agent_starting", None),
         (["stopped"], "working", None),
         (["failed"], "stopped", None),
         (["stopping"], "idle", None),
@@ -133,9 +134,56 @@ def test_refused_transitions_change_nothing(desk: Desk, path: list[str], state: 
     before = desk.rows("SELECT count(*) FROM hub.session_transition WHERE session_id = %s", session)
     with pytest.raises(TransitionRefused) as raised:
         desk.transition(session, state, reason)
-    assert raised.value.code == "request_invalid"
+    # HOT-44: the refusal names the hub's and the reported state (the push answers the first, both are logged)
+    assert (raised.value.code, raised.value.current, raised.value.new) == ("request_invalid", path[-1], state)
     assert desk.rows("SELECT count(*) FROM hub.session_transition WHERE session_id = %s", session) == before
     assert desk.session(session)["state"] == path[-1]
+
+
+@pytest.mark.parametrize(
+    ("path", "state", "task_state"),
+    [
+        # billing.pause / model.fallback: a credit or quota pause interrupts a running turn
+        (["prompt_delivering", "working"], "suspended", "idle"),
+        (["prompt_delivering", "working", "idle", "suspended"], "working", "working"),
+        (["prompt_delivering", "working", "idle", "suspended", "resuming"], "idle", "idle"),
+        (["prompt_delivering"], "idle", "idle"),
+    ],
+)
+def test_the_runner_transitions_refused_before_hot44_are_stored(
+    desk: Desk, path: list[str], state: str, task_state: str
+) -> None:
+    """Release 40 refused these with `request_invalid` (`runner.sync item_rejected item_kind=session_transition`), so
+    the hub kept a state the session no longer had."""
+    task, session = desk.started()
+    desk.walk(session, *path)
+    applied = desk.transition(session, state, "credit_exhausted" if state == "suspended" else None)
+    assert (applied.changed, desk.session(session)["state"]) == (True, state)
+    assert desk.task(task)["state"] == task_state
+
+
+def test_a_resync_takes_the_full_state_from_a_live_state(desk: Desk) -> None:
+    """HOT-44: the runner's full current state after a refusal is taken even where the table refuses the step (here
+    back into the start chain), the same state again changes nothing."""
+    task, session = desk.started()
+    desk.walk(session, "prompt_delivering", "working")
+    with pytest.raises(TransitionRefused):
+        desk.transition(session, "agent_starting")
+    applied = desk.transition(session, "agent_starting", resync=True)
+    assert (applied.changed, desk.session(session)["state"]) == (True, "agent_starting")
+    assert desk.task(task)["state"] == "starting"
+    assert desk.transition(session, "agent_starting", resync=True).changed is False
+
+
+@pytest.mark.parametrize("ending", ["stopping", "stopped"])
+def test_a_resync_never_undoes_an_ending_session(desk: Desk, ending: str) -> None:
+    """A `stopping` the hub set itself (task closed) must reach the runner, a final state stays final."""
+    _, session = desk.started()
+    desk.walk(session, "prompt_delivering", "working", ending)
+    with pytest.raises(TransitionRefused) as raised:
+        desk.transition(session, "idle", resync=True)
+    assert (raised.value.current, raised.value.new) == (ending, "idle")
+    assert desk.session(session)["state"] == ending
 
 
 def test_the_current_state_again_is_no_change(desk: Desk, published: MemoryPublisher) -> None:

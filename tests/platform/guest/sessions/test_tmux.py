@@ -70,7 +70,9 @@ def test_new_session_is_detached_160_by_48_in_its_own_scope(runner: TmuxRunner) 
         "exec",
         "/run/agent-guest/launch/x.json",
     ]
-    assert second == ["tmux", "-S", "/run/agent-guest/tmux.sock", "set-option", "-t", NAME, "remain-on-exit", "off"]
+    assert second == [
+        "tmux", "-S", "/run/agent-guest/tmux.sock", "set-option", "-t", f"={NAME}:", "remain-on-exit", "off"
+    ]  # fmt: skip
     assert re.fullmatch(rf"--unit=agent-tmux-{SESSION}-[0-9a-f]{{8}}", first[4])
     client.new_session(NAME, ["true"])
     assert runner.calls[2][4] != first[4], "a resumed session needs a new scope name"
@@ -88,6 +90,15 @@ def test_new_session_without_scope_and_failures(runner: TmuxRunner) -> None:
             client.new_session(name, command)
     runner.codes = {"set-option": 1}
     client.new_session(NAME, ["true"])
+
+
+def test_the_list_of_sessions(runner: TmuxRunner) -> None:
+    client = tmux.Tmux(socket="/s", run=runner, scope=False)
+    runner.stdout = f"{NAME}\ns-other\n"
+    assert client.list_sessions() == frozenset({NAME, "s-other"})
+    assert runner.calls[-1][3:] == ["list-sessions", "-F", "#{session_name}"]
+    runner.codes = {"list-sessions": 1}  # no server: tmux answers with an error
+    assert client.list_sessions() is None
 
 
 def test_session_queries_and_keys(runner: TmuxRunner) -> None:

@@ -1,4 +1,4 @@
-// The start of the main session on the task tab "Claude Code" (KONZEPT E-43, ADR-105), as terminal lines instead of
+// The start of the main session on the task tab "Claude Code" (KONZEPT E-43, ADR-105), as lines of the TUI instead of
 // the countdown panel's card: the countdown of 06-web.md section 4.4 (`useCountdown`) with the remaining seconds, then
 // "Delayed" with the current step and the elapsed time, or the real waiting reason with the step the user can take
 // (`ReasonText`, `WaitingAction`); below it the status steps (✓ done, → current, ✕ failed, · pending) with their
@@ -8,16 +8,13 @@ import { type ReactNode, useState } from 'react';
 import type { StepStatus } from '../../../core/tasks/countdown';
 import type { TaskRow } from '../../../core/store/slices/tasks';
 import { sendErrorCode } from '../../../core/tasks/send';
-import { THEME } from '../../../core/terminal/screen';
 import { useCountdown } from '../../countdown/CountdownPanel';
 import { stepId, useSeconds } from '../../countdown/parts';
 import { ReasonText, WaitingAction } from '../../countdown/Waiting';
 import { useI18n } from '../../i18n';
-import { RULE_COLOR } from './ClaudeInput';
-import '../../../core/i18n/lazy/terminal';
+import { ACCENT, RULE_COLOR, THEME } from './theme';
+import '../../../core/i18n/lazy/countdown';
 
-/** Claude Code's accent (the ✻ of its spinner). */
-export const ACCENT = '#d77757';
 const MARK: Record<StepStatus, string> = { done: '✓', current: '→', failed: '✕', pending: '·' };
 const COLOR: Record<StepStatus, string> = {
   done: THEME.foreground,
@@ -60,7 +57,7 @@ export function TerminalStart({ task, onRetry }: { readonly task: TaskRow; reado
   else head = <span>{t('task.terminal.start.counting', { seconds: seconds(view.remainingMs!) })}</span>;
   return (
     <div
-      className="whitespace-pre-wrap px-2 py-1 font-mono text-sm leading-5"
+      className="whitespace-pre-wrap"
       style={{ background: THEME.background, color: THEME.foreground }}
       data-testid="terminal.start"
       data-phase={view.phase}
@@ -68,11 +65,15 @@ export function TerminalStart({ task, onRetry }: { readonly task: TaskRow; reado
       {/* the waiting reason's own paragraph takes this line's colour (light on the dark page) */}
       <div
         aria-live="polite"
-        className="flex gap-2 [&_p]:font-normal [&_p]:text-inherit"
+        className="flex [&_p]:font-normal [&_p]:text-inherit"
         style={{ color: failed ? THEME.brightRed : ACCENT }}
         data-testid="terminal.start.head"
       >
-        {failed ? null : <span aria-hidden="true">✻</span>}
+        {failed ? null : (
+          <span aria-hidden="true" className="w-[2ch] shrink-0">
+            ✻
+          </span>
+        )}
         {head}
       </div>
       {failed && <p data-testid="terminal.start.body">{`  ⎿  ${message.body}`}</p>}

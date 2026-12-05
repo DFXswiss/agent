@@ -12,6 +12,7 @@ const KINDS = [
   'browser.state',
   'countdown',
   'file-group',
+  'mac.state',
   'operation.params',
   'operation.result',
   'prompt',
@@ -35,12 +36,14 @@ export const COVERS = [
   'chat:browser.state',
   'chat:countdown',
   'chat:file-group',
+  'chat:mac.state',
   'chat:operation.params',
   'chat:operation.result',
   'chat:prompt',
   'chat:session.error',
   'chat:session.file',
   'chat:session.hook',
+  'chat:session.input',
   'chat:session.output',
   'chat:session.status',
   'chat:session.tool',
@@ -53,7 +56,7 @@ export const COVERS = [
 
 const chatView = (task: string, id: string, also: readonly string[] = []) => ({
   id,
-  // the chat is the second tab of the task page; the first is "Claude Code" (KONZEPT E-43)
+  // the chat is a tab of its own; the plain link of a task opens "Details" (ADR-105 addendum of 2026-12-02)
   path: `${task}?tab=chat`,
   ready: (page: import('@playwright/test').Page) => page.getByTestId('chat.item').first(),
   primary: (page: import('@playwright/test').Page) => page.getByTestId('chat.composer.prompt'),

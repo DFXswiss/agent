@@ -15,10 +15,6 @@
           "data": "ws/sse/event.json"
         },
         {
-          "type": "terminal",
-          "data": "ws/sse/terminal.json"
-        },
-        {
           "type": "task",
           "data": "ws/sse/task.json"
         },

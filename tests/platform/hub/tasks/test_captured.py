@@ -51,6 +51,31 @@ def _json_extra(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(Desk, "create", create)
 
 
+def test_start_creates_the_main_session_without_a_first_prompt(desk: Desk, published: MemoryPublisher) -> None:
+    """KONZEPT E-56 (`window new`): only the `task.meta` and `start`: the main session is created and placed as for a
+    prompt, and Claude Code starts without one; with a prompt, an analysis or for the hosted orchestrator it is
+    refused at `/start`."""
+    published.clear()
+    response = _capture(desk, start=True)
+    assert response.status_code == 200, response.text
+    body = response.json()
+    task = body["task"]
+    assert body["session"] is not None
+    assert len(body["events"]) == 1
+    assert task["main_session_id"] == body["session"]["session_id"]
+    assert task["status"] == "inProgress"
+    assert desk.rows("SELECT count(*) FROM hub.event WHERE task_id = %s AND kind = 'prompt'", task["task_id"]) == [(0,)]
+    assert [hint["type"] for hint in hints(published)] == ["session.start"]
+    assert audit_rows(desk, "task.create")[-1][3] == {"origin": "browser"}
+    for refused in (
+        desk.create(desk.scene.writer, json_extra={"start": True}),  # with its prompt
+        _capture(desk, start=True, analysis={"scope": "wg"}),
+        _capture(desk, start=True, orchestrator=True),
+    ):
+        assert refused.status_code == 400, refused.text
+        assert refused.json()["detail"]["pointers"] == ["/start"]
+
+
 def test_capturing_starts_no_agent(desk: Desk, published: MemoryPublisher) -> None:
     topic = _topic(desk)
     published.clear()
@@ -67,15 +92,16 @@ def test_capturing_starts_no_agent(desk: Desk, published: MemoryPublisher) -> No
     assert hints(published) == []
     assert frames(published, "task")[-1]["status"] == "todo"
     assert audit_rows(desk, "task.create")[-1][3] == {"origin": "browser", "captured": True}
-    # its attention record says that no agent works on it ("No agent" of the start page, ADR-108); the main agents
-    # know no agent of it
-    record = "SELECT category, reason FROM hub.task_attention WHERE task_id = %s"
-    assert desk.rows(record, task["task_id"]) == [("done", "idle")]
+    # its attention record says that no agent works on it and it waits for the person it is assigned to (ADR-351;
+    # without another person "No agent" of the start page, ADR-108); the main agents know no agent of it
+    record = "SELECT category, reason, ref_kind, ref_id::text FROM hub.task_attention WHERE task_id = %s"
+    assigned = [("needs_decision", "assigned", "user", desk.scene.reader.id)]
+    assert desk.rows(record, task["task_id"]) == assigned
     assert attention_jobs.backfill(desk.hub) == 0
     # a captured task of before ADR-108 (no record) gets it from the backfill
     desk.execute("DELETE FROM hub.task_attention WHERE task_id = %s", task["task_id"])
     assert attention_jobs.backfill(desk.hub) == 1
-    assert desk.rows(record, task["task_id"]) == [("done", "idle")]
+    assert desk.rows(record, task["task_id"]) == assigned
     people = desk.scene.writer.browser.get(f"/v1/orgs/{desk.org}/people/agents")
     assert people.status_code == 200, people.text
     assert all(row["owner_id"] != desk.scene.writer.id for row in people.json()["people"])
@@ -98,6 +124,21 @@ def test_a_repeated_capture_answers_the_task(desk: Desk) -> None:
     assert again.json()["session"] is None
     other = desk.create(writer, task, events=events, json_extra={"urgency": "urgent"})
     assert (other.status_code, other.json()) == (409, {"error": "id_conflict"})
+    # the same capture repeated with `start` would answer without the session it asks for
+    started = desk.create(writer, task, events=events, json_extra={"urgency": "low", "start": True})
+    assert (started.status_code, started.json()) == (409, {"error": "id_conflict"})
+
+
+def test_a_repeated_start_answers_the_task_with_its_session(desk: Desk) -> None:
+    writer = desk.scene.writer
+    task = new_id()
+    events = [_meta(desk, writer, task)]
+    first = desk.create(writer, task, events=events, json_extra={"start": True})
+    assert first.status_code == 200, first.text
+    again = desk.create(writer, task, events=events, json_extra={"start": True})
+    assert again.status_code == 200, again.text
+    assert again.json()["replayed"] is True
+    assert again.json()["session"]["session_id"] == first.json()["session"]["session_id"]
 
 
 @pytest.mark.parametrize(
@@ -223,8 +264,8 @@ def test_a_captured_task_completes_without_an_agent(desk: Desk) -> None:
     assert desk.rows(record, task) == [("done", "closed")]
     back = desk.scene.writer.browser.put(f"/v1/tasks/{task}/fields", json={"status": "inProgress"})
     assert (back.json()["task"]["state"], back.json()["task"]["status"]) == ("idle", "inProgress")
-    # reopened without an agent: open again, and no agent works on it
-    assert desk.rows(record, task) == [("done", "idle")]
+    # reopened without an agent: open again, and nobody started an agent on it (HOT-53: "Not started")
+    assert desk.rows(record, task) == [("done", "unstarted")]
 
 
 def test_close_and_reopen_keep_the_status(desk: Desk) -> None:
@@ -282,11 +323,13 @@ def test_the_list_filters_by_the_fields(desk: Desk) -> None:
     assert listed(f"topic={topic}") == [first]
     assert listed("topic=none&status=todo") == [second]
     assert listed("state=idle&urgency=normal") == [second]
-    # the overview of the open tasks (the start page's three groups, ADR-108): captured tasks have no agent
-    assert listed("overview=no_agent") == [second, first]
+    # the overview of the open tasks (the start page's three groups, ADR-108): captured tasks have no agent; the one
+    # captured for another person waits for that person (ADR-351)
+    assert listed("overview=no_agent") == [second]
     assert listed("overview=working") == [third]
-    assert listed("overview=waiting") == []
-    assert listed("overview=no_agent&urgency=high") == [first]
+    assert listed("overview=waiting") == [first]
+    assert listed("overview=waiting&urgency=high") == [first]
+    assert listed("overview=no_agent&urgency=high") == []
     for query, pointer in (
         ("status=done", "/status"),
         ("urgency=x", "/urgency"),
@@ -334,21 +377,36 @@ def test_the_dashboard_counters(desk: Desk) -> None:
     assert everything == {
         "by_status": {"todo": 2, "inProgress": 1, "completed": 1},
         "by_urgency": {"low": 0, "normal": 3, "high": 0, "urgent": 1},
-        # the agent task works; both open captured tasks have no agent; the completed one is not open
-        "by_overview": {"working": 1, "waiting": 0, "no_agent": 2},
+        # the agent task works; the open captured task of the reader waits for the reader (ADR-351), the other one has
+        # no agent; the completed one is not open
+        "by_overview": {"working": 1, "waiting": 1, "no_agent": 1},
+        # the same tasks by situation (HOT-53): it waits for the reader as a person, nobody started the other one
+        "by_situation": {
+            "answer": 0,
+            "person": 1,
+            "merge": 0,
+            "decision": 0,
+            "stuck": 0,
+            "paused": 0,
+            "result": 0,
+            "todo": 1,
+            "working": 1,
+        },
         "total": 4,
     }
+    assert counted("situation=person")["total"] == 1
+    assert counted("situation=todo")["by_status"] == {"todo": 1, "inProgress": 0, "completed": 0}
     no_agent = counted("overview=no_agent")
     assert (no_agent["by_overview"], no_agent["by_status"], no_agent["total"]) == (
         everything["by_overview"],
-        {"todo": 2, "inProgress": 0, "completed": 0},
-        2,
+        {"todo": 1, "inProgress": 0, "completed": 0},
+        1,
     )
     assert counted("urgency=urgent")["by_overview"] == {"working": 0, "waiting": 0, "no_agent": 1}
-    assert counted("overview=waiting")["total"] == 0
+    assert counted("overview=waiting")["total"] == 1
     # a task without a record yet is in no overview (the backfill derives it)
     desk.execute("DELETE FROM hub.task_attention WHERE task_id = %s", found["agent"])
-    assert counted()["by_overview"] == {"working": 0, "waiting": 0, "no_agent": 2}
+    assert counted()["by_overview"] == {"working": 0, "waiting": 1, "no_agent": 1}
     assert attention_jobs.backfill(desk.hub) == 1
     todo = counted("status=todo")
     assert (todo["by_status"], todo["by_urgency"]["normal"], todo["by_urgency"]["urgent"], todo["total"]) == (

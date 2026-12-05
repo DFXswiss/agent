@@ -282,20 +282,15 @@ def test_event_structure_and_size() -> None:
         event.verify_event({**sealed, "ct": "a="}, pk)
     with refused("signature_invalid"):
         event.verify_event({**sealed, "sig": 5}, pk)
-    terminal = _header(kind="session.terminal", session=SESSION)
-    assert event.max_ct_bytes(terminal) == 64 * 1024
+    # E-46: one limit for every kind (the terminal recording and its smaller limit are gone)
     assert event.max_ct_bytes(_header()) == 256 * 1024
-    event.seal_event(key, terminal, bytes(64 * 1024 - 16), author.sig)
-    with refused("size_exceeded"):
-        event.seal_event(key, terminal, bytes(64 * 1024 - 15), author.sig)
+    assert event.max_ct_bytes(_header(kind="session.output", session=SESSION)) == 256 * 1024
     big = event.seal_event(key, _header(), bytes(256 * 1024 - 16), author.sig)
     event.verify_event(big, pk)
     with refused("size_exceeded"):
         event.seal_event(key, _header(), bytes(256 * 1024 - 15), author.sig)
-    big_header = big["header"]
-    assert isinstance(big_header, dict)
     with refused("size_exceeded"):
-        event.verify_event({**big, "header": {**big_header, "kind": "session.terminal", "session": SESSION}}, pk)
+        event.verify_event({**big, "ct": str(big["ct"]) + "AAAA"}, pk)
 
 
 def test_every_seal_draws_a_fresh_salt_and_nonce() -> None:

@@ -1,6 +1,6 @@
 // Slice `events`: per scope the events the client holds (06-web.md section 2.3, ADR-086 section 1), bounded per scope
 // by count (`MAX_EVENTS`) and by bytes (`MAX_BYTES`: the event's ciphertext plus its decrypted body), in two classes
-// with a bound each – the bulk kinds of sessions (`BULK_KINDS`: output, tool calls, files, hooks, terminal, usage) and
+// with a bound each – the bulk kinds of sessions (`BULK_KINDS`: output, tool calls, files, hooks, usage) and
 // everything else (task titles, whiteboards, profiles, prompts, operations) – so that chat traffic never evicts titles
 // or whiteboards. Each entry keeps the signed event as received and its reader state: `pending` (not checked yet),
 // `locked` (signature and rights verified, the epoch key is not available yet), `verified` (with the decrypted body,

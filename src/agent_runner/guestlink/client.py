@@ -22,8 +22,18 @@ Transport: the Unix socket `<lima instance dir>/sock/agent-guest.sock` that Lima
 | `answer_pending(pending_id, answer)` | `POST /v1/pending/{id}/answer` |
 | `orchestrator_keys(session_id, request)` | `POST /v1/sessions/{id}/orchestrator/keys` (05-runner.md section 17.3) |
 | `orchestrator_handover(session_id, request)` | `POST /v1/sessions/{id}/orchestrator/handover` |
+| `orchestrator_export(session_id)` | `POST /v1/sessions/{id}/orchestrator/export` (ADR-320 section 4) |
+| `orchestrator_import(session_id, state)` | `POST /v1/sessions/{id}/orchestrator/import` |
 | `answer_relay(pending_id, answer)` | `POST /v1/relay/{id}/answer` (the hub's answer to a `hub.relay` record) |
 | `metrics()` | `GET /v1/metrics` |
+| `profile(request)` | `POST /v1/profile` (a py-spy profile of the control or API process, 05-runner.md section 5.6) |
+
+The tar answers go chunk by chunk to an awaitable `write`: the caller writes them outside the event loop's thread
+(`bulkio.FileSink`, HOT-49), never with a blocking call in it.
+
+A client is made per call (`async with await env.client(vm) as client:`); every client of one socket uses the
+socket's shared transport (`httpshare.guest_transport`, HOT-63), so a call builds no TLS context and no connection
+pool. A transport handed in (tests) is used instead.
 
 Failures raise the classes of `guestlink.errors`. Path segments (session and pending IDs) are checked before they
 are put into a URL. The token is only ever sent in the header, never logged and never part of an error.
@@ -32,14 +42,16 @@ are put into a URL. The token is only ever sent in the header, never logged and 
 from __future__ import annotations
 
 import re
-from collections.abc import AsyncIterable, Callable, Mapping, Sequence
+from collections.abc import AsyncIterable, Awaitable, Callable, Mapping, Sequence
 from dataclasses import dataclass
 from types import TracebackType
 from typing import Any
 
 import httpx
 
+from agent_guest import profiler
 from agent_runner.guestlink.errors import GuestProtocolError, GuestRefused, GuestUnauthorized, GuestUnreachable
+from agent_runner.httpshare import guest_transport
 
 DEFAULT_TIMEOUT_S = 10.0
 # Long poll: the guest waits at most 25 s (03-api.md section 7.1); the read limit adds a margin for the answer.
@@ -56,9 +68,12 @@ workspace of many files."""
 ORCHESTRATOR_TIMEOUT_S = 60.0
 """Limit of the orchestrator keys call (the guest runs the agent tool, which draws the keys) and of a relay answer
 (up to 8 MiB of the hub's answer, b64u)."""
+PROFILE_MARGIN_S = profiler.GRACE_SECONDS + 30.0
+"""Read limit of a profile beyond its duration: py-spy's grace (`profiler.GRACE_SECONDS`) and 30 s for packing and
+sending up to 64 MiB compressed."""
 BASE_URL = "http://agent-guest"
 HEALTH_STATES = frozenset({"unassigned", "assigned", "broken"})
-CONTROL_ACTIONS = frozenset({"interrupt", "stop", "suspend"})
+CONTROL_ACTIONS = frozenset({"interrupt", "stop", "suspend", "end_turn"})
 _SEGMENT_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$")
 
 
@@ -162,11 +177,14 @@ class GuestClient:
         transport: httpx.AsyncBaseTransport | None = None,
     ) -> None:
         self.socket_path = socket_path
+        # The socket's shared transport (HOT-63, `httpshare`): a client per call builds no TLS context and no
+        # connection pool. No environment: no proxy transport (with a TLS context of its own) for a Unix socket.
         self._client = httpx.AsyncClient(
-            transport=transport if transport is not None else httpx.AsyncHTTPTransport(uds=socket_path),
+            transport=transport if transport is not None else guest_transport(socket_path),
             base_url=BASE_URL,
             headers={"Authorization": f"Bearer {token}"},
             timeout=timeout,
+            trust_env=False,
         )
 
     async def __aenter__(self) -> GuestClient:
@@ -193,7 +211,12 @@ class GuestClient:
             body = response.json()
         except ValueError:
             body = None
-        raise GuestRefused(operation, response.status_code, body.get("error") if isinstance(body, dict) else None)
+        if not isinstance(body, dict):
+            raise GuestRefused(operation, response.status_code, None)
+        detail = body.get("detail")
+        pointers = detail.get("pointers") if isinstance(detail, dict) else None
+        cause = detail.get("cause") if isinstance(detail, dict) else None
+        raise GuestRefused(operation, response.status_code, body.get("error"), pointers, cause)
 
     async def _request(self, operation: str, method: str, path: str, **kwargs: Any) -> httpx.Response:
         try:
@@ -258,8 +281,10 @@ class GuestClient:
         *,
         replace: bool = False,
         size: int | None = None,
+        changes: bool = False,
     ) -> dict[str, Any]:
-        """Send a tar stream into `directory` of the session (the guest checks members and size).
+        """Send a tar stream into `directory` of the session (the guest checks members and size); `changes` (with
+        `replace`): the stream holds only changes (`agent_guest.files.import_changes`, HOT-52 stage 4).
 
         The guest takes no chunked request body: a stream (`AsyncIterable`, sent as it is read, never held in memory -
         decisions KOR-03, AUD-01 A-27) needs its `size` for `Content-Length`.
@@ -274,7 +299,11 @@ class GuestClient:
             "files_import",
             "POST",
             path,
-            params={"dir": directory, "replace": "true" if replace else "false"},
+            params={
+                "dir": directory,
+                "replace": "true" if replace else "false",
+                **({"changes": "true"} if changes else {}),
+            },
             content=data,
             headers=headers,
             timeout=FILES_TIMEOUT_S,
@@ -284,19 +313,23 @@ class GuestClient:
         self,
         session_id: str,
         directory: str,
-        write: Callable[[bytes], object],
+        write: Callable[[bytes], Awaitable[object]],
         *,
         paths: Sequence[str] | None = None,
         known: Sequence[str] | None = None,
+        head: int | None = None,
     ) -> str:
-        """Stream the tar answer chunk by chunk to `write`; returns the `X-Manifest-Sha256` header. `known` are the
-        keys of files the caller already has (their content is left out, FIX-02)."""
+        """Stream the tar answer chunk by chunk to `await write`; returns the `X-Manifest-Sha256` header. `known` are
+        the keys of files the caller already has (their content is left out, FIX-02); `head` sends only the first bytes
+        of each file (ADR-390)."""
         path = f"/v1/sessions/{_segment(session_id, 'files_export')}/files/export"
         body: dict[str, Any] = {"dir": directory}
         if paths is not None:
             body["paths"] = list(paths)
         if known is not None:
             body["known"] = list(known)
+        if head is not None:
+            body["head"] = head
         try:
             async with self._client.stream("POST", path, json=body, timeout=FILES_TIMEOUT_S) as response:
                 await self._check("files_export", response)
@@ -304,7 +337,7 @@ class GuestClient:
                 if not re.fullmatch(r"[0-9a-f]{64}", manifest):
                     raise GuestProtocolError("files_export")
                 async for chunk in response.aiter_bytes():
-                    write(chunk)
+                    await write(chunk)
         except httpx.TransportError:
             raise GuestUnreachable("files_export") from None
         return manifest
@@ -312,19 +345,19 @@ class GuestClient:
     async def export_context(
         self,
         session_id: str,
-        write: Callable[[bytes], object],
+        write: Callable[[bytes], Awaitable[object]],
         *,
         workspace_max_bytes: int,
         transcript_max_bytes: int,
     ) -> None:
-        """Stream the context archive of the session (ADR-072 section 2) chunk by chunk to `write`."""
+        """Stream the context archive of the session (ADR-072 section 2) chunk by chunk to `await write`."""
         path = f"/v1/sessions/{_segment(session_id, 'context_export')}/context/export"
         body = {"workspace_max_bytes": workspace_max_bytes, "transcript_max_bytes": transcript_max_bytes}
         try:
             async with self._client.stream("POST", path, json=body, timeout=CONTEXT_TIMEOUT_S) as response:
                 await self._check("context_export", response)
                 async for chunk in response.aiter_bytes():
-                    write(chunk)
+                    await write(chunk)
         except httpx.TransportError:
             raise GuestUnreachable("context_export") from None
 
@@ -360,6 +393,13 @@ class GuestClient:
     async def metrics(self) -> dict[str, Any]:
         return await self._json("metrics", "GET", "/v1/metrics")
 
+    async def profile(self, request: Mapping[str, Any]) -> dict[str, Any]:
+        """A py-spy profile of the guest's control or API process (`guest/profile.request.json`); the read limit is
+        the capture's duration plus `PROFILE_MARGIN_S`."""
+        seconds = request.get("seconds", profiler.DEFAULT_SECONDS) if request.get("mode") == "record" else 0
+        timeout = float(seconds) + PROFILE_MARGIN_S
+        return await self._json("profile", "POST", "/v1/profile", json=dict(request), timeout=timeout)
+
     async def orchestrator_keys(self, session_id: str, request: Mapping[str, Any]) -> dict[str, Any]:
         path = f"/v1/sessions/{_segment(session_id, 'orchestrator')}/orchestrator/keys"
         return await self._json("orchestrator", "POST", path, json=dict(request), timeout=ORCHESTRATOR_TIMEOUT_S)
@@ -372,6 +412,16 @@ class GuestClient:
         """End the session's orchestrator in the VM (its keys deleted) when it is still `pairing_id`."""
         path = f"/v1/sessions/{_segment(session_id, 'orchestrator')}/orchestrator/end"
         await self._json("orchestrator", "POST", path, json={"pairing_id": pairing_id})
+
+    async def orchestrator_export(self, session_id: str) -> dict[str, Any]:
+        """The claimed orchestrator's `{pairing_id, files}` (ADR-320 section 4)."""
+        path = f"/v1/sessions/{_segment(session_id, 'orchestrator')}/orchestrator/export"
+        return await self._json("orchestrator", "POST", path, json={})
+
+    async def orchestrator_import(self, session_id: str, state: Mapping[str, Any]) -> None:
+        """Put an exported orchestrator state into this VM for the session (ADR-320 section 4)."""
+        path = f"/v1/sessions/{_segment(session_id, 'orchestrator')}/orchestrator/import"
+        await self._json("orchestrator", "POST", path, json=dict(state))
 
     async def answer_relay(self, pending_id: str, answer: Mapping[str, Any]) -> None:
         path = f"/v1/relay/{_segment(pending_id, 'relay')}/answer"

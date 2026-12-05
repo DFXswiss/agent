@@ -18,13 +18,16 @@ import {
 import { HubError } from '../../../src/core/net/signedFetch';
 import { DEV, iso, T0 } from './fixtures';
 
-const RAW_RETENTION_S = 48 * 3600;
+const RAW_RETENTION_S = 7 * 3600; // the hub's raw retention (HOT-37)
+/** A raw window ends up to one step after the browser's clock and reaches the hub later; the hub's clock may run ahead. */
+const RAW_MARGIN_S = 30 * 60;
 
 describe('ranges and windows', () => {
   it('offers the ranges of 08 section 6 within the hub limits', () => {
     expect(RANGES.map((range) => range.id)).toEqual(['15m', '1h', '6h', '24h', '7d', '30d', '90d']);
     for (const range of RANGES) {
-      expect(range.rollup).toBe(range.seconds > RAW_RETENTION_S);
+      expect(range.rollup).toBe(range.seconds > RAW_RETENTION_S - RAW_MARGIN_S);
+      if (!range.rollup) expect(range.seconds + range.step + RAW_MARGIN_S).toBeLessThanOrEqual(RAW_RETENTION_S);
       expect(range.step).toBeGreaterThanOrEqual(range.rollup ? 300 : 15);
       if (range.rollup) expect(range.step % 300).toBe(0);
       expect(range.seconds / range.step).toBeLessThanOrEqual(400);

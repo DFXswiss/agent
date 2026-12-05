@@ -25,6 +25,7 @@ from agent_runner.errors import RunnerError
 from agent_runner.host import Host
 from agent_runner.identity import Identity, load_identity
 from agent_runner.login import profile as login_profile
+from agent_runner.profiling import install as profiling_install
 
 EXIT_OK = 0
 EXIT_FAILURE = 1
@@ -172,6 +173,8 @@ def _cmd_service_install(args: argparse.Namespace, ctx: CommandContext) -> int:
 def _cmd_service_uninstall(_args: argparse.Namespace, ctx: CommandContext) -> int:
     config = ctx.config(require=frozenset(), tolerate_identity=True)
     removed = service.uninstall(config, ctx.host)
+    if not ctx.host.under_pytest and ctx.host.geteuid() == 0:
+        profiling_install.remove()  # the profile wrapper and its sudoers rule (05-runner.md section 5.6)
     ctx.out.fact("service", {"action": "uninstall", "label": service.LABEL, "removed": removed})
     return EXIT_OK
 

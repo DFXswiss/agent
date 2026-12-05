@@ -8,6 +8,7 @@
 // single-use, so a new passkey after a cancelled one begins the recovery again with the code.
 import { type FormEvent, useState } from 'react';
 import { Link, Navigate } from 'react-router-dom';
+import { APP_START } from '../login/StartRedirect';
 import { CeremonyCancelled } from '../../../core/account/ceremony';
 import { signIn } from '../../../core/account/login';
 import { credentialBytes } from '../../../core/account/passkeys';
@@ -25,6 +26,7 @@ import {
 import { useI18n } from '../../i18n';
 import { rejectPasskey } from '../../prf-missing/device';
 import { PrfRequired } from '../../prf-missing/PrfRequired';
+import { pushSignOut } from '../../push/start';
 import { RecoveryCodeStep } from '../invite/RecoveryCodeStep';
 import { useAppEnv } from '../../shell/context';
 import { errorCode } from '../../shell/errors';
@@ -87,7 +89,7 @@ function NewCodeState(props: {
   );
 }
 
-const PRIMARY = 'min-h-11 rounded bg-gray-900 px-4 text-white disabled:opacity-60';
+const PRIMARY = 'min-h-11 rounded bg-blue-700 px-4 text-white disabled:opacity-60';
 
 export function RecoverScreen() {
   const { app, credentials, origin } = useAppEnv();
@@ -149,6 +151,8 @@ export function RecoverScreen() {
       await app.begin(result);
       await app.unlock(current.start.identity);
       if (!(await app.uploadPasskeySlot(result, current.start.identity))) {
+        // the hub ends this session with the passkey: switch push off while the session can still delete its row
+        await pushSignOut(app.client);
         const removed = await rejectPasskey(app, current.passkey.credentialId);
         await app.signOut();
         setStep({ step: 'prf_required', removed });
@@ -179,7 +183,7 @@ export function RecoverScreen() {
     setStep({ ...current, saved: true, failed: null });
   };
 
-  if (step.step === 'done') return <Navigate to="/" replace />;
+  if (step.step === 'done') return <Navigate to={APP_START} replace />;
 
   const notice = (text: string | null) =>
     text !== null && (

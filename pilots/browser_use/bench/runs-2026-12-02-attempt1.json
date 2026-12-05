@@ -1,0 +1,27 @@
+{
+  "note": "Attempt 1 (multipage pair only), prompts before the explicit browser.open step. Both runs failed for a platform reason: every browser call timed out and browser.open stayed pending; the browser VM of one run came up only after ready_ms 643329 (10.7 min), after the runs had given up. Not a measurement of the helpers.",
+  "model": "claude-opus-5-5",
+  "truth": {
+    "multipage": {"total_quotes": 100, "einstein_quotes": 10, "einstein_pages": [1, 2, 3, 4, 5, 6, 9]},
+    "table": {"london_count": 12, "top_name": "Angelica Ramos", "top_salary": "$1,200,000"},
+    "download": {"font_count": 6, "font_names": ["collection", "otf", "sfnt", "ttf", "woff", "woff2"]}
+  },
+  "runs": [
+    {
+      "scenario": "multipage",
+      "arm": "baseline",
+      "session_id": "01a23670-154f-727f-b95e-52e348ce5c79",
+      "finished_at": "2026-12-02T11:16:35.290Z",
+      "final_text": "Every browser call timed out (2 browser_navigate, 1 browser_evaluate, 4 browser_snapshot, 1 browser_wait); browser.open 01a23672-c659-7560-a83f-390b5aa50a3f pending for about 5 minutes; no seq was returned.\n```json\n{\"answer\": {\"total_quotes\": null, \"einstein_quotes\": null, \"einstein_pages\": []}, \"pages_used\": [], \"trace\": []}\n```",
+      "usage": {"created_at": "2026-12-02T11:07:24.879Z", "requests": 17, "input_tokens": 34, "output_tokens": 2303, "cache_read_tokens": 736614, "cache_write_tokens": 21386, "cost_micro_usd": 300448}
+    },
+    {
+      "scenario": "multipage",
+      "arm": "helpers",
+      "session_id": "01a23670-b572-722b-8cac-59bb77e37ce4",
+      "finished_at": "2026-12-02T11:17:20.001Z",
+      "final_text": "Six browser calls timed out (3 browser_navigate, 2 browser_snapshot, 1 browser_evaluate); browser.open 01a23672-e3fe-7858-921e-2bad19101c08 pending for about 7 minutes; no seq was returned.\n```json\n{\"answer\": {\"total_quotes\": null, \"einstein_quotes\": null, \"einstein_pages\": []}, \"pages_used\": [], \"trace\": []}\n```",
+      "usage": {"created_at": "2026-12-02T11:08:05.874Z", "requests": 18, "input_tokens": 36, "output_tokens": 3484, "cache_read_tokens": 885920, "cache_write_tokens": 27927, "cost_micro_usd": 386641}
+    }
+  ]
+}

@@ -5,18 +5,24 @@ with the rules of `github.tarsafe` (normalised relative paths, sizes and counts 
 the host):
 
 - `inspect(path, limits)`: the first member is `context.json` (at most `CONTEXT_JSON_MAX` bytes, `parse_context`);
-  every further member lies below `transcript/` or `work/`, and no workspace path has a protected name
-  (`tarsafe.protected`). Regular files and directories everywhere; symbolic links only below `work/` and only with
-  a relative target that stays inside the workspace (the guest keeps such links, review KOR-33 no. 5). Transcript
-  lines are not checked one by one (review no. 13): the archive's integrity is the AEAD of its chunks, the digest
-  and the signed manifest, and Claude Code tolerates damaged lines of its own transcripts; the export already cut an
-  incomplete last line of every `.jsonl`. The highest `version` field of the transcript lines that parse is kept
-  (`Context.max_version`, the version rule of `restore.compatible`); a line that does not parse, a version with
-  absurdly many digits or a nesting deeper than the parser takes is ignored for it. The conversation file itself
+  the second may be `git.json` (HOT-37: the archive leaves out what git holds, `agent_runner.contexts.gitpart`;
+  checked by `gitpart.parse_git`, part of `content_sha256`); every further member lies below `transcript/` or
+  `work/`, and no workspace path has a protected name (`tarsafe.protected`). Regular files and directories
+  everywhere; symbolic links only below `work/` and only with a relative target that stays inside the workspace
+  (the guest keeps such links, review KOR-33 no. 5). Transcript lines are not checked one by one (review no. 13):
+  the archive's integrity is the AEAD of its chunks, the digest and the signed manifest, and Claude Code tolerates
+  damaged lines of its own transcripts; the export already cut an incomplete last line of every `.jsonl`. The
+  highest `version` field of the transcript lines that parse is kept (`Context.max_version`, the version rule of
+  `restore.compatible`); a line that does not parse, a version with absurdly many digits or a nesting deeper than
+  the parser takes is ignored for it. The conversation file itself
   (`transcript/projects/<key of cwd>/<claude_session_id>.jsonl`) must hold a complete turn - a `user` and an
   `assistant` record -, otherwise the archive is `context_incomplete`: a checkpoint taken before Claude Code wrote
   its first turn is never sealed, and restoring one could only fail the agent's start (`agent_start_failed`), so a
-  restore takes the reported emergency path (`context_invalid`) instead. `Context.content_sha256` is the
+  restore takes the reported emergency path (`context_invalid`) instead. `Context.turn_ended` tells whether the last
+  record of that file (`user` or `assistant`, side chains left out) is a final answer of the agent - an `assistant`
+  record without a `tool_use` block: the agent waits for input (`checkpoint`, a missed end of a turn), and
+  `Context.conversation_sha256` hashes that file alone.
+  `Context.content_sha256` is the
   SHA-256 over the transcript and workspace members only (path, kind, executable bit, link target, content) - not
   over `context.json`, whose `created_at` differs in every export - so an unchanged conversation is recognised
   (review no. 11). Anything else is `ArchiveInvalid` with the tarsafe code or `context_invalid`.
@@ -41,6 +47,7 @@ from collections.abc import Callable
 from dataclasses import dataclass, replace
 from typing import IO, Any, BinaryIO
 
+from agent_runner.contexts.gitpart import GIT_JSON, GIT_JSON_MAX, parse_git
 from agent_runner.crypto.context import CHUNK_BYTES
 from agent_runner.github import tarsafe
 
@@ -113,6 +120,13 @@ class Context:
     """The highest Claude Code `version` written into the transcript lines (`inspect`), None when there is none."""
     content_sha256: str = ""
     """SHA-256 of the transcript and workspace members (`inspect`, see the module docstring)."""
+    git: bool = False
+    """The archive leaves out what git holds and names it in `git.json` (`agent_runner.contexts.gitpart`)."""
+    turn_ended: bool = False
+    """The last record of the conversation file is a final answer of the agent (`inspect`): it waits for input."""
+    conversation_sha256: str = ""
+    """SHA-256 of the conversation file's content alone (`inspect`): unchanged while the agent writes nothing, whatever
+    happens in the workspace."""
 
     @property
     def workspace_state(self) -> str:
@@ -203,17 +217,28 @@ def cwd_key(path: str) -> str:
     return _KEY_RE.sub("-", path)
 
 
-def _line_facts(line: bytes) -> tuple[tuple[int, ...] | None, str | None]:
-    """The `version` and the record `type` of one transcript line; `(None, None)` for a line that does not parse
-    (see the module docstring)."""
+def _line_facts(line: bytes) -> tuple[tuple[int, ...] | None, str | None, bool | None]:
+    """The `version`, the record `type` of one transcript line and, for a record of the conversation itself (`user`
+    or `assistant`, side chains left out), whether it ends a turn: an `assistant` record without a `tool_use` block
+    (the rule of `agent_guest.contexts.turn_ended`); `(None, None, None)` for a line that does not parse (see the
+    module docstring)."""
     try:
         value: Any = json.loads(line)
     except (ValueError, RecursionError):
-        return None, None
+        return None, None, None
     if not isinstance(value, dict):
-        return None, None
+        return None, None, None
     kind = value.get("type")
-    return version_key(value.get("version")), kind if isinstance(kind, str) else None
+    if not isinstance(kind, str):
+        kind = None
+    ended: bool | None = None
+    if kind in TURN_KINDS and value.get("isSidechain") is not True:
+        message = value.get("message")
+        content = message.get("content") if isinstance(message, dict) else None
+        blocks = content if isinstance(content, list) else []
+        calls = any(isinstance(block, dict) and block.get("type") == "tool_use" for block in blocks)
+        ended = kind == "assistant" and not calls
+    return version_key(value.get("version")), kind, ended
 
 
 class _Lines:
@@ -240,19 +265,22 @@ class _Lines:
 
 
 def transcript_version(
-    reader: IO[bytes] | None, size: int, digest: Any, kinds: set[str] | None = None
+    reader: IO[bytes] | None, size: int, digest: Any, kinds: set[str] | None = None, ended: list[bool] | None = None
 ) -> tuple[int, ...] | None:
     """The highest version the lines of one transcript file name (see the module docstring); the content goes into
-    `digest` as well, and the turn record types found (`TURN_KINDS`) into `kinds`."""
+    `digest` as well, the turn record types found (`TURN_KINDS`) into `kinds`, and whether the last record of the
+    conversation ends a turn into `ended` (its one item)."""
     highest: tuple[int, ...] | None = None
 
     def take(line: bytes) -> None:
         nonlocal highest
-        found, kind = _line_facts(line)
+        found, kind, last = _line_facts(line)
         if found is not None and (highest is None or found > highest):
             highest = found
         if kinds is not None and kind in TURN_KINDS:
             kinds.add(kind)
+        if ended is not None and last is not None:
+            ended[:] = [last]
 
     lines = _Lines(take)
 
@@ -280,34 +308,65 @@ def _member_head(entry: tarsafe.Entry) -> bytes:
     return f"{entry.kind}\0{entry.path}\0{executable}\0{entry.size}\0{target}\0".encode("utf-8", "surrogateescape")
 
 
+def _git_reference(entry: tarsafe.Entry) -> bytes:
+    """The checked text of the `git.json` member (`gitpart.parse_git`); `context_invalid` otherwise."""
+    if entry.kind != "file" or entry.size > GIT_JSON_MAX:
+        raise ArchiveInvalid("context_invalid")
+    raw = _read_exact(entry.reader, entry.size)
+    try:
+        parse_git(raw)
+    except (ValueError, UnicodeDecodeError, RecursionError, tarsafe.UnsafeArchive):
+        raise ArchiveInvalid("context_invalid") from None
+    return raw
+
+
+def _checked_place(entry: tarsafe.Entry) -> str:
+    """The top-level directory of a transcript or workspace member (see the module docstring); refused otherwise."""
+    top, _, rest = entry.path.partition("/")
+    if top not in (TRANSCRIPT, WORK) or (not rest and entry.kind != "dir"):
+        raise ArchiveInvalid("context_invalid")
+    if top == WORK and rest and tarsafe.protected(rest):
+        raise ArchiveInvalid("path_invalid")
+    if entry.kind == "symlink" and (top != WORK or not _link_ok(entry.path, entry.target)):
+        raise ArchiveInvalid("path_invalid")
+    return top
+
+
 def inspect(source: BinaryIO, limits: tarsafe.Limits) -> Context:
     """Check the whole archive (see the module docstring) and return its `context.json`."""
     found: Context | None = None
     highest: tuple[int, ...] | None = None
     digest = hashlib.sha256()
+    spoken = hashlib.sha256()
     conversation = ""
     kinds: set[str] = set()
+    ended: list[bool] = []
+    git = False
     try:
-        for entry in tarsafe.entries(source, limits=limits, links="symlinks"):
+        for index, entry in enumerate(tarsafe.entries(source, limits=limits, links="symlinks")):
             if found is None:
                 if entry.path != CONTEXT_JSON or entry.kind != "file" or entry.size > CONTEXT_JSON_MAX:
                     raise ArchiveInvalid("context_invalid")
                 found = parse_context(_read_exact(entry.reader, entry.size))
                 conversation = f"{TRANSCRIPT}/projects/{cwd_key(found.cwd)}/{found.claude_session_id}.jsonl"
                 continue
-            top, _, rest = entry.path.partition("/")
-            if top not in (TRANSCRIPT, WORK) or (not rest and entry.kind != "dir"):
-                raise ArchiveInvalid("context_invalid")
-            if top == WORK and rest and tarsafe.protected(rest):
-                raise ArchiveInvalid("path_invalid")
-            if entry.kind == "symlink" and (top != WORK or not _link_ok(entry.path, entry.target)):
-                raise ArchiveInvalid("path_invalid")
+            if index == 1 and entry.path == GIT_JSON:
+                digest.update(b"git\0" + _git_reference(entry))
+                git = True
+                continue
+            top = _checked_place(entry)
             digest.update(_member_head(entry))
             if entry.kind != "file":
                 continue
             if top == TRANSCRIPT and entry.path.endswith(".jsonl"):
-                turn = kinds if entry.path == conversation else None
-                version = transcript_version(entry.reader, entry.size, digest, turn)
+                own = entry.path == conversation
+                version = transcript_version(
+                    entry.reader,
+                    entry.size,
+                    _Tee(digest, spoken) if own else digest,
+                    kinds if own else None,
+                    ended if own else None,
+                )
                 if version is not None and (highest is None or version > highest):
                     highest = version
             else:
@@ -317,7 +376,25 @@ def inspect(source: BinaryIO, limits: tarsafe.Limits) -> Context:
         raise ArchiveInvalid(refused.code) from None
     if found is None or kinds != TURN_KINDS:
         raise ArchiveInvalid("context_invalid" if found is None else "context_incomplete")
-    return replace(found, max_version=highest, content_sha256=digest.hexdigest())
+    return replace(
+        found,
+        max_version=highest,
+        content_sha256=digest.hexdigest(),
+        git=git,
+        turn_ended=bool(ended and ended[0]),
+        conversation_sha256=spoken.hexdigest(),
+    )
+
+
+class _Tee:
+    """`update` of two digests at once (the archive's and the conversation file's)."""
+
+    def __init__(self, *digests: Any) -> None:
+        self.digests = digests
+
+    def update(self, data: bytes) -> None:
+        for digest in self.digests:
+            digest.update(data)
 
 
 def compress_chunks(source: BinaryIO, emit: Callable[[int, bytes], None]) -> int:

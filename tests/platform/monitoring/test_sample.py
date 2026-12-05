@@ -24,7 +24,24 @@ def test_writes_every_metric_like_the_runner(tmp_path: Path) -> None:
     text = path.read_text(encoding="utf-8")
     names = stack.textfile_metrics(text)
     assert names == {metric.name for metric in textfile.metrics_of(sample.snapshot(0.0), spend=sample.SPEND)}
-    assert len(names) == 49  # 43, and the six work VM start counters (13-work-vm.md section 7)
+    # 43 + the work VM slots and their capacity (ADR-059 addendum 4) + the admission per kind (05 section 3.8)
+    # + the six work VM start counters (13-work-vm.md section 7) + the session placements and room checks (HOT-32)
+    # + the VMs set aside (HOT-34) + the store connections (HOT-40) + the failed work VM starts and the queue of
+    # session starts and the start timeouts (HOT-42) + the late platform calls (HOT-46) + the rejected outbox items
+    # (HOT-44) + the subscriptions that cannot be measured (05 section 10.6a) + the silent work VMs (HOT-45)
+    # + the five series of GitHub's quota (HOT-52) + the eight series of the memory inside the VMs
+    # (08-monitoring.md section 1.1) + the memory and the threads of both guest services (HOT-55)
+    # + whether the boundary of the work VMs holds (HOT-57) + the workgroup VMs closed for new sessions (`vm cordon`)
+    # + the idle rounds after a moved target branch + the threads of the runner daemon (2026-12-02) + the failed
+    # steps of the work VM passes and the refused checks of the runner process and its restarts when it can no longer
+    # start threads or open files + the free disk inside a VM, its minimum and its alarm (ADR-539)
+    assert len(names) == 97
+    assert values(text, "agent_runner_process_threads") == [180]
+    assert values(text, "agent_runner_workvm_unresponsive") == [0]
+    assert values(text, "agent_runner_workvm_boundary_ok") == [1]
+    assert 'agent_runner_vm_placements_total{reason="new_vm"} 2' in text
+    assert 'agent_runner_vm_room_checks_total{result="full"} 1' in text
+    assert values(text, "agent_runner_device_vms_broken") == [0]
     assert values(text, "agent_runner_textfile_timestamp_seconds") == [1795600000.0]
     assert values(text, "agent_runner_device_capacity_low") == [0]
     assert values(text, "agent_runner_vm_probe_ok") == [1, 0]
@@ -36,6 +53,16 @@ def test_capacity_low_variant(tmp_path: Path) -> None:
     text = sample.write(tmp_path, 1.0, capacity_low=True).read_text(encoding="utf-8")
     assert values(text, "agent_runner_device_capacity_low") == [1]
     assert values(text, "agent_runner_device_vm_slots_free") == [0]
+    assert values(text, "agent_runner_vm_memory_alarm") == [1]  # the running VM below its memory reserve
+    assert values(text, "agent_runner_vm_disk_low") == [1]  # ... and below its free disk minimum (ADR-539)
+
+
+def test_the_running_vm_has_memory_inside_without_an_alarm(tmp_path: Path) -> None:
+    text = sample.write(tmp_path, 1.0).read_text(encoding="utf-8")
+    assert values(text, "agent_runner_vm_memory_alarm") == [0]
+    assert values(text, "agent_runner_vm_disk_low") == [0]
+    assert values(text, "agent_runner_vm_guest_disk_free_bytes") == [12 * 1024**3]
+    assert 'agent_runner_vm_memory_state{vm="vm-0a1b2c3d",kind="agent",state="ok"} 1' in text
 
 
 def test_repeated_writes_advance_time_and_counters(tmp_path: Path) -> None:

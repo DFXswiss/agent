@@ -1,10 +1,12 @@
-"""Daemon task `contexts` (ADR-072 sections 4 and 8; review KOR-33 no. 2): two loops side by side, so a long upload
+"""Daemon task `contexts` (ADR-072 sections 4 and 8; review KOR-33 no. 2): three loops side by side, so a long upload
 never delays an export -
 
 - exports: due checkpoints (`checkpoint.Checkpointer.round`) and the pull-request registrations (`prlinks.round`),
   every `POLL_S` or at once when a checkpoint became due (`ContextEnv.wake`);
 - uploads: sealed objects to the hub and the cache (`Checkpointer.upload_round`), every `POLL_S` or at once when an
-  object was sealed (`ContextEnv.upload_wake`).
+  object was sealed (`ContextEnv.upload_wake`);
+- outcomes: what became of the pull requests of this device's tasks (`outcomes.round`, HOT-53), every
+  `outcomes.ROUND_S`.
 
 A failing pass is logged and the next one runs after the poll interval. The task ends at once on a device that is
 not enrolled."""
@@ -15,7 +17,7 @@ import asyncio
 from collections.abc import Awaitable, Callable
 from typing import Any
 
-from agent_runner.contexts import prlinks
+from agent_runner.contexts import outcomes, prlinks
 from agent_runner.contexts.checkpoint import Checkpointer
 from agent_runner.contexts.env import ContextEnv, contexts_for
 from agent_runner.identity import ensure_private_dir
@@ -45,7 +47,9 @@ async def _repeat(
             waiter.cancel()
 
 
-async def loop(env: ContextEnv, stopping: asyncio.Event, poll: float = POLL_S) -> None:
+async def loop(
+    env: ContextEnv, stopping: asyncio.Event, poll: float = POLL_S, outcome_poll: float = outcomes.ROUND_S
+) -> None:
     ensure_private_dir(env.cache.root)
     worker = Checkpointer(env)
 
@@ -53,9 +57,13 @@ async def loop(env: ContextEnv, stopping: asyncio.Event, poll: float = POLL_S) -
         await worker.round()
         await prlinks.round(env)
 
+    async def pull_outcomes() -> None:
+        await outcomes.round(env)
+
     await asyncio.gather(
         _repeat(env, stopping, env.wake, "round", exports, poll=poll),
         _repeat(env, stopping, env.upload_wake, "upload_round", worker.upload_round, poll=poll),
+        _repeat(env, stopping, asyncio.Event(), "outcome_round", pull_outcomes, poll=outcome_poll),
     )
 
 

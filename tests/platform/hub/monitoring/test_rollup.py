@@ -7,9 +7,11 @@ from datetime import UTC, datetime, timedelta
 from typing import Any
 from uuid import UUID
 
+import pytest
+
 from agent_hub.jobs import Job
-from agent_hub.monitoring import jobs
-from agent_hub.monitoring.rollup import BUCKET_SECONDS, RollupPass, bucket_start, roll_up
+from agent_hub.monitoring import jobs, rollup
+from agent_hub.monitoring.rollup import BUCKET_SECONDS, RAW_RETENTION, RollupPass, bucket_start, roll_up
 from agent_hub.registry import JOBS, concat_sequences
 from tests.platform.hub.conftest import FixedClock, HubHarness
 from tests.platform.hub.monitoring.support import insert_sample
@@ -119,17 +121,28 @@ def test_a_pass_after_an_outage_catches_up(hub: HubHarness) -> None:
 
 def test_retention_on_the_fake_clock(hub: HubHarness, clock: FixedClock) -> None:
     now = clock()
-    for age in (timedelta(hours=47), timedelta(hours=48, seconds=1), timedelta(days=89), timedelta(days=91)):
+    young, old = RAW_RETENTION - timedelta(hours=1), RAW_RETENTION + timedelta(seconds=1)
+    assert timedelta(hours=7) == RAW_RETENTION  # HOT-37: only the rollups are kept for longer
+    for age in (young, old, timedelta(days=89), timedelta(days=91)):
         insert_sample(hub, "device", DEVICE, now - age, DEVICE)
     result = run(hub)
     assert result.samples_pruned == 3
     assert result.rollups_pruned == 1
     assert count(hub, "metric_sample") == 1
-    kept = [timedelta(days=89), timedelta(hours=48, seconds=1), timedelta(hours=47)]
+    kept = [timedelta(days=89), old, young]
     assert sorted(rollups(hub)) == [bucket_start(now - age) for age in kept]
-    clock.advance(48 * 3600)
+    clock.advance(7 * 3600)
     assert run(hub).samples_pruned == 1
     assert count(hub, "metric_sample") == 0
+
+
+def test_a_backlog_of_raw_samples_goes_in_batches(
+    hub: HubHarness, clock: FixedClock, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(rollup, "PRUNE_BATCH", 2)
+    for minutes in range(5):
+        insert_sample(hub, "device", DEVICE, clock() - timedelta(hours=8, minutes=minutes), DEVICE)
+    assert [run(hub).samples_pruned for _ in range(4)] == [2, 2, 1, 0]
 
 
 def test_a_late_sample_never_replaces_a_complete_old_rollup(hub: HubHarness, clock: FixedClock) -> None:

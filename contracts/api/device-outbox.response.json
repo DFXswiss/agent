@@ -45,6 +45,10 @@
               },
               "error": {
                 "$ref": "../common.json#/$defs/hub_error_code"
+              },
+              "state": {
+                "$ref": "../common.json#/$defs/session_state",
+                "description": "HOT-44: for a session_transition the session state machine refused, the session's state at the hub (the runner logs it and reports its full current state)"
               }
             },
             "required": [

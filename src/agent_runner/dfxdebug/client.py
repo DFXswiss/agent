@@ -21,6 +21,7 @@ from typing import Any
 import httpx
 
 from agent_runner.dfxdebug.access import SignIn
+from agent_runner.httpshare import tls_context
 
 SIGN_IN = "auth/signIn"
 DEBUG = "support/debug"
@@ -72,7 +73,11 @@ def _refused(stage: str, response: httpx.Response) -> Refused:
 async def query(sign_in: SignIn, dto: Mapping[str, Any]) -> Answer:
     """Sign in and run one query (module docstring)."""
     async with httpx.AsyncClient(
-        timeout=TIMEOUT_SECONDS, transport=transport, follow_redirects=False, headers={"Accept": "application/json"}
+        timeout=TIMEOUT_SECONDS,
+        transport=transport,
+        follow_redirects=False,
+        headers={"Accept": "application/json"},
+        verify=tls_context(),  # one per process, not one per query (HOT-63)
     ) as client:
         response = await client.post(
             f"{sign_in.api_url}/{SIGN_IN}", json={"address": sign_in.address, "signature": sign_in.signature}

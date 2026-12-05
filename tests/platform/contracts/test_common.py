@@ -141,6 +141,11 @@ CASES: list[tuple[str, object, bool]] = [
     ("agent_profile_name", "review", True),
     ("agent_profile_name", "a-b_9", True),
     ("agent_profile_name", "Review", False),
+    # ADR-098 section 1 (KOR-75)
+    ("mode_name", "merge_lane", True),
+    ("mode_name", "a38", True),
+    ("mode_name", "A38", False),
+    ("mode_name", "merge-lane", False),
     ("agent_profile_name", "9x", False),
     ("agent_gen", 1, True),
     ("agent_gen", 0, False),
@@ -180,6 +185,10 @@ CASES: list[tuple[str, object, bool]] = [
     ("label_text", "macOS 27.2", True),
     ("label_text", "", False),
     ("label_text", "caf\u00e9", False),
+    ("device_name_hint", "Mac Studio M5 Ultra", True),
+    ("device_name_hint", "B\u00fcro " + "x" * 95, True),
+    ("device_name_hint", "", False),
+    ("device_name_hint", "x" * 101, False),
     ("operation_type", "github.create_pull_request", True),
     ("operation_type", "task.set_title", True),
     ("operation_type", "github", False),
@@ -194,6 +203,29 @@ CASES: list[tuple[str, object, bool]] = [
     ("community_wrap_text", "", False),
     ("empty", {}, True),
     ("empty", {"a": 1}, False),
+    # the rules text of a level, no line opens a level heading (ADR-478 sections 2, 3 and 5)
+    ("rules_text", "", True),
+    ("rules_text", " \n\t", True),
+    ("rules_text", "# Rules\n\n- Answer in German.\r\n# Level\n## Level 2\n # Level 3\n#Level 4", True),
+    ("rules_text", "# Leve\n# Levels\n# L\n#\n# ", True),
+    ("rules_text", "x" * 20000, True),
+    ("rules_text", "x" * 20001, False),
+    ("rules_text", "# Level 1", False),
+    ("rules_text", "Intro\n# Level 2 - Rules of the organization", False),
+    ("rules_text", "Intro\r# Level 3", False),
+    ("rules_text", "Intro\r\n# Level ", False),
+    ("rules_text", "a\x00b", False),
+    ("rules_text", 5, False),
+    ("rules_text_set", "Answer in German.", True),
+    ("rules_text_set", "\n \r\n\t# Mine", True),
+    ("rules_text_set", "  # Level 2 is quoted", True),
+    ("rules_text_set", "\t\n#", True),
+    ("rules_text_set", "", False),
+    ("rules_text_set", " \n\t\r", False),
+    ("rules_text_set", "\n# Level 4", False),
+    ("rules_text_set", "Rules\n# Level 4 mine", False),
+    ("rules_text_set", "x\x00", False),
+    ("rules_text_set", "x" * 20001, False),
 ]
 
 
@@ -215,13 +247,12 @@ def test_every_named_format_is_exercised(contracts: Contracts) -> None:
 def test_size_limits(contracts: Contracts) -> None:
     """Event ciphertext ≤ 256 KiB decoded (04-crypto.md E8), 1 MiB request bodies hold at most that."""
     defs = contracts.schemas["common.json"]["$defs"]
-    other, terminal = defs["event"]["anyOf"]
+    (other,) = defs["event"]["anyOf"]  # E-46: no terminal event with a limit of its own
     assert other["properties"]["ct"]["maxLength"] == len(b64u(bytes(256 * 1024)))
-    assert terminal["properties"]["ct"]["maxLength"] == len(b64u(bytes(64 * 1024)))
     assert other["properties"]["ct"]["minLength"] == len(b64u(bytes(16)))
-    assert defs["event_header_terminal"]["properties"]["kind"] == {"type": "string", "const": "session.terminal"}
+    assert "event_header_terminal" not in defs
     assert "session.terminal" not in defs["event_header_other"]["properties"]["kind"]["enum"]
-    for name in ("event_header_terminal", "event_header_other", "event_header_prompt"):
+    for name in ("event_header_other", "event_header_prompt"):
         assert defs[name]["required"] == defs["event_header"]["required"]
     assert defs["prf_input"]["const"] == b64u(hashlib.sha256(b"agent.dfx.swiss/prf/v1").digest())
     assert defs["event_header"]["required"] == [

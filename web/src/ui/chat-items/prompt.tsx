@@ -3,6 +3,7 @@
 // text with its bare URLs as links (`LinkedText`, never Markdown), `CLIP_CHARS` characters at a time (HOT-05). A prompt the queue of the task names as withdrawn is marked
 // "Withdrawn", "Being withdrawn" or "Could not be withdrawn" (it had already reached the AI; ADR-083 section 3). The
 // files and images of the prompt follow the bubble (ADR-109, `attachments/PromptAttachments.tsx`).
+import '../../core/i18n/lazy/queue';
 import { isRecord } from '../../core/registry';
 import type { TimelineItem } from '../../core/chat/timeline';
 import { selectWithdrawal } from '../../core/store/slices/queue';
@@ -18,21 +19,27 @@ import { knownPersonName } from '../names/names';
 import { useAuthorOverride, useSupportLabel } from '../names/support';
 import { PromptAttachments } from '../attachments/PromptAttachments';
 
-function Prompt({ item }: ChatItemProps) {
-  const { at, author, body, eventId, seq } = item as TimelineItem;
+/** The name of a prompt's verified author: "You", the member's name, "Support <Name>" (ADR-096) or "Member". */
+export function useAuthorName(author: string | null): string {
   const { app } = useAppEnv();
   const { t } = useI18n();
   const org = useStore((state) => state.session.activeOrg ?? '', app.store);
   const directory = useStore(selectDirectory(org), app.store);
   const me = useStore((state) => state.me.userId, app.store);
-  const withdrawal = useStore(selectWithdrawal(eventId!), app.store);
   // the support area names authors from `support.info`; a member sees a support person as "Support <Name>" (ADR-096)
   const override = useAuthorOverride(author);
   const support = useSupportLabel(org, author);
-  const name =
-    author === me
-      ? t('task.chat.author.you')
-      : (override ?? knownPersonName(t, directory, author!) ?? support ?? t('task.chat.author.unknown'));
+  return author === me
+    ? t('task.chat.author.you')
+    : (override ?? knownPersonName(t, directory, author!) ?? support ?? t('task.chat.author.unknown'));
+}
+
+export function Prompt({ item }: ChatItemProps) {
+  const { at, author, body, eventId, seq } = item as TimelineItem;
+  const { app } = useAppEnv();
+  const { t } = useI18n();
+  const withdrawal = useStore(selectWithdrawal(eventId!), app.store);
+  const name = useAuthorName(author);
   const { shown, more } = useClipped(isRecord(body) && typeof body.text === 'string' ? body.text : '', {
     controls: 'chat',
   });

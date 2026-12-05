@@ -11,6 +11,7 @@ import { useI18n } from '../i18n';
 import { useDeviceNames } from '../screens/devices/labels';
 import { useOrgView } from '../screens/tasks/hooks';
 import { useAppEnv } from '../shell/context';
+import '../../core/i18n/lazy/countdown';
 
 const ACTION = 'min-h-11 self-start rounded bg-blue-700 px-4 text-white disabled:opacity-50';
 

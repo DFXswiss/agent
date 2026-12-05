@@ -63,8 +63,8 @@ export function useComposer(task: TaskRow, main: SessionEntry | null): Composer 
       // the files first: the prompt names only objects the hub holds complete (ADR-109)
       const refs = await attachments.upload(app.tasks, task.org_id, task.wg_id);
       await sendPrompt(app.tasks, task, text, refs);
-      setText('');
       attachments.clear();
+      setText('');
     } catch (thrown) {
       setFailure({ key: 'task.chat.send.failed', code: sendErrorCode(thrown) });
     }

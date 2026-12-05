@@ -31,17 +31,28 @@ key (`log_genesis`/`log_accept` otherwise; `inv_sig` unchanged) and add the agen
 org, except an agent of the same user with the same keys and generation that was removed with its user; `gen` is
 greater than the generation of every other agent of the user in the log; `cert` is valid under the user's signing key
 in the state before the entry. An active agent of the user with a lower generation is replaced (removed at the same
-`seq`). An agent authors every other entry with the rights of its user (`OrgState.acting`); `remove` of a user
-removes its active agent at the same `seq`; an agent is removed by itself (leaving), its user (or the user's agent) or
-an admin; `remove`/`role` by a principal whose subject is the author's user counts as the user leaving or demoting
-itself (`rotation.self_owed`). When a user (or its agent) removes its agent, or an `agent_add` replaces it, the R of
-that agent is owed by the user (`OrgState.agent_owed`): the user or its active agent may `rotate` those scopes
-without the admin or write right; a `rotate` clears the scope from `agent_owed` and from `pending`.
+`seq`). An agent authors every other entry with the rights of its user (`OrgState.acting`); `remove` of a user removes
+its active agent at the same `seq`; an agent is removed by itself (leaving), its user (or the user's agent) or an admin;
+`remove`/`role` by a principal whose subject is the author's user counts as the user leaving or demoting itself
+(`rotation.self_owed`). `trust {subject}` (ADR-082 section 9.1 as amended): the user (or its active agent, `acting(by)
+== subject`) confirms its membership in this org explicitly; `anchor` becomes the entry's signer, except that the
+user's own confirmation stays (a later `trust` by an agent, e.g. a superseded one still active in this log, changes
+nothing); `log_rights` for anybody else, or a subject that is no active user member. Nothing else anchors.
+When a user (or its agent) removes its agent, or an `agent_add` replaces it, the R of that agent is owed by the user
+(`OrgState.agent_owed`): the user or its active agent may `rotate` those scopes without the admin or write right; a
+`rotate` clears the scope from `agent_owed` and from `pending`.
 
 Support (ADR-096): `support_grant {wg, access}` by an active admin or a user with effective `write` on the workgroup
 (`OrgState.can_release`, an agent with its user's rights), the workgroup writable and the access different from the
 active release; `support_revoke {wg}` by the same principals while a release is active (archived workgroups
 included). Both `log_rights` otherwise. The revocation owes the rotation of the workgroup (`rotation.lost`).
+
+Platform devices (ADR-471, E-50): a `device_assign_org` with `by == device` by a device that was never a principal of
+the org, or that joined it by itself and has lost that assignment since (`device_unassign_org`, also the one an admin
+client sends when the org lost platform access; an admin's `remove` keeps it out for good, an admin's assignment ends
+`self_joined`), is the device joining by itself (`platform_join`): L4 under the signing key of the certification its
+`platform_seq` names in the verifier's platform state (`log_signature` without one); at the hub also platform access
+and a still valid certification (`log_rights`). Every other `device_assign_org` stays an admin entry.
 
 `now` (hub receipt time) switches on the checks that only the hub can make at append time: invitation expiry and,
 for `device_assign` of a platform device, that the org has platform access (ADR-026, the hub answers
@@ -357,7 +368,8 @@ def _platform_device(state: OrgState, body: Body, seq: int, ctx: _Context) -> Pr
     found = state.member(device)
     if found is not None:
         _rights(found.platform_seq == cert.seq)
-        return found
+        # an admin's assignment: the device no longer serves the org only by its own join (ADR-471)
+        return replace(found, self_joined=False)
     return Principal(device, DEVICE, DEVICE, cert.kem, cert.sig, seq, platform_seq=cert.seq)
 
 
@@ -458,6 +470,46 @@ def _rotate(state: OrgState, body: Body) -> OrgState:
     )
 
 
+def platform_join(state: OrgState, body: Body) -> bool:
+    """A platform device assigns itself to the organization (ADR-471): `device_assign_org` with `by == device` by a
+    device that was never a principal of the org, or that joined it by itself and is no longer assigned to it (an
+    admin's `remove` keeps it out for good, an admin's assignment ends `self_joined`)."""
+    by = body.get("by")
+    if body["type"] != "device_assign_org" or by != body.get("device"):
+        return False
+    found = state.principals.get(str(by))
+    return found is None or (found.self_joined and found.active and found.id not in state.org_assignments)
+
+
+def _join(state: OrgState, body: Body, entry: Body, seq: int, ctx: _Context) -> OrgState:
+    """`platform_join`: L4 under the signing key of the device's certification named by `platform_seq` in the
+    verifier's platform state (`log_signature` without one), at the hub also platform access and a still valid
+    certification (`log_rights`); the device becomes a principal assigned to the whole organization (a device joining
+    again stays the principal it was, and only under the certification it joined with, `log_rights` otherwise)."""
+    device = cast(str, body["device"])
+    platform_seq = body.get("platform_seq")
+    cert = None if ctx.platform is None or platform_seq is None else ctx.platform.certification(cast(int, platform_seq))
+    if (
+        cert is None
+        or cert.device != device
+        or not signature_valid(b64u_decode(cert.sig), entry["sig"], log_text(body))
+    ):
+        fail("log_signature")
+    _rights(ctx.now is None or (ctx.platform_access and cast(PlatformState, ctx.platform).valid(cert.seq)))
+    found = state.principals.get(device)
+    # joining again only under the certification it joined with: a recertification never makes the old keys valid
+    # again (`agent_hub.log.platform`), as for an admin's assignment (`_platform_device`)
+    _rights(found is None or found.platform_seq == cert.seq)
+    principal = found or Principal(
+        device, DEVICE, DEVICE, cert.kem, cert.sig, seq, platform_seq=cert.seq, self_joined=True
+    )
+    return replace(
+        state,
+        principals={**state.principals, device: principal},
+        org_assignments={**state.org_assignments, device: seq},
+    )
+
+
 def _agent_add(state: OrgState, body: Body, entry: Body, seq: int) -> OrgState:
     """`agent_add`: L4 under the user's key (`by == user`) or the agent's own key from the body (`by == subject`, the
     agent is no principal yet), L8 for an author that is a principal, then the agent rule (`log_agent`)."""
@@ -470,6 +522,19 @@ def _agent_add(state: OrgState, body: Body, entry: Body, seq: int) -> OrgState:
     if by not in (user, subject):
         fail("log_agent")
     return _add_agent(state, user, {"id": subject, **{k: body[k] for k in ("pub", "gen", "cert")}}, seq)
+
+
+def _trust(state: OrgState, body: Body) -> OrgState:
+    """`trust {subject}`: the user, or its active agent acting for it, confirms the user's membership in this org
+    (ADR-082 section 9.1 as amended); `anchor` becomes the signer, but the user's own confirmation stays: an agent that
+    is still active here although it is superseded elsewhere cannot withdraw it. The clients write it only after the
+    person confirmed the org by name; an `agent_add`, a re-pairing or a clean-up never anchors."""
+    by, subject = cast(str, body["by"]), cast(str, body["subject"])
+    member = state.member(subject)
+    _rights(member is not None and member.kind == USER and state.acting(by) == subject)
+    if cast(Principal, member).anchor == subject:
+        return state
+    return replace(state, principals={**state.principals, subject: replace(cast(Principal, member), anchor=by)})
 
 
 Transition = Callable[[OrgState, Body, int, _Context], OrgState]
@@ -492,6 +557,7 @@ _OTHERS: dict[str, Transition] = {
     "rotate": lambda state, body, _s, _c: _rotate(state, body),
     "support_grant": lambda state, body, seq, _c: _support_grant(state, body, seq),
     "support_revoke": lambda state, body, _s, _c: _support_revoke(state, body),
+    "trust": lambda state, body, _s, _c: _trust(state, body),
 }
 
 
@@ -534,6 +600,8 @@ def apply(
         after = _accept(state, body, data, seq, now)
     elif body["type"] == "agent_add":
         after = _agent_add(state, body, data, seq)
+    elif platform_join(state, body):
+        after = _join(state, body, data, seq, _Context(platform, now, platform_access))
     else:
         author = state.principals.get(cast(str, body["by"]))
         if author is None or not signature_valid(b64u_decode(author.sig), data["sig"], log_text(body)):

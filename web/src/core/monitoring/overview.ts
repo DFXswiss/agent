@@ -13,6 +13,7 @@
 //   (device → VM → session → work VM); an older hub sends no `workvms` list (none).
 import { HubError } from '../net/signedFetch';
 import { isCapacity, type Capacity } from '../org/capacity';
+import { withNameHint } from '../org/name-hint';
 import { isRecord } from '../registry';
 
 export const STALE_MS = 60_000;
@@ -85,6 +86,8 @@ export interface MonitoredDevice extends Sampled {
   readonly online: boolean;
   readonly capacity: Capacity;
   readonly capacity_low: boolean;
+  /** The hardware name the device's runner proposed (`nameHint`), absent while none is known. */
+  readonly name_hint?: string;
 }
 
 export interface MonitoredVm extends Sampled {
@@ -172,6 +175,7 @@ function device(item: unknown): MonitoredDevice | null {
     online: item.online,
     capacity: item.capacity,
     capacity_low: item.capacity_low,
+    ...withNameHint(item.name_hint),
     ...part,
   };
 }

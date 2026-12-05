@@ -7,25 +7,52 @@ still has the former contracts: `get_context.limits` with depth at most 2, paral
 nulls; `get_subagent_result` without a result while `idle`; no `subagent.instruct` or `subagent.stop`. A guest before
 `NAMES` knows no `agent` and no `children` in `get_context` (KOR-52, ADR-095 section 3; HOT-23). A guest before
 `START_ANSWER` knows neither the `starting` answer of `workvm_exec` and `workvm_browse` nor `started_at` and
-`queue_position` in `workvm_status` (13-work-vm.md section 3, contracts/changes/KOR-29-implicit-start.md). The runner
-reads the guest version from the VM's golden record (`runner.vm.golden_version` -> `runner.golden.guest_version`).
+`queue_position` in `workvm_status` (13-work-vm.md section 3, contracts/changes/KOR-29-implicit-start.md). A guest
+before `FILE_MODES` writes every imported file `0600` and names no `mode` in an export (HOT-62). The runner
+reads the guest version and the guest's changes from the VM's golden record (`runner.vm.golden_version` ->
+`runner.golden.guest_version`, `runner.golden.guest_changes`).
 
-- `current_guest(db_or_conn, vm_id, version=CURRENT)`: True when the VM's guest is at least `version` - also for no VM
-  yet (`vm_id` None: a new VM is cloned from the current golden). A VM or golden the store does not know, or a version
-  that does not read as `major.minor.patch`, counts as an older guest (its answers stay valid for both).
+**Gates name a change (ADR-491).** Every gate up to 0.32.0 names the first version that has its feature (the tuples
+below). A change of the guest's contracts after that is one file `src/agent_guest/contract_changes/<NAME>.json`
+(`agent_guest.contract_version`), and its gate is `Change("<NAME>")`: a pull request does not pick a version, so two
+pull requests never pick the same one and a gate stays right whichever is merged first. `Change` refuses a name
+without a change file of this tree (`ValueError` at import); the version gates are closed (`VERSION_GATES`), and
+`gate` refuses any other version as the first step of `knows`, `supports` and `current_guest` (`ValueError`: a later
+number belongs to whichever change was merged first, an earlier one also to guests without the change); every
+comparison of a guest version goes through `knows` (also `profiles.session_request.knows_profiles`). A golden holds
+exactly the names of its tree (`runner.golden.guest_changes`, empty for a golden of the former rule).
+
+- `current_guest(db_or_conn, vm_id, version=CURRENT)`: True when the VM's guest is at least the version `version` or
+  has the change `version` (`supports`) - also for no VM yet (`vm_id` None: a new VM is cloned from the current
+  golden). A VM or golden the store does not know, or a version that does not read as `major.minor.patch`, counts as an
+  older guest (its answers stay valid for both).
 - A guest before `FORKS` knows neither the operation error code `repo_read_only` nor `fork` in the results of the
   GitHub write types (HOT-33): `older_answer(answer)` leaves `fork` out of an operation answer and names the code
   `repo_read_only` as `repo_not_accessible` (`older_code`; its message, the exact sentence, stays), so the operation
   answer (`operations.pipeline`), `get_operation`, `list_operations` and `list_workgroup_operations` stay valid for it.
+- A guest before `SHA256` knows only 40-digit object IDs in the `sha` fields of operation parameters and results
+  (`contracts/ops/objects.json#/$defs/sha`; a SHA-256 repository names every object with 64): `without_sha256(answer)`
+  turns an answer that names such an ID in one of those fields (`SHA_FIELDS`) into a failed answer with
+  `OLDER_SHA256` (`upstream_error`) that it accepts, instead of an answer it refuses (the tool call would time out).
+- A guest before `RESOURCES` knows no `resources` in the results of `workvm_exec`, `workvm.request` and `test.run`
+  (ADR-390): the work VM manager leaves it out of a tool result, `without_resources(answer)` out of an operation
+  answer. A guest before `VERIFICATION` knows neither `commits` (the list) of `github.push` nor `written` of
+  `github.rebase` (FIX-03): `without_verification(answer)` leaves them out. A guest before `WAITING` knows no
+  `waiting` in a `pending` operation answer (HOT-52): `without_waiting(answer)` leaves it out, and the pipeline never
+  answers such a guest's call early with it. `answer_for(db, vm_id, answer)` applies every older form the guest of the
+  VM needs.
 """
 
 from __future__ import annotations
 
 import re
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
+from dataclasses import dataclass
 from typing import Any
 
 from psycopg import AsyncConnection
+
+from agent_guest import contract_version
 
 CURRENT = (0, 3, 0)
 """The first guest version that knows ADR-088."""
@@ -39,6 +66,21 @@ OLDER_CODES = {"repo_read_only": "repo_not_accessible"}
 """Operation error codes of a newer contract -> the code an older guest knows."""
 START_ANSWER = (0, 11, 0)
 """The first guest version that knows the answer of a work VM that is still starting (13-work-vm.md section 3)."""
+FILE_MODES = (0, 24, 0)
+"""The first guest version whose `files/import` keeps the owner execute bit and whose `files/export` names each file's
+`mode` (HOT-62)."""
+RESOURCES = (0, 25, 0)
+"""The first guest version that knows `resources` in the results of `workvm_exec`, `workvm.request` and `test.run`,
+`command`/`cwd` in the parameters of `workvm.request` and `head` of `files/export` (ADR-390)."""
+INSTRUCTION_WAITING = (0, 32, 0)
+"""The first guest version that tells a working main session that an instruction waits (`agent_guest.waiting`), waits
+a moment after an interrupt before it types a held prompt and drops, without a refusal, a held prompt whose session a
+pause suspended: only such a guest gets the next prompt of a working session at once (`prompts.deliver`, 2026-12-02)."""
+
+
+def without_waiting(answer: Mapping[str, Any]) -> dict[str, Any]:
+    """An operation answer without `waiting`, for a guest before `WAITING` (module docstring)."""
+    return {key: value for key, value in answer.items() if key != "waiting"}
 
 
 def older_code(code: Any) -> Any:
@@ -57,30 +99,192 @@ def older_answer(answer: Mapping[str, Any]) -> dict[str, Any]:
     return out
 
 
+def without_resources(answer: Mapping[str, Any]) -> dict[str, Any]:
+    """An operation answer in the form a guest before `RESOURCES` accepts: its result without `resources`."""
+    out = dict(answer)
+    result = out.get("result")
+    if isinstance(result, dict):
+        out["result"] = {key: value for key, value in result.items() if key != "resources"}
+    return out
+
+
+def without_verification(answer: Mapping[str, Any]) -> dict[str, Any]:
+    """An operation answer in the form a guest before `VERIFICATION` accepts: its result without the list `commits`
+    (of `github.push`; the count `commits` of `github.rebase` stays) and without `written`."""
+    out = dict(answer)
+    result = out.get("result")
+    if isinstance(result, dict):
+        out["result"] = {
+            key: value
+            for key, value in result.items()
+            if key != "written" and not (key == "commits" and isinstance(value, list))
+        }
+    return out
+
+
+async def answer_for(db_or_conn: Any, vm_id: str | None, answer: Mapping[str, Any]) -> dict[str, Any]:
+    """An operation answer in the form the guest of `vm_id` accepts (`older_answer` before `FORKS`,
+    `without_resources` before `RESOURCES`, `without_verification` before `VERIFICATION`, `without_waiting` before
+    `WAITING`, `without_sha256` before `SHA256`)."""
+    out = dict(answer)
+    if not await current_guest(db_or_conn, vm_id, FORKS):
+        out = older_answer(out)
+    if not await current_guest(db_or_conn, vm_id, RESOURCES):
+        out = without_resources(out)
+    if not await current_guest(db_or_conn, vm_id, WAITING):
+        out = without_waiting(out)
+    if not await current_guest(db_or_conn, vm_id, VERIFICATION):
+        out = without_verification(out)
+    if not await current_guest(db_or_conn, vm_id, SHA256):
+        out = without_sha256(out)
+    return out
+
+
+@dataclass(frozen=True)
+class Change:
+    """A gate by the name of a guest contract change (module docstring, ADR-491)."""
+
+    name: str
+
+    def __post_init__(self) -> None:
+        if not (contract_version.DIRECTORY / f"{self.name}.json").is_file():
+            raise ValueError(
+                f"guest change {self.name!r}: no {self.name}.json in {contract_version.DIRECTORY}; a gate names the "
+                "change file of its pull request (scripts/guest_version.py --record)"
+            )
+
+
+Feature = tuple[int, int, int] | Change
+"""What a gate asks of a guest: at least a version (one of `VERSION_GATES`) or a named change."""
+
+VERIFICATION = Change("FIX-03")
+"""The guest change that knows GitHub's verification in the results of `github.push` (`commits`) and `github.rebase`
+(`written`), and `github.list_commits` (FIX-03)."""
+
+WAITING = Change("HOT-52-waiting")
+"""The guest change that knows `waiting` in a `pending` operation answer (HOT-52)."""
+END_TURN = Change("CHECKPOINT-CAUSE")
+"""The guest change that knows the control action `end_turn` and names the cause of a failed export
+(`contexts.checkpoint`)."""
+
+SHA256 = Change("SHA256-REPOS")
+"""The guest change that knows the full object IDs of SHA-256 repositories (64 hex digits) in the `sha` fields of
+operation parameters and results, and in the expected blobs of an import of changes."""
+
+SHA_FIELDS = frozenset(
+    {
+        "base_sha",
+        "commit_id",
+        "commit_sha",
+        "expected_sha",
+        "head",
+        "head_sha",
+        "merge_base_sha",
+        "merge_parent",
+        "new_sha",
+        "old_sha",
+        "parent_sha",
+        "sha",
+        "tree_sha",
+    }
+)
+"""The properties of the operation contracts whose value is `contracts/ops/objects.json#/$defs/sha`."""
+OLDER_SHA256 = (
+    "The answer of this operation names object IDs of a SHA-256 repository, which the guest of this session's VM"
+    " does not know (an older golden); the operation ran on the platform as it is recorded there. A new session gets"
+    " a guest that knows them."
+)
+_LONG_ID = re.compile(r"[0-9a-f]{64}")
+
+
+def _names_long_id(value: Any, field: str | None = None) -> bool:
+    """Whether `value` holds a 64-digit object ID in one of `SHA_FIELDS`, at any depth."""
+    if isinstance(value, Mapping):
+        return any(_names_long_id(item, str(key)) for key, item in value.items())
+    if isinstance(value, list):
+        return any(_names_long_id(item, field) for item in value)
+    return field in SHA_FIELDS and isinstance(value, str) and _LONG_ID.fullmatch(value) is not None
+
+
+def without_sha256(answer: Mapping[str, Any]) -> dict[str, Any]:
+    """An operation answer in the form a guest before `SHA256` accepts (module docstring): one whose result names a
+    64-digit object ID becomes a failed answer with `OLDER_SHA256`; every other answer stays as it is."""
+    if not _names_long_id(answer.get("result")):
+        return dict(answer)
+    error = {"code": "upstream_error", "message": OLDER_SHA256}
+    return {"operation_id": answer.get("operation_id"), "status": "failed", "error": error}
+
+
 _VERSION_RE = re.compile(r"^(\d+)\.(\d+)\.(\d+)")
-_QUERY = "SELECT g.guest_version FROM runner.vm v JOIN runner.golden g ON g.version = v.golden_version WHERE v.id = %s"
+_QUERY = (
+    "SELECT g.guest_version, g.guest_changes FROM runner.vm v JOIN runner.golden g ON g.version = v.golden_version"
+    " WHERE v.id = %s"
+)
+
+
+VERSION_GATES = frozenset(
+    {
+        CURRENT,
+        (0, 4, 0),  # profiles.session_request.PROFILE_GUEST
+        NAMES,
+        FORKS,
+        START_ANSWER,
+        KNOWN_EXPORT,
+        (0, 17, 0),  # rules.session_request.RULES_GUEST
+        FILE_MODES,
+        RESOURCES,
+        INSTRUCTION_WAITING,
+    }
+)
+"""Every gate that names a version: the gates of the former rule, all up to 0.32.0 (`contract_changes/base.json`), and
+closed (ADR-491). A version after them is derived from the change files in the order of the merges, and a version
+before them does not tell the guests of a change from those without it, so a new gate names its change instead."""
+
+
+def gate(feature: Feature) -> Feature:
+    """`feature` itself; `ValueError` for a version that is none of `VERSION_GATES`. Every entry point calls it first,
+    so such a gate fails in every test that reaches it, not only on a VM with a golden record."""
+    if not isinstance(feature, Change) and feature not in VERSION_GATES:
+        raise ValueError(
+            f"guest version gate {'.'.join(map(str, feature))}: the version gates are closed (VERSION_GATES); a new "
+            'gate names its change, Change("<NAME>") (ADR-491)'
+        )
+    return feature
 
 
 def knows(guest_version: str | None, version: tuple[int, int, int] = CURRENT) -> bool:
-    """`guest_version` is at least `version`."""
+    """`guest_version` is at least `version`, one of `VERSION_GATES` (`gate`)."""
+    gate(version)
     match = None if guest_version is None else _VERSION_RE.match(guest_version)
     if match is None:
         return False
     return (int(match.group(1)), int(match.group(2)), int(match.group(3))) >= version
 
 
-async def _version(conn: AsyncConnection[Any], vm_id: str) -> str | None:
+def supports(guest: tuple[str, Sequence[str]] | None, feature: Feature) -> bool:
+    """Whether a guest `(guest_version, guest_changes)` of a golden record has `feature`; None (no record) has
+    nothing."""
+    gate(feature)
+    if guest is None:
+        return False
+    if isinstance(feature, Change):
+        return feature.name in guest[1]
+    return knows(guest[0], feature)
+
+
+async def _guest(conn: AsyncConnection[Any], vm_id: str) -> tuple[str, list[str]] | None:
     cursor = await conn.execute(_QUERY, (vm_id,))
     row = await cursor.fetchone()
-    return None if row is None else str(row[0])
+    return None if row is None else (str(row[0]), [str(name) for name in row[1]])
 
 
-async def current_guest(db_or_conn: Any, vm_id: str | None, version: tuple[int, int, int] = CURRENT) -> bool:
-    """True when the guest of `vm_id` is at least `version` (module docstring); `db_or_conn` is a pool or a
-    connection."""
+async def current_guest(db_or_conn: Any, vm_id: str | None, version: Feature = CURRENT) -> bool:
+    """True when the guest of `vm_id` has `version`: at least that version, or that named change (module docstring);
+    `db_or_conn` is a pool or a connection."""
+    gate(version)
     if vm_id is None:
         return True
     if isinstance(db_or_conn, AsyncConnection):
-        return knows(await _version(db_or_conn, vm_id), version)
+        return supports(await _guest(db_or_conn, vm_id), version)
     async with db_or_conn.connection() as conn:
-        return knows(await _version(conn, vm_id), version)
+        return supports(await _guest(conn, vm_id), version)

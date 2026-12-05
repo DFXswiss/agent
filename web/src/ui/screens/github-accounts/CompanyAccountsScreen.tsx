@@ -3,15 +3,23 @@
 // browser stored the record – since no browser can open them (they are sealed to the organization's devices), and
 // which one is the organization's default. Admins connect a company account (`github.connect` with `org_id` to a
 // device of the organization; the final answer's body is sealed and stored by `storeCompanyIdentity`), reconnect one
-// (same record, version + 1), remove one (confirmation, `DELETE /v1/github-identities/{id}`) and set or clear the
-// organization's default (`PUT /v1/github-defaults/org/{org}`; `409 peer_outdated` names the devices to update).
-// Members see the list without controls. An organization whose log is not verified yet shows "being checked".
+// (same record, version + 1), remove one (confirmation, `DELETE /v1/github-identities/{id}`), set or clear the
+// organization's default (`PUT /v1/github-defaults/org/{org}`; `409 peer_outdated` names the devices to update) and
+// choose the workgroups each account is enabled for (ADR-113, `PUT /v1/github-identities/{id}/workgroups`; only there
+// can a task choose it, a workgroup make it its default and the organization's default act). Members see the list
+// and the enabled workgroups without controls. In a private organization the screen says that every GitHub action
+// uses the person's own account and offers no company account. An organization whose log is not verified yet shows
+// "being checked". An account whose newest version a revoked agent wrote (ADR-082 section 9.14) says "not verifiable":
+// the devices refuse it until an admin connects it again into the same record ("Reconnect"), and it is not offered
+// as the default (one that is the default can still be cleared).
 import { useState } from 'react';
 import { useParams } from 'react-router-dom';
 import {
   type CompanyIdentity,
   companyBody,
+  enabledWorkgroups,
   removeIdentity,
+  setEnablement,
   setGithubDefault,
   storeCompanyIdentity,
 } from '../../../core/github/identities';
@@ -24,6 +32,7 @@ import { useIdentities, useIdentityText } from '../../settings/sections/github/i
 import { useReason } from '../../settings/sections/github/reason';
 import { useDirectory, useOrgView } from '../tasks/hooks';
 import { ChangeFailed } from './Outdated';
+import '../../../core/i18n/lazy/identities';
 
 const BUTTON = 'min-h-11 rounded border border-gray-400 px-3 text-sm';
 
@@ -31,7 +40,19 @@ type Open =
   | { readonly kind: 'add' }
   | { readonly kind: 'reconnect'; readonly id: string }
   | { readonly kind: 'remove'; readonly identity: CompanyIdentity }
+  | { readonly kind: 'workgroups'; readonly id: string; readonly chosen: readonly string[] }
   | null;
+
+/** The active workgroups of the organization with their names (the ID while no name is known), sorted by name. */
+function activeWorkgroups(
+  workgroups: ReadonlyMap<string, { readonly id: string; readonly archivedSeq: number | null }>,
+  names: ReadonlyMap<string, string>,
+): { readonly id: string; readonly name: string }[] {
+  return [...workgroups.values()]
+    .filter((wg) => wg.archivedSeq === null)
+    .map((wg) => ({ id: wg.id, name: names.get(wg.id) ?? wg.id }))
+    .sort((a, b) => a.name.localeCompare(b.name) || a.id.localeCompare(b.id));
+}
 
 export function CompanyAccountsScreen() {
   const { org } = useParams() as { readonly org: string };
@@ -51,7 +72,15 @@ export function CompanyAccountsScreen() {
         {t('identities.unverified')}
       </p>
     );
+  if (log.private)
+    return (
+      <main className="mx-auto flex w-full max-w-3xl flex-col gap-4 p-4" data-testid="company-github.screen">
+        <h1 className="text-xl font-semibold">{t('identities.company.title')}</h1>
+        <p data-testid="company-github.private">{t('identities.company.private')}</p>
+      </main>
+    );
   const admin = userId !== null && log.isAdmin(userId);
+  const workgroups = activeWorkgroups(log.workgroups, directory.workgroups);
   const accounts = state.identities.filter(
     (item): item is CompanyIdentity => item.status === 'company' && item.ownerId === org,
   );
@@ -84,6 +113,7 @@ export function CompanyAccountsScreen() {
         {directory.orgName !== null && <span className="block text-base font-normal">{directory.orgName}</span>}
       </h1>
       <p className="text-sm text-gray-700">{t('identities.company.intro')}</p>
+      <p className="text-sm text-gray-700">{t('identities.company.signing-hint')}</p>
       {error !== null && (
         <div className="flex flex-col gap-2">
           <p role="alert" data-testid="company-github.load-failed">
@@ -104,6 +134,8 @@ export function CompanyAccountsScreen() {
         <ul className="flex flex-col gap-2" data-testid="company-github.list">
           {accounts.map((identity) => {
             const isDefault = identity.id === orgDefault;
+            const enabled = enabledWorkgroups(state.enablement, identity.id);
+            const named = enabled === null ? [] : workgroups.filter((wg) => enabled.includes(wg.id));
             return (
               <li
                 key={identity.id}
@@ -124,6 +156,20 @@ export function CompanyAccountsScreen() {
                     </span>
                   )}
                 </div>
+                {/* a revoked agent wrote it: the devices refuse it until it is connected again (ADR-082 §9.14) */}
+                {identity.revokedAuthor === true && (
+                  <p className="text-sm font-semibold text-red-800" data-testid="company-github.unverifiable">
+                    {t('identities.company.unverifiable')}
+                  </p>
+                )}
+                <p className="text-sm" data-testid="company-github.workgroups">
+                  <span>{t('identities.company.workgroups')}: </span>
+                  {enabled === null
+                    ? t('identities.company.workgroups.all')
+                    : named.length === 0
+                      ? t('identities.company.workgroups.none')
+                      : named.map((wg) => wg.name).join(', ')}
+                </p>
                 {admin && (
                   <div className="flex flex-wrap gap-2">
                     <button
@@ -131,12 +177,28 @@ export function CompanyAccountsScreen() {
                       className={BUTTON}
                       disabled={busy}
                       onClick={() =>
-                        void act(() => setGithubDefault(app.tasks, 'org', org, isDefault ? null : identity.id))
+                        // only active workgroups: an archived one keeps its row but has no checkbox, and the hub
+                        // refuses it in the list
+                        setOpen({ kind: 'workgroups', id: identity.id, chosen: named.map((wg) => wg.id) })
                       }
-                      data-testid={isDefault ? 'company-github.clear-default' : 'company-github.make-default'}
+                      data-testid="company-github.workgroups.edit"
                     >
-                      {t(isDefault ? 'identities.default.clear' : 'identities.default.set')}
+                      {t('identities.company.workgroups.edit')}
                     </button>
+                    {/* one that is not verifiable is never made the default; one that is the default can be cleared */}
+                    {(isDefault || identity.revokedAuthor !== true) && (
+                      <button
+                        type="button"
+                        className={BUTTON}
+                        disabled={busy}
+                        onClick={() =>
+                          void act(() => setGithubDefault(app.tasks, 'org', org, isDefault ? null : identity.id))
+                        }
+                        data-testid={isDefault ? 'company-github.clear-default' : 'company-github.make-default'}
+                      >
+                        {t(isDefault ? 'identities.default.clear' : 'identities.default.set')}
+                      </button>
+                    )}
                     <button
                       type="button"
                       className={BUTTON}
@@ -154,6 +216,50 @@ export function CompanyAccountsScreen() {
                       {t('identities.remove')}
                     </button>
                   </div>
+                )}
+                {open?.kind === 'workgroups' && open.id === identity.id && (
+                  <fieldset className="flex flex-col gap-1" data-testid="company-github.workgroups.form">
+                    <legend className="text-sm font-medium">{t('identities.company.workgroups.edit')}</legend>
+                    {workgroups.map((wg) => (
+                      <label key={wg.id} className="flex min-h-11 items-center gap-2">
+                        <input
+                          type="checkbox"
+                          checked={open.chosen.includes(wg.id)}
+                          onChange={(event) =>
+                            setOpen({
+                              ...open,
+                              chosen: event.target.checked
+                                ? [...open.chosen, wg.id]
+                                : open.chosen.filter((item) => item !== wg.id),
+                            })
+                          }
+                          data-testid="company-github.workgroups.option"
+                          data-wg={wg.id}
+                        />
+                        <span className="break-all">{wg.name}</span>
+                      </label>
+                    ))}
+                    <div className="flex flex-wrap gap-2">
+                      <button
+                        type="button"
+                        className="min-h-11 rounded bg-blue-700 px-3 text-white"
+                        disabled={busy}
+                        onClick={() => void act(() => setEnablement(app.tasks, identity.id, open.chosen))}
+                        data-testid="company-github.workgroups.save"
+                      >
+                        {t('identities.company.workgroups.save')}
+                      </button>
+                      <button
+                        type="button"
+                        className={BUTTON}
+                        disabled={busy}
+                        onClick={() => setOpen(null)}
+                        data-testid="company-github.workgroups.cancel"
+                      >
+                        {t('github.cancel')}
+                      </button>
+                    </div>
+                  </fieldset>
                 )}
                 {open?.kind === 'reconnect' && open.id === identity.id && (
                   <ConnectPanel

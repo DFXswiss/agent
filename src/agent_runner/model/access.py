@@ -10,7 +10,9 @@ fallback) and takes the first access this device can serve that is not used up (
   (`credentials.cache.opened`: cached record, else fetched on demand; verified, decrypted for this call only). A
   missing record skips the step; a record this device cannot open (no `CK`), a malformed body or a hub/transport
   failure while fetching makes it unusable for now (`owner_status`). The owner's own subscription is skipped while
-  `own:<owner_id>` is used up;
+  `own:<owner_id>` is used up, and counts as missing while the hub lists the owner in `subscriptions.duplicates`
+  (`duplicate`, HOT-39: the account is already a subscription of one of the owner's organizations, which serves the
+  owner's sessions from the pool; the copy would spend the same quota twice and first);
 - operator subscription (`model.operator`, KOR-23, ADR-052): a session of an organization the verified platform log
   (or `OPERATOR_SUBSCRIPTION_ORGS`) grants the pool takes a usable file that is not used up, the one with the most
   room first (`operator.Pool.choose`). It is reported as `subscription` like the owner's own; the session is bound to
@@ -42,8 +44,15 @@ not open) and without any release time the start fails with `model_access_unavai
 fails with `model_quota_exhausted` (towards a hub without `model_fallback.api`: `model_access_unavailable`).
 `decide(env, desired)` answers what a start or resume would get now without binding anything (`model.fallback`).
 
-A resume that moves a session to another access because its access was used up, could not be used, or was released
-again writes the audit `session.model_switched` (towards a hub with `model_fallback.api`).
+A resume that moves a session to another access because its access was used up, could not be used (also: the owner's
+own record of it was removed, cause `unusable`; ADR-081 section 4 point 9), or was released again writes the audit
+`session.model_switched` (towards a hub with `model_fallback.api`). What the session ran on is the label and the
+access key the last resolution stored (`runner.session.model_label`, `model_key`), which survive a pause and a restart
+(so a move away from a used-up pool entry is `exhausted` after a pause as well); a session whose former access
+is not known (a `subscription` without a stored label and without a binding to the pool) reports no switch. An own
+`claude_subscription` record with the body of a further subscription (measured only, or shared) is no own access:
+it counts as missing, not as unusable. A resolution is a new provisioning: a withdrawal of the session's former access
+(`model.gateways`) no longer applies to it.
 
 The result carries the `Choice` (kind, model, model environment of 05 section 10.3) and the body of `PUT
 .../credential` (`model.provision`), which holds the secret: it is handed to the guest and dropped, never logged or
@@ -62,7 +71,18 @@ from typing import Any
 from agent_runner.billing import state as billing
 from agent_runner.credentials import cache
 from agent_runner.errors import RunnerError
-from agent_runner.model import dfxkey, exhaustion, limits, operator, pauses, policy, provision, selection, uncounted
+from agent_runner.model import (
+    dfxkey,
+    exhaustion,
+    hosted,
+    limits,
+    operator,
+    pauses,
+    policy,
+    provision,
+    selection,
+    uncounted,
+)
 from agent_runner.model.limits import Limits
 from agent_runner.model.selection import Choice
 from agent_runner.orgs.db import session as store_session
@@ -182,10 +202,11 @@ async def owner_secret(env: Any, owner: str, credential_kind: str) -> tuple[str,
 
 async def owner_status(env: Any, owner: str, credential_kind: str) -> tuple[str, int] | str:
     """`(secret, record version)` of the owner's credential when it opens on this device, `MISSING` when the owner has
-    no such record (or there is no daemon context to ask), else `UNUSABLE` (no `CK`, a malformed body, the hub or
-    the transport failed while fetching). The version is the cached one before and after opening; when they differ
-    (a new version arrived meanwhile) it is `UNKNOWN_VERSION`, so the stamp never claims a version the gateway does
-    not hold."""
+    no such record, when the record carries the body of a further subscription (measured only, or shared: never the
+    owner's own access) or when there is no daemon context to ask, else `UNUSABLE` (no `CK`, another malformed body,
+    the hub or the transport failed while fetching). The version is the cached one before and after opening; when they
+    differ (a new version arrived meanwhile) it is `UNKNOWN_VERSION`, so the stamp never claims a version the gateway
+    does not hold."""
     if env.context is None:
         return MISSING
     return await _opened(env, owner, credential_kind)
@@ -197,6 +218,7 @@ async def _opened(env: Any, owner: str, credential_kind: str) -> tuple[str, int]
         async with store_session(context.pool) as conn:
             before = await cache.cached(conn, owner, credential_kind)
         async with cache.opened(context, owner, credential_kind) as body:
+            further = provision.further(credential_kind, body)
             secret = provision.owner_secret(credential_kind, body)
         async with store_session(context.pool) as conn:
             found = await cache.cached(conn, owner, credential_kind)
@@ -210,8 +232,11 @@ async def _opened(env: Any, owner: str, credential_kind: str) -> tuple[str, int]
         _line(env, f"credential_fetch_failed owner={owner} kind={credential_kind} error={type(exc).__name__}")
         return UNUSABLE
     if secret is None:
-        _line(env, f"credential_unusable owner={owner} kind={credential_kind} reason=body")
-        return UNUSABLE
+        # a further subscription (measured, or shared with organizations) never serves its owner's own sessions: for
+        # the choice it is no own subscription at all, not an unusable one (no `own` class, no switch cause)
+        if not further:
+            _line(env, f"credential_unusable owner={owner} kind={credential_kind} reason=body")
+        return MISSING if further else UNUSABLE
     if found is None or (before is not None and before[0] != found[0]):
         return secret, UNKNOWN_VERSION
     return secret, found[0]
@@ -270,6 +295,8 @@ class Walk:
     """A step that serves the required model was barred by the crossing rule."""
     budget: bool = False
     """A probe found the organization's platform budget spent."""
+    missing: set[str] = field(default_factory=set)
+    """The own steps (`subscription`, `api_key`) of the preference for which the owner has no record (removed)."""
 
     def wait(self, state: Any, org_id: str) -> Wait | None:
         if not self.releases:
@@ -457,6 +484,25 @@ def refusal(env: Any, desired: Desired, found: Walk) -> tuple[str, str] | None:
     return "model_not_allowed", f"No model access that serves the model {model} is available on this device."
 
 
+def duplicate(state: Mapping[str, Any] | None, owner: str) -> bool:
+    """The hub lists the owner in `subscriptions.duplicates` of the desired state: the owner's own subscription is an
+    account that already is a subscription of one of the owner's organizations (HOT-39, ADR-081 section 8)."""
+    section = None if state is None else state.get("subscriptions")
+    listed = section.get("duplicates") if isinstance(section, Mapping) else None
+    return isinstance(listed, list) and owner in listed
+
+
+async def _hosted_step(env: Any, desired: Desired, base: selection.Request, found: Walk, *, probe: bool) -> bool:
+    """The hosted orchestrator's whole walk: the pool of an organization of its owner, never the owner's own access
+    and never `platform` (`model.hosted`, ADR-320 change of 2026-12-04); False for every other session."""
+    pooled = await hosted.pool_org(env, desired)
+    if pooled is None:
+        return False
+    found.fitting.append(OPERATOR)
+    await _operator_step(env, replace(desired, org_id=pooled), base, found, probe=probe)
+    return True
+
+
 async def walk(env: Any, desired: Desired, *, probe: bool = False) -> Walk:
     """The steps of the preference (`plan`) in order, skipping used-up accesses; a step after the owner's own
     credential that is a `dfx` step only with the crossing rule (`policy.Settings.crossing`), `platform` after a
@@ -472,6 +518,16 @@ async def walk(env: Any, desired: Desired, *, probe: bool = False) -> Walk:
         device_kind=env.device_kind,
         owner_id=desired.owner_id,
     )
+    found = Walk()
+    if await _hosted_step(env, desired, base, found, probe=probe):
+        return found
+    return await _steps(env, desired, base, kinds, found, probe=probe)
+
+
+async def _steps(
+    env: Any, desired: Desired, base: selection.Request, kinds: tuple[str, ...], found: Walk, *, probe: bool
+) -> Walk:
+    """The walk over the steps of the preference (`walk`)."""
     settings = policy.settings(
         env.desired,
         desired.session_id,
@@ -479,13 +535,15 @@ async def walk(env: Any, desired: Desired, *, probe: bool = False) -> Walk:
         owner_id=desired.owner_id,
         parent_id=desired.parent_session_id,
     )
-    found = Walk()
     own = pool_used_up = False
     for step in plan(kinds):
         fits = serves(env, desired, step)
         if step not in DFX_STEPS:
+            if step == "subscription" and duplicate(env.desired, desired.owner_id):
+                continue  # the account is an organization's subscription already (HOT-39): it serves from the pool
             status = await owner_status(env, desired.owner_id, provision.CREDENTIAL_KINDS[step])
             if status == MISSING:
+                found.missing.add(step)
                 continue
             own = True  # the owner belongs to `own` even when the required model needs another access
             if fits:
@@ -541,30 +599,80 @@ async def resolve(env: Any, desired: Desired) -> Resolved:
         resolved = replace(await build(), wait=wait)
     if env.context is not None:
         provisions(env.context).stamps[desired.session_id] = resolved.stamp
+        # a new provisioning: a withdrawal of the former access no longer applies (`model.gateways`)
+        provisions(env.context).withdrawn.discard(desired.session_id)
         if resolved.stamp.operator is None:
             await operator.unbind(env.context, desired.session_id)
-        await _audit(env, desired, previous, resolved, found.unusable)
+        await _remember(env, desired.session_id, resolved.label, resolved.key)
+        await _audit(env, desired, previous, resolved, found.unusable, removed=previous_missing(previous, found))
         if resolved.wait is not None:
             await hold(env, desired, resolved)
     return resolved
 
 
+def previous_missing(previous: tuple[str, str | None, str | None] | None, found: Walk) -> bool:
+    """The session ran on an own access whose record the owner no longer has (removed: ADR-081 section 4 point 9)."""
+    return previous is not None and previous[0] in found.missing
+
+
+LABEL_SQL = "SELECT model_label, model_key FROM runner.session WHERE id = %s"
+
+
+async def _remember(env: Any, session_id: str, label: str, key: str | None) -> None:
+    """Keep the label and the access key of the access the session resolved to (`runner.session.model_label`,
+    `model_key`): they survive a pause, a restart of the daemon and a binding the renewal dropped, so the next
+    resolution knows what the session ran on and whether that was used up."""
+    async with store_session(env.context.pool) as conn:
+        await conn.execute(
+            "UPDATE runner.session SET model_label = %s, model_key = %s WHERE id = %s", (label, key, session_id)
+        )
+
+
+async def stored_access(env: Any, session: records.LocalSession) -> tuple[str, str | None] | None:
+    """`(label, access key)` of the access a resolved session runs on (`model_access` set), None when it is not known.
+
+    Label and key are those the last resolution stored (`_remember`; a move to another entry of the pool in place by
+    the renewal updates the key, `operator.bind`); a binding to the pool names the entry the session is on now.
+    `model_access` alone does not tell the
+    owner's own subscription from the operator's pool (both are `subscription`): for a session resolved before the
+    label was stored a binding still names the pool, and a `subscription` without either is unknown."""
+    async with store_session(env.context.pool) as conn:
+        row = await (await conn.execute(LABEL_SQL, (session.id,))).fetchone()
+    assert row is not None  # the session's own row
+    label, key = row
+    name = await operator.bound(env.context, session.id) if session.model_access == "subscription" else None
+    if name is not None and label in (None, OPERATOR):
+        return OPERATOR, limits.operator_key(name)
+    if label is not None:
+        return label, key
+    if session.model_access == "subscription":
+        return None
+    return str(session.model_access), exhaustion.access_key(env, session, None)
+
+
 async def _previous(env: Any, session_id: str) -> tuple[str, str | None, str | None] | None:
-    """`(label, access key, model)` the session ran on before this resolution, None for a new session."""
+    """`(label, access key, model)` the session ran on before this resolution (`stored_access`), None for a new
+    session and for one whose former access is not known - no switch is reported for it."""
     async with store_session(env.context.pool) as conn:
         session = await records.get(conn, session_id)
     if session is None or session.model_access is None:
         return None
-    name = await operator.bound(env.context, session_id) if session.model_access == "subscription" else None
-    label = session.model_access if name is None else OPERATOR
-    return label, exhaustion.access_key(env, session, name), session.model_id
+    found = await stored_access(env, session)
+    return None if found is None else (*found, session.model_id)
 
 
 async def _audit(
-    env: Any, desired: Desired, previous: tuple[str, str | None, str | None] | None, found: Resolved, unusable: bool
+    env: Any,
+    desired: Desired,
+    previous: tuple[str, str | None, str | None] | None,
+    found: Resolved,
+    unusable: bool,
+    *,
+    removed: bool = False,
 ) -> None:
     """`session.model_switched` when a resume moves the session to another access because its access was used up,
-    could not be used, or was released again (ADR-081 section 5); only towards a hub with `model_fallback.api`."""
+    could not be used (also: its own record was removed, `removed`), or was released again (ADR-081 section 5); only
+    towards a hub with `model_fallback.api`."""
     if previous is None or previous[0] == found.label:
         return
     label, key, model = previous
@@ -573,6 +681,8 @@ async def _audit(
         paused = await pauses.ever(conn, desired.session_id)
     if limit is not None:
         cause, until = "exhausted", limit.until
+    elif removed:
+        cause, until = "unusable", None
     elif paused:
         cause, until = "released", None
     elif unusable and label in ("subscription", "api_key"):

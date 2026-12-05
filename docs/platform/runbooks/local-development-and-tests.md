@@ -28,11 +28,11 @@ For the hub tests a missing variable fails the suite (`pytest.fail`); the runner
 
 | Command | What it runs |
 |---|---|
-| `make platform-ci` | `ruff check` + `ruff format --check`, `mypy --strict`, pytest of hub, runner, guest, doubles, agent tool, probes library and monitoring helpers with **one** gate of 100 % lines and branches (`.coveragerc-platform`, combined with the Linux part), contract version check, web gates (`npm run lint`, `typecheck`, `test:coverage` – Vitest, `src/core` 100 % –, `test:e2e` – Playwright with the merged monocart gate over `src` 100 % –, `build:check`, `build` with the SRI/CSP check), E2E orchestrator lint/types/tests (100 %) |
+| `make platform-ci` | `ruff check` + `ruff format --check`, `mypy --strict`, pytest of hub, runner, guest, doubles, agent tool, probes library and monitoring helpers with **one** gate of 100 % lines and branches (`.coveragerc-platform`, combined with the Linux part), contract version tests and the derived-file guard, web gates (`npm run lint`, `typecheck`, `test:coverage` – Vitest, `src/core` 100 % –, `test:e2e` – Playwright with the merged monocart gate over `src` 100 % –, `build:check`, `build` with the SRI/CSP check), E2E orchestrator lint/types/tests (100 %) |
 | `make platform-ci-linux` (on the runner device) | `scripts/guest-ci.sh`: the tests marked `linux` (Landlock, systemd units, nftables, guest services) as root in the Lima VM `<prefix>guest-ci`; copies `.coverage.linux.*` back for `coverage combine` |
 | `make platform-test-hub`, `make platform-test-runner` | short runs of one part, gated at 100 % for the files of that part |
 | `make platform-web`, `make platform-e2e` | the web gates and the E2E orchestrator gates alone |
-| `make contracts-version` | regenerates the derived `contracts/VERSION` |
+| `make contracts-version` | prints the contracts version computed from `contracts/` (never stored, see `contracts/README.md`) |
 
 The gates must be green before a change lands. They bind fixed local ports: never run two gate runs at the same time
 on one machine with the same port range.
@@ -60,8 +60,62 @@ Other suites on the runner device: the attack suite `scripts/run-atk.sh --prefix
 [claude-code-upgrade-gate.md](claude-code-upgrade-gate.md)), the monitoring test stack
 ([monitoring-patch-handover.md](monitoring-patch-handover.md)).
 
-## 4. Conventions
+## 4. Web client from the working copy against the production hub
+
+`npm run local` in `web/` runs the web client of your working copy against the real, unchanged hub
+`https://agent.dfx.swiss`: only the frontend is local, every API call, stream and login goes to the hub. The client
+accepts no other origin than the hub's ([06 §10.4](../spec/06-web.md)) and passkeys are bound to the RP ID
+`agent.dfx.swiss`, so the local client is served under that origin itself, inside a separate Chrome instance only.
+
+Prerequisites: Node from `web/.nvmrc`, `npm ci` in `web/`, Google Chrome (or Chromium), `openssl` on the `PATH`.
+
+```bash
+cd web && npm run local                           # defaults: port 8443, opens Chrome
+cd web && npm run local -- --port 9443 --no-open  # options go after --; CHROME_PATH names another Chrome binary
+```
+
+What it does:
+
+- builds the client into `~/.agent-dfx-swiss-local/build/` with the production platform root key (taken from the
+  hub's `GET /v1/config`, or from `VITE_PLATFORM_ROOT_KEY` when set) and rebuilds on every change of `web/`; the window
+  reloads itself after each rebuild;
+- serves that build over HTTPS (HTTP/2 like the hub, so any number of tabs keep their event streams open) on
+  `127.0.0.1:8443` and forwards every other path (`/v1/…`, streams, WebSockets,
+  `/agents.md`) unchanged to the hub, resolved through public DNS (one query to 1.1.1.1 of at most 2 s; where that is
+  blocked, the system resolver for the rest of the run, whose answer is refused if it is this machine, so a hosts entry
+  for the hub's name cannot make the server forward to itself); the page keeps the hub's own status and security
+  headers (CSP), so it behaves like production;
+- creates once a self-signed certificate for `agent.dfx.swiss` in `~/.agent-dfx-swiss-local/tls/`;
+- opens Chrome with its own profile `~/.agent-dfx-swiss-local/chrome-profile/` (never your normal profile), where only
+  `agent.dfx.swiss` resolves to the local server (`--host-resolver-rules`) and only that certificate is accepted
+  (`--ignore-certificate-errors-spki-list` with its SPKI hash). Chrome then treats the page as secure, without a
+  certificate error, which WebAuthn requires, so passkey login works. A trust-store entry (local CA) is not needed
+  for that, so none is made: your normal browser, `/etc/hosts` and the system trust store stay unchanged. HTTP/3 and
+  a system proxy are switched off in that instance only, because both would bypass the local server.
+
+Passkeys: the profile is new, so it holds no passkeys of its own. Sign in with a passkey of the platform authenticator
+(iCloud Keychain on macOS), of a phone (QR code) or of a security key; a passkey saved only in the Google Password
+Manager of your normal Chrome profile is not offered there. The platform root key is read from the hub you are about to
+use, so in this mode `platform_root_mismatch` cannot reveal a wrong hub; set `VITE_PLATFORM_ROOT_KEY` to the published
+key ([platform-root-key.md](platform-root-key.md)) to keep that check.
+
+The window shows a **LOCAL BUILD** badge; it exists only in this mode (the local server adds it, the build does not
+contain it). Every action in it is a real action on the production hub.
+
+Stop: `Ctrl+C` in the terminal (ends the server and the Chrome instance). Remove everything the tool created:
+`rm -rf ~/.agent-dfx-swiss-local` (certificate, Chrome profile and local build; `AGENT_LOCAL_HOME` names another
+directory). Nothing else is stored: the certificate and the profile are throwaway, sign-ins live on the hub
+(KONZEPT E-50).
+
+## 5. Conventions
 
 Commits: one English sentence ending with a period, signed. New extension points are discovered, never added to
-central lists (ADR-027 §4); schema migrations take the next free number; contract changes are additive with a note
-`contracts/changes/<id>.md`. Decisions: `docs/platform/decisions/<id>.md`; architecture decisions: next free ADR.
+central lists (ADR-027 §4); schema migrations take the next free number, and in a series that
+`.agent/migration-ids.json` names an ID from `python scripts/new_migration.py <series> <name> --purpose "<one line>"`
+(ADR-504 §2; `--convert` and `--restamp` rename the branch's own, `--restamp <file>... --repair` repairs a duplicate
+on develop, ADR-504 §7). `tests/platform/migrations/` checks `released.txt` and replays the release histories of
+both series against a fresh database (the order test, ADR-504 §4); it needs `AGENT_HUB_TEST_POSTGRES` (a TCP host)
+like the hub suite, and `AGENT_RUNNER_TEST_PG` optionally like the runner suite (without it an ephemeral cluster is
+started). Contract changes are additive with a note
+`contracts/changes/<id>.md`. Decisions: `docs/platform/decisions/<id>.md`; architecture decisions: an ADR numbered by
+the pull request that adds it (`docs/platform/adr/README.md`).

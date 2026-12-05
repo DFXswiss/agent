@@ -3,6 +3,10 @@
 Status: Accepted (2026-11-23) · Decision of the client · Specification: `docs/platform/spec/13-work-vm.md` ·
 Threat model: `docs/platform/security/work-vm-threat-model.md`
 
+- [KONZEPT](../KONZEPT.md): [§3](../KONZEPT.md#k-3), [§9](../KONZEPT.md#k-9), [§10](../KONZEPT.md#k-10), [§11](../KONZEPT.md#k-11), [Idee 27](../KONZEPT.md#k-idee-27), [Idee 28](../KONZEPT.md#k-idee-28), [Idee 44](../KONZEPT.md#k-idee-44), [Idee 46](../KONZEPT.md#k-idee-46)
+- Deviates from DESIGN.md: no
+- Summary: Work VM on request: the session asks for its own isolated Ubuntu VM and may do anything inside it; internet only through the device's Cloudflare client, fail-closed (client's decision)
+
 ## Context
 A session on the platform refused to open a web page: it has no shell and no web access ([KONZEPT §10](../KONZEPT.md#k-10), 05-runner.md
 §4). On 2026-11-23 the client decided, verbatim:
@@ -53,7 +57,8 @@ change.
    other's files (review finding M7). A subagent that should test its parent's state receives the files through its
    own workspace.
 8. **Temporary ([KONZEPT ideas 27](../KONZEPT.md#k-idee-27), 28, 44; addendum 2).** A work VM lives as long as the session needs it: it is torn
-   down on `workvm.release`, after `WORKVM_IDLE_SECONDS` without a call or running job (default 1800 s), when its
+   down on `workvm.release`, after `WORKVM_IDLE_SECONDS` without a call or running job (default 1800 s; since
+   addendum 4 the idle VM is stopped and gives its slot back, default 600 s), when its
    session ends (scope `session`) or when no session of the task is active any more (scope `task`), when the task is
    closed, and always also after errors. There is no resume: after a failure of the device or the runner every left
    over work VM is deleted; the next command obtains a fresh one. The session may request a new VM at any time.
@@ -75,6 +80,153 @@ change.
    execution devices: the hub already assigns workgroups to devices (ADR-013), and work VMs are local to the device of
    the requesting session, so capacity grows with every added device; placement of a work VM on another device than
    its session is not part of this package (it would need the workspace mirror across devices).
+
+### Addendum 4 (2026-11-26): idle work VMs give their slot back
+**Finding in operation (2026-11-26).** The platform device allows 4 work VMs at a time (`WORKVM_SLOTS=4`). All 4 slots
+were assigned, but only 2 VMs computed; the other two held 5.0 and 2.8 GB at 0–1 % CPU. Sessions waited for a slot
+for their tests ("Die Work-VM wartet noch auf Zuteilung (Status pending)"). In the morning the work VMs of closed
+tasks kept their slots; five parallel tasks waited more than eight minutes until the slots were freed by hand. The
+hardware had room (CPU about 17 %, 96 % of the RAM free): the bottleneck was the slot assignment alone. Causes in the
+code: a stopped VM held its slot (database rule "one live VM per slot"), an idle VM held its slot for 30 minutes
+before it was deleted, a VM whose session end or task close the runner missed waited for that idle time as well, and
+a row whose instance was gone or whose start was interrupted held its slot until the next restart.
+
+**Decision.** The slot assignment of this ADR (decision 11, `agent_runner/workvm/`) stays the only mechanism; no
+second one. A slot counts only while its work VM is needed, and how many work VMs run is decided by the free
+resources, not by a fixed number (points 7-9):
+1. **At once** when the task is closed or its session ends (decision 8, unchanged: reconcile step `workvm`,
+   observer of the session states).
+2. **After the idle time** (`WORKVM_IDLE_SECONDS`, now default 600 instead of 1800, settable 60–604800): no tool call,
+   no running job and no call in progress for that long - measured by the runner's own activity record, not by CPU.
+   The VM is **stopped**, not deleted (`limactl stop`, `workvm.state` `stopped` with reason `idle`): its disk stays in
+   its slot's Lima home, it holds neither the slot nor RAM, and the next call or `workvm.request` starts it again with
+   everything it had (decision 8's "temporary" now means: a stopped VM is deleted after
+   `WORKVM_KEEP_STOPPED_SECONDS`, default 86400, settable 600–2592000, when its session ends, when its task is closed,
+   or when the disk quota needs its space - each visible as `workvm.state` `deleted` with its reason). Nothing is lost
+   silently: a VM that cannot start again is deleted with reason `failed` and the call gets a new one; the session's
+   workspace and checkpoints (ADR-072, HOT-24) are untouched by all of this.
+3. **Slots only for VMs that are not stopped.** The database rule becomes "one VM per slot that is not stopped"
+   (migration `0042_workvm_slots`). A stopped VM starts again only in its own slot (its disk lives in that slot
+   account's Lima home and the slot's pinned SSH port is the only one the host filter opens for it); a new VM prefers
+   the free slot with the fewest stopped VMs, so that slot is mostly free when it is needed.
+4. **Queue.** Waiting requests take a slot that becomes free at once (the release wakes them, the 2 s poll stays as a
+   fallback) and in the order they came in; a stopped VM whose own slot another VM holds cannot start anyway and does
+   not hold up the requests behind it. The waiting requests are mirrored in `runner.workvm_wait` for the status.
+5. **Reconciliation.** At start (every VM left over was deleted, [KONZEPT idea 44](../KONZEPT.md#k-idee-44) - superseded for task and
+   session VMs by addendum 5; the mirror of the waiting requests is cleared) and every minute (`slot_pass`): each row is compared with the instances Lima lists for
+   its slot - an instance that is gone, a start nobody finishes, a VM that no longer runs, a stop that was interrupted
+   - and with the sessions of the device (a task or session VM whose sessions all ended goes, `session_ended`). A slot
+   can therefore never stay held.
+6. **Visible.** The chat shows the `stopped`/`idle` event as one quiet line ("Arbeits-VM angehalten, ungenutzt –
+   startet bei Bedarf neu"), the metrics `agent_runner_workvm_slots{state="held"|"free"}`,
+   `agent_runner_workvm_requests_waiting`, `agent_runner_workvm_stopped` and what the admission sees free (RAM, CPU
+   load, disk; 08-monitoring.md §3), and `agent-runner status` the fact `runner.status.workvm` with the same values.
+
+7. **No fixed number of work VMs** (decisions of the client the same day: "4 Plätze, alle belegt, künftig 16 – das
+   verstehe ich nicht, warum einen deckel", then "diese anderen deckel alle restlos entfernen, der platz soll für das
+   gebraucht werden was halt gebraucht wird"). `WORKVM_SLOTS` and `WORKVM_MAX_PER_TASK`/`_OWNER`/`_ORG` are removed
+   (ADR-075 addendum 2: an older `runner.env` that sets them starts, the values are ignored and named once). A device
+   admits a new work, browser or test run VM as long as its free resources last - RAM above the host's base need
+   (4 GiB, each VM with its host share, ADR-075 addendum 4) that the workgroup VMs and the work VMs leave, the host's
+   1-minute load leaving about 1-2 cores free (or `CPU_LOAD_MAX_PERCENT`), the disk quota `WORKVM_DISK_QUOTA_GIB` - and its turn has come (point 8). Short of any of them
+   the request waits in the queue as before. The slot accounts stay - they are the isolation boundary of the host
+   filter (one account, one pinned SSH port per VM) - but their number follows the RAM: as many as the RAM above the
+   reserve could ever hold standard work VMs (at most 100, the accounts' port range), so they never limit before the
+   resources do. A device offers work VMs once `agent-runner workvm install` created them.
+   Amended 2026-12-03 (DFXswiss/agent#523): the number follows what the admission admits - the RAM above the reserve
+   times the overcommit (ADR-364), at most 250 - and an idle VM gives its account back when every account is held; with
+   the former rule a 512 GiB device had 61 accounts for 123 admissible VMs, and work VM starts waited for minutes. The
+   CPU bound holds a work VM waiting in the queue back only while another start boots (the starts go one after the
+   other at the host's pace, 05-runner.md §3.7).
+8. **One admission per device, fewest active first.** The work VMs use the device's one admission (05-runner.md §3.8,
+   `agent_runner/admission.py`) that also admits the workgroup VMs and later CI VMs, in one transaction (one lock). No
+   kind has a rank or a fixed share (final rule of the client, 2026-11-26: "immer der von dem es am wenigsten aktive
+   gibt"): when room becomes free or requests compete, the waiting request of the kind with the fewest active instances
+   on the device goes first, on a tie the older one; a kind alone may use the whole device. The running task and
+   session VMs and the warm work VM pool count as *yielding* in the capacity
+   report, so the hub's free workgroup slots (`vm_slots_free`) are not reduced by them and sessions are placed as if
+   they were not there; when a workgroup VM then needs their RAM, the VM area asks for it
+   (`<area>/capacity.py:RECLAIM`) and the work VMs give way at once - the pool first, then idle VMs (no job and no call
+   in progress, and not used for `WORKVM_IDLE_SECONDS` or without a working session that may use them, HOT-32;
+   stopped, `idle`, their disks stay and they start again when there is room), least recently used first.
+   **Running work is never ended silently**: a VM with a job or a call in progress keeps running, and the session
+   waits for room or is placed again by the hub (ADR-049). The warm workgroup pool never makes them give way (a warm
+   VM is speculative). Run VMs of `test.run` and browser VMs belong to their run or browser session and do not yield.
+   Hub traffic: new VMs are admitted only below the CPU bound, and each slot account's traffic stays capped by the
+   host filter (`BANDWIDTH_MBIT`).
+9. **Another device of the workgroup.** A work VM still runs on the device of its session (decision 11: the workspace
+   mirror is local); a request that does not fit waits. Because work VMs no longer reduce the free workgroup slots and
+   the device reports its work VMs (`work_vms_running`), the hub keeps placing new sessions on the devices with room.
+   Placing a work VM on another device than its session stays outside this ADR.
+
+Completed by ADR-364 (HOT-50, 2026-12-01): until then only the warm pool was reported as yielding, so idle task and
+session VMs held the room of a busy host (18 of 20 work VMs idle for more than ten minutes while sessions of another
+organization were refused). Now the idle ones yield as point 8 says, and they give way before a work VM request waits
+for RAM and while the host's really free memory is below its reserve.
+
+Specification: 05-runner.md §3.7 and §3.8, 13-work-vm.md §2, §6.1 and §7, 16-ci-runners.md §6.2 and §6.6. Not changed:
+the guest and the harness text (it still says "after 30 minutes without use"; the rule it gives - keep what must
+survive in the workspace - stays true).
+
+**Alternatives considered.** Deleting idle VMs earlier (no stop): loses what the session installed and makes the
+next command wait for a fresh clone. Moving a stopped VM's disk to another slot's account: a copy across macOS
+accounts, slower than waiting for the own slot. Idle by CPU: a session that thinks for a while before its next
+command would lose its VM; a busy service would hold a slot nobody uses. A second watchdog beside the slot
+assignment: two mechanisms that can disagree (excluded by the task).
+
+### Addendum 5 (2026-12-01, HOT-42): a runner restart keeps the work VMs of tasks and sessions
+**Finding in operation (2026-12-01).** A runner restart deleted every work VM (`runner.workvm deleted … reason=restart`,
+point 5 of addendum 4 and [KONZEPT idea 44](../KONZEPT.md#k-idee-44)). The tasks lost their running builds and test
+runs, and after the restart every task waited for a cold start of a new VM.
+
+**Decision (owner's instruction for HOT-42: "Ein Neustart des Runners lässt Arbeits-VMs und Sitzungen weiterlaufen
+und hängt sich wieder an").** At start the runner compares every live row with what Lima lists and **adopts** the
+VMs of task and session scope (`WorkVms.reconcile`, `_adopt`, log `runner.workvm adopted workvm_id= state=`): a
+running VM stays running with its files and jobs; a stopped VM keeps its disk; a VM whose instance no longer runs is
+taken over as stopped with its disk; the VMs of a slot Lima cannot list now stay as they are until the slot pass
+settles them. Deleted with reason `restart` are only: the VMs whose owner went with the old process (run, browser and
+login VMs, `OWNED_SCOPES`), starts and deletions the restart cut off (`starting`, `deleting`), and rows without an
+instance. Idea 44 ("Fehler/Neustart → Aufräumen") stays for those; for task and session VMs it is superseded
+(`spec-deviations.md`).
+
+### Addendum 6 (2026-12-02, HOT-61): the disks of work VMs send no flush requests
+**Finding in operation (2026-12-02, runner host with 36 cores, 31 work VMs, 7 session VMs).** 74 of 109 stalls of the
+runner's event loop in one hour happened while writing a log line; when a hook decision took more than 10 s the guest
+ended the session. A 200-byte append of any host process took 7.14 ms on average and up to 3.1 s. The host ran about
+3 250 `fsync` per second, almost all from the VM processes. Counted in the guests (`/sys/block/vd*/stat`, flush
+requests): work VMs together 2 299 per second (nine with test runs, 65 to 449 each), session VMs together 37. With
+`vmType: vz` Lima attaches every disk image with `DiskImageSynchronizationModeFsync`, so each guest flush is an `fsync`
+of the image on the host. Switching the running work VMs to `write through` by hand: `fsync` 2 392/s → 44/s, the
+append 0.42 ms on average and at most 187 ms, the VM's own writes 985/s → 1 290/s, no kernel errors.
+
+**Decision.** The work image puts every virtio disk into write-through mode with a udev rule (boot and later disks,
+spec 13 §4); the image build stops and starts its VM before the smoke test, which fails while a disk reports `write back`. **Given up:** after
+a crash of the host the last writes of a work VM may be missing or its file system may need a repair. Work VMs are
+throwaway machines (decisions 8 and 11): a VM in doubt is replaced, whatever must survive goes back into the workspace.
+**Session VMs are not changed:** 37 flushes per second cost the host little, and their state must survive a power cut.
+
+**Alternatives.** At the level of the virtualization the same effect is `DiskImageSynchronizationModeNone` for the
+work VMs' disks: Lima 2.3.0 hard-codes `Fsync` in its vz driver (`pkg/driver/vz/vm_darwin.go`) and offers no template
+setting, so it would need a patched Lima on every device; the guest rule needs nothing on the host and keeps the
+choice per image. A mount option per file system (ext4 `barrier=0`) covers only the file systems the image mounts, not
+those a session creates (loop devices, docker); `eatmydata` covers single programs only.
+
+### Addendum 7 (2026-12-02): the memory inside a work VM
+**Finding.** The host value of a VM (the footprint of its VZ process) is full soon after the start and says nothing
+about whether the VM has room: three VMs that all showed "8.0 GB of 8 GB" on the host had 63 %, 65 % and 12 %
+available inside (2026-12-01). The owner asked for the memory inside every VM, work VMs included: MemAvailable,
+memory pressure, OOM kills, whether swap is set up, a light and an alarm (08-monitoring.md §1.1).
+
+**Decision.** A work VM has no guest control process, so each sampling round the runner reads three kernel files
+through the existing execution path: `limactl shell <vm> cat /proc/meminfo /proc/pressure/memory /proc/vmstat`
+(fixed argv, 2 s timeout, `agent_runner.metrics.workvm.read_memory`). It keeps only the numbers of §1.1 and judges them
+like those of a workgroup VM; a VM that does not answer in time has no values that round. Values are clamped to the
+contract (root inside the VM may forge its `/proc` view; a value outside it would make the hub refuse the item).
+
+**Relation to addendum 1.** Addendum 1 stays: nothing is installed, scanned or logged inside the VM and nothing is
+prevented there. The read is the same kind of operational value the host already measures (CPU, RAM, disk, network),
+no activity of the session: no process list, no command, no file of the workspace, no destination. It runs as a
+plain `cat` without a resident process, and its result leaves the device only as the numbers of §1.1.
 
 ### Addendum 2 (complete concept, 2026-11-23 19:30)
 The complete [KONZEPT](../KONZEPT.md#k-titel) (47 ideas) describes temporary test VMs (idea 27: "Lint, Prettier, Unit- und
@@ -217,4 +369,5 @@ package; the work VM stays free beside it.
 [KONZEPT ideas 27](../KONZEPT.md#k-idee-27)/28 against the original package text ("lifetime = task"): the concept is binding (addendum 2,
 AUD-04 W2). A work VM is torn down after use (release, idle) and at the latest when the task is closed – closing a
 task stops its sessions, and the VM of a task goes when no session of the task is active (`session_ended`) – also
-after errors (start failure, failed boundary check, restart). It is never kept for a later task.
+after errors (start failure, failed boundary check; a runner restart keeps it since addendum 5). It is never kept for
+a later task.

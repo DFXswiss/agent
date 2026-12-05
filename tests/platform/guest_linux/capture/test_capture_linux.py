@@ -1,7 +1,7 @@
-"""U-GST-recorder/scanner/transcript on Linux (marker ``linux``): a real root tmux server with ``pipe-pane``.
+"""U-GST-scanner/transcript on Linux (marker ``linux``).
 
-Runs as root in the ``guest-ci`` VM (``make platform-ci-linux``): the recorder pipes a real pane into its FIFO, the
-scanner and the transcript follower read files of a real unprivileged owner and refuse links planted by it.
+Runs as root in the ``guest-ci`` VM (``make platform-ci-linux``): the scanner and the transcript follower read files
+of a real unprivileged owner and refuse links planted by it. Nothing records the terminal (E-46).
 """
 
 from __future__ import annotations
@@ -9,21 +9,17 @@ from __future__ import annotations
 import json
 import os
 import shutil
-import subprocess
 import tempfile
-import time
-from collections.abc import Callable, Iterator
+from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
 
 import pytest
 
 import agent_guest
-from agent_guest import tmux, transcript
+from agent_guest import transcript
 from agent_guest.clock import SystemClock
 from agent_guest.journal import Journal
-from agent_guest.limits import TERMINAL
-from agent_guest.recorder import CAST_NAME, TerminalRecorder, json_size
 from agent_guest.scanner import WorkspaceScanner
 from agent_guest.schema import SchemaSet
 from agent_guest.state import Session, State
@@ -55,81 +51,10 @@ def journal(area: Path) -> Iterator[Journal]:
         opened.close()
 
 
-@pytest.fixture
-def terminal(area: Path) -> Iterator[tmux.Tmux]:
-    client = tmux.Tmux(socket=str(area / "tmux.sock"), scope=False)
-    try:
-        yield client
-    finally:
-        subprocess.run(client.argv("kill-server"), capture_output=True, check=False, env=tmux.CLIENT_ENV)
-
-
 def records(journal: Journal, kind: str) -> list[dict[str, Any]]:
     found, _ = journal.read(0, 1000)
     bodies = [record["body"] for record in found if record["kind"] == kind]
     return bodies
-
-
-def until(condition: Callable[[], object], seconds: float = 10.0) -> None:
-    deadline = time.monotonic() + seconds
-    while not condition():
-        assert time.monotonic() < deadline, "condition not reached"
-        time.sleep(0.05)
-
-
-def pane_text(journal: Journal) -> str:
-    return "".join(frame[2] for body in records(journal, "session.terminal") for frame in body["frames"])
-
-
-def test_a_real_pane_is_recorded_through_pipe_pane(area: Path, journal: Journal, terminal: tmux.Tmux) -> None:
-    base = area / "base"
-    base.mkdir()
-    gate = area / "go"
-    script = (
-        f"while [ ! -e {gate} ]; do sleep 0.05; done; "
-        "printf 'h\\303\\251llo \\342\\202\\254\\n'; printf '\\033[1mbold\\033[0m\\n'; "
-        "head -c 6000 /dev/zero | tr '\\0' 'x' | sed 's/x/\\xe2\\x82\\xac/g'; printf '\\nend\\n'; sleep 60"
-    )
-    terminal.new_session(tmux.session_name(SID), ["/bin/sh", "-c", script])
-    seen: list[int] = []
-    recorder = TerminalRecorder(
-        journal, SID, str(base), terminal, fifo_dir=str(area / "capture"), on_output=lambda: seen.append(1)
-    )
-    recorder.start()
-    gate.touch()
-    until(lambda: "end" in pane_text(journal))
-    recorder.stop()
-    text = pane_text(journal)
-    assert "héllo €" in text
-    assert "\x1b[1mbold\x1b[0m" in text
-    assert "€" * 6000 in text
-    assert "�" not in text
-    assert seen == [1]
-    bodies = records(journal, "session.terminal")
-    offsets = [frame[0] for body in bodies for frame in body["frames"]]
-    assert offsets == sorted(offsets)
-    # ADR-086 section 3: a record grows under sustained output, bounded by its encoded body (escapes counted).
-    assert all(json_size(body) <= TERMINAL.record_json for body in bodies)
-    assert all((body["cols"], body["rows"]) == (160, 48) for body in bodies)
-    cast = [json.loads(line) for line in (base / CAST_NAME).read_text(encoding="utf-8").splitlines()]
-    assert cast[0]["version"] == 2
-    assert [[round(event[0] * 1000), event[1], event[2]] for event in cast[1:]] == [
-        frame for body in bodies for frame in body["frames"]
-    ]
-    # A second recorder (restart) continues the offsets after a marker.
-    again = TerminalRecorder(journal, SID, str(base), terminal, fifo_dir=str(area / "capture"))
-    again.start()
-    subprocess.run(
-        terminal.argv("send-keys", "-t", f"={tmux.session_name(SID)}:", "-l", "--", "typed"),
-        check=True,
-        env=tmux.CLIENT_ENV,
-    )
-    time.sleep(0.5)
-    again.stop()
-    frames = [frame for body in records(journal, "session.terminal") for frame in body["frames"]]
-    marker = [frame for frame in frames if frame[1] == "m"]
-    assert marker == [[offsets[-1], "m", "recorder restarted"]]
-    assert [frame[0] for frame in frames] == sorted(frame[0] for frame in frames)
 
 
 def test_root_reads_only_the_session_owners_files(area: Path, journal: Journal) -> None:

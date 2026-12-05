@@ -19,7 +19,9 @@ Assigning a profile (never clearing one) passes the feature gate `agent.profiles
 Every change is audited (`agent_profile.set`, `agent_profile.delete`, `task.agent_profile`); a repetition without
 change is not. The profile of an analysis task (ADR-097 section 2) is never widened or cleared: only a profile within
 its snapshot is assigned, anything else is `403 forbidden` with detail `{"reason": "analysis"}`. The narrower snapshot
-keeps the name `analysis` (its types and reach are the chosen profile's), so the marker of the analysis holds.
+keeps the name `analysis` (its types and reach are the chosen profile's), so the marker of the analysis holds. The
+profile of a hosted orchestrator's task (ADR-320 section 3) never changes: `403 forbidden` with detail
+`{"reason": "orchestrator"}`, also for the user's agent.
 """
 
 from __future__ import annotations
@@ -32,6 +34,7 @@ from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from agent_hub.agents import hosted
 from agent_hub.audit.chain import AuditRow, append_audit
 from agent_hub.audit.recorder import unchanged
 from agent_hub.credentials.eligibility import org_device_ids
@@ -256,6 +259,7 @@ def set_task_profile(
 ) -> tuple[Effects, Any]:
     """`PUT /v1/tasks/{task}/agent-profile` in the caller's transaction (module docstring); effects and snapshot."""
     task = task_for_write(connection, user, task_id)
+    hosted.locked(connection, task.id)
     effects = Effects()
     profile = None
     if name is not None:

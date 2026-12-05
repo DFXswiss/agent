@@ -112,7 +112,7 @@ const header = (changes: Record<string, unknown> = {}) =>
     scope_id: WG,
     epoch: 1,
     author: actorId('alice'),
-    kind: 'session.terminal',
+    kind: 'session.output',
     ts: TS,
     lh: 0,
     wg: WG,
@@ -132,7 +132,7 @@ describe('events', () => {
     expect(org.wg).toBe(WG);
   });
 
-  it('refuses headers with salt or nonce, bad refs and oversized terminal chunks', async () => {
+  it('refuses headers with salt or nonce, bad refs and oversized bodies – one limit for every kind', async () => {
     const alice = await actor('alice');
     const fields = header();
     expect(
@@ -140,12 +140,17 @@ describe('events', () => {
     ).toBe('header_invalid');
     expect(await codeOf(() => signed.checkFields(event.FORMAT, null))).toBe('header_invalid');
     for (const ref of ['a b', 'x'.repeat(201), 7]) expect(await codeOf(() => header({ ref }))).toBe('header_invalid');
-    const big = zero(event.MAX_TERMINAL_CT_BYTES);
+    // the ciphertext holds the body and the 16-byte tag
+    const fits = zero(event.MAX_CT_BYTES - 16);
+    for (const kind of ['session.output', 'session.tool', 'prompt']) {
+      const fine = await event.sealEvent(Secret.random(), header({ kind }), fits, alice.sig.privateKey);
+      expect(event.FORMAT.maxCt(fine.header)).toBe(event.MAX_CT_BYTES);
+    }
+    const big = zero(event.MAX_CT_BYTES - 15);
     expect(await codeOf(() => event.sealEvent(Secret.random(), fields, big, alice.sig.privateKey))).toBe(
       'size_exceeded',
     );
-    const fine = await event.sealEvent(Secret.random(), header({ kind: 'session.output' }), big, alice.sig.privateKey);
-    expect(event.maxCtBytes(fine.header)).toBe(event.MAX_CT_BYTES);
+    expect(Object.keys(event)).not.toContain('MAX_TERMINAL_CT_BYTES');
   });
 });
 

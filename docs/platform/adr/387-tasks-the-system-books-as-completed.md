@@ -1,0 +1,122 @@
+# ADR-387: Done tasks are booked as completed by the system and shown as such
+
+Status: Accepted (2026-12-01)
+
+- [KONZEPT](../KONZEPT.md): [E-41](../KONZEPT.md#e-41), [E-21](../KONZEPT.md#e-21)
+- Deviates from DESIGN.md: no
+- Summary: A task whose pull requests all ended (merged or closed) and on which no agent works is booked as completed by the system: the device that opened the pull requests reads their state at GitHub and reports it to the hub (`POST /v1/device/pr-outcomes`), the hub closes the task with the reason and the pull requests in the audit row `task.close` and names who booked it (`completed_by` `user`, `system` or `agent`); a prompt afterwards opens it again; the first rounds after the update apply the rule to every existing task; a main session books its own task as done with `task.complete` at the end of its turn while nothing is open (stage 2); the start page shows one situation per open task instead of "Kein Agent" (Wartet auf Antwort, Bei einer Person, Wartet auf Merge, Braucht eine Entscheidung, Steckt fest, Pausiert, Ergebnis liegt vor, Kein Agent gestartet, Läuft – each in the words of its cards) and "Heute fertig" counts every task closed today, by whoever booked it
+
+Implements HOT-53. On 2026-12-01 the owner saw the page "Alle Tasks" ("71 Kein Agent – Steckt fest oder ist fertig und
+nicht abgeschlossen") and asked: "72 tasks haben keinen agent, warum???". Of 72 tasks without an agent, 31 were long
+done (their pull request merged or closed, or a review delivered and processed); 17 waited only for the owner's merge,
+2 were assignments to a person (`task capture --assignee`) and one waited for a colleague's answer. All stood in the
+same tile until a person closed the 31 one by one with `task close`. The owner: "dann muss es auch im system so gebucht
+und angezeigt werden".
+
+Builds on the ticket status of [ADR-107](107-captured-tasks.md) (`todo`/`inProgress`/`completed`, closed ⇔ completed,
+hub migration 0044), the pull-request links of ADR-072 §8 and [ADR-084](084-fix-conflicts-by-merge-commit.md) §1 (the
+hub knows a task's pull requests only as opaque tags), the attention records of
+[ADR-076](076-situation-view-and-attention-categories.md) and the identity resolution of
+[ADR-078](078-github-identities.md). Coordinated with HOT-51 (#371): it keeps the restart of failed sessions, the
+guards of transitional states and the situation "Steckt fest"; this ADR takes the booking as completed and the other
+situations of the display.
+
+## Decision
+
+### 1. The system books a task as completed
+
+- **Who knows the state of a pull request.** Repository and number never reach the hub (zero knowledge). The device
+  that opened a pull request (`github.create_pull_request`) reads its state at GitHub and reports only the outcome to
+  the hub: `POST /v1/device/pr-outcomes {items: [{session_id, epoch, tag, outcome, at}]}` (`device:session`), with
+  `outcome` `merged`, `closed` or `open` and GitHub's time `at`. The hub stores the outcome with the link
+  (`pr_link.outcome`, `outcome_at`, `outcome_seen_at`).
+- **The rule** (`agent_hub.tasks.completion`): a task is booked as completed when it is open, it opened at least one
+  pull request and every one of them is merged or closed, no agent works on it and nobody is asked (its attention
+  record is `done` or `blocked`, no session runs or starts), and nobody reopened it since its last outcome arrived.
+  A pull request that waits for the merge keeps the task open.
+- **The booking** is the close of `POST /v1/tasks/{task}/close` with the hub as actor: live sessions stop, the status is
+  `completed` (trigger of migration 0044) and the audit row is `task.close {by: "system", reason: "pulls_done", pulls,
+  epoch, tag, outcome, at}` - the reason, the number of its pull requests and, by the tag, the link to the last one that
+  ended with GitHub's time (the web client opens the sealed body of the link to name it, "PR #N gemergt am …"; the audit
+  detail is flat, 02-data-model.md §2.9, so it names one link). The task row names who booked it: `completed_by`
+  `system`; a person's close is `user`, the agent's own report (section 3) `agent`.
+- **Written to again, open again.** A prompt to a closed task reopens it as before (`add_prompt`); the rule then keeps
+  it open until a pull request ends again.
+- **Sparing GitHub** (HOT-52): one read of a pull request at most every 15 minutes and 20 per round of five minutes,
+  never while a session of its task works on the device; a merged or closed pull request is never read again, a task
+  booked or closed is never reported again.
+
+### 2. Applied once to every existing task
+
+The device's rounds reach every pull request it ever registered, also of tasks that ended long ago; a link registered
+before the runner kept its epoch and tag is named under every epoch the device holds. So the update applies the rule
+to every existing task within the first rounds; no separate migration of data is needed, and a task booked so carries
+the same audit row.
+
+### 3. The agent reports its task done (stage 2)
+
+The owner's assignment: „Ein Agent kann seine eigene Aufgabe als erledigt buchen, mit einem Satz Ergebnis (zum Beispiel
+ein Review, das sein Ergebnis abgeliefert hat, oder eine Recherche). Die Harness-Regeln sagen ihm, wann: Ziel erreicht
+und nichts mehr offen; nicht, solange ein PR auf den Merge wartet oder eine Rückfrage offen ist.“
+
+- **The operation** `task.complete {result}` (class `ask`, main sessions only - a subagent is `denied` with
+  `rights_denied`, check H4): the result in one sentence (1-280 characters, single line), sealed in `operation.params`
+  like every parameter; the hub never reads it. The runner has nothing to do; the result is `{}`.
+- **Booked at the end of the turn** (`agent_hub.tasks.completion.agent_done`, called by `refresh_task` when the task
+  becomes `idle`), never in the middle of it: closing stops every live session, also the one still writing its answer.
+  It books when the newest `task.complete` of a main session was accepted after the newest prompt and no prompt waits
+  for delivery (somebody who wrote into the task, during the turn or after it, is answered first), no pull request of
+  the task is open, its attention record is `done/idle`, no session runs or starts, no question or approval was
+  accepted since the last prompt, and no task it captured with `person.request` is still open (its answers come on
+  that task's whiteboard; its close ends the wait). Only a report of the turn that just ended counts, and a pull
+  request the task created whose link has not reached the hub yet (the runner registers links in the background)
+  keeps it open too. A report that waits is checked again by `attention.recheck` every minute, so it is booked once
+  the wait ends.
+  Then it is closed like a person's close with the session as actor (`completed_by` `agent`) and audited
+  `task.close {by: "agent", reason: "agent_done", operation}` (actor `main_agent`, on behalf of the person the agent
+  acted for).
+- **The harness rules** (section "When your task is done") tell the agent to book it when the goal is reached and
+  nothing is open, and not while a pull request waits for its merge (the system books such a task, section 1), a
+  question or approval is open, a person reached with `person.request` has not answered, or announced work is not done.
+
+### 4. Showing what really is the matter
+
+The collective tile "No agent" („Steckt fest oder ist fertig und nicht abgeschlossen“) gives way to one situation per
+open task (each tile in the words of its cards, the one state per card of #376) (`agent_hub.attention.derive.SITUATIONS`), each in exactly one of the hub's three overviews, so the start page,
+the task dashboard and `task overview` count the same tasks:
+
+| Situation | Records | Overview |
+|---|---|---|
+| "Wartet auf Antwort" (`answer`) | `needs_decision/question`, `approval` - with the question | waiting |
+| "Bei einer Person" (`person`) | `needs_decision/assigned` - with the person's name ("Wartet auf Ada") | waiting |
+| "Wartet auf Merge" (`merge`) | `needs_decision/merge` (new reason: an idle task whose own pull request is neither merged nor closed) - with the link to the pull request | waiting |
+| "Braucht eine Entscheidung" (`decision`) | every other `needs_decision` (connection, credit, computer, model quota) | waiting |
+| "Steckt fest" (`stuck`) | `blocked` except `quota_wait` - what somebody must push (its restarts and their display are HOT-51's, #371) | no_agent |
+| "Pausiert" (`paused`) | `blocked/quota_wait`: it waits for model quota and continues by itself | no_agent |
+| "Ergebnis liegt vor" (`result`) | `done/idle` (and every later `done` reason except `closed` and `unstarted`): the agent ended its turn and nobody booked the task done | no_agent |
+| "Kein Agent gestartet" (`todo`) | `done/unstarted` (new reason: a task that never had a main session, a captured task nobody started; `attention.recheck` re-derives the records of before once) | no_agent |
+| "Läuft" (`working`) | `working` | working |
+| "Fertig" | `done/closed`: not open; "Heute fertig" counts the tasks closed since local midnight | - |
+
+- The summary counts each situation (`open_answer` … `open_result`, `open_todo`, `open_working`) and `closed_since`; the attention
+  list and the task lists take `situation`, the task counters answer `by_situation`; `task overview` names the
+  situations of every organization.
+- **"Heute fertig" counts every booking** (point 4): inside the category `done` a change of reason (`idle` to `closed`)
+  restarts the record's `since`, so a task that lay idle and is then closed - by a person, the system or its agent -
+  counts as finished at its close. The tile counts only closed tasks (`closed_since`), so a task is never both open and
+  "Heute fertig".
+- No migration: the attention reason is a free code (`task_attention.reason`, format check only) and the closed list
+  of reasons lives in `contracts/enums/attention.json`.
+
+## Consequences
+
+- The tile "Kein Agent" loses the tasks whose work is done; they count as done ("Heute fertig") once booked.
+- A task without a pull request of its own (a review, a research) is not booked by this rule; its agent books it
+  (stage 2).
+- A pull request opened by another device or linked by a person by its address does not count for the rule.
+- A task without a pull request of its own is booked by its agent (section 3) or a person; until then it stands under
+  "Ergebnis liegt vor" (or "Kein Agent gestartet" when no agent ever worked on it), never under "Steckt fest".
+- An old address or bookmark of a former tile opens the tile that holds its tasks now (`no_agent` → "Steckt fest",
+  `waiting` → "Wartet auf Antwort").
+- An older web client reads the new reason `merge` with the generic text of `needs_decision` and keeps its three
+  numbers (the hub still answers `open_waiting`, `open_no_agent` and `open_working`).

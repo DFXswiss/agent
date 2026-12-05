@@ -7,14 +7,14 @@
     "wg_write": "author has write access to the workgroup",
     "device_assigned_wg": "author device is assigned to the workgroup",
     "device_assigned_wg_session": "author device is assigned to the workgroup and the session runs on it",
+    "local_session_starter": "author (an agent: its user) has write access to the workgroup and started the header's local session",
     "wg_release": "author is an admin of the org or has write access to the workgroup, which is not archived"
   },
   "notify_allowed": [
     "whiteboard.entry"
   ],
   "size_limits": {
-    "default_ct_bytes": 262144,
-    "session.terminal": 65536
+    "default_ct_bytes": 262144
   },
   "kinds": [
     {
@@ -181,6 +181,34 @@
       }
     },
     {
+      "kind": "rules.org",
+      "scope": "org",
+      "authors": [
+        "user"
+      ],
+      "right": "org_admin",
+      "header": {
+        "wg": "empty",
+        "task": "empty",
+        "session": "empty",
+        "ref": "empty"
+      }
+    },
+    {
+      "kind": "rules.workgroup",
+      "scope": "wg",
+      "authors": [
+        "user"
+      ],
+      "right": "wg_write",
+      "header": {
+        "wg": "scope_id",
+        "task": "empty",
+        "session": "empty",
+        "ref": "empty"
+      }
+    },
+    {
       "kind": "support.info",
       "scope": "wg",
       "authors": [
@@ -222,7 +250,7 @@
         "session": "empty",
         "ref": "empty"
       },
-      "note": "only as result of the operation task.set_title"
+      "note": "only as result of the operation task.set_title or person.request"
     },
     {
       "kind": "task.agent_name",
@@ -249,6 +277,20 @@
         "wg": "scope_id",
         "task": "set",
         "session": "empty",
+        "ref": "empty"
+      }
+    },
+    {
+      "kind": "session.input",
+      "scope": "wg",
+      "authors": [
+        "user"
+      ],
+      "right": "wg_write",
+      "header": {
+        "wg": "scope_id",
+        "task": "set",
+        "session": "set",
         "ref": "empty"
       }
     },
@@ -305,19 +347,6 @@
       }
     },
     {
-      "kind": "session.terminal",
-      "scope": "wg",
-      "authors": [
-        "device"
-      ],
-      "right": "device_assigned_wg_session",
-      "header": {
-        "wg": "scope_id",
-        "task": "set",
-        "session": "set"
-      }
-    },
-    {
       "kind": "session.status",
       "scope": "wg",
       "authors": [
@@ -342,6 +371,48 @@
         "task": "set",
         "session": "set"
       }
+    },
+    {
+      "kind": "session.output",
+      "scope": "wg",
+      "authors": [
+        "user"
+      ],
+      "right": "local_session_starter",
+      "header": {
+        "wg": "scope_id",
+        "task": "set",
+        "session": "set"
+      },
+      "note": "only for a local session"
+    },
+    {
+      "kind": "session.tool",
+      "scope": "wg",
+      "authors": [
+        "user"
+      ],
+      "right": "local_session_starter",
+      "header": {
+        "wg": "scope_id",
+        "task": "set",
+        "session": "set"
+      },
+      "note": "only for a local session"
+    },
+    {
+      "kind": "session.status",
+      "scope": "wg",
+      "authors": [
+        "user"
+      ],
+      "right": "local_session_starter",
+      "header": {
+        "wg": "scope_id",
+        "task": "set",
+        "session": "set"
+      },
+      "note": "only for a local session"
     },
     {
       "kind": "operation.params",
@@ -433,6 +504,19 @@
     },
     {
       "kind": "browser.state",
+      "scope": "wg",
+      "authors": [
+        "device"
+      ],
+      "right": "device_assigned_wg_session",
+      "header": {
+        "wg": "scope_id",
+        "task": "set",
+        "session": "set"
+      }
+    },
+    {
+      "kind": "mac.state",
       "scope": "wg",
       "authors": [
         "device"

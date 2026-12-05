@@ -195,6 +195,7 @@ def test_a_journal_failure_of_the_operation_request(monkeypatch: pytest.MonkeyPa
         pending=SimpleNamespace(create=create),
     )
     monkeypatch.setattr(control_hooks, "session_depth", lambda context, session_id: 0)
+    monkeypatch.setattr(control_hooks, "session_profile", lambda context, session_id: None)
     with pytest.raises(JournalError) as error:
         control_hooks.pre_tool_use(
             cast(ControlContext, context),

@@ -90,6 +90,22 @@ function renderAlone(item: typeof testItem, body: unknown) {
 }
 
 describe('chat item test.run', () => {
+  it('shows the size the run got and why (ADR-390), and nothing without it', () => {
+    const resources = {
+      declared: { cpus: 8, memory_mib: 16384, disk_gib: null, sources: ['pyproject.toml:1'] },
+      size: 'large',
+      reason: 'declared',
+      message: 'Resource declaration pyproject.toml:1: cpus=8 memory=16GiB - large 8 CPU / 16 GiB.',
+    };
+    const { unmount } = renderAlone(testItem, testRun({ resources }));
+    expect(screen.getByTestId('chat.workvm.resources').textContent).toBe(
+      'Declared in pyproject.toml:1 (8 CPU, 16 GiB RAM) – Large',
+    );
+    unmount();
+    renderAlone(testItem, testRun());
+    expect(screen.queryByTestId('chat.workvm.resources')).toBeNull();
+  });
+
   it.each([
     ['running', null, 'Running', 'false'],
     ['passed', 0, 'Passed', 'false'],
@@ -282,6 +298,12 @@ describe('workvm items with logs', () => {
     [vm({ state: 'starting', implicit: true }), 'Work VM starting', false],
     [vm({ state: 'stopped', reason: 'session_paused', runtime_ms: 60_000 }), 'Work VM stopped (session paused)', true],
     [vm({ state: 'stopped', runtime_ms: 60_000 }), 'Work VM stopped', true],
+    // ADR-059 addendum 4: an unused VM gave its slot back and starts again on the next use
+    [
+      vm({ state: 'stopped', reason: 'idle', runtime_ms: 60_000 }),
+      'Work VM stopped, unused – starts again when needed',
+      true,
+    ],
     [
       vm({ state: 'deleted', reason: 'credit_exhausted', runtime_ms: 60_000 }),
       'Work VM deleted (credit used up)',

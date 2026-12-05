@@ -38,7 +38,8 @@ RUN_KIND = "workvm.run"
 STATE_KIND = "workvm.state"
 REQUEST_TYPE = "workvm.request"
 RUN_STATES = ("running", "exited", "killed", "timed_out", "lost")
-REASONS = ("released", "idle", "session_ended", "task_closed", "failed", "restart")
+REASONS = ("released", "idle", "session_ended", "task_closed", "failed", "restart", "resized")
+"""`resized`: the VM was replaced by a larger one for a job's resource declaration (ADR-390)."""
 FINAL_STATES = frozenset({"succeeded", "failed", "expired", "duplicate", "denied", "rejected"})
 START_TARGET_MS = 10_000
 MAX_SAFE_INTEGER = 2**53 - 1
@@ -102,9 +103,31 @@ def _log_ref(value: object) -> bool:
 
 
 LOG_REF: Check = _log_ref
+_SOURCE = _pattern(r"[^\x00-\x1f]{1,4190}:[0-9]{1,9}")
+_NEED_SHAPE: Mapping[str, Check] = {
+    "cpus": _integer(1, 256),
+    "memory_mib": _integer(1, 4194304),
+    "disk_gib": _nullable(_integer(1, 65536)),
+    "sources": lambda value: isinstance(value, list) and 1 <= len(value) <= 16 and all(_SOURCE(item) for item in value),
+}
+_RESOURCES_SHAPE: Mapping[str, Check] = {
+    "declared": lambda value: value is None or _matches(value, _NEED_SHAPE),
+    "size": _one_of("standard", "large", "xlarge"),
+    "reason": _one_of("declared", "not_declared", "enlarged"),
+    "message": _pattern(r"[ -~]{1,1024}"),
+}
+
+
+def _resources(value: object) -> bool:
+    """`workvm_resources` of `contracts/ops/objects.json`: the size a job or a test run got and why (ADR-390)."""
+    return _matches(value, _RESOURCES_SHAPE)
+
+
+RESOURCES: Check = _resources
+"""The optional `resources` of a `workvm.run` and a `test.run` body."""
 
 RUN_SHAPE: Mapping[str, Check] = {
-    "workvm_id": _WORKVM_ID,
+    "workvm_id": _pattern(r"(wvm|mac)-[0-9a-f]{8}"),  # a command on a dedicated Mac names its mac_id (ADR-325)
     "job_id": _pattern(r"j-[0-9a-f]{12}"),
     "kind": _one_of("exec", "browse"),
     "command": _text(4096),
@@ -117,9 +140,15 @@ RUN_SHAPE: Mapping[str, Check] = {
     "output_bytes": _COUNT,
 }
 
+VM_STATES = ("created", "deleted", "starting", "stopped")
+"""The states of `body_workvm_state` (contracts/events/objects.json)."""
+COUNTED_STATES = ("created", "deleted")
+"""The states the work VM panel reads: a VM is up from `created` until its `deleted` (the runtime reads every state,
+`workvm_runtime`)."""
+
 STATE_SHAPE: Mapping[str, Check] = {
     "workvm_id": _WORKVM_ID,
-    "state": _one_of("created", "deleted"),
+    "state": _one_of(*VM_STATES),
     "scope": _one_of("task", "session"),
     "size": _one_of("standard", "large", "xlarge"),
     "cpus": _integer(1, 64),
@@ -137,15 +166,26 @@ def _matches(body: object, shape: Mapping[str, Check]) -> bool:
     return isinstance(body, dict) and set(body) == set(shape) and all(shape[key](body[key]) for key in shape)
 
 
+def optional(body: object, shape: Mapping[str, Check], extra: Mapping[str, Check]) -> Mapping[str, Check]:
+    """`shape` with each optional field of `extra` that `body` holds."""
+    present = {key: check for key, check in extra.items() if isinstance(body, dict) and key in body}
+    return {**shape, **present}
+
+
 def parse_run(body: object) -> dict[str, Any] | None:
-    """A `workvm.run` body, or None when it does not follow the contract (`log` is optional)."""
-    shape = {**RUN_SHAPE, "log": LOG_REF} if isinstance(body, dict) and "log" in body else RUN_SHAPE
+    """A `workvm.run` body, or None when it does not follow the contract (`log` and `resources` are optional)."""
+    shape = optional(body, RUN_SHAPE, {"log": LOG_REF, "resources": RESOURCES})
     return cast(dict[str, Any], body) if _matches(body, shape) else None
 
 
+STATE_OPTIONAL: Mapping[str, Check] = {"requested_at": _time}
+"""The optional fields of a `workvm.state` body: when the request that obtained the VM came (ADR-477 section 6)."""
+
+
 def parse_state(body: object) -> dict[str, Any] | None:
-    """A `workvm.state` body, or None when it does not follow the contract."""
-    return cast(dict[str, Any], body) if _matches(body, STATE_SHAPE) else None
+    """A `workvm.state` body, or None when it does not follow the contract (`requested_at` is optional)."""
+    shape = optional(body, STATE_SHAPE, STATE_OPTIONAL)
+    return cast(dict[str, Any], body) if _matches(body, shape) else None
 
 
 def output_truncated(run: Mapping[str, Any]) -> bool:
@@ -182,13 +222,28 @@ def _by_vm(states: Iterable[Mapping[str, Any]]) -> dict[str, Mapping[str, Any]]:
     return found
 
 
+ENDED_STATES = ("deleted", "stopped")
+"""The states that end a VM's running time: their `runtime_ms` counts."""
+
+
+def _current(states: Iterable[Mapping[str, Any]]) -> dict[str, Mapping[str, Any]]:
+    """Per work VM its newest state (in log order); a `deleted` state stays, nothing follows it."""
+    found: dict[str, Mapping[str, Any]] = {}
+    for state in states:
+        if state["workvm_id"] not in found or found[state["workvm_id"]]["state"] != "deleted":
+            found[state["workvm_id"]] = state
+    return found
+
+
 def workvm_runtime(states: Iterable[Mapping[str, Any]], now: int) -> dict[str, Any]:
-    """The summed runtime (ms) of the work VMs of `states`, their number and whether one still runs."""
+    """The summed runtime (ms) of the work VMs of `states` (in log order), their number and whether one still runs - as
+    the web's `workvmRuntime`: per VM its current state other than `starting`; a `deleted` or `stopped` one counts its
+    `runtime_ms`, a `created` one the time since its `started_at`."""
     total = 0
     running = False
-    vms = _by_vm(states)
+    vms = _current(state for state in states if state["state"] != "starting")
     for state in vms.values():
-        if state["state"] == "deleted":
+        if state["state"] in ENDED_STATES:
             total += int(state["runtime_ms"])
         else:
             running = True
@@ -275,7 +330,10 @@ def session_workvm(account: Account, session: str) -> dict[str, Any]:
     of_task = [state for _session, state in states]
     of_session = [state for state in of_task if state["workvm_id"] in own]
     now = now_ms()
-    panel = workvm_panel(of_session, _requests(account, task, session), now)
+    # the panel reads the created and deleted states; the runtime every state, as the web's `workvmRuntime`
+    panel = workvm_panel(
+        [state for state in of_session if state["state"] in COUNTED_STATES], _requests(account, task, session), now
+    )
     task_runtime = workvm_runtime(of_task, now)
     ordered = sorted(enumerate(runs.values()), key=lambda pair: (-_ms(pair[1]["started_at"]), pair[0]))
     return {

@@ -1,13 +1,13 @@
 """Taking over the screen of a sandbox by VNC when a process needs a human (ADR-106; rule E-39 of the client: "ich
 will keinen link, ich will dass du alles erledigst und wenn ich eingreifen muss dann gibst du mir kurz vnc").
 
-`agent-platform vnc (--login REQUEST | --session ID | --task ID) [--wait S]`:
+`agent-platform vnc (--login REQUEST | --session ID | --task ID | --mac SESSION) [--wait S]`:
 
 1. Only the user's own identity opens a screen (`invalid_argument` `human_only` for an agent without it): a check for
    humans is answered by the person, never by a model. The device and the hub check it again.
 2. The target: `--login` the `claude.login` request whose check for humans waits (its device), `--session` the
    session whose platform browser is open (the session's device), `--task` the newest open platform browser of the
-   task's sessions.
+   task's sessions, `--mac` the dedicated Mac a session works on (the session's device, ADR-325 section 4).
 3. The tool sends `vnc.open {kind, id}` (sealed to the device, slot = the target) and waits up to `--wait` seconds for
    `{step: "vnc", key, password}`; a failure is `device_request_failed` with its code (`no_screen`, `forbidden`, ...).
 4. It listens on `127.0.0.1` only (a free port) and opens the viewer itself, no link to click: on macOS the built-in
@@ -54,10 +54,11 @@ PAIRED = '{"type":"paired"}'
 Opener = Callable[[int, str], str | None]
 
 
-def human_only(account: Account) -> None:
-    """Only the user's own identity takes over a screen (module docstring point 1)."""
+def human_only(account: Account, reason: str = "human_only") -> None:
+    """Only the user's own identity takes over a screen (module docstring point 1); another command that only the
+    user's own identity may run names its own `reason`."""
     if account.identity is None:
-        raise PlatformError("invalid_argument", reason="human_only")
+        raise PlatformError("invalid_argument", reason=reason)
 
 
 def open_viewer(port: int, password: str, *, platform: str = sys.platform) -> str | None:
@@ -93,6 +94,40 @@ async def bridge(
 ) -> str:
     """Listen on the loopback, open the viewer and join its connection with the tunnel; why it ended locally:
     `not_opened` (no viewer connected in time), `unpaired` (the device did not join), or the end of `splice`."""
+
+    def started(port: int) -> None:
+        _tell(port, password, opener(port, password))
+
+    reason, _granted = await join(
+        url,
+        headers,
+        Tunnel(key, request_id, CLIENT),
+        started,
+        lambda message: "paired" if message == PAIRED else None,
+        connect=connect,
+        accept_seconds=accept_seconds,
+        pair_seconds=pair_seconds,
+    )
+    return reason
+
+
+async def join(
+    url: str,
+    headers: Mapping[str, str],
+    tunnel: Tunnel,
+    started: Callable[[int], object],
+    accept: Callable[[object], str | None],
+    *,
+    mismatch: str = "unpaired",
+    connect: Connect = websocket_connect,
+    accept_seconds: float = ACCEPT_SECONDS,
+    pair_seconds: float = PAIR_SECONDS,
+) -> tuple[str, str | None]:
+    """The local end of a device tunnel (the VNC viewer here, the person's `ssh` in `agent_platform.terminal`): listen
+    on the loopback, name the port (`started`), take its first connection only and join it with the hub's tunnel once
+    `accept` takes the hub's pairing message. Why it ended locally and what `accept` named: `not_opened` (nothing
+    connected in time), `unpaired` (no pairing in time), `mismatch` (a pairing `accept` refuses) or the end of
+    `splice`."""
     accepted: asyncio.Queue[tuple[asyncio.StreamReader, asyncio.StreamWriter]] = asyncio.Queue()
     taken: list[bool] = []
 
@@ -100,27 +135,27 @@ async def bridge(
         if accepted.empty() and not taken:
             accepted.put_nowait((reader, writer))
             return
-        await close_writer(writer)  # one viewer per connection
+        await close_writer(writer)  # one local connection per tunnel
 
     server = await asyncio.start_server(arrive, HOST, 0)
-    port = int(server.sockets[0].getsockname()[1])
-    _tell(port, password, opener(port, password))
+    started(int(server.sockets[0].getsockname()[1]))
     try:
         reader, writer = await asyncio.wait_for(accepted.get(), accept_seconds)
     except TimeoutError:
-        return "not_opened"
+        return "not_opened", None
     finally:
         server.close()
     taken.append(True)
     try:
         async with connect(url, dict(headers)) as socket:
             try:
-                paired = await asyncio.wait_for(socket.recv(), pair_seconds)
+                message = await asyncio.wait_for(socket.recv(), pair_seconds)
             except TimeoutError:
-                return "unpaired"
-            if paired != PAIRED:
-                return "unpaired"
-            return await splice(reader, writer, socket, Tunnel(key, request_id, CLIENT))
+                return "unpaired", None
+            granted = accept(message)
+            if granted is None:
+                return mismatch, None
+            return await splice(reader, writer, socket, tunnel), granted
     finally:
         await close_writer(writer)
 
@@ -178,12 +213,15 @@ def _open_browser_session(account: Account, task: str) -> str:
 
 def target_of(account: Account, args: Any) -> tuple[str, str, str]:
     """`(kind, id, device)` of the options (module docstring point 2)."""
-    given = [name for name in ("login", "session", "task") if getattr(args, name) is not None]
+    given = [name for name in ("login", "session", "task", "mac") if getattr(args, name, None) is not None]
     if len(given) != 1:
         raise PlatformError("invalid_argument", reason="vnc_target")
     if args.login is not None:
         prepared = resume(account, args.login, ("claude.login",))
         return "login", str(prepared["id"]), str(prepared["device"])
+    if getattr(args, "mac", None) is not None:
+        session = uuid_argument(args.mac)
+        return "mac", session, _session_device(account, session)
     session = uuid_argument(args.session) if args.session is not None else _open_browser_session(account, args.task)
     return "session", session, _session_device(account, session)
 
@@ -215,4 +253,5 @@ def register(tree: Tree) -> None:
     sub.add_argument("--login", help="the claude.login request whose check for humans waits")
     sub.add_argument("--session", help="the session whose platform browser is open")
     sub.add_argument("--task", help="the newest open platform browser of this task's sessions")
+    sub.add_argument("--mac", help="a session whose dedicated Mac's screen to take over (ADR-325)")
     sub.add_argument("--wait", type=int, default=DEFAULT_WAIT_S, help="seconds to wait for the device (1-600)")

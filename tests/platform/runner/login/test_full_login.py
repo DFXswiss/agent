@@ -49,10 +49,20 @@ def store(config: Path, oauth: Any = None, *, account: Any = None, raw: bytes | 
         (config / full_login.ACCOUNT_FILE).write_text(json.dumps(account))
 
 
-def test_the_refusing_security_comes_first_and_refuses(tmp_path: Path) -> None:
+def test_the_private_security_comes_first_and_reports_not_found_or_refuses(tmp_path: Path) -> None:
     script = write_security(tmp_path)
     assert script.stat().st_mode & 0o777 == 0o700
-    assert subprocess.run([str(script), "add-generic-password", "-s", "x"], check=False).returncode == 1
+    for arguments, expected in (
+        (["find-generic-password", "-s", "x", "-w"], 44),
+        (["delete-generic-password", "-s", "x"], 44),
+        (["add-generic-password", "-s", "x", "-X", "00"], 1),
+        (["-i"], 1),
+        ([], 1),
+    ):
+        done = subprocess.run([str(script), *arguments], input=b"placeholder\n", capture_output=True, check=False)
+        assert done.returncode == expected
+        assert done.stdout == done.stderr == b""
+    assert list(tmp_path.iterdir()) == [script]
     env = login_env(tmp_path, "/opt/claude/bin/claude", tmp_path)
     assert env["PATH"].split(os.pathsep)[:2] == [str(tmp_path), "/opt/claude/bin"]
     assert login_env(tmp_path, "/opt/claude/bin/claude")["PATH"].split(os.pathsep)[0] == "/opt/claude/bin"
@@ -146,6 +156,24 @@ def test_an_unknown_address_and_plan_are_left_out(tmp_path: Path, account: Any) 
     found = read_login(tmp_path)
     assert (found.email, found.subscription_type, found.rate_limit_tier) == (None, None, None)
     assert set(found.body()) == {"token", "refresh_token", "expires_at", "scopes", "email", "kind"}
+
+
+def test_a_login_for_another_address_than_the_automation_signed_in_with_is_refused(tmp_path: Path) -> None:
+    store(tmp_path, account={"oauthAccount": {"emailAddress": "other@example.com"}})
+    with pytest.raises(LoginUnusable) as refused:
+        read_login(tmp_path, "team@example.com")
+    assert refused.value.code == "token_invalid"
+    # the same address in another case is the account signed in with
+    assert read_login(tmp_path, "Other@Example.com").email == "other@example.com"
+
+
+def test_a_login_without_an_address_is_refused_when_the_automation_signed_in(tmp_path: Path) -> None:
+    store(tmp_path / "silent")
+    with pytest.raises(LoginUnusable) as refused:
+        read_login(tmp_path / "silent", "team@example.com")
+    assert refused.value.code == "token_invalid"
+    # without an address of the automation (a code a person entered) the login stays readable
+    assert read_login(tmp_path / "silent").email is None
 
 
 def test_a_malformed_settings_file_gives_no_address(tmp_path: Path) -> None:

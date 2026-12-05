@@ -22,7 +22,7 @@ import {
 } from '../../../src/core/attention/view';
 import { reasonText } from '../../../src/core/attention/reason-text';
 import { createStore } from '../../../src/core/store';
-import { CATEGORIES, groupPage } from '../../../src/core/store/slices/attention';
+import { CATEGORIES, putSummary } from '../../../src/core/store/slices/attention';
 import { type EventEntry, putEvents } from '../../../src/core/store/slices/events';
 import { putOperations } from '../../../src/core/store/slices/operations';
 import { putTasks, type TaskRow } from '../../../src/core/store/slices/tasks';
@@ -52,7 +52,7 @@ describe('reasons and actions', () => {
   it('name the time a wait for model quota continues (ADR-081 section 5)', () => {
     const options = { locale: 'en' as const, timeZone: 'UTC', now: Date.parse('2026-11-24T08:00:00.000Z') };
     const until = '2026-11-24T14:05:00.000Z';
-    expect(reasonText('working', { reason: 'quota_wait', wait_until: until }, options)).toEqual({
+    expect(reasonText('blocked', { reason: 'quota_wait', wait_until: until }, options)).toEqual({
       key: 'attention.reason.quota_wait.at',
       params: { time: '14:05' },
     });
@@ -60,8 +60,16 @@ describe('reasons and actions', () => {
       key: 'attention.reason.quota_choice.at',
       params: { time: '14:05' },
     });
+    // HOT-52: an operation waits for the GitHub account's quota and goes on by itself at that time
+    expect(reasonText('working', { reason: 'github_wait', wait_until: until }, options)).toEqual({
+      key: 'attention.reason.github_wait.at',
+      params: { time: '14:05' },
+    });
+    expect(reasonText('working', { reason: 'github_wait', wait_until: null }, options).key).toBe(
+      'attention.reason.github_wait',
+    );
     // without a time, without the field, another reason, or a timed reason in the wrong category
-    expect(reasonText('working', { reason: 'quota_wait', wait_until: null }, options)).toEqual({
+    expect(reasonText('blocked', { reason: 'quota_wait', wait_until: null }, options)).toEqual({
       key: 'attention.reason.quota_wait',
       params: {},
     });
@@ -69,8 +77,8 @@ describe('reasons and actions', () => {
     expect(reasonText('working', { reason: 'working', wait_until: until }, options).key).toBe(
       'attention.reason.working',
     );
-    expect(reasonText('blocked', { reason: 'quota_wait', wait_until: until }, options)).toEqual({
-      key: 'attention.generic.blocked',
+    expect(reasonText('working', { reason: 'quota_wait', wait_until: until }, options)).toEqual({
+      key: 'attention.generic.working',
       params: {},
     });
   });
@@ -83,7 +91,7 @@ describe('reasons and actions', () => {
     expect(action('needs_decision', 'device_missing')).toBe('assign');
     expect(action('needs_decision', 'credit_empty')).toBe('continue');
     expect(action('needs_decision', 'quota_choice')).toBe('consent');
-    expect(action('working', 'quota_wait')).toBeNull();
+    expect(action('blocked', 'quota_wait')).toBeNull(); // it continues by itself: nothing to do
     expect(action('needs_decision', 'later')).toBeNull();
     expect(action('blocked', 'model_access_missing')).toBe('model');
     for (const reason of ['session_failed', 'guest_error', 'device_unreachable', 'no_capacity'])
@@ -247,20 +255,34 @@ describe('selectors', () => {
     expect(select(store.getState())).toBe(rows);
   });
 
-  it('know an org without any entry once every group answered', () => {
+  it('know an org without any task once its counters count none open and none finished today', () => {
     const store = createStore();
     const empty = selectNoTask('o');
     expect(empty(store.getState())).toBe(false);
-    for (const category of CATEGORIES)
-      groupPage(store, { org: 'o', category, rows: [], nextBefore: null, first: true });
+    const none = {
+      needs_decision: 0,
+      needs_decision_mine: 0,
+      blocked: 0,
+      working: 0,
+      done_since: 0,
+      open_working: 0,
+      open_waiting: 0,
+      open_no_agent: 0,
+      closed_since: 0,
+      open_answer: 0,
+      open_person: 0,
+      open_merge: 0,
+      open_decision: 0,
+      open_stuck: 0,
+      open_paused: 0,
+      open_result: 0,
+      open_todo: 0,
+    };
+    putSummary(store, 'o', none);
     expect(empty(store.getState())).toBe(true);
-    groupPage(store, {
-      org: 'o',
-      category: 'done',
-      rows: [record('a', { category: 'done' })],
-      nextBefore: null,
-      first: true,
-    });
-    expect(empty(store.getState())).toBe(false);
+    for (const field of ['open_working', 'open_waiting', 'open_no_agent', 'done_since'] as const) {
+      putSummary(store, 'o', { ...none, [field]: 1 });
+      expect(empty(store.getState())).toBe(false);
+    }
   });
 });

@@ -98,7 +98,8 @@ describe('prepareOrg', () => {
         JSON.parse(new TextDecoder().decode(await openEvent(key, event, registration.identity.sigPublic()))),
       ),
     );
-    expect(texts).toEqual([{ name: 'Acme AG' }, { name: 'Standard' }, { display_name: 'Ada' }]);
+    // the default workgroup is named like the org in every locale
+    expect(texts).toEqual([{ name: 'Acme AG' }, { name: 'Acme AG' }, { display_name: 'Ada' }]);
   });
 
   it('refuses empty or long org names', async () => {

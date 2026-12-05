@@ -311,7 +311,7 @@ def test_the_continuation_after_a_credit_acts_for_the_person_of_the_interrupted_
         op = await continued_request(pk.kit.session_env, await pk.vm(), sid, prompt_id)
         assert op.actor_id == BOB
         assert continued_audits(await env.audits()) == [
-            {"cause": "credit", "prompt_id": prompt_id, "triggered_by": BOB}
+            {"cause": "credit", "continuation_id": prompt_id, "triggered_by": BOB}
         ]
         assert any(f"credit_continued session_id={sid} acting={BOB}" in line for line in pk.lines)
         await env.sync.pusher.drain()  # the contract-checking hub takes the audit
@@ -330,7 +330,7 @@ def test_a_continued_turn_without_a_person_stays_without_one(rig: Rig) -> None:
         op = await continued_request(pk.kit.session_env, await pk.vm(), sid, prompt_id)
         assert op.actor_id is None
         assert continued_audits(await env.audits()) == [
-            {"cause": "credit", "prompt_id": prompt_id, "triggered_by": None}
+            {"cause": "credit", "continuation_id": prompt_id, "triggered_by": None}
         ]
         assert any(f"credit_continued session_id={sid} acting=-" in line for line in pk.lines)
         await env.sync.pusher.drain()

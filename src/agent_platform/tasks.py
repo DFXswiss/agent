@@ -43,13 +43,22 @@ both. Older hubs send neither field, and a malformed value counts as missing.
 The queue (ADR-083 section 3; twin of `web/src/core/chat/queue.ts`): `task queue` lists the task's prompts not yet
 delivered to a live main session in event order (`GET /v1/tasks/{task}/queue`) - position, prompt event, author,
 whether the hub received it from the author's agent (`via_agent`), holding session and device, state (`waiting`,
-`waiting_for_device`, `withdrawing`) - and the task's withdrawals with their outcome (`withdrawn`, `withdrawing`,
-`too_late`). `task prompt --cancel EVENT` withdraws one's own waiting prompt
+`waiting_for_device`, `withdrawing`) and `undelivered` (null, or `{since, reason, text}` for a prompt the hub marks as
+still not delivered after its fixed period, with the reason as a sentence) - and the task's withdrawals with their
+outcome (`withdrawn`, `withdrawing`, `too_late`). `task prompt --cancel EVENT` withdraws one's own waiting prompt
 (`POST /v1/tasks/{task}/prompts/{event}/withdraw`): `withdrawn` at once, or `withdrawing` until the session's device
 decides; a device that cannot decide yet is `peer_outdated`.
 
 KOR-52 (ADR-095): the task rows of `task list` and `task show` carry the main agent as people see it (`agent`:
 `<name> #<number>`, with `number` and `name_source`; `agentnames`).
+
+KOR-75 (ADR-098 section 3): `task create --mode NAME` (repeatable) chooses working modes with the task (`modes` of
+`POST /v1/tasks`; a refusal as `modes.refusal`), and `task show` lists the modes that are on (`modes`, `modes_line`;
+`modes.view`).
+
+The web's tab "Details" (06-web.md section 5.2b): `task show` names the state of the task's agent (`agent_state`:
+`working`, `waiting`, `no_agent`, `closed`, `unknown`; from the `attention` record of `GET /v1/tasks/{task}`,
+`agent_state()`) and its `last_change` (the later of the last activity and the last state change).
 
 KOR-77 (ADR-107, E-41): the rows carry the ticket fields (`status`, `urgency`, `assignee_id`, `topic_id` and the
 topic's name; `task show` also the sealed `description`, `github_org`, `github_repo`), and `task list` filters by them
@@ -62,16 +71,19 @@ import re
 import time
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass
+from datetime import datetime
 from typing import Any, cast
 from urllib.parse import urlencode
 
-from agent_platform import tickets
+from agent_platform import attachments, tickets
 from agent_platform.account import Account, KeyRing
 from agent_platform.agentnames import agent_fields, read_names, task_names
 from agent_platform.diagnose import WAITING, task_next
 from agent_platform.errors import PlatformError
 from agent_platform.eventio import open_item, seal
 from agent_platform.hub import segment
+from agent_platform.modes import mode_names, refusal
+from agent_platform.modes import view as mode_view
 from agent_platform.orgs import VM_ID, device_assign, find_org
 from agent_platform.reader import newest_events, scope_events, scope_pages, scope_seq
 from agent_platform.sessions import runtime_seconds
@@ -188,30 +200,44 @@ def ensure_device(account: Account, org: str, wg: str) -> str | None:
 def task_create(
     account: Account,
     wg: str,
-    text: str,
+    text: str | None,
     device: str | None = None,
     vm: str | None = None,
     *,
     github_identity: str | None = None,
     title: str | None = None,
     analysis: dict[str, str] | None = None,
+    modes: list[str] | None = None,
+    task: str | None = None,
 ) -> dict[str, Any]:
     """A new task with its first prompt in workgroup `wg` (on the chosen device and VM and with the chosen GitHub
-    identity, if any; without a device choice an admin's workgroup without a device gets one first, `ensure_device`).
-    `title` replaces the title derived from the prompt and `analysis` makes it an analysis task (`agent_platform.
-    optimize`, ADR-097 section 1)."""
+    identity and working modes, if any; without a device choice an admin's workgroup without a device gets one first,
+    `ensure_device`). `title` replaces the title derived from the prompt and `analysis` makes it an analysis task
+    (`agent_platform.optimize`, ADR-097 section 1). `task` is the task ID to use (a new one by default), so that a
+    caller can look the task up after a lost answer before it sends it again (`window new`, ADR-484); the hub refuses
+    a second, newly sealed creation under a known ID (`id_conflict`). Without a `text` the main session starts without
+    a first prompt (`start`, KONZEPT E-56: the window, where the person types into Claude Code); `title` names such a
+    task and it is no analysis (`invalid_argument` otherwise)."""
     org = find_org(account, _id(wg))
-    prompt = _prompt(text)
-    fixed = derive_title(prompt) if title is None else title
+    prompt = None if text is None else _prompt(text)
+    if prompt is not None:
+        fixed = derive_title(prompt) if title is None else title
+    elif title is None or analysis is not None:
+        raise PlatformError("invalid_argument")
+    else:
+        fixed = title
     placement = _placement(device, vm)
-    chosen = {} if github_identity is None else {"github_identity": _id(github_identity)}
+    chosen: dict[str, object] = {} if github_identity is None else {"github_identity": _id(github_identity)}
+    if modes:
+        chosen["modes"] = mode_names(modes)
     assigned = ensure_device(account, org, wg) if placement is None else None
-    task = uuid7()
-    events = [
-        _seal(account, (org, wg, task), "task.meta", {"title": fixed}),
-        _seal(account, (org, wg, task), "prompt", {"attachments": [], "text": prompt}),
-    ]
+    task = uuid7() if task is None else _id(task)
+    events = [_seal(account, (org, wg, task), "task.meta", {"title": fixed})]
+    if prompt is not None:
+        events.append(_seal(account, (org, wg, task), "prompt", {"attachments": [], "text": prompt}))
     body: dict[str, object] = {"task_id": task, "wg_id": wg, "events": events, **chosen}
+    if prompt is None:
+        body["start"] = True
     if placement is not None:
         body["placement"] = placement
     if analysis is not None:
@@ -221,7 +247,7 @@ def task_create(
     except PlatformError as error:
         if error.fields.get("hub_error") == "no_device":
             raise PlatformError("no_device") from None
-        raise
+        raise refusal(error) from None
     session = answer.get("session")
     return {
         "org_id": org,
@@ -302,13 +328,71 @@ def waiting_reason(row: dict[str, Any]) -> str | None:
     return reason if isinstance(reason, str) and reason in WAITING else "task_waiting"
 
 
-def task_prompt(account: Account, task: str, text: str) -> dict[str, Any]:
-    """A further prompt to the task's session."""
+OVERVIEW = {"working": "working", "needs_decision": "waiting", "blocked": "no_agent", "done": "no_agent"}
+"""The start page's three groups by attention category (`agent_hub.attention.derive.OVERVIEW`); `done/closed` is in
+none."""
+
+
+def agent_state(row: dict[str, Any], record: object) -> str:
+    """The state of the task's agent as the web's tab "Details" names it (`web/src/core/tasks/details.ts`): `closed`
+    only for a closed task row, else the group of its attention record (`working`, `waiting`, `no_agent`). Without a
+    usable record - none (an older hub), another task's, an unknown category, or a `done/closed` record the reopened
+    row has overtaken - `no_agent` for a task never started and `unknown` otherwise."""
+    if row.get("state") == "closed":
+        return "closed"
+    if isinstance(record, dict) and record.get("task_id") == row.get("task_id"):
+        category, reason = record.get("category"), record.get("reason")
+        if isinstance(category, str) and category in OVERVIEW and not (category == "done" and reason == "closed"):
+            return OVERVIEW[category]
+    return "no_agent" if row.get("main_session_id") is None else "unknown"
+
+
+def last_change(row: dict[str, Any]) -> str | None:
+    """The task's last change: its last activity or its last state change, whichever is later (the tab "Details");
+    a missing or malformed time counts as none."""
+
+    def at(name: str) -> tuple[datetime, str] | None:
+        value = row.get(name)
+        try:
+            return parse_time(value), cast(str, value)
+        except CryptoError:
+            return None
+
+    times = [found for found in (at("last_activity_at"), at("state_at")) if found is not None]
+    return max(times)[1] if times else None
+
+
+def task_prompt(account: Account, task: str, text: str, files: list[str] | None = None) -> dict[str, Any]:
+    """A further prompt to the task's session, with the given files attached (`agent_platform.attachments`). Every
+    file and the prompt are sealed first, so a refusal on this computer leaves nothing at the hub; then the files are
+    uploaded and committed, and only then the prompt names them."""
     row = _task_row(account, task)
     wg = str(row["wg_id"])
-    event = _seal(account, (find_org(account, wg), wg, task), "prompt", {"attachments": [], "text": _prompt(text)})
+    org = find_org(account, wg)
+    prompt = _prompt(text)
+    sealed = attachments.seal(account, org, wg, files) if files else []
+    refs = [ref for ref, _object, _chunks in sealed]
+    event = _seal(account, (org, wg, task), "prompt", {"attachments": refs, "text": prompt})
+    attachments.send(account, wg, sealed)
     answer = account.call("POST", f"/v1/tasks/{segment(task)}/prompts", {"event": event})
-    return {"task_id": task, "scope_seq": answer.get("scope_seq"), "session_id": answer.get("session_id")}
+    found = {"task_id": task, "scope_seq": answer.get("scope_seq"), "session_id": answer.get("session_id")}
+    return {**found, "attachments": [{key: ref[key] for key in ("object", "name", "type", "bytes")} for ref in refs]}
+
+
+def task_attachment(account: Account, task: str, object_id: str, output: str) -> dict[str, Any]:
+    """A file attached to one of the task's prompts (verified with the prompt), written to `output`."""
+    row = _task_row(account, _id(task))
+    wg = str(row["wg_id"])
+    org = find_org(account, wg)
+    prompts, _skipped = _opened(
+        account, (org, wg, task), scope_events(account, wg, {"kinds": "prompt", "task": task}), account.keys(org)
+    )
+    # a verified prompt body names its attachments with checked references (a locked event has no body)
+    refs = [ref for event in prompts for ref in event.get("body", {}).get("attachments", [])]
+    for ref in refs:
+        if ref.get("object") == _id(object_id):
+            return {"task_id": task, **attachments.download(account, (org, wg), ref, output)}
+    raise PlatformError("not_found")
 
 
 QUEUE_FIELDS = ("event_id", "author_id", "via_agent", "state", "scope_seq", "received_at", "session_id", "device_id")
@@ -316,8 +400,29 @@ WITHDRAWAL_FIELDS = ("event_id", "state", "requested_at")
 WITHDRAW_STATES = ("withdrawn", "withdrawing")
 
 
+UNDELIVERED_TEXT = {
+    "device_offline": "the session's device is offline",
+    "session_held": "the session holds its instructions on purpose (a model-quota wait or a credit or budget stop)",
+    "session_working": "another turn of the session is still running",
+    "session_paused": "the session is paused and has not been resumed",
+    "session_starting": "the session is still starting",
+    "not_taken": "the session waits for input, but its device has not delivered the instruction",
+    "session_ending": "the session is stopping; the next session of the task takes the instruction",
+}
+
+
 def _objects(value: object) -> list[dict[str, Any]]:
     return [row for row in value if isinstance(row, dict)] if isinstance(value, list) else []
+
+
+def undelivered(value: object) -> dict[str, str] | None:
+    """The `undelivered` mark of a queued prompt with its reason as a sentence; None when absent or malformed."""
+    if not isinstance(value, dict):
+        return None
+    since, reason = value.get("since"), value.get("reason")
+    if not isinstance(since, str) or reason not in UNDELIVERED_TEXT:
+        return None
+    return {"since": since, "reason": reason, "text": f"Not delivered since {since}: {UNDELIVERED_TEXT[reason]}."}
 
 
 def task_queue(account: Account, task: str) -> dict[str, Any]:
@@ -326,7 +431,11 @@ def task_queue(account: Account, task: str) -> dict[str, Any]:
     if not isinstance(answer.get("prompts"), list):
         raise PlatformError("hub_refused", reason="response_invalid")
     prompts = [
-        {"position": position, **{key: row.get(key) for key in QUEUE_FIELDS}}
+        {
+            "position": position,
+            **{key: row.get(key) for key in QUEUE_FIELDS},
+            "undelivered": undelivered(row.get("undelivered")),
+        }
         for position, row in enumerate(_objects(answer["prompts"]), start=1)
     ]
     withdrawals = [{key: row.get(key) for key in WITHDRAWAL_FIELDS} for row in _objects(answer.get("withdrawals"))]
@@ -403,8 +512,11 @@ def task_show(account: Account, task: str, limit: int | None = None, before: int
         "placement": row.get("placement"),
         "main_session": main_session(answer),
         "device_failure": device_failure(_main_row(answer)),
+        "agent_state": agent_state(row, answer.get("attention")),
+        "last_change": last_change(row),
         "waiting": waiting_reason(row),
         "next": task_next(row),
+        **mode_view(account, org, row),
         "title": titles[-1] if titles else None,
         "events": annotate(account, (org, wg, task), chat, metas),
         "next_before": tail.next_before,

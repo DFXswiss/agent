@@ -17,9 +17,11 @@ test('lists the tasks newest first with title, state, owner and activity, filter
   await page.getByTestId('shell.nav.home').click();
   await sendPrompt(page, 'Second question');
   await page.getByTestId('shell.nav.home').click();
+  // "Finished today" of the start page links the default workgroup's task list
+  await page.getByTestId('overview.count.done').click();
   await page.getByTestId('home.all-tasks').click();
   await expect(page).toHaveURL(new RegExp(`/o/${user.org}/w/[0-9a-f-]{36}$`));
-  await expect(page.getByTestId('tasks.title')).toHaveText('Default');
+  await expect(page.getByTestId('tasks.title')).toHaveText('Privat Ada Lovelace');
   await expect(page.getByTestId('composer')).toBeVisible();
   const rows = page.getByTestId('tasks.row');
   // newest activity first (KOR-32): the working session of the first task may still report activity after the second
@@ -28,7 +30,7 @@ test('lists the tasks newest first with title, state, owner and activity, filter
   const firstRow = rows.filter({ hasText: 'First question' });
   const secondRow = rows.filter({ hasText: 'Second question' });
   await expect(secondRow.getByTestId('tasks.row.state')).toHaveText('Starting');
-  await expect(firstRow.getByTestId('tasks.row.state')).toHaveText('Working');
+  await expect(firstRow.getByTestId('tasks.row.state')).toHaveText('Agent is working');
   await expect(rows.getByTestId('tasks.row.owner')).toHaveText(['Ada Lovelace', 'Ada Lovelace']);
   await expect(secondRow.getByTestId('tasks.row.activity')).toHaveText(/^\d{2}:\d{2}:\d{2}\.\d{3}$/);
   await page.getByTestId('tasks.filter').selectOption('working');

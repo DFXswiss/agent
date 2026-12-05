@@ -10,6 +10,7 @@
 // per log change; a member's workgroup chips show the first `CHIP_LIMIT` and "N more – show".
 import { useMemo, useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
+import { APP_START } from '../login/StartRedirect';
 import { type Planner, submitBatch, type SubmitProgress } from '../../../core/org/batch';
 import {
   type Access,
@@ -37,6 +38,7 @@ import { InviteSection } from './InviteSection';
 import { NameDialog } from './NameDialog';
 import { givenBy } from '../../names/names';
 import { MAX_ROWS, PAGE, sameValue } from './lists';
+import '../../../core/i18n/lazy/names';
 
 /** The dialog that is open, with what it acts on. */
 export type Open =
@@ -379,7 +381,7 @@ export function MembersScreen() {
           run={run(leavePlan())}
           onDone={() => {
             close();
-            void app.loadMe().finally(() => navigate('/'));
+            void app.loadMe().finally(() => navigate(APP_START));
           }}
           onClose={close}
         >

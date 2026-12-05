@@ -36,7 +36,7 @@ field says USD.
   `factors` (0 ≤ f ≤ 100) turn them into the customer price per DFX access kind. Thinking tokens are part of
   `output_tokens` and have no own price. A model without entry uses `default`.
 - Runtime prices are USD per VM hour (≥ 0, at most 1000) per size; `session` is the workgroup VM, `standard`, `large`,
-  `xlarge` the work VM sizes; an unknown size uses `default`.
+  `xlarge` the work VM sizes, `mac` the hour of a dedicated Mac (ADR-325); an unknown size uses `default`.
 - Unknown keys are refused (`price_list_invalid`), so a typo never silently prices 0.
 - Token charge = round_half_even(Σ count_k × price_k × factor) micro-USD (USD per Mtok = micro-USD per token).
   Runtime charge = round_half_even(runtime_ms × per_hour / 3.6) micro-USD.
@@ -73,6 +73,9 @@ has no account).
   a run VM go to their session. A stopped VM (paused session) costs nothing. Without credit no new work or run VM
   starts, running runs end `cancelled` and running work VMs are stopped (13-work-vm.md §7). Granularity of the meter
   as for session VMs: a VM is counted from the first tick that sees it until the last (at most 5 s at each end).
+- Dedicated Macs (ADR-325, 17-dedicated-mac.md §9): `mac/billing_vms.py:VMS` gives every assigned Mac to the meter as
+  `vm_kind` `mac`, size `mac`, from its assignment to its release; a task Mac is split like a task VM, a session Mac
+  goes to its session. The erase of a box afterwards is device overhead and not billed.
 - Browser VMs (KOR-44, ADR-085 §2): a browser VM (scope `browser`) is billed like a run VM – `vm_kind` `work`, size
   `standard`, to its session – through the same extension point; without credit no browser opens and an open one is
   closed (`credit_exhausted`).
@@ -80,6 +83,9 @@ has no account).
   to − from` (ms) and `runtime_ms ≤ 3 600 000`, `to` at most 300 s after the receive time. Scope: a session of an
   org the device serves (`403 forbidden` otherwise, `404 not_found` for an unknown session). Charged only when the
   pushing device is a platform device. The runner sends it only to a hub whose device state has `billing.api`.
+  From `billing.api` 2 (ADR-477 §7) the item carries the VM's `cpus`, `memory_mib` and `disk_gib` (none for a Mac),
+  the meter runs on every device kind also while no price list is in force, and the hub records every item's reserved
+  capacity in `reservation_counter` for the USD equivalent at market prices; the charge stays as above.
 - The runner sends the new `usage` fields only to a hub whose device state has `billing.api` (older hubs refuse
   unknown fields). The hub reads `access_origin` only from platform devices; `operator` and `platform` are charged with the factor of
   that name, `own` is free.
@@ -161,16 +167,21 @@ sessions on own access there are never touched.
 
 ## 9. Web
 - Header item: balance (`$12.34`), red with "Credit used up" when exhausted; hidden when billing is inactive.
-- Settings section "Credit and usage" (USD only) (org): balance, exhausted notice ("Paid resources are paused until the operator
+- Settings section "Credit and usage" (USD only) (org): balance, exhausted notice ("Paid resources are paused until DFX
   adds credit. Own devices with own model access keep working."), price list in force (per Mtok after factor, per VM
   hour), history of credits (the newest 100, with a note when older entries exist), consumption per day and per workgroup. No top-up control.
+  For an admin also the market prices of the USD equivalent (ADR-477 §7, `GET /v1/orgs/{org}/market-prices`): every
+  price with its source (provider, product, region, a link to the provider's price list), the day it was read, its
+  valid-from, "(in force)" for the current one, and the resources without a price; nothing for anyone else. The
+  section's "Reload" reads them again; a failed re-read keeps the list shown.
 - Task view: charges per session (tokens, runtime) and total (the sessions are a windowed list `task.charges`, ADR-086
   section 1, newest first, read page by page with "Load more"); a provider-key share without a session is visible in
   the organization's consumption only.
 - Settings section "Model access" (user): "Use DFX access when my own subscription is used up" (default off) and
-  "… when the operator's subscriptions are used up" (default on), ADR-081 §1; the card `quota_choice` asks per task.
+  "… when the organization's subscriptions are used up" (default on), ADR-081 §1; the card `quota_choice` asks per
+  task.
 - Reason text `credit_exhausted` for tasks waiting and sessions suspended; the person sees that credit has been
-  requested from the operator (ADR-079).
+  requested from DFX (ADR-079).
 
 ## 10. Books: CHF equivalent (owner's decisions 18 and 19, ADR-062 §9)
 - `hub.fx_rate` [AO]: `n` PK, `day`, `chf_per_usd_e8` (CHF per USD × 10^8, > 0), `source`, `set_at`, `actor`

@@ -97,5 +97,10 @@
   "fact.url": "Page",
   "fact.ready_ms": "VM ready after (ms)",
   "fact.actions": "Actions",
-  "fact.reason": "Reason"
+  "fact.reason": "Reason",
+  "type.mac.request": "Request dedicated Mac",
+  "type.mac.release": "Release dedicated Mac",
+  "fact.mac": "Dedicated Mac",
+  "fact.box": "Mac",
+  "fact.until": "Reserved until"
 }

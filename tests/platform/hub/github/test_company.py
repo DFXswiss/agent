@@ -66,7 +66,11 @@ def test_members_see_company_records_and_strangers_do_not(studio: Studio) -> Non
         listed = member.browser.get("/v1/me/github-identities").json()["identities"]
         assert [(item["id"], item["owner_kind"]) for item in listed] == [(record_id, "org")]
     assert stranger.browser.get(f"/v1/github-identities/{record_id}").status_code == 404
-    assert stranger.browser.get("/v1/me/github-identities").json() == {"identities": [], "defaults": []}
+    assert stranger.browser.get("/v1/me/github-identities").json() == {
+        "identities": [],
+        "defaults": [],
+        "enablement": [],
+    }
     # no user receives a wrap of the org credential key
     users = [studio.scene.admin.id, writer.id, reader.id]
     assert studio.rows(

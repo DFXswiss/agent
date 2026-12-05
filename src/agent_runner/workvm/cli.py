@@ -22,7 +22,16 @@ watcher and its LaunchDaemon, the fail-closed anchor `com.apple/000.agent.workvm
 `install` and `install --plan` first run `firewall.preflight`: without Apple's hook in the running main ruleset the
 installation is refused (`workvm_firewall_unhooked`). Egress is the device's own Cloudflare client (see `firewall`).
 Every written file belongs to root:wheel. One fact per step: `runner.workvm.install step=<step> ...`, then
-`runner.workvm.install result=ok slots=<n>`.
+`runner.workvm.install result=ok slots=<n>`. The number of slot accounts is what the device's admission could admit
+in standard work VMs - the RAM above `MEMORY_RESERVE_MIB` times the overcommit, at most 250 (`accounts.slot_count`,
+ADR-059 addendum 4; no setting): the accounts are isolation
+units, not a limit; the free resources decide how many VMs run. After more RAM or a smaller reserve, `install` again
+adds the missing accounts; with fewer, the accounts beyond the new number (`step=retired count=<n>`) have every process
+killed before the new anchor loads, and the anchor blocks them entirely (HOT-57). `install` reports success only after
+`firewall.verify`: the reloaded watcher runs, reports `ok` and the live anchor is the rendered one
+(`step=watcher state=ok egress=<utunN|->`); otherwise it ends with `workvm_firewall_install <reason>`
+(`watcher_not_unloaded`, `watcher_not_running`, `watcher_down`, `anchor_mismatch`, ...). `status` and `firewall check`
+name a watcher without a fresh state first (`watcher_down`; `watcher_unhooked`, `watcher_unordered`).
 
 `render`, `check` and `status` read the slot UIDs with `/usr/bin/id -u`; `check` and `status` read the filter through
 `sudo -n` (the exact read commands of the sudoers rule) unless run as root and print
@@ -51,6 +60,7 @@ import hashlib
 import os
 import subprocess
 import tempfile
+import time
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from datetime import UTC
@@ -61,6 +71,7 @@ from agent_runner.config import Config
 from agent_runner.errors import RunnerError
 from agent_runner.identity import ensure_private_dir
 from agent_runner.vm import cli as vm_cli
+from agent_runner.vm.capacity import physical_memory_mib
 from agent_runner.workvm import accounts, firewall, image, service, volume
 
 EXIT_OK = 0
@@ -131,6 +142,11 @@ class Machine:
     exists: Callable[[str], bool]
     remove_dir: Callable[[str], None]
     give_lima_config: Callable[[str, int, int], str]
+    sleep: Callable[[float], None] = time.sleep
+    watcher_state: Callable[[], str | None] = firewall.read_state
+    """The watcher's fresh state line (`firewall.read_state`; None: no watcher runs)."""
+    watcher_lock: Callable[[], contextlib.AbstractContextManager[object]] = contextlib.nullcontext
+    """Held while the watcher is changed (`firewall.watcher_lock` on the host)."""
 
 
 def default_machine() -> Machine:
@@ -145,6 +161,7 @@ def default_machine() -> Machine:
         exists=os.path.lexists,
         remove_dir=remove_empty_dir,
         give_lima_config=accounts.give_lima_config,
+        watcher_lock=firewall.watcher_lock,
     )
 
 
@@ -187,14 +204,18 @@ def _root(ctx: Any) -> bool:
 
 
 def _require_slots(config: Config) -> None:
-    if config.workvm_slots == 0:
-        raise RunnerError("workvm_not_configured", "WORKVM_SLOTS")
     if config.workvm_slots_self:
         raise RunnerError("workvm_slots_self", "WORKVM_SLOTS_SELF")
 
 
+def _slot_count(config: Config) -> int:
+    """What the device's admission could admit in standard work VMs (`accounts.slot_count`: the RAM above the reserve
+    times the overcommit; ADR-059 addendum 4, no fixed number)."""
+    return accounts.slot_count(physical_memory_mib(), config.memory_reserve_mib)
+
+
 def _slot_accounts(config: Config) -> list[tuple[int, str, int]]:
-    return accounts.slot_accounts(config.vm_prefix, config.workvm_slots, config.workvm_ssh_port_base)
+    return accounts.slot_accounts(config.vm_prefix, _slot_count(config), config.workvm_ssh_port_base)
 
 
 def _uid(run: firewall.Run, account: str) -> int | None:
@@ -223,12 +244,17 @@ def _slots(config: Config, run: firewall.Run) -> list[firewall.Slot]:
     return found
 
 
-def _boundary(ctx: Any, run: firewall.Run, slots: Sequence[firewall.Slot], problems: Sequence[str] = ()) -> int:
-    """Print the boundary facts; `problems` given = not checked (fail-closed). Returns the exit code."""
+def _boundary(ctx: Any, machine: Machine, slots: Sequence[firewall.Slot], problems: Sequence[str] = ()) -> int:
+    """Print the boundary facts; `problems` given = not checked (fail-closed). A watcher that does not run (no fresh
+    state, HOT-57) or reports a problem of its own is the first problem. Returns the exit code."""
     if problems:
         status = firewall.Status(tuple(problems), None)
     else:
+        run = machine.run
         status = firewall.check(run if _root(ctx) else firewall.sudo_run(run), slots, BANDWIDTH_MBIT)
+        watcher = firewall.state_problem(machine.watcher_state())
+        if watcher is not None:
+            status = firewall.Status((watcher, *status.problems), status.egress, status.table_missing)
     ctx.out.fact(
         "workvm.firewall",
         {"ok": not status.problems, "internet": status.internet, "egress": status.egress or "-"},
@@ -255,26 +281,28 @@ def cmd_firewall_render(args: argparse.Namespace, ctx: Any) -> int:
 def cmd_firewall_check(_args: argparse.Namespace, ctx: Any) -> int:
     config: Config = ctx.config(require=frozenset())
     _require_slots(config)
-    run = default_machine().run
-    return _boundary(ctx, run, _slots(config, run))
+    machine = default_machine()
+    return _boundary(ctx, machine, _slots(config, machine.run))
 
 
 def cmd_status(_args: argparse.Namespace, ctx: Any) -> int:
     config: Config = ctx.config(require=frozenset())
-    run = default_machine().run
+    machine = default_machine()
+    run = machine.run
+    count = _slot_count(config)
     found, missing = ([], []) if config.workvm_slots_self else _lookup(config, run)
     ctx.out.fact(
         "workvm.status",
         {
-            "slots": config.workvm_slots,
+            "slots": count,
             "self": config.workvm_slots_self,
             "accounts": len(found),
             "missing": len(missing),
         },
     )
-    if config.workvm_slots and not config.workvm_slots_self:
+    if not config.workvm_slots_self:
         _volume_status(ctx, run)
-        _boundary(ctx, run, found, ("accounts_missing",) if missing else ())
+        _boundary(ctx, machine, found, ("accounts_missing",) if missing else ())
     return EXIT_OK
 
 
@@ -472,19 +500,50 @@ def cmd_install(args: argparse.Namespace, ctx: Any) -> int:
     slots, created = _install_accounts(machine, planned, group, gid, used)
     out.fact("workvm.install", {"step": "accounts", "count": len(slots), "created": created})
 
-    machine.write_file(accounts.WRAPPER_PATH, accounts.wrapper_script(names), 0o755)
-    out.fact("workvm.install", {"step": "wrapper", "path": accounts.WRAPPER_PATH})
-
     if not accounts.sudoers_check(machine.run_input, sudoers_text):
         raise RunnerError("workvm_sudoers_invalid")
+    # HOT-57: accounts an earlier install made slots and this one no longer names (fewer slots, e.g. after the slot
+    # number followed the RAM). The wrapper and sudoers first stop letting the runner act as them (no new VM can
+    # start there), then their processes - their VMs - end, while the old anchor still names them; the new anchor
+    # blocks them entirely. The running daemon keeps its slot number until it restarts: starts there fail meanwhile.
+    retired = _retired(config, run, len(planned))
+    machine.write_file(accounts.WRAPPER_PATH, accounts.wrapper_script(names), 0o755)
+    out.fact("workvm.install", {"step": "wrapper", "path": accounts.WRAPPER_PATH})
     machine.write_file(accounts.SUDOERS_PATH, sudoers_text, 0o440)
     out.fact("workvm.install", {"step": "sudoers", "path": accounts.SUDOERS_PATH})
+    _stop_slots(run, [account for account, _ in retired])
+    out.fact("workvm.install", {"step": "retired", "count": len(retired)})
 
-    plan = firewall.install_plan(slots, args.bandwidth_mbit)
-    firewall.apply(plan, run, machine.write_file, machine.read_file, machine.remove_file)
-    out.fact("workvm.install", {"step": "firewall", "steps": len(plan), "anchor": firewall.ANCHOR})
+    plan = firewall.install_plan(slots, args.bandwidth_mbit, retired=[uid for _, uid in retired])
+    # the maintenance daemon leaves the watcher alone while it is reloaded and verified (`firewall.watcher_lock`)
+    with machine.watcher_lock():
+        firewall.apply(plan, run, machine.write_file, machine.read_file, machine.remove_file, sleep=machine.sleep)
+        out.fact("workvm.install", {"step": "firewall", "steps": len(plan), "anchor": firewall.ANCHOR})
+        # success only with a running watcher whose anchor is the rendered one (HOT-57); otherwise the error names
+        # why; the retired accounts' block rules must be loaded too
+        status = firewall.verify(
+            run,
+            machine.watcher_state,
+            slots,
+            args.bandwidth_mbit,
+            machine.sleep,
+            retired=[uid for _, uid in retired],
+        )
+    out.fact("workvm.install", {"step": "watcher", "state": "ok", "egress": status.egress or "-"})
     out.fact("workvm.install", {"result": "ok", "slots": len(slots)})
     return EXIT_OK
+
+
+def _retired(config: Config, run: firewall.Run, count: int) -> list[tuple[str, int]]:
+    """The slot accounts beyond the first `count` that exist (account, UID): left by an earlier install with more."""
+    found: list[tuple[str, int]] = []
+    for _, account, _ in accounts.slot_accounts(config.vm_prefix, firewall.MAX_SLOTS, config.workvm_ssh_port_base)[
+        count:
+    ]:
+        uid = _uid(run, account)
+        if uid is not None:
+            found.append((account, uid))
+    return found
 
 
 def cmd_uninstall(args: argparse.Namespace, ctx: Any) -> int:
@@ -495,10 +554,13 @@ def cmd_uninstall(args: argparse.Namespace, ctx: Any) -> int:
     _require_slots(config)
     machine = default_machine()
     run, out = machine.run, ctx.out
-    names = [account for _, account, _ in _slot_accounts(config)]
+    current = _slot_accounts(config)
+    # with the accounts an earlier, larger install left (HOT-57): none of them keeps a VM or stays behind
+    names = [account for _, account, _ in current] + [name for name, _ in _retired(config, run, len(current))]
     _stop_slots(run, names)  # while the filter still holds: no VM runs unfiltered after the flush
     plan = firewall.uninstall_plan()
-    firewall.apply(plan, run, machine.write_file, machine.read_file, machine.remove_file)
+    with machine.watcher_lock():  # the maintenance daemon must not load the watcher again in between
+        firewall.apply(plan, run, machine.write_file, machine.read_file, machine.remove_file, sleep=machine.sleep)
     out.fact("workvm.uninstall", {"step": "firewall", "steps": len(plan), "anchor": firewall.ANCHOR})
     _stop_slots(run, names)  # whatever started in between
     removed = 0
@@ -598,8 +660,6 @@ def _image_log(config: Config) -> Callable[[str], None]:
 
 def cmd_image_build(args: argparse.Namespace, ctx: Any) -> int:
     config: Config = ctx.config(require=frozenset())
-    if config.workvm_slots == 0:
-        raise RunnerError("workvm_not_configured", "WORKVM_SLOTS")
     ensure_private_dir(config.home)
     ensure_private_dir(config.tmp_dir)
 

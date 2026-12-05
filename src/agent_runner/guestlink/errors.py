@@ -12,6 +12,14 @@ contract: never a value, never a response body):
 
 Callers decide what a failure means: three `GuestUnreachable` health probes in a row make a VM unhealthy
 (05-runner.md section 3.3); `GuestRefused` with `already_assigned` means the VM belongs to another workgroup.
+
+`GuestRefused.pointers`: the JSON pointers of the guest's `detail.pointers` (a `400 request_invalid` names the fields
+of the request that failed its schema, `agent_guest.routing`). They name fields of the runner's own request, never a
+value; only pointers of `POINTER_RE` are kept, at most `POINTERS_MAX`, so they may be logged and shown.
+
+`GuestRefused.cause`: the guest's `detail.cause`, a code that names why it failed (a context export that answers
+`unavailable` names the error behind it, for example `enospc` or `file_changed`); None from an older guest or
+when it is not a code of the form of an error code, so it may be logged as it is.
 """
 
 from __future__ import annotations
@@ -21,6 +29,19 @@ import re
 from agent_runner.errors import RunnerError
 
 _ERROR_RE = re.compile(r"^[a-z][a-z0-9_]{0,63}$")
+POINTER_RE = re.compile(r"^(/[A-Za-z0-9_.~-]{1,64}){0,8}$")
+POINTERS_MAX = 8
+
+
+def checked_pointers(value: object) -> tuple[str, ...]:
+    """The usable pointers of a refusal's `detail.pointers` (module docstring); anything else is left out."""
+    if not isinstance(value, list):
+        return ()
+    found: list[str] = []
+    for item in value:
+        if isinstance(item, str) and POINTER_RE.fullmatch(item) and item not in found:
+            found.append(item)
+    return tuple(found[:POINTERS_MAX])
 
 
 class GuestError(RunnerError):
@@ -45,9 +66,13 @@ class GuestUnauthorized(GuestError):
 class GuestRefused(GuestError):
     """An HTTP error answer; `error` is the guest's error code, `unknown` when the body had none."""
 
-    def __init__(self, operation: str, status: int, error: object) -> None:
+    def __init__(
+        self, operation: str, status: int, error: object, pointers: object = None, cause: object = None
+    ) -> None:
         super().__init__("guest_refused", operation, status=status)
         self.error = error if isinstance(error, str) and _ERROR_RE.fullmatch(error) else "unknown"
+        self.pointers = checked_pointers(pointers)
+        self.cause = cause if isinstance(cause, str) and _ERROR_RE.fullmatch(cause) else None
 
 
 class GuestProtocolError(GuestError):

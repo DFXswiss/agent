@@ -1,4 +1,4 @@
-// Volume gate (ADR-086 §4): the other tabs of the volume task – "Claude Code" (the terminal of its main session), its sessions (a subagent tree deeper and wider than
+// Volume gate (ADR-086 §4): the other tabs of the volume task – "Claude Code" (its text protocol), its sessions (a subagent tree deeper and wider than
 // the hub's limits), 10 000 operations and the detail of the largest result, its whiteboard (300 entries), its audit, its 10 000 charges.
 import type { Page } from '@playwright/test';
 import { orgPath, test } from './fixtures.ts';
@@ -7,6 +7,7 @@ import { knownGap } from './gaps.ts';
 
 export const COVERS = [
   'tab:terminal',
+  'tab:details',
   'tab:sessions',
   'list:task.sessions',
   'tab:operations',
@@ -15,19 +16,32 @@ export const COVERS = [
   'tab:whiteboard',
   'tab:audit',
   'list:task.audit',
+  'tab:consumption',
+  'list:task.consumption',
   'tab:charges',
   'list:task.charges',
 ];
 
 const tab = (task: string, id: string) => `${task}?tab=${id}`;
 
-// the default tab "Claude Code" (KONZEPT E-43): the terminal of the main session with the prompt input below it
+// the tab "Claude Code" (KONZEPT E-43, E-46): the text protocol of the task with the prompt input below it
 test('tab:terminal', async ({ volume }, info) => {
   await openView(volume, info, {
     id: 'tab:terminal',
-    path: orgPath(volume.data, `/t/${volume.data.big_task}`),
+    path: tab(orgPath(volume.data, `/t/${volume.data.big_task}`), 'terminal'),
     ready: (page) => page.getByTestId('task.terminal'),
     primary: (page) => page.getByTestId('chat.composer.prompt'),
+  });
+});
+
+// the task itself as a ticket, the default of the plain link (ADR-105 addendum of 2026-12-02): the summary, the fields
+// panel and the linked pull requests
+test('tab:details', async ({ volume }, info) => {
+  await openView(volume, info, {
+    id: 'tab:details',
+    path: orgPath(volume.data, `/t/${volume.data.big_task}`),
+    ready: (page) => page.getByTestId('task.details.summary'),
+    primary: (page) => page.getByTestId('task.fields.status'),
   });
 });
 
@@ -79,6 +93,17 @@ test('tab:audit', async ({ volume }, info) => {
     ready: (page) => page.getByTestId('audit.row').first(),
     primary: (page) => page.getByTestId('audit.filter.apply'),
     also: ['list:task.audit'],
+  });
+});
+
+// what the volume task consumed (ADR-477): the summary and the breakdown of its many sessions (at most 1000 rows)
+test('tab:consumption', async ({ volume }, info) => {
+  await openView(volume, info, {
+    id: 'tab:consumption',
+    path: tab(orgPath(volume.data, `/t/${volume.data.big_task}`), 'consumption'),
+    ready: (page) => page.getByTestId('consumption.breakdown'),
+    primary: (page) => page.getByTestId('consumption.reload'),
+    also: ['list:task.consumption'],
   });
 });
 

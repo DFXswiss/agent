@@ -1,6 +1,6 @@
 // One chart of the monitoring screen (06-web.md section 9.1): the uPlot chart (lazy chunk) on wide screens, a sparkline
 // on phones (section 12.1), "No data" for a series without values, and the "Data table" toggle with the accessible
-// table of all buckets.
+// table of all buckets. With a preview (`ChartPreview`, ADR-091 section 3d) all three show it.
 import { lazy, Suspense, useId, useState } from 'react';
 import { hasData } from '../../core/monitoring/series';
 import { useI18n } from '../i18n';

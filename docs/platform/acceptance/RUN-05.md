@@ -14,7 +14,9 @@
     prompts (empty text, missing scope key, wrong author key, foreign header) - each audited
     `runner.inbound_rejected` once per (event, session);
   - strict event order per session (routed out of order, delivered 1-2-3, each after the previous acceptance);
-  - waiting while `working` and during the start, the `idle` record waking the delivery;
+  - waiting during the start, the `idle` record waking the delivery; the head prompt of a `working` main session
+    handed to the guest at once, the next one after its acceptance, an interrupt waking the delivery, a held prompt
+    handed over again after a device restart (2026-12-02);
   - network errors: write-ahead `registered`, retry with the same `prompt_id` and capped backoff, the next prompt
     never overtaking; a `typed` prompt lost by the guest sent again after 150 s; guest refusals
     (`state_conflict`, `not_found`, `id_conflict`); VM not running or not reachable;

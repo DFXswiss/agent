@@ -1,13 +1,14 @@
 // Hooks of the pull-request rows (KOR-48): the status of a linked pull request – read lazily by the device request
-// once a row is shown (`core/pulls/status.ts` batches the rows of a view into one request) – the fix feedback from the
-// task's operation events (pulled once per task while the pull request is open) with the fresh read after it, and the
-// title of a linked task (its row loaded once when the browser does not hold it).
+// once a row is shown (`core/pulls/status.ts` batches the rows of a view into one request) – the fix feedback and the
+// review verdict from the task's operation events (pulled once per task while the pull request is open) with the fresh
+// read after a fix, and the title of a linked task (its row loaded once when the browser does not hold it).
 import { useEffect, useMemo } from 'react';
 import { ensureTask } from '../../core/attention/load';
 import { OPERATION_KINDS } from '../../core/operations/load';
 import { type PullRef, pullKey } from '../../core/pulls/address';
 import { type Fixed, selectFixed } from '../../core/pulls/fixed';
 import { checkPulls, refreshAfterFix, type StatusTarget } from '../../core/pulls/status';
+import { selectVerdict, type Verdict } from '../../core/pulls/verdict';
 import { displayOf, type PullDisplay } from '../../core/pulls/view';
 import { lastState, pullStatus, type PullStatus } from '../../core/pulls/state';
 import { selectTitle, type Title } from '../../core/tasks/directory';
@@ -19,6 +20,10 @@ export interface PullView {
   readonly status: PullStatus | null;
   readonly display: PullDisplay;
   readonly fixed: Fixed | null;
+  /** The newest review verdict of the task on the pull request (`core/pulls/verdict.ts`). */
+  readonly verdict: Verdict | null;
+  /** The head commit of the newest read state, null before one was read. */
+  readonly head: string | null;
 }
 
 const MISSING: Title = { status: 'missing' };
@@ -42,6 +47,9 @@ export function usePull(target: StatusTarget & { readonly task: string }, pull: 
     [wg, task, ref, headRef],
   );
   const fixed = useStore(select, app.store);
+  const selectReview = useMemo(() => (ref === null ? () => null : selectVerdict(wg, task, ref)), [wg, task, ref]);
+  const verdict = useStore(selectReview, app.store);
+  const head = last?.found === true ? last.head_sha : null;
   const commit = fixed?.commit ?? null;
   useEffect(() => {
     if (ref !== null && status === null) checkPulls(app.tasks, { org, wg, task }, [ref]);
@@ -52,7 +60,7 @@ export function usePull(target: StatusTarget & { readonly task: string }, pull: 
   useEffect(() => {
     if (ref !== null && commit !== null) refreshAfterFix(app.tasks, { org, wg, task }, ref, commit);
   }, [app, org, wg, task, ref, commit]);
-  return { status, display, fixed };
+  return { status, display, fixed, verdict, head };
 }
 
 /** The title of a task the row links to (module comment). */

@@ -1,16 +1,15 @@
-"""The browser live channel `GET /v1/stream` (03-api.md section 5, 06-web.md section 1.3, ADR-016).
+"""The browser live channel `GET /v1/stream` (03-api.md section 5, 06-web.md section 1.3).
 
 A browser opens one stream per active org with its signed request, read with `fetch` streaming. Query: `org`,
-`terminal` (repeatable, at most 3 sessions whose terminal output it watches), `browser` (repeatable, at most 3
-sessions whose platform browser it watches, KOR-44) with `browser_kbps` (100-10000, default 1000), `cursors`
-(`<scope_id>:<seq>,…`), `monitoring=1`, `account=1`.
+`browser` (repeatable, at most 3 sessions whose platform browser it watches, KOR-44) with `browser_kbps` (100-10000,
+default 1000), `cursors` (`<scope_id>:<seq>,…`), `monitoring=1`, `account=1`. There is no terminal stream (E-46:
+text only); a parameter `terminal` is refused like every unknown parameter (`400 request_invalid`).
 
 **Rights.** The caller must be an active member of the org (else `404 not_found`, like every read). Readable scopes
 are the org scope and every workgroup the user reads (`wg_access`, 03-api.md section 3); a watched session must be a
 session of the org in a readable workgroup (`task:read`, else `404 not_found`). Every frame is filtered per stream:
-`event` only for readable scopes and never a watched kind (`agent_hub.events.watched`); `terminal` and
-`browser_action` only for sessions watched with `terminal=` and `browser=`; `browser_live` only for sessions watched
-with `browser=`; frames of one
+`event` only for readable scopes and never a watched kind (`agent_hub.events.watched`); `browser_action` and
+`browser_live` only for sessions watched with `browser=`; frames of one
 workgroup (task, session and operation rows, or `wg_id=` at `publish`) only for readers of that workgroup - a row
 without a workgroup and a `metrics` frame with VM or session samples but without `wg_id=` reach nobody (fail closed);
 `metrics` only with `monitoring=1`; user frames (`wraps`, `device_response`, `notification`) only to that user's
@@ -21,8 +20,8 @@ stream, a session in a workgroup the user no longer reads is no longer watched.
 
 **Order of a connect.** The stream is registered (live frames are held back), the heads of all readable scopes are read
 and sent as `hello {stream_id, heads, hub_time}`, then the events after each readable cursor are replayed in ascending
-order (`event`, and `terminal` of watched sessions; `browser.action` is never replayed, its pictures would fill the
-buffer; cursors of unreadable scopes are ignored), then the stored latest live frame of every session watched with
+order (`event`; `browser.action` is never replayed, its pictures would fill the buffer; cursors of unreadable scopes
+are ignored), then the stored latest live frame of every session watched with
 `browser=` (`agent_hub.stream.browser`). If a scope has more than
 `REPLAY_LIMIT` (1000) events after its cursor, or all scopes together more than `REPLAY_TOTAL_FRAMES` events or
 `REPLAY_TOTAL_BYTES` stored bytes, nothing is replayed and `resync {reason: "replay_limit"}` follows. The held-back live
@@ -73,7 +72,6 @@ BUFFER_BYTES = 8 * 1024 * 1024
 REPLAY_LIMIT = 1000
 REPLAY_TOTAL_FRAMES = 2000
 REPLAY_TOTAL_BYTES = 4 * 1024 * 1024
-MAX_TERMINALS = 3
 MAX_BROWSERS = 3
 KBPS_DEFAULT = 1000
 KBPS_MIN = 100
@@ -91,7 +89,6 @@ class StreamQuery:
     """The validated query of `GET /v1/stream`."""
 
     org: UUID
-    terminals: frozenset[UUID]
     cursors: Mapping[UUID, int]
     monitoring: bool
     account: bool = False
@@ -102,8 +99,8 @@ class StreamQuery:
 
     @property
     def sessions(self) -> frozenset[UUID]:
-        """Every session the stream watches, with either parameter."""
-        return self.terminals | self.browsers
+        """Every session the stream watches."""
+        return self.browsers
 
 
 @dataclass(frozen=True)
@@ -133,7 +130,6 @@ def _sessions(items: Iterable[str], limit: int) -> frozenset[UUID]:
 
 def parse_query(
     org: str,
-    terminal: Iterable[str],
     cursors: str | None,
     monitoring: str | None,
     account: str | None = None,
@@ -142,7 +138,6 @@ def parse_query(
     browser_kbps: str | None = None,
 ) -> StreamQuery:
     """Check the query (`400 request_invalid` for anything outside contracts/ws/sse/query.json)."""
-    watched = _sessions(terminal, MAX_TERMINALS)
     browsers = _sessions(browser, MAX_BROWSERS)
     kbps = KBPS_DEFAULT
     if browser_kbps is not None:
@@ -161,7 +156,7 @@ def parse_query(
             positions[UUID(match.group(1))] = int(match.group(2))
     if monitoring not in (None, "1") or account not in (None, "1"):
         raise HubError("request_invalid")
-    return StreamQuery(_uuid(org), watched, positions, monitoring == "1", account == "1", browsers, kbps)
+    return StreamQuery(_uuid(org), positions, monitoring == "1", account == "1", browsers, kbps)
 
 
 def frame_bytes(frame: str, data: Mapping[str, Any]) -> bytes:
@@ -234,21 +229,18 @@ def read_event(connection: Connection, scope_id: UUID, scope_seq: int) -> LiveEv
 
 
 Watching = Mapping[str, frozenset[UUID]]
-"""The sessions a stream watches per stream parameter of a watched kind (`terminal`, `browser`)."""
+"""The sessions a stream watches per stream parameter of a watched kind (`browser`)."""
 
 
 def _replay_filter(scope_id: UUID, after: int, watching: Watching) -> tuple[str, list[Any]]:
-    """The rows a replay sends: every kind but the watched ones, and a replayed watched kind (terminal output) only of
-    the sessions watched with its parameter (`agent_hub.events.watched`)."""
+    """The rows a replay sends: every kind but the watched ones (`agent_hub.events.watched`: a watched kind is never
+    replayed, a viewer reads it with the events route). `watching` is kept for the callers' one signature."""
+    del watching
     clauses = ["scope_id = %s", "scope_seq > %s"]
     params: list[Any] = [scope_id, after]
     for item in watched_kinds.WATCHED:
-        if item.replay:
-            clauses.append("(kind <> %s OR session_id = ANY(%s::uuid[]))")
-            params += [item.kind, sorted(str(session) for session in watching.get(item.param, ()))]
-        else:
-            clauses.append("kind <> %s")
-            params.append(item.kind)
+        clauses.append("kind <> %s")
+        params.append(item.kind)
     return "FROM hub.event WHERE " + " AND ".join(clauses), params
 
 
@@ -383,8 +375,6 @@ class BrowserStream:
     user_id: UUID
     query: StreamQuery
     scopes: frozenset[UUID]
-    watched: frozenset[UUID]
-    """The sessions whose terminal output the stream watches (`terminal=`)."""
     buffer: int = BUFFER_FRAMES
     byte_limit: int = BUFFER_BYTES
     key_id: str | None = None
@@ -413,7 +403,7 @@ class BrowserStream:
 
     def watching(self) -> dict[str, frozenset[UUID]]:
         """The watched sessions per stream parameter (`agent_hub.events.watched`)."""
-        return {"terminal": self.watched, "browser": self.browsers}
+        return {"browser": self.browsers}
 
     @property
     def rate(self) -> float:
@@ -556,16 +546,13 @@ class BrowserStream:
         self.finished = True
         self._wake.set()
 
-    def update_rights(
-        self, scopes: frozenset[UUID] | None, watched: frozenset[UUID], browsers: frozenset[UUID] | None = None
-    ) -> None:
-        """New rights: None ends the stream (no longer a member); `watched` and `browsers` are the sessions it may still
-        watch (`browsers` unchanged when None)."""
+    def update_rights(self, scopes: frozenset[UUID] | None, browsers: frozenset[UUID] | None = None) -> None:
+        """New rights: None ends the stream (no longer a member); `browsers` are the sessions whose browser it may
+        still watch (unchanged when None)."""
         if scopes is None:
             self.close()
             return
         self.scopes = scopes
-        self.watched = watched
         if browsers is not None:
             self.browsers = browsers
             self._live = {session: chunk for session, chunk in self._live.items() if session in browsers}

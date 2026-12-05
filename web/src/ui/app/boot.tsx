@@ -18,6 +18,7 @@ import { deviceKeys } from '../prf-missing/device';
 import { App } from '../shell/App';
 import { type Feature, missingFeatures } from '../shell/support';
 import { Unsupported } from '../screens/errors/Unsupported';
+import { BootLoader } from './BootLoader';
 import { ErrorPage } from './ErrorPage';
 
 export interface BootInput {
@@ -69,6 +70,7 @@ export async function boot(input: BootInput): Promise<ConfigResult> {
         <I18nProvider value={i18n}>{content}</I18nProvider>
       </StrictMode>,
     );
+  page(<BootLoader />);
   const result = await checkConfig({ fetch, rootKey, origin });
   if (!result.ok) {
     page(<ErrorPage code={result.code} />);

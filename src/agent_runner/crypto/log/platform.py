@@ -154,9 +154,15 @@ class PlatformState:
 
     def excluded(self, org: OrgState) -> frozenset[str]:
         """Platform devices of an org whose certification (the one their keys come from, `platform_seq`) has ended:
-        they are no recipients, readers or authors any more, also after a re-certification with new keys."""
+        they are no recipients, readers or authors any more, also after a re-certification with new keys. ADR-471: so
+        is a platform device that joined by itself (`Principal.self_joined`) while this platform state gives the org no
+        platform access - only the hub checks the access when it appends the join, so every verifier checks it here
+        again, and an admin's client then ends the assignment like that of a decertified device."""
+        access = self.platform_access(org.org, org.private)
         return frozenset(
-            p.id for p in org.principals.values() if p.platform_seq is not None and not self.valid(p.platform_seq)
+            p.id
+            for p in org.principals.values()
+            if p.platform_seq is not None and (not self.valid(p.platform_seq) or (p.self_joined and not access))
         )
 
     def has_role(self, user: str, role: str) -> bool:

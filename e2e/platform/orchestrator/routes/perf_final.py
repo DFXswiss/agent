@@ -1,4 +1,4 @@
-"""Control routes of the final PERF evaluation (PFM-01; `perf.samples`, `perf.storage`). Only for specs:
+"""Control routes of the final PERF evaluation (PFM-01; `perf.samples`). Only for specs:
 
 - `POST /perf/samples` (`{"name": "reconnect", "label": "runner catch-up T1", "values": [ms, …], "unit"?: "ms",
   "limit"?: n}`): appends the series to `<artifacts>/perf-<name>.csv` and answers `{summary: {n, min, p50, p95, max,
@@ -18,9 +18,8 @@
   minimum (60 s): idle sessions are suspended, then their VMs stop. Once the hub lists no running workgroup VM
   (`hub.vm`), the runners are restarted with their earlier values. Answers `{running_before, seconds}`; 409 when the
   VMs are still running at the timeout (the earlier values are restored in any case).
-- `POST /perf/terminal-storage` (`{"label": "PERF-05", "sessions"?: [ids]}`): terminal storage at the hub
-  (`perf.storage`) of all sessions or the given ones; rows appended to `<artifacts>/perf-terminal-storage.csv`.
-  Answers `{summary, csv}`.
+
+The terminal storage of AUD-01 B-19 went with the terminal recording (KONZEPT E-46).
 """
 
 from __future__ import annotations
@@ -32,7 +31,7 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
-from perf import samples, storage
+from perf import samples
 
 from orchestrator.context import Context
 from orchestrator.control import Route, RouteError
@@ -41,7 +40,6 @@ from orchestrator.routes import capacity
 from orchestrator.services import HUB_DATABASE
 from orchestrator.vms import VmError, default_budget, list_vms
 
-STORAGE_CSV = "perf-terminal-storage.csv"
 ALL_LINES = 10_000_000
 IDLE_VARIABLES = ("AGENT_RUNNER_SESSION_IDLE_SECONDS", "AGENT_RUNNER_VM_IDLE_SECONDS")
 IDLE_MINIMUM_S = "60"
@@ -158,22 +156,9 @@ def post_quiesce(ctx: Context, _params: dict[str, str], body: Any) -> tuple[int,
     return 200, {"running_before": before, "seconds": round(CLOCK() - started, 1)}
 
 
-def post_terminal_storage(ctx: Context, _params: dict[str, str], body: Any) -> tuple[int, Any]:
-    label = body.get("label") if isinstance(body, dict) else None
-    sessions = storage.valid_sessions(body.get("sessions", [])) if isinstance(body, dict) else None
-    if not isinstance(label, str) or not label.strip() or sessions is None:
-        raise RouteError(400, "invalid", 'body must be {"label": "...", "sessions"?: ["<session id>", ...]}')
-    rows = _hub_rows(ctx, storage.sessions_sql(sessions))
-    relation = _hub_rows(ctx, storage.relation_sql())[0]
-    path = ctx.config.artifacts / STORAGE_CSV
-    storage.write_csv(path, Path(ctx.scratch).name, label, rows)
-    return 200, {"summary": storage.summarize(rows, relation), "csv": str(path)}
-
-
 ROUTES = [
     Route("POST", "/perf/samples", post_samples),
     Route("POST", "/perf/hub-log", post_hub_log),
     Route("GET", "/perf/load", get_load),
     Route("POST", "/perf/quiesce", post_quiesce),
-    Route("POST", "/perf/terminal-storage", post_terminal_storage),
 ]

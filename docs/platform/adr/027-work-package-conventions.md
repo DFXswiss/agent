@@ -2,6 +2,9 @@
 
 Status: Accepted (2026-11-21)
 
+- [KONZEPT](../KONZEPT.md): – (PROJECT.md)
+- Deviates from DESIGN.md: no (beyond 001)
+
 ## Context
 The specification is implemented by many agents working in parallel (up to four at a time) on the integration
 branches `ad5f2026-agent-platform` of `agent-core` and `agent` (ADR-001). Each agent sees only the board preamble and
@@ -15,6 +18,10 @@ vs. serial fast-forward merges, and contract changes only "through a dedicated c
 integration branch (`ad5f2026-live` of `DFXswiss/agent`), one branch per package, no contract copy and no contract
 synchronisation (§3: the copy and its synchronised commits are gone; `VERSION` stays derived). The reference crypto
 of §2 stays in `src/agent_hub/` and the runner's copy is checked against it in the same tree.
+
+**Amendment (2026-12-01):** `contracts/VERSION` is no longer committed. `scripts/contracts_version.py` computes the
+value when it is needed, and a test fails while the file exists (`docs/platform/spec/07-testing.md` §4): a committed
+derived file conflicts with every other pull request that changes its inputs, like a shared list (§4).
 
 ## Decision
 
@@ -79,6 +86,11 @@ area file pair and the error catalog (`errors.<locale>.json`, generated from `co
 The complete hub schema (`02-data-model.md` §2) and runner schema (§4) are created in M0 (HUB-01, RUN-01). A later
 migration takes the next free number; the merge script refuses duplicate numbers and the rebasing package renumbers its
 own (unreleased) file.
+Amended by ADR-504 §7: a duplicate number that reached develop all the same is repaired by renaming the files no release
+shipped (`released.txt` of the series), also files that are on develop already; a released file is never renamed.
+
+Superseded for ID series by ADR-504: a series that `.agent/migration-ids.json` names takes a 14-digit ID from
+`scripts/new_migration.py` instead of the next free number (ADR-504 §2 and §6).
 
 ### 6. Tests, fixtures, dependencies, tools
 - Shared fixtures only in `tests/platform/<component>/conftest.py`, owned by the core package of the component (HUB-02,
@@ -108,6 +120,10 @@ own (unreleased) file.
 ### 8. Decisions and reports
 Small decisions: `docs/platform/decisions/<package id>.md` in the repository; acceptance evidence: `docs/platform/acceptance/<package or milestone id>.md` (one file per package); architecture decisions: next free ADR
 number in `docs/platform/adr/`. Workspace-internal reports (may name machines): `board/reports/<package id>.md`.
+
+**Amendment (2026-12-01):** a new ADR takes the number of the pull request that adds it, and `docs/platform/adr/README.md`
+holds no table of the ADRs; each ADR carries its index lines below its status paragraph (`docs/platform/adr/README.md`).
+"Next free number" was taken by several open pull requests at once, and every new row of the table conflicted.
 
 ## Consequences
 - Parallel packages touch disjoint files; conflicts are limited to derived files that the merge script regenerates.

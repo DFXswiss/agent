@@ -4,7 +4,8 @@
 // the ticket form (`TicketForm.tsx`): the hub fields that changed go to `PUT …/fields`, changed sealed fields as a new
 // `task.meta` with the full set. A task without a main session (a captured task) offers "Start agent": its first prompt,
 // preset with the title, a blank line and the description, editable.
-import { useId, useMemo, useState } from 'react';
+import { useCallback, useId, useMemo, useState } from 'react';
+import type { Store } from '../../../core/store/store';
 import { PROMPT_MAX, sendErrorCode } from '../../../core/tasks/send';
 import {
   changedFields,
@@ -31,6 +32,28 @@ import { useAppEnv } from '../../shell/context';
 import type { Directory } from '../../../core/tasks/directory';
 import { topicLabel, UrgencyBadge, useTopics } from '../tasks/tickets';
 import { TicketForm, type TicketValues } from '../tasks/TicketForm';
+
+/**
+ * The open forms of the panel per task – the edit form's values, the "Start agent" prompt – kept while the panel is
+ * remounted: it stands below the page header on most tabs and inside the tab "Details" (06-web.md section 5.2b), so a
+ * switch between them must not drop what a writer typed. Per store generation: after a sign-out nothing is found.
+ */
+const drafts = new Map<string, unknown>();
+
+/** A state of `key` (null: no draft) that survives a remount of the panel (above). */
+export function useDraft<T>(store: Store, key: string): [T | null, (next: T | null) => void] {
+  const id = `${store.generation} ${key}`;
+  const [value, setValue] = useState<T | null>(() => (drafts.get(id) as T | undefined) ?? null);
+  const set = useCallback(
+    (next: T | null) => {
+      if (next === null) drafts.delete(id);
+      else drafts.set(id, next);
+      setValue(next);
+    },
+    [id],
+  );
+  return [value, set];
+}
 
 const BUTTON = 'min-h-11 rounded border border-gray-300 px-3 text-sm';
 const PRIMARY = 'min-h-11 rounded bg-blue-700 px-4 text-white disabled:opacity-50';
@@ -63,7 +86,7 @@ export function TaskFields({
   const { wg_id: wg, task_id: taskId } = row;
   const select = useMemo(() => selectMeta(wg, taskId), [wg, taskId]);
   const meta = useStore(select, app.store) ?? EMPTY_META;
-  const [editing, setEditing] = useState<TicketValues | null>(null);
+  const [editing, setEditing] = useDraft<TicketValues>(app.store, `${taskId} edit`);
   const [busy, setBusy] = useState(false);
   const [code, setCode] = useState<{ readonly kind: 'status' | 'edit'; readonly code: string } | null>(null);
   const status = taskStatus(row);
@@ -248,7 +271,7 @@ export function StartAgent({
   const { app } = useAppEnv();
   const { t, error } = useI18n();
   const id = useId();
-  const [text, setText] = useState<string | null>(null);
+  const [text, setText] = useDraft<string>(app.store, `${row.task_id} start`);
   const [busy, setBusy] = useState(false);
   const [code, setCode] = useState<string | null>(null);
   const start = async (prompt: string) => {

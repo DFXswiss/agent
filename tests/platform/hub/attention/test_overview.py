@@ -44,7 +44,7 @@ def test_every_listed_reason_falls_into_exactly_one_overview_but_closed(category
         ("working", "starting", "working"),
         ("working", "operation", "working"),
         ("working", "subagents", "working"),
-        ("working", "quota_wait", "working"),
+        ("blocked", "quota_wait", "no_agent"),
         ("needs_decision", "question", "waiting"),
         ("needs_decision", "approval", "waiting"),
         ("needs_decision", "quota_choice", "waiting"),
@@ -124,7 +124,8 @@ def _of(inputs: Inputs) -> str | None:
             ),
             "working",
         ),
-        # a wait for model quota continues by itself; a choice of DFX access waits for a person
+        # a wait for model quota continues by itself, but no agent works meanwhile (never "Running", 2026-12-01); a
+        # choice of DFX access waits for a person
         (
             Inputs(
                 task_state="working",
@@ -134,7 +135,7 @@ def _of(inputs: Inputs) -> str | None:
                 main_reason="model_quota_exhausted",
                 main_wait_until=datetime(2026, 11, 26, 12, tzinfo=UTC),
             ),
-            "working",
+            "no_agent",
         ),
         (
             Inputs(

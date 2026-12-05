@@ -74,6 +74,14 @@
       "group": "notification"
     },
     {
+      "action": "notification.push_subscribe",
+      "group": "notification"
+    },
+    {
+      "action": "notification.push_unsubscribe",
+      "group": "notification"
+    },
+    {
       "action": "invite.lookup",
       "group": "invite"
     },
@@ -386,6 +394,10 @@
       "group": "runner"
     },
     {
+      "action": "session.pr_missing",
+      "group": "runner"
+    },
+    {
       "action": "session.context_saved",
       "group": "session"
     },
@@ -399,6 +411,10 @@
     },
     {
       "action": "pr.linked",
+      "group": "pr"
+    },
+    {
+      "action": "pr.outcome",
       "group": "pr"
     },
     {
@@ -430,6 +446,10 @@
       "group": "runner"
     },
     {
+      "action": "ci.job",
+      "group": "runner"
+    },
+    {
       "action": "outbox.rejected",
       "group": "outbox"
     },
@@ -443,6 +463,10 @@
     },
     {
       "action": "billing.export",
+      "group": "credit"
+    },
+    {
+      "action": "consumption.price_added",
       "group": "credit"
     },
     {
@@ -492,6 +516,22 @@
     {
       "action": "platform.user_decertify",
       "group": "platform"
+    },
+    {
+      "action": "platform_key.put",
+      "group": "platform"
+    },
+    {
+      "action": "platform_key.wraps",
+      "group": "platform"
+    },
+    {
+      "action": "read.platform.key",
+      "group": "read"
+    },
+    {
+      "action": "read.device.platform_key",
+      "group": "read"
     },
     {
       "action": "read.device.credential",
@@ -578,6 +618,10 @@
       "group": "read"
     },
     {
+      "action": "read.me.orchestrator",
+      "group": "read"
+    },
+    {
       "action": "read.user.identity",
       "group": "read"
     },
@@ -658,6 +702,10 @@
       "group": "read"
     },
     {
+      "action": "read.org.market_prices",
+      "group": "read"
+    },
+    {
       "action": "read.org.catch_up",
       "group": "read"
     },
@@ -710,6 +758,10 @@
       "group": "read"
     },
     {
+      "action": "read.platform.fleet",
+      "group": "read"
+    },
+    {
       "action": "read.scope.events",
       "group": "read"
     },
@@ -723,6 +775,10 @@
     },
     {
       "action": "read.task.charges",
+      "group": "read"
+    },
+    {
+      "action": "read.task.consumption",
       "group": "read"
     },
     {
@@ -934,6 +990,10 @@
       "group": "credential"
     },
     {
+      "action": "github.enablement",
+      "group": "credential"
+    },
+    {
       "action": "github.primary",
       "group": "credential"
     },
@@ -982,6 +1042,14 @@
       "group": "session"
     },
     {
+      "action": "session.recovered",
+      "group": "session"
+    },
+    {
+      "action": "session.recovery_exhausted",
+      "group": "session"
+    },
+    {
       "action": "task.model_consent",
       "group": "task"
     },
@@ -995,6 +1063,10 @@
     },
     {
       "action": "read.me.subscriptions.usage",
+      "group": "read"
+    },
+    {
+      "action": "read.me.subscriptions.history",
       "group": "read"
     },
     {
@@ -1022,6 +1094,22 @@
       "group": "task"
     },
     {
+      "action": "task.mode_on",
+      "group": "task"
+    },
+    {
+      "action": "task.mode_off",
+      "group": "task"
+    },
+    {
+      "action": "task.mode_driver",
+      "group": "task"
+    },
+    {
+      "action": "read.modes",
+      "group": "read"
+    },
+    {
       "action": "read.workgroup.agent_profiles",
       "group": "read"
     },
@@ -1031,6 +1119,10 @@
     },
     {
       "action": "log.support_revoke",
+      "group": "log"
+    },
+    {
+      "action": "log.trust",
       "group": "log"
     },
     {
@@ -1058,6 +1150,14 @@
       "group": "read"
     },
     {
+      "action": "read.push.key",
+      "group": "read"
+    },
+    {
+      "action": "read.me.push_subscriptions",
+      "group": "read"
+    },
+    {
       "action": "read.mailbox",
       "group": "read"
     },
@@ -1078,8 +1178,28 @@
       "group": "device_request"
     },
     {
+      "action": "terminal.connect",
+      "group": "device_request"
+    },
+    {
+      "action": "terminal.close",
+      "group": "device_request"
+    },
+    {
       "action": "dfx.read",
       "group": "runner"
+    },
+    {
+      "action": "read.me.personal_rules",
+      "group": "read"
+    },
+    {
+      "action": "read.personal_rules",
+      "group": "read"
+    },
+    {
+      "action": "read.device.personal_rules",
+      "group": "read"
     }
   ]
 }

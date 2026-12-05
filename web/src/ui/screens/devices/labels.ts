@@ -1,6 +1,7 @@
 // Device names outside the device screen (06-web.md sections 5.3, 5.4, 8.1, 8.2): a device is named by its label from
 // the newest verified `device.profile` event of its org (`selectDeviceLabels`, pulled once per org when the org's log
-// is verified), and only while none was read by "Device without a name" – never by an ID (ADR-073).
+// is verified); while none was read, by the hardware name its runner proposed when the caller knows it from a hub list
+// (`name-hint.ts`), and only without both by "Device without a name" – never by an ID (ADR-073).
 import { useEffect, useMemo, useRef } from 'react';
 import { meOrgs } from '../../../core/account/session';
 import { DEVICE_PROFILE, selectDeviceLabels } from '../../../core/org/devices';
@@ -9,9 +10,11 @@ import { pullOnce } from '../../../core/tasks/pull';
 import { useStore } from '../../hooks/useStore';
 import { useI18n } from '../../i18n';
 import { useAppEnv } from '../../shell/context';
+import '../../../core/i18n/lazy/names';
 
-/** The name of device `id`: its label, else "Device without a name". */
-export type DeviceNamer = (id: string) => string;
+/** The name of device `id`: its label, else the hardware name its runner proposed (`hint`, from a hub list that names
+ *  the device), else "Device without a name". */
+export type DeviceNamer = (id: string, hint?: string | null) => string;
 
 /** Names devices by their labels in `orgs`; the profiles of each verified org are pulled once. */
 export function useDeviceNames(orgs: readonly string[]): DeviceNamer {
@@ -40,12 +43,12 @@ export function useDeviceNames(orgs: readonly string[]): DeviceNamer {
     return last.current;
   }, app.store);
   return useMemo(
-    () => (id: string) => {
+    () => (id: string, hint?: string | null) => {
       for (const labels of maps) {
         const label = labels.get(id);
         if (label !== undefined) return label;
       }
-      return t('names.device.unknown');
+      return hint ?? t('names.device.unknown');
     },
     [maps, t],
   );

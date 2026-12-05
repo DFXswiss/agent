@@ -24,9 +24,11 @@ from typing import Any
 
 import pytest
 
+from agent_guest import control as control_module
 from agent_guest.apisock import ApiClient, token_sha256
 from agent_guest.config import GuestConfig, load_config
 from agent_guest.control import ControlContext, ControlService
+from agent_guest.control_routes import orchestrator as orchestrator_routes
 from agent_guest.journal import Journal
 from agent_guest.schema import SchemaSet
 from agent_guest.server import ApiHttpServer, create_server
@@ -179,6 +181,14 @@ def journal(tmp_path: Path, clock: FakeClock, schemas: SchemaSet) -> Iterator[Jo
         yield opened
     finally:
         opened.close()
+
+
+@pytest.fixture(autouse=True)
+def quick_server_stop(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The servers of a control process in a test look for a stop every 0.05 s, as ``api_server`` does: with the
+    service's 0.5 s (HOT-55) every test that stops a control process would wait up to half a second."""
+    monkeypatch.setattr(control_module, "POLL_SECONDS", 0.05)
+    monkeypatch.setattr(orchestrator_routes, "POLL_SECONDS", 0.05)
 
 
 @pytest.fixture

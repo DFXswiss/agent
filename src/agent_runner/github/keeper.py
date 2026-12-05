@@ -1,0 +1,1291 @@
+"""The platform tells open task branches of a conflict with their base and fixes the migration numbers the base took
+and, in series that take IDs, the branch's numbered migrations and IDs that are not unique (HOT-43, ADR-497, ADR-504;
+daemon task `github_branch_keeper`). Until ADR-497 it also merged every clean move of the base into
+the branch itself; a moved base alone now changes nothing and tells nobody (step 4a).
+
+Before this, a task found out that its pull request conflicted only when somebody looked, and every round of
+`github.merge_base`, merge commit, push and suite took long enough for the base to move again (#320 on 2026-12-01: five
+pull requests landed on `develop` between its push at 11:59 and the next look).
+
+**Which pull requests** (`candidates`): every pull request a task opened on this device (`github.create_pull_request`
+succeeded) whose task still has a live main session - the newest one, which gets the notice and whose workspace is
+kept. A pull request from the identity's fork (`fork` in its result, HOT-33) is only watched for a conflict (step 7).
+
+**One round** (`run_once`, once per tick of the daemon's loop, `TICK_S` after the previous tick ended) acts only while
+that session is `idle` or `suspended` - never during a turn, and never while a credit or model pause holds it (the
+notice could not be handed over). An instruction of a person always comes first (review of HOT-43): GitHub reads, the
+export and the merge run without the deliverer's lock of the session; the lock is taken only for the short switch - the
+ref update, the workspace import and the notice - and only when nobody waits for it, and the keeper gives way at every
+safe point to a prompt that arrived (`Deliverer.wanted`, an open delivery, any prompt since the export: `_marker`);
+then the round does nothing for the candidate (`skipped reason=prompt_waiting`) and the next round tries again:
+
+1. the identity: the ADR-078 resolution of an operation of the task (`github.identity.resolve`) whose acting user is
+   the person of the session's last turn (`credentials.acting.turn_actor`, as for the continuations of HOT-28) while
+   that person still writes in the session's workgroup (`credentials.acting.still_acting`; else `actor_gone`);
+   none, or no usable identity, is a round without action; the workgroup's repository list and protected branches
+   apply (`operations.settings`);
+2. a base tip seen before for the pull request (`Seen`, in memory) is checked with one `GET /git/ref` only (after a
+   quiet round, step 4a, also the branch head: two): unchanged means nothing to do. Otherwise `GET /pulls/{n}`:
+   open, not merged, head in the same repository; the base tip from its ref and the merge base (`merge_base._tip`,
+   `merge_base._merge_base`); the merge base equal to the tip is up to date. A base tip the keeper already acted on
+   for this session and pull request (`runner.branch_keeper`) is not acted on again - only its notice is handed over
+   if that failed before, also once the keeper's own merge made the branch up to date with it (a conflict or behind
+   notice the branch caught up with by itself, or one of an older base tip, is dropped). The notes of merges of the
+   keeper on older tips whose notices were never handed over come with the next notice;
+3. the merge as `github.merge_base` computes it (`merge3.merge_entries` on the three trees, the line merge of every
+   file both sides changed), reading only the contents of those files (`GET /git/blobs`, at most
+   `merge_base.MAX_BLOB_READS`);
+4. **conflicts**: the row `conflict` with the conflicting paths and the notice naming up to `NAMED_MAX` of them, at
+   once;
+4a. **clean and nothing to fix** (no conflict and no finding of the branch's migration numbers, ADR-497): no merge,
+   no row and no notice - a moved base alone never asks a session to do anything, never wakes it and never gives its
+   branch a new head that would void the tests, reports and reviews it finished. The workspace is not even exported.
+   The base tip and the branch head are remembered (`Seen`, `quiet_heads`), so the next round costs two ref reads
+   until one of them moves - the branch's own later commits may conflict with this base tip, and that conflict is
+   told (log `quiet`). A merge of the keeper on an older tip whose notice was never handed over is still handed over
+   (`_untold_merge`). Steps 5 and 6 below act only for a branch whose migrations the keeper renames - numbers the base
+   took, or in an ID series a numbered migration to convert or an ID to restamp: that branch must change anyway;
+4b. **clean, with findings the keeper renames nothing for** (a changed base migration, a name that is not
+   `NNNN_<name>.sql` in a numbered series, a requirement on a missing or newer migration, a rename held back): the row
+   and notice `findings` without a merge - the session makes the change itself; the same findings on a later base tip
+   are not told again once their notice reached the session (`findings_told`: the note is stored with the row by
+   `_hand_over`, so also not after a restart of the daemon) and that round is quiet; a round without findings forgets
+   them, so findings that come back are told again. A `findings` notice that could not be handed over is told late
+   unless the branch fixed its findings meanwhile;
+5. **clean** and the session's workspace equals the branch head (the session is `idle`, no merge of the repository is
+   prepared or committed and unpushed, and a fresh export has exactly the head's files - and, where the directory holds
+   git's modes (`checkout.modes_kept`, HOT-62), their modes - the workspace protection of
+   `github.merge_base`): the keeper merges itself - the new contents as blobs, `POST /git/trees` on the head's tree
+   (GitHub's tree must equal the computed one), `POST /git/commits` with the parents `[head, base tip]`, the message
+   `MESSAGE` and the SSH signature of the resolved identity's key over exactly that commit object (`signer_of`,
+   `signing.commit_text`, as `github.commit` signs; CONTRIBUTING: commits are signed). In the switch the row is
+   written `merging` with the merge commit's SHA first, then `PATCH /git/refs/heads/<branch> {force: false}` (a branch
+   that moved meanwhile refuses it: the row goes, the next round tries again; after a failure the branch is read
+   again - holding the merge it goes on as moved, and when GitHub cannot say the row stays for `_open`), then the
+   workspace gets the merged files (one import as
+   `github.merge_base` does, the head's contents from the export, the tar written before the switch) and the runner
+   remembers it as clean at the merge commit (`merge_prep.remember`): row and notice `merged`. An import that fails is
+   `stale`: the notice asks to check out the branch before the next commit. A `merging` row a stopped daemon left
+   behind is finished by the next round (`_open`): a branch that holds the merge commit (its head or an ancestor) is
+   `stale` (the notice asks for a checkout), else the row goes;
+6. **clean**, but the workspace holds work that is not on the branch, the session is suspended or the identity holds
+   no signing key: row and notice `behind` - the session merges with `github.merge_base` once its work is pushed.
+7. **a pull request from a fork** (`watch`, ADR-497): the keeper never merges into a fork and computes no merge; every
+   round reads the pull request (`GitHub` answers `304` while it is unchanged) and, when GitHub reports that it no
+   longer merges (`mergeable` false or `mergeable_state` `dirty`), writes the row `conflict` for the base tip and hands
+   over the notice, which names `github.rebase` with the fork. It is told once per base tip, again for a new tip that
+   conflicts again, and retried in the next round while it could not be handed over; a suspended session is resumed
+   for it, and a session a credit or model pause holds is told in the first round after the pause.
+
+**Migration numbers** (HOT-54, ADR-386 sections 1 and 3, `keeper_migrations`): every round that acts also checks the
+branch's own migrations against the new base tip of a base that declares `.agent/migrations.json`. When the keeper
+merges itself (step 5) and a new migration of the branch has a number the base took (or that is doubled or leaves a
+gap), the branch's new migrations of that series are renumbered from the free number in their order in the merge
+commit, and the references to their old names are updated in the branch's own lines; the merge commit message and the
+notice say what was renamed. In every other case the notice names each collision with the number to take. A change of
+a migration that is on the base, a name that is not `NNNN_<name>.sql` and a name that also names another migration are
+only named. In a series the base names in `.agent/migration-ids.json` (ADR-504 section 6) the keeper instead converts
+the branch's new numbered migrations to IDs and restamps a new ID that is not unique - against the base, the branch or
+an open pull request with a lower number, whose files it reads for that (`keeper_migrations.rivals`) - from the time of
+the round (`SessionEnv.wall`), in the same merge commit; a requirement on a migration that is missing or not older is
+only named. On a branch that repairs a duplicate of the base (ADR-504 section 7) it renames nothing in that series
+and the note gives the repair text, with `released.txt` of the base read for it. When the reads of
+`keeper_migrations.rivals` (its docstring lists them) fail, the round fails and is tried again - but a conflict is
+still told, with a migration note that does without them (no tie-break and no requirement findings; nothing is
+renamed in that round). A notice handed over in a later round (step
+2) names the collisions again from the trees (without those reads when they fail, except for a `findings` notice,
+which then waits), or the renames from the merge commit message of a merge the keeper made (it carries the note
+whenever there is one).
+
+**The notice** (`notify`) is a platform prompt with the sender line `speaker.PLATFORM_BRANCH`, stored with the person of
+the session's last turn (`credentials.acting.continuation`, cause `branch`), so a turn that resolves conflicts acts for
+that person. A suspended session is resumed for it, as for the continuations of `model.retry` - but never while a
+prompt of a person waits for the session (`_interrupted`, also a prompt stored for the task whose routing is still on
+its way): the delivery resumes the session for that prompt and hands it over first, the notice follows in a later
+round. The turn the notice starts is reported as the platform's (`working` with the reason `platform_prompt`,
+`sessions.journal`), so the hub never takes it for the delivery of an instruction. While a credit or model pause holds
+the session it waits for a later round. Its prompt ID is stable per row (`prompt_id`).
+
+**The account's quota** (HOT-52): the keeper is background work. While the GitHub account's `core` budget is below
+its reserve (`quota.Budget.low`, 20 %) a round does nothing for the candidate (`skipped reason=quota_low`), so the
+steps a person waits for keep the rest; while operations of the pipeline wait for GitHub (its quota, or GitHub that did
+not answer) it does nothing either (`skipped reason=github_waiting`), so after a reset those steps ask first. Its
+requests are counted as `keeper` (`quota.CALLER`); a base tip it already
+acted on and told the session about costs one ref read per round, which GitHub answers with `304` and does not count
+while the ref is unchanged (`quota.ResponseCache`); the contents of a merge come from the base's kept archive when more
+than a few are missing (`merge_base.fill`).
+
+A failing candidate is logged and the others go on; no repository, branch or path is logged (a GitHub refusal names
+its kind: `skipped reason=rate_limited` or `github_<kind>`).
+"""
+
+from __future__ import annotations
+
+import asyncio
+import base64
+import contextlib
+import hashlib
+import json
+from collections.abc import Mapping
+from dataclasses import dataclass
+from datetime import UTC, datetime
+from pathlib import Path
+from typing import Any, cast
+from urllib.parse import quote
+
+from psycopg import AsyncConnection
+
+from agent_runner import bulkio
+from agent_runner.billing import pause as credit
+from agent_runner.credentials import acting
+from agent_runner.crypto.encoding import b64u_decode
+from agent_runner.crypto.errors import CryptoError
+from agent_runner.crypto.ids import uuid7
+from agent_runner.errors import RunnerError
+from agent_runner.github import (
+    checkout,
+    gitobj,
+    identity,
+    keeper_migrations,
+    merge3,
+    merge_base,
+    merge_prep,
+    ops,
+    people,
+    pull_status,
+    pulls,
+    quota,
+    signing,
+    snapshot,
+    tarsafe,
+)
+from agent_runner.github.client import GitHubClient, GitHubError
+from agent_runner.guestlink.errors import GuestError
+from agent_runner.operations import settings as workgroup_settings
+from agent_runner.operations.extensions import CheckFailed, PrecheckRequest
+from agent_runner.operations.rules import branch_valid, protected
+from agent_runner.operations.settings import WorkgroupSettings
+from agent_runner.prompts import queue, speaker
+from agent_runner.prompts.deliver import HOLD_S
+from agent_runner.prompts.resume import RESUMED, vm_running
+from agent_runner.sessions import records
+from agent_runner.sessions.env import SessionEnv
+from agent_runner.sessions.records import LocalSession
+from agent_runner.sync.http import HubTransportError
+
+TICK_S = 120.0
+NAMED_MAX = 50
+ACTIVE = frozenset({"idle", "suspended"})
+STAND_IN_TYPE = "github.push"
+"""The operation type of the stand-in operation of the identity resolution: a write to a branch."""
+LINE = speaker.check(speaker.PLATFORM_BRANCH)
+CAUSE = "branch"
+MERGED, STALE, CONFLICT, BEHIND, MERGING = "merged", "stale", "conflict", "behind", "merging"
+FINDINGS = "findings"
+"""A clean base with a finding of the branch's migrations the keeper renames nothing for (step 4b): told, never merged
+(runner migration `0061_keeper_findings`)."""
+FORKED = "forked"
+"""The key of the notice of a conflict GitHub reports for a pull request from a fork (step 7): its row is `conflict`."""
+QUIET = "quiet"
+"""The outcome of a clean base without a finding of the branch's migration numbers (step 4a): never a row, never a
+notice."""
+SEEN_ATTRIBUTE = "github_keeper_seen"
+MESSAGE = (
+    "Merge {base} into {branch}\n\nKept current by the platform: migrations of the branch were renamed against the"
+    " base."
+)
+NEW_HEAD = (
+    " The branch has a new head: run the checks your repository's rules require for a new head of your change (its"
+    " tests, and the reports and reviews those rules bind to the head) now, as part of your work. A moved target"
+    " branch is never a reason to wait: never wait for it to stop moving, and never merge it again without a conflict."
+)
+"""Every notice of a merge says exactly what the new head needs and that nothing else is to be done (ADR-497)."""
+TEXTS = {
+    MERGED: (
+        "The platform merged {base} into the branch {branch} of pull request #{number} ({repo}) because the"
+        " migrations of the branch had to be renamed against {base} (below): merge commit {sha}. Your workspace {dir}"
+        " holds the merged state." + NEW_HEAD
+    ),
+    STALE: (
+        "The platform merged {base} into the branch {branch} of pull request #{number} ({repo}) because the"
+        " migrations of the branch had to be renamed against {base} (below): merge commit {sha}. Your workspace {dir}"
+        " could not be updated: check out the branch again (github.checkout with ref {branch}) before your next"
+        " commit, or that commit would undo the merge." + NEW_HEAD
+    ),
+    CONFLICT: (
+        "{base} no longer merges into the branch {branch} of pull request #{number} ({repo}) without conflicts."
+        " Conflicting files ({count}): {paths}. If this task still works on the pull request, fix them now, as part of"
+        " your work: github.merge_base, resolve, github.commit with merge: true, github.push. Then run the checks your"
+        " repository's rules require for the new head, and go on with your work; never wait for {base} to stop moving."
+    ),
+    FINDINGS: (
+        "The migrations of the branch {branch} of pull request #{number} ({repo}) need a change against {base} that the"
+        " platform does not make itself (below); {base} merges without conflicts, so no merge of it is needed. Make the"
+        " change in a commit of your own as part of your work, then run the checks your repository's rules require for"
+        " the new head, and go on with your work; never wait for {base} to stop moving."
+    ),
+    FORKED: (
+        "GitHub reports that pull request #{number} ({repo}) from the fork {fork} no longer merges into {base} without"
+        " conflicts. If this task still works on the pull request, fix it now, as part of your work: github.rebase of"
+        " the branch {branch} onto {base} (repo {fork}) names the conflicting files; resolve them in your workspace,"
+        " github.commit, github.push and github.rebase again. Then run the checks your repository's rules require for"
+        " the new head, and go on with your work; never wait for {base} to stop moving."
+    ),
+    BEHIND: (
+        "The migrations of the branch {branch} of pull request #{number} ({repo}) have to be renamed against {base}"
+        " (below); it merges"
+        " without conflicts, but your workspace holds work that is not on the branch, so the platform did not merge."
+        " Push your work, then github.merge_base, github.commit with merge: true and github.push, with the migrations"
+        " renamed as named below. Then run the checks your repository's rules require for the new head, and go on"
+        " with your work; never wait for {base} to stop moving."
+    ),
+}
+CANDIDATES = (
+    "SELECT DISTINCT ON (m.id, lower(o.params->>'repo'), (o.result->>'number')::int) m.id::text, o.params->>'repo',"
+    " (o.result->>'number')::int FROM runner.operation o JOIN LATERAL (SELECT s.id FROM runner.session s"
+    " WHERE s.task_id = o.task_id AND s.depth = 0 AND s.ended_at IS NULL ORDER BY s.created_at DESC, s.id DESC"
+    " LIMIT 1) m ON true WHERE o.type = 'github.create_pull_request' AND o.state = 'succeeded'"
+    " AND jsonb_typeof(o.result->'number') = 'number' AND NOT o.result ? 'fork'"
+    " ORDER BY m.id, lower(o.params->>'repo'), (o.result->>'number')::int, o.created_at DESC"
+)
+Files = dict[str, tuple[str, str]]
+
+
+FORK_CANDIDATES = (
+    "SELECT DISTINCT ON (m.id, lower(o.params->>'repo'), (o.result->>'number')::int) m.id::text, o.params->>'repo',"
+    " (o.result->>'number')::int, o.result->>'fork' FROM runner.operation o JOIN LATERAL (SELECT s.id FROM"
+    " runner.session s WHERE s.task_id = o.task_id AND s.depth = 0 AND s.ended_at IS NULL ORDER BY s.created_at DESC,"
+    " s.id DESC LIMIT 1) m ON true WHERE o.type = 'github.create_pull_request' AND o.state = 'succeeded'"
+    " AND jsonb_typeof(o.result->'number') = 'number' AND jsonb_typeof(o.result->'fork') = 'string'"
+    " ORDER BY m.id, lower(o.params->>'repo'), (o.result->>'number')::int, o.created_at DESC"
+)
+"""The pull requests a task opened from its identity's fork (`fork`, HOT-33; step 7), with the fork's name."""
+
+
+@dataclass(frozen=True)
+class Candidate:
+    session_id: str
+    repo: str
+    number: int
+    fork: str = ""
+    """The fork the pull request comes from (step 7); empty for a branch of the repository itself."""
+
+    def key(self) -> tuple[str, str, int]:
+        return (self.session_id, self.repo.lower(), self.number)
+
+
+@dataclass(frozen=True)
+class Pull:
+    """An open pull request of the repository and its base; `merge_base_sha` equal to `base_sha`: up to date."""
+
+    branch: str
+    head_sha: str
+    base_ref: str
+    base_sha: str
+    merge_base_sha: str
+
+
+@dataclass
+class Computed:
+    a: Files
+    b: Files
+    result: Files
+    conflicts: dict[str, str]
+    store: merge_base.Store
+    o: Files
+    """The merge base's files."""
+
+
+@dataclass(frozen=True)
+class Row:
+    outcome: str
+    merge_sha: str | None
+    conflicts: list[str]
+    created_at: datetime
+    notified: bool
+
+
+@dataclass(frozen=True)
+class Stand:
+    """The stand-in operation of the identity resolution (module docstring, step 1)."""
+
+    actor_id: str
+    type: str = STAND_IN_TYPE
+    id: str = pull_status.NIL
+
+
+class Skip(Exception):
+    """This round does nothing for the candidate (the reason is logged)."""
+
+
+def _line(env: Any, text: str) -> None:
+    env.log(f"runner.github keeper {text}")
+
+
+def seen(context: Any) -> dict[tuple[str, str, int], tuple[str, str]]:
+    """`Seen`: candidate key -> (base ref, base tip) of the last round that found nothing to do."""
+    found: dict[tuple[str, str, int], tuple[str, str]] | None = getattr(context, SEEN_ATTRIBUTE, None)
+    if found is None:
+        found = {}
+        setattr(context, SEEN_ATTRIBUTE, found)
+    return found
+
+
+async def candidates(conn: AsyncConnection[Any]) -> list[Candidate]:
+    """The pull requests of the repositories themselves and those from a fork (step 7)."""
+    cur = await conn.execute(CANDIDATES)
+    found = [Candidate(str(row[0]), str(row[1]), int(row[2])) for row in await cur.fetchall()]
+    cur = await conn.execute(FORK_CANDIDATES)
+    return found + [Candidate(str(row[0]), str(row[1]), int(row[2]), str(row[3])) for row in await cur.fetchall()]
+
+
+def prompt_id(item: Candidate, base_sha: str, created_at: datetime) -> str:
+    """The stable ID of the notice of one row."""
+    seed = hashlib.sha256(f"branch:{item.session_id}:{item.repo.lower()}:{item.number}:{base_sha}".encode()).digest()
+    return uuid7(int(created_at.timestamp() * 1000), seed[:10])
+
+
+def notice_text(row: Row, item: Candidate, pull: Pull, migrations: str = "") -> str:
+    """The notice of a row, with the paragraph on migration numbers when there is one (module docstring)."""
+    text = _outcome_text(row, item, pull)
+    return f"{text}\n\n{migrations}" if migrations else text
+
+
+def _outcome_text(row: Row, item: Candidate, pull: Pull) -> str:
+    paths = row.conflicts
+    more = f" and {len(paths) - NAMED_MAX} more" if len(paths) > NAMED_MAX else ""
+    fields: Mapping[str, object] = {
+        "base": pull.base_ref,
+        "branch": pull.branch,
+        "number": item.number,
+        "repo": item.repo,
+        "dir": checkout.directory(item.repo),
+        "sha": (row.merge_sha or "")[:12],
+        "count": len(paths),
+        "paths": ", ".join(paths[:NAMED_MAX]) + more,
+        "fork": item.fork,
+    }
+    key = FORKED if item.fork and row.outcome == CONFLICT else row.outcome
+    return TEXTS[key].format(**fields)
+
+
+# -- state of the pull request ---------------------------------------------------------------------------------------
+
+
+async def read(client: GitHubClient, repo: str, number: int) -> Pull | None:
+    """The open pull request of the repository with its base tip and merge base; None when it is closed, merged, from
+    another repository or without base or common history."""
+    pull = await pulls.read_pull(client, repo, number)
+    if pull.get("state") != "open" or pull.get("merged") is True:
+        return None
+    head, base = ops.obj(pull.get("head")), ops.obj(pull.get("base"))
+    head_repo = head.get("repo")
+    name = ops.obj(head_repo).get("full_name") if head_repo is not None else None
+    if not isinstance(name, str) or name.lower() != repo.lower():
+        return None
+    ref, base_ref = pulls.ref_of(head), base.get("ref")
+    if not branch_valid(base_ref):
+        raise ops.invalid()
+    try:
+        tip = await merge_base._tip(client, repo, str(base_ref))
+        common = await merge_base._merge_base(client, repo, tip, ref["sha"])
+    except CheckFailed:
+        return None
+    return Pull(ref["ref"], ref["sha"], str(base_ref), tip, common)
+
+
+async def compute(context: Any, client: GitHubClient, repo: str, pull: Pull, head: Files, *, scratch: Path) -> Computed:
+    """The merge of the base into the head (module docstring, step 3); contents already in `scratch/blobs` (the
+    export of the workspace) are not read again, many missing ones come from the base's kept archive (HOT-52)."""
+    fmt = gitobj.object_format(pull.head_sha)
+    o = await merge_base.tree_files(client, repo, pull.merge_base_sha, fmt)
+    b = await merge_base.tree_files(client, repo, pull.base_sha, fmt)
+    plan = await bulkio.run(merge3.merge_entries, o, head, b)
+    store = await bulkio.run(merge_base.Store, scratch / "blobs", set(), gitobj.object_format(pull.head_sha))
+    wanted: set[str] = set()
+    for path in plan.content:
+        wanted |= {head[path][1], b[path][1]} | ({o[path][1]} if path in o else set())
+    try:
+        await merge_base.fill(context, client, repo, (pull.base_sha,), wanted=wanted, store=store)
+    except merge_base.TooManyBlobs:
+        raise Skip("too_many_blobs") from None
+    labels = merge3.Labels(pull.branch, pull.base_ref)
+    outcome = await bulkio.run(lambda: merge_base.resolve(plan, o, head, b, store=store, labels=labels))
+    return Computed(head, b, outcome.result, outcome.conflicts, store, o)
+
+
+# -- the session's workspace -----------------------------------------------------------------------------------------
+
+
+async def workspace_is_head(
+    env: SessionEnv, session: LocalSession, repo: str, head: Files, scratch: Path, *, fmt: str = gitobj.SHA1
+) -> bool:
+    """The workspace equals the branch head and nothing is prepared (module docstring, step 5); the export's contents
+    stay in `scratch/blobs`, by their blob SHA of the repository's object format `fmt` (`gitobj`)."""
+    if session.state != "idle":
+        return False
+    async with env.transaction() as conn:
+        prep = await merge_prep.latest(conn, session.id, repo)
+    if prep is not None and prep.state in (merge_prep.PENDING, merge_prep.COMMITTED):
+        return False
+    try:
+        guest = await snapshot.guest_for(env, session)
+        async with guest:
+            snap = await snapshot.take(guest, session.id, checkout.directory(repo), None, scratch, fmt=fmt)
+    except (snapshot.NoGuest, GuestError, RunnerError, snapshot.TooLarge, snapshot.SnapshotInvalid):
+        return False
+    if snap.skipped:
+        return False
+    files = {path: found.blob for path, found in snap.files.items() if not tarsafe.protected(path)}
+    view = merge_base.workspace_view(head)
+    if merge_prep.digest(files.items(), view) != merge_prep.digest(view.items(), view):
+        return False
+    return not snap.modes or not await _modes_moved(env, session, repo, snap, head)
+
+
+async def _modes_moved(env: SessionEnv, session: LocalSession, repo: str, snap: snapshot.Snapshot, head: Files) -> bool:
+    """Whether a workspace file's mode differs from the head's where the directory holds git's modes (HOT-62)."""
+    async with env.transaction() as conn:
+        kept = await checkout.modes_kept(conn, session.id, repo)
+    modes = {path: found.mode for path, found in snap.files.items() if not tarsafe.protected(path)}
+    return kept and bool(merge_base.mode_changes(modes, head))
+
+
+def _kind(mode: str) -> str:
+    return "commit" if mode == gitobj.SUBMODULE_MODE else "blob"
+
+
+def tree_entries(found: Computed) -> list[dict[str, Any]]:
+    """The entries of `POST /git/trees` on the head's tree: deletions first, then added and changed entries."""
+    deleted = [
+        {"path": path, "mode": entry[0], "type": _kind(entry[0]), "sha": None}
+        for path, entry in sorted(found.a.items())
+        if path not in found.result
+    ]
+    changed = [
+        {"path": path, "mode": entry[0], "type": _kind(entry[0]), "sha": entry[1]}
+        for path, entry in sorted(found.result.items())
+        if found.a.get(path) != entry
+    ]
+    return deleted + changed
+
+
+@dataclass(frozen=True)
+class Signer:
+    """The resolved identity as author and committer of the keeper's merge commit, with its signing seed."""
+
+    name: str
+    email: str
+    seed: bytes
+
+
+async def signer_of(env: SessionEnv, operation: Any, data: Mapping[str, Any]) -> Signer | None:
+    """The resolved identity's login, noreply address and signing seed; None when it holds no usable key (the keeper
+    then never merges itself: `behind`)."""
+    try:
+        async with ops.identity_body(env.context, operation, data) as body:
+            named, key = people.login_of(body), body.get("signing_key")
+            if named is None or not isinstance(key, dict):
+                return None
+            seed = b64u_decode(key.get("seed"), signing.SEED_BYTES)
+    except (ops.NotConnected, CryptoError):
+        return None
+    return Signer(named[1], signing.noreply(*named), seed)
+
+
+async def merge_commit(
+    client: GitHubClient, repo: str, pull: Pull, found: Computed, signer: Signer, *, migrations: str = ""
+) -> str:
+    """The signed merge commit at GitHub (module docstring, step 5); its SHA. The branch does not move here. The note
+    of `keeper_migrations` (`migrations`: the renames, or what the branch still has to fix) is added to the message
+    before it is signed."""
+    entries = tree_entries(found)
+    known = {sha for _, sha in found.a.values()} | {sha for _, sha in found.b.values()}
+    for sha in sorted({entry["sha"] for entry in entries if entry["sha"] is not None} - known):
+        content = await bulkio.run(found.store.read, sha)
+        body = {"content": base64.b64encode(content).decode("ascii"), "encoding": "base64"}
+        answer = await client.request("POST", f"/repos/{repo}/git/blobs", body=body)
+        if ops.obj(answer.data).get("sha") != sha:
+            raise Skip("blob_mismatch")
+    answer = await client.request("GET", f"/repos/{repo}/git/commits/{pull.head_sha}")
+    tree = ops.text(ops.obj(ops.obj(answer.data).get("tree")).get("sha"), ops.SHA_RE)
+    expected = gitobj.build_tree(found.result, gitobj.object_format(pull.head_sha))
+    answer = await client.request("POST", f"/repos/{repo}/git/trees", body={"base_tree": tree, "tree": entries})
+    if ops.obj(answer.data).get("sha") != expected:
+        raise Skip("tree_mismatch")
+    message = MESSAGE.format(base=pull.base_ref, branch=pull.branch) + (f"\n\n{migrations}" if migrations else "")
+    person = signing.Person(signer.name, signer.email, int(client.wall()))
+    parents = [pull.head_sha, pull.base_sha]
+    text = signing.commit_text(expected, parents, person, person, message)
+    created = {
+        "message": message,
+        "tree": expected,
+        "parents": parents,
+        "author": person.api(),
+        "committer": person.api(),
+        "signature": signing.sign(signer.seed, text),
+    }
+    answer = await client.request("POST", f"/repos/{repo}/git/commits", body=created)
+    return ops.text(ops.obj(answer.data).get("sha"), ops.SHA_RE)
+
+
+async def packed_import(found: Computed) -> Path:
+    """The plain tar of the merged workspace files, written before the switch (the session's lock is never held while
+    the whole workspace is written, review of HOT-43)."""
+    files = merge_base.workspace_view(found.result)
+    packed = found.store.root.parent / "import.tar"
+    executable = merge_base.executables(found.result)
+    await bulkio.run(merge_base.write_import, packed, files, found.store, executable)
+    return packed
+
+
+async def refresh(
+    env: SessionEnv,
+    session: LocalSession,
+    repo: str,
+    found: Computed,
+    known: merge_prep.Known,
+    *,
+    packed: Path | None = None,
+) -> bool:
+    """The merged files into the workspace and the clean state remembered (module docstring, step 5); False when the
+    import failed. `packed`: the tar `packed_import` wrote already."""
+    packed = packed if packed is not None else await packed_import(found)
+    size = (await bulkio.run(packed.stat)).st_size
+    try:
+        guest = await snapshot.guest_for(env, session)
+        async with guest, contextlib.aclosing(checkout.chunks(packed)) as stream:
+            await guest.import_files(session.id, checkout.directory(repo), stream, replace=True, size=size)
+    except (snapshot.NoGuest, GuestError, RunnerError):
+        return False
+    async with env.transaction() as conn:
+        await merge_prep.end(conn, session.id, repo)
+        await merge_prep.remember(conn, session.id, checkout.directory(repo), known)
+    return True
+
+
+# -- giving way to instructions ---------------------------------------------------------------------------------------
+
+MARKER = (
+    "SELECT (SELECT count(*) FROM runner.prompt_delivery WHERE session_id = %s)"
+    " + (SELECT count(*) FROM runner.platform_prompt WHERE session_id = %s)"
+)
+
+
+async def _marker(env: SessionEnv, session_id: str) -> int:
+    """Every prompt the session ever got, from a person or the platform: it changes when a turn may have run."""
+    async with env.transaction() as conn:
+        cur = await conn.execute(MARKER, (session_id, session_id))
+        row = await cur.fetchone()
+    assert row is not None  # a count always answers one row
+    return int(row[0])
+
+
+async def _interrupted(deliverer: Any, session_id: str, marker: int | None) -> bool:
+    """A prompt waits for the session - routed to it, or stored for its task and not routed yet (its routing follows
+    within `HOLD_S`) - or arrived since `marker` (None: not compared), or the session left `idle`/`suspended`: the
+    keeper gives way (module docstring)."""
+    env: SessionEnv = deliverer.env
+    if session_id in deliverer.wanted:
+        return True
+    async with env.transaction() as conn:
+        session = await records.get(conn, session_id)
+        rows = await queue.open_rows(conn, session_id)
+        coming = session is not None and await queue.unrouted_recent(conn, session.task_id, HOLD_S)
+    if session is None or session.state not in ACTIVE or rows or coming:
+        return True
+    return marker is not None and await _marker(env, session_id) != marker
+
+
+@contextlib.asynccontextmanager
+async def _switch(deliverer: Any, session_id: str, marker: int | None) -> Any:
+    """The deliverer's lock of the session for the keeper's short switch, only while nobody waits for it and no
+    prompt arrived (`_interrupted`); `Skip("prompt_waiting")` otherwise. The keeper never waits for the lock."""
+    lock: asyncio.Lock = deliverer.lock(session_id)
+    if lock.locked() or await _interrupted(deliverer, session_id, marker):
+        raise Skip("prompt_waiting")
+    # checked again with no await before the acquire: a delivery that took or queued for the lock meanwhile comes first
+    # (an unlocked lock without waiters is taken at once, so the keeper never queues behind an instruction)
+    if lock.locked() or session_id in deliverer.wanted:
+        raise Skip("prompt_waiting")
+    async with lock:
+        if await _interrupted(deliverer, session_id, marker):
+            raise Skip("prompt_waiting")
+        yield
+
+
+def told_only(
+    found: Computed, plan: keeper_migrations.Plan, told: str
+) -> tuple[str, str | None, list[str], str] | None:
+    """Steps 4, 4a and 4b of the module docstring: the outcome of a round that never merges, None when the keeper
+    may merge (it renames migrations of the branch: numbers the base took, or IDs it converts or restamps)."""
+    if found.conflicts:
+        return CONFLICT, None, sorted(found.conflicts), told
+    if not told:
+        return QUIET, None, [], ""  # step 4a: a moved base alone never asks a session to do anything (ADR-497)
+    if not plan.renames:
+        return FINDINGS, None, [], told  # step 4b: nothing the keeper renames, so nothing to merge (ADR-497)
+    return None
+
+
+async def act(
+    deliverer: Any,
+    session: LocalSession,
+    item: Candidate,
+    *,
+    client: GitHubClient,
+    pull: Pull,
+    scratch: Path,
+    signer: Signer | None,
+) -> tuple[str, str | None, list[str], str]:
+    """Steps 3 to 6 of the module docstring: `(outcome, merge sha, conflicting paths, migration note)`; a merged or
+    stale outcome has its row written already (`_merged`), a `QUIET` one (step 4a) gets none, a `FINDINGS` one
+    (step 4b) is never merged."""
+    env: SessionEnv = deliverer.env
+    marker = await _marker(env, session.id)
+    head = await merge_base.tree_files(client, item.repo, pull.head_sha)
+    found = await compute(env.context, client, item.repo, pull, head, scratch=scratch)
+    series = await keeper_migrations.declared(client, item.repo, found.b)
+    try:
+        rivals = await keeper_migrations.rivals(
+            client, item.repo, series, o=found.o, head=head, base=found.b, base_ref=pull.base_ref, number=item.number
+        )
+    except GitHubError:
+        if not found.conflicts:
+            raise
+        rivals = keeper_migrations.Rivals()  # a conflict is told now, without the tie-break of the other pull requests
+    now = datetime.fromtimestamp(env.wall(), UTC)
+    plan = keeper_migrations.check(series, found.o, head, found.b, found=rivals, number=item.number, now=now)
+    told = keeper_migrations.note(plan, pull.base_ref, merged=False)
+    unmerged = told_only(found, plan, told)
+    if unmerged is not None:
+        return unmerged
+    # the workspace is exported only for a merge the keeper may make (ADR-497: never for a quiet round)
+    clean = await workspace_is_head(env, session, item.repo, head, scratch, fmt=gitobj.object_format(pull.head_sha))
+    if not clean or signer is None:
+        return BEHIND, None, [], told
+    wanted = set(merge_base.workspace_view(found.result).values())
+    extra = keeper_migrations.base_versions(plan, found.result, found.b)
+    try:
+        await merge_base.fill(
+            env.context, client, item.repo, (pull.base_sha,), wanted=wanted | extra, store=found.store
+        )
+    except merge_base.TooManyBlobs:
+        if not extra:
+            return BEHIND, None, [], told
+        try:  # without the base versions: a file whose base version is missing keeps its text and is named
+            await merge_base.fill(env.context, client, item.repo, (pull.base_sha,), wanted=wanted, store=found.store)
+        except merge_base.TooManyBlobs:
+            return BEHIND, None, [], told
+    # a merge happens only with renames (`told_only`, step 4b)
+    found.result, edited, done, left = await bulkio.run(
+        keeper_migrations.apply, plan, found.result, found.b, found.store
+    )
+    told = keeper_migrations.note(plan, pull.base_ref, merged=True, edited=edited, done=done, left=left)
+    sha = await merge_commit(client, item.repo, pull, found, signer, migrations=told)
+    outcome = await _merged(deliverer, session, item, client=client, pull=pull, found=found, sha=sha, marker=marker)
+    return outcome, sha, [], told
+
+
+async def _merged(
+    deliverer: Any,
+    session: LocalSession,
+    item: Candidate,
+    *,
+    client: GitHubClient,
+    pull: Pull,
+    found: Computed,
+    sha: str,
+    marker: int,
+) -> str:
+    """The switch (module docstring, step 5): row `merging`, the branch moved, the workspace imported, the row
+    `merged` or `stale`."""
+    env: SessionEnv = deliverer.env
+    files = merge_base.workspace_view(found.result)
+    async with env.transaction() as conn:
+        kept = await checkout.modes_kept(conn, session.id, item.repo)
+    # the merged execute bits where the directory holds git's modes (HOT-62), as the workspace protection compares
+    executable = merge_base.executables(found.result) if kept else frozenset()
+    packed = await packed_import(found)  # outside the lock: the switch holds it only for the ref, import and rows
+    async with _switch(deliverer, session.id, marker):
+        async with env.transaction() as conn:
+            await record(conn, item, pull, outcome=MERGING, merge_sha=sha, paths=[])
+        ref = f"/repos/{item.repo}/git/refs/heads/{quote(pull.branch, safe='/')}"
+        try:
+            await client.request("PATCH", ref, body={"sha": sha, "force": False})
+        except GitHubError:
+            # GitHub may have moved the branch before the answer was lost (unreachable, a server error): a branch that
+            # holds the merge goes on as moved (the workspace is updated now, before any turn runs on it), one that
+            # does not loses the row, and when GitHub cannot say the row stays `merging` for the next round's `_open`
+            moved = await _moved(client, item.repo, pull.branch, sha)
+            if moved is None:
+                raise
+            if not moved:
+                async with env.transaction() as conn:
+                    await drop(conn, item, pull.base_sha)
+                raise
+        known = merge_prep.known_of(files, sha, pull.branch, executable)
+        outcome = MERGED if await refresh(env, session, item.repo, found, known, packed=packed) else STALE
+        async with env.transaction() as conn:
+            await settle(conn, item, pull.base_sha, outcome)
+    return outcome
+
+
+async def _moved(client: GitHubClient, repo: str, branch: str, merge_sha: str) -> bool | None:
+    """Whether the branch holds the keeper's merge commit (its head or an ancestor); None when GitHub cannot say."""
+    try:
+        return await merge_base._contains(client, repo, quote(branch, safe="/"), merge_sha)
+    except GitHubError:
+        return None
+
+
+async def merge_note(client: GitHubClient, repo: str, merge_sha: str) -> str:
+    """The migration note the message of the keeper's merge commit `merge_sha` carries; "" without one, and for a
+    commit GitHub no longer has (a force push dropped it) - another refusal is left to a later round."""
+    try:
+        answer = await client.request("GET", f"/repos/{repo}/git/commits/{merge_sha}")
+    except GitHubError as exc:
+        if exc.kind != "not_found":
+            raise
+        return ""
+    message = ops.obj(answer.data).get("message")
+    _, found, rest = (message if isinstance(message, str) else "").partition(f"\n\n{keeper_migrations.HEADING}")
+    return f"{keeper_migrations.HEADING}{rest}".strip() if found else ""
+
+
+async def recall(client: GitHubClient, item: Candidate, pull: Pull, row: Row) -> str:
+    """The migration note of a notice handed over in a later round (module docstring): for a row the keeper merged the
+    note its merge commit message carries ("" without one), otherwise from the trees - without the reads of
+    `keeper_migrations.rivals` (its docstring lists them) when they fail, so a conflict or behind notice that waits is
+    still handed over (it renames nothing). A `findings`
+    notice is never named from such a partial read - an empty note would count as fixed - so the error stays and the
+    notice waits for a later round."""
+    if row.merge_sha is not None:
+        return await merge_note(client, item.repo, row.merge_sha)
+    fmt = gitobj.object_format(pull.head_sha)
+    o = await merge_base.tree_files(client, item.repo, pull.merge_base_sha, fmt)
+    head = await merge_base.tree_files(client, item.repo, pull.head_sha, fmt)
+    base = await merge_base.tree_files(client, item.repo, pull.base_sha, fmt)
+    series = await keeper_migrations.declared(client, item.repo, base)
+    try:
+        rivals = await keeper_migrations.rivals(
+            client, item.repo, series, o=o, head=head, base=base, base_ref=pull.base_ref, number=item.number
+        )
+    except GitHubError:
+        if row.outcome == FINDINGS:
+            raise
+        rivals = keeper_migrations.Rivals()
+    plan = keeper_migrations.check(series, o, head, base, found=rivals, number=item.number)
+    return keeper_migrations.note(plan, pull.base_ref, merged=False)
+
+
+# -- notice ----------------------------------------------------------------------------------------------------------
+
+
+async def _notice_vm(deliverer: Any, session_id: str) -> Any:
+    """The running VM of the session when a notice may be handed over now - resumed for it when it was suspended -,
+    else None (module docstring, "The notice")."""
+    env: SessionEnv = deliverer.env
+    async with env.transaction() as conn:
+        session = await records.get(conn, session_id)
+    if session is None or session.state not in ACTIVE or credit.deferred(env, session):
+        return None
+    if await _interrupted(deliverer, session_id, None):
+        # a prompt of a person waits: the delivery resumes the session for it and hands it over first; the notice
+        # follows in a later round (before, the keeper resumed for its notice and the instruction was lost)
+        return None
+    # the resume (a VM start) runs without the session's lock: an instruction never waits for it
+    if session.state == "suspended" and await deliverer.resumer.resume(session) != RESUMED:
+        return None
+    async with env.transaction() as conn:
+        current = await records.get(conn, session_id)
+    return None if current is None else await vm_running(env, current)
+
+
+async def notify(deliverer: Any, session_id: str, notice_id: str, text: str) -> bool:
+    """Hand the notice to the session (module docstring, "The notice"); False when it must wait for a later round."""
+    env: SessionEnv = deliverer.env
+    row = await _notice_vm(deliverer, session_id)
+    if row is None:
+        return False
+    try:
+        async with _switch(deliverer, session_id, None):
+            async with env.transaction() as conn:
+                actor = await acting.still_acting(
+                    env.context, conn, session_id, await acting.turn_actor(conn, session_id)
+                )
+                await acting.continuation(conn, session_id=session_id, prompt_id=notice_id, actor_id=actor, cause=CAUSE)
+            async with await env.client(row) as guest:
+                await speaker.register(
+                    env, guest, vm_id=row.id, session_id=session_id, prompt_id=notice_id, text=text, line=LINE
+                )
+    except Skip:
+        return False  # a prompt of a person comes first; the notice follows in a later round
+    except (GuestError, RunnerError) as exc:
+        _line(env, f"notice_failed session_id={session_id} code={exc.code}")
+        return False
+    return True
+
+
+# -- rows ------------------------------------------------------------------------------------------------------------
+
+ROW_WHERE = "session_id = %s AND repo = %s AND number = %s AND base_sha = %s"
+
+
+async def stored(conn: AsyncConnection[Any], item: Candidate, base_sha: str) -> Row | None:
+    cur = await conn.execute(
+        f"SELECT outcome, merge_sha, conflicts, created_at, notified_at FROM runner.branch_keeper WHERE {ROW_WHERE}",
+        (*item.key(), base_sha),
+    )
+    found = await cur.fetchone()
+    if found is None:
+        return None
+    return Row(str(found[0]), found[1], list(found[2]), found[3], found[4] is not None)
+
+
+async def record(
+    conn: AsyncConnection[Any], item: Candidate, pull: Pull, *, outcome: str, merge_sha: str | None, paths: list[str]
+) -> None:
+    await conn.execute(
+        "INSERT INTO runner.branch_keeper (session_id, repo, number, base_sha, head_sha, outcome, merge_sha, conflicts)"
+        " VALUES (%s, %s, %s, %s, %s, %s, %s, %s) ON CONFLICT DO NOTHING",
+        (*item.key(), pull.base_sha, pull.head_sha, outcome, merge_sha, json.dumps(paths)),
+    )
+
+
+async def settle(conn: AsyncConnection[Any], item: Candidate, base_sha: str, outcome: str) -> None:
+    """A `merging` row becomes `merged` or `stale`."""
+    await conn.execute(
+        f"UPDATE runner.branch_keeper SET outcome = %s WHERE {ROW_WHERE} AND outcome = %s",
+        (outcome, *item.key(), base_sha, MERGING),
+    )
+
+
+async def drop(conn: AsyncConnection[Any], item: Candidate, base_sha: str) -> None:
+    """A `merging` row whose branch did not move: nothing happened, the next round tries again."""
+    await conn.execute(
+        f"DELETE FROM runner.branch_keeper WHERE {ROW_WHERE} AND outcome = %s", (*item.key(), base_sha, MERGING)
+    )
+
+
+async def opened_merge(conn: AsyncConnection[Any], item: Candidate) -> tuple[str, str] | None:
+    """`(base_sha, merge_sha)` of a `merging` row of the candidate (a daemon stopped during the switch)."""
+    cur = await conn.execute(
+        "SELECT base_sha, merge_sha FROM runner.branch_keeper WHERE session_id = %s AND repo = %s AND number = %s"
+        " AND outcome = %s",
+        (*item.key(), MERGING),
+    )
+    found = await cur.fetchone()
+    return None if found is None else (str(found[0]), str(found[1]))
+
+
+async def _open(deliverer: Any, client: GitHubClient, item: Candidate, pull: Pull) -> bool:
+    """Finish a `merging` row (module docstring, step 5); True when there was one."""
+    env: SessionEnv = deliverer.env
+    async with env.transaction() as conn:
+        found = await opened_merge(conn, item)
+    if found is None:
+        return False
+    base_sha, merge_sha = found
+    # the branch holds the merge (its head, or commits came on top since): moved; else nothing happened. A head equal to
+    # the merge needs no request.
+    moved = pull.head_sha == merge_sha or await merge_base._contains(client, item.repo, pull.head_sha, merge_sha)
+    async with env.transaction() as conn:
+        if not moved:
+            await drop(conn, item, base_sha)
+            return False
+        await settle(conn, item, base_sha, STALE)  # moved, the import is unknown: the notice asks for a checkout
+        row = await stored(conn, item, base_sha)
+    assert row is not None
+    note = await merge_note(client, item.repo, merge_sha)
+    older = Pull(pull.branch, pull.head_sha, pull.base_ref, base_sha, base_sha)
+    await _hand_over(deliverer, client, item, older, row, migrations=note)
+    _line(env, f"acted session_id={item.session_id} outcome={STALE} conflicts=0 migrations={'yes' if note else 'no'}")
+    return True
+
+
+async def _told(env: SessionEnv, item: Candidate, pull: Pull) -> None:
+    async with env.transaction() as conn:
+        query = f"UPDATE runner.branch_keeper SET notified_at = now() WHERE {ROW_WHERE}"
+        await conn.execute(query, (*item.key(), pull.base_sha))
+
+
+UNTOLD = (
+    "SELECT outcome, merge_sha, created_at FROM runner.branch_keeper WHERE session_id = %s AND repo = %s"
+    " AND number = %s AND base_sha <> %s AND merge_sha IS NOT NULL AND notified_at IS NULL AND outcome <> 'merging'"
+    " ORDER BY created_at"
+)
+"""Earlier merges of the keeper whose notices were never handed over; a `merging` row (a switch in progress, or left by
+a stopped daemon until `_open` finishes it) is no finished merge."""
+
+
+async def _hand_over(
+    deliverer: Any, client: GitHubClient, item: Candidate, pull: Pull, row: Row, *, migrations: str
+) -> None:
+    """The notice of `row`; the notes of earlier merges of the keeper on older base tips whose notices were never
+    handed over come first (of a merge that could not update the workspace with its notice, which asks to check out
+    the branch again), so a renumbering is told also when the base moved again in between."""
+    env: SessionEnv = deliverer.env
+    async with env.transaction() as conn:
+        cur = await conn.execute(UNTOLD, (*item.key(), pull.base_sha))
+        earlier = [Row(str(outcome), str(sha), [], created, False) for outcome, sha, created in await cur.fetchall()]
+    notes: list[str] = []
+    for old in earlier:
+        notes += [_outcome_text(old, item, pull)] if old.outcome == STALE else []
+        notes.append(await merge_note(client, item.repo, str(old.merge_sha)))
+    untold = [str(old.merge_sha) for old in earlier]
+    text = "\n\n".join(note for note in (*notes, migrations) if note)
+    notice = prompt_id(item, pull.base_sha, row.created_at)
+    if await notify(deliverer, item.session_id, notice, notice_text(row, item, pull, text)):
+        await _told(env, item, pull)
+        if row.outcome == FINDINGS:  # step 4b: told only once it reached the session
+            async with env.transaction() as conn:
+                query = f"UPDATE runner.branch_keeper SET findings = %s WHERE {ROW_WHERE}"
+                await conn.execute(query, (migrations, *item.key(), pull.base_sha))
+        if untold:
+            async with env.transaction() as conn:
+                await conn.execute(
+                    "UPDATE runner.branch_keeper SET notified_at = now() WHERE session_id = %s AND repo = %s"
+                    " AND number = %s AND merge_sha = ANY(%s) AND notified_at IS NULL",
+                    (*item.key(), untold),
+                )
+
+
+# -- the round -------------------------------------------------------------------------------------------------------
+
+
+async def _client_data(
+    env: SessionEnv, session: LocalSession, actor: str
+) -> tuple[Any, dict[str, Any], WorkgroupSettings]:
+    async with env.transaction() as conn:
+        settings = await workgroup_settings.load(conn, env.storage_key, session.wg_id)
+    operation = cast(Any, Stand(actor))
+    try:
+        found = await identity.resolve(PrecheckRequest(env.context, operation, session, settings, {}))
+    except (CheckFailed, HubTransportError):
+        raise Skip("identity") from None
+    if found is None:
+        raise Skip("identity")
+    return operation, found.data(), settings
+
+
+async def keep(deliverer: Any, item: Candidate) -> str | None:
+    """One candidate (module docstring, "One round"); the outcome acted on, None for nothing new."""
+    env: SessionEnv = deliverer.env
+    if _github_waiting(env.context):
+        raise Skip("github_waiting")  # held steps of persons ask GitHub first after the reset (HOT-52)
+    async with env.transaction() as conn:
+        session = await records.get(conn, item.session_id)
+        actor = None if session is None else await acting.turn_actor(conn, item.session_id)
+        acts = None if session is None else await acting.still_acting(env.context, conn, item.session_id, actor)
+    if session is None or session.state not in ACTIVE:
+        return None
+    if actor is None:
+        raise Skip("no_actor")
+    if acts is None:
+        raise Skip("actor_gone")  # that person no longer writes in the session's workgroup
+    operation, data, settings = await _client_data(env, session, actor)
+    if not settings.allows(item.repo):
+        raise Skip("repo_not_allowed")
+    caller = quota.CALLER.set(("keeper", item.session_id))
+    try:
+        async with ops.identity_client(env.context, operation, data) as client:
+            if item.fork:
+                return await watch(deliverer, session, item, client)
+            signer = await signer_of(env, operation, data)
+            return await _keep(deliverer, session, item, client, Round(settings, signer))
+    except ops.NotConnected:
+        raise Skip("not_connected") from None
+    finally:
+        quota.CALLER.reset(caller)
+
+
+async def watch(deliverer: Any, session: LocalSession, item: Candidate, client: GitHubClient) -> str | None:
+    """A pull request from a fork (step 7): `CONFLICT` when GitHub reports that it no longer merges and its notice was
+    handed over now, None otherwise. The keeper never merges into a fork; it tells the conflict once per base tip."""
+    env: SessionEnv = deliverer.env
+    if client.low():
+        raise Skip("quota_low")  # steps a person waits for keep the rest of the account's quota (HOT-52)
+    found = await pulls.read_pull(client, item.repo, item.number)
+    if found.get("state") != "open" or found.get("merged") is True:
+        return None
+    if found.get("mergeable") is not False and found.get("mergeable_state") != "dirty":
+        return None  # no conflict, or GitHub does not know yet: the next round reads it again
+    head, base_ref = pulls.ref_of(found.get("head")), ops.obj(found.get("base")).get("ref")
+    if not branch_valid(base_ref):
+        raise ops.invalid()
+    try:
+        tip = await merge_base._tip(client, item.repo, str(base_ref))
+    except CheckFailed:
+        return None
+    pull = Pull(head["ref"], head["sha"], str(base_ref), tip, tip)
+    async with env.transaction() as conn:
+        row = await stored(conn, item, tip)
+    if row is not None and row.notified:
+        return None  # told for this base tip: a new tip that conflicts again is told again
+    if credit.deferred(env, session):
+        return None  # a session a credit or model pause holds takes no notice: the first round after it tells it
+    if row is None:
+        async with env.transaction() as conn:
+            await record(conn, item, pull, outcome=CONFLICT, merge_sha=None, paths=[])
+            row = await stored(conn, item, tip)
+    assert row is not None
+    await _hand_over(deliverer, client, item, pull, row, migrations="")
+    _line(env, f"acted session_id={item.session_id} outcome={CONFLICT} fork=yes")
+    return CONFLICT
+
+
+FINDINGS_TOLD = (
+    "SELECT findings FROM runner.branch_keeper WHERE session_id = %s AND repo = %s AND number = %s"
+    " AND findings IS NOT NULL ORDER BY created_at DESC LIMIT 1"
+)
+
+
+async def findings_told(env: SessionEnv, item: Candidate, migrations: str) -> bool:
+    """Whether the findings `migrations` are the ones whose notice reached the session last (step 4b; stored with
+    their row, so a restart of the daemon does not tell them again). A round without findings forgets them, so the
+    same findings that come back later are told again."""
+    async with env.transaction() as conn:
+        if not migrations:
+            await conn.execute(
+                "UPDATE runner.branch_keeper SET findings = NULL WHERE session_id = %s AND repo = %s AND number = %s"
+                " AND findings IS NOT NULL",
+                item.key(),
+            )
+            return False
+        cur = await conn.execute(FINDINGS_TOLD, item.key())
+        found = await cur.fetchone()
+    return found is not None and found[0] == migrations
+
+
+HEADS_ATTRIBUTE = "github_keeper_quiet_heads"
+
+
+def quiet_heads(context: Any) -> dict[tuple[str, str, int], tuple[str, str]]:
+    """Candidate key -> (branch, head) of the round that was quiet (step 4a)."""
+    found: dict[tuple[str, str, int], tuple[str, str]] | None = getattr(context, HEADS_ATTRIBUTE, None)
+    if found is None:
+        found = {}
+        setattr(context, HEADS_ATTRIBUTE, found)
+    return found
+
+
+async def _head_unchanged(client: GitHubClient, item: Candidate, known: tuple[str, str] | None) -> bool:
+    """Whether the branch of a quiet round still has its head (True without one: only the base decides)."""
+    if known is None:
+        return True
+    try:
+        return await merge_base._tip(client, item.repo, known[0]) == known[1]
+    except CheckFailed:
+        return False
+
+
+async def _unchanged(client: GitHubClient, item: Candidate, known: tuple[str, str] | None) -> bool:
+    if known is None:
+        return False
+    try:
+        return await merge_base._tip(client, item.repo, known[0]) == known[1]
+    except CheckFailed:
+        return False
+
+
+@dataclass(frozen=True)
+class Round:
+    """What a round knows of the candidate's workgroup and identity."""
+
+    settings: WorkgroupSettings
+    signer: Signer | None
+
+
+async def unnotified(conn: AsyncConnection[Any], item: Candidate) -> tuple[str, Row] | None:
+    """`(base_sha, row)` of a finished row of the candidate whose notice was not handed over yet (any base tip: after
+    a merge the branch is up to date with the base it merged)."""
+    cur = await conn.execute(
+        "SELECT base_sha FROM runner.branch_keeper WHERE session_id = %s AND repo = %s AND number = %s"
+        " AND notified_at IS NULL AND outcome <> %s ORDER BY created_at DESC LIMIT 1",
+        (*item.key(), MERGING),
+    )
+    found = await cur.fetchone()
+    if found is None:
+        return None
+    row = await stored(conn, item, str(found[0]))
+    assert row is not None
+    return str(found[0]), row
+
+
+async def _settled(
+    deliverer: Any, session: LocalSession, client: GitHubClient, item: Candidate, pull: Pull
+) -> tuple[bool, str | None]:
+    """`(True, outcome)` when the round has nothing to compute: a `merging` row finished, a notice handed over late
+    (or dropped: a conflict or behind notice the branch caught up with by itself), the branch up to date, the base tip
+    acted on already or a credit or model pause holding the session; `(False, None)` otherwise."""
+    env: SessionEnv = deliverer.env
+    memory = seen(env.context)
+    if await _open(deliverer, client, item, pull):
+        return True, STALE
+    async with env.transaction() as conn:
+        acted = await stored(conn, item, pull.base_sha)
+    if (
+        acted is not None
+        and not acted.notified
+        and acted.merge_sha is None
+        and acted.outcome != FINDINGS
+        and pull.merge_base_sha == pull.base_sha
+    ):
+        # a conflict or behind notice the branch caught up with by itself meanwhile: nothing to tell any more (HOT-54);
+        # catching up fixes no migration finding, so a findings notice goes on below (`recall` decides, ADR-497)
+        await _told(env, item, pull)
+    async with env.transaction() as conn:
+        waiting = await unnotified(conn, item)
+    while waiting is not None and waiting[0] != pull.base_sha and waiting[1].merge_sha is None:
+        # a conflict or behind notice of an older base tip is out of date (the person may have merged meanwhile): it is
+        # dropped, the current tip gets its own round (review of HOT-43)
+        await _told(env, item, Pull(pull.branch, pull.head_sha, pull.base_ref, waiting[0], waiting[0]))
+        async with env.transaction() as conn:
+            waiting = await unnotified(conn, item)
+    if (
+        waiting is not None
+        and waiting[0] != pull.base_sha
+        and waiting[1].merge_sha is not None
+        and acted is None
+        and pull.merge_base_sha != pull.base_sha
+    ):
+        waiting = None  # an untold merge on an older tip comes with the notice of this tip's round (`UNTOLD`, HOT-54)
+    if waiting is not None:  # a notice that could not be handed over before (a prompt came first, no VM)
+        # a session a credit or model pause holds takes no notice, so its note is not read for nothing (HOT-52)
+        if not credit.deferred(env, session):
+            base_sha, row = waiting
+            older = Pull(pull.branch, pull.head_sha, pull.base_ref, base_sha, base_sha)
+            if base_sha == pull.base_sha:
+                older = pull
+            note = await recall(client, item, older, row)
+            if row.outcome == FINDINGS and not note:
+                await _told(env, item, older)  # the branch fixed its findings meanwhile: nothing left to tell (ADR-497)
+            else:
+                await _hand_over(deliverer, client, item, older, row, migrations=note)
+        return True, None
+    if pull.merge_base_sha == pull.base_sha or acted is not None:
+        # up to date, or acted on and told: nothing to do until the base moves again - one ref read per round (HOT-52)
+        memory[item.key()] = (pull.base_ref, pull.base_sha)
+        return True, None
+    if credit.deferred(env, session):
+        return True, None  # never merged over a session that cannot be told: the first round after the pause acts
+    return False, None
+
+
+def _github_waiting(context: Any) -> bool:
+    """Operations of the daemon's pipeline wait for GitHub (its quota or an answer, `Pipeline.github_waiting`)."""
+    from agent_runner.operations.pipeline import existing  # noqa: PLC0415 - the pipeline imports this package
+
+    pipeline = existing(context)
+    return pipeline is not None and pipeline.github_waiting()
+
+
+async def _untold_merge(deliverer: Any, client: GitHubClient, item: Candidate, pull: Pull) -> bool:
+    """A quiet round (step 4a) still hands over the notice of a merge of the keeper on an older base tip that was never
+    handed over (it would otherwise have come with this tip's notice, which a quiet round does not send); True when
+    there is one - handed over now, or left for the next round when it could not be."""
+    env: SessionEnv = deliverer.env
+    async with env.transaction() as conn:
+        waiting = await unnotified(conn, item)
+    if waiting is None or waiting[1].merge_sha is None:
+        return False
+    base_sha, row = waiting
+    older = Pull(pull.branch, pull.head_sha, pull.base_ref, base_sha, base_sha)
+    await _hand_over(deliverer, client, item, older, row, migrations=await recall(client, item, older, row))
+    return True
+
+
+async def _keep(
+    deliverer: Any, session: LocalSession, item: Candidate, client: GitHubClient, about: Round
+) -> str | None:
+    env: SessionEnv = deliverer.env
+    if client.low():
+        raise Skip("quota_low")  # steps a person waits for keep the rest of the account's quota (HOT-52)
+    memory = seen(env.context)
+    heads = quiet_heads(env.context)
+    if await _unchanged(client, item, memory.get(item.key())) and await _head_unchanged(
+        client, item, heads.get(item.key())
+    ):
+        return None
+    heads.pop(item.key(), None)
+    pull = await read(client, item.repo, item.number)
+    if pull is None or protected(pull.branch, about.settings.protected_branches):
+        memory.pop(item.key(), None)
+        return None
+    done, outcome = await _settled(deliverer, session, client, item, pull)
+    if done:
+        return outcome
+    name = f"keeper-{item.session_id}-{item.number}"
+    scratch = await bulkio.run(snapshot.fresh, env.context, name)
+    try:
+        outcome, sha, paths, migrations = await act(
+            deliverer, session, item, client=client, pull=pull, scratch=scratch, signer=about.signer
+        )
+    finally:
+        await bulkio.run(snapshot.remove, env.context, name)
+    if await findings_told(env, item, migrations) and outcome == FINDINGS:
+        outcome = QUIET  # step 4b: the same findings were told for an earlier base tip - nothing new
+    if outcome == QUIET:
+        _line(env, f"quiet session_id={item.session_id}")
+        if not await _untold_merge(deliverer, client, item, pull):
+            # step 4a: two ref reads per round until the base or the branch moves (the branch's own commits may
+            # conflict with this base tip, which the branch does not contain)
+            memory[item.key()] = (pull.base_ref, pull.base_sha)
+            heads[item.key()] = (pull.branch, pull.head_sha)
+        return None
+    async with env.transaction() as conn:
+        await record(conn, item, pull, outcome=outcome, merge_sha=sha, paths=paths)  # a merge's row is written
+        row = await stored(conn, item, pull.base_sha)
+    assert row is not None
+    await _hand_over(deliverer, client, item, pull, row, migrations=migrations)
+    flag = "yes" if migrations else "no"
+    _line(env, f"acted session_id={item.session_id} outcome={outcome} conflicts={len(paths)} migrations={flag}")
+    return outcome
+
+
+RUNNING = "branch_keeper_running"
+
+
+def running(context: Any) -> set[tuple[str, str, int]]:
+    """The candidates whose round is in progress in this daemon (a call of `run_once` before an earlier one ended
+    leaves them alone; the daemon's loop never makes such a call)."""
+    found = getattr(context, RUNNING, None)
+    if isinstance(found, set):
+        return found
+    created: set[tuple[str, str, int]] = set()
+    setattr(context, RUNNING, created)
+    return created
+
+
+async def _one(deliverer: Any, item: Candidate) -> None:
+    """One candidate's round; every failure is logged and ends only this candidate's round. A candidate whose round
+    still runs (a call of `run_once` before an earlier one ended) is left alone (two rounds never work on one pull
+    request: one merge, one row)."""
+    env: SessionEnv = deliverer.env
+    busy = running(env.context)
+    if item.key() in busy:
+        _line(env, f"skipped session_id={item.session_id} reason=round_running")
+        return
+    busy.add(item.key())
+    try:
+        await keep(deliverer, item)
+    except Skip as skip:
+        _line(env, f"skipped session_id={item.session_id} reason={skip}")
+    except GitHubError as exc:
+        reason = "rate_limited" if exc.kind == "rate_limited" else f"github_{exc.kind}"
+        _line(env, f"skipped session_id={item.session_id} reason={reason}")
+    except Exception as exc:  # any other failure: this candidate only, the others go on
+        _line(env, f"failed session_id={item.session_id} error={type(exc).__name__}")
+    finally:
+        busy.discard(item.key())
+
+
+async def run_once(deliverer: Any) -> None:
+    """One round over every candidate (module docstring), all candidates side by side: it ends only when every
+    candidate's round ended, so a slow one delays the next tick, and none holds the session's lock for longer than its
+    switch."""
+    env: SessionEnv = deliverer.env
+    async with env.transaction() as conn:
+        found = await candidates(conn)
+    await asyncio.gather(*(_one(deliverer, item) for item in found), return_exceptions=True)

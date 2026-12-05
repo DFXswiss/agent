@@ -101,6 +101,7 @@ RULES: tuple[TableRule, ...] = (
     TableRule("wg_device", WG_ROWS),
     TableRule("org_device", ORG_ROWS),
     TableRule("wg_placement", WG_ROWS),
+    TableRule("wg_vm_policy", WG_ROWS),
     TableRule("platform_role", ALL_ROWS),
     TableRule("platform_policy", ALL_ROWS),  # the switches of the platform log (ADR-079)
     # support (ADR-096): the roster with its names is hub-wide like the platform roles; releases belong to the org
@@ -113,15 +114,21 @@ RULES: tuple[TableRule, ...] = (
     TableRule("event", ORG_ROWS, append_only=True),
     # how far the audit job summarised the session's own events of the org's scopes (ADR-063 section 4)
     TableRule("event_audit_cover", "scope_id = %(org)s OR scope_id = ANY(%(wgs)s)"),
+    # what the terminal cleanup removed per scope (HOT-37, ADR-111 section 2): the restore checks the gaps with it
+    TableRule("event_pruned", "scope_id = %(org)s OR scope_id = ANY(%(wgs)s)"),
     TableRule("device_stream", DEVICE_ROWS),
     TableRule("outbox_receipt", DEVICE_ROWS),
     TableRule("task", ORG_ROWS),
     # the numbering of the org's tasks (ADR-095 section 1): exported rows keep their numbers, so the counter continues
     TableRule("task_counter", ORG_ROWS),
+    # the hosted orchestrator of a user whose task is one of the org's (ADR-320): it stays the user's one orchestrator
+    TableRule("hosted_orchestrator", TASK_ROWS),
     # the attention records (ADR-076): a projection whose `since` and `seq` keep the history of the occasions, so it is
     # exported rather than derived again (a missing row is derived by the job `attention.backfill`)
     TableRule("task_attention", ORG_ROWS),
     TableRule("task_transition", TASK_ROWS, append_only=True),
+    # the working modes of the org's tasks (ADR-098 section 3)
+    TableRule("task_mode", TASK_ROWS),
     TableRule("session", ORG_ROWS),
     TableRule("session_transition", SESSION_ROWS, append_only=True),
     TableRule("vm", "wg_id = ANY(%(wgs)s) OR (wg_id IS NULL AND device_id = ANY(%(devices)s))"),
@@ -135,6 +142,8 @@ RULES: tuple[TableRule, ...] = (
     # the records of the org's users and the org's own company records (ADR-078)
     TableRule("credential", "owner_id = ANY(%(users)s) OR owner_id = %(org)s"),
     TableRule("github_default", "(scope = 'org' AND scope_id = %(org)s) OR (scope = 'wg' AND scope_id = ANY(%(wgs)s))"),
+    # the workgroups the org's company records are enabled for (ADR-113)
+    TableRule("github_enablement", "wg_id = ANY(%(wgs)s)"),
     # the own rights profiles of the org and its workgroups (ADR-094)
     TableRule("agent_profile", "org_id = %(org)s"),
     TableRule("credential_notice", "owner_id = ANY(%(users)s) OR owner_id = %(org)s"),
@@ -144,23 +153,40 @@ RULES: tuple[TableRule, ...] = (
     TableRule("metric_rollup", DEVICE_ROWS),
     TableRule("metric_rollup_cursor", ALL_ROWS, seeded=True),
     TableRule("usage_counter", SESSION_ROWS),
+    # the consumption of the org's tasks (ADR-477): per session and model, and the folded CPU and memory per session
+    # and work VM - kept after the rollups, so a restore keeps it too
+    TableRule("usage_model_counter", SESSION_ROWS),
+    TableRule("metric_total", SESSION_ROWS),
+    # the capacity the org's sessions reserved with the price of its time (ADR-477 section 7)
+    TableRule("reservation_counter", SESSION_ROWS),
     TableRule("quota_snapshot", "owner_id = ANY(%(users)s)"),
     TableRule("quota_unreadable", "owner_id = ANY(%(users)s)"),
     # the newest reading of each non-primary subscription of the org's users (KOR-69, ADR-090)
     TableRule("subscription_quota", "owner_id = ANY(%(users)s)"),
     TableRule("subscription_use", "owner_id = ANY(%(users)s)"),
+    TableRule("subscription_account", "owner_id = ANY(%(users)s)"),  # HOT-39, ADR-081 section 8
+    TableRule("subscription_need", "owner_id = ANY(%(users)s)"),  # SUB-NEED, 05-runner.md section 10.6a
+    # the course of the readings of the org's users' subscriptions (ADR-091 section 3c)
+    TableRule("subscription_sample", "owner_id = ANY(%(users)s)"),
     # the tokens per person on each subscription of the org's users (ADR-103)
     TableRule("subscription_usage", "owner_id = ANY(%(users)s)"),
     TableRule("mailbox_use", "owner_id = ANY(%(users)s)"),  # KOR-74, ADR-099 section 3
+    TableRule("personal_rules_use", "owner_id = ANY(%(users)s)"),  # ADR-478 section 3
+    # the browsers of the org's users that get push notifications (ADR-456)
+    TableRule("push_subscription", USER_ROWS),
     # model access with fallback (KOR-50, ADR-081): the limit of an owner, the snapshots and issuers of the devices,
     # the per-device DFX keys of the org (envelope ciphertext only) and the cost waiting for a key's booking
     TableRule("quota_limit", "owner_id = ANY(%(users)s)"),
     TableRule("operator_quota", DEVICE_ROWS),
+    TableRule("operator_sample", DEVICE_ROWS),  # the course of the token files' readings (ADR-091 section 3c)
     TableRule("dfx_issuer", DEVICE_ROWS),
     TableRule("dfx_key", ORG_ROWS),
     TableRule("dfx_key_cost", ORG_ROWS),
     TableRule("usage_daily", ORG_ROWS),
     TableRule("price_list", ALL_ROWS, append_only=True),
+    # the market prices of the USD equivalent (ADR-477 section 7): the platform's list, in every export like the price
+    # list; the migration seeds the first entries, which the exported ones replace
+    TableRule("market_price", ALL_ROWS, append_only=True, seeded=True),
     TableRule("fx_rate", ALL_ROWS, append_only=True),
     TableRule("credit_account", ORG_ROWS),
     TableRule("credit_entry", ORG_ROWS, append_only=True),
@@ -177,9 +203,16 @@ RULES: tuple[TableRule, ...] = (
     TableRule("community_member", ALL_ROWS),
     TableRule("community_moderator", ALL_ROWS),
     TableRule("community_message", ALL_ROWS),
+    # The platform key (ADR-470) is hub-wide like the platform log it is bound to: certificates, the wraps for the
+    # platform devices and the users' credential keys sealed for it (ciphertext only; no foreign key to a principal).
+    TableRule("platform_key", ALL_ROWS),
+    TableRule("platform_key_wrap", ALL_ROWS),
+    TableRule("platform_cred_wrap", ALL_ROWS),
     # context checkpoints and pull-request links reference their task (and the chunks their object): after `task`
     TableRule("context_object", ORG_ROWS),
     TableRule("context_chunk", "object_id IN (SELECT id FROM hub.context_object WHERE org_id = %(org)s)"),
+    # failed starts from a checkpoint (`agent_hub.contexts.start_failures`): no foreign key, by their task
+    TableRule("context_start_failure", TASK_ROWS),
     TableRule("pr_link", WG_ROWS),
     # attachments of prompts (ADR-109): the chunks reference their object
     TableRule("attachment_object", ORG_ROWS),
@@ -194,9 +227,14 @@ EXCLUDED: Mapping[str, str] = {
     "schema_version": "the target is migrated by `agent-hub migrate`; the header names the applied migrations",
     "ceremony": "passkey ceremonies live 300 s and are purged after a day; open ceremonies end with the old hub",
     "device_presence": "runtime state: a device is online again once it reconnects to the restored hub",
+    "device_vm_queue": "runtime state: a device's newest VM start queue, sent again with its next sample (VM-QUEUE)",
     "browser_watch": "runtime state: watch leases end within 30 s and the open streams write them again (KOR-44)",
     "browser_live": "runtime state: the latest live frame of a watched browser, replaced by the next one (KOR-44)",
     "ui_health_daily": "anonymous hub-wide counters of the web clients (ADR-086 section 5): no org's data",
+    "push_key": (
+        "the hub's private push key never leaves the hub (ADR-456): a restored hub creates a new one on first use and"
+        " every app subscribes again with it at its next start"
+    ),
 }
 
 RULE_BY_TABLE: Mapping[str, TableRule] = {rule.table: rule for rule in RULES}
@@ -305,6 +343,8 @@ _ENCODERS: Mapping[str, Encoder] = {
     "bytea": (lambda value: isinstance(value, bytes | memoryview), lambda value: b64u_encode(bytes(value))),
     "jsonb": (lambda _value: True, _same),
     "real": (lambda value: isinstance(value, float) and math.isfinite(value), _same),
+    # the folded CPU and memory integrals of `metric_total` (ADR-477)
+    "double precision": (lambda value: isinstance(value, float) and math.isfinite(value), _same),
     "ARRAY": (_is_texts, _same),
 }
 
@@ -391,6 +431,7 @@ _DECODERS: Mapping[str, Callable[[object], object]] = {
     "bytea": _bytea,
     "jsonb": Jsonb,
     "real": _real,
+    "double precision": _real,
     "ARRAY": _texts,
 }
 

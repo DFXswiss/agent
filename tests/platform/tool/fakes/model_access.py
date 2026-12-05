@@ -17,7 +17,6 @@ EMPTY: Json = {
     "own": {"windows": [], "unreadable": None, "limited": None},
     "operator": {"granted": False, "subscriptions": []},
     "platform": {"available": False},
-    "summary": {"usable": 0, "exhausted": 0, "next_release": None},
 }
 
 

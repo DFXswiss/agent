@@ -143,6 +143,16 @@ describe('operation cards in the chat', () => {
         ),
         event(
           t,
+          'operation.result',
+          {
+            operation_id: OP2,
+            status: 'failed',
+            error: { code: 'repo_not_allowed', message: 'Next step: allow a/b in the workgroup settings.' },
+          },
+          OP2,
+        ),
+        event(
+          t,
           'operation.params',
           { operation_id: 'op-3', type: 'task.set_title', params: { title: 'Better title' } },
           'op-3',
@@ -184,6 +194,11 @@ describe('operation cards in the chat', () => {
       `/o/${t.org}/t/${TASK}?tab=operations&op=${OP2}`,
     );
     expect(within(by(OP2)).getByTestId('operation.error')).toHaveAttribute('data-code', 'repo_not_allowed');
+    // the device's sentence with the one next step, under the error
+    expect(within(by(OP2)).getByTestId('operation.error.message')).toHaveTextContent(
+      'Next step: allow a/b in the workgroup settings.',
+    );
+    expect(within(by(OP)).queryByTestId('operation.error.message')).toBeNull();
     expect(within(by('op-3')).getByTestId('operation.renamed')).toHaveTextContent('Renamed by session');
     expect(within(by('op-3')).getByTestId('operation.fact')).toHaveTextContent('New title: Better title');
     expect(within(by('op-4')).getByTestId('operation.fact').querySelector('a')).toHaveAttribute(
@@ -194,6 +209,7 @@ describe('operation cards in the chat', () => {
     expect(within(by('op-6')).getByTestId('operation.type')).toHaveTextContent('custom.thing');
     expect(within(by('op-7')).getByTestId('operation.params.unverifiable')).toHaveTextContent('header_invalid');
     expect(screen.getAllByTestId('chat.operation-result').map((row) => row.getAttribute('data-status'))).toEqual([
+      'failed',
       'succeeded',
       'succeeded',
       'succeeded',

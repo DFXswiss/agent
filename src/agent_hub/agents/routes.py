@@ -35,6 +35,9 @@ The main orchestrator on platform hardware (ADR-082 section 6, `agents/orchestra
 - `GET /v1/device/sessions/{session}/orchestrator` (device of the session): the owner, whether keys are requested
   and the pairing with the stored handover.
 The device is hinted (`session.orchestrator {session_id}`) after the request and after the handover.
+
+- `GET /v1/me/orchestrator` (user: browser session or agent): the user's hosted orchestrator (ADR-320,
+  `agents/hosted.py`) - its task, newest main session and that session's orchestrator agent - or null.
 """
 
 from __future__ import annotations
@@ -46,7 +49,7 @@ from uuid import UUID
 from fastapi import Request
 from pydantic import Field, StrictInt, StringConstraints
 
-from agent_hub.agents import accounts, orchestrator, store
+from agent_hub.agents import accounts, hosted, orchestrator, store
 from agent_hub.agents.identity import Batch, apply_batches
 from agent_hub.agents.keys import key_id_of
 from agent_hub.agents.notify import account_change, remote_notice
@@ -308,6 +311,17 @@ def _revoke(context: HubContext, principal: Principal, agent_id: str) -> dict[st
 
 def _revoke_all(context: HubContext, principal: Principal) -> dict[str, Any]:
     return {"revoked": len(revoke_agents(context, _session_user(principal), None))}
+
+
+def _hosted(context: HubContext, principal: Principal) -> dict[str, Any]:
+    user = _session_user(principal)
+    with context.pool.connection() as connection:
+        return hosted.view(connection, user, context.clock())
+
+
+@router.get("/v1/me/orchestrator", auth="browser", right="user", read_resource="me.orchestrator")
+async def hosted_orchestrator(principal: CurrentPrincipal, context: Context) -> dict[str, Any]:
+    return await asyncio.to_thread(_hosted, context, principal)
 
 
 @router.delete("/v1/me/agents", auth="browser", right="user")

@@ -1,0 +1,207 @@
+# ADR-370: GitHub's request quota - measured, asked once, waited for
+
+Status: Accepted (2026-12-01)
+
+- [KONZEPT](../KONZEPT.md): [E-19](../KONZEPT.md#e-19)
+- Deviates from DESIGN.md: no
+- Summary: The GitHub account every session works through used up its REST quota within an hour on 2026-12-01, and then every GitHub step of every task failed with `upstream_error`. The runner now counts every GitHub request by type of work, endpoint, outcome and session and shows it in the monitoring; asks GitHub only for what may have changed (objects named by their SHA once, everything else with `If-None-Match`, whose `304` GitHub does not count); downloads a commit's archive once and keeps it; reads many missing contents of a merge from the base's kept archive instead of one by one; keeps one rate gate per GitHub account and resource; holds a step whose quota is used up until the reset instead of failing it; and lets the branch keeper wait while less than 20 % of the quota is left. Accounts other than the shared one are proposed, not built
+
+Implements HOT-52 with the owner's rule of 2026-12-01: „wir haben genug speicher und rechenkapazität, es gibt keine
+knappheit, wenn es irgendwo zu überlastungen kommt dann ist es ein bug". Builds on ADR-015 (REST, no `git` binary),
+ADR-066 (held GitHub operations), ADR-078 (GitHub identities), ADR-084 and ADR-352 (merges, slots, branch keeper,
+HOT-43) and the file work outside the event loop of HOT-49 (`bulkio`).
+
+## Context
+
+Measured on 2026-12-01 at 19:08 UTC with `GET /rate_limit` for the account all sessions work through: `core` 0 of
+5 000, reset at 19:34 UTC; `graphql` 4 974 of 5 000. About 25 sessions ran, 14 of them had just been started.
+
+In the runner log of 18:11 to 19:09 UTC: 92 operations `rejected` with `upstream_error` ("GitHub is not answering
+right now", "The repository could not be checked at GitHub"; HOT-42 stopped at its push, a wallet-api task at
+`github.merge_base`), 79 keeper rounds failed with `GitHubError`, 26 × `runner.quota rate_limited`; 535 checkouts,
+25 × `heavy_wait what=checkout`, 56 merge bases.
+
+What the code did per step (REST requests against `core`; counted again in the tests of this change against the
+GitHub double):
+
+| Step | Before | After, first time | After, again or unchanged |
+|---|---|---|---|
+| `GET /user` of the identity check (ADR-078 §4) | once per record version and daemon | the same | the same |
+| `github.checkout` | 3: repository, ref, tarball | 3 | 0: two `304`, the kept archive |
+| `github.merge_base` pre-check | 6: repository, pull request, base tip, compare, head commit and tree | 6 | `304` for what did not change |
+| `github.merge_base` executor | 6 trees and commits, plus one `GET /git/blobs` per missing content (up to 1 000) | 4 (the head's are kept), plus at most 20 contents or one archive | 0 for trees and the archive of a base tip read before |
+| keeper, per pull request and round (every 2 min) | 1 (base unchanged) or 3 (base moved, already reported) | the same | 0: `304` |
+| keeper merge after a moved base | trees, one read per content, the merge commit | trees, the kept base archive, the merge commit | - |
+
+For the hour above that is 535 × 3 = 1 605 requests for checkouts alone, 56 × (12 + contents) for merge bases, and for
+every open pull request of a task up to 90 per hour from the keeper - while most of them asked for the same commit of
+`develop` again. Three causes made the end of the quota fatal: a pre-check turned any GitHub failure into
+`upstream_error` at once (pre-checks are not retried), an executor stopped retrying after a `retry_after` above 60 s,
+and the keeper went on polling while people waited. The rate gate was kept per person, although all records of the
+platform used the same GitHub account.
+
+## Decision
+
+### 1. Measure (`github.quota`)
+
+- **Meter**: every request is counted by the type of work (the operation type, `keeper`, else `other`), its endpoint
+  (method and path with repository, names, numbers and SHAs replaced: a small, fixed set of labels) and its outcome
+  (`counted`, `not_modified`, `cached`), and the counted requests per session.
+- **Budgets**: every answer updates the account's budget of its resource (`core`, `graphql`, `search`) from
+  `x-ratelimit-limit`, `-remaining`, `-reset` and `-resource`.
+- **Monitoring** (runner textfile): `agent_runner_github_requests_total{type,endpoint,outcome}`,
+  `agent_runner_github_session_requests_total{session}`, and per `account` (`account:<GitHub account ID>`) and
+  `resource` `agent_runner_github_rate_limit`, `agent_runner_github_rate_remaining`,
+  `agent_runner_github_rate_reset_timestamp_seconds`.
+
+### 2. Ask GitHub once
+
+- **Objects named by their SHA** (`git/blobs`, `git/trees`, `git/commits`, `commits/<sha>`) never change: their answer
+  is kept and given again without a request.
+- **Everything else** with an `ETag` is asked again with `If-None-Match`; GitHub answers an unchanged resource with
+  `304` and does not count it. The keeper's polling, the repository and ref reads of every pre-check cost nothing while
+  nothing changed.
+- The kept answers are keyed by a digest of the token (never the token) and the URL, so an answer is only ever given to
+  the token GitHub gave it to; at most 256 MiB, least recently used out first; every use gets its own parsed copy.
+- **Archives** (`github.archives`): a commit's tarball is downloaded once per token, repository and commit, rewritten
+  as before (`tarsafe`) and kept in `<runner home>/github-archives` (at most 8 GiB, least recently used out first);
+  `github.checkout`, `github.merge_base` and the keeper link it into their scratch directory. One download per key at a
+  time; the others wait for it.
+- **Contents of a merge** (`merge_base.fill`): up to 20 missing contents are read one by one, more come from the
+  base's kept archive (every merge into the same base tip shares it), then from the head's.
+- **Not taken**: `git` over HTTPS for checkouts and merges. It does not count against the REST quota, but the runner
+  keeps working without the `git` binary and without running anything of a repository (ADR-015, ADR-084, ADR-352), and
+  with kept archives a commit costs one request once. To be looked at again if the meter shows tarballs on top.
+- **GraphQL** for many single reads at once: not needed while the keeper's polling is answered with `304`; to be looked
+  at with the meter's figures.
+
+### 3. One gate per account
+
+The rate gate belongs to the GitHub account (`ops.quota_owner`: the account ID the identity check of ADR-078 §4
+confirmed), per resource: every record of one account - a person's own and a company record of the same login - shares
+it, and a used-up `graphql` no longer stops `core`.
+
+### 4. At the end of the quota: wait, do not fail
+
+- **Pre-checks**: the client writes into the running step's note how long the quota stays used up whenever it or
+  GitHub refuses a request for the rate limit (`quota.NOTE`). A check that fails while that is so is held like the
+  holds of ADR-066 with the reason `github_quota` (runner migration `0050_operation_quota`), whatever the code of the
+  failure; it asks GitHub again only once the reset has passed and then goes on by itself. Nobody is asked to do
+  anything, so there is no `waiting` event and no limit of held operations per session; after two hours (two of
+  GitHub's windows) it is rejected with a sentence that names the quota.
+- **Executors**: a retryable failure while the quota is used up waits for the reset and runs again, without counting as
+  an attempt, for at most two hours together.
+- **Steps people wait for come first**: the branch keeper does nothing for a pull request while the account's `core`
+  budget is below 20 % (`skipped reason=quota_low`); a conflict it already reported costs one ref read per round,
+  answered with `304`. A GitHub refusal in a keeper round is logged with its kind (`reason=rate_limited`).
+- A tarball refused for the primary limit is `rate_limited` now, not `forbidden`.
+
+### 5. File work off the event loop
+
+The scratch directories of `github.checkout`, `github.merge_base` and the keeper are made and removed in the `bulkio`
+pool, the archive is written through a `bulkio.FileSink`, single contents are stored in the pool (the stalls
+`write <- github/client.py download`, `shutil.py rmtree <- github/snapshot.py`, `pathlib.py write_bytes <-
+github/merge_base.py`).
+
+### 6. Other accounts (proposal, needs the owner)
+
+Not built; for a decision of the owner, together with the task "Welches GitHub-Konto Commits und PRs macht" (company
+account with the person as co-author):
+
+- **Installation tokens of the platform's GitHub App for reads.** Each installation has a quota of its own (5 000 per
+  hour, more for organisations with many repositories and users), independent of any person's. Checkouts, trees,
+  contents, pull-request reads and the keeper's polling would use the installation of the repository's organisation;
+  commits, pushes, pull requests and comments stay with the identity of ADR-078 (the person's account, or the company
+  account with the person as co-author), so who acts at GitHub does not change. Needs: the App's private key on the
+  runner devices (a secret of the operator, like the subscriptions), read permissions (`contents`, `pull_requests`,
+  `metadata`) and the App installed on every organisation whose repositories tasks work on. Recommended: it separates
+  the background reads from the account people act with.
+- **Each person's own account.** Already the rule of ADR-070/ADR-078 for writes; it spreads the quota only when people
+  connect their own GitHub accounts. On 2026-12-01 the person's record and both organisation records named the same
+  login, so nothing would have been spread. A company account for writes (the other task) concentrates writes on one
+  account again: with this change its gate is shared and measured, and the reads should not go through it.
+
+## Consequences
+
+- A commit read before costs nothing; a pull request whose base did not move costs the keeper nothing; a checkout of
+  `develop` by a new session costs nothing while `develop` did not move (counted 0 in the test).
+- At the end of the quota no step fails and no task stops: pre-checks wait held, executors wait running, and both go on
+  at the reset by themselves; the keeper leaves the last 20 % to the steps people wait for.
+- The figures of point 1 per endpoint, type of work and session come from the monitoring once this runs on the
+  devices; the table above is what the code does.
+- Next stage: the alarm below 20 % and its entry in the operations overview, and the accounts of section 6 once the
+  owner decided.
+
+## Addendum (2026-12-02, stage 2)
+
+- **Alarm** (point 5): the Grafana rule `agent-runner-github-quota-low` (warning, no `for`) fires while
+  `agent_runner_github_rate_remaining / agent_runner_github_rate_limit` of an account and resource is below 0.2 while
+  its window has not ended (`agent_runner_github_rate_reset_timestamp_seconds` ahead: the gauges change only with the
+  next answer of GitHub, and a passed reset means the quota is full again, as for `quota.Budget.low`) - the same
+  reserve below which the branch keeper waits (section 4).
+- **Operations overview** (point 5): the dashboard "Agent platform: devices" shows two panels per device, "GitHub
+  quota" (the share left per account and resource, minimum in the legend) and "GitHub requests by type of work (15
+  min)" (counted requests per type of work and endpoint), so a low quota names who used it.
+- **Event loop** (point 6): the pre-check and the executor of `github.commit` make, trim and remove their scratch
+  directory, plan the tree, scan and read the stored blobs in the `bulkio` pool, like `github.checkout` and
+  `github.merge_base` since stage 1 (the stall `shutil.py rmtree <- github/snapshot.py`). The pool grows with the load
+  (review of HOT-43): no step waits for a thread.
+- **Still open**: the accounts of section 6 wait for the owner's decision. `git` over HTTPS and GraphQL batching
+  (section 2) stay not taken until the meter of section 1 shows that tarballs or many single reads still use the quota.
+
+## Addendum (2026-12-02, stage 3: what operations saw after release 43)
+
+Release 43 held the work as section 4 says (39 operations held for the quota, the keeper skipped 165 rounds, the holds
+ended after the reset at 00:34:37 UTC). Three things were missing:
+
+- **The agent did not see why.** A held operation's MCP call ended with a bare `pending` after 20 s and `get_operation`
+  said the same, without reason or time; several agents ended their work and reported GitHub as broken. Now a `pending`
+  answer of an operation that waits for GitHub carries `waiting {reason, until, message}` (`github_quota` or
+  `github_unavailable`, the time the platform goes on, the platform's own sentence "Waiting for GitHub quota … continues
+  this operation by itself at HH:MM:SS UTC. GitHub is not broken …"). A guest with the change `HOT-52-waiting` gets this answer at
+  once when the hold starts, not after 20 s; the end then comes with `operation.finished` as for any late result. This
+  covers both waits: a held pre-check and an executor waiting for the reset. The harness rules say what such an answer
+  means.
+- **The overview did not show it.** The runner reports the earliest end of a session's GitHub quota waits to the hub
+  (item `session_wait` with `cause: github_quota`, only to a hub with `model_fallback.api` 3; hub migration
+  `0074_github_wait`); the task's attention record is then `working/github_wait` with `wait_until`, and the web client
+  says "Wartet auf GitHub-Kontingent – weiter um {time}" / "Waiting for GitHub quota – continues at {time}". It counts as
+  "In progress": the platform goes on by itself, nobody is asked.
+- **The burst after the reset.** At the reset every held operation checks again at the same moment (reset + 2 s), and
+  the keeper starts its rounds at that moment too. A pre-check is not retried, so any GitHub failure of that moment
+  (unreachable, a server error) rejected the operation with `upstream_error`. Now a pre-check that failed with
+  `upstream_error` after a request found GitHub unreachable or failing (`quota.Note.transient`) is held with the reason
+  `github_unavailable` (runner migration `0066_operation_github_wait`) and checked again after 30 s; nobody is asked and
+  no fixed number limits how many wait. The keeper does nothing while any operation waits for GitHub
+  (`skipped reason=github_waiting`), so after the reset the steps of persons ask first. A secondary rate limit in the
+  burst was already held for the quota (section 4).
+- **File work off the event loop, everywhere in `github`**: the stall `unlink <- github/snapshot.py trim <-
+  github/commit.py check` of release 43 is gone since stage 2 (trim in the pool). A check of every `async` function of
+  the package moved the remaining file work into workers as well - the export's removal after a snapshot, opening and
+  measuring the import archive (checkout, keeper), reading merged blobs before their upload (keeper, merge base), the
+  needed-blob walk of a merge and reading the operator's token file - and a test now names any file call left in an
+  `async` function of the package.
+
+## Addendum (2026-12-02, stage 3b: what operations saw during the night of release 43/44)
+
+- **The queue of heavy operations** (`github.heavy`, three at a time) held 76 steps between 01:30 and 02:40 (median
+  257 s, longest 731 s); a `github.commit` waited for a slot to export the workspace, so commits stood `pending` for
+  minutes and merge preparations ran past their ten minutes. The review of HOT-43 (#389) removes the slots - also the
+  one `github.bundle` (HOT-58) took meanwhile - and runs the whole-repository work in the `bulkio` pool, which adds a
+  thread whenever none is idle; no fixed number decides when a step runs. That night the runner also ran throttled and
+  its loop stalled on disk access, both fixed since (release 44); since no limit is set any more, there is nothing to
+  measure a limit for: what to watch is `runner.loop stalled` and the duration of `github.checkout` and
+  `github.merge_base`.
+- **A merge commit refused although the decision was given** (`merge_commit.unresolved`, #389): every decision for a
+  path the merge did not change was refused, also `edited` for a file the session changed after `github.merge_base`,
+  while the message asked for exactly that decision. Such a decision is now checked against the tree like any other,
+  and the message says which choice matches and that a path the merge did not change needs none.
+- **"Too many reads of this session run at once"**: a session may run four reads at a time, and a `get_operation` or
+  `get_subagent_result` with `wait_seconds` held a place for up to 30 s, so an agent following its pending operations
+  was refused. Reads that wait no longer count against the four (`subagents.controller.WAITING_TOOLS`).
+- **"A pre-check of the operation failed."** without more: a pre-check that fails with anything but its own refusal now
+  answers what failed - GitHub's answer by kind and HTTP status, or the platform's error class - and the log line
+  carries the same (`precheck_failed ... kind= status=`). GitHub failures of the moment are held since stage 3. The
+  eleven minutes in `received` of that night fit the commit's pre-check waiting for a slot of the queue above (its
+  workspace export ran inside `heavy.slot(..., "commit_export")` with the guest connection already open); which error
+  ended it only the runner's `precheck_failed` line of that time names - the answer did not.

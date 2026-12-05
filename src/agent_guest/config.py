@@ -24,6 +24,11 @@ default silently.
 | ``AGENT_GUEST_ORCH_SOCKET`` | ``/run/agent-guest/orch.sock`` | absolute path (``orchestrator.py``) |
 | ``AGENT_GUEST_ORCH_GROUP`` | ``agent-orch`` | group of the orchestrator socket |
 | ``AGENT_GUEST_ORCH_MCP_SOCKET`` | ``/run/agent-orch/mcp.sock`` | absolute path of the tool's MCP server |
+| ``AGENT_GUEST_RECONCILE_SECONDS`` | ``300`` | 5-86400 (``control_routes/capture.py``) |
+
+``AGENT_GUEST_RECONCILE_SECONDS`` is the interval of the workspace scanner's reconciliation walk of a running session
+(05-runner.md section 6.4): a change the session neither reported (PostToolUse, file hint) nor made through a platform
+import is journaled by that walk or by the last pass at the session's end. At least 5 s, the walk interval of before.
 
 ``AGENT_GUEST_TOOLS_SECONDS`` is how long a starting agent may take to list the platform tools before its start is
 repeated; three runs in all, each with its own start of the unit and the TUI, must stay within the runner's limit of
@@ -65,14 +70,18 @@ DEFAULTS: dict[str, str] = {
     "ORCH_SOCKET": "/run/agent-guest/orch.sock",
     "ORCH_GROUP": "agent-orch",
     "ORCH_MCP_SOCKET": "/run/agent-orch/mcp.sock",
+    "RECONCILE_SECONDS": "300",
 }
 GROUPS = ("CONTROL_GROUP", "API_GROUP", "ORCH_GROUP")
-PATHS = frozenset(DEFAULTS) - {*GROUPS, "API_PORT", "FAULT_HOOKS", "PEER_TABLE", "TOOLS_SECONDS"}
+PATHS = frozenset(DEFAULTS) - {*GROUPS, "API_PORT", "FAULT_HOOKS", "PEER_TABLE", "TOOLS_SECONDS", "RECONCILE_SECONDS"}
 FAULT_HOOKS_VALUES = frozenset({"", "500", "open"})
 _GROUP_RE = re.compile(r"[a-z_][a-z0-9_-]{0,31}")
 _PORT_RE = re.compile(r"0|[1-9][0-9]{0,4}")
 _SECONDS_RE = re.compile(r"[1-9][0-9]?")
+_RECONCILE_RE = re.compile(r"[1-9][0-9]{0,4}")
 MAX_TOOLS_SECONDS = 30
+MIN_RECONCILE_SECONDS = 5
+MAX_RECONCILE_SECONDS = 86400
 
 
 class ConfigError(Exception):
@@ -101,6 +110,7 @@ class GuestConfig:
     orch_socket: str = DEFAULTS["ORCH_SOCKET"]
     orch_group: str = DEFAULTS["ORCH_GROUP"]
     orch_mcp_socket: str = DEFAULTS["ORCH_MCP_SOCKET"]
+    reconcile_seconds: int = int(DEFAULTS["RECONCILE_SECONDS"])
 
     @property
     def api_host(self) -> str:
@@ -127,6 +137,9 @@ def load_config(environ: Mapping[str, str] | None = None) -> GuestConfig:
     seconds = values["TOOLS_SECONDS"]
     if not _SECONDS_RE.fullmatch(seconds) or int(seconds) > MAX_TOOLS_SECONDS:
         raise ConfigError("TOOLS_SECONDS")
+    reconcile = values["RECONCILE_SECONDS"]
+    if not _RECONCILE_RE.fullmatch(reconcile) or not MIN_RECONCILE_SECONDS <= int(reconcile) <= MAX_RECONCILE_SECONDS:
+        raise ConfigError("RECONCILE_SECONDS")
     table = values["PEER_TABLE"]
     if table and (not table.startswith("/") or "\x00" in table or "\n" in table):
         raise ConfigError("PEER_TABLE")
@@ -149,4 +162,5 @@ def load_config(environ: Mapping[str, str] | None = None) -> GuestConfig:
         orch_socket=values["ORCH_SOCKET"],
         orch_group=values["ORCH_GROUP"],
         orch_mcp_socket=values["ORCH_MCP_SOCKET"],
+        reconcile_seconds=int(reconcile),
     )

@@ -1,6 +1,6 @@
 // Newest-first pages of a scope's events (ADR-086 section 2, 03-api.md section 4.4): `GET /v1/scopes/{scope}/events`
 // with `before=<scope_seq>` answers the newest matching events below `before` (newest first, `next_before` when older
-// ones exist). The chat, the session chat, the terminal and the operations read the newest page first and go back
+// ones exist). The chat, the session chat and the operations read the newest page first and go back
 // page by page on demand – never every page in a loop.
 //
 // An old hub does not know `before` and answers it with `400 request_invalid` (or, ignoring it, with an ascending

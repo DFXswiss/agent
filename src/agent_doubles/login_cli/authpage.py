@@ -31,6 +31,13 @@ the e-mail page (title "Just a moment...", a ``cf-turnstile`` box whose checkbox
 `CHALLENGE_BOX` and passes only when it is clicked: ``POST /challenge`` sets a clearance cookie, milestone
 ``challenge_passed``). The register state is in ``GET /_double/state`` (``registered``: address -> marketing).
 
+The fault ``turnstile`` has the shape of the provider's login with a Turnstile widget: the e-mail page carries the
+address of ``login_hint`` and a visible widget whose checkbox sits at `CHALLENGE_BOX`; ticking it fills the widget's
+``cf-turnstile-response`` field, and ``POST /login`` sends the mail only with that answer (milestone
+``challenge_passed``; without it the error ``challenge_missing``). The page after the mail was sent reads "To continue,
+click the link sent to …" with a folded code form ("Enter verification code", "Verify email address") and keeps the
+solved widget in the page. Its continue button sits at `CONTINUE_BOX`.
+
 Error pages (``data-page="error"``, the reason in ``#error-code``) answer unexpected states: invalid parameters, an
 unknown or used link, a missing session, a decline. Requests that the clients under test never send correctly
 (invalid OAuth parameters, malformed token requests, unknown routes, a mail that cannot be sent) are failures of the
@@ -86,10 +93,12 @@ DEFAULT_MAIL_FROM = "Claude <no-reply@auth.double.test>"
 SESSION_COOKIE = "double_session"
 MAGIC_LIFETIME = 900
 CODE_LIFETIME = 600
-FAULTS = frozenset({"email_page", "no_mail", "authorize_page", "code_page", "token", "challenge"})
+FAULTS = frozenset({"email_page", "no_mail", "authorize_page", "code_page", "token", "challenge", "turnstile"})
 CLEARANCE_COOKIE = "double_clearance"
 CHALLENGE_BOX = (100, 100, 24)
 """Left and top edge (CSS pixels) and size of the challenge's checkbox."""
+CONTINUE_BOX = (100, 200, 200, 40)
+"""Left and top edge, width and height (CSS pixels) of the continue button of the fault ``turnstile``."""
 MILESTONES = (
     "email_page",
     "mail_sent",
@@ -163,6 +172,43 @@ def mail_code(seed: str, n: int) -> str:
 
 def hidden(name: str, value: str) -> str:
     return f'<input type="hidden" name="{name}" value="{html.escape(value)}">'
+
+
+def turnstile_email_body(next_url: str, hint: str, answer: str) -> str:
+    """The e-mail page of the fault ``turnstile``: the address of `hint`, a visible widget that is not solved yet (its
+    checkbox at `CHALLENGE_BOX`, ticking it fills `answer` in) and the continue button at `CONTINUE_BOX`."""
+    left, top, size = CHALLENGE_BOX
+    button_left, button_top, width, height = CONTINUE_BOX
+    fill = "document.getElementById('cf-answer').value = this.closest('.cf-turnstile').dataset.answer"
+    return (
+        '<form method="post" action="/login">\n'
+        f"{hidden('next', next_url)}\n"
+        '<label for="email">Email</label>\n'
+        f'<input type="email" id="email" name="email" autocomplete="email" value="{html.escape(hint)}" required>\n'
+        f'<div class="cf-turnstile" data-answer="{html.escape(answer)}" '
+        f'style="position:absolute;left:{left}px;top:{top}px;width:300px;height:65px">'
+        '<input type="hidden" name="cf-turnstile-response" id="cf-answer" value="">'
+        '<label style="display:flex;align-items:center;gap:8px;font:16px sans-serif">'
+        f'<input type="checkbox" id="human" style="width:{size}px;height:{size}px;margin:0" onchange="{fill}"> '
+        "Verify you are human</label></div>\n"
+        f'<button type="submit" id="continue" style="position:absolute;left:{button_left}px;top:{button_top}px;'
+        f'width:{width}px;height:{height}px;margin:0">Continue with email</button>\n</form>'
+    )
+
+
+def turnstile_sent_body(email: str, answer: str) -> str:
+    """The page after the mail was sent in the fault ``turnstile``: the provider's wording, the code form folded away
+    and the solved widget left in the page."""
+    unfold = "document.getElementById('code-form').style.display = 'block'"
+    return (
+        f'<p id="sent-to">To continue, click the link sent to <strong>{html.escape(email)}</strong></p>\n'
+        f'<button type="button" id="show-code" onclick="{unfold}">Enter verification code</button>\n'
+        '<form id="code-form" method="post" action="/login/code" style="display:none">\n'
+        '<input id="code" name="code" autocomplete="one-time-code" inputmode="numeric">\n'
+        '<button type="submit" id="verify-code">Verify email address</button>\n</form>\n'
+        '<div class="cf-turnstile" style="width:300px;height:65px">'
+        f'<input type="hidden" name="cf-turnstile-response" value="{html.escape(answer)}"></div>'
+    )
 
 
 @dataclass
@@ -249,6 +295,8 @@ class _Run:
     registered: dict[str, bool] = field(default_factory=dict)
     """Registered new account -> whether it agreed to marketing mails."""
     clearances: set[str] = field(default_factory=set)
+    turnstiles: set[str] = field(default_factory=set)
+    """Issued answers of the e-mail page's widget (fault ``turnstile``), each good for one mail."""
     counters: dict[str, int] = field(default_factory=dict)
     milestones: list[str] = field(default_factory=list)
     failures: list[str] = field(default_factory=list)
@@ -492,6 +540,22 @@ class AuthPageDouble:
         self.reached("challenge_passed")
         return value
 
+    def turnstile(self) -> str:
+        """A new answer of the e-mail page's widget (fault ``turnstile``)."""
+        with self.lock:
+            value = codes.session_id(self.run.scenario.seed, self.run.next("turnstile"))
+            self.run.turnstiles.add(value)
+        return value
+
+    def solved(self, answer: str) -> bool:
+        """Whether `answer` is an issued, unused answer of the widget; it is used up."""
+        with self.lock:
+            if answer not in self.run.turnstiles:
+                return False
+            self.run.turnstiles.discard(answer)
+        self.reached("challenge_passed")
+        return True
+
     def session_email(self, cookie_header: str | None) -> str | None:
         if not cookie_header:
             return None
@@ -714,6 +778,10 @@ class _PageHandler(DoubleHandler):
             return
         if email is None:
             double.reached("email_page")
+            if double.run.scenario.fault == "turnstile":
+                body = turnstile_email_body(self.path, query.get("login_hint", ""), double.turnstile())
+                self._html(entry, 200, page("email", "Log in to Claude", body))
+                return
             body = (
                 '<form method="post" action="/login">\n'
                 f"{hidden('next', self.path)}\n"
@@ -748,10 +816,18 @@ class _PageHandler(DoubleHandler):
             body = '<p id="challenge">Please verify that you are a human before you continue.</p>'
             self._html(entry, 200, page("challenge", "Verify you are human", body))
             return
+        turnstile = double.run.scenario.fault == "turnstile"
+        answer = form.get("cf-turnstile-response", "")
+        if turnstile and not double.solved(answer):
+            self._error(entry, 400, "challenge_missing", "the check for humans was not passed", failure=True)
+            return
         try:
             double.send_magic_link(email, next_url)
         except (OSError, smtplib.SMTPException) as exc:
             self._error(entry, 502, "mail_failed", f"the e-mail could not be sent ({type(exc).__name__})", failure=True)
+            return
+        if turnstile:
+            self._html(entry, 200, page("check-email", "Claude", turnstile_sent_body(email, answer)))
             return
         body = (
             f'<p id="sent-to">We sent a secure link and a login code to {html.escape(email)}.</p>\n'

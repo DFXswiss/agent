@@ -2,8 +2,16 @@
 Description=OpenSSH per-connection server over vsock
 After=ssh-keygen.target
 
+# The control channel of the runner (HOT-45): every call of the runner (job start, wait, kill, list, mirror) comes in
+# here, and the job helper runs in this unit's cgroup. It keeps priority over the jobs (workvm-jobs.slice, CPUWeight
+# 10, capped at vCPU - 1), so a test run that keeps every vCPU busy never starves the runner's answers.
 [Service]
 ExecStartPre=/bin/mkdir -p /run/sshd
 ExecStart=-/usr/sbin/sshd -i
 StandardInput=socket
 StandardError=journal
+Slice=workvm-control.slice
+CPUWeight=1000
+IOWeight=1000
+Nice=-5
+OOMScoreAdjust=-900

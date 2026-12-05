@@ -17,6 +17,15 @@ async function openTasks(page: Page): Promise<void> {
   await expect(page.getByTestId('tasks.overview')).toBeVisible();
 }
 
+/** The page 375 px wide (a small phone): no layout problem and no horizontal scroll; then the size of before. */
+async function fitsAt375(page: Page): Promise<void> {
+  const size = page.viewportSize()!;
+  await page.setViewportSize({ width: 375, height: size.height });
+  expect(await layoutProblems(page)).toEqual([]);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(375);
+  await page.setViewportSize(size);
+}
+
 interface Ticket {
   readonly title: string;
   readonly description?: string;
@@ -74,11 +83,12 @@ test('captures tasks without an agent, filters them, edits one and starts its ag
   const rows = page.getByTestId('tasks.row');
   await expect(rows.getByTestId('tasks.row.title')).toHaveText(['Plan the launch', 'Review the invoices']);
   const invoiceRow = rows.filter({ hasText: 'Review the invoices' });
-  await expect(invoiceRow.getByTestId('tasks.row.status')).toHaveText('To do');
+  await expect(invoiceRow.getByTestId('tasks.row.status')).toHaveText('Ticket: To do');
   await expect(invoiceRow.getByTestId('tasks.row.urgency')).toHaveText('Urgency: High');
   await expect(invoiceRow.getByTestId('tasks.row.person')).toHaveText('Person: Ada Lovelace');
   await expect(invoiceRow.getByTestId('tasks.row.topic')).toHaveText('Topic: Billing');
-  await expect(invoiceRow.getByTestId('tasks.row.state')).toHaveText('Idle');
+  // the one state of the start page: captured, no agent started (never "Idle" or "Ready")
+  await expect(invoiceRow.getByTestId('tasks.row.state')).toHaveText('No agent started');
   await expect(rows.filter({ hasText: 'Plan the launch' }).getByTestId('tasks.row.topic')).toHaveCount(0);
   // the form, the filters and the rows fit the screen with touch targets of 44 px (06-web.md section 12)
   await page.getByTestId('tickets.capture.open').click();
@@ -111,9 +121,16 @@ test('captures tasks without an agent, filters them, edits one and starts its ag
   await page.getByTestId('tasks.filter.reset').click();
   await expect(rows).toHaveCount(2);
 
-  // the task page: the fields, "Edit", the status choice and "Start agent"
+  // the task page opens on its tab "Details": the fields, "Edit", the status choice and "Start agent"
   await rows.filter({ hasText: 'Review the invoices' }).click();
-  await expect(page).toHaveURL(new RegExp(`/t/${invoices}$`));
+  await expect(page).toHaveURL(new RegExp(`/t/${invoices}\\?tab=details$`));
+  await expect(page.getByTestId('task.details.agent')).toHaveAttribute('data-state', 'none');
+  await expect(page.getByTestId('task.details.title')).toHaveText('Review the invoices');
+  await expect(page.getByTestId('task.details.created-by')).toHaveText('Ada Lovelace');
+  await expect(page.getByTestId('task.details.charges.link')).toBeVisible();
+  await expect(page.getByTestId('task.fields')).toHaveCount(1);
+  expect(await layoutProblems(page)).toEqual([]);
+  await fitsAt375(page);
   const fields = page.getByTestId('task.fields');
   await expect(fields.getByTestId('task.fields.status')).toHaveValue('todo');
   await expect(fields.getByTestId('task.fields.person')).toHaveText('Ada Lovelace');
@@ -123,6 +140,7 @@ test('captures tasks without an agent, filters them, edits one and starts its ag
   await expect(fields.getByTestId('task.fields.description')).toHaveText('Check the totals of October.');
   await fields.getByTestId('task.fields.edit').click();
   expect(await layoutProblems(page)).toEqual([]);
+  await fitsAt375(page);
   await fields.getByTestId('task.fields.form.title').fill('Review the invoices of October');
   await fields.getByTestId('task.fields.form.urgency').selectOption('urgent');
   await fields.getByTestId('task.fields.form.person').selectOption('');

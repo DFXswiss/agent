@@ -88,16 +88,55 @@ def test_session_mount_fragment() -> None:
     assert lines == ["/srv/sessions /srv/sessions none bind,noexec,nosuid,nodev 0 0"]
 
 
-def test_sudoers_fragment_allows_only_restarting_the_guest_services() -> None:
+def test_sudoers_fragment_allows_only_restarting_the_guest_services_and_limas_reads() -> None:
+    """The restricted rule, the default of every device (ADR-465 addendum: as before section 6 of ADR-465)."""
     text = (FILES / "usr/local/lib/agent-guest/sudoers.in").read_text(encoding="utf-8")
     rules = [line for line in text.splitlines() if line and not line.startswith("#")]
     assert rules == [
         "Cmnd_Alias AGENT_GUEST_RESTART = /usr/bin/systemctl restart agent-guest-control, "
         "/usr/bin/systemctl restart agent-guest-control.service, /usr/bin/systemctl restart agent-guest-api, "
         "/usr/bin/systemctl restart agent-guest-api.service",
-        "@LIMA_USER@ ALL=(root) NOPASSWD: AGENT_GUEST_RESTART",
+        # HOT-34: the reads Lima's host agent runs with sudo at every start (readiness scripts, cloud-init log)
+        "Cmnd_Alias LIMA_READ = /usr/bin/cat /mnt/lima-cidata/param.env, "
+        "/usr/bin/tail -n 20 /var/log/cloud-init-output.log",
+        # ADR-544: the person's terminal on a session's pane - one script of closed forms (agent_guest.attach)
+        "Cmnd_Alias AGENT_GUEST_ATTACH = /usr/local/sbin/agent-guest-attach.sh",
+        "@LIMA_USER@ ALL=(root) NOPASSWD: AGENT_GUEST_RESTART, LIMA_READ, AGENT_GUEST_ATTACH",
     ]
+    script = (FILES / "usr/local/sbin/agent-guest-attach.sh").read_text(encoding="utf-8")
+    assert script.splitlines()[-2:] == ["cd /opt/agent-guest", 'exec /usr/bin/python3 -E -s -m agent_guest.attach "$@"']
     assert "*" not in text  # sudoers wildcards also match blanks, i.e. further arguments
+    assert "%" not in text  # no group rule: a session user can never come into it through a group
+    # no py-spy and no other way to read a process: the operator's profile runs in the root control process
+    assert "py-spy" not in text
+    assert "ALL\n" not in text
+
+
+def test_operator_root_fragment_gives_root_to_the_lima_user_only() -> None:
+    """ADR-465 section 6 and its addendum: the operator's root, written only where the runner hands over `on` - one rule
+    for the Lima default user alone (the only member of agent-ctl); no group, no session user, nothing from TEST_MODE.
+    The service restarts and Lima's reads (HOT-34) are part of it."""
+    text = (FILES / "usr/local/lib/agent-guest/sudoers-operator-root.in").read_text(encoding="utf-8")
+    rules = [line for line in text.splitlines() if line and not line.startswith("#")]
+    assert rules == ["@LIMA_USER@ ALL=(root) NOPASSWD: ALL"]
+    assert "%" not in text  # no group rule: a session user can never come into it through a group
+
+
+def test_only_the_two_rule_templates_name_the_lima_user() -> None:
+    """Session users never get a sudo rule, in either profile: the only sudoers material of the image is the two
+    templates of the Lima default user, rendered by harden.sh for that user alone (which also writes the TEST_MODE grant
+    for it)."""
+    named = sorted(
+        str(path.relative_to(FILES))
+        for path in FILES.rglob("*")
+        if path.is_file() and "@LIMA_USER@" in path.read_text(encoding="utf-8", errors="replace")
+    )
+    assert named == [
+        "usr/local/lib/agent-guest/harden.sh",
+        "usr/local/lib/agent-guest/sudoers-operator-root.in",
+        "usr/local/lib/agent-guest/sudoers.in",
+    ]
+    assert not (FILES / "etc" / "sudoers.d").exists()
 
 
 def test_runtime_and_state_directories() -> None:
@@ -124,6 +163,8 @@ def test_control_unit() -> None:
     assert service["WorkingDirectory"] == ["/opt/agent-guest"]
     assert service["Restart"] == ["always"]
     assert service["NoNewPrivileges"] == ["yes"]
+    # two malloc arenas for all threads (agent_guest/memory.py, HOT-55)
+    assert service["Environment"] == ["MALLOC_ARENA_MAX=2"]
     assert "agent-guest-harden.service" in sections["Unit"]["After"][0].split()
     # A failed boot hardening keeps the guest services stopped (fail closed).
     assert sections["Unit"]["Requires"] == ["agent-guest-harden.service"]
@@ -148,6 +189,7 @@ def test_api_unit() -> None:
     assert not {"ReadWritePaths", "StateDirectory", "RuntimeDirectory", "LogsDirectory"} & set(service)
     # the transient unit files hold every session's environment (tokens): hidden from the API process too (A-19)
     assert service["InaccessiblePaths"] == ["-/run/systemd/transient"]
+    assert service["Environment"] == ["AGENT_GUEST_PEER_TABLE=/proc/net/tcp", "MALLOC_ARENA_MAX=2"]
     assert sections["Unit"]["After"] == ["agent-guest-control.service agent-guest-harden.service"]
     assert sections["Unit"]["Requires"] == ["agent-guest-harden.service"]
     assert sections["Install"]["WantedBy"] == ["cloud-init.target"]

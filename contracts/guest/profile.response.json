@@ -1,0 +1,54 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/guest/profile.response.json",
+  "title": "guest POST /v1/profile response",
+  "description": "Response of POST /v1/profile (05-runner.md section 5.6): py-spy's output (speedscope JSON of a record, the text of a dump), gzip-compressed in base64; bytes and sha256 describe the uncompressed output (at most 64 MiB).",
+  "type": "object",
+  "properties": {
+    "process": {
+      "enum": [
+        "control",
+        "server"
+      ]
+    },
+    "mode": {
+      "enum": [
+        "record",
+        "dump"
+      ]
+    },
+    "pid": {
+      "type": "integer",
+      "minimum": 1
+    },
+    "format": {
+      "enum": [
+        "speedscope",
+        "text"
+      ]
+    },
+    "bytes": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 67108864
+    },
+    "sha256": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$"
+    },
+    "data": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9+/]*={0,2}$"
+    }
+  },
+  "required": [
+    "process",
+    "mode",
+    "pid",
+    "format",
+    "bytes",
+    "sha256",
+    "data"
+  ],
+  "additionalProperties": false
+}

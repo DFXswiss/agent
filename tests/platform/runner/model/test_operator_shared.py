@@ -16,6 +16,7 @@ from typing import Any, cast
 import pytest
 
 from agent_runner.credentials import subscriptions
+from agent_runner.credentials.cache import RecordRefused
 from agent_runner.metrics.sampler import Sampler
 from agent_runner.model import access, exhaustion, gateways, limits, operator, provision
 from agent_runner.model.operator import BLOCKED, USABLE, Entry, Pool, Use
@@ -73,6 +74,35 @@ def test_a_shared_entry_serves_only_what_its_sealed_use_allows(tmp_path: Path) -
     assert pool.state("sub-a") == USABLE
     assert pool.current("sub-a") == (VALID, (0, 0, 1, 0))
     assert VALID not in repr(pool)
+
+
+def test_the_shared_pool_serves_every_organization_the_token_files_serve(tmp_path: Path) -> None:
+    """2026-12-01: an organization that may use the token files only by the environment list (no entry in the platform
+    log) also gets the shared subscriptions of the pool - before, it was left with a used-up token file while ten
+    shared ones were free. `skipped` names why an entry is no choice."""
+    clock = Clock()
+    directory = pool_dir(tmp_path)
+    put(directory, "old-a", token(1))
+    put(directory, "old-b", token(2))
+    pool = Pool(directory=directory, orgs=frozenset({ORG}), clock=clock, wall=lambda: 5000.0)
+    pool.scan()
+    add_shared(pool, "sub-p", pool_flag=True)
+    add_shared(pool, "sub-o", orgs=(OTHER,))
+    pool.platform = lambda: cast(Any, platform({(ALICE, "operator")}, {}))  # the log grants nobody
+    assert pool.allowed("old-a", ORG)
+    assert pool.allowed("sub-p", ORG)
+    assert not pool.allowed("sub-p", OTHER)  # neither in the log nor in the environment list
+    used_up = {"old-a"}
+    pool.exhausted = lambda name: name in used_up
+    pool.refuses = lambda name, model: name == "old-b" and model == "fable"
+    assert pool.choose(org_id=ORG, model="fable") == "sub-p"
+    assert pool.skipped(ORG, "fable") == {"old-a": "exhausted", "old-b": "refuses_model", "sub-o": "not_allowed"}
+    assert pool.skipped(None) == {"old-a": "exhausted", "sub-p": "not_allowed", "sub-o": "not_allowed"}
+    # an entry of the log still wins over the list: revoked there, neither the files nor the shared pool serve it
+    pool.platform = lambda: cast(Any, platform({(ALICE, "operator")}, {ORG: False}))
+    assert not pool.allowed("old-b", ORG)
+    assert not pool.allowed("sub-p", ORG)
+    assert pool.choose(org_id=ORG) is None
 
 
 def test_a_refused_shared_entry_is_blocked_until_a_new_login(tmp_path: Path) -> None:
@@ -160,6 +190,21 @@ def test_without_a_directory_the_pool_is_made_for_listed_shared_subscriptions(
         before = pool.shared[name]
         await operator.refresh_shared(context, pool)
         assert pool.shared[name] is before  # the same version is not opened again
+        # but its author is checked again: one that is no writer any more (a new pairing replaced the agent that wrote
+        # it, ADR-082 section 9.14) takes the entry out of the pool, and no session is offered it
+        verify = subscriptions.verify
+
+        async def refused(*_args: object) -> Any:
+            raise RecordRefused("author_not_writer")
+
+        monkeypatch.setattr(subscriptions, "verify", refused)
+        await operator.refresh_shared(context, pool)
+        assert pool.entries() == {}
+        assert await operator.pick(context, ORG) is None
+        assert f"shared_unusable id={record} reason=invalid" in context.log.getvalue()
+        monkeypatch.setattr(subscriptions, "verify", verify)
+        await operator.refresh_shared(context, pool)
+        assert sorted(pool.entries()) == [name]  # a writer again (re-signed): opened and back
         # metrics and the operator's quota show token files only
         assert Sampler.operator(cast(Any, SimpleNamespace(context=context))) is None
         assert quota_operator.snapshot(context) is None
@@ -167,6 +212,28 @@ def test_without_a_directory_the_pool_is_made_for_listed_shared_subscriptions(
         listing(monkeypatch, [])
         await operator.refresh_shared(context, pool)
         assert pool.entries() == {}
+
+    run(store_dsn, body)
+
+
+def test_a_binding_to_a_shared_subscription_is_seen_after_a_restart(
+    store_dsn: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """After a restart a pool of shared subscriptions only is not built before its first choice; `bound` builds it
+    (`ensure`), so the binding of a session still running on it is seen (no own subscription is assumed)."""
+
+    async def body(env: Env, hub: SubscriptionHub) -> None:
+        context = env.context
+        record = hub.add(subscription_body(token=VALID, use={"pool": False, "orgs": [ORG]}), owner=ALICE)
+        sid = "01930005-0000-7000-8000-000000000001"
+        async with env.pool.connection() as conn:
+            await conn.execute(
+                "INSERT INTO runner.operator_binding (session_id, file_name) VALUES (%s, %s)", (sid, "sub-" + record)
+            )
+        assert await operator.bound(context, sid) is None  # nothing listed: no pool
+        listing(monkeypatch, [(record, ALICE)])
+        assert operator.pool_for(context) is None  # restarted: not built yet
+        assert await operator.bound(context, sid) == "sub-" + record
 
     run(store_dsn, body)
 

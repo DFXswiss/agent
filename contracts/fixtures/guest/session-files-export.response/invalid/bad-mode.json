@@ -1,0 +1,11 @@
+{
+  "files": [
+    {
+      "path": "bin/run.sh",
+      "size": 20,
+      "sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "mode": "100775"
+    }
+  ],
+  "skipped": []
+}

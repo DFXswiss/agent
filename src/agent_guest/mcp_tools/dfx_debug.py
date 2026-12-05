@@ -51,7 +51,8 @@ DESCRIPTION = (
     "user_data_relation virtual_iban virtual_iban_issuance_event virtual_iban_issuance_intent wallet wallet_app "
     "webhook. A column outside the allowlist is refused with the server's message (params_invalid). Every query hits "
     "production: prefer count aggregates and small limits. Reading sensitive personal data counts persons per account "
-    "and UTC day; at the daily limit the endpoint refuses (limit_exceeded) until 00:00 UTC. Examples: "
+    "and UTC day; at the daily limit the endpoint refuses (limit_exceeded) until 00:00 UTC. The platform runs at most "
+    "2 queries of the task owner at once and 20 per minute (limit_exceeded beyond). Examples: "
     '{"table":"buy_crypto","select":[{"kind":"aggregate","column":"id","aggregate":"count","as":"n"}],'
     '"where":{"kind":"leaf","column":"amlCheck","op":"=","value":"Pass"},"limit":1}; '
     '{"table":"buy_crypto","select":[{"kind":"column","column":"id"},{"kind":"column","column":"created"},'

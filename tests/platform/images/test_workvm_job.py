@@ -102,7 +102,7 @@ def pack(job: Any, root: str) -> tuple[dict[str, Any], dict[str, bytes]]:
         assert json.loads(handle.read()) == listing
         while (member := archive.next()) is not None:
             assert member.isreg()
-            assert member.mode == 0o644
+            assert member.mode == (0o755 if member.name in listing["executable"] else 0o644)
             reader = archive.extractfile(member)
             assert reader is not None
             files[member.name] = reader.read()
@@ -558,3 +558,90 @@ def test_round_trip_to_vm_and_back(job: Any, tmp_path: Path) -> None:
         "src": None,
         "src/main.c": b"v2",
     }
+
+
+# -- modes (HOT-62) --------------------------------------------------------------------------------------------------
+
+
+def test_pack_names_the_files_whose_owner_may_execute_them(job: Any) -> None:
+    base = ws(job) / "proj"
+    (base / "bin").mkdir(parents=True)
+    for name, permissions in (("bin/tool", 0o755), ("bin/owner", 0o700), ("group", 0o654), ("plain", 0o644)):
+        (base / name).write_text(name)
+        (base / name).chmod(permissions)
+    listing, files = pack(job, "proj")
+    assert sorted(files) == ["bin/owner", "bin/tool", "group", "plain"]
+    assert listing["executable"] == ["bin/owner", "bin/tool"]
+
+
+def test_apply_writes_the_mode_of_the_member(job: Any) -> None:
+    buffer = io.BytesIO()
+    with tarfile.open(fileobj=buffer, mode="w", format=tarfile.PAX_FORMAT) as archive:
+        data = b"[]"
+        info = tarfile.TarInfo(".workvm-deletions.json")
+        info.size = len(data)
+        archive.addfile(info, io.BytesIO(data))
+        for name, mode in (("tool.sh", 0o755), ("plain.txt", 0o644)):
+            info = tarfile.TarInfo(name)
+            info.size, info.mode, info.mtime = 1, mode, MTIME
+            archive.addfile(info, io.BytesIO(b"x"))
+    buffer.seek(0)
+    apply(job, ".", buffer)
+    assert os.stat(ws(job) / "tool.sh").st_mode & 0o777 == 0o755
+    assert os.stat(ws(job) / "plain.txt").st_mode & 0o777 == 0o644
+    # the same file again without the execute bit (a mode-only change pushed by the runner)
+    buffer = push_tar((), {"tool.sh": b"x"})
+    apply(job, ".", buffer)
+    assert os.stat(ws(job) / "tool.sh").st_mode & 0o777 == 0o644
+
+
+def test_a_round_trip_through_the_runner_keeps_the_execute_bit(job: Any, tmp_path: Path) -> None:
+    """Runner push tar -> `apply` -> `pack` -> runner merge: the execute bit survives both ways."""
+    export = tmp_path / "export.tar"
+    files = {"run.sh": b"echo run\n", "README.md": b"hi\n"}
+    manifest = {
+        "files": [
+            {"path": path, "size": len(data), "sha256": sha(data), "mode": "100755" if path == "run.sh" else "100644"}
+            for path, data in sorted(files.items())
+        ],
+        "skipped": [],
+    }
+    with tarfile.open(export, mode="w", format=tarfile.PAX_FORMAT) as archive:
+        raw = json.dumps(manifest).encode()
+        info = tarfile.TarInfo(sync.EXPORT_MANIFEST)
+        info.size = len(raw)
+        archive.addfile(info, io.BytesIO(raw))
+        for path, data in sorted(files.items()):
+            info = tarfile.TarInfo(path)
+            info.size = len(data)
+            archive.addfile(info, io.BytesIO(data))
+    plan = sync.plan_push(None, sync.read_export(export))
+    pushed = tmp_path / "push.tar"
+    sync.write_push_tar(export, plan, pushed, "")
+    with pushed.open("rb") as source:
+        job.apply(".", source, io.StringIO())
+    assert os.stat(ws(job) / "run.sh").st_mode & 0o777 == 0o755
+    packed = tmp_path / "pack.tar"
+    with packed.open("wb") as out:
+        job.pack(".", out)
+    merged = tmp_path / "merged.tar"
+    result = sync.merge_from_vm(export, packed, plan.manifest, merged)
+    assert (result.files, result.deleted) == (0, 0)
+    with tarfile.open(merged) as archive:
+        assert {member.name: member.mode for member in archive.getmembers()} == {"README.md": 0o600, "run.sh": 0o700}
+
+
+@pytest.mark.parametrize(("permissions", "mode", "executable"), [(0o755, 0o700, ["shot.png"]), (0o644, 0o600, [])])
+def test_packfile_names_an_executable_file(
+    job: Any, tmp_path: Path, permissions: int, mode: int, executable: list[str]
+) -> None:
+    source = tmp_path / "file"
+    source.write_bytes(b"data")
+    source.chmod(permissions)
+    out = io.BytesIO()
+    listing = job.packfile(str(source), "shot.png", out)
+    assert listing == {"files": ["shot.png"], "excluded": [], "executable": executable}
+    out.seek(0)
+    with tarfile.open(fileobj=out, mode="r|") as archive:
+        members = [(member.name, member.mode) for member in archive]
+    assert members[1] == ("shot.png", mode)

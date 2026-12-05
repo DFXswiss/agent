@@ -88,7 +88,7 @@ def test_an_ended_main_session_is_replaced(
 
 def test_an_ended_main_session_without_devices_waits(desk: Desk) -> None:
     task, session = desk.started()
-    desk.transition(session, "failed", "vm_start_failed")
+    desk.transition(session, "failed", "runtime_exceeded")  # no failure of the platform: no automatic attempt
     assert desk.task(task)["state"] == "failed"
     desk.execute("UPDATE hub.wg_device SET unassigned_seq = 99 WHERE wg_id = %s", desk.wg)
     desk.hub.clock.advance(1)
@@ -291,16 +291,18 @@ def test_a_carried_prompt_counts_as_delivered_by_the_next_session(desk: Desk) ->
 
 def test_a_followup_to_a_failing_session_is_not_carried(desk: Desk, published: MemoryPublisher) -> None:
     """A failed main session shows its reason and "Retry" (06-web.md section 4.4), which sends the prompt again: its
-    undelivered prompts stay with it, and no session is started for them."""
+    undelivered prompts stay with it, and no session is started for them. (A failure the platform is responsible for
+    gets the hub's automatic next attempt first, which takes them: HOT-51, `tests/platform/hub/sessions/
+    test_recovery.py`.)"""
     task, first = desk.started()
     desk.walk(first, "prompt_delivering", "working", "idle")
     desk.prompt(desk.scene.writer, task)
     desk.hub.clock.advance(1)
     published.clear()
-    desk.transition(first, "failed", "agent_exited")
+    desk.transition(first, "failed", "oom")
     assert desk.rows("SELECT count(*) FROM hub.session WHERE task_id = %s", task) == [(1,)]
     assert hints(published, kind="session.start") == []
-    assert (desk.task(task)["state"], desk.task(task)["state_reason"]) == ("failed", "agent_exited")
+    assert (desk.task(task)["state"], desk.task(task)["state_reason"]) == ("failed", "oom")
     desk.hub.clock.advance(1)
     again = desk.prompt_event(desk.scene.writer, task)
     retry = desk.prompt(desk.scene.writer, task, again).json()

@@ -18,6 +18,7 @@ rebuild; reads continue. The hub keeps running.
 
 from __future__ import annotations
 
+import hashlib
 import inspect
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
@@ -32,6 +33,8 @@ from agent_hub.registry import PROJECTION_REBUILDERS, merge_mappings
 Connection = psycopg.Connection[Any]
 Rebuilder = Callable[..., int]
 LOCK_TIMEOUT_MS = 30000
+DIGEST_ROWS = 10_000
+"""Row digests read per fetch (32 characters each)."""
 
 
 @dataclass(frozen=True)
@@ -72,15 +75,23 @@ def mutable_tables(connection: Connection) -> list[str]:
     )
 
 
+def digest(connection: Connection, name: str) -> str:
+    """The digest of one table's content, independent of the physical row order: the SHA-256 of the sorted MD5 of
+    every row's text. The database sends one MD5 per row through a server-side cursor in blocks of `DIGEST_ROWS`, so
+    neither the hub nor the database ever holds a table as one value (HOT-36: a table larger than 1 GB cannot be one
+    text value, and the reader's memory does not grow with the table)."""
+    found = hashlib.sha256()
+    with connection.cursor(name=f"digest_{name}") as cursor:
+        cursor.execute(f'SELECT h FROM (SELECT md5(t::text) AS h FROM hub.{name} t) d ORDER BY h COLLATE "C"')
+        while block := cursor.fetchmany(DIGEST_ROWS):
+            for (row_md5,) in block:
+                found.update(str(row_md5).encode("ascii") + b"\n")
+    return found.hexdigest()
+
+
 def digests(connection: Connection, tables: list[str]) -> dict[str, str]:
-    """A digest of the content of each table (independent of the physical row order)."""
-    found: dict[str, str] = {}
-    for name in tables:
-        record = connection.execute(
-            f"SELECT md5(coalesce(string_agg(t::text, E'\\n' ORDER BY t::text COLLATE \"C\"), '')) FROM hub.{name} t"
-        ).fetchone()
-        found[name] = str(cast(tuple[Any, ...], record)[0])
-    return found
+    """A digest of the content of each table (`digest`); runs inside the caller's transaction."""
+    return {name: digest(connection, name) for name in tables}
 
 
 def run_all(connection: Connection, config: HubConfig) -> dict[str, int]:

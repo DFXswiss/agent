@@ -34,13 +34,20 @@
   "panel.starting": "Starting for {seconds} s, target under 10 s.",
   "panel.overdue": "Delayed: starting for {seconds} s.",
   "panel.none": "This session has no work VM. It requests one as soon as it needs to run something.",
-  "panel.release": "The session releases its work VM when it is done; it is torn down at the latest after the idle time or when the session ends. Logs and results stay with the runs.",
+  "panel.release": "The session releases its work VM when it is done; unused, it is stopped after the idle time and starts again when needed, and it is torn down when the session ends. Logs and results stay with the runs.",
   "panel.runs": "Runs ({count})",
   "state.starting": "Work VM starting",
   "state.stopped": "Work VM stopped ({reason})",
   "state.stopped.plain": "Work VM stopped",
+  "state.stopped.idle": "Work VM stopped, unused – starts again when needed",
   "state.reason.session_paused": "session paused",
   "state.reason.credit_exhausted": "credit used up",
   "panel.phase.stopped": "stopped – starts again on next use",
-  "run.log": "Open full log"
+  "run.log": "Open full log",
+  "state.reason.resized": "replaced by a larger one",
+  "resources.not_declared": "No resource declaration – {size}",
+  "resources.declared": "Declared in {sources} ({need}) – {size}",
+  "resources.enlarged": "Declared in {sources} ({need}) – enlarged to {size}",
+  "resources.need": "{cpus} CPU, {memory} GiB RAM",
+  "resources.need.disk": "{cpus} CPU, {memory} GiB RAM, {disk} GiB disk"
 }

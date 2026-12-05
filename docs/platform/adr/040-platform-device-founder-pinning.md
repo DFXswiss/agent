@@ -2,6 +2,9 @@
 
 Status: Accepted (2026-11-21)
 
+- [KONZEPT](../KONZEPT.md): §5
+- Deviates from DESIGN.md: no
+
 ## Context
 04-crypto.md §6.1 L3 verifies a membership log against "the pinned founder key (from the package, from the org
 creation or from local storage)". Browsers get it from the org creation or the invitation package, org devices from

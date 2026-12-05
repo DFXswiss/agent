@@ -1,0 +1,7 @@
+{
+  "repo": "example-org/example-repo",
+  "head_sha": "0123456789abcdef0123456789abcdef01234567",
+  "path": "repos/example-org/example-repo/.git",
+  "objects": 3,
+  "bytes": 400
+}

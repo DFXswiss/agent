@@ -2,6 +2,10 @@
 
 Status: Accepted (2026-11-25, after a review of the draft with fresh context; its findings are worked in)
 
+- [KONZEPT](../KONZEPT.md): [Idee 42](../KONZEPT.md#k-idee-42), [§10 Punkt 7](../KONZEPT.md#k-10-b7), [A1](../KONZEPT.md#a-1), [E-04](../KONZEPT.md#e-04), [E-05](../KONZEPT.md#e-05), [E-11](../KONZEPT.md#e-11), [E-19](../KONZEPT.md#e-19)
+- Deviates from DESIGN.md: no
+- Summary: Rights profiles and agent roles: an optional profile per task or child (operation types and read reach), enforced by hub, runner and guest, the intersection along the chain of parents, built-in roles derived from operation classes; review verdicts, security reports, reviews and checks, `github.merge` with formal merge criteria and separate duties as workgroup settings that default to none
+
 Implements [Idee 42](../KONZEPT.md#k-idee-42) ("Konfigurierbare Rollen und API-Berechtigungen … Development Agents
 dürfen etwa Commits/PRs beantragen, aber nicht mergen; Security Agents liefern Scans; Review Agents bewerten Nachweise;
 Merge Agents prüfen formelle Freigabekriterien und beantragen einen Merge … Arbeit, Prüfung und Freigabe werden

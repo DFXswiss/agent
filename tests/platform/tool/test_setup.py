@@ -100,7 +100,8 @@ def test_org_list_create_show(tool: Tool, hub: HubFake, account: User) -> None:
         }
     ]
     assert shown["own_name"] == "present"
-    assert [wg["name"] for wg in shown["workgroups"]] == ["Default"]
+    assert shown["org_names"] == "kept"
+    assert [wg["name"] for wg in shown["workgroups"]] == ["Acme"]
     assert hub.orgs[org].log.state.founder == account.identity.public()["sig"]
 
 
@@ -115,9 +116,10 @@ def test_org_create_needs_a_display_name(tool: Tool, hub: HubFake) -> None:
 
 
 def test_org_create_in_german(tool: Tool, hub: HubFake, account: User) -> None:
+    # the default workgroup is named like the organization in every locale, never "Default"/"Standard"
     account.settings["locale"] = "de"
     org = team(tool)
-    assert tool.run("wg", "list", "--org", org)[1]["workgroups"][0]["name"] == "Standard"
+    assert tool.run("wg", "list", "--org", org)[1]["workgroups"][0]["name"] == "Acme"
 
 
 def test_org_create_answer_must_match(tool: Tool, hub: HubFake, account: User) -> None:
@@ -224,7 +226,8 @@ def test_events_must_be_a_list_and_bad_events_are_skipped(tool: Tool, hub: HubFa
     org = private_org(hub, account)
     hub.store_event(org, {"header": {"kind": "org.profile", "author": "nobody"}})
     hub.store_event(org, {"header": {"kind": "org.profile", "author": account.id, "lh": 0, "epoch": 1}, "ct": "x"})
-    assert tool.run("org", "show", "--org", org)[1]["name"] == "Private"
+    # opening the private org as its admin names it "Privat <own name>" (orgname.py)
+    assert tool.run("org", "show", "--org", org)[1]["name"] == "Privat Ada"
     hub.hooks[("GET", f"/v1/scopes/{org}/events")] = lambda b, r: (200, {"events": "x"})
     assert tool.run("org", "show", "--org", org)[1]["reason"] == "response_invalid"
     assert tool.run("org", "list")[1]["orgs"][0]["name"] is None
@@ -243,7 +246,7 @@ def test_event_pages_are_followed(tool: Tool, hub: HubFake, account: User) -> No
 
     hub.override("r_events", paged)
     shown = tool.run("org", "show", "--org", org)[1]
-    assert (shown["name"], shown["members"][0]["name"]) == ("Private", "Ada")
+    assert (shown["name"], shown["members"][0]["name"]) == ("Privat Ada", "Ada")
 
 
 def test_names_of_non_admins_and_wrong_refs_are_ignored(tool: Tool, hub: HubFake, account: User) -> None:
@@ -253,7 +256,7 @@ def test_names_of_non_admins_and_wrong_refs_are_ignored(tool: Tool, hub: HubFake
     hub.add_event(org, account, key, "org.profile", ["not", "an", "object"], lh=0)  # type: ignore[arg-type]
     hub.add_event(org, account, key, "org.profile", {"name": 5}, lh=0)
     shown = tool.run("org", "show", "--org", org)[1]
-    assert shown["name"] == "Private"
+    assert shown["name"] == "Privat Ada"
     assert shown["members"][0]["name"] == "Ada"
 
 
@@ -728,7 +731,7 @@ def test_diagnose_subscription(
     if body is not None:
         opened = Account.open(Home.from_env(tool.env))
         try:
-            claude.store(opened, body, replace=True)
+            claude.store(opened, body, tool.env, replace=True)
         finally:
             opened.close()
     found = [item["reason"] for item in tool.run("diagnose")[1]["findings"]]
@@ -774,6 +777,149 @@ def test_diagnose_unknown_task_and_no_org(tool: Tool, hub: HubFake) -> None:
     hub.hooks[("GET", "/v1/tasks/01a1ee56-5e00-7242-9e24-f87629ad2977")] = lambda b, r: (403, {"error": "forbidden"})
     assert tool.run("diagnose", "--task", "01a1ee56-5e00-7242-9e24-f87629ad2977")[1]["hub_error"] == "forbidden"
     assert "no_org" in {item["reason"] for item in tool.run("diagnose")[1]["findings"]}
+
+
+LOGIN = {"token": "t", "email": None, "kind": "login_token"}
+UNREADABLE = {"record": {"header": {"epoch": 1}, "ct": "x", "sig": "y"}, "version": 1}
+
+
+@pytest.mark.parametrize("access", ["subscription", "auto"])
+@pytest.mark.parametrize(
+    ("credential", "reason"),
+    [
+        (None, "claude_missing"),
+        ({**LOGIN, "expires_at": "2000-01-01T00:00:00.000Z"}, "claude_expired"),
+        ("unreadable", "claude_unreadable"),
+        ({**LOGIN, "expires_at": "2999-01-01T00:00:00.000Z"}, None),
+    ],
+)
+@pytest.mark.parametrize("fallback", ["on", "off", None])
+def test_diagnose_credentials_with_the_dfx_fallback(
+    tool: Tool,
+    hub: HubFake,
+    account: User,
+    *,
+    access: str,
+    credential: dict[str, Any] | str | None,
+    reason: str | None,
+    fallback: str | None,
+) -> None:
+    """ADR-081 section 1: with `fallback.own_to_dfx` on, a task falls back to DFX access when the own Claude login
+    cannot be used, so a missing, expired or unreadable login is no blocker; off (or a hub that sends no fallback
+    settings, the default off) it still is."""
+    hub.devices[account.id] = [{"device_id": "d", "online": True}]
+    tool.run("settings", "set", "--model-access", access)
+    if fallback is not None:
+        assert tool.run("settings", "set", "--fallback", fallback)[0] == 0
+    else:
+        account.settings.pop("fallback", None)
+    if credential == "unreadable":
+        hub.credentials[(account.id, "claude_subscription")] = UNREADABLE
+    elif credential is not None:
+        opened = Account.open(Home.from_env(tool.env))
+        try:
+            claude.store(opened, cast(dict[str, Any], credential), tool.env, replace=True)
+        finally:
+            opened.close()
+    document = tool.run("diagnose")[1]
+    expected = [] if reason is None or fallback == "on" else [reason]
+    assert [item["reason"] for item in document["findings"]] == expected
+    assert document["healthy"] is (expected == [])
+
+
+def test_diagnose_api_key_with_the_dfx_fallback(tool: Tool, hub: HubFake, account: User) -> None:
+    """ADR-081 section 1: an explicit `api_key` preference has no fallback, so a missing key stays a blocker."""
+    hub.devices[account.id] = [{"device_id": "d", "online": True}]
+    tool.run("settings", "set", "--model-access", "api_key")
+    assert [item["reason"] for item in tool.run("diagnose")[1]["findings"]] == ["api_key_missing"]
+    tool.run("settings", "set", "--fallback", "on")
+    document = tool.run("diagnose")[1]
+    assert ([item["reason"] for item in document["findings"]], document["healthy"]) == (["api_key_missing"], False)
+
+
+class _Ago(float):
+    """A time `seconds` before the moment the test runs (the parameters are built at collection, long before)."""
+
+
+def _at(seconds_ago: float) -> _Ago:
+    return _Ago(seconds_ago)
+
+
+def _resolved(value: Any) -> Any:
+    """The parameters with every `_Ago` written as the hub writes a time, measured from now."""
+    if isinstance(value, _Ago):
+        moment = datetime.now(UTC) - timedelta(seconds=float(value))
+        return moment.strftime("%Y-%m-%dT%H:%M:%S.") + f"{moment.microsecond // 1000:03d}Z"
+    if isinstance(value, dict):
+        return {key: _resolved(item) for key, item in value.items()}
+    if isinstance(value, list):
+        return [_resolved(item) for item in value]
+    return value
+
+
+def _session(state: str, created: _Ago, *transitions: tuple[str, _Ago]) -> dict[str, Any]:
+    return {
+        "session": {"state": state, "created_at": created},
+        "usage": None,
+        "transitions": [{"state": name, "at": at} for name, at in transitions],
+    }
+
+
+@pytest.mark.parametrize(
+    ("sessions", "reason"),
+    [
+        # the incident: the prompt of the newest session waited for 10-20 minutes behind the device's catch-up
+        ([_session("prompt_delivering", _at(1200), ("prompt_delivering", _at(900)))], "session_start_stuck"),
+        ([_session("agent_starting", _at(700))], "session_start_stuck"),
+        # a slow but working start (5 to 8 minutes under load) is no finding
+        ([_session("agent_starting", _at(480))], "task_running"),
+        # the newest transition into the state counts (a session that came back to it is measured from there)
+        (
+            [_session("prompt_delivering", _at(1200), ("prompt_delivering", _at(900)), ("prompt_delivering", _at(60)))],
+            "task_running",
+        ),
+        (
+            [_session("prompt_delivering", _at(1200), ("agent_starting", _at(1100)), ("prompt_delivering", _at(30)))],
+            "task_running",
+        ),
+        ([_session("prompt_delivering", _at(60))], "task_running"),
+        ([_session("working", _at(1200), ("prompt_delivering", _at(1100)))], "task_running"),
+        # only the newest session counts: an older one stuck before it was replaced is not the task's state
+        ([_session("prompt_delivering", _at(1200)), _session("working", _at(600))], "task_running"),
+        ([_session("working", _at(1200)), _session("agent_starting", _at(700))], "session_start_stuck"),
+        # rows that do not have the contract's form are left out
+        ("x", "task_running"),
+        ([], "task_running"),
+        (["x", {"session": "x"}, {"session": {"state": "agent_starting", "created_at": "garbage"}}], "task_running"),
+        (
+            [
+                {"session": {"state": "agent_starting", "created_at": _at(900)}, "transitions": "x"},
+                _session("working", _at(1000)),
+            ],
+            "session_start_stuck",
+        ),
+        (
+            [
+                {
+                    "session": {"state": "agent_starting", "created_at": _at(900)},
+                    "transitions": ["x", {"state": "agent_starting", "at": "garbage"}],
+                }
+            ],
+            "session_start_stuck",
+        ),
+    ],
+)
+def test_diagnose_a_session_that_does_not_get_its_prompt(
+    tool: Tool, hub: HubFake, account: User, sessions: Any, reason: str
+) -> None:
+    task_id = "01a1ee56-5e00-7242-9e24-f87629ad2977"
+    hub.tasks[task_id] = {"task": {"state": "working"}, "sessions": _resolved(sessions), "transitions": []}
+    document = tool.run("diagnose", "--task", task_id)[1]
+    found = document["findings"][-1]
+    assert found["reason"] == reason
+    if reason == "session_start_stuck":
+        assert "agent-platform session stop" in found["next"]
+        assert document["healthy"] is False
 
 
 # --- the generic call, status, display name ---

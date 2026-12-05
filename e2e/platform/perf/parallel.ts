@@ -75,13 +75,6 @@ export const hubLog = (orchestrator: Orchestrator, since?: HubLog) =>
     pg_since: since?.pg_lines ?? 0,
   });
 
-/** Terminal storage at the hub (ADR-016, AUD-01 B-19) of the given sessions. */
-export const terminalStorage = (orchestrator: Orchestrator, label: string, sessions: readonly string[]) =>
-  orchestrator.call<{ summary: Record<string, unknown>; csv: string }>('POST', '/perf/terminal-storage', {
-    label,
-    sessions,
-  });
-
 /** Milliseconds `action` takes. */
 export async function timed(action: () => Promise<unknown>): Promise<number> {
   const started = performance.now();

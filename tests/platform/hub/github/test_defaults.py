@@ -60,6 +60,10 @@ def test_writers_and_admins_set_the_workgroup_default(studio: Studio) -> None:
     admin, writer, reader = studio.scene.admin, studio.scene.writer, studio.scene.reader
     studio.announce()
     first, second = studio.created_company()["header"]["id"], studio.created_company()["header"]["id"]
+    refused = _put(writer, "wg", studio.scene.wg, first)  # not enabled for the workgroup yet (ADR-113)
+    assert (refused.status_code, refused.json()) == (403, {"error": "identity_forbidden"})
+    for record_id in (first, second):
+        assert studio.enable(record_id).status_code == 200
     assert _put(writer, "wg", studio.scene.wg, first).status_code == 200
     [(_kind, _actor, _device, target_kind, target_id, detail)] = studio.audit("github.default")
     assert (target_kind, target_id, detail) == ("workgroup", studio.scene.wg, {"scope": "wg", "identity_id": first})
@@ -125,14 +129,23 @@ def test_the_feature_gate_refuses_a_default_while_a_device_is_outdated(studio: S
     assert _put(admin, "org", studio.org, None).status_code == 200  # clearing is always allowed
     studio.announce(other, features=("log.admit", "github.identities"))
     assert _put(admin, "org", studio.org, record_id).status_code == 200
+    # the enablement needs `github.enablement` of every device (ADR-113); an empty list is always allowed
+    refused = studio.enable(record_id)
+    assert (refused.status_code, refused.json()) == (409, {"error": "peer_outdated", "detail": {"devices": [other.id]}})
+    assert (
+        studio.scene.admin.browser.put(f"/v1/github-identities/{record_id}/workgroups", json={"wg_ids": []}).status_code
+        == 200
+    )
 
 
 def test_a_default_goes_away_with_its_record(studio: Studio) -> None:
     admin = studio.scene.admin
     studio.announce()
     record_id = studio.created_company()["header"]["id"]
+    assert studio.enable(record_id).status_code == 200
     assert _put(admin, "org", studio.org, record_id).status_code == 200
     assert _put(admin, "wg", studio.scene.wg, record_id).status_code == 200
     assert admin.browser.delete(f"/v1/github-identities/{record_id}").status_code == 200
     assert studio.rows("SELECT count(*) FROM hub.github_default") == [(0,)]
+    assert studio.rows("SELECT count(*) FROM hub.github_enablement") == [(0,)]
     assert studio.desk.client(studio.scene.device).get("/v1/device/state").json()["github_defaults"] == []

@@ -111,6 +111,19 @@ def test_ps_failures(text: str) -> None:
         parsers.parse_ps(text)
 
 
+def test_top_mem_is_the_physical_footprint_per_pid() -> None:
+    assert parsers.parse_top_mem(fixture("top-mem.txt") + "\n") == {92989: 24 * 1024**2, 92995: 8397 * 1024**2}
+    units = "PID MEM\n1 512B\n2 12K+\n3 1.5G-\n4 2T\n5 77\n"
+    assert parsers.parse_top_mem(units) == {1: 512, 2: 12 * 1024, 3: 3 * 1024**3 // 2, 4: 2 * 1024**4, 5: 77}
+    assert parsers.parse_top_mem("PID MEM\n") == {}
+
+
+@pytest.mark.parametrize("text", ["", "PID CPU\n1 2M\n", "PID MEM\n1\n", "PID MEM\n1 2X\n", "PID MEM\nx 2M\n"])
+def test_top_mem_failures(text: str) -> None:
+    with pytest.raises(ProbeError):
+        parsers.parse_top_mem(text)
+
+
 def test_nettop() -> None:
     assert parsers.parse_nettop(fixture("nettop.txt") + "garbage line\n") == {
         1: (0, 0),
@@ -155,6 +168,19 @@ def test_guest_metrics_with_and_without_the_optional_counters() -> None:
     assert (parsed.sessions[0].values["mem_max_bytes"], parsed.load1) == (4096, 2.0)
 
 
+def test_guest_metrics_carry_the_memory_inside_the_vm() -> None:
+    """MemAvailable from `mem_total_bytes - mem_used_bytes`, the pressure fields when the guest sends them."""
+    pressured = parsers.parse_guest_metrics(guest_answer("memory-pressure.json")).memory
+    assert pressured is not None
+    assert (pressured.total_bytes, pressured.available_bytes) == (8321499136, 8321499136 - 7247757312)
+    assert (pressured.free_bytes, pressured.swap_total_bytes, pressured.oom_kills) == (107374182, 0, 0)
+    assert (pressured.psi_some_avg10, pressured.psi_some_avg60) == (0.42, 0.13)
+    assert (pressured.psi_full_avg10, pressured.psi_full_avg60) == (0.0, 0.0)
+    older = parsers.parse_guest_metrics(guest_answer("basic.json")).memory
+    assert older is not None
+    assert (older.total_bytes, older.available_bytes, older.psi_some_avg60, older.oom_kills) == (2, 1, None, None)
+
+
 def test_guest_metrics_of_200_sessions_are_read_whole() -> None:
     data = guest_answer()
     (item,) = data["sessions"]
@@ -193,6 +219,10 @@ CHANGES: dict[str, Callable[[dict[str, Any]], None]] = {
     "float": _set("sessions.0.tasks_current", 1.5),
     "optional": _set("sessions.0.oom_kills", "1"),
     "limit-too-big": _set("sessions.0.mem_max_bytes", 2**60),
+    "psi-above-100": _set("vm.mem_psi_some_avg60", 100.5),
+    "psi-text": _set("vm.mem_psi_full_avg10", "0.1"),
+    "psi-bool": _set("vm.mem_psi_full_avg60", True),
+    "oom-negative": _set("vm.oom_kills", -1),
 }
 
 
@@ -200,5 +230,35 @@ CHANGES: dict[str, Callable[[dict[str, Any]], None]] = {
 def test_guest_answers_outside_the_contract_are_refused(change: str) -> None:
     data = copy.deepcopy(guest_answer())
     CHANGES[change](data)
+    with pytest.raises(ProbeError):
+        parsers.parse_guest_metrics(data)
+
+
+def test_guest_metrics_with_the_services_of_hot_55() -> None:
+    data = guest_answer()
+    assert parsers.parse_guest_metrics(data).services == {}  # an older guest reports none
+    data["services"] = {"control": {"rss_bytes": 31_000_000, "threads": 12}, "api": {"rss_bytes": 0, "threads": 1}}
+    parsed = parsers.parse_guest_metrics(data)
+    assert parsed.services == {
+        "control": parsers.GuestService(31_000_000, 12),
+        "api": parsers.GuestService(0, 1),
+    }
+
+
+@pytest.mark.parametrize(
+    "services",
+    [
+        [],
+        {"other": {"rss_bytes": 1, "threads": 1}},
+        {"control": []},
+        {"control": {"rss_bytes": 1}},
+        {"control": {"rss_bytes": 1, "threads": 1, "extra": 1}},
+        {"control": {"rss_bytes": -1, "threads": 1}},
+        {"api": {"rss_bytes": 1, "threads": 1.5}},
+    ],
+)
+def test_guest_services_outside_the_contract_are_refused(services: Any) -> None:
+    data = guest_answer()
+    data["services"] = services
     with pytest.raises(ProbeError):
         parsers.parse_guest_metrics(data)

@@ -3,36 +3,42 @@ session workspace, without the `git` binary and without running anything of the 
 
 Pre-check (before the dedupe tag): `GET /repos/{r}` (access, and the default branch when `ref` is absent), then the
 ref - branch, tag or (short) SHA - is resolved with `GET /repos/{r}/commits/{ref}` (`404`/`422` -> `not_found`). The
-resolved SHA is the dedupe field `ref` and the executor's commit.
+resolved SHA is the dedupe field `ref` and the executor's commit. The data also notes whether the session's guest keeps
+file modes (`modes`, `guest_features.FILE_MODES`, HOT-62): only then does the imported directory hold git's modes.
 
-Executor: `GET /repos/{r}/tarball/{sha}` (one redirect to the codeload host, without the token) streamed into
-`tmp/op-<id>/archive.tar.gz`, at most `ARCHIVE_LIMIT` (512 MiB, `size_exceeded`, counted by the writer so the
-client's own bound never hides the code); `tarsafe.repack` reads it as an
-untrusted archive (regular files and directories only - links and devices are skipped, absolute, `..` and `.git`
+Executor: the plain tar of the commit from `archives.plain` (HOT-52: downloaded once per token, repository and commit
+and kept on the runner's disk; a checkout of a commit read before costs no request): `GET /repos/{r}/tarball/{sha}`
+(one redirect to the codeload host, without the token) streamed to disk, at most `ARCHIVE_LIMIT` (512 MiB,
+`size_exceeded`, counted by the writer so the client's own bound never hides the code); `tarsafe.repack` reads it as
+an untrusted archive (regular files and directories only - links and devices are skipped, absolute, `..` and `.git`
 paths refuse the archive with `path_invalid`, at most 100 000 members and 512 MiB of content) and writes a plain tar
 without the top directory; `files/import?dir=repos/<owner>/<name>&replace=true` puts it into the workspace (the guest
 checks everything again, ATK-40). The plain tar is streamed from its scratch file in `CHUNK` pieces, so a checkout
 never holds the archive in the runner's memory (decisions KOR-03, AUD-01 A-27). The directory uses the repository
-name in lower case, as the allow-list does, so `github.commit` finds it whatever case the session writes.
+name in lower case, as the allow-list does, so `github.commit` finds it whatever case the session writes. The scratch
+directory is made and removed outside the event loop's thread (HOT-52, `bulkio`). A file whose owner may execute it
+(git's `100755`) is `0700` in the plain tar, so the guest's import keeps that bit (HOT-62).
 
 Result `{repo, commit_sha, dir, files, bytes}` (the guest's counts). The base SHA per (session, repository) that
 `github.commit` needs when its branch does not exist yet is this stored result (`base_sha`), so it survives restarts
-without a table of its own.
+without a table of its own; so is whether the directory holds git's modes (`modes_kept`, HOT-62): the `modes` of the
+latest succeeded `github.checkout` or `github.merge_base` (with an import) of the repository in the session.
 """
 
 from __future__ import annotations
 
 import asyncio
 import contextlib
-import sys
 from collections.abc import AsyncGenerator
 from pathlib import Path
 from typing import Any, BinaryIO, cast
 from urllib.parse import quote
 
-from agent_runner.github import access, gitobj, merge_prep, ops, snapshot, tarsafe
+from agent_runner import bulkio
+from agent_runner.contexts import gittree
+from agent_runner.github import access, archives, gitobj, merge_prep, ops, snapshot, tarsafe
 from agent_runner.github.client import GitHubClient, GitHubError
-from agent_runner.guestlink.errors import GuestError
+from agent_runner.guestlink.errors import GuestError, GuestRefused
 from agent_runner.operations.extensions import (
     CheckFailed,
     OperationContext,
@@ -40,11 +46,12 @@ from agent_runner.operations.extensions import (
     PrecheckRequest,
     PrecheckResult,
 )
-from agent_runner.operations.rules import CHECKOUT_LIMITS, branch_valid
+from agent_runner.operations.rules import branch_valid
 from agent_runner.orgs.db import session as store_session
+from agent_runner.subagents import guest_features
 
-ARCHIVE_LIMIT = CHECKOUT_LIMITS["archive_bytes"]
-CONTENT_LIMITS = tarsafe.Limits(max_bytes=ARCHIVE_LIMIT, max_entries=100_000)
+ARCHIVE_LIMIT = archives.ARCHIVE_LIMIT
+CONTENT_LIMITS = archives.CONTENT_LIMITS
 TOO_LARGE = "The repository archive is larger than 512 MiB."
 CHUNK = 1024 * 1024
 
@@ -72,7 +79,32 @@ async def check(request: PrecheckRequest) -> PrecheckResult:
                 raise CheckFailed("not_found", message="The ref does not exist in the repository.") from None
             raise
         sha = ops.text(ops.obj(answer.data).get("sha"), ops.SHA_RE)
-    return PrecheckResult(dedupe={"ref": sha}, data={"commit_sha": sha})
+    modes = await keeps_modes(request)
+    # whether the repository is public: its tests run on GitHub Actions, never in a work VM (ADR-552)
+    public = info.get("private") is False
+    return PrecheckResult(dedupe={"ref": sha}, data={"commit_sha": sha, "modes": modes, "public": public})
+
+
+async def keeps_modes(request: PrecheckRequest) -> bool:
+    """Whether the guest of the session's VM keeps the execute bit of an import (`guest_features.FILE_MODES`)."""
+    async with store_session(request.context.pool) as conn:
+        return await guest_features.current_guest(conn, request.session.vm_id, guest_features.FILE_MODES)
+
+
+async def modes_kept(conn: Any, session_id: str, repo: str) -> bool:
+    """Whether the repository directory holds git's modes (module docstring, HOT-62): the latest succeeded import of it
+    by the platform in the session - `github.checkout`, or `github.merge_base` that was not up to date - noted `modes`.
+    A directory the platform never imported, or one imported before HOT-62, does not."""
+    cur = await conn.execute(
+        "SELECT checked->'data'->>'modes' FROM runner.operation WHERE session_id = %s"
+        " AND type IN ('github.checkout', 'github.merge_base') AND state = 'succeeded'"
+        " AND lower(params->>'repo') = lower(%s)"
+        " AND coalesce(checked->'data'->>'up_to_date', 'false') <> 'true'"
+        " ORDER BY created_at DESC, id DESC LIMIT 1",
+        (session_id, repo),
+    )
+    row = await cur.fetchone()
+    return row is not None and row[0] == "true"
 
 
 async def base_sha(conn: Any, session_id: str, repo: str) -> str | None:
@@ -86,38 +118,64 @@ async def base_sha(conn: Any, session_id: str, repo: str) -> str | None:
     return None if row is None else str(row[0])
 
 
-def listed(plain: Path) -> dict[str, str]:
-    """`path -> blob` of the files of a plain tar (the workspace digest, `merge_prep`)."""
+def listed(plain: Path, fmt: str = gitobj.SHA1) -> tuple[dict[str, str], frozenset[str]]:
+    """`path -> blob` of the files of a plain tar (the workspace digest, `merge_prep`; blob SHAs of the repository's
+    object format `fmt`) and the paths of its executable files (owner execute bit, HOT-62)."""
+    files: dict[str, str] = {}
+    executable: set[str] = set()
     with plain.open("rb") as source:
-        return {
-            entry.path: gitobj.blob_sha_stream(cast(BinaryIO, entry.reader), entry.size)
-            for entry in tarsafe.entries(source, limits=CONTENT_LIMITS, links="refuse", compressed=False)
-            if entry.reader is not None
-        }
+        for entry in tarsafe.entries(source, limits=CONTENT_LIMITS, links="refuse", compressed=False):
+            if entry.reader is None:
+                continue
+            files[entry.path] = gitobj.blob_sha_stream(cast(BinaryIO, entry.reader), entry.size, fmt=fmt)
+            if entry.mode & 0o100:
+                executable.add(entry.path)
+    return files, frozenset(executable)
 
 
-def _repack(scratch: Any) -> tarsafe.Stats:
-    with (scratch / "archive.tar.gz").open("rb") as source, (scratch / "import.tar").open("wb") as target:
-        return tarsafe.repack(source, target, limits=CONTENT_LIMITS)
+def _open_read(path: Path) -> BinaryIO:
+    return path.open("rb")
 
 
 async def chunks(path: Path) -> AsyncGenerator[bytes]:
-    """The file's bytes in pieces of at most `CHUNK`, read in a worker thread."""
-    with path.open("rb") as source:
+    """The file's bytes in pieces of at most `CHUNK`; opened, read and closed in a worker thread (HOT-52)."""
+    source = await bulkio.run(_open_read, path)
+    try:
         while chunk := await asyncio.to_thread(source.read, CHUNK):
             yield chunk
+    finally:
+        await bulkio.run(source.close)
 
 
-async def import_tar(ctx: OperationContext, target: str, packed: Path) -> dict[str, Any]:
-    """Import a plain tar into the workspace directory `target` with `replace=true`; the guest's counts."""
+class ChangesRefused(Exception):
+    """The guest did not take an import of changes (an older guest, a workspace not as expected, no directory): the
+    caller imports the whole tree instead."""
+
+
+CHANGES_REFUSALS = frozenset({"request_invalid", "state_conflict", "not_found"})
+
+
+async def import_tar(ctx: OperationContext, target: str, packed: Path, *, changes: bool = False) -> dict[str, Any]:
+    """Import a plain tar into the workspace directory `target` with `replace=true`; the guest's counts. `changes`: the
+    tar holds only changes (`ChangesRefused` when the guest does not take them)."""
     try:
         guest = await snapshot.guest_for(ctx.env, ctx.session)
     except snapshot.NoGuest:
         raise OperationFailed("not_found", message="The session has no VM on this device.") from None
-    length = packed.stat().st_size
+    length = (await bulkio.run(packed.stat)).st_size
     try:
         async with guest, contextlib.aclosing(chunks(packed)) as stream:
-            answer = await guest.import_files(ctx.session.id, target, stream, replace=True, size=length)
+            if changes:
+                answer = await guest.import_files(
+                    ctx.session.id, target, stream, replace=True, size=length, changes=True
+                )
+            else:
+                answer = await guest.import_files(ctx.session.id, target, stream, replace=True, size=length)
+    except GuestRefused as error:
+        if changes and error.error in CHANGES_REFUSALS:
+            raise ChangesRefused from None
+        code, retryable = snapshot.guest_code(error)
+        raise OperationFailed(code, retryable=retryable, message="The workspace import failed.") from None
     except GuestError as error:
         code, retryable = snapshot.guest_code(error)
         raise OperationFailed(code, retryable=retryable, message="The workspace import failed.") from None
@@ -130,31 +188,44 @@ async def import_tar(ctx: OperationContext, target: str, packed: Path) -> dict[s
 async def checkout(ctx: OperationContext, github: GitHubClient) -> dict[str, Any]:
     repo = str(ctx.params["repo"])
     sha = ops.text(ctx.data.get("commit_sha"), ops.SHA_RE)
-    snapshot.sweep(ctx.context)
-    scratch = snapshot.fresh(ctx.context, ctx.operation.id)
+    await bulkio.run(snapshot.sweep, ctx.context)
+    scratch = await bulkio.run(snapshot.fresh, ctx.context, ctx.operation.id)
     try:
-        with (scratch / "archive.tar.gz").open("wb") as out:
-            bounded = snapshot.Bounded(out, ARCHIVE_LIMIT)
-            await github.download(f"/repos/{repo}/tarball/{sha}", bounded.write, max_bytes=sys.maxsize)
-        stats = await asyncio.to_thread(_repack, scratch)
-        packed = scratch / "import.tar"
-        if packed.stat().st_size > ARCHIVE_LIMIT:
-            raise snapshot.TooLarge
-        target = directory(repo)
-        imported = await import_tar(ctx, target, packed)
-        files = await asyncio.to_thread(listed, packed)
+        imported, (files, executable), found = await _fetch_and_import(ctx, github, repo, sha, scratch)
     except snapshot.TooLarge:
         raise OperationFailed("size_exceeded", message=TOO_LARGE) from None
     except tarsafe.UnsafeArchive as error:
         code = "upstream_error" if error.code == "archive_invalid" else error.code
         raise OperationFailed(code, message="The repository archive was refused.") from None
     finally:
-        snapshot.remove(ctx.context, ctx.operation.id)
+        await bulkio.run(snapshot.remove, ctx.context, ctx.operation.id)
+    target = directory(repo)
+    ref = ctx.params.get("ref")
+    branch = ref if isinstance(ref, str) and not ops.SHA_RE.fullmatch(ref) else None
     async with store_session(ctx.context.pool) as conn:
         await merge_prep.end(conn, ctx.session.id, repo)
-        await merge_prep.remember(conn, ctx.session.id, target, merge_prep.Known(merge_prep.digest(files.items())))
-    ctx.env.log(f"runner.github checkout operation_id={ctx.operation.id} files={stats.files} skipped={stats.skipped}")
+        # with the execute bits where the guest keeps them (HOT-62): the directory then holds git's modes
+        kept = executable if ctx.data.get("modes") is True else frozenset()
+        await merge_prep.remember(conn, ctx.session.id, target, merge_prep.known_of(files, executable=kept))
+        # what git holds of the directory now: checkpoints leave it out (HOT-37)
+        await gittree.record_checkout(conn, ctx.session.id, gittree.Base(target, repo, sha, branch, files))
+    ctx.env.log(
+        f"runner.github checkout operation_id={ctx.operation.id} files={found.stats.files}"
+        f" skipped={found.stats.skipped} cached={int(found.cached)}"
+    )
     return {"repo": repo, "commit_sha": sha, "dir": target, **imported}
+
+
+async def _fetch_and_import(
+    ctx: OperationContext, github: GitHubClient, repo: str, sha: str, scratch: Path
+) -> tuple[dict[str, Any], tuple[dict[str, str], frozenset[str]], archives.Archive]:
+    """The plain tar of `sha` (`archives.plain`) imported (module docstring); the guest's counts, the files and their
+    executable paths, the stats."""
+    found = await archives.plain(ctx.context, github, repo, sha, scratch / "import.tar")
+    imported = await import_tar(ctx, directory(repo), found.path)
+    # a whole-repository walk: in the growing pool (review of HOT-43); blobs in the format of the commit's ID
+    files = await bulkio.run(listed, found.path, gitobj.object_format(sha))
+    return imported, files, found
 
 
 execute = ops.executor(checkout)

@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://agent.dfx.swiss/contracts/api/task-get.response.json",
   "title": "GET /v1/tasks/{task} response",
-  "description": "task, its sessions (tree via parent_session_id), usage per session and latest transitions",
+  "description": "task, its sessions (tree via parent_session_id), usage per session, latest transitions and the task's attention record (null before the backfill derived one; absent from a hub before the tab Details)",
   "type": "object",
   "properties": {
     "task": {
@@ -52,6 +52,16 @@
       },
       "minItems": 0,
       "maxItems": 100
+    },
+    "attention": {
+      "anyOf": [
+        {
+          "$ref": "objects.json#/$defs/attention_row"
+        },
+        {
+          "type": "null"
+        }
+      ]
     }
   },
   "required": [

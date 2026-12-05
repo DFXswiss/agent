@@ -4,6 +4,7 @@ section 4.6.2 as a table; several VMs per workgroup, limits, booking, keys and a
 from __future__ import annotations
 
 import itertools
+from dataclasses import replace
 from typing import Any
 
 import pytest
@@ -33,6 +34,7 @@ def cap(
     pool: int = 0,
     per_vm: int = 0,
     disk: int | None = None,
+    host_free: int | None = None,
 ) -> Capacity:
     return Capacity(
         vm_memory_budget_mib=budget,
@@ -42,6 +44,7 @@ def cap(
         pool_ready=pool,
         sessions_per_vm=per_vm,
         disk_free_mib=disk,
+        optional={} if host_free is None else {"memory_free_mib": host_free},
     )
 
 
@@ -83,8 +86,37 @@ TABLE: list[tuple[str, list[Candidate], str, int | None]] = [
     ("tie between running VMs: smallest ID", [dev(B, vm="running"), dev(A, vm="running")], A, 2500),
     ("tie between stopped VMs: more free memory", [dev(A, vm="stopped", used=9), dev(B, vm="stopped")], B, 6500),
     ("no free slot and no VM: skipped", [dev(A, free=0, pool=2), dev(B, free=1)], B, 8000),
-    ("no free slot but a running VM: kept", [dev(A, free=0, vm="running"), dev(B, free=8)], A, 2500),
-    ("no free slot but a stopped VM: kept", [dev(A, free=0, vm="stopped"), dev(B, free=8)], A, 6500),
+    # ADR-471: a device with the capacity warning goes after every device without it, its VMs notwithstanding
+    ("no free slot but a running VM: the free device first", [dev(A, free=0, vm="running"), dev(B, free=8)], B, 8000),
+    ("no free slot but a stopped VM: the free device first", [dev(A, free=0, vm="stopped"), dev(B, free=8)], B, 8000),
+    ("no free slot but a running VM: kept when alone", [dev(A, free=0, vm="running")], A, 2500),
+    ("no free slot but a stopped VM: kept when alone", [dev(A, free=0, vm="stopped")], A, 6500),
+    # ADR-471: the free RAM of the real host comes before the level, measured from the best device in whole session
+    # VMs (8 GiB)
+    (
+        "a few MiB across an 8 GiB boundary: the running VM wins",
+        [dev(A, vm="running", host_free=40959), dev(B, host_free=40961)],
+        A,
+        2500,
+    ),
+    (
+        "more free host RAM beats a running VM",
+        [dev(A, vm="running", host_free=20000), dev(B, host_free=40000)],
+        B,
+        8000,
+    ),
+    (
+        "free host RAM within one VM: the running VM wins",
+        [dev(A, vm="running", host_free=33000), dev(B, host_free=40000)],
+        A,
+        2500,
+    ),
+    (
+        "a runner that reports no host RAM ranks after one that has free RAM",
+        [dev(A, vm="running"), dev(B, host_free=16384)],
+        B,
+        8000,
+    ),
     ("no free slot but a VM in another state: kept", [dev(A, free=0, vm="other"), dev(B, free=0)], A, 8000),
     ("offline device is never chosen", [dev(A, online=False, vm="running"), dev(B, free=1)], B, 8000),
     ("only offline devices", [dev(A, online=False), dev(B, online=False, vm="running")], "device_offline", None),
@@ -96,7 +128,29 @@ TABLE: list[tuple[str, list[Candidate], str, int | None]] = [
         B,
         8000,
     ),
-    ("after a refusal a running VM needs none", [dev(A, free=0, vm="running", refused=True), dev(B, free=8)], A, 2500),
+    # HOT-32: the runner measured the running VM full and refused; a device with a free slot takes the session
+    (
+        "after a refusal a running VM needs a slot",
+        [dev(A, free=0, vm="running", refused=True), dev(B, free=8)],
+        B,
+        8000,
+    ),
+    (
+        "after a refusal a running VM: a device with a free slot, not with a running VM",
+        [dev(A, free=0, vm="running", refused=True), dev(B, free=1), dev(C, free=0, vm="other", refused=True)],
+        B,
+        8000,
+    ),
+    ("after a refusal a running VM with a slot", [dev(A, free=1, vm="running", refused=True), dev(B, free=8)], A, 2500),
+    ("after a refusal a running VM with a pool VM", [dev(A, free=0, pool=1, vm="running", refused=True)], A, 3000),
+    # no device can do better: the refused device's running VM is asked again (its room may be back)
+    ("after a refusal a running VM is the last resort", [dev(A, free=0, vm="running", refused=True)], A, 2500),
+    (
+        "after a refusal the last resort loses to any other level",
+        [dev(A, free=0, vm="running", refused=True), dev(B, free=0, vm="stopped")],
+        B,
+        6500,
+    ),
     ("after a refusal a stopped VM with a slot", [dev(A, free=1, vm="stopped", refused=True), dev(B, free=8)], A, 6500),
     (
         "after a refusal another state needs a slot",
@@ -108,112 +162,85 @@ TABLE: list[tuple[str, list[Candidate], str, int | None]] = [
 
 V1, V2, V3 = "vm-0000000a", "vm-0000000b", "vm-0000000c"
 
-# ADR-075 section 3: room of the VMs, pending sessions, new VMs, the workgroup's allowance, keys and disk
-VM_TABLE: list[tuple[str, list[Candidate], int | None, str, int | None]] = [
-    ("full running VM: a new VM on the same device", [dev(A, per_vm=2, vms=(Vm(V1, "running", 2),))], None, A, 8000),
+# ADR-075 section 3: room of the VMs (an older runner's `sessions_per_vm`), pending sessions, new VMs, keys and disk;
+# no fixed number of VMs per workgroup (ADR-075 addendum 2)
+VM_TABLE: list[tuple[str, list[Candidate], str, int | None]] = [
+    ("full running VM: a new VM on the same device", [dev(A, per_vm=2, vms=(Vm(V1, "running", 2),))], A, 8000),
     (
         "full running VM: a device with room wins",
         [dev(A, per_vm=2, vms=(Vm(V1, "running", 2),)), dev(B, per_vm=2, vms=(Vm(V2, "running", 1),), free=1)],
-        None,
         B,
         2500,
     ),
     (
         "full running VM and no slot: skipped",
         [dev(A, per_vm=2, free=0, vms=(Vm(V1, "running", 2),)), dev(B, free=1)],
-        None,
         B,
         8000,
     ),
     (
         "pending sessions use the room first",
         [dev(A, per_vm=3, free=0, vms=(Vm(V1, "running", 1),), pending=2)],
-        None,
         "capacity_exhausted",
         None,
     ),
-    ("room left after pending", [dev(A, per_vm=3, free=0, vms=(Vm(V1, "running", 1),), pending=1)], None, A, 2500),
+    ("room left after pending", [dev(A, per_vm=3, free=0, vms=(Vm(V1, "running", 1),), pending=1)], A, 2500),
     (
         "pending beyond the room take a slot: the device with more slots left wins",
         [dev(A, per_vm=2, free=1, vms=(Vm(V1, "running", 2),), pending=1), dev(B, free=1)],
-        None,
         B,
         8000,
     ),
     (
         "pending beyond the room take the last slot",
         [dev(A, per_vm=2, free=1, vms=(Vm(V1, "running", 2),), pending=2), dev(B, free=1)],
-        None,
         B,
         8000,
     ),
+    ("a stopped VM with room", [dev(A, per_vm=2, free=0, vms=(Vm(V1, "running", 2), Vm(V2, "stopped", 0)))], A, 6500),
+    ("a stopped VM without room", [dev(A, per_vm=1, free=0, vms=(Vm(V1, "stopped", 1),))], "capacity_exhausted", None),
     (
-        "a stopped VM with room",
-        [dev(A, per_vm=2, free=0, vms=(Vm(V1, "running", 2), Vm(V2, "stopped", 0)))],
-        None,
+        "any number of VMs of the workgroup",
+        [dev(A, per_vm=1, vms=tuple(Vm(f"vm-{n:08x}", "running", 1) for n in range(50)))],
         A,
-        6500,
+        8000,
     ),
-    (
-        "a stopped VM without room",
-        [dev(A, per_vm=1, free=0, vms=(Vm(V1, "stopped", 1),))],
-        None,
-        "capacity_exhausted",
-        None,
-    ),
-    ("allowance used up", [dev(A, per_vm=1, vms=(Vm(V1, "running", 1),))], 0, "wg_vm_limit", None),
-    ("allowance used up, but room left", [dev(A, per_vm=2, vms=(Vm(V1, "running", 1),))], 0, A, 2500),
-    (
-        "allowance taken by the pending sessions",
-        [dev(A, per_vm=1, vms=(Vm(V1, "running", 1),), pending=1), dev(B, per_vm=1)],
-        1,
-        "wg_vm_limit",
-        None,
-    ),
-    ("allowance left for one more VM", [dev(A, per_vm=1, vms=(Vm(V1, "running", 1),))], 1, A, 8000),
-    ("keys missing: skipped", [dev(A, keys=False, vm="running"), dev(B, free=1)], None, B, 8000),
-    (
-        "keys missing on the only device with room",
-        [dev(A, keys=False, free=4), dev(B, free=0)],
-        None,
-        "keys_pending",
-        None,
-    ),
-    ("keys missing and no room anywhere", [dev(A, keys=False, free=0)], None, "capacity_exhausted", None),
-    ("disk too full for a new VM", [dev(A, disk=1000), dev(B, free=1, disk=20480)], None, B, 8000),
+    ("keys missing: skipped", [dev(A, keys=False, vm="running"), dev(B, free=1)], B, 8000),
+    ("keys missing on the only device with room", [dev(A, keys=False, free=4), dev(B, free=0)], "keys_pending", None),
+    ("keys missing and no room anywhere", [dev(A, keys=False, free=0)], "capacity_exhausted", None),
+    ("disk too full for a new VM", [dev(A, disk=1000), dev(B, free=1, disk=20480)], B, 8000),
     (
         "the booting VM of a pending session",
         [dev(A, per_vm=2, free=0, vms=(Vm(V1, "running", 2),), pending=0)],
-        None,
         "capacity_exhausted",
         None,
     ),
-    ("pending session on a fresh device", [dev(A, per_vm=2, free=1, pending=1), dev(B, free=1)], None, B, 8000),
-    ("disk too full but a running VM", [dev(A, disk=0, vm="running")], None, A, 2500),
+    ("pending session on a fresh device", [dev(A, per_vm=2, free=1, pending=1), dev(B, free=1)], B, 8000),
+    ("disk too full but a running VM", [dev(A, disk=0, vm="running")], A, 2500),
     (
         "no free slot but a ready pool VM: a new VM",
         [dev(A, per_vm=1, free=0, pool=1, vms=(Vm(V1, "running", 1),))],
-        None,
         A,
         3000,
     ),
     (
         "running VM most room is not needed for the device order",
         [dev(B, per_vm=4, vms=(Vm(V1, "running", 3),)), dev(A, per_vm=4, vms=(Vm(V2, "running", 0),))],
-        None,
+        A,
+        2500,
+    ),
+    (
+        "a current runner reports no number: a running VM has room",
+        [dev(A, free=0, vms=(Vm(V1, "running", 40),))],
         A,
         2500,
     ),
 ]
 
 
-@pytest.mark.parametrize(
-    ("name", "candidates", "allowance", "expected", "estimate"), VM_TABLE, ids=[row[0] for row in VM_TABLE]
-)
-def test_vm_table(
-    name: str, candidates: list[Candidate], allowance: int | None, expected: str, estimate: int | None
-) -> None:
-    decision = choose(candidates, allowance)
+@pytest.mark.parametrize(("name", "candidates", "expected", "estimate"), VM_TABLE, ids=[row[0] for row in VM_TABLE])
+def test_vm_table(name: str, candidates: list[Candidate], expected: str, estimate: int | None) -> None:
+    decision = choose(candidates)
     if estimate is None:
         assert decision == NoPlacement(expected), name
     else:
@@ -222,8 +249,8 @@ def test_vm_table(
 
 
 def test_the_fit_names_a_new_vm() -> None:
-    assert dev(A, per_vm=1, vms=(Vm(V1, "running", 1),)).fit(None).new_vm is True
-    assert dev(A, vm="running").fit(None).new_vm is False
+    assert dev(A, per_vm=1, vms=(Vm(V1, "running", 1),)).fit().new_vm is True
+    assert dev(A, vm="running").fit().new_vm is False
 
 
 def test_a_chosen_vm_counts_alone() -> None:
@@ -245,6 +272,29 @@ def test_order_with_vms_does_not_depend_on_the_input_order() -> None:
     decisions = {choose(list(permutation)) for permutation in itertools.permutations(candidates)}
     assert decisions == {Placement(device_id=B, estimate_ms=2500)}
     assert [item.device_id for item in order(candidates)] == [B, A, C]
+
+
+def test_a_device_catching_up_goes_after_every_device_with_room() -> None:
+    """The incident of a newly added device: its inbox still pages through the workgroup's events, so a prompt placed
+    there would wait behind them; another device with room goes first, however good the first one's fit is."""
+    behind = dev(A, vm="running", free=8)
+    caught_up = replace(behind, device_id=B, catching_up=False)
+    assert choose([replace(behind, catching_up=True), dev(B, free=1)]) == Placement(B, 8000)
+    assert choose([replace(behind, catching_up=True), replace(caught_up, vms=())]) == Placement(B, 8000)
+    assert [item.device_id for item in order([replace(behind, catching_up=True), dev(B, vm="stopped", free=1)])] == [
+        B,
+        A,
+    ]
+    # it is still chosen when it is the only device with room: no waiting reason, the task starts there
+    assert choose([replace(behind, catching_up=True)]) == Placement(A, 2500)
+    assert choose([replace(behind, catching_up=True), dev(B, free=0)]) == Placement(A, 2500)
+    # and before a device that refused the workgroup and has no free slot (level 4: no room measured)
+    refused = dev(B, vm="running", free=0, refused=True)
+    assert choose([refused, replace(dev(A, free=1), catching_up=True)]) == Placement(A, 8000)
+    # among devices that all catch up, the ordinary order decides
+    assert choose([replace(dev(A, free=1), catching_up=True), replace(dev(B, free=5), catching_up=True)]) == Placement(
+        B, 8000
+    )
 
 
 def test_categories_cover_every_waiting_reason() -> None:
@@ -285,6 +335,41 @@ def test_the_decision_does_not_depend_on_the_input_order() -> None:
 )
 def test_capacity_low_below_ten_percent(capacity: dict[str, int], low: bool) -> None:
     assert Capacity.of(capacity).low is low
+
+
+GIB = 1024
+BUSY_HOST = {"vm_memory_budget_mib": 488 * GIB, "vm_slots_total": 59, "vm_slots_free": 0, "cpus": 36}
+"""A host of the finding of 2026-12-02 (placeholder numbers): 488 GiB above the reserve, 36 cores, no VM slot free."""
+
+
+@pytest.mark.parametrize(
+    ("reported", "cpu", "memory"),
+    [
+        # the CPU over its bound (load 60 of 36 cores, bound 34): low by the CPU alone, 259 GiB are free
+        ({"memory_free_mib": 259 * GIB, "cpu_load_pct": 167, "cpu_load_max_pct": 94}, True, False),
+        # on the bound: not over it
+        ({"memory_free_mib": 259 * GIB, "cpu_load_pct": 94, "cpu_load_max_pct": 94}, False, False),
+        # under a tenth of the RAM above the reserve free (exact integer form: 49971 MiB is the tenth)
+        ({"memory_free_mib": 49971, "cpu_load_pct": 50, "cpu_load_max_pct": 94}, False, True),
+        ({"memory_free_mib": 49972, "cpu_load_pct": 50, "cpu_load_max_pct": 94}, False, False),
+        # both
+        ({"memory_free_mib": 0, "cpu_load_pct": 200, "cpu_load_max_pct": 94}, True, True),
+        # a load without its bound is no CPU verdict
+        ({"memory_free_mib": 259 * GIB, "cpu_load_pct": 200}, False, False),
+    ],
+)
+def test_capacity_low_follows_the_inputs_the_runner_reports(reported: dict[str, int], cpu: bool, memory: bool) -> None:
+    """DEVICE-CPU: a runner that reports its free memory and CPU load is judged by its own rule - the CPU over the
+    admission's bound or under 10 % of the RAM above the reserve free - not by the VM slots it derives from them (no
+    slot is free while its CPU is over the bound, so the slots could not tell the two apart)."""
+    capacity = Capacity.of({**BUSY_HOST, **reported})
+    assert (capacity.cpu_short, capacity.memory_short, capacity.low) == (cpu, memory, cpu or memory)
+    assert capacity.json() == {"vm_memory_used_mib": 0, "pool_ready": 0, **BUSY_HOST, **reported}
+
+
+def test_a_device_without_ram_above_its_reserve_is_short_of_memory() -> None:
+    capacity = Capacity.of({"memory_free_mib": 0, "cpu_load_pct": 0, "cpu_load_max_pct": 94})
+    assert (capacity.cpu_short, capacity.memory_short, capacity.low) == (False, True, True)
 
 
 @pytest.mark.parametrize(

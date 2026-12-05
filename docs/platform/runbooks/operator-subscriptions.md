@@ -88,7 +88,10 @@ access `claude_subscription`; the runner log shows `runner.model operator_subscr
   seconds=300 session_id=…` (`429`; new sessions avoid the file for 5 min, running sessions stay),
   `operator_refusal_ignored` (a session reported a further refusal within 10 min of its last block), `operator_pool_exhausted`
   (a session's file is blocked and no other is usable: it keeps its token until the file is renewed),
-  `operator_pool_empty` (a start found no usable file), `operator_dir_unusable`, `operator_access_revoked`.
+  `operator_pool_empty` (a start found no usable entry; `skipped=<name>:<reason>,…` names each file and shared
+  subscription with why it was no choice: `not_allowed`, `exhausted`, `blocked`, `deferred`, `ignored`,
+  `refuses_model`), `operator_dir_unusable`, `operator_access_revoked`. `doctor operator_subscriptions` counts readable
+  token files only; it does not know what the daemon marked used up.
 - **Metrics** (textfile, 08 §3): `agent_runner_operator_subscription_files{state}`,
   `agent_runner_operator_subscription_sessions{file}`, `agent_runner_operator_subscription_newest_change_age_seconds`.
   A growing age means the renewal tool stopped: tokens will expire and sessions get `401`.

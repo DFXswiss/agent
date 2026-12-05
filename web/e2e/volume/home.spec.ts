@@ -7,8 +7,9 @@ export const COVERS = ['route:/o/:org'];
 test('route:/o/:org', async ({ volume }, info) => {
   await openView(volume, info, {
     id: 'route:/o/:org',
-    path: orgPath(volume.data),
-    // the situation view: its groups (running, recently finished …) hold the volume tasks
+    // the tile "Result ready" of the one overview (HOT-53): the volume tasks lie idle, so its list holds the most of
+    // them (the first tile, "Waiting for an answer", holds none)
+    path: orgPath(volume.data, '?show=result'),
     ready: (page) => page.getByTestId('attention.item').first(),
     primary: (page) => page.getByTestId('composer.prompt'),
   });

@@ -32,6 +32,7 @@ from agent_hub.backup.export import line, signed_text, write_export
 from agent_hub.crypto import aead
 from agent_hub.crypto import event as event_format
 from agent_hub.crypto.encoding import b64u_encode, body_json, format_time
+from agent_hub.storage import terminal
 from tests.platform.hub.billing.support import PRICES
 from tests.platform.hub.conftest import (
     MIN_SERVER_VERSION,
@@ -67,6 +68,8 @@ class Estate:
     """The ID of the writer's further subscription (KOR-69)."""
     mailbox: str = "01930028-0000-7000-8000-0000000000c3"
     """The ID of the writer's further mailbox, released to a workgroup (KOR-74)."""
+    rules: str = "01930028-0000-7000-8000-0000000000c4"
+    """The ID of the writer's personal rules of a workgroup (ADR-478)."""
 
     @property
     def org(self) -> str:
@@ -123,6 +126,8 @@ class Estate:
         estate._rows()
         with hub.pool.connection() as connection:
             summarise(connection, hub.clock())  # the audit job's summary of the session's events (ADR-063)
+        assert terminal.prune_all(hub.pool, hub.clock()).events == 2
+        with hub.pool.connection() as connection:
             write_checkpoint(connection, hub.config.signer(), hub.clock())
         return estate
 
@@ -154,6 +159,26 @@ class Estate:
         written = board.posted(scene.writer, board.entry(scene.writer))
         board.posted(scene.writer, board.event(scene.writer, "whiteboard.delete", written[0]["header"]["ref"]))
         scene.append(scene.device, scene.session_event(scene.device, self.session), origin_seqs=[1])
+        self._stored_terminal(2)
+
+    def _stored_terminal(self, count: int) -> None:
+        """Terminal output an older hub stored before E-46 refused the kind, which the cleanup prunes before the export
+        (HOT-37): a scope with a pruned gap. The rows take the next seqs of the session's scope; their content is a copy
+        of the session's newest event, never exported."""
+        with self.hub.pool.connection() as connection, connection.transaction():
+            for _ in range(count):
+                connection.execute(
+                    "WITH newest AS (SELECT * FROM hub.event WHERE session_id = %(session)s"
+                    " ORDER BY scope_seq DESC LIMIT 1),"
+                    " head AS (UPDATE hub.scope_head h SET seq = h.seq + 1 FROM newest n"
+                    " WHERE h.scope_id = n.scope_id RETURNING h.seq)"
+                    " INSERT INTO hub.event (scope_id, scope_seq, id, scope, org_id, wg_id, task_id, session_id,"
+                    " author_id, author_kind, kind, ref, epoch, ts, lh, header_text, ct, sig, size, received_at)"
+                    " SELECT n.scope_id, head.seq, %(id)s, n.scope, n.org_id, n.wg_id, n.task_id, n.session_id,"
+                    " n.author_id, n.author_kind, 'session.terminal', n.ref, n.epoch, n.ts, n.lh, n.header_text, n.ct,"
+                    " n.sig, n.size, n.received_at FROM newest n, head",
+                    {"session": self.session, "id": new_id()},
+                )
 
     def _rows(self) -> None:
         scene, now = self.scene, self.hub.clock()
@@ -199,10 +224,21 @@ class Estate:
                 (self.task, now, writer.id),
             ),
             (
+                # the hosted orchestrator of the writer (ADR-320): exported with its task
+                "INSERT INTO hub.hosted_orchestrator (user_id, task_id, created_at) VALUES (%s, %s, %s)",
+                (writer.id, self.task, now),
+            ),
+            (
                 "INSERT INTO hub.task_attention (task_id, org_id, wg_id, owner_id, category, reason, since, seq,"
                 " subagents_total, subagents_active, updated_at)"
                 " VALUES (%s, %s, %s, %s, 'working', 'working', %s, 1, 0, 0, %s)",
                 (self.task, org, wg, writer.id, now, now),
+            ),
+            (
+                # a working mode of the task (ADR-098 section 3)
+                "INSERT INTO hub.task_mode (task_id, mode, version, state, chosen_by, way, changed_at, changed_by)"
+                " VALUES (%s, 'test', 1, 'on', %s, 'web', %s, %s)",
+                (self.task, writer.id, now, writer.id),
             ),
             (
                 "INSERT INTO hub.session_transition (session_id, seq, state, at, received_at, reported_by)"
@@ -264,6 +300,11 @@ class Estate:
                 "INSERT INTO hub.github_default (scope, scope_id, identity_id, set_by, set_at)"
                 " VALUES ('org', %s, %s, %s, %s)",
                 (org, company, writer.id, now),
+            ),
+            (
+                # the company identity enabled for the workgroup (ADR-113)
+                "INSERT INTO hub.github_enablement (identity_id, wg_id, set_by, set_at) VALUES (%s, %s, %s, %s)",
+                (company, wg, writer.id, now),
             ),
             (
                 # an own rights profile of the org (ADR-094)
@@ -368,11 +409,45 @@ class Estate:
                 " deleted_as, deleted_by) VALUES (2, %s, %s, 1, %s, 48, %s, 'moderator', %s)",
                 (new_id(), scene.admin.id, now, now, writer.id),
             ),
+            # the platform key (ADR-470): hub-wide, one row in every table
+            (
+                "INSERT INTO hub.platform_key (epoch, kem, seq, sig, created_at) VALUES (1, %s, 0, %s, %s)",
+                (secrets.token_bytes(32), secrets.token_bytes(64), now),
+            ),
+            (
+                "INSERT INTO hub.platform_key_wrap (epoch, device_id, wrap, wrapped_by, sig, created_at)"
+                " VALUES (1, %s, %s, NULL, %s, %s)",
+                (device.id, secrets.token_bytes(80), secrets.token_bytes(64), now),
+            ),
+            (
+                "INSERT INTO hub.platform_cred_wrap (user_id, cred_epoch, platform_epoch, wrap, wrapped_by, sig,"
+                " created_at) VALUES (%s, 1, 1, %s, %s, %s, %s)",
+                (writer.id, secrets.token_bytes(80), device.id, secrets.token_bytes(64), now),
+            ),
             ("UPDATE hub.metric_rollup_cursor SET received_through = %s", (now,)),
             (
                 "INSERT INTO hub.usage_counter (session_id, requests, input_tokens, cost_micro_usd, cost_basis,"
                 " updated_at) VALUES (%s, 2, 100, 5000, 'provider', %s)",
                 (self.session, now),
+            ),
+            (
+                "INSERT INTO hub.usage_model_counter (session_id, model_id, requests, input_tokens, cost_micro_usd)"
+                " VALUES (%s, 'claude-opus-5-5', 2, 100, 5000)",
+                (self.session,),
+            ),
+            (
+                "INSERT INTO hub.metric_total (entity_kind, entity_id, session_id, task_id, samples, measured_seconds,"
+                " cpu_seconds, cpu_core_seconds, cpu_peak, mem_seconds, mem_byte_seconds, mem_peak_bytes, first_at,"
+                " last_at, net_tx_last) SELECT 'session', id::text, id, task_id, 4, 60, 60, 30.5, 1.5, 60, 61440, 2048,"
+                " %s, %s, 4096 FROM hub.session WHERE id = %s",
+                (now, now, self.session),
+            ),
+            (
+                # the capacity a VM reserved for the session at the market price of the migration, and the session's
+                # egress (ADR-477 section 7)
+                "INSERT INTO hub.reservation_counter (session_id, vm_id, vm_kind, resource, price_id, quantity)"
+                " VALUES (%s, 'vm-0000abcd', 'session', 'vcpu', 1, 120000), (%s, %s, 'session', 'egress', 4, 4096)",
+                (self.session, self.session, str(self.session)),
             ),
             (
                 'INSERT INTO hub.quota_snapshot (owner_id, "window", used_percent, resets_at, fetched_at, device_id)'
@@ -399,6 +474,32 @@ class Estate:
                 " VALUES (%s, %s, false, %s, %s)",
                 (self.subscription, writer.id, Jsonb([org]), now),
             ),
+            # the account behind it (HOT-39)
+            (
+                "INSERT INTO hub.subscription_account (credential_id, owner_id, account_ref, seen_at, source)"
+                " VALUES (%s, %s, %s, %s, 'measured')",
+                (self.subscription, writer.id, "a" * 64, now),
+            ),
+            # what it needs before it can be measured again (SUB-NEED)
+            (
+                "INSERT INTO hub.subscription_need (credential_id, owner_id, cause, blocker, since, fetched_at,"
+                " device_id) VALUES (%s, %s, 'token_expired', 'human_check', %s, %s, %s)",
+                (self.subscription, writer.id, now, now, device.id),
+            ),
+            # a sample of the course of its readings (SUB-HISTORY, ADR-091 section 3c)
+            (
+                "INSERT INTO hub.subscription_sample (credential_id, owner_id, bucket, at, reading, state, fable_state)"
+                " VALUES (%s, %s, %s, %s, %s, %s, %s)",
+                (
+                    self.subscription,
+                    writer.id,
+                    now,
+                    now,
+                    Jsonb({"unreadable": True, "windows": []}),
+                    Jsonb({"usable": True, "binding": None, "release": None}),
+                    Jsonb({"usable": True, "binding": None, "release": None}),
+                ),
+            ),
             # the tokens of a person on it (KOR-75, ADR-103)
             (
                 "INSERT INTO hub.subscription_usage (credential_id, owner_id, user_id, org_id, session_id, slot,"
@@ -416,6 +517,30 @@ class Estate:
                 "INSERT INTO hub.mailbox_use (credential_id, owner_id, wgs, set_at) VALUES (%s, %s, %s, %s)",
                 (self.mailbox, writer.id, Jsonb([org]), now),
             ),
+            # the writer's personal rules of a workgroup (ADR-478 section 3)
+            (
+                "INSERT INTO hub.credential (id, owner_id, kind, version, epoch, header_text, ct, sig, updated_at,"
+                " created_at, is_primary) VALUES (%s, %s, 'personal_rules', 1, 1, '{}', %s, %s, %s, %s, false)",
+                (self.rules, writer.id, secrets.token_bytes(40), secrets.token_bytes(64), now, now),
+            ),
+            (
+                "INSERT INTO hub.personal_rules_use (credential_id, owner_id, wg_id, set_at) VALUES (%s, %s, %s, %s)",
+                (self.rules, writer.id, org, now),
+            ),
+            # a browser of the writer that gets push notifications (ADR-456)
+            (
+                "INSERT INTO hub.push_subscription (id, user_id, endpoint, service, p256dh, auth, lang, created_at,"
+                " updated_at) VALUES (%s, %s, %s, 'apple', %s, %s, 'de', %s, %s)",
+                (
+                    new_id(),
+                    writer.id,
+                    f"https://web.push.apple.com/{new_id()}",
+                    b"\x04" + secrets.token_bytes(64),
+                    secrets.token_bytes(16),
+                    now,
+                    now,
+                ),
+            ),
             # model access with fallback (KOR-50): a limit, a snapshot, an issuer, a key and its waiting cost
             (
                 "INSERT INTO hub.quota_limit (owner_id, at, until, readable, device_id, fetched_at)"
@@ -425,6 +550,11 @@ class Estate:
             (
                 "INSERT INTO hub.operator_quota (device_id, at, snapshot, received_at) VALUES (%s, %s, %s, %s)",
                 (device.id, now, Jsonb([]), now),
+            ),
+            (
+                "INSERT INTO hub.operator_sample (device_id, label, bucket, at, entry)"
+                " VALUES (%s, 'seat-a', %s, %s, %s)",
+                (device.id, now, now, Jsonb({"label": "seat-a"})),
             ),
             ("INSERT INTO hub.dfx_issuer (device_id, announced_at) VALUES (%s, %s)", (device.id, now)),
             (
@@ -503,6 +633,11 @@ class Estate:
                 (context_object, bytes(40), hashlib.sha256(bytes(40)).digest()),
             ),
             (
+                "INSERT INTO hub.context_start_failure (session_id, task_id, object_id, failed_at)"
+                " VALUES (%s, %s, %s, %s)",
+                (self.session, self.task, context_object, now),
+            ),
+            (
                 "INSERT INTO hub.pr_link (wg_id, epoch, tag, task_id, session_id, created_at)"
                 " VALUES (%s, 1, 'tag', %s, %s, %s)",
                 (wg, self.task, self.session, now),
@@ -522,6 +657,10 @@ class Estate:
                 "INSERT INTO hub.wg_placement (wg_id, device_id, vm_id, set_by, set_at)"
                 " VALUES (%s, %s, 'vm-0000000a', %s, %s)",
                 (wg, device.id, writer.id, now),
+            ),
+            (
+                "INSERT INTO hub.wg_vm_policy (wg_id, vm_per_task, set_by, set_at) VALUES (%s, true, %s, %s)",
+                (wg, writer.id, now),
             ),
             (
                 "UPDATE hub.task SET placement_device_id = %s, placement_vm_id = 'vm-0000000a' WHERE id = %s",

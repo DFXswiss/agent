@@ -14,6 +14,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
 
+import httpx
 import pytest
 
 from agent_doubles.login_cli import codes
@@ -24,8 +25,10 @@ from agent_platform.state import Home
 from agent_runner.crypto.credential import open_credential
 from agent_runner.crypto.encoding import parse_json
 from agent_runner.crypto.log.wraps import CRED, WrapSlot
+from agent_runner.quota import account as accounts
+from agent_runner.quota import reader
 
-from .conftest import Tool, pair_user
+from .conftest import Profile, Tool, pair_user
 from .hubfake import HubFake, User
 
 CANARY = "canary-refresh-" + "q" * 40
@@ -152,7 +155,8 @@ def test_sync_stores_only_changes(tool: Tool, hub: HubFake, account: User) -> No
 def _setup_record(tool: Tool, hub: HubFake, account: User) -> None:
     opened = Account.open(Home.from_env(tool.env))
     try:
-        claude.store(opened, {"token": "setup-" + "s" * 30, "email": None, "kind": "setup_token"}, replace=True)
+        body = {"token": "setup-" + "s" * 30, "email": None, "kind": "setup_token"}
+        claude.store(opened, body, tool.env, replace=True)
     finally:
         opened.close()
 
@@ -304,6 +308,185 @@ def test_systemd_unit_and_paths(monkeypatch: pytest.MonkeyPatch, tmp_path: Path)
 def test_run_loader(tmp_path: Path) -> None:
     assert claude.run_loader(["true"]) is True
     assert claude.run_loader([str(tmp_path / "missing")]) is False
+
+
+# --- the account behind the login (HOT-39, ADR-081 section 8) ---
+
+ACCOUNT = "9e8d7c6b-0000-4000-8000-0000000000a1"
+OTHER_ACCOUNT = "9e8d7c6b-0000-4000-8000-0000000000b2"
+REF = accounts.account_ref(ACCOUNT)
+OTHER_REF = accounts.account_ref(OTHER_ACCOUNT)
+DEFAULT_CLIENT = claude.profile_client  # taken before the fixture `profile` replaces it
+
+
+def _names(account_id: str) -> Callable[[httpx.Request], httpx.Response]:
+    return lambda request: httpx.Response(200, json={"account": {"uuid": account_id, "email": "x@example.com"}})
+
+
+def _puts(hub: HubFake) -> list[int]:
+    calls: list[int] = []
+
+    def count(body: Any, request: Any) -> None:
+        calls.append(1)
+
+    hub.hooks[("PUT", "/v1/me/credentials/claude_subscription")] = count
+    return calls
+
+
+def test_the_login_is_stored_with_its_account(tool: Tool, hub: HubFake, account: User, profile: Profile) -> None:
+    tool.claude_file(login())
+    profile.answer = _names(ACCOUNT)
+    document = tool.run("claude", "connect")[1]
+    assert document["stored"] is True
+    assert hub.account_refs[(account.id, claude.KIND)] == REF
+    [request] = profile.requests
+    assert str(request.url) == claude.PROFILE_URL
+    assert request.headers["authorization"] == f"Bearer {TOKEN}"
+    assert request.headers["anthropic-beta"] == "oauth-2025-04-20"
+    # an unchanged token is neither read again nor written
+    assert tool.run("claude", "sync")[1]["reason"] == "unchanged"
+    assert len(profile.requests) == 1
+    # the endpoint may be configured; a token it refuses is stored without an account
+    profile.answer = lambda request: httpx.Response(401, json={})
+    tool.claude_file(login(token=TOKEN + "b"))
+    env = {claude.PROFILE_ENV: "https://profile.example.test/api/oauth/profile"}
+    assert tool.run("claude", "sync", env=env)[1]["stored"] is True
+    assert str(profile.requests[-1].url) == env[claude.PROFILE_ENV]
+    assert hub.account_refs[(account.id, claude.KIND)] is None
+    no_canary_anywhere(tool, hub, document)
+
+
+def test_an_organization_subscription_is_refused_and_nothing_is_stored(
+    tool: Tool, hub: HubFake, account: User, profile: Profile
+) -> None:
+    tool.claude_file(login())
+    profile.answer = _names(ACCOUNT)
+    hub.org_accounts.add(REF)
+    for command in ("connect", "sync"):
+        code, result = tool.run("claude", command)
+        assert (code, result["error"]) == (1, "subscription_duplicate_account")
+        assert set(result) == {"ok", "error", "next"}
+        assert "already a subscription of one of your organizations" in result["next"]
+    assert (account.id, claude.KIND) not in hub.credentials
+    # another account is stored as before
+    profile.answer = _names(OTHER_ACCOUNT)
+    assert tool.run("claude", "sync")[1]["stored"] is True
+    assert hub.account_refs[(account.id, claude.KIND)] == OTHER_REF
+
+
+@pytest.mark.parametrize(
+    "answer",
+    [
+        lambda request: httpx.Response(500, json={}),
+        lambda request: httpx.Response(200, json={"account": {}}),
+        lambda request: httpx.Response(200, content=b"<html>"),
+    ],
+)
+def test_an_unreadable_profile_stores_nothing(
+    tool: Tool, hub: HubFake, account: User, profile: Profile, answer: Callable[[httpx.Request], httpx.Response]
+) -> None:
+    tool.claude_file(login())
+    profile.answer = answer
+    code, result = tool.run("claude", "sync")
+    assert (code, result["error"]) == (1, "claude_account_unreadable")
+    assert (account.id, claude.KIND) not in hub.credentials
+
+
+def test_a_transport_error_of_the_profile_stores_nothing(
+    tool: Tool, hub: HubFake, account: User, profile: Profile
+) -> None:
+    def down(request: httpx.Request) -> httpx.Response:
+        raise httpx.ConnectError("down")
+
+    tool.claude_file(login())
+    profile.answer = down
+    assert tool.run("claude", "connect")[1]["error"] == "claude_account_unreadable"
+    assert (account.id, claude.KIND) not in hub.credentials
+
+
+def test_a_setup_token_copy_of_an_organization_account_is_not_refused(
+    tool: Tool, hub: HubFake, account: User, profile: Profile
+) -> None:
+    """Accepted residual risk (ADR-081 section 8): a setup token has no profile scope, so the profile endpoint refuses
+    it and its account is never named; even when the account is an organization's subscription the copy is stored
+    without a reference, and the hub cannot refuse it."""
+    hub.org_accounts.add(REF)
+    profile.answer = lambda request: httpx.Response(403, json={"error": {"type": "permission_error"}})
+    opened = Account.open(Home.from_env(tool.env))
+    try:
+        body = {"token": "setup-" + "s" * 30, "email": None, "kind": "setup_token"}
+        result = claude.store(opened, body, tool.env, replace=True)
+    finally:
+        opened.close()
+    assert result["stored"] is True
+    assert len(profile.requests) == 1
+    assert hub.account_refs[(account.id, claude.KIND)] is None
+    assert stored_body(hub, account)["kind"] == "setup_token"
+
+
+def test_the_default_profile_client() -> None:
+    with DEFAULT_CLIENT() as client:
+        assert client.timeout.read == reader.TIMEOUT_S
+        assert client.follow_redirects is False
+        assert client.trust_env is False
+
+
+def test_watch_reports_a_duplicate_once_and_sends_it_no_more(
+    tool: Tool,
+    hub: HubFake,
+    account: User,
+    *,
+    profile: Profile,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    rounds: list[Callable[[], None]] = []
+
+    def sleep(seconds: float) -> None:
+        if rounds:
+            rounds.pop(0)()
+
+    monkeypatch.setattr(claude, "time", SimpleNamespace(time=time.time, sleep=sleep))
+    tool.claude_file(login())
+    profile.answer = _names(ACCOUNT)
+    hub.org_accounts.add(REF)
+    puts = _puts(hub)
+
+    def renew() -> None:
+        tool.claude_file(login(token=TOKEN + "r"))
+
+    # round 2: the same token; round 3: Claude Code renewed the token of the same account
+    rounds.append(lambda: None)
+    rounds.append(renew)
+    document = tool.run("claude", "watch", "--iterations", "3")[1]
+    assert document == {"ok": True, "runs": 3, "stored": 0, "duplicate": True}
+    assert len(profile.requests) == 2  # round 1 and the renewed token; never the same token twice
+    assert len(puts) == 1  # only round 1 asked the hub
+    err = capsys.readouterr().err
+    assert err.count("claude sync stopped (subscription_duplicate_account)") == 1
+    assert "claude sync failed" not in err
+    # Claude Code is signed in with another account: stored again
+    tool.claude_file(login(token=TOKEN + "o"))
+    profile.answer = _names(OTHER_ACCOUNT)
+    document = tool.run("claude", "watch", "--iterations", "2")[1]
+    assert document == {"ok": True, "runs": 2, "stored": 1}
+    assert hub.account_refs[(account.id, claude.KIND)] == OTHER_REF
+
+
+def test_service_install_refuses_an_organization_subscription(
+    tool: Tool, hub: HubFake, account: User, profile: Profile, loader: list[list[str]]
+) -> None:
+    tool.claude_file(login())
+    profile.answer = _names(ACCOUNT)
+    hub.org_accounts.add(REF)
+    code, result = tool.run("claude", "service", "install")
+    assert (code, result["error"]) == (1, "subscription_duplicate_account")
+    assert loader == []
+    assert not claude.service_path(tool.env).exists()
+    # another account: synced once, then installed
+    profile.answer = _names(OTHER_ACCOUNT)
+    assert tool.run("claude", "service", "install")[1]["loaded"] is True
+    assert hub.account_refs[(account.id, claude.KIND)] == OTHER_REF
 
 
 # --- setup-token ---

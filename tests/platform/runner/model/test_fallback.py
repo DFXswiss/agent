@@ -100,7 +100,7 @@ def test_another_kind_of_access_pauses_and_resumes_at_once(store_dsn: str, tmp_p
         assert controls(found, sid) == ["interrupt", "suspend"]
         assert [c["auth_value"] for _s, c in found.credentials()] == [f"Bearer {token(1)}"]
         assert found.guest.texts() == [
-            "The platform switched this session's model access from the own Claude subscription to the operator's"
+            "The platform switched this session's model access from the own Claude subscription to the organization's"
             f" Claude subscription because the own Claude subscription is used up until {UNTIL}."
             " Continue the interrupted work."
         ]
@@ -392,8 +392,10 @@ def test_after_a_restart_the_open_waits_hold_their_prompts(store_dsn: str) -> No
 def test_the_sentences() -> None:
     at = datetime.fromtimestamp(AT + HOUR, UTC)
     assert fallback.sentence("platform", "platform", at) == fallback.AVAILABLE
-    unknown = fallback.sentence("operator", "platform", None)
-    assert unknown.endswith("used up until further notice. Continue the interrupted work.")
+    removed = fallback.sentence("operator", "platform", None)  # ADR-081 section 4 point 9
+    assert removed.endswith(
+        "because the organization's Claude subscription was removed. Continue the interrupted work."
+    )
     assert UNTIL in fallback.sentence("api_key", "platform", at)
     assert fallback.prompt_id("s", at) == fallback.prompt_id("s", at) != fallback.prompt_id("t", at)
 
@@ -534,10 +536,48 @@ def test_an_operator_file_without_another_one_pauses_its_session(store_dsn: str,
         await fallback.run_once(found.deliverer)
         assert controls(found, sid) == ["interrupt", "suspend"]
         assert found.guest.texts()[-1].startswith(
-            "The platform switched this session's model access from the operator's Claude subscription to DFX"
+            "The platform switched this session's model access from the organization's Claude subscription to DFX"
         )
 
     run(store_dsn, tmp_path, body, own=False, desired_state=state(entry(1)))
+
+
+@pytest.mark.parametrize("used_up", ["a", "b"])
+def test_a_start_takes_the_usable_subscription_and_never_waits_on_the_used_up_one(
+    store_dsn: str, tmp_path: Path, used_up: str
+) -> None:
+    """2026-12-01 (owner: "es gibt keine knappheit"): two subscriptions, one used up, one usable - the session starts
+    at once on the usable one: no wait, no pause, its first prompt is not held."""
+
+    async def body(found: FKit) -> None:
+        await mark(found, limits.operator_key(used_up), until=AT + 2 * HOUR)
+        usable, n = ("b", 2) if used_up == "a" else ("a", 1)
+        assert (await found.start()).started, found.log()
+        sid = session_id()
+        assert found.pool.bindings == {sid: usable}
+        assert [c["auth_value"] for _s, c in found.credentials()] == [f"Bearer {token(n)}"]
+        assert await found.pause_row(sid) is None
+        assert sid not in pauses.holding(found.context)
+        assert "model_wait" not in found.log()
+        assert f"runner.model operator_subscription session_id={sid} file={usable}" in found.log()
+
+    run(store_dsn, tmp_path, body, own=False)
+
+
+def test_a_start_waits_only_when_no_subscription_is_usable_and_says_why(store_dsn: str, tmp_path: Path) -> None:
+    """Both used up: the session waits for the earlier release, and the log names every entry with its reason."""
+
+    async def body(found: FKit) -> None:
+        await mark(found, limits.operator_key("a"), until=AT + 2 * HOUR)
+        await mark(found, limits.operator_key("b"), until=AT + HOUR)
+        # the preference `subscription`: own subscription, then the pool - no DFX access after it
+        assert (await found.start(model_access_pref="subscription")).started, found.log()
+        sid = session_id()
+        assert found.pool.bindings == {sid: "b"}  # the earliest release
+        assert f"model_wait session_id={sid}" in found.log()
+        assert "runner.model operator_pool_empty problem=none skipped=a:exhausted,b:exhausted" in found.lines
+
+    run(store_dsn, tmp_path, body, own=False)
 
 
 def test_an_exhausted_org_holds_the_session_for_credit(store_dsn: str) -> None:
@@ -593,7 +633,7 @@ def test_the_move_to_another_access_keeps_the_person_of_the_interrupted_turn(
         op = await continued_request(found.kit.session_env, await vm_row(found), sid, prompt_id)
         assert op.actor_id == actor
         assert continued_audits(await found.env.audits()) == [
-            {"cause": "model", "prompt_id": prompt_id, "triggered_by": actor}
+            {"cause": "model", "continuation_id": prompt_id, "triggered_by": actor}
         ]
         assert f"model_continued session_id={sid} from=subscription to=operator acting={actor or '-'}" in found.log()
         await found.env.sync.pusher.drain()  # the contract-checking hub takes the audit
@@ -628,7 +668,7 @@ def test_a_wait_continued_after_a_restart_and_a_resume_keeps_the_person(store_ds
         op = await continued_request(found.kit.session_env, await vm_row(found), sid, prompt_id)
         assert op.actor_id == BOB
         assert continued_audits(await found.env.audits()) == [
-            {"cause": "model", "prompt_id": prompt_id, "triggered_by": BOB}
+            {"cause": "model", "continuation_id": prompt_id, "triggered_by": BOB}
         ]
 
     run(store_dsn, None, body, desired_state=state(entry(1)))

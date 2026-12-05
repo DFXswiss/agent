@@ -8,7 +8,16 @@ and an optional value (versions, counts, seconds; never a secret). The order is 
 - `vz`: ok when `limactl info` lists the `vz` VM type; fail `vz_unavailable`.
 - `postgresql`: ok when the runner store answers (value `auth=trust_loopback`, 05 section 1.4); warn `store_missing`
   before the first `run`/`enroll`; fail `store_unavailable`.
+- `store_connections` (HOT-40): the running daemon's store connections as the server sees them (`pg_stat_activity`):
+  ok `free`; warn `saturated` when every connection of its pool is busy (the size the daemon stored at its start,
+  `store.pool.SIZE_KEY`), warn `outbox_lock_waits` when `store.pool.LOCK_WAITS_WARN` or more of them wait for the
+  outbox lock (`pg_locks`: exactly the key `sync.outbox.LOCK_ID`, no other advisory lock); value
+  `busy=<n>/<size>,lock_waits=<n>`. Warn `unknown` when the store cannot be read.
 - `golden`: ok with a `ready` golden image; fail `no_golden`.
+- `guest_stand` (HOT-38): ok `supported` (value: the VMs); warn `guest_unsupported` (value: the VMs whose guest is
+  below the runner's minimum while the current golden reaches it, `vm.guest_stand`).
+- `golden_disk` (HOT-38): ok `measured` (value: MiB of all golden instances); warn `unused` (value: the goldens the
+  clean-up removes: neither current nor previous, no VM, not being built).
 - `landlock`: ok for Landlock ABI >= 4 in the golden's build record; warn `record_missing`; fail for ABI < 4.
 - `login_cli`: the host program of the subscription login (`LOGIN_ARGV`, default `claude setup-token`, 05 section
   11.2), looked up with the login's own `relay.resolve` in the daemon's `PATH` (the `PATH` of the installed
@@ -44,6 +53,22 @@ and an optional value (versions, counts, seconds; never a secret). The order is 
   under `/Volumes`) or `unreadable` (diskutil's answer); warn `fstab_missing` (an installation before HOT-25: the
   next restart would move it) or `fstab_unreadable`. Remedy: run `workvm install` again as root; it mounts the volume
   back and writes the entry.
+- `workvm_boundary` (HOT-57): ok `off` / `self` as `workvm_volume`; fail `watcher_down` when the watcher of the
+  boundary does not run (its state file is missing or older than `firewall.STATE_FRESH_SECONDS`), `watcher_unhooked` /
+  `watcher_unordered` / `watcher_state` for its own findings, `unreadable`, or the first problem of the boundary check
+  (`anchor_mismatch`, `not_hooked`, ...; value: every problem); warn `no_internet` while the boundary holds without
+  the Cloudflare client; ok `internet` (value: the tunnel interface). Remedy: `workvm install` again as root; the
+  maintenance daemon also loads an installed but unloaded watcher again within 15 minutes.
+- `service_throttle` (HOT-61): the installed LaunchDaemon plist of the runner; ok `interactive` with `ProcessType`
+  `Interactive` (no launchd limits), ok `no_service` without a plist; warn `throttled` otherwise (value: the
+  `ProcessType`, `default` without the key: launchd throttles CPU and I/O of the runner, its PostgreSQL and the Lima
+  host agents it starts). Remedy: install or update the runner again; the store restarts under the new plist.
+- `open_files` (HOT-61): the soft limit of open files the daemon set at its last start and its need
+  (`agent_runner.files`, stored under `files.STATE_KEY`); ok `enough`, fail `too_small` (the limit is below the need),
+  warn `unknown` (no daemon start of this version yet, or the store cannot be read); value `limit=<n>,need=<n>`.
+- `workvm_queue` (owner, 2026-12-03): ok `empty` / `moving`, fail `stuck` when a work VM request has waited longer
+  than 60 s (value `waiting=<n>,oldest_s=<s>`); warn `unknown` without the store. The release's operational check
+  runs it after the restart; the runner log names what held a request back (`runner.alert workvm_start_wait`).
 - `sync`: ok when nothing waits for an operator; one fail per marker: `device_revoked`, `sync_fatal`
   (`origin_seq_conflict`, ...), `platform_stopped`, `org_stopped`. An `origin_seq_conflict` a power cut left behind
   repairs itself (`sync.push`); a `sync_fatal` is therefore a real conflict.
@@ -75,25 +100,34 @@ from typing import Any
 import httpx
 import psycopg
 
+from agent_runner import files
 from agent_runner.config import DEFAULT_LOGIN_ARGV, Config
 from agent_runner.encoding import b64u_decode
 from agent_runner.enroll.platform import fetch_hub_config
 from agent_runner.errors import RunnerError
 from agent_runner.github import operator as operator_github
 from agent_runner.identity import Identity
+from agent_runner.install.layout import RUNNER_PROCESS_TYPE
 from agent_runner.login.relay import LoginFailed, login_env, resolve
 from agent_runner.model.operator import IGNORED, USABLE, Pool, configured
+from agent_runner.store import pool as store_pool
 from agent_runner.sync.http import HubClient, HubRefusal, HubTransportError
+from agent_runner.sync.outbox import LOCK_ID as OUTBOX_LOCK_ID
 from agent_runner.vm import golden as golden_module
+from agent_runner.vm import guest_stand
 from agent_runner.vm import lima as lima_module
-from agent_runner.workvm import volume
+from agent_runner.workvm import firewall, volume
 from agent_runner.workvm.accounts import HOME_ROOT, VOLUME_NAME
+from agent_runner.workvm.manager import SLOW_QUEUE_SECONDS
 
 OK = "ok"
 WARN = "warn"
 FAIL = "fail"
+SERVICE_THROTTLE = "service_throttle"
+OPEN_FILES = "open_files"
 MAX_SKEW_S = 5
 MIN_LANDLOCK_ABI = 4
+MIB = 1024 * 1024
 STATE_TARGET = "/v1/device/state"
 OPERATOR_KEYS = ("sync_fatal", "platform_stopped")
 ORG_STOPPED = "org_stopped_"
@@ -128,6 +162,9 @@ class DoctorOptions:
     login_timeout: float = LOGIN_VERSION_TIMEOUT_S
     volume: Callable[[], volume.Volume | None] = field(default_factory=lambda: find_volume)
     fstab: Callable[[], str | None] = field(default_factory=lambda: read_fstab)
+    watcher_state: Callable[[], str | None] = field(default_factory=lambda: firewall.read_state)
+    boundary: Callable[[Config], firewall.Status | None] | None = None
+    """The boundary check of the installed slots (None: `doctor.cli.read_boundary`)."""
 
 
 def find_volume() -> volume.Volume | None:
@@ -153,6 +190,33 @@ class StoreFacts:
     reachable: bool = False
     golden: str | None = None
     state: dict[str, str] = field(default_factory=dict)
+    connections: dict[str, tuple[int, int]] = field(default_factory=dict)
+    """`application_name` -> (connections not idle, connections waiting for the outbox lock) of the running daemon."""
+    goldens: list[guest_stand.GoldenUse] = field(default_factory=list)
+    """Every golden version with its VMs and disk space (`vm.guest_stand.golden_uses`, HOT-38)."""
+    workvm_waiting: tuple[int, int] = (0, 0)
+    """The work VM requests waiting in the queue now (`runner.workvm_wait` without a hold) and the seconds the oldest of
+    them has waited."""
+
+
+WORKVM_QUEUE = "workvm_queue"
+
+
+def check_workvm_queue(facts: StoreFacts) -> Check:
+    """`workvm_queue` (owner, 2026-12-03: no session waits minutes for a work VM; the release's operational check runs
+    it after the restart): ok `empty` when no work VM request waits, ok `moving` while the oldest has waited at most
+    `SLOW_QUEUE_SECONDS` (the bound of the runner's own alarm), fail `stuck` when it waited longer (value
+    `waiting=<n>,oldest_s=<s>`); warn `unknown` when the store cannot be read. The runner log names what held it back
+    (`runner.alert workvm_start_wait`)."""
+    if not facts.reachable:
+        return Check(WORKVM_QUEUE, WARN, "unknown")
+    waiting, oldest = facts.workvm_waiting
+    value = f"waiting={waiting},oldest_s={oldest}"
+    if waiting == 0:
+        return Check(WORKVM_QUEUE, OK, "empty", value)
+    if oldest > SLOW_QUEUE_SECONDS:
+        return Check(WORKVM_QUEUE, FAIL, "stuck", value)
+    return Check(WORKVM_QUEUE, OK, "moving", value)
 
 
 def check_os(platform: str) -> Check:
@@ -184,7 +248,8 @@ def check_vz(limactl: lima_module.LimactlRun) -> Check:
     return Check("vz", FAIL, "vz_unavailable")
 
 
-def read_store(dsn: str | None) -> StoreFacts:
+def read_store(dsn: str | None, lima_home: Path | None = None) -> StoreFacts:
+    """The facts of the store; the golden figures only with the Lima home of the instances (`lima_home`)."""
     if dsn is None:
         return StoreFacts(exists=False)
     try:
@@ -194,9 +259,34 @@ def read_store(dsn: str | None) -> StoreFacts:
                 " DESC LIMIT 1"
             ).fetchone()
             state = {str(key): str(value) for key, value in conn.execute("SELECT key, value FROM runner.sync_state")}
+            connections = {
+                str(name): (int(busy), int(waits))
+                for name, busy, waits in conn.execute(
+                    "SELECT a.application_name, count(*) FILTER (WHERE a.state <> 'idle'),"
+                    " count(*) FILTER (WHERE EXISTS (SELECT 1 FROM pg_locks l WHERE l.pid = a.pid"
+                    " AND l.locktype = 'advisory' AND NOT l.granted AND l.classid::bigint = 0"
+                    " AND l.objid::bigint = %s AND l.objsubid = 1))"
+                    " FROM pg_stat_activity a WHERE a.datname = current_database() AND a.pid <> pg_backend_pid()"
+                    " GROUP BY a.application_name",
+                    (OUTBOX_LOCK_ID,),
+                )
+            }
+            goldens = [] if lima_home is None else guest_stand.golden_uses(conn, lima_home)
+            waiting = conn.execute(
+                "SELECT count(*), COALESCE(EXTRACT(EPOCH FROM now() - min(since)), 0)::bigint"
+                " FROM runner.workvm_wait WHERE until IS NULL AND kind <> 'session'"
+            ).fetchone()
     except psycopg.Error:
         return StoreFacts()
-    return StoreFacts(reachable=True, golden=None if row is None else str(row[0]), state=state)
+    assert waiting is not None  # an aggregate always has its row
+    return StoreFacts(
+        reachable=True,
+        golden=None if row is None else str(row[0]),
+        state=state,
+        connections=connections,
+        goldens=goldens,
+        workvm_waiting=(int(waiting[0]), int(waiting[1])),
+    )
 
 
 def check_store(facts: StoreFacts) -> Check:
@@ -207,10 +297,48 @@ def check_store(facts: StoreFacts) -> Check:
     return Check("postgresql", OK, "reachable", "auth=trust_loopback")
 
 
+def check_store_connections(facts: StoreFacts) -> Check:
+    """The daemon's store connections (HOT-40): its pools are full (`saturated`) or `store.pool.LOCK_WAITS_WARN` or
+    more connections wait for the outbox lock (`outbox_lock_waits`); value `busy=<n>/<size>,lock_waits=<n>`."""
+    if not facts.reachable:
+        return Check("store_connections", WARN, "unknown")
+    sizes = facts.state.get(store_pool.SIZE_KEY, "").split()
+    size = int(sizes[0]) if sizes and sizes[0].isdigit() else None
+    busy, waits = facts.connections.get(store_pool.NAME, (0, 0))
+    value = f"busy={busy}/{size if size is not None else '-'},lock_waits={waits}"
+    if size is not None and busy >= size:
+        return Check("store_connections", WARN, "saturated", value)
+    if waits >= store_pool.LOCK_WAITS_WARN:
+        return Check("store_connections", WARN, "outbox_lock_waits", value)
+    return Check("store_connections", OK, "free", value)
+
+
 def check_golden(facts: StoreFacts) -> Check:
     if facts.golden is None:
         return Check("golden", FAIL, "no_golden")
     return Check("golden", OK, "ready", facts.golden)
+
+
+def check_guest_stand(facts: StoreFacts) -> Check:
+    """`guest_stand` (HOT-38): ok `supported` (value: the VMs) when no VM runs a guest below the runner's minimum while
+    the current golden reaches it; warn `guest_unsupported` (value: those VMs) otherwise. The switch replaces such VMs
+    once their sessions are paused; until then no session starts on them."""
+    current = next((use for use in facts.goldens if use.current), None)
+    enforced = current is not None and current.supported
+    below = sum(use.vms for use in facts.goldens if not use.supported) if enforced else 0
+    if below:
+        return Check("guest_stand", WARN, "guest_unsupported", below)
+    return Check("guest_stand", OK, "supported", sum(use.vms for use in facts.goldens))
+
+
+def check_golden_disk(facts: StoreFacts) -> Check:
+    """`golden_disk` (HOT-38): ok `measured` (value: the MiB of all golden instances) while no golden is unused; warn
+    `unused` (value: their number) when goldens wait for the clean-up (the daemon removes them every 10 min; a release
+    in progress keeps them)."""
+    unused = sum(1 for use in facts.goldens if use.unused)
+    if unused:
+        return Check("golden_disk", WARN, "unused", unused)
+    return Check("golden_disk", OK, "measured", sum(use.bytes or 0 for use in facts.goldens) // MIB)
 
 
 def check_landlock(facts: StoreFacts, records: Path) -> Check:
@@ -385,9 +513,11 @@ def check_test_mode(test_mode: bool) -> Check:
 
 
 def check_workvm_volume(
-    config: Config, find: Callable[[], volume.Volume | None], fstab: Callable[[], str | None]
+    config: Config, slots: int, find: Callable[[], volume.Volume | None], fstab: Callable[[], str | None]
 ) -> Check:
-    if config.workvm_slots == 0:
+    """The volume of the slot homes (HOT-25); `off` on a device whose RAM holds no work VM slot (`accounts.slot_count`:
+    the RAM decides, there is no slot setting, ADR-059 addendum 4)."""
+    if slots == 0:
         return Check("workvm_volume", OK, "off")
     if config.workvm_slots_self:
         return Check("workvm_volume", OK, "self")
@@ -409,6 +539,53 @@ def _volume_in_place(found: volume.Volume, fstab: Callable[[], str | None]) -> C
     if volume.with_entry(text, found.uuid) is not None:
         return Check("workvm_volume", WARN, "fstab_missing", HOME_ROOT)
     return Check("workvm_volume", OK, "mounted", HOME_ROOT)
+
+
+def check_workvm_boundary(
+    config: Config,
+    slots: int,
+    watcher_state: Callable[[], str | None],
+    boundary: Callable[[], firewall.Status | None],
+) -> Check:
+    """The network boundary of the work VMs (HOT-57): `off` without slots, `self` in self mode; fail when no watcher
+    runs (no fresh state: `watcher_down`) or it reports a problem (`watcher_unhooked`, ...), or when the live filter
+    does not match the rendered anchor (the first problem of `firewall.check`, value: all of them); ok `internet`
+    (value: the tunnel interface) or warn `no_internet` (the boundary holds, the device's Cloudflare client is not
+    connected)."""
+    if slots == 0 or config.workvm_slots_self:
+        return Check("workvm_boundary", OK, "off" if slots == 0 else "self")
+    problem = firewall.state_problem(watcher_state())
+    if problem is not None:
+        return Check("workvm_boundary", FAIL, problem)
+    status = boundary()
+    if status is None or status.problems:
+        found = ("unreadable",) if status is None else status.problems
+        return Check("workvm_boundary", FAIL, found[0], ",".join(found) if status is not None else None)
+    if status.egress is None:
+        return Check("workvm_boundary", WARN, "no_internet")
+    return Check("workvm_boundary", OK, "internet", status.egress)
+
+
+def check_service_throttle(plist: Mapping[str, Any] | None) -> Check:
+    """`service_throttle` (HOT-61, module docstring): whether launchd runs the runner's daemon unthrottled."""
+    if plist is None:
+        return Check(SERVICE_THROTTLE, OK, "no_service")
+    found = plist.get("ProcessType")
+    if found == RUNNER_PROCESS_TYPE:
+        return Check(SERVICE_THROTTLE, OK, "interactive", found)
+    return Check(SERVICE_THROTTLE, WARN, "throttled", found if isinstance(found, str) and found else "default")
+
+
+def check_open_files(facts: StoreFacts) -> Check:
+    """`open_files` (HOT-61, module docstring): the soft limit the daemon set at its last start against its need."""
+    parts = facts.state.get(files.STATE_KEY, "").split()
+    if len(parts) != 2 or not all(part.isdigit() for part in parts):
+        return Check(OPEN_FILES, WARN, "unknown")
+    limit, needed = int(parts[0]), int(parts[1])
+    value = f"limit={limit},need={needed}"
+    if limit < needed:
+        return Check(OPEN_FILES, FAIL, "too_small", value)
+    return Check(OPEN_FILES, OK, "enough", value)
 
 
 def check_sync(facts: StoreFacts) -> list[Check]:

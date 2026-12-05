@@ -42,10 +42,8 @@ HEADER_KEYS = frozenset(
 )
 SCOPES = frozenset({"org", "wg"})
 MAX_CT_BYTES = 256 * 1024
-"""E8: `ct` at most 256 KiB decoded (ciphertext including the 16-byte tag)."""
-MAX_TERMINAL_CT_BYTES = 64 * 1024
-"""E8: terminal chunks (`session.terminal`) at most 64 KiB decoded."""
-TERMINAL_KIND = "session.terminal"
+"""E8: `ct` at most 256 KiB decoded (ciphertext including the 16-byte tag), for every kind (E-46: no terminal kind
+with a limit of its own any more)."""
 WG_PROFILE_KIND = "wg.profile"
 """The only org-scope kind whose header may name a workgroup in `wg` (section 4.3)."""
 _REF_RE = re.compile(r"[A-Za-z0-9._:/-]{1,200}")
@@ -80,8 +78,9 @@ def check_header(value: object) -> dict[str, object]:
 
 
 def max_ct_bytes(header: dict[str, object]) -> int:
-    """The E8 limit for this header's kind."""
-    return MAX_TERMINAL_CT_BYTES if header["kind"] == TERMINAL_KIND else MAX_CT_BYTES
+    """The E8 limit for this header (the same for every kind)."""
+    del header
+    return MAX_CT_BYTES
 
 
 FORMAT = signed.Format(check_header=check_header, derive_key=event_key, sig_label=LABEL_EVENT_SIG, max_ct=max_ct_bytes)

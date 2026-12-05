@@ -4,6 +4,10 @@ Status: Accepted (2026-11-26, KOR-72; design only, built by the packages named i
 reviewers with fresh context – conformity with the concept, completeness of the inventory – and their findings are
 worked in)
 
+- [KONZEPT](../KONZEPT.md): [E-32](../KONZEPT.md#e-32), [§10](../KONZEPT.md#k-10), [Idee 34](../KONZEPT.md#k-idee-34)
+- Deviates from DESIGN.md: no
+- Summary: Working modes: everything that runs locally today becomes a selectable mode of a task (catalogue `a38`, `orchestrator`, `coordinator`, `merge_lane`, `mac_checks`, `release_ops`, `notifications`, `prod_error_fix`, `subscription_login`), never mandatory and never on by default; chosen in the web, with the agent tool or by a sentence of the instruction (`task.mode` with a quote the runner checks against the verified prompt), recorded, visible and revocable; deterministic work by runner drivers, the session only asks; A38 through the guard's comment formats; accesses (Apple, production, mailboxes, Telegram, subscriptions, GitHub accounts, test Macs) as owner decisions; retirement of the legacy tool and hub
+
 Implements [E-32](../KONZEPT.md#e-32) (nothing runs locally; every local building block becomes a selectable way of
 working of the platform, never forced and never active by default; a session started with "halte dich an A38" or
 "baue Feature xy, nutze den Orchestrator" carries it out completely), with the interpretation
@@ -149,7 +153,8 @@ decided here) and [CUTOVER.md](../CUTOVER.md) §7 (preconditions for retiring th
   (executed ones stay), the brief is gone from the next turn, and the session gets a content-free ping.
 - **The chooser's rights count.** Drivers act with the rights of the person who chose the mode (A15). If that
   person loses write access to the workgroup or leaves the organization, the mode is switched off (`chooser_left`)
-  and the chat says who can switch it on again.
+  and the chat says who can switch it on again. Until that switch-off reaches the device, its driver holds the mode as
+  soon as the device's verified log shows the loss: no step, no operation, no wake (`credentials.acting.still_acting`).
 - A mode stays on for the task – across follow-up prompts, resume ([Idee 40](../KONZEPT.md#k-idee-40)) and device
   moves – until it is switched off or the task is closed.
 
@@ -158,7 +163,8 @@ decided here) and [CUTOVER.md](../CUTOVER.md) §7 (preconditions for retiring th
 - **Drivers** are the deterministic parts of a mode: platform code in the runner of the device that serves the task
   (the legacy design's "scripts"). A driver watches external state (pull requests, checks, a mailbox, error logs),
   advances step machines (gates, trains, review rounds, releases) and requests the same operations a session would,
-  under the task's GitHub identities and the rights of the person who chose the mode. Every driver step is an
+  under the task's GitHub identities and the rights of the person who chose the mode, while that person still holds
+  them (section 3, "The chooser's rights count"). Every driver step is an
   operation record with audit ([§11](../KONZEPT.md#k-11)), and a driver never runs a model in place of the session:
   when there is work for the model (a review finding, a red gate, a new error) it gives the session a ping and a
   sealed event, resuming a paused session first ([ADR-072](072-session-context-resume.md)). **Models never poll and

@@ -1,0 +1,8 @@
+{
+  "repo": "example-org/example-repo",
+  "head_sha": "0123456789abcdef0123456789abcdef01234567",
+  "base_sha": "fedcba9876543210fedcba9876543210fedcba98",
+  "path": "bundles/example-org/example-repo/git.bundle",
+  "objects": 1520,
+  "bytes": 2210431
+}

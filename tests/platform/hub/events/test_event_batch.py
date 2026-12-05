@@ -34,28 +34,28 @@ def covered(scene: Scene) -> list[tuple[Any, ...]]:
 def test_the_job_is_registered() -> None:
     [job] = [job for job in JOBS if job.name == "audit.event_batch"]
     assert (job.interval_seconds, job.run) == (eventbatch.INTERVAL_SECONDS, run_summary)
-    assert {"session.output", "session.terminal", "session.tool", "session.hook", "session.file"} == BATCHED_KINDS
+    assert {"session.output", "session.tool", "session.hook", "session.file"} == BATCHED_KINDS
 
 
 def test_session_events_are_summarised_per_session_once(scene: Scene) -> None:
     task_a, session_a = scene.start_session()
     task_b, session_b = scene.start_session()
-    output, terminal, tool, params = scene.append(
+    output, hook, tool, params = scene.append(
         scene.device,
         scene.session_event(scene.device, session_a),
-        scene.session_event(scene.device, session_b, "session.terminal"),
+        scene.session_event(scene.device, session_b, "session.hook"),
         scene.session_event(scene.device, session_a, "session.tool"),
         scene.wg_event(scene.device, "operation.params", ref=new_id()),
     )
     own = "SELECT event_id::text FROM hub.audit WHERE action = 'event.append' AND event_id = ANY(%s::uuid[])"
-    assert scene.rows(own, [output.id, terminal.id, tool.id, params.id]) == [(params.id,)]
+    assert scene.rows(own, [output.id, hook.id, tool.id, params.id]) == [(params.id,)]
     hub = scene.world.hub
     assert run_summary(hub.app.state.hub) == 2
     rows = scene.rows(SUMMARY)
     device = scene.device.id
     assert [(kind, dev, session, task, target) for kind, dev, session, task, target, _detail in rows] == [
         ("device", device, session_a, task_a, output.id),
-        ("device", device, session_b, task_b, terminal.id),
+        ("device", device, session_b, task_b, hook.id),
     ]
     detail_a, detail_b = rows[0][5], rows[1][5]
     assert (detail_a["scope"], detail_a["count"], detail_a["first_scope_seq"], detail_a["last_scope_seq"]) == (
@@ -66,8 +66,8 @@ def test_session_events_are_summarised_per_session_once(scene: Scene) -> None:
     )
     assert (detail_b["count"], detail_b["first_scope_seq"], detail_b["last_scope_seq"]) == (
         1,
-        terminal.scope_seq,
-        terminal.scope_seq,
+        hook.scope_seq,
+        hook.scope_seq,
     )
     assert detail_a["ct_bytes"] > detail_b["ct_bytes"] > 0
     assert covered(scene) == [(params.scope_seq,)]

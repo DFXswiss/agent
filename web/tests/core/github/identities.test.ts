@@ -10,10 +10,13 @@ import type { Sealed } from '../../../src/core/crypto/signed';
 import { unwrapKey } from '../../../src/core/crypto/wrap';
 import {
   accountOf,
+  automaticIdentity,
   companyBody,
+  enabledWorkgroups,
   fetchIdentity,
   type GithubIdentity,
   identityName,
+  isEnabled,
   listIdentities,
   loadIdentities,
   makePrimary,
@@ -21,6 +24,7 @@ import {
   outdatedDevices,
   removeIdentity,
   rewrapOwnIdentities,
+  setEnablement,
   setGithubDefault,
   setTaskIdentity,
   storeCompanyIdentity,
@@ -30,7 +34,9 @@ import { HubError } from '../../../src/core/net/signedFetch';
 import type { RequestView } from '../../../src/core/requests/client';
 import { putTasks } from '../../../src/core/store/slices/tasks';
 import { setLog } from '../../../src/core/store/slices/orgs';
-import { actor, TS } from '../log/world';
+import { signCert } from '../../../src/core/crypto/agent';
+import type { LogFields } from '../../../src/core/log/entries';
+import { actor, type Actor, TS } from '../log/world';
 import { taskRow, taskWorld } from '../tasks/world';
 import { selfWrap } from '../credentials/world';
 import { BODY, company, COMPANY, own, OWN, SECOND, sealed, world } from './identity-hub';
@@ -54,7 +60,14 @@ describe('listIdentities and fetchIdentity', () => {
         },
       ],
       defaults: [{ scope: 'org', scopeId: t.org, identityId: COMPANY, setBy: t.me.id, setAt: TS }],
+      enablement: null,
     });
+    // a hub of ADR-113 names the workgroups each company record is enabled for
+    t.client.on('GET /v1/me/github-identities', () => ({
+      ...hub.list(),
+      enablement: [{ identity_id: COMPANY, wg_id: t.wg }],
+    }));
+    expect((await listIdentities(t.context)).enablement).toEqual([{ identityId: COMPANY, wgId: t.wg }]);
   });
 
   it('refuses a malformed list', async () => {
@@ -70,6 +83,8 @@ describe('listIdentities and fetchIdentity', () => {
       { identities: [], defaults: [{ scope: 'task', scope_id: 'x', identity_id: 'y', set_by: 'z', set_at: TS }] },
       { identities: [], defaults: [{ scope: 'wg', scope_id: 'x', identity_id: 'y', set_by: 'z' }] },
       { identities: [null], defaults: [] },
+      { identities: [], defaults: [], enablement: null },
+      { identities: [], defaults: [], enablement: [{ identity_id: 'x' }] },
     ];
     for (const body of cases) {
       t.client.on('GET /v1/me/github-identities', () => body);
@@ -172,6 +187,45 @@ describe('loadIdentities', () => {
     expect(JSON.stringify(state)).not.toContain('gho_');
   });
 
+  it('marks a company record a revoked agent wrote as not verifiable (ADR-082 section 9.14)', async () => {
+    const { t, hub } = await world();
+    const [bot, newer] = [await actor('gh company bot'), await actor('gh company bot 2')];
+    const add = async (agent: Actor, gen: number): Promise<LogFields> => {
+      const pub = agent.identity.public();
+      const cert = await signCert(t.me.identity.sig.privateKey, { agent: agent.id, pub, user: t.me.id, gen });
+      return { type: 'agent_add', subject: agent.id, user: t.me.id, pub, gen, cert };
+    };
+    t.world.add(bot, newer);
+    await t.world.batch(t.me, [await add(bot, 1)]);
+    await t.world.batch(t.me, [await add(newer, 2)]); // a new pairing supersedes bot
+    setLog(t.store, t.org, t.world.log!);
+    const third = '0190f000-0000-7000-8000-0000000000c9';
+    company(hub, COMPANY, { record: { header: { author: bot.id } } });
+    company(hub, SECOND, { record: { header: { author: newer.id } } });
+    company(hub, third, { record: { header: { author: bot.id } } });
+    const gone = '0190f000-0000-7000-8000-0000000000ca';
+    company(hub, gone, { record: { header: { author: bot.id } } });
+    const fallback = t.client.request;
+    t.client.request = async (method: string, target: string, options: { body?: unknown } = {}) => {
+      // a record this member may not read, or one gone meanwhile, stays as it is listed
+      if (method === 'GET' && target === `/v1/github-identities/${third}`) throw new HubError('forbidden', 403);
+      if (method === 'GET' && target === `/v1/github-identities/${gone}`) throw new HubError('not_found', 404);
+      return fallback(method, target, options);
+    };
+    const loaded = await loadIdentities(t.context);
+    // every one stays listed as a company account; the one a revoked agent wrote is marked
+    expect(loaded.map((item) => [item.id, item.status, 'revokedAuthor' in item])).toEqual([
+      [COMPANY, 'company', true],
+      [SECOND, 'company', false],
+      [third, 'company', false],
+      [gone, 'company', false],
+    ]);
+    expect(loaded[0]).toMatchObject({ revokedAuthor: true });
+    // offered to no task (`usableIdentities`)
+    const scope = { org: t.org, wg: t.wg, private: false };
+    expect(usableIdentities(loaded, null, t.me.id, scope).map((item) => item.id)).toEqual([SECOND, third, gone]);
+  });
+
   it('reads no keys without own records and skips records that vanished', async () => {
     const { t, hub } = await world();
     company(hub, COMPANY);
@@ -238,6 +292,14 @@ describe('changes', () => {
     await setGithubDefault(t.context, 'org', t.org, COMPANY);
     await setGithubDefault(t.context, 'wg', t.wg, null);
     expect(t.client.calls.map((call) => call.body)).toEqual([{ identity_id: COMPANY }, { identity_id: null }]);
+  });
+
+  it('enables a company account for a sorted list of workgroups without duplicates', async () => {
+    const { t } = await world();
+    t.client.on(`PUT /v1/github-identities/${COMPANY}/workgroups`, () => ({}));
+    await setEnablement(t.context, COMPANY, ['wg-b', 'wg-a', 'wg-b']);
+    await setEnablement(t.context, COMPANY, []);
+    expect(t.client.calls.map((call) => call.body)).toEqual([{ wg_ids: ['wg-a', 'wg-b'] }, { wg_ids: [] }]);
   });
 
   it("sets the task's identity and updates a known row", async () => {
@@ -481,9 +543,34 @@ describe('views', () => {
     { ...meta, id: 'c2', ownerId: 'org-2', ownerKind: 'org', status: 'company' },
   ];
 
-  it('offers own verified accounts, then the company accounts of the org', () => {
-    expect(usableIdentities(identities, 'me', 'org-1').map((item) => item.id)).toEqual(['u1', 'c1']);
-    expect(usableIdentities(identities, null, 'org-3')).toEqual([]);
+  const team = { org: 'org-1', wg: 'wg-1', private: false };
+
+  it('offers own verified accounts, then the company accounts of the org enabled for the workgroup', () => {
+    expect(usableIdentities(identities, null, 'me', team).map((item) => item.id)).toEqual(['u1', 'c1']);
+    const enabled = [{ identityId: 'c1', wgId: 'wg-1' }];
+    expect(usableIdentities(identities, enabled, 'me', team).map((item) => item.id)).toEqual(['u1', 'c1']);
+    const elsewhere = [{ identityId: 'c1', wgId: 'wg-2' }];
+    expect(usableIdentities(identities, elsewhere, 'me', team).map((item) => item.id)).toEqual(['u1']);
+    expect(usableIdentities(identities, null, 'me', { ...team, private: true }).map((item) => item.id)).toEqual(['u1']);
+    expect(usableIdentities(identities, null, null, { ...team, org: 'org-3' })).toEqual([]);
+    expect(isEnabled(null, 'c1', 'wg-9')).toBe(true);
+    expect(enabledWorkgroups(null, 'c1')).toBeNull();
+    expect(enabledWorkgroups([...enabled, ...elsewhere, { identityId: 'c2', wgId: 'wg-1' }], 'c1')).toEqual([
+      'wg-1',
+      'wg-2',
+    ]);
+  });
+
+  it('names the company account "Automatic" acts with: the workgroup default, else the organization default', () => {
+    const at = { setBy: 'me', setAt: TS };
+    const wgDefault = { scope: 'wg' as const, scopeId: 'wg-1', identityId: 'c1', ...at };
+    const orgDefault = { scope: 'org' as const, scopeId: 'org-1', identityId: 'c3', ...at };
+    expect(automaticIdentity([wgDefault, orgDefault], null, team)).toBe('c1');
+    expect(automaticIdentity([orgDefault], null, team)).toBe('c3');
+    expect(automaticIdentity([wgDefault, orgDefault], [{ identityId: 'c3', wgId: 'wg-1' }], team)).toBe('c3');
+    expect(automaticIdentity([wgDefault, orgDefault], [], team)).toBeNull();
+    expect(automaticIdentity([wgDefault], null, { ...team, private: true })).toBeNull();
+    expect(automaticIdentity([], null, team)).toBeNull();
   });
 
   it('names an identity by login, as a company account or as another account', () => {

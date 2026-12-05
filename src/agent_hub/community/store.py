@@ -300,8 +300,9 @@ def post(connection: Connection, user: UUID, message: Mapping[str, Any], now: da
 def delete(
     connection: Connection, user: UUID, message_id: UUID, now: datetime, *, moderator: UUID | None = None
 ) -> tuple[str, int]:
-    """Delete a message as its author `user` or as a moderator (`moderator`, default `user`: the user of an agent
-    author); returns `(deleted_as, seq)` (idempotent)."""
+    """Delete a message as its author `user` - also a message of the user's agent, or the agent's of its user: an
+    agent is never more and never less than its user (11-agent-access.md section 6) - or as a moderator (`moderator`,
+    default `user`: the user of an agent author); returns `(deleted_as, seq)` (idempotent)."""
     row = connection.execute(
         "SELECT seq, author_id, deleted_as FROM hub.community_message WHERE id = %s FOR UPDATE", (message_id,)
     ).fetchone()
@@ -311,8 +312,8 @@ def delete(
     if deleted_as is not None:
         unchanged()  # a repeat of the deletion (ADR-063 section 1)
         return str(deleted_as), seq
-    if author == user:
-        role = "author"
+    if acting_user(connection, author) == acting_user(connection, user):
+        role = "author"  # an agent and its user delete each other's messages as their author (ADR-082)
     elif is_moderator(connection, moderator or user):
         role = "moderator"
     else:

@@ -12,12 +12,13 @@ from typing import Any
 import httpx
 import pytest
 
+from agent_doubles.github.repos import CheckRun
 from agent_guest.schema import SchemaSet
 from agent_runner.credentials import identities
 from agent_runner.crypto.encoding import body_json
 from agent_runner.crypto.ids import uuid7
-from agent_runner.github import branches, comments, precheck, pulls, repos
-from agent_runner.github.client import GitHubOptions
+from agent_runner.github import branches, comments, merge, pulls, repos, text_gate
+from agent_runner.github.client import GitHubError, GitHubOptions
 from agent_runner.github.executors import EXECUTORS
 from agent_runner.github.op_prechecks import PRECHECKS
 from agent_runner.operations.extensions import CheckFailed, OperationContext, OperationFailed, PrecheckRequest
@@ -515,9 +516,12 @@ def test_prechecks_check_connection_and_repository_access(store_dsn: str, github
             "github.create_pull_request",
             "github.comment",
         ):
-            found = await PRECHECKS[op_type](precheck_request(env, op_type, {"repo": REPO, "head": "feature"}))
+            # a new pull request carries a text, judged by the comment gate (ADR-382)
+            params = {"repo": REPO, "head": "feature", "base": "main", "title": "T", "body": "One sentence."}
+            found = await PRECHECKS[op_type](precheck_request(env, op_type, params))
             assert (found.dedupe, found.data) == ({}, await own(env))
-        assert github.paths() == ["GET /user"] + [f"GET /repos/{REPO}"] * 4
+        rule = [f"GET /repos/{REPO}/contents/{path}" for path in text_gate.CONTRIBUTING]
+        assert github.paths() == ["GET /user"] + [f"GET /repos/{REPO}"] * 3 + rule + [f"GET /repos/{REPO}"]
         assert await refused(env, "github.comment", {"repo": "octo-org/hidden"}) == "repo_not_accessible"
         assert await refused(env, "github.comment", {"repo": REPO}, owner=None) == "github_not_connected"
         assert await refused(env, "github.list_repositories", {}, owner=None) == "github_not_connected"
@@ -544,4 +548,70 @@ def test_the_modules_expose_their_executors() -> None:
         "github.create_pull_request": pulls.execute_create,
         "github.comment": comments.execute,
     }.items() <= EXECUTORS.items()
-    assert PRECHECKS["github.comment"].__wrapped__ is precheck.repo_access  # type: ignore[attr-defined]
+    assert PRECHECKS["github.comment"].__wrapped__ is text_gate.checked  # type: ignore[attr-defined]
+
+
+def test_a_brief_pull_request_holds_the_header_and_the_state_of_the_checks(store_dsn: str, github: GitHub) -> None:
+    """`brief: true` (HOT-52): no body, files or comments - the answer of any pull request stays small enough to
+    read - but the head, `mergeable` and the state of the head's checks."""
+
+    async def body(env: Env) -> None:
+        result = await execute(env, "github.get_pull_request", {"repo": REPO, "number": 1, "brief": True})
+        result_ok("github.get_pull_request", result)
+        assert (result["brief"], result["body"], result["files"], result["comments"]) == (True, None, [], [])
+        assert (result["number"], result["state"], result["draft"], result["head"]["ref"]) == (
+            1,
+            "open",
+            False,
+            "feature",
+        )
+        assert (result["mergeable"], result["mergeable_state"]) == (True, "clean")
+        assert result["checks"]["state"] in ("success", "failure", "pending", "none")
+        journal = github.journal()
+        assert not any("/files" in line or "/comments" in line for line in journal)
+        assert any("/check-runs" in line for line in journal)
+        assert any(line.endswith("/status") for line in journal)
+
+    with_env(store_dsn, github, body)
+
+
+CHECK_RUNS = "GET /repos/{owner}/{repo}/commits/{ref}/check-runs"
+
+
+def test_a_brief_pull_request_names_its_checks_and_goes_without_them_when_github_refuses_them(
+    store_dsn: str, github: GitHub, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """`brief: true`: the state of the head's checks as `github.get_checks` gives it (a failed run: `failure`); when
+    GitHub refuses reading the checks for good the answer keeps the header and goes without `checks` (unknown); a
+    failure a retry may mend fails the read, so the operation waits for GitHub; a refused token fails it as any read."""
+    hello = github.double.world.repo("octo-org", "hello")
+    assert hello is not None
+    head = str(hello.refs["refs/heads/feature"])
+    hello.check_runs.append(CheckRun(902, "ci", head, "completed", "failure"))
+    params = {"repo": REPO, "number": 1, "brief": True}
+
+    async def body(env: Env) -> None:
+        result = await execute(env, "github.get_pull_request", params)
+        assert (result["head"]["sha"], result["checks"], result["truncated"]) == (head, {"state": "failure"}, False)
+        github.faults({"route": CHECK_RUNS, "kind": "error", "status": 502, "times": 1})
+        failed = await fails(env, "github.get_pull_request", params)
+        assert (failed.code, failed.retryable) == ("upstream_error", True)
+
+        async def forbidden(*_args: Any) -> dict[str, Any]:
+            raise GitHubError("forbidden", status=403)
+
+        with monkeypatch.context() as patched:
+            patched.setattr(merge, "checks_of", forbidden)
+            refused = await execute(env, "github.get_pull_request", params)
+        assert "checks" not in refused
+        assert (refused["brief"], refused["head"]["sha"], refused["mergeable"]) == (True, head, True)
+
+        async def revoked(*_args: Any) -> dict[str, Any]:
+            raise GitHubError("unauthorized", status=401)
+
+        with monkeypatch.context() as patched:  # a refused token is told as in any read, not hidden
+            patched.setattr(merge, "checks_of", revoked)
+            unauthorized = await fails(env, "github.get_pull_request", params)
+        assert unauthorized.code == "github_not_connected"
+
+    with_env(store_dsn, github, body)

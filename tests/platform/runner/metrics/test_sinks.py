@@ -18,15 +18,22 @@ import pytest
 
 from agent_guest.schema import SchemaSet
 from agent_runner.crypto.errors import CryptoError
+from agent_runner.github import moved_target
 from agent_runner.github import operator as operator_github
-from agent_runner.metrics import counters, outbox, textfile
+from agent_runner.metrics import counters, memory, outbox, textfile, vmdisk
 from agent_runner.metrics.device import DeviceValues
 from agent_runner.metrics.session import SessionEntry
 from agent_runner.metrics.snapshot import DeviceEntry, Snapshot, VmEntry
+from agent_runner.metrics.workvm import WorkvmEntry
 from agent_runner.model.operator import Summary
 from agent_runner.orgs import audit
+from agent_runner.selfcheck.check import ATTRIBUTE as SELF_CHECK
+from agent_runner.selfcheck.check import REASONS as SELF_CHECK_REASONS
+from agent_runner.sessions import readwatch
+from agent_runner.startguard import counts as start_counts
 from agent_runner.store.pool import open_pool
 from agent_runner.sync import outbox as sync_outbox
+from agent_runner.sync.runtime import ATTRIBUTE as SYNC_RUNTIME
 from agent_runner.sync.runtime import SyncRuntime
 from agent_runner.vm import tasks as vm_tasks
 from agent_runner.vm.capacity import Capacity
@@ -66,18 +73,40 @@ def snapshot(**overrides: Any) -> Snapshot:
     values = DeviceValues(1.5, 10 * 1024**3, 32 * 1024**3, 100, 1000, 5, 6, 3600, True)
     device = DeviceEntry(
         values=values,
-        capacity=Capacity(budget_mib=65536, used_mib=16384, slots_total=8, slots_free=6, pool_ready=1),
+        capacity=Capacity(
+            budget_mib=65536,
+            used_mib=16384,
+            slots_total=8,
+            slots_free=6,
+            pool_ready=1,
+            room_mib=49152,
+            room_now_mib=49152,
+        ),
         hub_connected=True,
         sync_fatal=False,
         backlog=3,
         counters={"agent_runner_device_verify_failures_total": 2, "agent_runner_device_metrics_dropped_total": 0,
-                  "agent_runner_vm_start_failures_total": 1, "agent_runner_operator_github_connects_total": 0,
+                  "agent_runner_device_outbox_rejected_total": 0, "agent_runner_vm_start_failures_total": 1,
+                  "agent_runner_operator_github_connects_total": 0,
                   "agent_runner_operator_github_connect_failures_total": 0,
+                  "agent_runner_device_reads_slow_total": 0,
+                  "agent_runner_device_target_moved_idle_total": 0,
                   "agent_runner_workvm_starts_total": 3, "agent_runner_workvm_cold_starts_total": 1,
+                  "agent_runner_device_start_timeouts_total": 0,
+                  "agent_runner_workvm_start_failures_total": 0,
                   "agent_runner_workvm_start_queue_seconds_total": 0.5,
                   "agent_runner_workvm_start_clone_seconds_total": 12.25,
                   "agent_runner_workvm_start_boot_seconds_total": 30.0,
-                  "agent_runner_workvm_start_ready_seconds_total": 4.125},
+                  "agent_runner_workvm_start_ready_seconds_total": 4.125,
+                  "agent_runner_workvm_step_failures_total": 0,
+                  **{f'agent_runner_device_self_check_failures_total{{reason="{reason}"}}': 0
+                     for reason in SELF_CHECK_REASONS},
+                  **{f'agent_runner_device_self_restarts_total{{reason="{reason}"}}': 0
+                     for reason in SELF_CHECK_REASONS},
+                  **{f'agent_runner_vm_placements_total{{reason="{reason}"}}': {"room": 7, "new_vm": 2}.get(reason, 0)
+                     for reason in counters.PLACEMENT_REASONS},
+                  **{f'agent_runner_vm_room_checks_total{{result="{result}"}}': {"room": 7, "full": 1}.get(result, 0)
+                     for result in counters.ROOM_RESULTS}},
     )  # fmt: skip
     running = VmEntry(
         vm_id="vm-0a1b2c3d",
@@ -93,12 +122,13 @@ def snapshot(**overrides: Any) -> Snapshot:
         net_rx_bytes=1000,
         net_tx_bytes=2000,
         sessions={"working": 1, "stopped": 1},
+        disk=vmdisk.Judged(free_bytes=3 * 1024**3, total_bytes=20 * 1024**3, min_bytes=4 * 1024**3),
     )
     pool = replace(running, vm_id="vm-0000beef", wg_id=None, state="pool", probe_ok=False, cpu_ratio=None,
-                   memory_bytes=None, sessions={})  # fmt: skip
+                   memory_bytes=None, sessions={}, disk=None)  # fmt: skip
     stopped = replace(running, vm_id="vm-0000dead", state="stopped", probe_ok=None, sessions={}, cpu_ratio=None,
                       memory_bytes=None, disk_used_bytes=None, uptime_seconds=None, net_rx_bytes=None,
-                      net_tx_bytes=None)  # fmt: skip
+                      net_tx_bytes=None, cordoned=True, disk=None)  # fmt: skip
     working = SessionEntry(S1, "vm-0a1b2c3d", "working", 300, 0.5, FULL, True, False)
     ended = SessionEntry(S2, "vm-0a1b2c3d", "stopped", 60, None, {**FULL, "egress_denied": None}, False, True)
     base = Snapshot(wall=1795600000.25, at=AT, device=device, vms=(running, pool, stopped), sessions=(working, ended))
@@ -112,9 +142,38 @@ def test_rendered_textfile_matches_the_promtool_checked_sample() -> None:
     """`fixtures/agent_runner.prom` is the sample `promtool check metrics` (Prometheus 3.11.0) passed on
     (board report RUN-15; the two gauges of the outbox scope queues were added by KOR-10 in the same form, checked by
     reading; the work VM start counters were added with their sample and passed `promtool check metrics` 3.11.0
-    again); the renderer must keep producing exactly it."""
+    again, and so did the gauge `agent_runner_vm_cordoned` with the room check result `cordoned`, and the three gauges
+    of the free disk inside a VM with the room check result `disk`, ADR-539, with promtool 3.11.0); the renderer must
+    keep producing exactly it."""
     text = textfile.render(textfile.metrics_of(snapshot()))
     assert text == (FIXTURES / "agent_runner.prom").read_text(encoding="utf-8")
+
+
+def test_a_counter_not_known_yet_is_left_out() -> None:
+    """The stored restarts of the daemon's check of itself are None until it read them: no series rather than a 0
+    that would look like a counter reset."""
+    found = snapshot()
+    unknown = {key: None if "self_restarts" in key else value for key, value in found.device.counters.items()}
+    text = textfile.render(textfile.metrics_of(replace(found, device=replace(found.device, counters=unknown))))
+    assert "agent_runner_device_self_restarts_total" not in text
+    assert 'agent_runner_device_self_check_failures_total{reason="threads"} 0' in text
+
+
+def test_vms_set_aside_are_counted_for_the_alert() -> None:
+    """HOT-34: the alert `agent-runner-vm-broken` watches this gauge (VMs set aside after a failed restart)."""
+    found = snapshot()
+    found = replace(found, device=replace(found.device, vms_broken=2))
+    assert "\nagent_runner_device_vms_broken 2\n" in textfile.render(textfile.metrics_of(found))
+
+
+def test_the_threads_of_the_daemon_are_exported_when_measured() -> None:
+    """2026-12-02: the alert `agent-runner-threads-high` watches this gauge; without a count it is left out."""
+    found = snapshot()
+    assert found.device.threads is None
+    assert "agent_runner_process_threads" not in textfile.render(textfile.metrics_of(found))
+    found = replace(found, device=replace(found.device, threads=16365))
+    text = textfile.render(textfile.metrics_of(found))
+    assert "\n# TYPE agent_runner_process_threads gauge\nagent_runner_process_threads 16365\n" in text
 
 
 def test_every_metric_has_help_and_type_and_labels_are_ids() -> None:
@@ -128,15 +187,23 @@ def test_every_metric_has_help_and_type_and_labels_are_ids() -> None:
         "agent_runner_device_outbox_held", "agent_runner_device_outbox_held_scopes",
         "agent_runner_device_vm_slots_free", "agent_runner_device_vm_memory_budget_bytes",
         "agent_runner_device_vm_memory_used_bytes", "agent_runner_device_pool_ready",
-        "agent_runner_device_capacity_low", "agent_runner_device_verify_failures_total",
-        "agent_runner_device_metrics_dropped_total", "agent_runner_vm_start_failures_total",
+        "agent_runner_device_capacity_low", "agent_runner_device_vms_broken",
+        "agent_runner_device_verify_failures_total",
+        "agent_runner_device_metrics_dropped_total", "agent_runner_device_outbox_rejected_total",
+        "agent_runner_vm_start_failures_total", "agent_runner_vm_placements_total", "agent_runner_vm_room_checks_total",
         "agent_runner_operator_github_connects_total", "agent_runner_operator_github_connect_failures_total",
+        "agent_runner_device_reads_slow_total", "agent_runner_device_target_moved_idle_total",
         "agent_runner_workvm_starts_total", "agent_runner_workvm_cold_starts_total",
+        "agent_runner_workvm_start_failures_total", "agent_runner_device_start_timeouts_total",
         "agent_runner_workvm_start_queue_seconds_total", "agent_runner_workvm_start_clone_seconds_total",
         "agent_runner_workvm_start_boot_seconds_total", "agent_runner_workvm_start_ready_seconds_total",
+        "agent_runner_workvm_step_failures_total", "agent_runner_device_self_check_failures_total",
+        "agent_runner_device_self_restarts_total",
         "agent_runner_device_model_spend_usd", "agent_runner_vm_probe_ok", "agent_runner_vm_state",
         "agent_runner_vm_cpu_ratio", "agent_runner_vm_memory_bytes", "agent_runner_vm_memory_limit_bytes",
         "agent_runner_vm_disk_used_bytes", "agent_runner_vm_disk_limit_bytes", "agent_runner_vm_uptime_seconds",
+        "agent_runner_vm_cordoned", "agent_runner_vm_guest_disk_free_bytes",
+        "agent_runner_vm_guest_disk_min_free_bytes", "agent_runner_vm_disk_low",
         "agent_runner_vm_network_receive_bytes_total", "agent_runner_vm_network_transmit_bytes_total",
         "agent_runner_vm_sessions", "agent_runner_session_cpu_ratio", "agent_runner_session_memory_bytes",
         "agent_runner_session_memory_limit_bytes", "agent_runner_session_workspace_bytes",
@@ -149,7 +216,7 @@ def test_every_metric_has_help_and_type_and_labels_are_ids() -> None:
     assert names == expected
     labelled = [line[line.index("{") + 1 : line.index("}")] for line in text.splitlines() if "{" in line]
     labels = {pair.split("=")[0] for inner in labelled for pair in inner.split(",")}
-    assert labels == {"vm", "wg", "state", "session", "direction", "window"}
+    assert labels == {"vm", "wg", "state", "session", "direction", "window", "reason", "result"}
     for line in text.splitlines():
         if line.startswith("#"):
             continue
@@ -255,11 +322,117 @@ def test_samples_match_the_outbox_contract() -> None:
     assert outbox.samples_of(fatal, DEVICE_ID, [])[0]["state"] == "sync_fatal"
     unknown = SessionEntry(S1, "vm-0a1b2c3d", "requested", 0, None, None, False, False)
     assert outbox.samples_of(snap, DEVICE_ID, [unknown])[-1]["mem_used_bytes"] is None
+    assert "cpus" not in running  # a VM entry without its vCPUs (an older snapshot) leaves the field out
+    assert "vm_queue" not in device  # no admission read: no queue reported
+
+
+def test_the_memory_inside_vms_reaches_the_hub_and_the_textfile() -> None:
+    """08-monitoring.md section 1.1: the memory inside a workgroup VM and a work VM with its light and alarms, in the
+    samples (against the contract) and as the gauges the alert rule watches; a VM without it has neither."""
+    snap = snapshot()
+    running, pool, stopped = snap.vms
+    tight = memory.judge(
+        memory.VmMemory(8 * 1024**3, 512 * 1024**2, psi_some_avg60=0.13, psi_full_avg60=0.05, oom_kills=0), False
+    )
+    calm = memory.judge(memory.VmMemory(8 * 1024**3, 5 * 1024**3, swap_total_bytes=0), False)
+    work = WorkvmEntry("wvm-0a1b2c3d", S1, "running", 0.5, None, 8 * 1024**3, None, 50 * 1024**3, 60, None, None, 4)
+    found = replace(snap, vms=(replace(running, memory=tight), pool, stopped), workvms=(replace(work, memory=calm),))
+    samples = outbox.samples_of(found, DEVICE_ID, [])
+    assert SchemaSet(str(REPO / "contracts")).errors("outbox/metrics.json", {"samples": samples}) == []
+    by_id = {sample["entity_id"]: sample for sample in samples}
+    expected: dict[str, Any] = {
+        "guest_mem_total_bytes": 8 * 1024**3,
+        "guest_mem_available_bytes": 512 * 1024**2,
+        "mem_reserve_bytes": 820 * 1024**2,
+        "swap_total_bytes": None,
+        "mem_psi_some_avg10": None,
+        "mem_psi_some_avg60": 0.13,
+        "mem_psi_full_avg10": None,
+        "mem_psi_full_avg60": 0.05,
+        "oom_kills": 0,
+        "mem_state": "full",
+        "mem_alarms": ["reserve", "pressure"],
+    }
+    assert {key: by_id["vm-0a1b2c3d"][key] for key in expected} == expected
+    assert (by_id["wvm-0a1b2c3d"]["mem_state"], by_id["wvm-0a1b2c3d"]["mem_alarms"]) == ("ok", [])
+    assert "mem_state" not in by_id["vm-0000beef"]
+    text = textfile.render(textfile.metrics_of(found))
+    assert 'agent_runner_vm_guest_memory_available_bytes{vm="vm-0a1b2c3d",kind="agent"} 536870912' in text
+    assert 'agent_runner_vm_guest_memory_reserve_bytes{vm="wvm-0a1b2c3d",kind="work"} 859832320' in text
+    pressure = 'agent_runner_vm_memory_pressure_percent{vm="vm-0a1b2c3d",kind="agent",level="some",window="60s"}'
+    assert f"{pressure} 0.13" in text
+    assert f"{pressure.replace('some', 'full')} 0.05" in text
+    assert 'agent_runner_vm_memory_state{vm="vm-0a1b2c3d",kind="agent",state="full"} 1' in text
+    assert 'agent_runner_vm_memory_alarm{vm="vm-0a1b2c3d",kind="agent"} 1' in text
+    assert 'agent_runner_vm_memory_alarm{vm="wvm-0a1b2c3d",kind="work"} 0' in text
+    assert 'agent_runner_vm_guest_swap_total_bytes{vm="wvm-0a1b2c3d",kind="work"} 0' in text
+    assert 'agent_runner_vm_oom_kills_total{vm="vm-0a1b2c3d",kind="agent"} 0' in text
+    assert "vm-0000beef" not in text.split("agent_runner_vm_guest_memory_available_bytes")[1].split("# HELP")[0]
+
+
+def test_vm_samples_carry_vcpus_and_the_broken_state() -> None:
+    """The platform overview shows the vCPUs of every VM and work VM and the VMs set aside after a failed restart
+    (`runner.vm_broken`, HOT-34): their samples carry the state `broken`, the textfile keeps the VM state."""
+    snap = snapshot()
+    running, pool, stopped = snap.vms
+    broken = replace(stopped, cpus=2, broken=True)
+    work = WorkvmEntry("wvm-0a1b2c3d", S1, "stopped", None, None, 8 * 1024**3, None, 50 * 1024**3, None, None, None, 4)
+    found = replace(snap, vms=(replace(running, cpus=4), pool, broken), workvms=(work,))
+    samples = outbox.samples_of(found, DEVICE_ID, [])
+    assert SchemaSet(str(REPO / "contracts")).errors("outbox/metrics.json", {"samples": samples}) == []
+    by_id = {sample["entity_id"]: sample for sample in samples}
+    assert (by_id["vm-0a1b2c3d"]["cpus"], by_id["vm-0a1b2c3d"]["state"]) == (4, "running")
+    assert (by_id["vm-0000dead"]["cpus"], by_id["vm-0000dead"]["state"]) == (2, "broken")
+    assert "cpus" not in by_id["vm-0000beef"]
+    assert by_id["wvm-0a1b2c3d"] | {"ts": None} == {
+        "entity_kind": "workvm",
+        "entity_id": "wvm-0a1b2c3d",
+        "ts": None,
+        "session_id": S1,
+        "cpu_ratio": None,
+        "mem_used_bytes": None,
+        "mem_limit_bytes": 8 * 1024**3,
+        "disk_used_bytes": None,
+        "disk_limit_bytes": 50 * 1024**3,
+        "net_rx_bytes": None,
+        "net_tx_bytes": None,
+        "uptime_seconds": None,
+        "reachable": True,
+        "state": "stopped",
+        "free_vm_slots": None,
+        "free_mem_bytes": None,
+        "cpus": 4,
+    }
+    assert 'agent_runner_vm_state{vm="vm-0000dead",wg="' in textfile.render(textfile.metrics_of(found))
+
+
+def test_the_device_sample_carries_the_vm_start_queue() -> None:
+    """VM-QUEUE: the device sample carries the admission's report, and only the device sample."""
+    queue = {
+        "counts": {"session": 0, "work": 1, "ci": 0},
+        "entries": [
+            {
+                "kind": "work",
+                "task_id": "01930000-0000-7000-8000-0000000000a1",
+                "memory_mib": 8192,
+                "cpus": 4,
+                "since": "2026-11-21T11:59:00.000Z",
+                "reason": "turn",
+                "hold": False,
+            }
+        ],
+    }
+    snap = snapshot(vm_queue=queue)
+    samples = outbox.samples_of(snap, DEVICE_ID, snap.sessions)
+    assert SchemaSet(str(REPO / "contracts")).errors("outbox/metrics.json", {"samples": samples}) == []
+    assert samples[0]["vm_queue"] == queue
+    assert all("vm_queue" not in sample for sample in samples[1:])
 
 
 class FakePusher:
     def __init__(self) -> None:
         self.notified = 0
+        self.rejected = 0
 
     def notify(self) -> None:
         self.notified += 1
@@ -352,44 +525,104 @@ def test_sink_without_enrollment_stores_nothing_and_keeps_rows_when_the_outbox_f
 NO_STARTS = {
     "agent_runner_workvm_starts_total": 0,
     "agent_runner_workvm_cold_starts_total": 0,
+    "agent_runner_workvm_start_failures_total": 0,
     "agent_runner_workvm_start_queue_seconds_total": 0.0,
+    "agent_runner_device_start_timeouts_total": 0,
     "agent_runner_workvm_start_clone_seconds_total": 0.0,
     "agent_runner_workvm_start_boot_seconds_total": 0.0,
     "agent_runner_workvm_start_ready_seconds_total": 0.0,
+    "agent_runner_workvm_step_failures_total": 0,
 }
 
 
+def self_check_values(found: dict[str, int], restarts: dict[str, int] | None) -> dict[str, int | None]:
+    """The refused probes and the restarts of the daemon's check of itself by reason (0 when not counted); the
+    restarts are None (left out) until the check has read them from the store."""
+    return {
+        **{
+            f'agent_runner_device_self_check_failures_total{{reason="{key}"}}': found.get(key, 0)
+            for key in SELF_CHECK_REASONS
+        },
+        **{
+            f'agent_runner_device_self_restarts_total{{reason="{key}"}}': None
+            if restarts is None
+            else restarts.get(key, 0)
+            for key in SELF_CHECK_REASONS
+        },
+    }
+
+
+def placement_values(placed: dict[str, int], checks: dict[str, int]) -> dict[str, int]:
+    """The labelled placement counters of HOT-32 (every reason and result, 0 when not counted)."""
+    return {
+        **{f'agent_runner_vm_placements_total{{reason="{key}"}}': placed.get(key, 0) for key in PLACEMENTS},
+        **{f'agent_runner_vm_room_checks_total{{result="{key}"}}': checks.get(key, 0) for key in ROOM_RESULTS},
+    }
+
+
+PLACEMENTS = ("preferred", "room", "restart", "replaced", "new_vm", "refused")
+ROOM_RESULTS = ("room", "full", "disk", "unmeasured", "size", "golden", "cordoned")
+
+
 def test_device_counters_read_their_sources() -> None:
+    assert (counters.PLACEMENT_REASONS, counters.ROOM_RESULTS) == (PLACEMENTS, ROOM_RESULTS)
     context = SimpleNamespace()
     assert counters.device_values(context, 4) == {
         "agent_runner_device_verify_failures_total": 0,
         "agent_runner_device_metrics_dropped_total": 4,
+        "agent_runner_device_outbox_rejected_total": 0,
         "agent_runner_vm_start_failures_total": 0,
+        **placement_values({}, {}),
         "agent_runner_operator_github_connects_total": 0,
         "agent_runner_operator_github_connect_failures_total": 0,
+        "agent_runner_device_reads_slow_total": 0,
+        "agent_runner_device_target_moved_idle_total": 0,
         **NO_STARTS,
+        **self_check_values({}, None),
     }
     audit.counters(context)[audit.VERIFY_FAILURES] += 3
-    vars(context)[vm_tasks.MANAGER_KEY] = SimpleNamespace(env=SimpleNamespace(start_failures=2))
+    env = SimpleNamespace(start_failures=2, placements={"room": 4, "new_vm": 1}, room_checks={"full": 1, "room": 4})
+    vars(context)[vm_tasks.MANAGER_KEY] = SimpleNamespace(env=env)
     operator_github.state_for(context).connects += 5
     operator_github.state_for(context).failures += 1
-    workvms = WorkVms(cast(Deps, None))
+    readwatch.watch_for(context).slow += 2
+    moved_target.counts(context).found += 4  # ADR-497
+    # the work VMs without a daemon: only the admission they register with (`Deps.admission`) is needed here
+    workvms = WorkVms(cast(Deps, SimpleNamespace(admission=SimpleNamespace(lock=asyncio.Lock(), counters={}))))
     workvms.start_times = StartTimes(
-        starts=3, cold=1, seconds={"queue": 0.25, "clone": 12.3456, "boot": 30.0, "ready": 4.0004}
+        starts=3, cold=1, seconds={"queue": 0.25, "clone": 12.3456, "boot": 30.0, "ready": 4.0004}, failures=2
     )
+    workvms.step_failures = 7
     workvm_service.install(context, workvms)
+    # the daemon's check of itself: refused probes by reason
+    vars(context)[SELF_CHECK] = SimpleNamespace(
+        failures={**dict.fromkeys(SELF_CHECK_REASONS, 0), "threads": 4, "processes": 1},
+        restarts={**dict.fromkeys(SELF_CHECK_REASONS, 0), "threads": 2},
+    )
+    for _ in range(3):
+        start_counts.count(context)
+    # HOT-44: the items the hub rejected, as the pusher of the sync runtime counts them
+    vars(context)[SYNC_RUNTIME] = SimpleNamespace(pusher=SimpleNamespace(rejected=17))
     assert counters.device_values(context, 0) == {
         "agent_runner_device_verify_failures_total": 3,
         "agent_runner_device_metrics_dropped_total": 0,
+        "agent_runner_device_outbox_rejected_total": 17,
         "agent_runner_vm_start_failures_total": 2,
+        **placement_values({"room": 4, "new_vm": 1}, {"full": 1, "room": 4}),
         "agent_runner_operator_github_connects_total": 5,
         "agent_runner_operator_github_connect_failures_total": 1,
+        "agent_runner_device_reads_slow_total": 2,
+        "agent_runner_device_target_moved_idle_total": 4,
         "agent_runner_workvm_starts_total": 3,
         "agent_runner_workvm_cold_starts_total": 1,
+        "agent_runner_workvm_start_failures_total": 2,
+        "agent_runner_device_start_timeouts_total": 3,
         "agent_runner_workvm_start_queue_seconds_total": 0.25,
         "agent_runner_workvm_start_clone_seconds_total": 12.346,
         "agent_runner_workvm_start_boot_seconds_total": 30.0,
         "agent_runner_workvm_start_ready_seconds_total": 4.0,
+        "agent_runner_workvm_step_failures_total": 7,
+        **self_check_values({"threads": 4, "processes": 1}, {"threads": 2}),
     }
     assert {counter.name for counter in counters.SESSION_COUNTERS} >= {"agent_runner_session_model_tokens_total"}
     assert (
@@ -432,3 +665,21 @@ def test_the_operator_subscriptions_are_listed_by_state_and_file_without_tokens(
     assert "agent_runner_operator_subscription_files" in text
     assert "agent_runner_operator_subscription_sessions{" not in text
     assert "agent_runner_operator_subscription_newest_change_age_seconds " not in text
+
+
+def test_the_guest_services_of_a_vm_are_gauges_for_the_alerts() -> None:
+    """HOT-55: `agent-runner-guest-memory-high` and `-growing` watch these gauges; a VM whose guest reports no
+    services has no series."""
+    from agent_runner.metrics.parsers import GuestService  # noqa: PLC0415
+
+    found = snapshot()
+    services = {"control": GuestService(31_000_000, 12), "api": GuestService(22_000_000, 5)}
+    found = replace(found, vms=(replace(found.vms[0], guest_services=services), *found.vms[1:]))
+    text = textfile.render(textfile.metrics_of(found))
+    labels = f'vm="vm-0a1b2c3d",wg="{WG}"'
+    assert f'agent_runner_vm_guest_service_memory_bytes{{{labels},service="api"}} 22000000' in text
+    assert f'agent_runner_vm_guest_service_memory_bytes{{{labels},service="control"}} 31000000' in text
+    assert f'agent_runner_vm_guest_service_threads{{{labels},service="control"}} 12' in text
+    assert "# TYPE agent_runner_vm_guest_service_memory_bytes gauge" in text
+    series = [line for line in text.splitlines() if line.startswith("agent_runner_vm_guest_service_memory_bytes{")]
+    assert len(series) == 2

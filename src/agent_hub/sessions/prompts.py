@@ -14,10 +14,12 @@ The hub keeps no prompt table: everything is derived from rows it already has.
   twice - except for a session the device refused with `capacity_exhausted`: the hub's next attempt (a main session
   whose first transition `requested` carries that reason, `agent_hub.sessions.retry`) takes them over (KOR-14); the
   same holds for a session that failed `model_access_unavailable` and the attempt the hub creates once the owner
-  connected model access (`agent_hub.sessions.model_retry`, ADR-079), and for the successor after a device failure
-  (first transition `requested` with `device_failed`, `agent_hub.sessions.failover`). **Device failure (ADR-087
-  section 3):** a lost session whose turn was running hands on the prompt stored as its `redeliver_event_id` as well,
-  first: the interrupted turn did not finish, so its successor gets that instruction again.
+  connected model access (`agent_hub.sessions.model_retry`, ADR-079), for the successor after a device failure
+  (first transition `requested` with `device_failed`, `agent_hub.sessions.failover`) and for the hub's attempt after a
+  failure the platform is responsible for (`platform_recovery`, `agent_hub.sessions.recovery`, HOT-51). **Device
+  failure (ADR-087 section 3) and platform recovery:** a lost session whose turn was running hands on the prompt
+  stored as its `redeliver_event_id` as well, first: the interrupted turn did not finish, so its successor gets that
+  instruction again.
 - **Next session.** When the device itself ends the newest main session of an open task (`stopped`, not after a
   user's "Stop", audit `session.control`) after it delivered a prompt, while prompts are pending there, `carry_over`
   creates the next main session at once, placed by the scheduler, which delivers them. A session the user ended
@@ -26,7 +28,11 @@ The hub keeps no prompt table: everything is derived from rows it already has.
   05-runner.md section 6.1 step 7 and 6.2 step 4), and prompts of one session are delivered strictly in event order. A
   prompt the guest refused (outbox audit item `session.prompt_refused`, 05-runner.md section 6.2 step 3) is consumed as
   well (it must never be delivered again, and the next one must not be taken for it). The first n prompts of a session
-  are therefore done when it has n transitions into `working` plus refusals.
+  are therefore done when it has n transitions into `working` plus refusals. A transition into `working` with the
+  reason `platform_prompt` was started by a prompt the platform wrote itself (a branch keeper notice, a continuation;
+  the device reports it so) and is not counted: before, such a notice made the hub take the next instruction of a
+  person as delivered, and the device dropped it. Neither is a transition with the reason `typed_prompt` (a turn of
+  text typed into the pane, KONZEPT E-52 and the window of E-56): it consumes no prompt of the queue.
 - **Withdrawal (KOR-46, ADR-083 section 3).** A prompt whose withdrawal is confirmed (`hub.prompt_withdrawal`
   `withdrawn_at`: at once for a session without a device, else when the device reported `session.prompt_withdrawn`)
   leaves the routing by its event ID: it never counts as delivered and the rest keep their order. The device reports
@@ -48,6 +54,7 @@ from uuid import UUID
 
 import psycopg
 
+from agent_hub.agents.store import acting_user
 from agent_hub.crypto.ids import uuid7
 from agent_hub.scheduler import load
 from agent_hub.sessions.derive import DEVICE_FAILED, STOPPED, STOPPING
@@ -65,7 +72,18 @@ RETRY_REASON = "capacity_exhausted"
 """The reason of the first transition (`requested`) of the hub's attempt after a refusal for lack of capacity."""
 MODEL_RETRY_REASON = "model_access_unavailable"
 """The reason of the first transition of the hub's attempt after the owner connected model access (ADR-079)."""
-RETRY_REASONS = (RETRY_REASON, MODEL_RETRY_REASON, DEVICE_FAILED)
+RECOVERY_REASON = "platform_recovery"
+"""The reason of the first transition of the hub's attempt after a failure the platform is responsible for
+(`agent_hub.sessions.recovery`, HOT-51)."""
+PLATFORM_TURN = "platform_prompt"
+"""The reason of a `working` transition a prompt of the platform started (a branch keeper notice or a continuation,
+`agent_runner.sessions.journal`): no prompt of a person was delivered with it, so it is not counted (module docstring,
+"Delivery")."""
+TYPED_TURN = "typed_prompt"
+"""The reason of a `working` transition that text typed straight into the session's pane started (KONZEPT E-52, the
+person's window of E-56, `agent_runner.sessions.journal`): no prompt of the queue was delivered with it."""
+UNCOUNTED_TURNS = (PLATFORM_TURN, TYPED_TURN)
+RETRY_REASONS = (RETRY_REASON, MODEL_RETRY_REASON, DEVICE_FAILED, RECOVERY_REASON)
 """First-transition reasons of a main session that takes over the undelivered prompts of the one before it, also when
 that one `failed`: the hub's attempts and the successor after a device failure (ADR-087 section 3)."""
 
@@ -127,12 +145,13 @@ def main_sessions(connection: Connection, task_ids: Sequence[UUID | str]) -> dic
     found: dict[str, list[Main]] = {str(task): [] for task in task_ids}
     for row in connection.execute(
         "SELECT s.task_id, s.id, s.created_at, (SELECT count(*) FROM hub.session_transition t"
-        " WHERE t.session_id = s.id AND t.state = 'working') + (SELECT count(*) FROM hub.audit a"
-        " WHERE a.session_id = s.id AND a.action = 'session.prompt_refused'), s.state,"
+        " WHERE t.session_id = s.id AND t.state = 'working' AND NOT COALESCE(t.reason = ANY(%s), false))"
+        " + (SELECT count(*) FROM hub.audit a WHERE a.session_id = s.id AND a.action = 'session.prompt_refused'),"
+        " s.state,"
         " COALESCE((SELECT t.reason FROM hub.session_transition t WHERE t.session_id = s.id AND t.seq = 1) = ANY(%s),"
         " false), s.redeliver_event_id"
         " FROM hub.session s WHERE s.task_id = ANY(%s) AND s.depth = 0 ORDER BY s.task_id, s.created_at, s.id",
-        (list(RETRY_REASONS), [UUID(str(task)) for task in task_ids]),
+        (list(UNCOUNTED_TURNS), list(RETRY_REASONS), [UUID(str(task)) for task in task_ids]),
     ):
         again = None if row[6] is None else str(row[6])
         found[str(row[0])].append(Main(str(row[1]), row[2], int(row[3]), row[4], bool(row[5]), again))
@@ -202,10 +221,11 @@ def withdrawing(connection: Connection, event_ids: Sequence[str]) -> set[str]:
     return {str(row[0]) for row in found}
 
 
-def first_author(pending: Sequence[Prompt]) -> UUID:
-    """The author of the first of the routed prompts (`task_prompts`) a new main session takes over: its
-    `triggered_by` (ADR-083 section 2)."""
-    return UUID(str(pending[0].author_id))
+def first_author(connection: Connection, pending: Sequence[Prompt]) -> UUID:
+    """The person of the first of the routed prompts (`task_prompts`) a new main session takes over: its
+    `triggered_by` (ADR-083 section 2) - the author, or the user of an agent author (ADR-082: an agent's prompt is its
+    user's; `triggered_by` always names a person)."""
+    return acting_user(connection, UUID(str(pending[0].author_id)))
 
 
 def device_pending(connection: Connection, device_id: UUID | str) -> list[str]:
@@ -293,5 +313,5 @@ def carry_over(connection: Connection, task: TaskRow, session_id: UUID | str, no
         created,
         actor=HUB,
         effects=effects,
-        triggered_by=first_author(ended.pending),
+        triggered_by=first_author(connection, ended.pending),
     )

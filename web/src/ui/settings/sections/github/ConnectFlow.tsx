@@ -37,6 +37,7 @@ import { useI18n } from '../../../i18n';
 import { useProfileDeviceNames } from '../../../screens/devices/labels';
 import { useAppEnv } from '../../../shell/context';
 import { useReason } from './reason';
+import '../../../../core/i18n/lazy/identities';
 
 type Phase =
   | { readonly kind: 'devices' }

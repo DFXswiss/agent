@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import os
 from collections.abc import Callable
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
@@ -16,6 +17,8 @@ from agent_runner.config import (
     NAMES,
     OPERATOR_GITHUB_ONE_USER,
     PREFIX,
+    REMOVED_CAPACITY_SETTINGS,
+    RETIRED_NAMES,
     Config,
     check_platform,
     environment,
@@ -53,11 +56,15 @@ def test_defaults(base: dict[str, str], runner_home: Path, root_key: str) -> Non
     assert cfg.home == runner_home
     assert cfg.hub_url == "http://127.0.0.1:9"
     assert cfg.platform_root_key == root_key
-    assert (cfg.vm_cpus, cfg.vm_memory_mib, cfg.vm_disk_gib) == (4, 8192, 20)
+    # one small size for every session VM; more need means more VMs (HOT-32)
+    # a VM keeps 5 GiB of its 20 free (about 4 GiB writable by its sessions) or takes no session (ADR-539)
+    assert (cfg.vm_cpus, cfg.vm_memory_mib, cfg.vm_disk_gib, cfg.vm_disk_free_min_mib) == (4, 8192, 20, 5120)
+    assert config_module.VM_DISK_FREE_MIN_MIB_DEFAULT == 5120
     assert cfg.pool_size == 1
     assert (cfg.ignored, cfg.test_pool_empty) == ((), False)
-    assert cfg.memory_reserve_mib == 32768
-    assert (cfg.sessions_per_vm, cfg.max_vms) == (16, 0)
+    assert cfg.memory_reserve_mib is None  # the host's base need on every device (plus a share per VM)
+    # no fixed number of sessions or VMs: the free resources decide (`vm.room`, ADR-075 addendum 2)
+    assert (cfg.vm_load_max_percent, cfg.retired) == (85, ())
     assert (cfg.session_idle_seconds, cfg.vm_idle_seconds) == (1800, 1800)
     assert cfg.textfile_dir is None
     assert cfg.model_catalog is None
@@ -70,6 +77,8 @@ def test_defaults(base: dict[str, str], runner_home: Path, root_key: str) -> Non
     assert cfg.anthropic_usage_url == "https://api.anthropic.com/api/oauth/usage"
     assert cfg.login_argv == DEFAULT_LOGIN_ARGV == ("claude", "setup-token")
     assert cfg.login_automation is False
+    # not enrolled: the operator's root in the guest VMs is off (ADR-465 addendum, fail closed)
+    assert (cfg.guest_operator_root, cfg.guest_operator_root_set) == (False, False)
     assert cfg.golden_template is None
     assert cfg.test_mode is True
     assert cfg.vm_prefix == ""
@@ -85,8 +94,11 @@ def test_default_home_expands_user(base: dict[str, str]) -> None:
 
 
 def test_every_name_is_listed_once() -> None:
-    assert len(NAMES) == len(set(NAMES)) == 61
+    assert len(NAMES) == len(set(NAMES)) == 66
+    assert not REMOVED_CAPACITY_SETTINGS & set(NAMES)
+    assert not set(RETIRED_NAMES) & set(NAMES)
     assert "VM_PREFIX" in NAMES
+    assert "GUEST_OPERATOR_ROOT" in NAMES  # ADR-465 addendum
     assert "TEST_MODE" in NAMES
     assert frozenset({"HUB_URL", "PLATFORM_ROOT_KEY"}) == HUB_NAMES
 
@@ -219,8 +231,8 @@ INTEGER_CASES = {
     "VM_MEMORY_MIB": (1024, 4_194_304),
     "VM_DISK_GIB": (5, 65_536),
     "MEMORY_RESERVE_MIB": (0, 4_194_304),
-    "SESSIONS_PER_VM": (0, 1_000_000),
-    "MAX_VMS": (0, 1_000_000),
+    "VM_LOAD_MAX_PERCENT": (10, 100),
+    "VM_DISK_FREE_MIN_MIB": (256, 1_048_576),
     "SESSION_IDLE_SECONDS": (60, 604_800),
     "VM_IDLE_SECONDS": (60, 604_800),
 }
@@ -536,6 +548,46 @@ def test_login_automation_invalid(value: str, base: dict[str, str]) -> None:
     refused(base, "LOGIN_AUTOMATION")
 
 
+@pytest.mark.parametrize(
+    ("kind", "value", "expected"),
+    [
+        # ADR-465 addendum: the operator's root only on platform devices by default; before enrollment it is off
+        (None, "", False),
+        ("org", "", False),
+        ("platform", "", True),
+        # an organisation's device admin switches it on explicitly; a platform device may switch it off
+        ("org", "on", True),
+        ("platform", "off", False),
+        (None, "on", True),
+    ],
+)
+def test_guest_operator_root(kind: str | None, value: str, expected: bool, base: dict[str, str]) -> None:
+    if value:
+        base["AGENT_RUNNER_GUEST_OPERATOR_ROOT"] = value
+    cfg = load(base, device_kind=kind)
+    assert (cfg.guest_operator_root, cfg.guest_operator_root_set) == (expected, value != "")
+
+
+@pytest.mark.parametrize("value", ["yes", "ON", "1", "true", "on "])
+def test_guest_operator_root_invalid(value: str, base: dict[str, str]) -> None:
+    base["AGENT_RUNNER_GUEST_OPERATOR_ROOT"] = value
+    refused(base, "GUEST_OPERATOR_ROOT")
+
+
+def test_environment_leaves_the_operator_root_default_to_the_device_kind(base: dict[str, str]) -> None:
+    """Like `LOGIN_AUTOMATION`: an unset value is not pinned, an explicit one is kept in both directions."""
+    env = environment(load(base))
+    assert "AGENT_RUNNER_GUEST_OPERATOR_ROOT" not in env
+    assert load(env, device_kind="platform").guest_operator_root is True
+    assert load(env, device_kind="org").guest_operator_root is False
+    for value, expected in (("off", False), ("on", True)):
+        base["AGENT_RUNNER_GUEST_OPERATOR_ROOT"] = value
+        pinned = environment(load(base))
+        assert pinned["AGENT_RUNNER_GUEST_OPERATOR_ROOT"] == value
+        assert load(pinned, device_kind="platform").guest_operator_root is expected
+        assert load(pinned, device_kind="org").guest_operator_root is expected
+
+
 def test_login_sandbox(base: dict[str, str]) -> None:
     """KOR-73, ADR-100 section 3: a login VM per login unless `process` is set; the environment keeps only `process`."""
     assert load(base).login_sandbox == "vm"
@@ -580,8 +632,8 @@ def test_environment_round_trip_everything(base: dict[str, str], tmp_path: Path,
             "AGENT_RUNNER_VM_MEMORY_MIB": "16384",
             "AGENT_RUNNER_VM_DISK_GIB": "40",
             "AGENT_RUNNER_MEMORY_RESERVE_MIB": "1024",
-            "AGENT_RUNNER_SESSIONS_PER_VM": "0",
-            "AGENT_RUNNER_MAX_VMS": "3",
+            "AGENT_RUNNER_VM_LOAD_MAX_PERCENT": "70",
+            "AGENT_RUNNER_VM_DISK_FREE_MIN_MIB": "8192",
             "AGENT_RUNNER_SESSION_IDLE_SECONDS": "600",
             "AGENT_RUNNER_VM_IDLE_SECONDS": "900",
             "AGENT_RUNNER_TEXTFILE_DIR": str(tmp_path / "tf"),
@@ -596,6 +648,7 @@ def test_environment_round_trip_everything(base: dict[str, str], tmp_path: Path,
             "AGENT_RUNNER_ANTHROPIC_USAGE_URL": "http://127.0.0.1:20054/usage",
             "AGENT_RUNNER_LOGIN_ARGV": '["login-double"]',
             "AGENT_RUNNER_LOGIN_AUTOMATION": "on",
+            "AGENT_RUNNER_GUEST_OPERATOR_ROOT": "on",
             "AGENT_RUNNER_VM_PREFIX": "wp-run01-",
             "AGENT_RUNNER_OPERATOR_GITHUB_TOKEN_FILE": str(tmp_path / "github.token"),
             "AGENT_RUNNER_OPERATOR_GITHUB_USERS": USER_A,
@@ -763,10 +816,12 @@ def test_operator_directory_checks(base: dict[str, str], operator_dir: Path, tmp
 
 def test_workvm_defaults_offer_no_work_vm(base: dict[str, str]) -> None:
     cfg = load(base)
-    assert (cfg.workvm_slots, cfg.workvm_slots_self, cfg.workvm_max_size) == (0, False, "large")
-    assert (cfg.workvm_idle_seconds, cfg.workvm_queue_seconds, cfg.workvm_pool_size) == (1800, 900, 1)
+    # ADR-059 addendum 4: no fixed number of work VMs; the free resources decide
+    assert (cfg.workvm_slots_self, cfg.workvm_max_size) == (False, "large")
+    assert cfg.cpu_load_max_percent is None  # the device's one admission: about 1-2 cores stay free
+    assert (cfg.workvm_idle_seconds, cfg.workvm_queue_seconds, cfg.workvm_pool_size) == (600, 900, 1)
+    assert cfg.workvm_keep_stopped_seconds == 86400  # ADR-059 addendum 4
     assert cfg.workvm_disk_quota_gib == 0
-    assert (cfg.workvm_max_per_task, cfg.workvm_max_per_org, cfg.workvm_max_per_owner) == (4, 16, 8)
     assert (cfg.workvm_ssh_port_base, cfg.workvm_template) == (47200, None)
     assert not any(name.startswith("AGENT_RUNNER_WORKVM_") for name in environment(cfg))
 
@@ -777,23 +832,27 @@ def test_workvm_settings_round_trip(base: dict[str, str], tmp_path: Path) -> Non
     base.update(
         {
             "AGENT_RUNNER_TEST_MODE": "1",
-            "AGENT_RUNNER_WORKVM_SLOTS": "3",
             "AGENT_RUNNER_WORKVM_SLOTS_SELF": "1",
             "AGENT_RUNNER_WORKVM_MAX_SIZE": "xlarge",
-            "AGENT_RUNNER_WORKVM_IDLE_SECONDS": "600",
+            "AGENT_RUNNER_WORKVM_IDLE_SECONDS": "900",
+            "AGENT_RUNNER_WORKVM_KEEP_STOPPED_SECONDS": "3600",
+            "AGENT_RUNNER_CPU_LOAD_MAX_PERCENT": "70",
             "AGENT_RUNNER_WORKVM_POOL_SIZE": "0",
             "AGENT_RUNNER_WORKVM_DISK_QUOTA_GIB": "500",
             "AGENT_RUNNER_WORKVM_TEMPLATE": str(template),
         }
     )
     cfg = load(base)
-    assert (cfg.workvm_slots, cfg.workvm_slots_self, cfg.workvm_max_size) == (3, True, "xlarge")
-    assert (cfg.workvm_idle_seconds, cfg.workvm_template, cfg.workvm_pool_size) == (600, template, 0)
-    assert cfg.workvm_disk_quota_gib == 500
+    assert (cfg.workvm_slots_self, cfg.workvm_max_size) == (True, "xlarge")
+    assert (cfg.workvm_idle_seconds, cfg.workvm_template, cfg.workvm_pool_size) == (900, template, 0)
+    assert (cfg.workvm_disk_quota_gib, cfg.workvm_keep_stopped_seconds) == (500, 3600)
+    assert cfg.cpu_load_max_percent == 70
     env = environment(cfg)
+    assert env["AGENT_RUNNER_WORKVM_KEEP_STOPPED_SECONDS"] == "3600"
     assert env["AGENT_RUNNER_WORKVM_SLOTS_SELF"] == "1"
-    assert env["AGENT_RUNNER_WORKVM_SLOTS"] == "3"
+    assert env["AGENT_RUNNER_CPU_LOAD_MAX_PERCENT"] == "70"
     assert load(env) == cfg
+    assert "AGENT_RUNNER_MEMORY_RESERVE_MIB" not in env  # empty: the rule of every device
 
 
 def test_workvm_settings_are_checked(base: dict[str, str]) -> None:
@@ -801,8 +860,29 @@ def test_workvm_settings_are_checked(base: dict[str, str]) -> None:
     production["AGENT_RUNNER_HUB_URL"] = "https://hub.example"
     refused({**production, "AGENT_RUNNER_WORKVM_SLOTS_SELF": "1"}, "WORKVM_SLOTS_SELF")
     refused({**base, "AGENT_RUNNER_WORKVM_MAX_SIZE": "huge"}, "WORKVM_MAX_SIZE")
-    refused({**base, "AGENT_RUNNER_WORKVM_SLOTS": "101"}, "WORKVM_SLOTS")
     refused({**base, "AGENT_RUNNER_WORKVM_POOL_SIZE": "17"}, "WORKVM_POOL_SIZE")
+    refused({**base, "AGENT_RUNNER_WORKVM_KEEP_STOPPED_SECONDS": "599"}, "WORKVM_KEEP_STOPPED_SECONDS")
+    refused({**base, "AGENT_RUNNER_CPU_LOAD_MAX_PERCENT": "9"}, "CPU_LOAD_MAX_PERCENT")
+
+
+def test_the_store_connections_are_a_setting_with_an_empty_default(base: dict[str, str]) -> None:
+    """HOT-40: empty = one per daemon task plus the sessions' share (`store.pool.store_size`)."""
+    assert load(base).store_connections is None
+    cfg = load({**base, "AGENT_RUNNER_STORE_CONNECTIONS": "120"})
+    assert cfg.store_connections == 120
+    assert environment(cfg)["AGENT_RUNNER_STORE_CONNECTIONS"] == "120"
+    refused({**base, "AGENT_RUNNER_STORE_CONNECTIONS": "7"}, "STORE_CONNECTIONS")
+    refused({**base, "AGENT_RUNNER_STORE_CONNECTIONS": "1001"}, "STORE_CONNECTIONS")
+
+
+@pytest.mark.parametrize("name", sorted(REMOVED_CAPACITY_SETTINGS))
+def test_old_fixed_limits_are_ignored_not_refused(base: dict[str, str], name: str) -> None:
+    """ADR-075 addendum 2: a fixed capacity limit of an older runner.env - with any value - is ignored (no
+    `config_invalid`), named in `retired` for the one line in the log, and never written back."""
+    cfg = load({**base, PREFIX + name: "garbage"})
+    assert cfg.retired == (name,)
+    assert PREFIX + name not in environment(cfg)
+    assert cfg == replace(load(base), retired=(name,))
 
 
 # -- platform browser (KOR-44, ADR-085) ----------------------------------------------------------------------------

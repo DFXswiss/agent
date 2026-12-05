@@ -11,12 +11,17 @@ measure only). The token is created on the device and never printed here.
   user's agent or a device the verified logs entitle to the user's `CK`, signature, the user's `CK` of the record's
   epoch, a body of `contracts/credentials/claude_subscription.json`). Per subscription: `name` (the primary one is
   `own sessions`), `note`, the `email` it signed in with, `status` (`logged_in`, `not_logged_in`: no token;
-  `relogin`: the measuring device could not renew it, KOR-71; `not_readable`: the usage endpoint refused the token,
-  with `since`; `unverifiable` with its code), `use`, `login` (the kind: `oauth_login`, `setup_token`, `login_token`),
-  `expires_at` of the access token, `plan` (`type`, `tier`) when the login reported it, the last reading
+  `relogin`: the measuring device could not renew it, KOR-71; never "not readable" (SUB-NEED): with the hub's `need`
+  `login_needed`, `check_needed` (a check for humans) or `renewing` (the platform logs it in itself), with `need`
+  `{cause, blocker}` and `since`; a refused token without a need (an older hub) is `login_needed` since the refusal;
+  `unverifiable` with its code), `use`, `login` (the kind: `oauth_login`, `setup_token`, `login_token`),
+  `expires_at` of the access token, `plan` (`type`, `tier`) when the login reported it, for the primary record its
+  own sealed name as `record_name` when it has one (`name` stays `own sessions`), the last reading
   (`week_percent`, `week_resets_at`, `window_percent`, `window_resets_at`, `measured_at`, `device_id`) and, for a
-  further subscription that is not logged in, must log in again or is not readable, `next` with the command that
-  logs it in.
+  further subscription that is not logged in or needs a login or a check, `next` with the command that logs it in.
+  An own subscription whose account is already a subscription of one of the user's organizations (the hub's
+  `duplicate`, HOT-39, ADR-081 section 8) carries `duplicate: true` and as `next` the command that removes it; the
+  selection skips it meanwhile.
 - `subscriptions add --name [--note] [--automatic [--email]]`: a new record ID and `claude.login` with
   `subscription_id`, `name`, `note` (and `email`) to a device that announced the feature `subscriptions` (online
   first; `no_device` with `reason: device_outdated` when only older devices are there); the answer is the
@@ -35,13 +40,29 @@ measure only). The token is created on the device and never printed here.
   for the hub (which tells the devices of those organizations); `--measure` switches every use off. `--pool` counts
   only for a user with the platform role `operator` (the organizations of the root-signed platform log). Every write
   of `rename`, `note`, `logout` and `use` sends the mirror of the use it sealed.
+- A record that does not verify is listed `unverifiable` with its code and nothing of its body (no name, no use): it
+  is never usable and never offered to a session (ADR-082 section 9.14). When its newest version was written by an
+  agent of the user that its successor replaced (`author_not_writer`, `resign.Resigner.hint`), `next` names what
+  re-signs it (`resign.REPAIR`, the rotation of `CK`); a foreign or revoked author gets no such step. Writes that open
+  the current version first (`rename`, `note`, `use`, `logout`, `mailbox`) stay strict.
+- `resign_replaced` (after every rotation of `CK`, `credkey`): every further subscription whose newest version a
+  replaced agent of the user wrote is opened with the re-signer's rule (`agent_platform.resign`: an agent replaced by
+  its successor in the user's own chain, for what it signed before it was replaced) and sealed again by the actor like
+  `rename` (version + 1, the use and its mirror unchanged); one that verifies is not written, one that does not open
+  that way stays as it is.
 - `subscriptions remove --id`: `DELETE /v1/subscriptions/{id}` (`404` counts as done).
 - `subscriptions usage [--period five_hour|week|range] [--since] [--until]` (ADR-103): `GET
   /v1/me/subscriptions/usage` - per subscription the span, the measured window, the total (own subscriptions only) and
   per person requests, tokens (input, output, cache read, cache write), sessions, `token_share` and
   `estimated_percent` (an estimate, `estimate` says why); `you` marks the caller. Own subscriptions carry `name` and
   `email` as `list` shows them; another owner's subscription is named by `owner_id` and lists only the caller's row.
-  `dfx_access` names the command with the consumption per person through DFX access (`billing`, ADR-083).
+  `dfx_access` names the command with the consumption per person through DFX access (`billing`, ADR-083). Per person
+  `by_session` (ADR-103 section 5): every session with its task, first and last use, requests and tokens, and the
+  task's `title` where the user reads its workgroup (`readable`; opened like `task list`), else null; `--session` and
+  `--task` keep only the use of that session or of that task's sessions (the figures stay those of the whole span).
+- `session_served` (ADR-103 section 5, for `session show` and `task usage`): the subscriptions that served a session,
+  each named as the user may read it (`OwnNames`: an own record as `list` names it, another person's by `owner_id`),
+  `now` the one in use now or `none` beside the session's `access`, and `unattributed_tokens`.
 
 Side by side, with an own mailbox and registration (KOR-73, ADR-100; rule E-33), only with a device that announced
 `subscriptions.parallel` (else `no_device`, `reason: device_outdated`); every `claude.login` to such a device names its
@@ -101,6 +122,9 @@ from agent_platform.devicereq import (
 from agent_platform.errors import PlatformError
 from agent_platform.eventio import rows_of, uuid_argument
 from agent_platform.hub import segment
+from agent_platform.orgs import find_org
+from agent_platform.resign import Resigner, left
+from agent_platform.sessions import metas
 from agent_runner.crypto.credential import new_header, open_credential, seal_credential, verify_credential
 from agent_runner.crypto.encoding import body_json, format_time, parse_json
 from agent_runner.crypto.errors import CryptoError
@@ -112,6 +136,8 @@ CONCURRENT = frozenset({"version_conflict", "epoch_stale"})
 REVOKE_AT = "https://claude.ai/settings"
 PRIMARY_NAME = "own sessions"
 DEFAULT_WAIT_S = 30
+IMAP_PORT = 993
+"""The IMAP port of an own mailbox when none is named (IMAP over TLS)."""
 TOKEN_RE = re.compile(r"^[!-~]{1,4096}$")
 EMAIL_RE = re.compile(r"^[!-?A-~]{1,64}@[A-Za-z0-9-]{1,63}(\.[A-Za-z0-9-]{1,63}){0,8}$")
 UUID_RE = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$")
@@ -231,19 +257,30 @@ def fetch(account: Account, record_id: str) -> dict[str, Any] | None:
         raise
 
 
-def _author_key(account: Account, author: object) -> bytes:
+def _author_key(account: Account, header: dict[str, Any], resigner: Resigner | None) -> bytes:
+    """The key of the user, the actor or an entitled device; with `resigner` also of a replaced agent of the user
+    within its history (`agent_platform.resign`); `author_not_writer` otherwise."""
+    author = header.get("author")
     if isinstance(author, str) and author in (account.user_id, account.actor):
         return account.key_of(author)
     found = device_keys(account, author) if isinstance(author, str) else None
-    if found is None:
+    if found is not None:
+        return found[1]
+    key = None if resigner is None else resigner.key(author, header.get("ts"))
+    if key is None:
         raise Unverifiable("author_not_writer")
-    return found[1]
+    return key
 
 
 def open_own(
-    account: Account, record_id: str, answer: dict[str, Any], keys: dict[int, bytes]
+    account: Account,
+    record_id: str,
+    answer: dict[str, Any],
+    keys: dict[int, bytes],
+    resigner: Resigner | None = None,
 ) -> tuple[dict[str, Any], dict[str, Any]]:
-    """The checked header and body of an own subscription record (module docstring); `Unverifiable` otherwise."""
+    """The checked header and body of an own subscription record (module docstring); `Unverifiable` otherwise. Only
+    the re-seal after a rotation (`resign_replaced`) passes `resigner`."""
     record = answer.get("record")
     header = record.get("header") if isinstance(record, dict) else None
     if (
@@ -252,7 +289,7 @@ def open_own(
         or (header.get("id"), header.get("owner"), header.get("kind")) != (record_id, account.user_id, KIND)
     ):
         raise Unverifiable("header_invalid")
-    key = _author_key(account, header.get("author"))
+    key = _author_key(account, header, resigner)
     try:
         checked = verify_credential(record, key)
         ck = keys.get(int(str(checked["epoch"])))
@@ -294,7 +331,7 @@ def _plan(body: dict[str, Any]) -> dict[str, Any] | None:
     return {"type": body.get("subscription_type"), "tier": body.get("rate_limit_tier")}
 
 
-def _entry(account: Account, meta: dict[str, Any], keys: dict[int, bytes]) -> dict[str, Any] | None:
+def _entry(account: Account, meta: dict[str, Any], keys: dict[int, bytes], resigner: Resigner) -> dict[str, Any] | None:
     answer = fetch(account, meta["id"])
     if answer is None:
         return None
@@ -302,14 +339,20 @@ def _entry(account: Account, meta: dict[str, Any], keys: dict[int, bytes]) -> di
     try:
         _header, body = open_own(account, meta["id"], answer, keys)
     except Unverifiable as error:
-        return {**entry, "status": "unverifiable", "code": error.code}
-    reading = meta.get("reading")
-    if "token" not in body:
+        # never usable, never offered to a session (ADR-082 section 9.14): no name, no use; the rotation of `CK` as
+        # `next` only when it re-signs this record (a replaced agent of the user wrote it)
+        hint = resigner.hint(answer.get("record")) if error.code == "author_not_writer" else {}
+        return {**entry, "status": "unverifiable", "code": error.code, **hint}
+    reading, need = meta.get("reading"), meta.get("need")
+    unreadable = isinstance(reading, dict) and reading.get("unreadable") is True
+    if isinstance(need, dict):
+        # what is to be done (SUB-NEED), never "not readable"
+        blocker = need.get("blocker")
+        status = "renewing" if blocker is None else "check_needed" if blocker == "human_check" else "login_needed"
+    elif "token" not in body:
         status = "relogin" if body.get("relogin") == RELOGIN else "not_logged_in"
-    elif isinstance(reading, dict) and reading.get("unreadable") is True:
-        status = "not_readable"
     else:
-        status = "logged_in"
+        status = "login_needed" if unreadable else "logged_in"
     entry.update(
         name=PRIMARY_NAME if meta["primary"] else body.get("name"),
         note=body.get("note"),
@@ -321,9 +364,18 @@ def _entry(account: Account, meta: dict[str, Any], keys: dict[int, bytes]) -> di
         plan=_plan(body),
         mailbox=body["mailbox"]["email"] if "mailbox" in body else None,
     )
-    if status != "logged_in" and not meta["primary"]:
+    if meta["primary"] and isinstance(body.get("name"), str):
+        # the primary record's own name, by which a token file named like it is that subscription (as on the page)
+        entry["record_name"] = body["name"]
+    if status not in ("logged_in", "renewing") and not meta["primary"]:
         entry["next"] = f"agent-platform subscriptions login --id {meta['id']}"
-    if status == "not_readable":
+    if meta.get("duplicate") is True:
+        # HOT-39: the account is already a subscription of one of the user's organizations; the selection skips it
+        entry.update(duplicate=True, next=f"agent-platform subscriptions remove --id {meta['id']}")
+    if isinstance(need, dict):
+        entry.update(need={"cause": need.get("cause"), "blocker": need.get("blocker")}, since=need.get("since"))
+    elif unreadable and status == "login_needed":
+        # an older hub names no need: since the refusal
         entry["since"] = reading["fetched_at"] if isinstance(reading, dict) else None
     return entry
 
@@ -332,7 +384,8 @@ def overview(account: Account) -> dict[str, Any]:
     """`subscriptions list` (module docstring), most room first (unknown last)."""
     found = listed(account)
     keys = account.cred_keys() if found else {}
-    entries = [entry for meta in found if (entry := _entry(account, meta, keys)) is not None]
+    resigner = Resigner(account)  # reads the logs only for a record a former author wrote
+    entries = [entry for meta in found if (entry := _entry(account, meta, keys, resigner)) is not None]
     entries.sort(key=lambda item: (item.get("week_percent") is None, item.get("week_percent") or 0.0, item["id"]))
     return {"subscriptions": entries}
 
@@ -433,7 +486,7 @@ def _account(value: object) -> dict[str, Any]:
 def _mailbox_body(value: object) -> dict[str, Any]:
     if not isinstance(value, dict):
         raise PlatformError("invalid_argument", reason="mailbox")
-    body = {"imap_port": 993, **value}
+    body = {"imap_port": IMAP_PORT, **value}
     if not valid_mailbox(body):
         raise PlatformError("invalid_argument", reason="mailbox")
     return body
@@ -571,7 +624,7 @@ def _mailbox_option(args: Any, context: Context) -> dict[str, Any] | None:
         raise PlatformError("invalid_argument", reason="mailbox")
     return {
         "imap_host": args.mailbox_host.strip(),
-        "imap_port": args.mailbox_port,
+        "imap_port": IMAP_PORT if args.mailbox_port is None else args.mailbox_port,
         "imap_user": args.mailbox_user.strip(),
         "imap_password": context.read_stdin().removesuffix("\n"),
         "email": args.mailbox_email.strip(),
@@ -736,8 +789,20 @@ def check(account: Account, args: Any, _context: Context) -> dict[str, Any]:
 
 
 def mailbox(account: Account, args: Any, context: Context) -> dict[str, Any]:
-    """Set, remove or check the own mailbox of a further subscription (ADR-100 sections 1 and 7)."""
+    """Set, remove or check the own mailbox of a further subscription (ADR-100 sections 1 and 7), or take it over
+    from the KAS account (`--from-kas`, `agent_platform.kas_mailbox`)."""
     _wait_option(args)
+    if args.from_kas:
+        given = (args.mailbox_host, args.mailbox_port, args.mailbox_user, args.mailbox_email)
+        if args.clear or args.check or args.mailbox_password_stdin or any(value is not None for value in given):
+            raise PlatformError("invalid_argument", reason="kas_target")
+        from agent_platform import kas_mailbox  # noqa: PLC0415 - kas_mailbox builds on this module
+
+        return kas_mailbox.from_kas(account, args, context)
+    if args.all_missing or args.dry_run:
+        raise PlatformError("invalid_argument", reason="kas_target")
+    if args.id is None:
+        raise PlatformError("invalid_argument", reason="mailbox")
     found = _mailbox_option(args, context)
     if args.check:
         if args.clear or found is not None:
@@ -762,8 +827,9 @@ def mailbox(account: Account, args: Any, context: Context) -> dict[str, Any]:
 # --- changes by the owner ---
 
 
-def change(account: Account, record_id: str, edit: Any) -> dict[str, Any]:
-    """Open the own further subscription, apply `edit(body)` and seal it again (module docstring); its version."""
+def change(account: Account, record_id: str, edit: Any, resigner: Resigner | None = None) -> dict[str, Any]:
+    """Open the own further subscription, apply `edit(body)` and seal it again (module docstring); its version. With
+    `resigner` (only `resign_replaced`) a record of a replaced agent of the user opens as well."""
     for _attempt in range(2):
         answer = fetch(account, record_id)
         if answer is None:
@@ -772,7 +838,7 @@ def change(account: Account, record_id: str, edit: Any) -> dict[str, Any]:
             raise PlatformError("invalid_argument", reason="primary")
         keys = account.cred_keys()
         try:
-            header, body = open_own(account, record_id, answer, keys)
+            header, body = open_own(account, record_id, answer, keys, resigner)
         except Unverifiable as error:
             raise unverified(error.code) from None
         edit(body)
@@ -832,6 +898,43 @@ def use(account: Account, args: Any, _context: Context) -> dict[str, Any]:
     return {**result, "use": wanted}
 
 
+def _resign(account: Account, record_id: str, resigner: Resigner) -> bool:
+    """Re-sign one further subscription a replaced agent of the user wrote last (module docstring, `resign_replaced`):
+    False when it verifies as it is (nothing written), `PlatformError` when it does not open that way."""
+    answer = fetch(account, record_id)
+    if answer is None:
+        raise PlatformError("not_found")
+    try:
+        open_own(account, record_id, answer, account.cred_keys())
+    except Unverifiable as error:
+        if error.code != "author_not_writer":
+            raise unverified(error.code) from None
+    else:
+        return False
+    change(account, record_id, lambda _body: None, resigner)
+    return True
+
+
+def resign_replaced(account: Account, resigner: Resigner) -> int:
+    """After a rotation of `CK` (`credkey`): every further subscription whose newest version an agent of `resigner`
+    wrote is sealed again by the actor (ADR-082 section 9.14); the count. A record that does not open that way or is
+    gone is left as it is (`resign.left`); a refusal of the hub fails the step, which runs again - raised once every
+    other record was tried."""
+    done = 0
+    failure: PlatformError | None = None
+    for meta in listed(account):
+        if meta["primary"]:
+            continue  # re-signed by the rotation itself
+        try:
+            done += _resign(account, meta["id"], resigner)
+        except PlatformError as error:
+            if not left(error):
+                failure = failure or error
+    if failure is not None:
+        raise failure
+    return done
+
+
 def remove(account: Account, args: Any, _context: Context) -> dict[str, Any]:
     record_id = uuid_argument(args.id)
     try:
@@ -849,6 +952,90 @@ def _list(account: Account, _args: Any, _context: Context) -> dict[str, Any]:
 # --- who used how much (ADR-103) ---
 
 
+class OwnNames:
+    """The user's own records as `list` names them, opened once and only when an own record is named."""
+
+    def __init__(self, account: Account) -> None:
+        self.account = account
+        self.found: dict[str, dict[str, Any]] | None = None
+
+    def get(self, record_id: str) -> dict[str, Any]:
+        if self.found is None:
+            self.found = {item["id"]: item for item in overview(self.account)["subscriptions"]}
+        return self.found.get(record_id, {})
+
+    def named(self, entry: dict[str, Any]) -> dict[str, Any]:
+        """`entry` (a record's `subscription_id` and `owner_id`) with `own` and the `name` the user may read: an own
+        record's name as `list` shows it (one that does not verify with its `status` and `code`), another person's
+        record none (its owner names it)."""
+        own = entry["owner_id"] == self.account.user_id
+        found = self.get(entry["subscription_id"]) if own else {}
+        shown = {**entry, "own": own, "name": found.get("name")}
+        if found.get("status") == "unverifiable":
+            shown.update({key: found[key] for key in ("status", "code") if key in found})
+        return shown
+
+
+SERVED_TEXTS = ("subscription_id", "owner_id", "first_at", "last_at")
+FIGURES = ("requests", "input_tokens", "output_tokens", "cache_read_tokens", "cache_write_tokens", "tokens")
+
+
+def _count(value: object) -> bool:
+    return isinstance(value, int) and not isinstance(value, bool) and value >= 0
+
+
+def _figures_valid(item: dict[str, Any]) -> bool:
+    """The requests and token counts of a row: non-negative integers; its times in the API form."""
+    return all(_count(item.get(name)) for name in FIGURES) and all(
+        isinstance(item.get(name), str) and TIME_RE.fullmatch(item[name]) for name in ("first_at", "last_at")
+    )
+
+
+def _served_entry_valid(item: object) -> bool:
+    share = item.get("token_share") if isinstance(item, dict) else None
+    return (
+        isinstance(item, dict)
+        and all(isinstance(item.get(k), str) for k in SERVED_TEXTS)
+        and isinstance(item.get("primary"), bool)
+        and _figures_valid(item)
+        and isinstance(share, (int, float))
+        and not isinstance(share, bool)
+        and 0 <= share <= 1
+    )
+
+
+def _served_valid(block: dict[str, Any]) -> bool:
+    """`subscriptions` of a session as `contracts/api/objects.json` `session_subscriptions` describes it."""
+    current, entries = block.get("current"), block.get("served")
+    return (
+        isinstance(entries, list)
+        and all(_served_entry_valid(item) for item in entries)
+        and (current is None or (isinstance(current, dict) and isinstance(current.get("subscription_id"), str)))
+        and (current is None or isinstance(current.get("owner_id"), str))
+        and (current is None or isinstance(current.get("primary"), bool))
+        and (block.get("access") is None or isinstance(block.get("access"), str))
+        and _count(block.get("unattributed_tokens"))
+    )
+
+
+def session_served(block: object, names: OwnNames) -> dict[str, Any] | None:
+    """The hub's `subscriptions` of a session (ADR-103 section 5) as the tool shows it: every subscription that served
+    it named (`OwnNames.named`), `now` the one in use now or `none` beside the session's `access` (an API key, the
+    platform), and the tokens no subscription holds. None from an older hub that sends none; a malformed one is
+    `response_invalid`."""
+    if block is None:
+        return None
+    if not isinstance(block, dict) or not _served_valid(block):
+        raise unverified("response_invalid")
+    current = block.get("current")
+    return {
+        "access": block.get("access"),
+        "now": "none" if current is None else names.named(current),
+        "served": [names.named(item) for item in block["served"]],
+        "unattributed_tokens": block.get("unattributed_tokens"),
+    }
+
+
 def _usage_entry(item: object) -> dict[str, Any]:
     texts = ("subscription_id", "owner_id", "since", "until")
     if (
@@ -858,6 +1045,7 @@ def _usage_entry(item: object) -> dict[str, Any]:
         or not isinstance(item.get("primary"), bool)
         or not isinstance(item.get("people"), list)
         or not all(isinstance(person, dict) and isinstance(person.get("user_id"), str) for person in item["people"])
+        or not all(_by_session_valid(person.get("by_session", [])) for person in item["people"])
         or not (item.get("measured") is None or isinstance(item.get("measured"), dict))
         or not (item.get("total") is None or isinstance(item.get("total"), dict))
     ):
@@ -865,8 +1053,48 @@ def _usage_entry(item: object) -> dict[str, Any]:
     return item
 
 
-def usage_overview(account: Account, period: str, since: str | None, until: str | None) -> dict[str, Any]:
-    """`subscriptions usage` (module docstring): the hub's figures, each own subscription named as in `list`."""
+def _by_session_valid(rows: object) -> bool:
+    """`by_session` of a person as `contracts/api/subscriptions-usage.response.json` `session_use` describes it."""
+    return isinstance(rows, list) and all(
+        isinstance(row, dict)
+        and isinstance(row.get("session_id"), str)
+        and (row.get("task_id") is None or isinstance(row.get("task_id"), str))
+        and (row.get("wg_id") is None or isinstance(row.get("wg_id"), str))
+        and (row.get("org_id") is None or isinstance(row.get("org_id"), str))
+        and isinstance(row.get("readable"), bool)
+        and _figures_valid(row)
+        for row in rows
+    )
+
+
+def _titles(account: Account, entries: list[dict[str, Any]]) -> dict[str, str | None]:
+    """The titles of the tasks of `by_session` rows the user reads (`readable` with its `wg_id`), opened and verified
+    like `task list` (`sessions.metas`), one read per workgroup."""
+    wgs = {
+        row["wg_id"]
+        for entry in entries
+        for person in entry["people"]
+        for row in person.get("by_session", [])
+        if row["readable"] and row["wg_id"] is not None
+    }
+    found: dict[str, str | None] = {}
+    for wg in sorted(wgs):
+        found.update({task: title for task, (title, _owner) in metas(account, find_org(account, wg), wg).items()})
+    return found
+
+
+def usage_overview(
+    account: Account,
+    period: str,
+    since: str | None,
+    until: str | None,
+    *,
+    session: str | None = None,
+    task: str | None = None,
+) -> dict[str, Any]:
+    """`subscriptions usage` (module docstring): the hub's figures, each own subscription named as in `list` (one
+    that does not verify with its `status`, `code` and `next` from `list`), and per person the sessions with the
+    title of every task the user reads."""
     if period not in USAGE_PERIODS or (period != "range" and (since or until)) or (period == "range" and not since):
         raise PlatformError("invalid_argument", reason="period")
     query = {"period": period}
@@ -875,16 +1103,32 @@ def usage_overview(account: Account, period: str, since: str | None, until: str 
             if not TIME_RE.fullmatch(value):
                 raise PlatformError("invalid_argument", reason=name)
             query[name] = value
+    for name, value in (("session", session), ("task", task)):
+        if value is not None:
+            query[name] = uuid_argument(value)
     answer = account.call("GET", f"/v1/me/subscriptions/usage?{urlencode(query)}")
     entries = [_usage_entry(item) for item in rows_of(answer, "subscriptions")]
-    names: dict[str, dict[str, Any]] = {}
-    if any(entry["own"] for entry in entries):
-        names = {item["id"]: item for item in overview(account)["subscriptions"]}
+    names = OwnNames(account)
+    titles = _titles(account, entries)
     found = []
     for entry in entries:
-        named = names.get(entry["subscription_id"], {})
-        people = [{**person, "you": person["user_id"] == account.user_id} for person in entry["people"]]
-        found.append({**entry, "name": named.get("name"), "email": named.get("email"), "people": people})
+        named = names.get(entry["subscription_id"]) if entry["own"] else {}
+        people = [
+            {
+                **person,
+                "you": person["user_id"] == account.user_id,
+                "by_session": [
+                    {**row, "title": titles.get(row["task_id"]) if row["readable"] else None}
+                    for row in person.get("by_session", [])
+                ],
+            }
+            for person in entry["people"]
+        ]
+        row: dict[str, Any] = {**entry, "name": named.get("name"), "email": named.get("email"), "people": people}
+        if named.get("status") == "unverifiable":
+            # a record that does not verify says so here too, with its code and repair (ADR-082 section 9.14)
+            row.update({key: named[key] for key in ("status", "code", "next") if key in named})
+        found.append(row)
     result: dict[str, Any] = {
         "period": period,
         "subscriptions": found,
@@ -898,7 +1142,7 @@ def usage_overview(account: Account, period: str, since: str | None, until: str 
 
 
 def _usage(account: Account, args: Any, _context: Context) -> dict[str, Any]:
-    return usage_overview(account, args.period, args.since, args.until)
+    return usage_overview(account, args.period, args.since, args.until, session=args.session, task=args.task)
 
 
 def _login_options(sub: Any) -> None:
@@ -915,7 +1159,7 @@ def _login_options(sub: Any) -> None:
 
 def _mailbox_options(sub: Any) -> None:
     sub.add_argument("--mailbox-host", help="the subscription's own mailbox: IMAP host")
-    sub.add_argument("--mailbox-port", type=int, default=993, help="IMAP port (default 993)")
+    sub.add_argument("--mailbox-port", type=int, help=f"IMAP port (default {IMAP_PORT})")
     sub.add_argument("--mailbox-user", help="IMAP user")
     sub.add_argument("--mailbox-email", help="the mailbox's own address")
     sub.add_argument("--mailbox-password-stdin", action="store_true", help="read the IMAP password from stdin")
@@ -927,14 +1171,46 @@ def _register_usage(tree: Tree, group: Any) -> None:
         group,
         "usage",
         _usage,
-        "who used how much of which subscription: tokens, sessions and the estimated share of the quota per person",
+        "who used how much of which subscription: tokens, sessions and the estimated share of the quota per person,"
+        " and per person each session",
         example="agent-platform subscriptions usage --period week",
-        words="verbrauch kollegen wer wieviel tokens guthaben anteil geschätzt fenster woche zeitraum person"
-        " usage colleagues who how much tokens share estimated window week period person",
+        words="verbrauch kollegen wer wieviel tokens guthaben anteil geschätzt fenster woche zeitraum person sitzung"
+        " usage colleagues who how much tokens share estimated window week period person session",
+        then="agent-platform session show --session <session_id>",
     )
     sub.add_argument("--period", default="five_hour", help="five_hour (default), week or range")
     sub.add_argument("--since", help="with --period range: start (2026-11-01T00:00:00.000Z)")
     sub.add_argument("--until", help="with --period range: end (default now)")
+    sub.add_argument("--session", help="only the use of this session")
+    sub.add_argument("--task", help="only the use of this task's sessions")
+
+
+def _register_mailbox(tree: Tree, group: Any) -> None:
+    """`subscriptions mailbox` (ADR-100 sections 1 and 7; `--from-kas`: `agent_platform.kas_mailbox`)."""
+    sub = tree.command(
+        group,
+        "mailbox",
+        mailbox,
+        "set or remove the own mailbox of a subscription (password on stdin), or take it over from the KAS account",
+        writes=True,
+        example="printf '%s' \"$PASSWORD\" | agent-platform subscriptions mailbox --id <subscription_id> "
+        "--mailbox-host imap.example.com --mailbox-user me --mailbox-email me@example.com --mailbox-password-stdin",
+        words="postfach eigenes abo imap passwort kas all-inkl übernehmen mailbox own subscription password take over",
+        then="agent-platform subscriptions mailbox --from-kas --all-missing --dry-run",
+    )
+    sub.add_argument("--id", help="the subscription (with --from-kas: instead of --all-missing)")
+    _mailbox_options(sub)
+    sub.add_argument("--clear", action="store_true", help="remove the own mailbox (the single mailbox is used again)")
+    sub.add_argument("--check", action="store_true", help="let a platform device sign in to the own mailbox")
+    sub.add_argument(
+        "--from-kas",
+        action="store_true",
+        help="take the mailbox over from the stored KAS account: REPLACES the mail account's password at the provider",
+    )
+    sub.add_argument("--all-missing", action="store_true", help="with --from-kas: every subscription without one")
+    sub.add_argument("--dry-run", action="store_true", help="with --from-kas: only list what would change")
+    sub.add_argument("--device", help="the platform device of the check (default: an online one that can do it)")
+    sub.add_argument("--wait", type=int, default=DEFAULT_WAIT_S, help="seconds to wait for the check (0-600)")
 
 
 def register(tree: Tree) -> None:
@@ -999,22 +1275,7 @@ def register(tree: Tree) -> None:
     sub.add_argument("--click", help="X,Y: a person's click into the picture (fractions of width and height)")
     sub.add_argument("--relay", action="store_true", help="give the automation up: continue with link and code")
     sub.add_argument("--wait", type=int, default=10, help="seconds to wait for the next picture after a click")
-    sub = tree.command(
-        group,
-        "mailbox",
-        mailbox,
-        "set or remove the own mailbox of a subscription (password on stdin)",
-        writes=True,
-        example="printf '%s' \"$PASSWORD\" | agent-platform subscriptions mailbox --id <subscription_id> "
-        "--mailbox-host imap.example.com --mailbox-user me --mailbox-email me@example.com --mailbox-password-stdin",
-        words="postfach eigenes abo imap passwort mailbox own subscription password",
-    )
-    sub.add_argument("--id", required=True)
-    _mailbox_options(sub)
-    sub.add_argument("--clear", action="store_true", help="remove the own mailbox (the single mailbox is used again)")
-    sub.add_argument("--check", action="store_true", help="let a platform device sign in to the own mailbox")
-    sub.add_argument("--device", help="the platform device of --check (default: an online one that can do it)")
-    sub.add_argument("--wait", type=int, default=DEFAULT_WAIT_S, help="seconds to wait for the check (0-600)")
+    _register_mailbox(tree, group)
     sub = tree.command(
         group,
         "login",
@@ -1064,14 +1325,14 @@ def register(tree: Tree) -> None:
         group,
         "use",
         use,
-        "which sessions may use a subscription: --measure (only measured), the operator pool or organizations",
+        "which sessions may use a subscription: --measure (only measured), the shared pool of DFX or organizations",
         writes=True,
         example="agent-platform subscriptions use --id <subscription_id> --org <org_id>",
         words="verwendung freigeben nutzen messen organisation pool use share measure organization",
     )
     sub.add_argument("--id", required=True)
     sub.add_argument("--measure", action="store_true", help="only measure it (the default of a new subscription)")
-    sub.add_argument("--pool", action="store_true", help="the operator's pool (platform role operator only)")
+    sub.add_argument("--pool", action="store_true", help="the shared pool of DFX (platform role `operator` only)")
     sub.add_argument("--org", action="append", help="an organization whose sessions may use it (repeatable)")
     sub = tree.command(
         group,

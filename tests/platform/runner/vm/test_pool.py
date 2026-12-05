@@ -8,11 +8,13 @@ Lima parameter. The store is a real PostgreSQL database.
 from __future__ import annotations
 
 import asyncio
+import dataclasses
 import json
 import os
 import stat
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
@@ -38,15 +40,20 @@ def test_format_time_and_settings_from_config() -> None:
 
     class Config:
         vm_cpus, vm_memory_mib, vm_disk_gib, memory_reserve_mib, vm_idle_seconds = 2, 4096, 30, 1024, 60
-        sessions_per_vm, max_vms = 0, 7
         pool_size = POOL_SIZE  # `Config.pool_size`: fixed, no setting (ADR-009 addendum)
+        guest_operator_root = True  # ADR-465 addendum
 
     settings = VmSettings.from_config(Config())  # type: ignore[arg-type]
     assert settings == VmSettings(
-        cpus=2, memory_mib=4096, disk_gib=30, memory_reserve_mib=1024, vm_idle_seconds=60,
-        sessions_per_vm=0, max_vms=7,
+        cpus=2, memory_mib=4096, disk_gib=30, memory_reserve_mib=1024, vm_idle_seconds=60, operator_root=True,
     )  # fmt: skip
+    # without the device saying on, the guests get the restricted rule
+    assert SETTINGS.operator_root is False
     assert settings.pool_size == POOL_SIZE == 1
+
+    # a VM of another size than a new one (HOT-32: it keeps its sessions and takes no new one)
+    assert SETTINGS.current_size(SimpleNamespace(cpus=4, memory_mib=8192))  # type: ignore[arg-type]
+    assert not SETTINGS.current_size(SimpleNamespace(cpus=8, memory_mib=16384))  # type: ignore[arg-type]
 
 
 def test_selftest_provisioning_is_a_valid_yq_append() -> None:
@@ -330,7 +337,7 @@ def test_refill_fills_up_to_pool_size_two_in_parallel(harness: Harness) -> None:
 
 def test_refill_only_into_free_slots(harness: Harness) -> None:
     harness.add_golden()
-    harness.physical_mib = 32768 + 8192
+    harness.physical_mib = 32768 + 8400
 
     async def body(manager: VmManager) -> Any:
         return await manager.refill()
@@ -501,8 +508,30 @@ def test_instance_dir_and_client(harness: Harness) -> None:
         row = await manager.pool.fill_one(GOLDEN_REF)
         env.dirs.clear()
         path = await env.socket_path(row.lima_name)
+        # the token file is read in a worker thread, once per VM and token (2026-12-03: a read on the loop's thread
+        # stalled the daemon), and again for a row with another token
+        reads: list[str] = []
+        read, blocking = env.tokens.read, env.blocking
+
+        def counted(vm_id: str, expected: str) -> str:
+            reads.append(vm_id)
+            return read(vm_id, expected)
+
+        async def in_thread(function: Any, *args: Any) -> Any:
+            assert function is counted
+            return await blocking(function, *args)
+
+        env.tokens.read, env.blocking = counted, in_thread  # type: ignore[method-assign,assignment]
         client = await env.client(row)
         await client.aclose()
+        await (await env.client(row)).aclose()
+        assert reads == [row.id]
+        with pytest.raises(RunnerError) as other:
+            await env.client(dataclasses.replace(row, control_token_hash="0" * 64))
+        assert (reads, other.value.code) == ([row.id, row.id], "vm_token_invalid")
+        env.tokens.read, env.blocking = read, blocking  # type: ignore[method-assign]
+        await env.delete(row)
+        assert row.id not in env.tokens_read
         return missing.value.code, path, isinstance(client, GuestClient)
 
     code, path, is_client = harness.run(body)

@@ -26,6 +26,7 @@ from agent_runner.workvm.manager import (
     STARTING,
     CallFailed,
     Starting,
+    Waiter,
     WorkVms,
 )
 
@@ -189,14 +190,15 @@ def test_status_reports_a_start_that_waits_in_the_queue(world: World, monkeypatc
     async def body(vms: WorkVms) -> tuple[dict[str, Any], dict[str, Any], dict[str, Any], dict[str, Any]]:
         await current_guest_vm(vms)
         vms.deps.sleep = poll
-        vms.queue.append("earlier")
+        earlier = Waiter("earlier")  # a request before it in the queue (a new VM)
+        vms.queue.append(earlier)
         before = await vms.call(None, session(), "workvm_status", {})
         await vms.call(None, session(), "workvm_exec", EXEC)
         while vms.starting[("task", TASK)].ticket is None:  # the start waits in the queue
             await asyncio.sleep(0.01)
         answer = await vms.call(None, session(), "workvm_exec", EXEC)
         during = await vms.call(None, session(), "workvm_status", {})
-        vms.queue.remove("earlier")
+        vms.queue.remove(earlier)
         await settle(vms)
         after = await vms.call(None, session(), "workvm_status", {})
         return before, answer, during, after
@@ -485,7 +487,8 @@ def test_a_second_cancel_waits_for_the_teardown_of_a_start_without_a_row(
         held = HeldDeleted(vms)
         vms.deps.emit = held
         vms.deps.sleep = poll
-        vms.queue.append("earlier")
+        earlier = Waiter("earlier")  # a request before it in the queue (a new VM)
+        vms.queue.append(earlier)
         await vms.call(None, session(), "workvm_exec", EXEC)
         start = vms.starting[("task", TASK)]
         while start.ticket is None:  # the start waits in the queue
@@ -497,7 +500,7 @@ def test_a_second_cancel_waits_for_the_teardown_of_a_start_without_a_row(
         waiting = not second.done()
         held.release.set()
         await asyncio.gather(first, second)
-        vms.queue.remove("earlier")
+        vms.queue.remove(earlier)
         return waiting, dict(vms.starting), dict(vms.start_failed), await records.live(vms.deps.db)
 
     waiting, starting, failed, live = world.run(body)
@@ -706,7 +709,7 @@ def test_the_queue_position_of_a_start(world: World) -> None:
         found = [vms._queue_position(start)]
         start.ticket = "gone"
         found.append(vms._queue_position(start))
-        vms.queue.extend(["first", "gone"])
+        vms.queue.extend([Waiter("first"), Waiter("gone")])
         found.append(vms._queue_position(start))
         return found
 
@@ -730,7 +733,10 @@ def test_every_phase_of_a_cold_start_is_logged_and_counted(world: World) -> None
     [line] = [line for line in world.logs if line.startswith("runner.workvm start_phases")]
     parts = dict(part.split("=", 1) for part in line.split()[2:])
     assert (parts["scope"], parts["pooled"]) == ("task", "0")
-    assert set(parts) == {"workvm_id", "scope", "pooled", "total_ms"} | {f"{phase}_ms" for phase in START_PHASES}
+    assert set(parts) == {"workvm_id", "scope", "pooled", "total_ms", "held_back"} | {
+        f"{phase}_ms" for phase in START_PHASES
+    }
+    assert parts["held_back"] == "none"  # nothing held it back in the queue
     assert all(int(parts[f"{phase}_ms"]) >= 0 for phase in START_PHASES)
     assert (times.starts, times.cold) == (1, 1)
     assert set(times.seconds) == set(START_PHASES)

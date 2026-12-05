@@ -44,16 +44,18 @@ from typing import Any
 
 from agent_runner.errors import RunnerError
 from agent_runner.guestlink.errors import GuestError, GuestRefused
+from agent_runner.model import pauses as model_pauses
 from agent_runner.operations.extensions import OperationContext, OperationFailed
 from agent_runner.orgs.db import session as store_session
 from agent_runner.pings.send import stable_ping_id
-from agent_runner.prompts import speaker
+from agent_runner.prompts import queue, speaker
 from agent_runner.prompts.resume import RESUMED, RETRY, Resumer, vm_running
 from agent_runner.sessions import records
 from agent_runner.sessions.events import fail
 from agent_runner.sessions.records import FINAL, START_CHAIN, LocalSession, time_text
 from agent_runner.sessions.stop import stop_guest, stop_session
-from agent_runner.subagents import instructions, results, store, target_checks
+from agent_runner.store.pool import reader
+from agent_runner.subagents import instructions, results, store
 from agent_runner.subagents.guest_features import current_guest
 from agent_runner.subagents.instructions import Instruction
 
@@ -62,19 +64,42 @@ HANDABLE = frozenset({"idle", "sandbox_ready", "agent_starting", "prompt_deliver
 """Child states in which the next instruction is handed over (after a resume the guest queues it until the agent is
 ready); `suspended` and `resuming` are resumed first."""
 SUSPENDED = frozenset({"suspended", "resuming"})
+ENDING = FINAL | {"stopping"}
+"""A session that ended or is ending: its children end with it."""
 NOT_CHILD = "The session is no running subagent of this session."
 ENDED = "The subagent ended before it received the instruction."
 UNREACHABLE = "The computer of the subagent cannot be reached now."
 REFUSED = "The computer of the subagent refused the instruction."
 WAIT_S = 1.0
 TASK_LOCK = "task:"
-"""Prefix of the lock key that serialises resuming children of one task (running limit, VM room)."""
+"""Prefix of the lock key that serialises resuming children of one task (one resume at a time per task)."""
 
 
 def ping_id(child_session_id: str, instruction_id: str) -> str:
     """The stable ping ID of the end of one instruction's turn of a child (`pings.send.stable_ping_id`, UUIDv7-shaped
     from the instruction ID, distinct per child and instruction)."""
     return stable_ping_id(f"{KIND}:{child_session_id}", instruction_id)
+
+
+def released_ping_id(child_session_id: str, ref: str) -> str:
+    """The stable ping ID of a child's end when its VM moved (`Turns.release`, ADR-093 addendum PR-540), distinct from
+    the pings of its turns (`ref`: its newest instruction, else the child)."""
+    return stable_ping_id(f"{KIND}:{child_session_id}:released", ref)
+
+
+async def kept_parents(conn: Any) -> set[str]:
+    """The sessions whose children are not ended for a VM move (addendum PR-540): those a prompt waits to resume
+    (`queue.sessions_with_open_rows`, the exception of the idle suspend, `Deliverer.pause`) and those whose turn the
+    platform interrupted and continues by itself - an open, `interrupted` credit pause (`billing.pause`) or model pause
+    (`model.pauses`), or a continuation after a retryable model error that is still due (`runner.turn_retry`,
+    `model.retry`)."""
+    prompted = await queue.sessions_with_open_rows(conn)
+    continued = await conn.execute(
+        "SELECT session_id::text FROM runner.credit_pause WHERE resumed_at IS NULL AND interrupted"
+        " UNION SELECT session_id::text FROM runner.turn_retry WHERE continued_at IS NULL"
+    )
+    model = [pause.session_id for pause in await model_pauses.open_pauses(conn) if pause.interrupted]
+    return {*prompted, *(str(row[0]) for row in await continued.fetchall()), *model}
 
 
 def own_child(child: LocalSession | None, parent: LocalSession) -> LocalSession:
@@ -115,7 +140,7 @@ class Turns:
         """The child's VM runs a guest that knows ADR-088 (read once per child: a child keeps its VM)."""
         found = self.current_of.get(child.id)
         if found is None:
-            found = self.current_of[child.id] = await current_guest(self.env.db, child.vm_id)
+            found = self.current_of[child.id] = await current_guest(reader(self.env.db), child.vm_id)
         return found
 
     def prune(self, watched: set[str]) -> None:
@@ -187,10 +212,7 @@ class Turns:
             return None
         if child.state in SUSPENDED:
             async with self.lock(TASK_LOCK + child.task_id):
-                async with store_session(self.env.db) as conn:
-                    refused = await target_checks.resume_refusal(self.env.context, conn, child)
-                if refused is not None:
-                    raise OperationFailed("limit_exceeded", message=refused)
+                # never refused for room: the child belongs to running work of its task (HOT-32)
                 outcome = await self.resumer.resume(child, self.c.resume_request)
             if outcome == RETRY:
                 raise OperationFailed("upstream_error", retryable=True, message=UNREACHABLE)
@@ -253,6 +275,84 @@ class Turns:
     async def parent_ended(self, child: LocalSession) -> None:
         stopped = await stop_session(self.env, child.id)
         self.c.line(f"parent_ended child_session_id={child.id} stopped={int(stopped)}")
+
+    async def rests(self, vm_id: str, child_ids: list[str]) -> dict[str, bool]:
+        """Whether nothing of this area keeps each child of `child_ids` on the VM `vm_id`, which moves (the retire hook
+        `rests`, `vm.golden_switch`, ADR-093 addendum PR-540; the switch judges the parent's state): `_rests`, and
+        its lock is free (no instruction is being handed over)."""
+        async with store_session(self.env.db) as conn:
+            kept = await kept_parents(conn)
+            return {
+                child_id: not self.lock(child_id).locked()
+                and await self._rests(conn, vm_id, child_id, kept) is not None
+                for child_id in child_ids
+            }
+
+    async def _rests(
+        self, conn: Any, vm_id: str, child_id: str, kept: set[str]
+    ) -> tuple[LocalSession, LocalSession, Instruction | None] | None:
+        """The child, its parent and its newest instruction when it is `suspended` on `vm_id` - its last turn ended,
+        was handled and pinged before it was suspended -, that turn is its newest instruction's (none waits), its
+        parent is known and not kept (`kept_parents`; the parent's own state is the caller's judgement) and every
+        ancestor above the parent rests as well: known, not kept, and `suspended`, ending or ended (a working
+        grandparent may instruct the parent, which may instruct the child; above an ancestor that ends, everything
+        ends); None otherwise."""
+        child = await records.get(conn, child_id)
+        if child is None or child.parent_id is None or child.vm_id != vm_id or child.state != "suspended":
+            return None
+        parent = await records.get(conn, child.parent_id)
+        if parent is None or parent.id in kept:
+            return None
+        ancestor = parent
+        while ancestor.parent_id is not None and ancestor.state not in ENDING:
+            above = await records.get(conn, ancestor.parent_id)
+            if above is None or above.id in kept:
+                return None
+            if above.state != "suspended" and above.state not in ENDING:
+                return None
+            ancestor = above
+        newest = (await instructions.newest(conn, [child_id])).get(child_id)
+        if newest is not None and newest.ended_at is None:
+            return None
+        return child, parent, newest
+
+    async def release(self, vm_id: str, child_ids: list[str]) -> dict[str, bool]:
+        """End the children of `child_ids` that rest with their parent on the VM `vm_id`, which moves (the retire hook
+        `release`, `vm.golden_switch`, ADR-093 addendum PR-540): True for a child that is `stopped` afterwards. The
+        switch calls it under the workgroup's lock, which a resume waits for while it holds the child's lock (an
+        instruction is handed over under it): a child whose lock is held is left alone, never waited for."""
+        async with store_session(self.env.db) as conn:
+            kept = await kept_parents(conn)
+        found: dict[str, bool] = {}
+        for child_id in child_ids:
+            lock = self.lock(child_id)
+            if lock.locked():
+                found[child_id] = False
+                continue
+            async with lock:
+                found[child_id] = await self._release(vm_id, child_id, kept)
+        self.c.wake()
+        return found
+
+    async def _release(self, vm_id: str, child_id: str, kept: set[str]) -> bool:
+        """Like the end by the parent's end (`parent_ended`), only for a child that rests (`_rests`) and whose parent
+        is `suspended`, or ending or ended (its end ends the child anyway; a grandchild whose parent this release ended
+        just before). The parent gets a `subagent.finished` ping of its own for this end (`released_ping_id`): its
+        last turn's ping, which the end's ping repeats, told it of that turn, not of the end."""
+        async with store_session(self.env.db) as conn:
+            found = await self._rests(conn, vm_id, child_id, kept)
+        if found is None:
+            return False
+        child, parent, newest = found
+        if parent.state != "suspended" and parent.state not in ENDING:
+            return False
+        stopped = await stop_session(self.env, child_id)
+        self.c.line(f"released child_session_id={child_id} parent_session_id={parent.id} vm_id={vm_id}"
+                    f" stopped={int(stopped)}")  # fmt: skip
+        if stopped:
+            ref = child_id if newest is None else newest.operation_id
+            await self.c.notify_parent(child, released_ping_id(child_id, ref))
+        return stopped
 
     async def final_ping_id(self, child: LocalSession) -> str | None:
         """The ping ID of a child's end: of its newest instruction; None without one (the former ID per child)."""
@@ -366,8 +466,8 @@ class Turns:
 
     async def view(self, row: LocalSession) -> dict[str, Any] | None:
         """The answer for a child of the caller on a current guest; None for a child without instructions (the
-        former answer applies)."""
-        async with store_session(self.env.db) as conn:
+        former answer applies). Read on the read lane (`store.pool.reader`, HOT-40)."""
+        async with store_session(reader(self.env.db)) as conn:
             newest = (await instructions.newest(conn, [row.id])).get(row.id)
         if newest is None:
             return None
@@ -405,7 +505,7 @@ class Turns:
     async def _text(self, key: str, row: LocalSession) -> str:
         text = self.texts.get(key)
         if text is None:
-            async with store_session(self.env.db) as conn:
+            async with store_session(reader(self.env.db)) as conn:
                 text = await results.final_text(conn, self.env.storage_key, row)
             self.texts[key] = text
         return text

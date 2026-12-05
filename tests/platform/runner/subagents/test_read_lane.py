@@ -1,0 +1,54 @@
+"""HOT-40: a session's read - the read and its audit - never waits for a connection of the writers.
+
+The daemon's pool has a write part and a read lane (`store.pool.open_store`). Every connection of the write part is
+taken here; a forwarded read through the real controller (`Subagents._query`, the guest's pending answer included)
+must still be answered at once and recorded. Before HOT-40 the read's audit took a writer connection and waited for
+the pool's timeout (`PoolTimeout`, `query_unanswered`: the session got no answer).
+"""
+
+from __future__ import annotations
+
+import asyncio
+import io
+import time
+from typing import Any
+
+from agent_runner.crypto.ids import uuid7
+from agent_runner.store.pool import open_store, reader
+
+from ..reconcile.rig import Rig
+from .kit import run
+from .test_completion import setup, working_child
+
+READ_MAX_S = 1.0
+POOL_TIMEOUT_S = 3.0
+
+
+def test_a_read_and_its_audit_never_wait_for_a_writer_connection(rig: Rig) -> None:
+    async def body(env: Any) -> None:
+        await env.context.pool.close()
+        pool = await open_store(rig.dsn, 8, log=io.StringIO())
+        pool.timeout = POOL_TIMEOUT_S
+        reader(pool).timeout = POOL_TIMEOUT_S
+        env.context.pool = pool
+        found = await setup(env)
+        parent, child = await working_child(found)
+        row = await found.ops.vm()
+        session = await found.stored(parent)
+        before = len(found.guest_answers())
+        taken = [await pool.getconn() for _ in range(pool.max_size)]  # the writers hold every write connection
+        try:
+            started = time.monotonic()
+            task = found.controller.spawn_query(row, session, uuid7(), "get_subagent_result", {"session_id": child})
+            assert task is not None
+            await asyncio.wait_for(asyncio.shield(task), READ_MAX_S)
+            assert time.monotonic() - started < READ_MAX_S
+        finally:
+            for conn in taken:
+                await pool.putconn(conn)
+        assert len(found.guest_answers()) == before + 1
+        audits = [a for a in await env.audits() if a["action"] == "read.session.get_subagent_result"]
+        assert audits
+        assert not any("query_unanswered" in line or "query_audit_failed" in line for line in found.lines)
+
+    run(rig, body)

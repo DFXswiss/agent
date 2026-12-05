@@ -39,8 +39,8 @@ class Clock:
 def _stream(
     clock: Clock, *, kbps: int = 100, buffer: int = 10, browsers: frozenset[uuid.UUID] = frozenset({SESSION})
 ) -> BrowserStream:
-    query = StreamQuery(ORG, frozenset(), {}, False, browsers=browsers, browser_kbps=kbps)
-    return BrowserStream(USER, query, frozenset({ORG, WG}), frozenset(), buffer=buffer, browsers=browsers, clock=clock)
+    query = StreamQuery(ORG, {}, False, browsers=browsers, browser_kbps=kbps)
+    return BrowserStream(USER, query, frozenset({ORG, WG}), buffer=buffer, browsers=browsers, clock=clock)
 
 
 LOOP = asyncio.new_event_loop()
@@ -55,19 +55,19 @@ def test_query_parameters() -> None:
     first = "01a20000-0000-7000-8000-000000000010"
     second = "01a20000-0000-7000-8000-000000000011"
     org = str(ORG)
-    query = parse_query(org, [], None, None, browser=[first, second], browser_kbps="10000")
+    query = parse_query(org, None, None, browser=[first, second], browser_kbps="10000")
     assert query.browsers == {uuid.UUID(first), uuid.UUID(second)}
     assert query.browser_kbps == 10000
     assert query.sessions == query.browsers
-    assert parse_query(org, [first], None, None).browser_kbps == 1000
-    assert parse_query(org, [], None, None, browser_kbps="100").browser_kbps == 100
+    assert parse_query(org, None, None).browser_kbps == 1000
+    assert parse_query(org, None, None, browser_kbps="100").browser_kbps == 100
     for kbps in ("99", "10001", "0100", "1e3", "", "abc"):
         with pytest.raises(HubError):
-            parse_query(org, [], None, None, browser=[first], browser_kbps=kbps)
+            parse_query(org, None, None, browser=[first], browser_kbps=kbps)
     too_many = [f"01a20000-0000-7000-8000-00000000002{index}" for index in range(4)]
     for browsers in (too_many, [first, first], ["nope"]):
         with pytest.raises(HubError):
-            parse_query(org, [], None, None, browser=browsers)
+            parse_query(org, None, None, browser=browsers)
 
 
 def test_the_live_slot_waits_for_the_opening_and_keeps_the_newest_frame() -> None:
@@ -153,16 +153,16 @@ def test_lost_rights_drop_the_slot_and_browser_actions_follow_the_watch() -> Non
     stream.prime(Opening([], {WG: 0}))
     stream.offer_live(SESSION, b"one")
     stream.offer_live(OTHER, b"two")
-    stream.update_rights(frozenset({ORG, WG}), frozenset(), frozenset({OTHER}))
+    stream.update_rights(frozenset({ORG, WG}), frozenset({OTHER}))
     assert stream.browsers == {OTHER}
     assert _take(stream) == [b"two"]
-    stream.update_rights(frozenset({ORG, WG}), frozenset())  # browsers unchanged
+    stream.update_rights(frozenset({ORG, WG}))  # browsers unchanged
     assert stream.browsers == {OTHER}
     stream.offer_event(LiveEvent(ORG, WG, 1, "browser.action", SESSION, EVENT))  # not watched any more
     stream.offer_event(LiveEvent(ORG, WG, 2, "browser.action", OTHER, EVENT))
     [chunk] = _take(stream)
     assert chunk.startswith(b"event: browser_action\n")
-    assert stream.watching() == {"terminal": frozenset(), "browser": frozenset({OTHER})}
+    assert stream.watching() == {"browser": frozenset({OTHER})}
     assert stream.rate == 12500
 
 

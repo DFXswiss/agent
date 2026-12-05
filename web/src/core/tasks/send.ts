@@ -5,7 +5,8 @@
 //    request (same IDs, same bytes), which the hub answers `replayed` (03-api.md section 1). An optional GitHub
 //    identity chosen for the task goes along as `github_identity` (ADR-078 section 3; without it: automatic). An
 //    analysis task (ADR-097, `core/analysis/`) brings its fixed `title` instead of the derived one and its plaintext
-//    `analysis` (scope and period) for the body.
+//    `analysis` (scope and period) for the body. The working modes the person chose go along as `modes` (ADR-098
+//    section 3); the field is left out when none was chosen.
 // 2. `ensureDevice` (step 1 of the first-task flow): if the workgroup has no assigned device, an admin of an org with
 //    platform access (ADR-026; in a private org the single member is the admin) assigns the first platform candidate
 //    that the verified platform log certifies with the same keys (`GET …/device-candidates`, compiled root key): one
@@ -38,6 +39,7 @@ import { epochKey, ORG, type OrgState, WG } from '../log/state';
 import type { VerifiedLog } from '../log/verify';
 import { HubError } from '../net/signedFetch';
 import { isRecord } from '../registry';
+import { isAttentionRow, putAttention } from '../store/slices/attention';
 import { findEvents } from '../store/slices/events';
 import { orgEntry, setLog } from '../store/slices/orgs';
 import { putTaskUsage } from '../store/slices/usage';
@@ -181,6 +183,10 @@ export interface PreparedTask {
     readonly github_identity?: string;
     /** Scope and period of an analysis task (ADR-097 section 1); absent for every other task. */
     readonly analysis?: TaskAnalysis;
+    /** The working modes the person chose (ADR-098 section 3); absent when none was chosen (never on by default). */
+    readonly modes?: readonly string[];
+    /** The user's hosted orchestrator (ADR-320, `core/agents/hosted.ts`); absent for every other task. */
+    readonly orchestrator?: boolean;
   };
 }
 
@@ -200,6 +206,7 @@ export async function prepareTask(
     readonly githubIdentity?: string;
     readonly title?: string;
     readonly analysis?: TaskAnalysis;
+    readonly modes?: readonly string[];
   },
 ): Promise<PreparedTask> {
   const { userId, log } = writer(context.store, input.org);
@@ -230,6 +237,7 @@ export async function prepareTask(
       }),
       ...(input.githubIdentity !== undefined && { github_identity: input.githubIdentity }),
       ...(input.analysis !== undefined && { analysis: input.analysis }),
+      ...(input.modes !== undefined && input.modes.length > 0 && { modes: [...input.modes] }),
     },
   };
 }
@@ -484,7 +492,10 @@ export async function sendTask(
   return { task, sessionId: session.session_id, estimateMs, replayed: answer.replayed === true };
 }
 
-/** Loads a task with its sessions and transitions (`GET /v1/tasks/{task}`) into the `tasks` slice. */
+/**
+ * Loads a task with its sessions and transitions (`GET /v1/tasks/{task}`) into the `tasks` slice, and its attention
+ * record (the state of its agent; absent from an older hub, null before the hub derived it) into `attention`.
+ */
 export async function loadTask(context: TasksContext, task: string): Promise<TaskRow> {
   const generation = context.store.generation;
   const body = await context.client.request('GET', `/v1/tasks/${encodeURIComponent(task)}`);
@@ -492,6 +503,10 @@ export async function loadTask(context: TasksContext, task: string): Promise<Tas
   // an answer after a sign-out writes nothing into the next user's store (KOR-11: reloads run after every reconnect)
   if (context.store.generation !== generation) return body.task;
   putTasks(context.store, [body.task]);
+  // a malformed record, or one of another task, is ignored (never half-applied)
+  if (isAttentionRow(body.attention) && body.attention.task_id === body.task.task_id) {
+    putAttention(context.store, body.task.org_id, body.attention);
+  }
   putTaskUsage(context.store, body.task.task_id, body.sessions);
   for (const item of body.sessions) {
     if (!isRecord(item) || !isSessionRow(item.session)) continue;

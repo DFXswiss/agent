@@ -2,6 +2,9 @@
 
 Status: Accepted (2026-11-22)
 
+- [KONZEPT](../KONZEPT.md): §6, §14.6
+- Deviates from DESIGN.md: no
+
 ## Context
 03-api.md §6.1 requires that the hub recognises a resent outbox item: an already stored `origin_seq` with an
 identical body is `replayed`, a different body is `409 origin_seq_conflict` (fatal for the runner). 02-data-model.md

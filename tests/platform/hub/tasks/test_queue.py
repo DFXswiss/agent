@@ -12,10 +12,12 @@ import httpx
 import pytest
 
 from agent_hub.crypto.encoding import format_time
+from agent_hub.failover import watchdog
 from agent_hub.notifications import signals as notification_signals
 from agent_hub.sessions import prompts
 from agent_hub.stream.publish import MemoryPublisher
 from agent_hub.tasks import queue as task_queue
+from tests.platform.hub.agents.own import own_agent
 from tests.platform.hub.agents.support import agent_client
 from tests.platform.hub.conftest import SignedClient
 from tests.platform.hub.device.support import Fleet
@@ -142,6 +144,98 @@ def test_the_queue_lists_the_waiting_prompts_in_event_order(desk: Desk, publishe
     ):
         response = client.get(path)
         assert (response.status_code, response.json()["error"]) == (404, "not_found")
+
+
+def test_a_turn_of_a_platform_prompt_never_takes_the_place_of_an_instruction(desk: Desk) -> None:
+    """A paused session is resumed and does a turn for a notice of the branch keeper (`working` with the reason
+    `platform_prompt`) while an instruction of a person waits: the instruction stays pending - in the queue and for the
+    device - until a turn of its own (before, the notice's turn counted as its delivery and the device dropped it)."""
+    task, session = desk.started()
+    first = first_prompt(desk, task)
+    desk.walk(session, "prompt_delivering", "working", "idle", "suspended")
+    second = follow(desk, task)
+    desk.walk(session, "resuming")
+    desk.transition(session, "working", prompts.PLATFORM_TURN)
+    desk.walk(session, "idle")
+    assert states(desk, task) == [(second, "waiting")]
+    with desk.hub.pool.connection() as connection:
+        routed = prompts.routing(connection, [task])[session]
+        assert prompts.device_pending(connection, desk.scene.device.id) == [second]
+    assert [prompt.event_id for prompt in routed.delivered] == [first]
+    desk.walk(session, "working")  # the instruction's own turn
+    assert states(desk, task) == []
+
+
+def test_a_typed_turn_never_takes_the_place_of_an_instruction(desk: Desk) -> None:
+    """KONZEPT E-52 and the window of E-56: text the person typed into the pane starts a turn (`working` with the reason
+    `typed_prompt`); it does not consume the next instruction a person sends through the platform."""
+    task, session = desk.started()
+    first = first_prompt(desk, task)
+    desk.walk(session, "prompt_delivering", "working", "idle")
+    desk.transition(session, "working", prompts.TYPED_TURN)
+    desk.walk(session, "idle")
+    second = follow(desk, task)
+    desk.transition(session, "working", prompts.TYPED_TURN)  # typed again while the instruction waits
+    desk.walk(session, "idle")
+    assert states(desk, task) == [(second, "waiting")]
+    with desk.hub.pool.connection() as connection:
+        routed = prompts.routing(connection, [task])[session]
+    assert [prompt.event_id for prompt in routed.delivered] == [first]
+    desk.walk(session, "working")  # the instruction's own turn
+    assert states(desk, task) == []
+
+
+def test_an_instruction_not_delivered_in_time_says_why(desk: Desk) -> None:
+    """`undelivered {since, reason}` once a prompt has waited `UNDELIVERED_AFTER`, with the reason from the holding
+    session and its device; never for a prompt being withdrawn."""
+    task, session = desk.started()
+    first = first_prompt(desk, task)
+
+    def marks() -> list[tuple[str, Any]]:
+        return [(entry["event_id"], entry.get("undelivered")) for entry in queue(desk, task)["prompts"]]
+
+    def later() -> None:
+        """The period passes; the device stays online (a fresh heartbeat)."""
+        desk.hub.clock.advance(task_queue.UNDELIVERED_AFTER.total_seconds())
+        desk.online(desk.scene.device)
+
+    assert marks() == [(first, None)]  # within the period
+    later()
+    received = desk.rows("SELECT received_at FROM hub.event WHERE id = %s", first)[0][0]
+    since = format_time(received + task_queue.UNDELIVERED_AFTER)
+    assert marks() == [(first, {"since": since, "reason": "session_starting"})]
+    desk.walk(session, "prompt_delivering", "working", "idle")
+    second = follow(desk, task)
+    later()
+    assert [mark["reason"] for _event, mark in marks()] == ["not_taken"]  # idle
+    reasons = {"suspended": "session_paused", "resuming": "session_paused", "working": "session_working"}
+    for state, reason in reasons.items():
+        desk.transition(session, state, prompts.PLATFORM_TURN if state == "working" else None)
+        assert [mark["reason"] for _event, mark in marks()] == [reason], state
+    # a session that holds its prompts on purpose says so (the watchdog's rule): a credit stop, a model-quota wait
+    desk.walk(session, "idle")
+    desk.transition(session, "suspended", "credit_exhausted")
+    assert [mark["reason"] for _event, mark in marks()] == ["session_held"]
+    desk.offline(desk.scene.device)
+    assert [mark["reason"] for _event, mark in marks()] == ["device_offline"]
+    desk.online(desk.scene.device)
+    announce(desk, desk.scene.device)
+    assert withdraw(desk.scene.writer.browser, task, second).json() == {"state": "withdrawing"}
+    assert marks() == [(second, None)]
+
+
+def test_an_undelivered_reason_for_every_state() -> None:
+    reason = task_queue.undelivered_reason
+    assert reason("waiting_for_device", ("idle", True)) == "device_offline"
+    assert reason("waiting", ("suspended", True)) == "session_held"
+    assert reason("waiting", ("working", False)) == "session_working"
+    assert reason("waiting", ("suspended", False)) == "session_paused"
+    assert reason("waiting", ("resuming", False)) == "session_paused"
+    assert reason("waiting", ("vm_assigning", False)) == "session_starting"
+    assert reason("waiting", ("idle", False)) == "not_taken"
+    assert reason("waiting", ("stopping", False)) == "session_ending"
+    assert reason("waiting", None) == "session_ending"
+    assert task_queue.UNDELIVERED_AFTER.total_seconds() == watchdog.PROMPT_SECONDS  # one period with the watchdog
 
 
 def test_a_carried_prompt_is_held_by_the_next_session(desk: Desk) -> None:
@@ -300,8 +394,9 @@ def test_only_a_prompt_in_the_queue_can_be_withdrawn(desk: Desk) -> None:
     assert withdrawals(desk, task) == [(second, "too_late")]
     response = withdraw(writer, task, second)
     assert (response.status_code, response.json()["error"]) == (409, "version_conflict")
-    # the prompts of a failed session wait for "Retry", they are not in the queue
-    desk.transition(session, "failed", "agent_exited")
+    # the prompts of a failed session wait for "Retry", they are not in the queue (a failure of the session's own
+    # work: one of the platform gets its automatic next attempt, which takes them, HOT-51)
+    desk.transition(session, "failed", "oom")
     assert states(desk, task) == []
     response = withdraw(writer, task, third)
     assert (response.status_code, response.json()["error"]) == (409, "version_conflict")
@@ -448,6 +543,39 @@ def test_a_device_going_offline_notifies_the_authors_of_its_waiting_prompts(desk
     finally:
         notification_signals.wait()
         notification_signals.bind(None)
+
+
+def test_a_prompt_of_the_own_agent_is_its_users(desk: Desk) -> None:
+    """An agent is never more and never less than its user (11-agent-access.md section 6, ADR-082): the prompt of a
+    user's own-identity agent (its author is the agent's ID) is withdrawn by the user and by the agent, a new main
+    session that takes it over is triggered by the user, and its waiting notice reaches the user."""
+    scene = desk.scene
+    own = own_agent(desk.hub, scene.writer, [scene.draft])
+    task, first = desk.started()
+    announce(desk, scene.device, scene.other_device)
+    by_agent = follow(desk, task, author=own.actor)
+    assert desk.rows("SELECT author_id::text FROM hub.event WHERE id = %s", by_agent) == [(own.actor.id,)]
+    assert withdraw(scene.writer.browser, task, by_agent).json() == {"state": "withdrawing"}
+    other = follow(desk, task, author=own.actor)
+    assert withdraw(own.actor.browser, task, other).json() == {"state": "withdrawing"}
+    grant_write(desk, scene.reader)
+    response = withdraw(scene.reader.browser, task, follow(desk, task, author=own.actor))
+    assert (response.status_code, response.json()["error"]) == (403, "forbidden")
+    # carried over after the device ended the session: the next session is the user's
+    desk.walk(first, "prompt_delivering", "working", "idle")
+    desk.hub.clock.advance(1)
+    carried = follow(desk, task, author=own.actor)
+    desk.transition(first, "stopped")
+    second = desk.task(task)["main_session_id"]
+    assert second != first
+    assert desk.session(second)["triggered_by"] == scene.writer.id
+    # no online device: the notice goes to the user, not to the agent's ID
+    desk.offline(scene.device)
+    desk.offline(scene.other_device)
+    waiting = follow(desk, task, author=own.actor)
+    assert (scene.writer.id, task, waiting) in _waiting(desk)
+    assert all(recipient != own.actor.id for recipient, _task, _ref in _waiting(desk))
+    assert carried != waiting
 
 
 def test_the_queue_is_capped(desk: Desk, monkeypatch: pytest.MonkeyPatch) -> None:

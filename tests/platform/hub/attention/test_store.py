@@ -225,7 +225,8 @@ def test_failed_tasks(situation: Situation, occasions: list[dict[str, Any]]) -> 
     assert record is not None
     assert (record.kind, record.ref_kind, record.ref_id) == (("needs_decision", "credit_empty"), "session", session)
     other, other_session = situation.working()
-    situation.step(other_session, "failed", "agent_exited")
+    # a failure of the session's own work: one of the platform gets its automatic next attempt first (HOT-51)
+    situation.step(other_session, "failed", "oom")
     assert situation.kind(other) == ("blocked", "session_failed")
     assert [(item["reason"], item["task_state"]) for item in occasions] == [
         ("credit_empty", "failed"),

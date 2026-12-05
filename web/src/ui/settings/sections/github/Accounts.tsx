@@ -17,6 +17,7 @@ import { useAppEnv } from '../../../shell/context';
 import { ConnectPanel } from './ConnectPanel';
 import { useDate, useIdentities, useIdentityText } from './identities';
 import { useReason } from './reason';
+import '../../../../core/i18n/lazy/identities';
 
 const BUTTON = 'min-h-11 rounded border border-gray-400 px-3 text-sm';
 
@@ -27,8 +28,17 @@ type Open =
   | null;
 
 function Details({ identity }: { readonly identity: GithubIdentity }) {
-  const { t } = useI18n();
+  const { t, error } = useI18n();
   const date = useDate();
+  if (identity.status === 'unverifiable') {
+    // never used by a session (ADR-082 section 9.14): why, from the error catalog's text of its code
+    const reason = error(identity.code);
+    return (
+      <p className="text-sm text-gray-700" data-testid="github.accounts.unverifiable" data-code={identity.code}>
+        {reason.body} {reason.action}
+      </p>
+    );
+  }
   if (identity.status !== 'verified') return null;
   const { account } = identity;
   return (

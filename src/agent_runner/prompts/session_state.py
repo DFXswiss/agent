@@ -49,7 +49,7 @@ async def _failed(journal: Any, conn: AsyncConnection[Any], session: LocalSessio
     if row is None or row.session_id != session.id or row.state not in queue.OPEN:
         return
     env = journal.env
-    await queue.set_state(conn, prompt_id, "failed")
+    await queue.set_state(conn, prompt_id, "failed", session_id=session.id)
     at = str(env.at())
     if session.state in records.START_CHAIN:
         await fail(conn, env.outbox, session.id, "delivery_failed", at=at)

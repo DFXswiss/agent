@@ -37,7 +37,6 @@ import { addKeys, ensureOrg, setLog } from '../store/slices/orgs';
 import { setActiveOrg, setLocale, setPhase, setPrfMissing } from '../store/slices/session';
 import type { Store } from '../store/store';
 import type { TasksContext } from '../tasks/pull';
-import type { TerminalContext } from '../terminal/watch';
 import { anonClient, type AnonRequest } from './anon';
 import type { PreparedOrg } from './genesis';
 import { passkeyBundle, sameIdentity, type SignIn, slotOf } from './login';
@@ -148,8 +147,6 @@ export class AppSession {
   #renewing: Promise<void> | null = null;
   /** `setInterval`/`clearInterval` are called as functions (a browser refuses them as methods of another object). */
   readonly #timer: NonNullable<AppSessionDeps['timer']>;
-  /** Watched terminal sessions in watch order: session → org and number of views (06-web.md section 5.5). */
-  readonly #watched = new Map<string, { readonly org: string; count: number }>();
   /** Open monitoring views per org (06-web.md section 9.1: `metrics` frames only while one is open). */
   readonly #monitoring = new Map<string, number>();
   /**
@@ -493,14 +490,12 @@ export class AppSession {
       reader: this.#reader!,
       persist: this.#deps.persist,
       org,
-      terminals: this.#terminals(org),
       ...(this.#browsers !== null && {
         browsers: this.#browsers.sessions(org),
         browserKbps: this.#browsers.kbps(org),
       }),
       monitoring: this.#monitoring.has(org),
       onFrame: (type, data) => {
-        if (type === 'terminals_refused') this.#refused(data);
         if (this.#browsers?.dispatch(type, data) === true) return;
         applyFrame(this.store, type, data, this.#now());
         // the bulk events of the open views were not pulled after `resync`: they read their newest page
@@ -509,45 +504,6 @@ export class AppSession {
     }).catch(() => null);
     this.#live = { org, connection };
     this.rememberOrg(org);
-  }
-
-  /** The watched sessions of `org`, oldest first. */
-  #terminals(org: string): string[] {
-    return [...this.#watched].filter(([, item]) => item.org === org).map(([session]) => session);
-  }
-
-  #syncTerminals(): void {
-    const live = this.#live;
-    if (live === null) return;
-    const sessions = this.#terminals(live.org);
-    void live.connection.then((connection) => connection?.channel.setTerminals(sessions));
-  }
-
-  /** The hub refused to watch these sessions: they leave the list (the channel already dropped them). */
-  #refused(data: unknown): void {
-    const sessions = isRecord(data) && Array.isArray(data.sessions) ? data.sessions : [];
-    for (const session of sessions) if (typeof session === 'string') this.#watched.delete(session);
-  }
-
-  /**
-   * Watches the terminal of `session` (live `terminal` frames of the active org's channel, at most three; the newest
-   * win). The returned function ends this view's watch.
-   */
-  watchTerminal(org: string, session: string): () => void {
-    const item = this.#watched.get(session) ?? { org, count: 0 };
-    item.count += 1;
-    this.#watched.delete(session);
-    this.#watched.set(session, item);
-    this.#syncTerminals();
-    let released = false;
-    return () => {
-      if (released) return;
-      released = true;
-      item.count -= 1;
-      if (item.count > 0 || this.#watched.get(session) !== item) return;
-      this.#watched.delete(session);
-      this.#syncTerminals();
-    };
   }
 
   /**
@@ -593,12 +549,11 @@ export class AppSession {
     void live.connection.then((connection) => connection?.channel.setMonitoring(on));
   }
 
-  /** What the terminal view needs (`core/terminal/watch.ts`): store, client, reader without storage, the watch. */
-  get terminal(): TerminalContext {
+  /** What the Browser tab needs (`core/browser/watch.ts`): store, client, the reader without storage, and the watches. */
+  get browser(): BrowserContext {
     return {
       store: this.store,
       client: this.client,
-      now: this.#now,
       read: async (org, scopeId, items) => {
         this.#jobs();
         const reader = this.#reader!;
@@ -620,14 +575,8 @@ export class AppSession {
         }
         return entries;
       },
-      watch: (org, session) => this.watchTerminal(org, session),
+      watches: (create) => this.browserWatches(create),
     };
-  }
-
-  /** What the Browser tab needs (`core/browser/watch.ts`): the terminal's store, client and reader, and the watches. */
-  get browser(): BrowserContext {
-    const { store, client, read } = this.terminal;
-    return { store, client, read, watches: (create) => this.browserWatches(create) };
   }
 
   #stopLive(): void {
@@ -670,7 +619,6 @@ export class AppSession {
     this.#interval = null;
     this.#keep(false);
     this.#stopLive();
-    this.#watched.clear();
     this.#runner?.stop();
     this.#runner = null;
     this.#reader = null;

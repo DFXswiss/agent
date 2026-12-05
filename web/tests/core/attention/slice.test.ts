@@ -30,6 +30,9 @@ import {
   overviewOf,
   OVERVIEWS,
   putSummary,
+  situationKind,
+  situationOf,
+  SITUATIONS,
   queueAttention,
   staleRow,
 } from '../../../src/core/store/slices/attention';
@@ -48,8 +51,9 @@ describe('validation', () => {
     expect(isAttentionRow(record('t'))).toBe(true);
     expect(isAttentionRow(record('t', { ref_kind: null, ref_id: null }))).toBe(true);
     expect(isAttentionRow(record('t', { ref_kind: 'session' }))).toBe(true);
+    expect(isAttentionRow(record('t', { reason: 'assigned', ref_kind: 'user' }))).toBe(true);
     expect(isAttentionRow(record('t', { reason: 'quota_choice', wait_until: at(5) }))).toBe(true);
-    expect(isAttentionRow(record('t', { reason: 'quota_wait', category: 'working', wait_until: null }))).toBe(true);
+    expect(isAttentionRow(record('t', { reason: 'quota_wait', category: 'blocked', wait_until: null }))).toBe(true);
     for (const bad of [
       { task_id: '' },
       { category: 'later' },
@@ -78,8 +82,18 @@ describe('validation', () => {
       open_working: 3,
       open_waiting: 1,
       open_no_agent: 5,
+      closed_since: 1,
+      open_answer: 1,
+      open_person: 0,
+      open_merge: 0,
+      open_decision: 0,
+      open_stuck: 2,
+      open_paused: 0,
+      open_result: 3,
+      open_todo: 0,
     };
     expect(isSummary(summary)).toBe(true);
+    expect(isSummary({ ...summary, open_merge: undefined })).toBe(false);
     expect(isSummary({ ...summary, working: -1 })).toBe(false);
     expect(isSummary({ ...summary, open_no_agent: undefined })).toBe(false);
     expect(isSummary({ ...summary, open_waiting: 1.5 })).toBe(false);
@@ -136,6 +150,15 @@ describe('groups', () => {
       open_working: 0,
       open_waiting: 1,
       open_no_agent: 0,
+      closed_since: 0,
+      open_answer: 0,
+      open_person: 0,
+      open_merge: 0,
+      open_decision: 0,
+      open_stuck: 0,
+      open_paused: 0,
+      open_result: 0,
+      open_todo: 0,
     };
     putSummary(store, 'o', summary);
     expect(store.getState().attention.summaries.o).toEqual(summary);
@@ -228,7 +251,7 @@ describe('the overview of the open tasks', () => {
     const cases: [Partial<AttentionRow>, Overview | null][] = [
       [{ category: 'working', reason: 'working' }, 'working'],
       [{ category: 'working', reason: 'queued' }, 'working'],
-      [{ category: 'working', reason: 'quota_wait' }, 'working'],
+      [{ category: 'blocked', reason: 'quota_wait' }, 'no_agent'],
       [{ category: 'needs_decision', reason: 'question' }, 'waiting'],
       [{ category: 'needs_decision', reason: 'approval' }, 'waiting'],
       [{ category: 'needs_decision', reason: 'device_missing' }, 'waiting'],
@@ -296,6 +319,70 @@ describe('the overview of the open tasks', () => {
   });
 });
 
+describe('the situations of the open tasks (HOT-53)', () => {
+  it('lie each in one overview and cover every open record once', () => {
+    const overview = {
+      answer: 'waiting',
+      person: 'waiting',
+      merge: 'waiting',
+      decision: 'waiting',
+      stuck: 'no_agent',
+      paused: 'no_agent',
+      result: 'no_agent',
+      todo: 'no_agent',
+      working: 'working',
+    } as const;
+    for (const category of CATEGORIES)
+      for (const reason of [
+        'question',
+        'assigned',
+        'merge',
+        'credit_empty',
+        'session_failed',
+        'quota_wait',
+        'idle',
+        'unstarted',
+        'queued',
+        'closed',
+      ]) {
+        const row = record('t', { category, reason });
+        const situation = situationOf(row);
+        if (overviewOf(row) === null) expect(situation).toBeNull();
+        else expect(overview[situation!]).toBe(overviewOf(row));
+        expect(SITUATIONS.filter((name) => inList(situationKind(name), row))).toEqual(
+          situation === null ? [] : [situation],
+        );
+      }
+  });
+
+  it('keep the order of their category and the closed list newest first', () => {
+    const a = record('a', { since: at(1) });
+    const b = record('b', { since: at(2) });
+    expect(before(situationKind('merge'), a, b)).toBe(true);
+    expect(before(situationKind('result'), a, b)).toBe(false);
+    expect(before('closed', a, b)).toBe(false);
+    expect(inList('closed', record('t', { category: 'done', reason: 'closed' }))).toBe(true);
+    expect(inList('closed', record('t', { category: 'done', reason: 'idle' }))).toBe(false);
+  });
+
+  it('move a record from "Waiting for the merge" to "Finished today" once the system booked it', () => {
+    vi.useFakeTimers();
+    const store = createStore();
+    setActiveOrg(store, 'o');
+    page(store, situationKind('merge'), [
+      record('m', { category: 'needs_decision', reason: 'merge', since: at(1) }),
+      record('q', { category: 'needs_decision', reason: 'question', since: at(2) }),
+    ]);
+    page(store, 'closed', []);
+    expect(ids(store, situationKind('merge'))).toEqual(['m']);
+    queueAttention(store, record('m', { category: 'done', reason: 'closed', since: at(5), updated_at: at(5) }));
+    vi.advanceTimersByTime(FRAME_MS);
+    expect(ids(store, situationKind('merge'))).toEqual([]);
+    expect(ids(store, 'closed')).toEqual(['m']);
+    vi.useRealTimers();
+  });
+});
+
 describe('narrowed groups', () => {
   const MINE: GroupFilter = { owner: 'me', after: null };
   const TODAY: GroupFilter = { owner: null, after: at(2) };
@@ -323,6 +410,10 @@ describe('narrowed groups', () => {
     expect(matches(mine, record('a'), { a: 'other' })).toBe(false);
     expect(matches(mine, record('a'), {})).toBe(false);
     expect(matches(mine, record('a', { category: 'blocked' }), { a: 'me' })).toBe(false);
+    // a task captured for another person waits for that person, not for its owner (ADR-351)
+    const assigned = (person: string) => record('p', { reason: 'assigned', ref_kind: 'user', ref_id: person });
+    expect(matches(mine, assigned('me'), { p: 'other' })).toBe(true);
+    expect(matches(mine, assigned('other'), { p: 'me' })).toBe(false);
     expect(matches(today, record('d', { category: 'done', since: at(2) }), {})).toBe(true);
     expect(matches(today, record('d', { category: 'done', since: at(1) }), {})).toBe(false);
   });

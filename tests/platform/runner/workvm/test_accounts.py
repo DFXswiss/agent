@@ -31,6 +31,7 @@ def test_slot_accounts_names_and_ports() -> None:
     ]
     assert accounts.slot_accounts("", 0, 1024) == []
     assert accounts.slot_accounts("", 100, 65436)[-1] == (99, "wvm99", 65535)
+    assert accounts.slot_accounts("", 250, 65286)[-1] == (249, "wvm249", 65535)  # the range grew to 250 (2026-12-03)
 
 
 @pytest.mark.parametrize(
@@ -40,7 +41,7 @@ def test_slot_accounts_names_and_ports() -> None:
         ("1agent", 1, 47200, "prefix"),
         ("a" * 28, 1, 47200, "account"),
         ("a", -1, 47200, "count"),
-        ("a", 101, 47200, "count"),
+        ("a", 251, 47200, "count"),
         ("a", 1, 1023, "ssh_port_base"),
         ("a", 2, 65535, "ssh_port_base"),
     ],

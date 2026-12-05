@@ -1,0 +1,10 @@
+{
+  "notification_id": "01930046-0000-7000-8000-000000000047",
+  "kind": "subscription.attention",
+  "org_id": null,
+  "wg_id": null,
+  "task_id": null,
+  "ref": "human_check:01930060-0000-7000-8000-000000000060:token_expired",
+  "created_at": "2026-12-01T08:00:00.000Z",
+  "read_at": null
+}

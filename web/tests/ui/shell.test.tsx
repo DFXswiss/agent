@@ -1,4 +1,4 @@
-import { act, fireEvent, render, renderHook, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, renderHook, screen, waitFor, within } from '@testing-library/react';
 import { IDBFactory } from 'fake-indexeddb';
 import { describe, expect, it, vi } from 'vitest';
 import { signIn } from '../../src/core/account/login';
@@ -18,6 +18,7 @@ import { browserSupported, type SupportScope } from '../../src/ui/shell/support'
 import { FakeAuthenticator } from '../core/account/authenticator';
 import { CONFIG, ORIGIN, SimHub } from '../core/account/hub';
 import { type makeApp, renderApp } from './harness';
+import { pushPage } from './push-page';
 
 type Made = Awaited<ReturnType<typeof makeApp>>;
 
@@ -149,6 +150,9 @@ describe('layout', () => {
     await screen.findByTestId('login.page');
     expect(harness.router.state.location.search).toBe('?next=%2Fsettings');
     expect(screen.getByTestId('shell.signin')).toBeInTheDocument();
+    const brand = screen.getByTestId('shell.brand');
+    expect(within(brand).getByRole('img', { name: 'DFX' })).toBeInTheDocument();
+    expect(brand).toHaveTextContent('Agent');
     expect(screen.queryByTestId('shell.connection.live')).toBeNull();
   });
 
@@ -262,17 +266,25 @@ describe('layout', () => {
     expect(page.getAllByTestId('shell.nav.home')[0]).toHaveAttribute('href', '/o/o1');
   });
 
-  it('starts at the last org, at the settings without org, and at the sign-in when locked', async () => {
+  it('enters the app at the last org, at the settings without org, and at the sign-in when locked', async () => {
     let org = '';
-    const harness = await renderApp('/', {}, async (made) => {
+    const harness = await renderApp('/app', {}, async (made) => {
       org = (await onboard(made)).org!;
     });
     await waitFor(() => expect(harness.router.state.location.pathname).toBe(`/o/${org}`));
-    const lonely = await renderApp('/', {}, async (made) => {
+    // the brand of the app's header leads back into the app while unlocked
+    expect(screen.getByTestId('shell.brand')).toHaveAttribute('href', '/app');
+    harness.view.unmount();
+    const lonely = await renderApp('/app', {}, async (made) => {
       await onboard(made, { org: false });
     });
     await waitFor(() => expect(lonely.router.state.location.pathname).toBe('/settings'));
     expect(await screen.findByTestId('settings.no-org')).toBeInTheDocument();
+    lonely.view.unmount();
+    const locked = await renderApp('/app');
+    await waitFor(() => expect(locked.router.state.location.pathname).toBe('/login'));
+    // anonymous, the brand leads to the public landing page
+    expect(screen.getByTestId('shell.brand')).toHaveAttribute('href', '/');
   });
 });
 
@@ -313,5 +325,32 @@ describe('renewal notice', () => {
     fireEvent.click(screen.getByTestId('shell.renew.submit'));
     await waitFor(() => expect(harness.router.state.location.pathname).toBe('/login'));
     expect(harness.app.store.getState().session.phase).toBe('anonymous');
+  });
+
+  it('keeps push on for a renewal of the same person and switches it off before signing out another account', async () => {
+    const auth = new FakeAuthenticator();
+    const hub = new SimHub();
+    const harness = await renderApp('/settings', { auth, hub }, async (made) => {
+      await onboard(made);
+    });
+    await screen.findByTestId('settings.page');
+    const push = pushPage(hub);
+    try {
+      act(() => noteSession(harness.app.store, 'expiring'));
+      fireEvent.click(screen.getByTestId('shell.renew.submit'));
+      await waitFor(() => expect(screen.queryByTestId('shell.renew')).toBeNull());
+      expect(push.subscription.unsubscribe).not.toHaveBeenCalled();
+      expect(push.deletedAt()).toBe(-1);
+      expect(window.localStorage.getItem('agent-push-off')).toBeNull();
+
+      await register(harness.app.anon, auth, hub.addInvite());
+      act(() => noteSession(harness.app.store, 'expired'));
+      fireEvent.click(screen.getByTestId('shell.renew.submit'));
+      await waitFor(() => expect(harness.router.state.location.pathname).toBe('/login'));
+      expect(push.switchedOff()).toBe(true);
+      expect(push.deletedAt()).toBeLessThan(push.lastAt('POST /v1/session/end'));
+    } finally {
+      push.restore();
+    }
   });
 });

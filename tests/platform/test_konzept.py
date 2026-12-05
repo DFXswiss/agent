@@ -31,6 +31,12 @@ LAST_SHORT_VERSION_ADR = 56
 # SHA-256 of part A without its anchors (KONZEPT.md part D rule 4: part A stays the client's wording). A change of
 # part A is deliberate only: the new digest is set here in the same commit, and the commit says why.
 PART_A_SHA256 = "df479f1ddc30cc2139b48df49259ecdbd15d2476e4f0e009ddd81a2b32d8a774"
+# Rule numbers given out before their entry in part B exists: the number is taken (implementation and requirement row
+# carry it), the entry waits for the owner's word. Such a number counts for the gapless numbering, must not appear as
+# a heading or anchor, and nothing may link to it (the link checks below find any `#e-NN` without an anchor). Remove
+# the number here in the commit that adds its entry.
+# E-48: ADR-344, personal harness rules
+PENDING_RULES = frozenset({"E-48"})
 
 
 def _load_docs_module() -> ModuleType:
@@ -54,7 +60,6 @@ ROW_RE = re.compile(r"^\| (R-\d+\.\d+|K-[\d.]+|E-\d{2}) \| ([^|]*) \|", re.MULTI
 SHORT_REF_RE = re.compile(r"KONZEPT (Grundprinzip|§\d+(?:\.\d+)?(?:, §\d+(?:\.\d+)?)*)")
 BARE_KONZEPT_RE = re.compile(r"\bKONZEPT\b(?!\.md)")
 ANCHOR_SPAN_RE = re.compile(r'<a\s+(?:name|id)="[^"]+"></a>')
-ADR_NUMBER_RE = re.compile(r"^(\d{3})-")
 INTERPRETATION_RE = re.compile(r'^<a id="a-(\d+)"></a>\n- \*\*A(\d+) ' + DASH + r" \S", re.MULTILINE)
 CONTENTS_C_RE = re.compile(r"^\| \[C " + DASH + r" Auslegungen\]\([^)]*\) \| A1" + DASH + r"A(\d+) \|$", re.MULTILINE)
 
@@ -70,15 +75,20 @@ def rules(text: str) -> list[tuple[str, str]]:
     return found
 
 
-def rule_problems(text: str) -> list[str]:
-    """Rule IDs unique and gapless from E-01, each with its anchor and a valid date."""
+def rule_problems(text: str, pending: frozenset[str] = frozenset()) -> list[str]:
+    """Rule IDs unique and gapless from E-01 (a `pending` number fills its place without an entry), each with its
+    anchor and a valid date; a pending number has neither entry nor anchor."""
     problems = []
     offered = DOCS_RULES.anchors(text)
     found = rules(text)
     ids = [rule_id for rule_id, _ in found]
-    expected = [f"E-{n:02d}" for n in range(1, len(ids) + 1)]
-    if ids != expected:
+    numbered = sorted([*ids, *(pending - set(ids))], key=lambda rule_id: int(rule_id[2:]))
+    expected = [f"E-{n:02d}" for n in range(1, len(numbered) + 1)]
+    if numbered != expected or len(set(ids)) != len(ids):
         problems.append(f"rule IDs {ids} are not unique and gapless from E-01")
+    for rule_id in sorted(pending):
+        if rule_id in ids or rule_id.lower() in offered:
+            problems.append(f"{rule_id}: pending, but has an entry or anchor in the file")
     for rule_id, body in found:
         if rule_id.lower() not in offered:
             problems.append(f"{rule_id}: no anchor #{rule_id.lower()}")
@@ -161,10 +171,10 @@ def short_version_anchor(ref: str) -> str:
 def adr_problems(adrs: Path, offered: set[str]) -> list[str]:
     """Bare KONZEPT references: resolvable in the ADRs of the short version, absent from newer ADRs."""
     problems = []
-    for path in sorted(adrs.glob("[0-9][0-9][0-9]-*.md")):
+    for path in sorted(path for path in adrs.glob("*.md") if DOCS_RULES.ADR_RE.match(path.name)):
         text = path.read_text("utf-8")
         problems += link_problems(path, text, offered)
-        numbered = ADR_NUMBER_RE.match(path.name)
+        numbered = DOCS_RULES.ADR_RE.match(path.name)
         assert numbered is not None
         number = int(numbered.group(1))
         prose = DOCS_RULES.strip_code(re.sub(r"\[[^\]]*\]\([^)]*\)", "", text))
@@ -204,7 +214,7 @@ def konzept_text() -> str:
 def test_rules_are_unique_anchored_and_dated() -> None:
     text = konzept_text()
     assert rules(text), "no rule E-NN in KONZEPT.md"
-    assert rule_problems(text) == []
+    assert rule_problems(text, PENDING_RULES) == []
     assert duplicate_anchors(text) == []
 
 
@@ -253,6 +263,19 @@ def test_rule_problems_name_every_kind() -> None:
     assert rule_problems(undated) == ["E-01: needs exactly one date line, found 0"]
     bad_date = RULE.format(n="01", date="2026-13-40")
     assert rule_problems(bad_date) == ["E-01: invalid date 2026-13-40"]
+
+
+def test_pending_rule_fills_its_place_without_entry() -> None:
+    first, third = RULE.format(n="01", date="2026-11-23"), RULE.format(n="03", date="2026-11-24")
+    assert rule_problems(first + third, frozenset({"E-02"})) == []
+    assert "not unique and gapless" in rule_problems(first + third, frozenset({"E-04"}))[0]
+    second = RULE.format(n="02", date="2026-11-23")
+    assert rule_problems(first + second + third, frozenset({"E-02"})) == [
+        "E-02: pending, but has an entry or anchor in the file",
+    ]
+    assert rule_problems(first + '<a id="e-02"></a>\n' + third, frozenset({"E-02"})) == [
+        "E-02: pending, but has an entry or anchor in the file",
+    ]
 
 
 def _part_c(*entries: str, contents: int) -> str:
@@ -331,10 +354,16 @@ def test_adr_problems_by_era(tmp_path: Path) -> None:
     (tmp_path / "017-old.md").write_text("KONZEPT §13 and KONZEPT §16 and [x](../KONZEPT.md#k-99)\n")
     (tmp_path / "057-new.md").write_text("See [E-01](../KONZEPT.md#e-01) and [KONZEPT §3](../KONZEPT.md#k-3).\n")
     (tmp_path / "058-new.md").write_text("KONZEPT §3 says so.\n")
+    (tmp_path / "059-index.md").write_text("Status: Accepted\n\n- [KONZEPT](../KONZEPT.md): [§3](../KONZEPT.md#k-3)\n")
+    (tmp_path / "060-index.md").write_text("Status: Accepted\n\n- [KONZEPT](../KONZEPT.md): see KONZEPT E-01\n")
+    (tmp_path / "1000-four-digits.md").write_text("KONZEPT §7 too.\n")
+    (tmp_path / "notes.md").write_text("KONZEPT §99\n")
     assert adr_problems(tmp_path, offered) == [
         "017-old.md: ../KONZEPT.md#k-99 names no anchor of KONZEPT.md",
         "017-old.md: KONZEPT §16 (#k-kurzfassung-16) is no anchor of KONZEPT.md",
         "058-new.md: cites KONZEPT without a link to an anchor of KONZEPT.md",
+        "060-index.md: cites KONZEPT without a link to an anchor of KONZEPT.md",
+        "1000-four-digits.md: cites KONZEPT without a link to an anchor of KONZEPT.md",
     ]
 
 

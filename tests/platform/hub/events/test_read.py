@@ -1,4 +1,4 @@
-"""U-HUB-events (read): `GET /v1/scopes/{scope_id}/events` - filters, `session.terminal` only on request, pagination,
+"""U-HUB-events (read): `GET /v1/scopes/{scope_id}/events` - filters, `browser.action` only on request, pagination,
 head, rights (a reader of a foreign workgroup gets `404`), parameter checks and the read log (03-api.md sections 1 and
 4.4)."""
 
@@ -7,6 +7,7 @@ from __future__ import annotations
 from typing import Any, cast
 from uuid import UUID
 
+import psycopg
 import pytest
 
 from agent_hub.crypto.encoding import format_time
@@ -23,22 +24,22 @@ def _seqs(response: Any) -> list[int]:
 
 
 def _fill(scene: Scene) -> dict[str, Any]:
-    """seq 1 settings, 2 prompt (task A), 3 output (session of A), 4 terminal (same session), 5 whiteboard (ref),
-    6 prompt (task B)."""
+    """seq 1 settings, 2 prompt (task A), 3 output (session of A), 4 browser action (same session, a watched kind),
+    5 whiteboard (ref), 6 prompt (task B)."""
     task, session = scene.start_session()
     entry = new_id()
     settings = scene.wg_event(scene.writer)
     prompt = scene.prompt(scene.writer, task)
     assert scene.post(scene.writer, settings, prompt).status_code == 200
     scene.append(scene.device, scene.session_event(scene.device, session))
-    scene.append(scene.device, scene.session_event(scene.device, session, "session.terminal"))
+    scene.append(scene.device, scene.session_event(scene.device, session, "browser.action"))
     board = scene.wg_event(scene.writer, "whiteboard.entry", ref=entry)
     other_task = new_id()
     assert scene.post(scene.writer, board, scene.prompt(scene.writer, other_task)).status_code == 200
     return {"task": task, "session": session, "entry": entry, "settings": settings, "other_task": other_task}
 
 
-def test_read_returns_stored_events_without_terminal(scene: Scene) -> None:
+def test_read_returns_stored_events_without_the_watched_kind(scene: Scene) -> None:
     filled = _fill(scene)
     response = scene.read(scene.reader)
     assert _seqs(response) == [1, 2, 3, 5, 6]
@@ -55,9 +56,9 @@ def test_read_returns_stored_events_without_terminal(scene: Scene) -> None:
 def test_read_filters(scene: Scene) -> None:
     filled = _fill(scene)
     assert _seqs(scene.read(scene.reader, kinds="prompt")) == [2, 6]
-    assert _seqs(scene.read(scene.reader, kinds="session.terminal,session.output")) == [3, 4]
+    assert _seqs(scene.read(scene.reader, kinds="browser.action,session.output")) == [3, 4]
     assert _seqs(scene.read(scene.reader, task=filled["task"])) == [2, 3]
-    assert _seqs(scene.read(scene.reader, task=filled["task"], kinds="session.terminal")) == [4]
+    assert _seqs(scene.read(scene.reader, task=filled["task"], kinds="browser.action")) == [4]
     assert _seqs(scene.read(scene.reader, session=filled["session"])) == [3]
     assert _seqs(scene.read(scene.reader, ref=filled["entry"])) == [5]
     assert _seqs(scene.read(scene.reader, ref=new_id())) == []
@@ -101,7 +102,7 @@ def test_read_newest_first(scene: Scene) -> None:
     assert _seqs(scene.read(scene.reader, before="1")) == []
     assert _seqs(scene.read(scene.reader, before="0")) == []
     # the filters and the watched kinds apply as with `after`
-    assert _seqs(scene.read(scene.reader, before="7", kinds="session.terminal,prompt")) == [6, 4, 2]
+    assert _seqs(scene.read(scene.reader, before="7", kinds="browser.action,prompt")) == [6, 4, 2]
     assert _seqs(scene.read(scene.reader, before="7", task=filled["task"])) == [3, 2]
     assert "next_before" not in scene.read(scene.reader).json()
     both = scene.read(scene.reader, before="7", after="1")
@@ -206,10 +207,10 @@ def test_read_newest_first_with_before(scene: Scene) -> None:
     assert _seqs(scene.read(scene.reader, before="1")) == []
     assert _seqs(scene.read(scene.reader, before="0")) == []
     assert _seqs(scene.read(scene.reader, before="7", kinds="prompt")) == [6, 2]
-    assert _seqs(scene.read(scene.reader, before="7", kinds="session.terminal,session.output")) == [4, 3]
+    assert _seqs(scene.read(scene.reader, before="7", kinds="browser.action,session.output")) == [4, 3]
     assert _seqs(scene.read(scene.reader, before="7", task=filled["task"])) == [3, 2]
     assert _seqs(scene.read(scene.reader, before="7", session=filled["session"])) == [3]
-    assert _seqs(scene.read(scene.reader, before="7", session=filled["session"], kinds="session.terminal")) == [4]
+    assert _seqs(scene.read(scene.reader, before="7", session=filled["session"], kinds="browser.action")) == [4]
     assert _seqs(scene.read(scene.reader, before="7", ref=filled["entry"])) == [5]
 
 
@@ -249,7 +250,7 @@ def test_every_page_is_read_in_index_order(scene: Scene) -> None:
                 {},
                 {"task": UUID(filled["task"])},
                 {"session": UUID(filled["session"])},
-                {"session": UUID(filled["session"]), "kinds": {"session.terminal"}},
+                {"session": UUID(filled["session"]), "kinds": {"browser.action"}},
                 {"kinds": {"prompt", "session.output"}},
                 {"ref": filled["entry"]},
             ):
@@ -261,6 +262,56 @@ def test_every_page_is_read_in_index_order(scene: Scene) -> None:
         assert "Seq Scan" not in plan, plan
     session_plans = [explaining.plans[2], explaining.plans[8]]
     assert all("event_session_seq" in plan for plan in session_plans), session_plans
+
+
+class ExplainingProbes(Explaining):
+    """`Explaining` that also records the plan of `first_seq`."""
+
+    def execute(self, query: str, params: Any = None) -> Any:
+        if query.startswith("SELECT min(f.scope_seq)"):
+            rows = self.connection.execute("EXPLAIN " + query, params).fetchall()
+            self.plans.append("\n".join(row[0] for row in rows))
+        return super().execute(query, params)
+
+
+OLD_EVENTS = (
+    "INSERT INTO hub.event (scope_id, scope_seq, id, scope, org_id, wg_id, author_id, author_kind, kind, ref, epoch,"
+    " ts, lh, header_text, ct, sig, size, received_at) SELECT %(scope)s, n, gen_random_uuid(), 'wg', %(org)s,"
+    " %(scope)s, %(org)s, 'device', 'session.output', '', 1, now(), 0, '{}', '\\x00', convert_to(repeat('z', 64),"
+    " 'UTF8'), 1, now() FROM generate_series(1, 20000) AS n"
+)
+"""Events of an older epoch in another scope: the statistics of a hub whose events are mostly of older epochs."""
+
+
+def test_the_first_page_of_a_held_epoch_is_read_in_index_order(scene: Scene, owner: psycopg.Connection[Any]) -> None:
+    """The device pull (`agent_hub.device.pull`): `first_seq` probes `event_scope_epoch` (migration
+    0063_device_pull_epochs) per epoch, and the page with `min_epoch` stays on the primary key in page order. With
+    these statistics a range of the new index looks cheap to the planner, which then reads every later event of the
+    held epochs and sorts them (the measurement of the pull request); `epoch + 0` keeps the page on the primary key."""
+    owner.execute(OLD_EVENTS, {"scope": new_id(), "org": new_id()})
+    owner.execute("ANALYZE hub.event")
+    _fill(scene)
+    scene.draft.add("rotate", scene.admin, scope="wg", scope_id=scene.wg, epoch=2)
+    readers = [scene.admin, scene.writer, scene.reader, scene.device, scene.other_device]
+    assert scene.draft.post(scene.admin, scene.draft.wraps(scene.admin, "wg", scene.wg, 2, readers)).status_code == 200
+    late = scene.wg_event(scene.writer)  # epoch 1, in the grace period after the rotation
+    held = [scene.wg_event(scene.writer, epoch=2) for _ in range(3)]
+    assert scene.post(scene.writer, held[0], late, *held[1:]).status_code == 200
+    wg = UUID(scene.wg)
+    with scene.world.hub.pool.connection() as connection, connection.transaction():
+        for setting in ("enable_seqscan", "enable_bitmapscan"):
+            connection.execute(f"SET LOCAL {setting} = off")
+        explaining = ExplainingProbes(connection)
+        start = read.first_seq(cast(Any, explaining), wg, after=0, min_epoch=2)
+        page = read.read_events(cast(Any, explaining), wg, after=cast(int, start) - 1, min_epoch=2)
+        assert read.first_seq(connection, wg, after=10, min_epoch=2) is None
+        assert read.first_seq(connection, wg, after=0, min_epoch=3) is None
+    assert (start, [item["scope_seq"] for item in page.events]) == (7, [7, 9, 10])
+    probe, scan = explaining.plans
+    assert "event_scope_epoch" in probe, probe
+    assert "event_pkey" in scan, scan
+    assert "Sort" not in scan, scan
+    assert "event_scope_epoch" not in scan, scan
 
 
 def test_event_pages_serialise_their_direction() -> None:

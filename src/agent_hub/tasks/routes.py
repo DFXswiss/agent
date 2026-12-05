@@ -9,7 +9,9 @@ There is no project level anywhere (R-2.10): organization → workgroup → task
 (`github_identity` of `POST /v1/tasks`, ADR-078) is checked by the service; `PUT /v1/tasks/{task}/github-identity`
 lives in `agent_hub.github.routes`. The ticket fields (ADR-107, E-41): `POST /v1/tasks` with only the `task.meta`
 captures a task without an agent, `PUT /v1/tasks/{task}/fields` changes status, urgency, person and topic
-(`agent_hub.tasks.fields`), and the task list filters by them.
+(`agent_hub.tasks.fields`), and the task list filters by them. `POST /v1/device/pr-outcomes` (`device:session`,
+HOT-53): the device reports what became of the pull requests its sessions opened, and the system books a task whose
+pull requests all ended as completed (`agent_hub.tasks.completion`).
 """
 
 from __future__ import annotations
@@ -17,14 +19,19 @@ from __future__ import annotations
 import asyncio
 import functools
 import re
-from typing import Any, cast
+from datetime import datetime
+from typing import Annotated, Any, Literal, cast
 from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, StrictBool, StringConstraints
 
 from agent_hub.agents.identity import actor
-from agent_hub.attention.derive import OVERVIEW
+from agent_hub.attention.derive import OVERVIEW, SITUATIONS
 from agent_hub.attention.read import readable_workgroups
+from agent_hub.consumption import read as consumption
+from agent_hub.contexts.routes import MAX_EPOCH, Tag, Uuid7
+from agent_hub.device.access import device_view
+from agent_hub.device.keys import ActiveDevice, device_id
 from agent_hub.errors import HubError
 from agent_hub.events.routes import parse_count, parse_uuid
 from agent_hub.http.context import Context, CurrentPrincipal, HubContext
@@ -33,11 +40,16 @@ from agent_hub.orgs import rights
 from agent_hub.scheduler import settings as scheduler_settings
 from agent_hub.scheduler import signals as scheduler_signals
 from agent_hub.sessions.derive import TASK_STATES
-from agent_hub.tasks import fields, queue, read, service
+from agent_hub.sessions.effects import Effects
+from agent_hub.tasks import completion, fields, queue, read, service
 from agent_hub.workgroups.routes import path_id
 
 router = HubRouter()
 VM_ID = re.compile(r"vm-[0-9a-f]{8}")
+TIME_RE = re.compile(
+    r"[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])T([01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9]\.[0-9]{3}Z"
+)
+"""A time of the API form (`contracts/common.json#/$defs/time`)."""
 
 
 class Placement(BaseModel):
@@ -58,9 +70,16 @@ class CreateTaskRequest(BaseModel):
     placement: Placement | None = None
     github_identity: str | None = None
     analysis: dict[str, Any] | None = None
+    modes: list[Annotated[str, StringConstraints(pattern=r"^[a-z][a-z0-9_]{0,31}$")]] = Field(
+        default_factory=list, max_length=16
+    )
     urgency: str | None = None
     assignee_id: str | None = None
     topic_id: str | None = None
+    orchestrator: StrictBool = False
+    """The user's hosted orchestrator (ADR-320 section 1)."""
+    start: StrictBool = False
+    """Start the main session without a first prompt (only `task.meta`; KONZEPT E-56, ADR-544)."""
 
 
 class FieldsRequest(BaseModel):
@@ -90,6 +109,31 @@ class WithdrawRequest(BaseModel):
     """Body of `POST /v1/tasks/{task}/prompts/{event}/withdraw` (empty)."""
 
     model_config = ConfigDict(extra="forbid")
+
+
+class Outcome(BaseModel):
+    """One pull request of `POST /v1/device/pr-outcomes` (HOT-53, `agent_hub.tasks.completion`)."""
+
+    model_config = ConfigDict(extra="forbid", strict=True)
+    session_id: Uuid7
+    epoch: int = Field(ge=1, le=MAX_EPOCH)
+    tag: Tag
+    outcome: Literal["merged", "closed", "open"]
+    at: str
+
+
+class OutcomesRequest(BaseModel):
+    """Body of `POST /v1/device/pr-outcomes`."""
+
+    model_config = ConfigDict(extra="forbid", strict=True)
+    items: list[Outcome] = Field(min_length=1, max_length=completion.MAX_ITEMS)
+
+
+def _outcome_time(text: str, index: int) -> datetime:
+    """The `at` of an item: a time of the API form (`400 request_invalid` at its pointer otherwise)."""
+    if TIME_RE.fullmatch(text) is None:
+        raise HubError("request_invalid", detail={"pointers": [f"/items/{index}/at"]})
+    return datetime.fromisoformat(text)
 
 
 def body_id(text: str, pointer: str) -> UUID:
@@ -133,7 +177,11 @@ async def create_task(context: Context, principal: CurrentPrincipal, body: Creat
         github_identity=identity,
         author=actor(principal).id,
         analysis=body.analysis,
+        modes=list(dict.fromkeys(body.modes)),
+        principal=principal,
         ticket=ticket,
+        orchestrator=body.orchestrator,
+        start=body.start,
     )
     return await asyncio.to_thread(_run, context, write, user, task_id, wg_id, body.events)
 
@@ -191,10 +239,11 @@ async def list_tasks(
     assignee: str | None = None,
     topic: str | None = None,
     overview: str | None = None,
+    situation: str | None = None,
 ) -> dict[str, Any]:
     if state is not None and state not in TASK_STATES:
         raise HubError("request_invalid", detail={"pointers": ["/state"]})
-    if order is not None and order not in (*read.ORDERS, read.URGENCY):
+    if order is not None and order not in (*read.ORDERS, read.URGENCY, *consumption.ORDERS):
         raise HubError("request_invalid", detail={"pointers": ["/order"]})
     count = parse_count(limit, read.LIST_DEFAULT, 1, read.LIST_MAX)
     user = cast(UUID, principal.principal_id)
@@ -203,28 +252,38 @@ async def list_tasks(
         "before": before,
         "limit": count,
         "order": order or "created",
-        "ticket": _ticket_filter(status, urgency, assignee, topic, overview=overview),
+        "now": context.clock(),
+        "ticket": _ticket_filter(status, urgency, assignee, topic, overview=overview, situation=situation),
     }
     return await asyncio.to_thread(_list, context, user, path_id(wg), **options)
 
 
 def _ticket_filter(
-    status: str | None, urgency: str | None, assignee: str | None, topic: str | None, *, overview: str | None
+    status: str | None,
+    urgency: str | None,
+    assignee: str | None,
+    topic: str | None,
+    *,
+    overview: str | None,
+    situation: str | None = None,
 ) -> read.TicketFilter:
-    """The ticket filters of a query and the overview of the open tasks (`400 request_invalid` with the pointer for a
-    value outside its form)."""
+    """The ticket filters of a query and the overview or situation of the open tasks (`400 request_invalid` with the
+    pointer for a value outside its form)."""
     if status is not None:
         fields.check_code(status, fields.STATUSES, "/status")
     if urgency is not None:
         fields.check_code(urgency, fields.URGENCIES, "/urgency")
     if overview is not None:
         fields.check_code(overview, tuple(OVERVIEW), "/overview")
+    if situation is not None:
+        fields.check_code(situation, tuple(SITUATIONS), "/situation")
     return read.TicketFilter(
         status=status,
         urgency=urgency,
         assignee=_filter_id(assignee, "/assignee"),
         topic=_filter_id(topic, "/topic"),
         overview=overview,
+        situation=situation,
     )
 
 
@@ -252,11 +311,12 @@ async def task_counts(
     assignee: str | None = None,
     topic: str | None = None,
     overview: str | None = None,
+    situation: str | None = None,
 ) -> dict[str, Any]:
     """The counters of the task dashboard (ADR-108 section 1) over the readable workgroups of the org."""
     if state is not None and state not in TASK_STATES:
         raise HubError("request_invalid", detail={"pointers": ["/state"]})
-    ticket = _ticket_filter(status, urgency, assignee, topic, overview=overview)
+    ticket = _ticket_filter(status, urgency, assignee, topic, overview=overview, situation=situation)
     chosen = None if wg is None else body_id(wg, "/wg")
     user = cast(UUID, principal.principal_id)
     work = functools.partial(_counts, wg=chosen, state=state, ticket=ticket)
@@ -289,6 +349,27 @@ async def post_prompt(context: Context, principal: CurrentPrincipal, task: str, 
 async def close_task(context: Context, principal: CurrentPrincipal, task: str, body: CloseRequest) -> dict[str, Any]:
     user = cast(UUID, principal.principal_id)
     return await asyncio.to_thread(_run, context, service.close, user, path_id(task))
+
+
+def _outcomes(context: HubContext, device: UUID, items: list[completion.Item]) -> dict[str, Any]:
+    """`POST /v1/device/pr-outcomes` in one transaction; its effects after the commit (`agent_hub.tasks.completion`)."""
+    scheduler_signals.bind(context)
+    scheduler_settings.bind(context.config)
+    now, effects = context.clock(), Effects()
+    with context.pool.connection() as connection, connection.transaction():
+        view = device_view(connection, device, context.config.platform_root_key)
+        body = completion.report(connection, view, device, items, now=now, effects=effects)
+    effects.flush()
+    return body
+
+
+@router.post("/v1/device/pr-outcomes", auth="device", right="device:session")
+async def post_pr_outcomes(context: Context, principal: ActiveDevice, body: OutcomesRequest) -> dict[str, Any]:
+    items = [
+        completion.Item(item.session_id, item.epoch, item.tag, item.outcome, _outcome_time(item.at, index))
+        for index, item in enumerate(body.items)
+    ]
+    return await asyncio.to_thread(_outcomes, context, device_id(principal), items)
 
 
 @router.get("/v1/tasks/{task}/queue", auth="browser", right="task:read", read_resource="task.queue")

@@ -1,5 +1,5 @@
 // Checks of 06-web.md section 12 on the current page, shared by the route sweeps (WEB-13): no horizontal scrolling of
-// the document (the terminal container scrolls on its own), touch targets of at least 44 × 44 CSS pixels, no axe-core
+// the document (a container that clips its content scrolls on its own), touch targets of at least 44 × 44 CSS pixels, no axe-core
 // violation of impact "serious" or "critical". Each check returns readable problems instead of failing, so a sweep
 // lists every problem of every route at once.
 import AxeBuilder from '@axe-core/playwright';

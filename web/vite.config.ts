@@ -8,6 +8,7 @@ import { fileURLToPath } from 'node:url';
 import { defineConfig, type UserConfig } from 'vite';
 import { noLibraryGlobals } from './build/globals.ts';
 import { chunkGroups } from './build/chunks.ts';
+import { agentGuide } from './build/guide.ts';
 import { buildManifest, compiledRootKey, rootKeyFingerprint } from './build/manifest.ts';
 import { lazyIntegrity, sri } from './build/sri.ts';
 
@@ -25,10 +26,14 @@ export default defineConfig((): UserConfig => {
     define: { 'import.meta.env.VITE_PLATFORM_ROOT_KEY': JSON.stringify(rootKey) },
     root: WEB_DIR,
     base: '/',
-    // public/ holds only agents.md, the guide for AI agents (a byte-identical copy of docs/platform/agents.md, ADR-056
-    // section 8), delivered by the hub as `/agents.md`.
+    // public/ holds the files of the installable web app, delivered from the root of the build:
+    // `/manifest.webmanifest`, `/sw.js` (the push-only service worker) and `/icons/*.png` (drawn by scripts/icons.mjs).
+    // They are listed in build-manifest.json like every other file. The guide for AI agents, `/agents.md`, is written
+    // by agentGuide() from its one source src/agent_platform/guide.md (build/guide.ts, ADR-492), over the former copy
+    // in public/ until a person removes it.
     publicDir: 'public',
     plugins: [
+      agentGuide(),
       lazyIntegrity(),
       react(),
       noLibraryGlobals(),

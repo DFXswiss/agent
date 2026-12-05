@@ -1,0 +1,11 @@
+{
+  "acked_through": 7,
+  "results": [
+    {
+      "origin_seq": 7,
+      "status": "rejected",
+      "error": "request_invalid",
+      "state": "stopping"
+    }
+  ]
+}

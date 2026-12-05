@@ -4,13 +4,21 @@ sinks (`textfile`, `outbox`)."""
 from __future__ import annotations
 
 from collections.abc import Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime
+from typing import Any
 
+from agent_runner.github.quota import Sample
+from agent_runner.metrics import vmdisk
 from agent_runner.metrics.device import DeviceValues
+from agent_runner.metrics.memory import Judged
+from agent_runner.metrics.parsers import GuestService
 from agent_runner.metrics.session import SessionEntry
 from agent_runner.metrics.workvm import WorkvmEntry
+from agent_runner.sessions.gate import QueueState
+from agent_runner.store.pool import PoolStats
 from agent_runner.vm.capacity import Capacity
+from agent_runner.workvm.manager import SlotState
 
 # VM states (02-data-model.md section 2.4 without `deleted`) and the ones in which the VM must answer its guest probe.
 VM_STATES = ("pool", "assigning", "running", "stopping", "stopped")
@@ -39,11 +47,16 @@ class DeviceEntry:
     hub_connected: bool
     sync_fatal: bool
     backlog: int
-    counters: Mapping[str, float]
+    counters: Mapping[str, float | None]
+    """The device counters (`metrics.counters`); None for one whose value is not known yet (left out)."""
     held: int = 0
     """Items in the scope queues of the outbox (KOR-08), outside the backlog (KOR-10, AUD-02 NB-09)."""
     held_scopes: int = 0
     """Scopes whose queue waits (for a key of the needed epoch or a verified log head)."""
+    vms_broken: int = 0
+    """Workgroup VMs set aside after a failed restart, kept for the analysis (HOT-34, `runner.vm_broken`)."""
+    threads: int | None = None
+    """Threads of the daemon process (`threads.count`); None when not measured."""
 
 
 @dataclass(frozen=True)
@@ -61,6 +74,20 @@ class VmEntry:
     net_rx_bytes: int | None
     net_tx_bytes: int | None
     sessions: Mapping[str, int]
+    cpus: int | None = None
+    """The vCPUs configured for the VM."""
+    broken: bool = False
+    """The VM was set aside after a failed restart (`runner.vm_broken`, HOT-34); its samples carry state `broken`."""
+    memory: Judged | None = None
+    """Memory inside the VM and its light (`agent_runner.metrics.memory`); None while the guest did not answer."""
+    guest_services: Mapping[str, GuestService] = field(default_factory=dict)
+    """Resident memory and threads of the guest services, as the guest reported them (HOT-55); empty without."""
+    cordoned: bool = False
+    """Closed for new sessions by an operator (`agent-runner vm cordon`, a requested `vm replace`;
+    `records.cordoned`)."""
+    disk: vmdisk.Judged | None = None
+    """Free disk inside the VM against `VM_DISK_FREE_MIN_MIB` (`agent_runner.metrics.vmdisk`, ADR-539); None while
+    the guest did not answer."""
 
 
 @dataclass(frozen=True)
@@ -72,3 +99,14 @@ class Snapshot:
     sessions: tuple[SessionEntry, ...]
     workvms: tuple[WorkvmEntry, ...] = ()
     """The work VMs of the device (KOR-29, `agent_runner.metrics.workvm`)."""
+    workvm_slots: SlotState | None = None
+    """The work VM slots (ADR-059 addendum 4); None on a device without work VMs."""
+    store: tuple[PoolStats, ...] = ()
+    """The daemon's store connections per pool (HOT-40, `store.pool.stats`)."""
+    starts: QueueState | None = None
+    """The queue of session starts and resumes (HOT-42, `sessions.gate`); None before the session service exists."""
+    github: Sample | None = None
+    """GitHub's quota: requests by type of work, endpoint and outcome, per session, and the budgets per account
+    (HOT-52, `github.quota`); None before the daemon's first GitHub request."""
+    vm_queue: Mapping[str, Any] | None = None
+    """The device's VM start queue (`admission.Admission.report`, VM-QUEUE); None when not read."""

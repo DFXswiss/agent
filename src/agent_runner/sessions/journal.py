@@ -7,19 +7,30 @@ that commit. A record is only acted upon for a session this device runs **on thi
 the host, 00-overview.md section 3 B4: a guest never speaks for another VM's sessions).
 
 - `session.state`: `session_transition` through `records.advance` with the device time (`prompt_accepted` ->
-  `working`; a repeated state with a new `claude_session_id` only updates the ID, decisions/GST-05.md item 8);
+  `working`, with the reason `platform_prompt` when the accepted prompt is one the runner wrote itself - a branch
+  keeper notice or a continuation, `runner.platform_prompt` -, and `typed_prompt` for a main session's turn of text
+  typed into its pane, no prompt the runner delivered (KONZEPT E-52, E-56): the hub counts only the other `working`
+  transitions as delivered prompts of a person, so neither a notice nor typed text takes the place of an instruction;
+  a repeated state with a new
+  `claude_session_id` only updates the ID, decisions/GST-05.md item 8);
   `failed` (only with a reason a guest can know, `GUEST_FAILURES`) also writes a `session.status` event
   (`events.fail`); `prompt_refused` writes the audit `session.prompt_refused`; then the observers of
   `session_state.py:OBSERVERS`.
-- `session.output`, `session.tool`, `session.hook`, `session.file`, `session.terminal`: device event of the same kind
-  (wg scope, the session's task and session in the header, the record's time when it is a valid contract time),
-  sealed at the first push with the current epoch key of the workgroup and the device key (`sync.seal`); size limits
-  of E8 (terminal 64 KiB; a well-formed terminal record beyond it becomes several events, `sync.seal.split_terminal`;
-  a tool or output record beyond 256 KiB is clipped field by field with a marker, `sessions.clip`).
+- `session.output`, `session.tool`, `session.hook`, `session.file`: device event of the same kind (wg scope, the
+  session's task and session in the header, the record's time when it is a valid contract time), sealed at the first
+  push with the current epoch key of the workgroup and the device key (`sync.seal`); size limit of E8 (a tool or
+  output record beyond 256 KiB is clipped field by field with a marker, `sessions.clip`).
+- Text only (E-46): there is no handler for a screen or terminal recording. A `session.terminal` record of an older
+  guest image has no handler, so it only moves the cursor - it is never stored, sealed or sent.
 - `session.hook` with a PreToolUse `deny`: additionally the audit `hook.denied` with tool name and rule number only
   (never the path).
 - `session.tools_ready {tools, at}` (HOT-09): the session's agent listed the platform tools; only measured - the start
   step `tools_ready` of the start budget (`start.Starter.observe_journal`), nothing is stored or sent.
+- `session.pr_missing {since, at}` (contracts/changes/DRAFT-PR.md): the session's task made its first change of a
+  repository without a pull request its guest knew (`agent_guest.draftpr`); it becomes the outbox audit
+  `session.pr_missing {since}` with the session as target - the hub marks the task "no PR" ten minutes later while it
+  has no linked pull request that is open or merged (`agent_hub.contexts.outbox`). An older hub rejects that one item
+  (`outbox.rejected`); nothing else changes.
 - `usage`: handled by the model area (`model/journal.py`, RUN-12).
 - `guest.error`: a fact line `runner.journal guest_error` with the code; a record of a session on this VM with a code
   of the closed list (`GUEST_ERROR_CODES`, `contracts/guest/journal/record.json`) also becomes the device event
@@ -29,7 +40,9 @@ the host, 00-overview.md section 3 B4: a guest never speaks for another VM's ses
   again at once (`model.gateways.credential_missing`; KOR-02).
 
 A record whose body cannot be turned into an item (`JournalRecordInvalid`, a draft refused by the seal checks) is
-skipped with a fact line; the cursor moves on, so one bad record never blocks the journal.
+skipped with a fact line; the cursor moves on, so one bad record never blocks the journal. Not so a `session.state`
+record of a session on this VM: a report that cannot be read or applied ends the session `failed` with
+`guest_unreachable` (fact line `runner.journal state_unreadable`), never leaves it `working` (HOT-51, ADR-371).
 """
 
 from __future__ import annotations
@@ -43,12 +56,12 @@ from psycopg import AsyncConnection
 from agent_runner.guestlink.client import JournalRecord
 from agent_runner.model import gateways
 from agent_runner.sessions import records
-from agent_runner.sessions.clip import clip
-from agent_runner.sessions.events import fail, session_event
+from agent_runner.sessions.clip import cap, clip
+from agent_runner.sessions.events import fail, reports_restore, session_event
 from agent_runner.sessions.records import LocalSession
-from agent_runner.sync.seal import split_terminal
+from agent_runner.sync import outbox as deferred
 
-EVENT_KINDS = ("session.output", "session.tool", "session.hook", "session.file", "session.terminal")
+EVENT_KINDS = ("session.output", "session.tool", "session.hook", "session.file")
 # contracts `time`: YYYY-MM-DDTHH:MM:SS.mmmZ with valid field ranges
 _TIME_RE = re.compile(
     r"^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])T([01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9]\.[0-9]{3}Z$"
@@ -155,9 +168,77 @@ def _state_fields(record: JournalRecord) -> tuple[str, str | None, str | None]:
 
 
 async def session_state(journal: Any, conn: AsyncConnection[Any], record: JournalRecord) -> None:
+    """A guest's report on a session of this VM is never discarded (HOT-51, ADR-371 section 2): a report that cannot
+    be read or applied ends the session `failed` with `UNREADABLE` (the hub starts it again by its rules) - a session
+    whose guest said something the runner did not understand must never stay `working`."""
     session = await journal.session(conn, record)
     if session is None:
         return
+    kept = deferred.mark(conn)
+    try:
+        async with conn.transaction():
+            await _apply_state(journal, conn, session, record)
+    except ValueError as exc:
+        deferred.forget(conn, kept)  # the outbox items of the refused report go with its savepoint
+        journal.env.log(
+            f"runner.journal state_unreadable vm_id={journal.vm.id} session_id={session.id} seq={record.seq}"
+            f" error={type(exc).__name__}"
+        )
+        await fail(conn, journal.env.outbox, session.id, UNREADABLE, at=str(journal.env.at()))
+    updated = await records.get(conn, session.id)
+    assert updated is not None
+    for observer in journal.observers:
+        await observer.handle(journal, conn, updated, record.body)
+
+
+PLATFORM_TURN = "platform_prompt"
+"""The reason of a `working` transition that a prompt of the platform started (a branch keeper notice, a continuation):
+the hub counts only the other `working` transitions as delivered prompts of a person (`agent_hub.sessions.prompts`)."""
+
+
+TYPED_TURN = "typed_prompt"
+"""The reason of a `working` transition of a main session that text typed straight into its pane started (KONZEPT
+E-52; the person's window of E-56): no prompt of the hub's queue was delivered with it, so the hub does not count it
+either - else the next prompt a person sends through the platform would count as delivered and never reach the
+session."""
+
+
+async def platform_prompt(conn: AsyncConnection[Any], session_id: str, prompt_id: object) -> bool:
+    """Whether the accepted prompt is one the runner wrote itself for this session (`runner.platform_prompt`, every
+    such prompt is stored there before it is handed to the guest: `credentials.acting.continuation`)."""
+    if not isinstance(prompt_id, str) or not _UUID_RE.fullmatch(prompt_id):
+        return False
+    cur = await conn.execute(
+        "SELECT 1 FROM runner.platform_prompt WHERE prompt_id = %s::uuid AND session_id = %s::uuid",
+        (prompt_id, session_id),
+    )
+    return await cur.fetchone() is not None
+
+
+async def turn_reason(conn: AsyncConnection[Any], session: LocalSession, prompt_id: object) -> str | None:
+    """The reason of the `working` transition of an accepted prompt: `PLATFORM_TURN` for a prompt the runner wrote,
+    `TYPED_TURN` for a main session's turn of no prompt the runner delivered (`runner.prompt_delivery` holds every
+    prompt of the hub's queue handed to the guest, the first one too), else None: a delivered prompt of a person."""
+    if await platform_prompt(conn, session.id, prompt_id):
+        return PLATFORM_TURN
+    if session.depth != 0:
+        return None  # a subagent's turns come from its main agent, never from the hub's queue
+    delivered = isinstance(prompt_id, str) and _UUID_RE.fullmatch(prompt_id) is not None
+    if delivered:
+        cur = await conn.execute(
+            "SELECT 1 FROM runner.prompt_delivery WHERE event_id = %s::uuid AND session_id = %s::uuid",
+            (prompt_id, session.id),
+        )
+        delivered = await cur.fetchone() is not None
+    return None if delivered else TYPED_TURN
+
+
+UNREADABLE = "guest_unreachable"
+"""The failure reason of a session whose guest report could not be read or applied: the guest did not answer in a
+form the runner understands (`15-prerequisites.md`)."""
+
+
+async def _apply_state(journal: Any, conn: AsyncConnection[Any], session: LocalSession, record: JournalRecord) -> None:
     state, reason, claude_id = _state_fields(record)
     # transitions carry the device time (05-runner.md section 6.1), never the guest's clock
     at = str(journal.env.at())
@@ -171,18 +252,18 @@ async def session_state(journal: Any, conn: AsyncConnection[Any], record: Journa
             await records.update(conn, session.id, **fields)
     else:
         target = "working" if state == "prompt_accepted" else state
+        if state == "prompt_accepted":
+            # the hub never counts a turn of the platform's own prompt or of typed text as a delivered prompt
+            reason = await turn_reason(conn, session, record.body.get("prompt_id")) or reason
         outbox = journal.env.outbox
         if target == "failed":
             assert reason is not None
-            moved = await fail(conn, outbox, session.id, reason, at=at, fields=fields)
+            report = reports_restore(journal.env)
+            moved = await fail(conn, outbox, session.id, reason, at=at, fields=fields, report_restore=report)
         else:
             moved = await records.advance(conn, outbox, session.id, target, at=at, reason=reason, fields=fields)
         if moved is not None:
             journal.reached(session.id, target)
-    updated = await records.get(conn, session.id)
-    assert updated is not None
-    for observer in journal.observers:
-        await observer.handle(journal, conn, updated, record.body)
 
 
 # -- device events ---------------------------------------------------------------------------------------------------
@@ -203,10 +284,8 @@ def event_handler(kind: str) -> Callable[[Any, AsyncConnection[Any], JournalReco
         session = await journal.session(conn, record)
         if session is None:
             return
-        ts = _ts(record, journal)
-        bodies = split_terminal(record.body) if kind == "session.terminal" else [clip(kind, record.body)]
-        for body in bodies:
-            await session_event(conn, journal.env.outbox, session, kind=kind, body=body, ts=ts)
+        body = clip(kind, cap(kind, record.body))
+        await session_event(conn, journal.env.outbox, session, kind=kind, body=body, ts=_ts(record, journal))
         if kind == "session.hook":
             detail = _hook_denied(record.body)
             if detail is not None:
@@ -226,6 +305,20 @@ async def tools_ready(journal: Any, conn: AsyncConnection[Any], record: JournalR
     if set(record.body) != {"tools", "at"} or type(tools) is not int or not 0 <= tools <= MAX_COUNT:
         raise JournalRecordInvalid(record.kind)
     journal.reached(session.id, "tools_ready")
+
+
+# -- the draft pull request before the code ------------------------------------------------------------------------
+
+
+async def pr_missing(journal: Any, conn: AsyncConnection[Any], record: JournalRecord) -> None:
+    """`session.pr_missing {since, at}`: the audit `session.pr_missing {since}` of the session (module docstring)."""
+    session = await journal.session(conn, record)
+    if session is None:
+        return
+    since = record.body.get("since")
+    if set(record.body) != {"since", "at"} or not isinstance(since, str) or not _TIME_RE.fullmatch(since):
+        raise JournalRecordInvalid(record.kind)
+    await _audit(journal, conn, session, action="session.pr_missing", result="ok", detail={"since": since})
 
 
 # -- guest errors ----------------------------------------------------------------------------------------------------
@@ -250,5 +343,6 @@ HANDLERS: dict[str, Callable[..., Any]] = {
     "session.state": session_state,
     **{kind: event_handler(kind) for kind in EVENT_KINDS},
     "session.tools_ready": tools_ready,
+    "session.pr_missing": pr_missing,
     "guest.error": guest_error,
 }

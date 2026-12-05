@@ -7,7 +7,10 @@ The control process (root) reads everything itself; nothing here runs inside a s
   part of user) in microseconds, ``MemTotal - MemAvailable`` of ``/proc/meminfo``, the root filesystem from
   ``statvfs("/")``, the byte counters of every interface except ``lo`` from ``/proc/net/dev``, ``/proc/uptime`` and the
   1-minute load of ``/proc/loadavg``. A missing or malformed source fails the call (``503 unavailable``): the runner
-  then reports the VM's probe as failed instead of a made-up value.
+  then reports the VM's probe as failed instead of a made-up value. Memory pressure inside the VM (08-monitoring.md
+  section 1.1), each field only when its source has it: ``mem_free_bytes`` and ``swap_total_bytes`` of
+  ``/proc/meminfo``, ``mem_psi_<some|full>_avg<10|60>`` of ``/proc/pressure/memory`` (PSI) and ``oom_kills``
+  (``oom_kill`` of ``/proc/vmstat``).
 * Session: the cgroup v2 directory of its unit ``system.slice/agent-session-<id>.service`` (``sandbox/unit.py``):
   ``cpu.stat usage_usec``, ``memory.current``, ``memory.max`` (``max`` -> null), ``memory.events oom_kill``,
   ``pids.current`` and the summed ``rbytes``/``wbytes`` of ``io.stat``. Without the unit (not started yet, suspended,
@@ -18,8 +21,10 @@ The control process (root) reads everything itself; nothing here runs inside a s
   call (at most one sampling interval) is not counted.
 * ``workspace_bytes``: the sum of the regular files the workspace scanner of GST-05 walks
   (``WorkspaceScanner._walk``: owned by the session user, no symlinks, no ``.git``, at most ``MAX_ENTRIES`` entries),
-  cached for ``WORKSPACE_TTL`` seconds per session because a walk costs more than the runner's 2 s budget allows on
-  every call.
+  for a session with a running capture the size the scanner's last walk found (``walked_bytes``, HOT-55: no walk of
+  its own; the baseline or the last reconciliation, ADR-468; while the session waits for a prompt that is the walk
+  after its turn, so an import into an idle session shows at its next walk), else one walk cached for
+  ``WORKSPACE_TTL`` seconds per session because a walk costs more than the runner's 2 s budget allows on every call.
 * Counters (additive contract fields, contracts/changes/RUN-15.md), counted over the journal records of the session:
   ``hook_denies`` (``session.hook`` with decision ``deny`` or ``block``), ``hook_errors`` (``guest.error``
   ``hook_handler_failed``), ``sandbox_denials`` (``session.tool`` of a tool other than ``mcp__*`` with ``is_error``
@@ -42,6 +47,9 @@ The control process (root) reads everything itself; nothing here runs inside a s
   session start never waits for ``nft``) and on every call, and removed once the session is no longer active.
   Without ``nft`` (or on any failure) the field is left out.
 
+``services`` (optional, HOT-55): resident memory and threads of ``agent-guest-control`` and ``agent-guest-api``
+(``memory.service_memory``: the processes of each unit's cgroup), left out when neither unit has a cgroup.
+
 Sessions are all cached active ones (state not ``stopped``/``failed``; no cap, ADR-088 section 3), sorted by ID; the
 runner keeps the last values of an ended session itself.
 """
@@ -59,10 +67,12 @@ from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass, field
 from typing import Any
 
+from agent_guest import memory
 from agent_guest.control import ControlContext
+from agent_guest.control_routes import capture as capture_routes
 from agent_guest.routing import HttpError
 from agent_guest.sandbox.unit import UNIT_PREFIX
-from agent_guest.scanner import WorkspaceScanner
+from agent_guest.scanner import TextBudget, WorkspaceScanner
 from agent_guest.state import INACTIVE_STATES, Session
 
 PROC_ROOT = "/proc"
@@ -156,6 +166,55 @@ def parse_meminfo(text: str) -> tuple[int, int]:
     return _count(max(total - values["MemAvailable"], 0)), _count(total)
 
 
+_DIGITS_MAX = 20
+"""More digits than any counter of the kernel has: a longer number is no reading (and `int()` refuses 4300 digits)."""
+
+
+def _digits(value: str) -> bool:
+    """ASCII digits of a sane length only: `str.isdigit()` alone admits digits such as `²` that `int()` refuses."""
+    return value.isascii() and value.isdigit() and len(value) <= _DIGITS_MAX
+
+
+def parse_memory_extra(text: str) -> dict[str, int]:
+    """``mem_free_bytes`` (``MemFree``) and ``swap_total_bytes`` (``SwapTotal``) of ``/proc/meminfo``, those present."""
+    names = {"MemFree": "mem_free_bytes", "SwapTotal": "swap_total_bytes"}
+    found: dict[str, int] = {}
+    for line in text.splitlines():
+        name, _, rest = line.partition(":")
+        parts = rest.split()
+        if name in names and len(parts) == 2 and _digits(parts[0]) and parts[1] == "kB":
+            found[names[name]] = _count(int(parts[0]) * 1024)
+    return found
+
+
+_PSI_RE = re.compile(
+    r"^(some|full) avg10=(\d{1,20}(?:\.\d{1,20})?) avg60=(\d{1,20}(?:\.\d{1,20})?) avg300=\d+(?:\.\d+)? total=\d+$",
+    re.ASCII,
+)
+
+
+def parse_pressure(text: str | None) -> dict[str, float]:
+    """``mem_psi_<some|full>_avg<10|60>`` of ``/proc/pressure/memory`` (percent of wall time); empty without PSI."""
+    found: dict[str, float] = {}
+    for line in (text or "").splitlines():
+        match = _PSI_RE.match(line.strip())
+        if match is not None:
+            kind = match.group(1)
+            found[f"mem_psi_{kind}_avg10"] = min(float(match.group(2)), 100.0)
+            found[f"mem_psi_{kind}_avg60"] = min(float(match.group(3)), 100.0)
+    return found
+
+
+def parse_vmstat_oom(text: str | None) -> dict[str, int]:
+    """``oom_kills``: ``oom_kill`` of ``/proc/vmstat`` (processes ended for lack of memory since boot); empty when the
+    kernel does not count it."""
+    for line in (text or "").splitlines():
+        parts = line.split()
+        if len(parts) == 2 and parts[0] == "oom_kill" and _digits(parts[1]):
+            return {"oom_kills": _count(int(parts[1]))}
+    return {}
+
+
 def parse_net_dev(text: str) -> tuple[int, int]:
     """Received and transmitted bytes of every interface except ``lo``."""
     received = transmitted = 0
@@ -207,13 +266,17 @@ class Sources:
 
 def vm_values(sources: Sources) -> dict[str, Any]:
     proc = sources.proc_root
-    used, total = parse_meminfo(_required(f"{proc}/meminfo"))
+    meminfo = _required(f"{proc}/meminfo")
+    used, total = parse_meminfo(meminfo)
     received, transmitted = parse_net_dev(_required(f"{proc}/net/dev"))
     try:
         fs = sources.statvfs(sources.root_fs)
     except OSError:
         raise MetricsUnavailable("statvfs") from None
     return {
+        **parse_memory_extra(meminfo),
+        **parse_pressure(read_text(f"{proc}/pressure/memory")),
+        **parse_vmstat_oom(read_text(f"{proc}/vmstat")),
         "cpu_usage_usec": parse_proc_stat(_required(f"{proc}/stat"), sources.clock_ticks),
         "mem_used_bytes": used,
         "mem_total_bytes": total,
@@ -503,6 +566,10 @@ class Collector:
             )
 
     def workspace_bytes(self, context: ControlContext, session: Session) -> int:
+        # the capture's scanner walks the same files: its last pass is the value, no second walk (HOT-55)
+        running = capture_routes.running_capture(context, session.id)
+        if running is not None and running.scanner.walked_bytes is not None:
+            return _count(running.scanner.walked_bytes)
         now = self.sources.monotonic()
         cached = self.workspace.get(session.id)
         if cached is not None and now - cached[0] < WORKSPACE_TTL:
@@ -515,7 +582,9 @@ class Collector:
         if session.uid >= 0:
             # The session base holds `work`; the same directory the capture's scanner uses (Capture.base).
             base = session.workspace.rpartition("/")[0]
-            WorkspaceScanner(context.journal, session.id, base, session.uid)._walk(visit)
+            # a walk only: it keeps no texts and must not lower the sessions' shares of TEXT_BUDGET (HOT-55)
+            walker = WorkspaceScanner(context.journal, session.id, base, session.uid, budget=TextBudget(0))
+            walker._walk(visit)
         value = _count(total[0])
         self.workspace[session.id] = (now, value)
         return value
@@ -548,7 +617,11 @@ class Collector:
                 if egress is not None and session.id in egress:
                     values["egress_denied"] = egress[session.id]
                 listed.append(values)
-            return {"vm": vm, "sessions": listed}
+            answer: dict[str, Any] = {"vm": vm, "sessions": listed}
+            services = memory.service_memory(self.sources.cgroup_root, self.sources.proc_root)
+            if services:
+                answer["services"] = services
+            return answer
 
 
 _COLLECTOR = "_metrics_collector"

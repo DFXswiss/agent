@@ -30,14 +30,21 @@ Output `exported <rows>`. Exit codes: 0 ok, 1 refused, 2 configuration error, 3 
 Export every organization (one file each) and keep a database dump of the whole `agent_hub` database beside it
 (the dump is the primary backup; the export is the verified, per-org portable form).
 
+Export right before every `agent-hub migrate` of a release ([ADR-504](../adr/504-migration-ids-instead-of-numbers.md)
+§8): the way back from a release with a migration is not a redeploy, since the older release refuses an applied
+migration it has no file for. The way back restores that export into an empty database migrated by the older release
+(section 3 of this runbook); events after the export are lost as with every restore. Restore matches the members of a row by column name, so an
+export restores into a database whose columns have another order.
+
 **Where it runs.** Run `agent-hub export` and `agent-hub audit verify` in a **container of their own** (a one-off
 container of the hub image with the hub's environment and its own memory limit), **never inside the container or the
 memory of the running hub process**: a long read there competes with the live hub for one memory limit, and the
 OOM killer then ends the hub, not only the export. The commands stream: the export reads each table in blocks of at
 most 500 rows and about 16 MiB of stored data (a single larger row alone), writes and hashes each line at once, and
 `audit verify` reads the chain in the same bounded batches. Their memory therefore does not grow with the size of the
-organization or of single rows (the suite measures a peak below 256 MiB for 2 GiB of large events and for a long audit
-chain; `tests/platform/hub/backup/test_memory.py`). Give the container a limit of **at least 512 MiB** (headroom for
+organization or of single rows (the suite measures a peak below 256 MiB for 2 GiB of large events, for ten times the
+number of events, for context checkpoints of 2 MiB chunks and for a long audit chain;
+`tests/platform/hub/backup/test_memory.py`). Give the container a limit of **at least 512 MiB** (headroom for
 the interpreter and the largest single row); more is not needed when an org grows. Write the file to a volume of the
 backup host, not into the container's own file system.
 
@@ -50,8 +57,12 @@ Only into an **empty, migrated** database:
 3. `AGENT_HUB_OWNER_DATABASE=<owner DSN> agent-hub restore --in <file> [--in <file> …]` with the hub configuration.
    The restore checks the chains, hashes and the audit chain before inserting; append-only tables are written with
    the owner role only during the restore. Output `restored <rows>` or `failed <step>`; a non-empty target database
-   is refused.
-4. `agent-hub rebuild-projections --check` – one JSON line; `differences` must be empty.
+   is refused. The restore streams as well: it reads each file line by line, copies the rows into staging tables of
+   its transaction and lets the database merge and insert them; it verifies events and the audit chain in the same
+   bounded blocks as the export. Its memory does not grow with the size of the files (the suite measures it with an
+   org of large context checkpoints and signed events). The same limit as for the export is enough.
+4. `agent-hub rebuild-projections --check` – one JSON line; `differences` must be empty. Its table comparison reads one
+   digest per row through a cursor, so it also works for tables larger than 1 GB.
 5. `agent-hub audit verify` – exit 0 (in its own container, §2).
 6. Start the hub. Browsers and runners reconnect with their stored cursors; a browser that saw a newer log than the
    restored one stops with `log_rollback` for that org – this is correct behaviour (data newer than the export are

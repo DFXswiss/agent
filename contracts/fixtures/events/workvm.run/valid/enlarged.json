@@ -1,0 +1,26 @@
+{
+  "workvm_id": "wvm-0123abcd",
+  "job_id": "j-0123456789ab",
+  "kind": "exec",
+  "command": "cd web && npm test",
+  "state": "exited",
+  "exit_code": 0,
+  "started_at": "2026-11-23T10:00:00.000Z",
+  "ended_at": "2026-11-23T10:00:05.000Z",
+  "duration_ms": 5000,
+  "output": "ok\n",
+  "output_bytes": 3,
+  "resources": {
+    "declared": {
+      "cpus": 8,
+      "memory_mib": 16384,
+      "disk_gib": 100,
+      "sources": [
+        "web/package.json:9"
+      ]
+    },
+    "size": "large",
+    "reason": "enlarged",
+    "message": "Resource declaration web/package.json:9: cpus=8 memory=16GiB disk=100GiB - the standard work VM was too small; a large 8 CPU / 16 GiB VM is used instead."
+  }
+}

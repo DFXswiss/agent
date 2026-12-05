@@ -31,6 +31,8 @@
     "session.model_switched",
     "mail.read",
     "dfx.read",
-    "session.continued"
+    "session.continued",
+    "ci.job",
+    "session.pr_missing"
   ]
 }

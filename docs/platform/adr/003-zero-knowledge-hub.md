@@ -2,6 +2,9 @@
 
 Status: Accepted (2026-11-21)
 
+- [KONZEPT](../KONZEPT.md): §5
+- Deviates from DESIGN.md: yes (§1, §2, §6, §9, §11, §13, §24.2, §25.9, §25.11)
+
 ## Context
 - KONZEPT §5: confidential data are encrypted client-side; `agent-core` must not see confidential content in plaintext; decryption only by authorised users and execution devices; the execution device is trusted.
 - The legacy hub stores every payload, terminal byte and even GitHub OAuth tokens in plaintext (`db.py`), and DESIGN.md builds on a readable replica.

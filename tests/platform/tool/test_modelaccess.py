@@ -60,6 +60,7 @@ ANSWER: dict[str, Any] = {
         ],
     },
     "platform": {"available": True},
+    # a hub of an older release still sends a count; the tool shows none (ADR-091 section 3b)
     "summary": {"usable": 1, "exhausted": 1, "next_release": LATER},
 }
 
@@ -75,7 +76,6 @@ def test_org_quotas(tool: Tool, hub: HubFake, account: User, tmp_path: Path) -> 
         "own": {"quotas": [], "unreadable_since": None, "limited": None},
         "operator": {"granted": False, "subscriptions": []},
         "platform": {"available": False},
-        "summary": {"usable": 0, "exhausted": 0, "next_release": None},
     }
     model_access(hub).quotas[org] = ANSWER
     code, shown = tool.run("quotas", "--org", org)
@@ -98,10 +98,8 @@ def test_org_quotas(tool: Tool, hub: HubFake, account: User, tmp_path: Path) -> 
             "fetched_at": None,
         },
     ]
-    assert (shown["platform"], shown["summary"]) == (
-        {"available": True},
-        {"usable": 1, "exhausted": 1, "next_release": LATER},
-    )
+    assert shown["platform"] == {"available": True}
+    assert "summary" not in shown
     # not readable (a long-lived token): said honestly, with the last observed limit; a limit without readable time
     # or with a malformed end is no limit
     unreadable = copy.deepcopy(ANSWER)
@@ -134,7 +132,7 @@ def test_org_quotas(tool: Tool, hub: HubFake, account: User, tmp_path: Path) -> 
     assert tool.run("quotas", "--org", "x")[1]["error"] == "invalid_argument"
     other, _bob, team, _wg = reader(tool, hub, tmp_path)
     assert other.run("quotas", "--org", org)[1]["hub_error"] == "not_found"
-    assert other.run("quotas", "--org", team)[1]["summary"]["usable"] == 0
+    assert other.run("quotas", "--org", team)[1]["operator"] == {"granted": False, "subscriptions": []}
     # without --org the user's own quotas as before
     assert tool.run("quotas")[1] == {"ok": True, "available": False, "quotas": [], "unreadable_since": None}
 
@@ -147,12 +145,8 @@ def test_org_quotas_answers_the_web_calls_malformed(tool: Tool, hub: HubFake, ac
         {**good, "own": None},
         {**good, "operator": "x"},
         {**good, "platform": None},
-        {**good, "summary": None},
         {**good, "operator": {"granted": 1, "subscriptions": []}},
         {**good, "platform": {"available": None}},
-        {**good, "summary": {"usable": 1, "exhausted": True, "next_release": None}},
-        {**good, "summary": {"usable": "1", "exhausted": 0, "next_release": None}},
-        {**good, "summary": {"usable": 1, "exhausted": 0, "next_release": "soon"}},
     ]
     for broken in broken_answers:
 

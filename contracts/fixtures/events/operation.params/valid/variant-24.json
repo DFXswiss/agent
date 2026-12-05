@@ -1,0 +1,11 @@
+{
+  "operation_id": "0193002d-0000-7000-8000-0000000000b2",
+  "type": "github.rebase",
+  "params": {
+    "repo": "example-user/example-repo",
+    "branch": "feat/x",
+    "onto": "develop",
+    "upstream": "example-org/example-repo",
+    "expected_sha": "0123456789abcdef0123456789abcdef01234567"
+  }
+}

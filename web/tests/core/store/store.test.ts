@@ -23,7 +23,7 @@ import {
 } from '../../../src/core/store/slices/connection';
 import { type EventEntry, findEvents, MAX_EVENTS, putEvents } from '../../../src/core/store/slices/events';
 import { setQueue, syncing } from '../../../src/core/store/slices/jobs';
-import { setIdentity, setProfile, setSession } from '../../../src/core/store/slices/me';
+import { setIdentity, setProfile, setSession, signedOut } from '../../../src/core/store/slices/me';
 import {
   addKeys,
   blockOrg,
@@ -126,7 +126,9 @@ describe('base slices', () => {
     const config = { rp_id: 'hub.example' } as unknown as PlatformConfig;
     setConfig(store, config);
     expect(selectConfig(store.getState())).toBe(config);
+    expect(signedOut(store.getState())).toBe(true);
     setSession(store, 'u1', { keyId: 'session.x', expiresAt: 5 });
+    expect(signedOut(store.getState())).toBe(false);
     setProfile(store, { user_id: 'u1' });
     const identity = {} as Identity;
     setIdentity(store, identity);

@@ -1,5 +1,6 @@
-// The counters of the task dashboard (ADR-108 section 1): per status, per urgency and per overview of the open tasks
-// (the start page's three groups: in progress, waiting for a question, no agent) the number of tasks of the readable
+// The counters of the task dashboard (ADR-108 section 1): per status, per urgency and per situation of the open tasks
+// (the start page's tiles, HOT-53: the same numbers there, here and in `task overview`) the number of tasks of the
+// readable
 // workgroups, from `GET /v1/orgs/{org}/tasks/counts` of every organization shown, summed. The hub filters of the list
 // apply (state, person, topic; one workgroup); each group of counters ignores its own filter, so a click on a counter
 // gives that many rows. The sealed filters (title search, "only mine", GitHub organisation and repository) narrow only
@@ -21,7 +22,7 @@ export interface TaskCounts {
 export const NO_COUNTS: TaskCounts = {
   byStatus: { todo: 0, inProgress: 0, completed: 0 },
   byUrgency: { low: 0, normal: 0, high: 0, urgent: 0 },
-  byOverview: { working: 0, waiting: 0, no_agent: 0 },
+  byOverview: { answer: 0, person: 0, merge: 0, decision: 0, stuck: 0, paused: 0, result: 0, todo: 0, working: 0 },
   total: 0,
 };
 
@@ -53,7 +54,8 @@ export async function loadCounts(
   if (!isRecord(body) || !isCount(body.total)) throw new HubError('unavailable', 200);
   const byStatus = countsOf(body.by_status, STATUSES);
   const byUrgency = countsOf(body.by_urgency, URGENCIES);
-  const byOverview = countsOf(body.by_overview, OVERVIEWS);
+  // the situations of the open tasks, the start page's tiles (HOT-53)
+  const byOverview = countsOf(body.by_situation, OVERVIEWS);
   if (byStatus === null || byUrgency === null || byOverview === null) throw new HubError('unavailable', 200);
   return { byStatus, byUrgency, byOverview, total: body.total } as TaskCounts;
 }

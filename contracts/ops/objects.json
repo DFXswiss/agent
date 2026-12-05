@@ -25,8 +25,8 @@
     },
     "sha": {
       "type": "string",
-      "description": "git object SHA-1, lower-case hex",
-      "pattern": "^[0-9a-f]{40}$"
+      "description": "full git object ID, lower-case hex: 40 digits (SHA-1 repository) or 64 digits (SHA-256 repository)",
+      "pattern": "^(?:[0-9a-f]{40}|[0-9a-f]{64})$"
     },
     "url": {
       "type": "string",
@@ -125,6 +125,29 @@
       ],
       "additionalProperties": false
     },
+    "params_github_bundle": {
+      "type": "object",
+      "description": "github.bundle (HOT-58): the commit ref (default branch when absent) and the optional base with their history as one Git bundle in the workspace, for git clone in the work VM",
+      "properties": {
+        "repo": {
+          "$ref": "#/$defs/repo"
+        },
+        "ref": {
+          "$ref": "#/$defs/ref"
+        },
+        "base": {
+          "$ref": "#/$defs/ref"
+        },
+        "github_identity": {
+          "$ref": "../common.json#/$defs/uuid",
+          "description": "the GitHub identity to act with (ADR-078 section 3); must be usable by the human the session works for"
+        }
+      },
+      "required": [
+        "repo"
+      ],
+      "additionalProperties": false
+    },
     "params_github_get_pull_request": {
       "type": "object",
       "properties": {
@@ -137,6 +160,10 @@
         "github_identity": {
           "$ref": "../common.json#/$defs/uuid",
           "description": "the GitHub identity to act with (ADR-078 section 3); must be usable by the human the session works for"
+        },
+        "brief": {
+          "type": "boolean",
+          "description": "true: only state, draft, head, base, url, mergeable and the state of the head's checks - no body, files or comments (HOT-52: the full answer of a large pull request is too long to read)"
         }
       },
       "required": [
@@ -218,7 +245,7 @@
             "none",
             "key"
           ],
-          "description": "none, or the committer identity's own SSH signing key (default: key when it has one)"
+          "description": "key (default): signed with an SSH signing key of the committer's GitHub account, else refused identity_unavailable (FIX-03: never silently unsigned); none: unsigned, only while the workgroup setting unsigned_commits allows it (else identity_forbidden)"
         },
         "merge": {
           "type": "boolean",
@@ -252,6 +279,11 @@
             ],
             "additionalProperties": false
           }
+        },
+        "allow_empty": {
+          "type": "boolean",
+          "const": true,
+          "description": "a commit without a change keeps the parent's tree instead of failing with no_changes: the signed initial commit a task opens its draft pull request with before it writes code (docs/pull-request-lifecycle.md)"
         }
       },
       "required": [
@@ -282,6 +314,38 @@
         "repo",
         "branch",
         "commit_sha"
+      ],
+      "additionalProperties": false
+    },
+    "params_github_rebase": {
+      "type": "object",
+      "description": "github.rebase (FIX-02): the task's own branch of a fork (its head a commit of this task) replayed onto a branch of the repository the fork was made from, every new commit signed; moved with force only while the branch is still at the head read (lease; expected_sha pins it)",
+      "properties": {
+        "repo": {
+          "$ref": "#/$defs/repo"
+        },
+        "branch": {
+          "$ref": "#/$defs/branch"
+        },
+        "onto": {
+          "$ref": "#/$defs/branch"
+        },
+        "upstream": {
+          "$ref": "#/$defs/repo",
+          "description": "the repository the fork was made from (default: the fork's parent)"
+        },
+        "expected_sha": {
+          "$ref": "#/$defs/sha"
+        },
+        "github_identity": {
+          "$ref": "../common.json#/$defs/uuid",
+          "description": "the GitHub identity to act with (ADR-078 section 3); must be usable by the human the session works for"
+        }
+      },
+      "required": [
+        "repo",
+        "branch",
+        "onto"
       ],
       "additionalProperties": false
     },
@@ -431,6 +495,20 @@
       ],
       "additionalProperties": false
     },
+    "params_task_complete": {
+      "type": "object",
+      "properties": {
+        "result": {
+          "type": "string",
+          "description": "the result in one sentence, 1-280 characters, single line (no control characters, no line or paragraph separator); stays sealed in operation.params",
+          "pattern": "^[^\u0000-\u001f  ]{1,280}$"
+        }
+      },
+      "required": [
+        "result"
+      ],
+      "additionalProperties": false
+    },
     "result_github_list_repositories": {
       "type": "object",
       "properties": {
@@ -494,6 +572,39 @@
         "commit_sha",
         "dir",
         "files",
+        "bytes"
+      ],
+      "additionalProperties": false
+    },
+    "result_github_bundle": {
+      "type": "object",
+      "description": "github.bundle (HOT-58): path is the bundle file in the workspace (refs refs/heads/head, refs/heads/base when base is another commit, HEAD); objects is the pack's object count, bytes the bundle's size",
+      "properties": {
+        "repo": {
+          "$ref": "#/$defs/repo"
+        },
+        "head_sha": {
+          "$ref": "#/$defs/sha"
+        },
+        "base_sha": {
+          "$ref": "#/$defs/sha"
+        },
+        "path": {
+          "type": "string",
+          "pattern": "^bundles/[A-Za-z0-9-]{1,39}/[A-Za-z0-9._-]{1,100}/git\\.bundle$"
+        },
+        "objects": {
+          "$ref": "../common.json#/$defs/count"
+        },
+        "bytes": {
+          "$ref": "../common.json#/$defs/count"
+        }
+      },
+      "required": [
+        "repo",
+        "head_sha",
+        "path",
+        "objects",
         "bytes"
       ],
       "additionalProperties": false
@@ -654,6 +765,29 @@
         },
         "truncated": {
           "type": "boolean"
+        },
+        "brief": {
+          "const": true,
+          "description": "the answer of brief: true - body null, files and comments empty, truncated only for a cut title; checks set unless GitHub refused reading them"
+        },
+        "checks": {
+          "type": "object",
+          "description": "brief only: the state of the head's check runs and statuses as github.get_checks gives it; missing when GitHub refused reading them (the state is unknown)",
+          "properties": {
+            "state": {
+              "type": "string",
+              "enum": [
+                "success",
+                "failure",
+                "pending",
+                "none"
+              ]
+            }
+          },
+          "required": [
+            "state"
+          ],
+          "additionalProperties": false
         }
       },
       "required": [
@@ -738,11 +872,107 @@
         "fork": {
           "$ref": "#/$defs/repo",
           "description": "the fork of the acting identity the branch was pushed to (HOT-33); absent for the repository itself"
+        },
+        "commits": {
+          "type": "array",
+          "description": "FIX-03: GitHub's verification of every commit of the task the push brought onto the branch, newest first (empty when the branch was at the commit already); absent from runners before FIX-03",
+          "items": {
+            "$ref": "#/$defs/commit_verification"
+          },
+          "maxItems": 100
         }
       },
       "required": [
         "branch",
         "sha",
+        "url"
+      ],
+      "additionalProperties": false
+    },
+    "commit_verification": {
+      "type": "object",
+      "description": "FIX-03: a commit and GitHub's verification of its signature (commit.verification of the REST API)",
+      "properties": {
+        "sha": {
+          "$ref": "#/$defs/sha"
+        },
+        "verification": {
+          "type": "object",
+          "properties": {
+            "verified": {
+              "type": "boolean"
+            },
+            "reason": {
+              "type": "string",
+              "description": "GitHub's reason (valid, unsigned, unknown_key, no_user, ...); unknown when GitHub named none",
+              "pattern": "^[a-z_]{1,64}$"
+            }
+          },
+          "required": [
+            "verified",
+            "reason"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "required": [
+        "sha",
+        "verification"
+      ],
+      "additionalProperties": false
+    },
+    "result_github_rebase": {
+      "type": "object",
+      "description": "FIX-02: up_to_date true moves nothing (new_sha = old_sha); commits = the commits written again",
+      "properties": {
+        "branch": {
+          "$ref": "#/$defs/branch"
+        },
+        "onto": {
+          "$ref": "#/$defs/branch"
+        },
+        "upstream": {
+          "$ref": "#/$defs/repo"
+        },
+        "old_sha": {
+          "$ref": "#/$defs/sha"
+        },
+        "new_sha": {
+          "$ref": "#/$defs/sha"
+        },
+        "base_sha": {
+          "$ref": "#/$defs/sha"
+        },
+        "commits": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 100
+        },
+        "up_to_date": {
+          "type": "boolean"
+        },
+        "url": {
+          "$ref": "#/$defs/url"
+        },
+        "written": {
+          "type": "array",
+          "description": "FIX-03: when the branch was moved, GitHub's verification of every commit written, newest first",
+          "items": {
+            "$ref": "#/$defs/commit_verification"
+          },
+          "minItems": 1,
+          "maxItems": 100
+        }
+      },
+      "required": [
+        "branch",
+        "onto",
+        "upstream",
+        "old_sha",
+        "new_sha",
+        "base_sha",
+        "commits",
+        "up_to_date",
         "url"
       ],
       "additionalProperties": false
@@ -905,6 +1135,9 @@
     "result_task_set_title": {
       "$ref": "../common.json#/$defs/empty"
     },
+    "result_task_complete": {
+      "$ref": "../common.json#/$defs/empty"
+    },
     "workvm_id": {
       "type": "string",
       "description": "ID of a work VM (13-work-vm.md section 1)",
@@ -927,6 +1160,92 @@
       ],
       "description": "task: the VM of the task, shared by its sessions; session: a VM of the requesting session only"
     },
+    "workvm_need": {
+      "type": "object",
+      "description": "what the resource declarations of a job's scripts ask for (13-work-vm.md section 2.1, ADR-390): cores, memory in MiB, disk in GiB (null: not declared) and each declaration as path:line",
+      "properties": {
+        "cpus": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 256
+        },
+        "memory_mib": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 4194304
+        },
+        "disk_gib": {
+          "anyOf": [
+            {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 65536
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "sources": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 3,
+            "maxLength": 4200,
+            "pattern": "^[^\u0000-\u001f]+:[0-9]+$"
+          },
+          "minItems": 1,
+          "maxItems": 16
+        }
+      },
+      "required": [
+        "cpus",
+        "memory_mib",
+        "disk_gib",
+        "sources"
+      ],
+      "additionalProperties": false
+    },
+    "workvm_resources": {
+      "type": "object",
+      "description": "the size a work VM job got and why (13-work-vm.md section 2.1, ADR-390): the declared need (null: no declaration), the chosen size, the reason (declared: the declaration chose it; not_declared: no declaration, standard or the VM the job ran on; enlarged: a smaller VM or requested size was replaced) and the sentence shown for it",
+      "properties": {
+        "declared": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/workvm_need"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "size": {
+          "$ref": "#/$defs/workvm_size"
+        },
+        "reason": {
+          "type": "string",
+          "enum": [
+            "declared",
+            "not_declared",
+            "enlarged"
+          ]
+        },
+        "message": {
+          "type": "string",
+          "pattern": "^[ -~]+$",
+          "minLength": 1,
+          "maxLength": 1024
+        }
+      },
+      "required": [
+        "declared",
+        "size",
+        "reason",
+        "message"
+      ],
+      "additionalProperties": false
+    },
     "params_workvm_request": {
       "type": "object",
       "properties": {
@@ -935,6 +1254,18 @@
         },
         "scope": {
           "$ref": "#/$defs/workvm_scope"
+        },
+        "command": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 65536,
+          "description": "the command the VM is for: the VM gets at least what the resource declaration of its script needs (ADR-390)"
+        },
+        "cwd": {
+          "type": "string",
+          "pattern": "^/[^\u0000]*$",
+          "maxLength": 4096,
+          "description": "the working directory of command in the VM (default /workspace)"
         }
       },
       "additionalProperties": false
@@ -987,6 +1318,9 @@
         },
         "ready_ms": {
           "$ref": "../common.json#/$defs/count"
+        },
+        "resources": {
+          "$ref": "#/$defs/workvm_resources"
         }
       },
       "required": [
@@ -1010,6 +1344,138 @@
         },
         "workvm_id": {
           "$ref": "#/$defs/workvm_id"
+        }
+      },
+      "required": [
+        "released"
+      ],
+      "additionalProperties": false
+    },
+    "mac_id": {
+      "type": "string",
+      "description": "ID of a dedicated Mac: one allocation of one box of the stock to a task or session (17-dedicated-mac.md section 1)",
+      "pattern": "^mac-[0-9a-f]{8}$"
+    },
+    "mac_box": {
+      "type": "string",
+      "description": "the operator's name of a box of the stock (17-dedicated-mac.md section 1)",
+      "pattern": "^[a-z][a-z0-9-]{0,31}$"
+    },
+    "params_mac_request": {
+      "type": "object",
+      "properties": {
+        "purpose": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 500
+        },
+        "duration_minutes": {
+          "type": "integer",
+          "minimum": 15,
+          "maximum": 10080
+        },
+        "scope": {
+          "$ref": "#/$defs/workvm_scope"
+        }
+      },
+      "required": [
+        "purpose"
+      ],
+      "additionalProperties": false
+    },
+    "params_mac_release": {
+      "type": "object",
+      "properties": {
+        "scope": {
+          "$ref": "#/$defs/workvm_scope"
+        }
+      },
+      "additionalProperties": false
+    },
+    "result_mac_request": {
+      "type": "object",
+      "properties": {
+        "mac_id": {
+          "$ref": "#/$defs/mac_id"
+        },
+        "state": {
+          "type": "string",
+          "enum": [
+            "assigned"
+          ]
+        },
+        "scope": {
+          "$ref": "#/$defs/workvm_scope"
+        },
+        "box": {
+          "$ref": "#/$defs/mac_box"
+        },
+        "model": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "chip": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "cpus": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 256
+        },
+        "memory_gib": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 4096
+        },
+        "disk_gib": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 65536
+        },
+        "account": {
+          "type": "string",
+          "description": "the macOS administrator account of this allocation (commands run as it)",
+          "pattern": "^agent-[0-9a-f]{8}$"
+        },
+        "until": {
+          "$ref": "../common.json#/$defs/time"
+        },
+        "created": {
+          "type": "boolean",
+          "description": "false: the dedicated Mac the scope already held was returned (its until extended)"
+        },
+        "ready_ms": {
+          "$ref": "../common.json#/$defs/count"
+        }
+      },
+      "required": [
+        "mac_id",
+        "state",
+        "scope",
+        "box",
+        "model",
+        "chip",
+        "cpus",
+        "memory_gib",
+        "disk_gib",
+        "account",
+        "until",
+        "created",
+        "ready_ms"
+      ],
+      "additionalProperties": false
+    },
+    "result_mac_release": {
+      "type": "object",
+      "properties": {
+        "released": {
+          "type": "boolean"
+        },
+        "mac_id": {
+          "$ref": "#/$defs/mac_id"
         }
       },
       "required": [
@@ -1227,6 +1693,9 @@
         },
         "reason": {
           "$ref": "#/$defs/test_run_reason"
+        },
+        "resources": {
+          "$ref": "#/$defs/workvm_resources"
         }
       },
       "required": [
@@ -1410,6 +1879,12 @@
           "$ref": "#/$defs/result_task_set_title"
         },
         {
+          "$ref": "#/$defs/result_task_complete"
+        },
+        {
+          "$ref": "#/$defs/result_task_mode"
+        },
+        {
           "$ref": "#/$defs/result_workvm_request"
         },
         {
@@ -1452,6 +1927,9 @@
           "$ref": "#/$defs/result_human_approval"
         },
         {
+          "$ref": "#/$defs/result_person_request"
+        },
+        {
           "$ref": "#/$defs/result_github_list_identities"
         },
         {
@@ -1477,6 +1955,21 @@
         },
         {
           "$ref": "#/$defs/result_dfx_debug"
+        },
+        {
+          "$ref": "#/$defs/result_mac_request"
+        },
+        {
+          "$ref": "#/$defs/result_mac_release"
+        },
+        {
+          "$ref": "#/$defs/result_github_rebase"
+        },
+        {
+          "$ref": "#/$defs/result_github_bundle"
+        },
+        {
+          "$ref": "#/$defs/result_github_list_commits"
         }
       ],
       "description": "result of any operation type"
@@ -2324,6 +2817,95 @@
       ],
       "additionalProperties": false
     },
+    "params_task_mode": {
+      "type": "object",
+      "description": "task.mode (KOR-75, ADR-098 section 3): a session switches a working mode of its task on (only with quote, a verbatim part of the verified instruction of its current turn; whitespace and case are folded) or off (no quote needed); sealed in operation.params",
+      "properties": {
+        "mode": {
+          "$ref": "../common.json#/$defs/mode_name"
+        },
+        "on": {
+          "type": "boolean"
+        },
+        "quote": {
+          "type": "string",
+          "description": "the words of the person's instruction that ask for the mode, 3-1000 characters",
+          "minLength": 3,
+          "maxLength": 1000
+        }
+      },
+      "required": [
+        "mode",
+        "on"
+      ],
+      "additionalProperties": false
+    },
+    "result_task_mode": {
+      "type": "object",
+      "description": "the mode's state for the task after the operation",
+      "properties": {
+        "mode": {
+          "$ref": "../common.json#/$defs/mode_name"
+        },
+        "on": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "mode",
+        "on"
+      ],
+      "additionalProperties": false
+    },
+    "params_person_request": {
+      "type": "object",
+      "description": "person.request (ADR-351): a main session reaches another person of the organization through the platform; the hub captures a task for that person (no agent), the person is notified, answers on the task's whiteboard or completes it, and the session is pinged",
+      "properties": {
+        "person": {
+          "$ref": "../common.json#/$defs/uuid",
+          "description": "the user ID of the person (an active member of the task's organization who reads the task's workgroup); not the task's own user (human.question asks that one)"
+        },
+        "title": {
+          "type": "string",
+          "description": "the task's title: 1-120 characters, single line (no control characters, no line or paragraph separator); sealed in operation.params and in the task.meta of the captured task",
+          "pattern": "^[^\u0000-\u001f  ]{1,120}$"
+        },
+        "text": {
+          "type": "string",
+          "description": "the request: question, context and what is needed back, 1-4000 characters (line breaks allowed); sealed in operation.params and in the task.meta of the captured task",
+          "minLength": 1,
+          "maxLength": 4000
+        },
+        "urgency": {
+          "type": "string",
+          "enum": [
+            "low",
+            "normal",
+            "high",
+            "urgent"
+          ]
+        }
+      },
+      "required": [
+        "person",
+        "title",
+        "text"
+      ],
+      "additionalProperties": false
+    },
+    "result_person_request": {
+      "type": "object",
+      "description": "the captured task of the request: read its answers with get_whiteboard (level task) and get_task",
+      "properties": {
+        "task_id": {
+          "$ref": "../common.json#/$defs/uuid"
+        }
+      },
+      "required": [
+        "task_id"
+      ],
+      "additionalProperties": false
+    },
     "result_human_question": {
       "$ref": "../common.json#/$defs/empty"
     },
@@ -2379,7 +2961,7 @@
               },
               "signing": {
                 "type": "boolean",
-                "description": "the identity holds an own signing key"
+                "description": "commits of the identity are signed: it holds an own signing key, or a record of the same GitHub account the human may use holds one (FIX-02, FIX-03); false: a commit with it is refused"
               },
               "source": {
                 "type": "string",
@@ -2737,6 +3319,48 @@
       "required": [
         "repo",
         "ref"
+      ],
+      "additionalProperties": false
+    },
+    "params_github_list_commits": {
+      "type": "object",
+      "description": "github.list_commits (FIX-03): the commits of a pull request with GitHub's verification",
+      "properties": {
+        "repo": {
+          "$ref": "#/$defs/repo"
+        },
+        "number": {
+          "$ref": "#/$defs/number"
+        },
+        "github_identity": {
+          "$ref": "../common.json#/$defs/uuid",
+          "description": "the GitHub identity to act with (ADR-078 section 3); must be usable by the human the session works for"
+        }
+      },
+      "required": [
+        "repo",
+        "number"
+      ],
+      "additionalProperties": false
+    },
+    "result_github_list_commits": {
+      "type": "object",
+      "description": "FIX-03: every commit of the pull request in GitHub's order (oldest first) with commit.verification; truncated when GitHub's limit of 250 listed commits was reached",
+      "properties": {
+        "commits": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/commit_verification"
+          },
+          "maxItems": 250
+        },
+        "truncated": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "commits",
+        "truncated"
       ],
       "additionalProperties": false
     },

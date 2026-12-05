@@ -1,18 +1,23 @@
-// The session detail (06-web.md section 5.5): tabs **Terminal** (default, the read-only terminal, loaded lazily),
-// **Chat** (the outputs of this session only, with its work VM jobs; the header adds the work VM runtime),
-// **Children** (its subagent sessions, `children/ChildrenTab.tsx`) and **Browser** (the session's platform browser:
-// live picture and action record, `browser/BrowserTab.tsx`, section 5.4b). The header offers the task owner "Make this
+// The session detail (06-web.md section 5.5): tabs **Chat** (default: the text protocol of this session only, with its
+// work VM jobs; the header adds the work VM runtime; KONZEPT E-46 – there is no terminal recording, and an old link to
+// the former tab `terminal` opens the chat, the first tab), **Children** (its subagent sessions,
+// `children/ChildrenTab.tsx`) and **Browser** (the session's platform browser: live picture and action record,
+// `browser/BrowserTab.tsx`, section 5.4b). The header offers the task owner "Make this
 // session my main orchestrator" where the hub allows it (`OrchestratorAction`, ADR-082 section 6). The session row comes from
 // `GET /v1/sessions/{id}`, the task (title, sibling and child rows) from `GET /v1/tasks/{task}`; the chat events of the
-// session are read newest page first, older pages on "Load more" (`useChatPaging`).
+// session are read newest page first, older pages on "Load more" (`useChatPaging`). Below the facts the header names
+// the Claude subscriptions that served the session with their figures (`SessionServed`, ADR-103 section 5).
 import { lazy, Suspense, useEffect, useMemo } from 'react';
 import { Link, useLocation, useParams } from 'react-router-dom';
 import { CHAT_KINDS } from '../../../core/chat/actions';
+import type { SessionSubscriptions } from '../../../core/consumption/consumption';
+import { servedText, useServedName } from '../../subscriptions/served';
 import { selectTimeline } from '../../../core/chat/timeline';
 import { selectSessionIndex } from '../../../core/sessions/tree';
 import { loadSession } from '../../../core/store/slices/sessions';
 import type { SessionEntry } from '../../../core/store/slices/tasks';
 import { pullOnce } from '../../../core/tasks/pull';
+import { useNow } from '../../countdown/useNow';
 import { useLiveReload } from '../../hooks/useLiveReload';
 import { useStore } from '../../hooks/useStore';
 import { useI18n } from '../../i18n';
@@ -27,12 +32,10 @@ import { WorkvmRuntime } from './WorkvmRuntime';
 import { Timeline } from '../../task-tabs/chat/Timeline';
 import { useChatPaging } from '../../task-tabs/chat/useChatPaging';
 import { activeTab, Tabs } from '../task/Tabs';
-import '../../../core/i18n/lazy/terminal';
 
-const TerminalView = lazy(() => import('../../terminal/TerminalView'));
 const BrowserTab = lazy(() => import('../../browser/BrowserTab'));
 
-const TAB_IDS = ['terminal', 'chat', 'children', 'browser'] as const;
+const TAB_IDS = ['chat', 'children', 'browser'] as const;
 
 function SessionChat({ entry }: { readonly entry: SessionEntry }) {
   const { app } = useAppEnv();
@@ -42,6 +45,24 @@ function SessionChat({ entry }: { readonly entry: SessionEntry }) {
   const items = useStore(select, app.store);
   const paging = useChatPaging(org, wg, task, session);
   return <Timeline listId="session.chat" items={items} paging={paging} empty={t('session.chat.empty')} />;
+}
+
+const NO_BLOCKS: readonly (SessionSubscriptions | null)[] = [];
+
+/** The Claude subscriptions that served the session (ADR-103 section 5), from the session's detail answer. */
+function SessionServed({ org, session }: { readonly org: string; readonly session: string }) {
+  const { app } = useAppEnv();
+  const { t, locale } = useI18n();
+  const found = useStore((state) => state.sessions.details[session]?.subscriptions ?? null, app.store);
+  const blocks = useMemo(() => (found === null ? NO_BLOCKS : [found]), [found]);
+  const name = useServedName(org, blocks);
+  // the times of the uses read relative to now ("12:10"), refreshed each minute
+  const now = useNow(true, 60_000);
+  return (
+    <p className="text-sm text-gray-700" data-testid="session.subscriptions" data-current={found?.current ?? ''}>
+      {servedText(t, locale, found, name, now)}
+    </p>
+  );
 }
 
 function SessionView({ entry }: { readonly entry: SessionEntry }) {
@@ -74,24 +95,12 @@ function SessionView({ entry }: { readonly entry: SessionEntry }) {
           <SessionState state={entry.row.state} />
         </h1>
         <SessionFacts node={{ entry }} />
+        <SessionServed org={org} session={session} />
         <WorkvmRuntime wg={wg} task={task} session={session} />
         <OrchestratorAction entry={entry} depth={node?.depth ?? 0} />
       </header>
       <WorkvmPanel wg={wg} task={task} session={session} />
       <Tabs tabs={tabs} label={t('session.tabs.label')} testId="session.tabs" />
-      {active === 'terminal' && (
-        <ChunkBoundary
-          fallback={
-            <p className="text-sm text-red-800" role="alert" data-testid="terminal.chunk-unavailable">
-              {t('terminal.chunk-unavailable')}
-            </p>
-          }
-        >
-          <Suspense fallback={<p data-testid="terminal.loading">{t('terminal.loading')}</p>}>
-            <TerminalView org={org} wg={wg} session={session} />
-          </Suspense>
-        </ChunkBoundary>
-      )}
       {active === 'chat' && <SessionChat entry={entry} />}
       {active === 'children' && <ChildrenTab entry={entry} />}
       {active === 'browser' && (

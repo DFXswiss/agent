@@ -995,83 +995,19 @@ inventory is configured. Example (operator-supplied, never installed):
 - `label`, `status`, `note`: optional non-empty single-line strings.
 - Unknown keys are rejected with an error naming the entry.
 
-The dashboard's **Subscriptions** page (`/usage`, linked from the main page)
-reads the file on every refresh. It lists every inventory entry with label,
-status and note, joined with the newest `usage.snapshot` of the same provider
-and account (case-insensitive). A listed subscription that no paired device
-polls shows `No usage: no paired device polls this login`. Usage snapshots of
-accounts missing from the inventory are still shown and marked `not listed`.
-Window rows (`windows` and `rpc` adapters) show the five-hour, weekly and
-per-model weekly percentages with their reset times, plus any window of another
-length as `<minutes> min`, `limit reached` when a limit is reached and
-`free resets: <N>` when free limit resets are available. `status` is shown as
-a ring with the word as `title` and accessible name; an unknown word shows as
-the idle ring. A file that does not validate is shown as an error on that
-page; the rest of the dashboard keeps working. `/api/state` delivers the joined
-rows as `subscriptions` (`configured`, `error`, `check_error`, `rows`).
+The usage of every subscription is shown centrally, on the page "My
+subscriptions" of the platform's web client; the device shows no page of its
+own.
 
-Two columns show ages relative to the browser's clock, re-computed on every
-refresh in the dashboard's shared elapsed-time format ("45 s ago",
-"4 min ago", "2 h ago", "3 d ago"; a time in the future counts as "0 s ago"),
-with the exact UTC time as the cell's title and `—` when there is none:
-
-- **Checked**: the last successful usage read of the account on this device,
-  whether or not its usage changed. After every successful read of a
-  `usage_accounts` account (snapshot stored or unchanged) the poller writes
-  `{"checked_at": <read time>, "identity": <identity read>}` to the local meta
-  key `usage.checked.<provider>.<account name>`; the key holds the configured
-  account name, never a token or an e-mail address. The identity is the
-  case-folded account name of a `spend` driver or the case-folded login of a
-  `windows` or `rpc` driver. Skipped, failed and rate-limited reads write
-  nothing. A row gets the read time (`checked_at` in `rows`) when it shows
-  that account: a row of a `spend` driver by the account name, only for this
-  device's snapshot, a row of a `windows` or `rpc` driver by the identity of
-  the account's login. A check whose identity is not the account's current identity, such as
-  after another login in the same configuration directory, applies to no row
-  until that login is read. Rows of other drivers and accounts this device
-  does not poll show `—`. `/api/state` reads these values together with the
-  rest of its store data; a lost database connection answers `503` as for the
-  rest of the state. When `ai-accounts.json`, a login's account file or a
-  stored check value cannot be read, the reason is shown on the page's error
-  line (`check_error`).
-- **Changed**: the `fetched_at` of the newest snapshot, which is stored only
-  when a value other than `fetched_at` changed, so it is the last change, not
-  the last check.
-
-Above that table the page shows one compact line per provider: every driver of
-`drivers.json` and every provider of the inventory or of a recorded snapshot,
-named by the driver's `display_name` or else by its id. The line shows the time
-until the quota resets, a bar and the used percentage of the headline window.
-The window follows the snapshot kind, read from the payload as in the table:
-`windows` and `rpc`: the weekly window; `period`: the period (`period_end`);
-`spend`: the key limit, when it has one. A provider whose driver has no `usage`
-section shows `not read`, unless another device recorded a snapshot for it. A
-provider with a `usage` section (`period`, `spend`, `windows` or `rpc`) shows
-`no data` when none of its snapshots has a
-headline percentage or another figure; a spend snapshot without a limit shows
-its USD usage instead. Neither is shown as 0 %, and both show as the idle
-status ring, with the word as `title` and accessible name. When `drivers.json`
-cannot be read, the page lists only the recorded providers and shows none of
-them as `not read`.
-Opening a provider lists each quota window (`windows` and `rpc`: five hours,
-weekly, the weekly windows per model named in the snapshot and any window of
-another length as `<minutes> min`; `period`: the period and
-each product) with its reset and bar, then each account with its own bar and
-the age of its newest snapshot (`recorded 4 min ago`). A snapshot is stored
-only when a value changed, so that age is the time of the last change. An
-account this device polls also shows `checked 30 s ago` (`checked_at` of the
-account entry): `checked` is the last successful read, `recorded` the last
-change. With several accounts a provider window shows the highest use among
-them.
-`detailed` opens every provider, `sort by used` orders providers by the
-headline percentage. The main page shows one summary line, for example
-`Vendor A 32% 5 d 19 h · Vendor B` followed by the idle status ring, then
-`· Vendor D 12.5% 3 d 4 h`, where a status shows as its status ring
-with the word as `title` and accessible name. On `/usage`, a listed account of
-a provider with a `usage` section and without any snapshot shows `No usage: no
-paired device polls this login` on its name, as in the table. The figures come
-only from stored `usage.snapshot` payloads, the inventory and `drivers.json`;
-`/api/state` delivers them as `usage_overview`.
+After every successful read of a `usage_accounts` account (snapshot stored or
+unchanged) the poller writes `{"checked_at": <read time>, "identity":
+<identity read>}` to the local meta key
+`usage.checked.<provider>.<account name>`; the key holds the configured account
+name, never a token or an e-mail address. The identity is the case-folded
+account name of a `spend` driver or the case-folded login of a `windows` or
+`rpc` driver. Skipped, failed and rate-limited reads write nothing. A
+`usage.snapshot` is stored only when a value other than `fetched_at` changed,
+so its `fetched_at` is the last change, not the last check.
 
 Each session may include:
 
@@ -1143,8 +1079,8 @@ that `drivers.json` does not configure, is refused with `provider must be
 docs/ai-accounts.md#drivers)`. `agent session start --id ID --provider <driver>` and the
 control payload `{provider: "<driver>"}` require that driver to be the one of the
 session's interactive role (`configured interactive role does not match the
-requested provider`); the dashboard's "Start AI session" button sends
-`{interactive: true}` and starts whatever driver that role names. `--model`
+requested provider`); the control payload `{interactive: true}` starts
+whatever driver that role names. `--model`
 requires `--provider`. The configured model is required,
 and a supplied `--model` must agree with it. A read-only role appends the
 driver's `interactive.read_only_args`, and every start appends its
@@ -1417,7 +1353,7 @@ or `_`, has at most 32 characters and is neither `first` nor `second`.
 
 | Key | Meaning |
 |---|---|
-| `display_name` | Provider name in A38 review records and in the dashboard usage overview. Required for a driver with a `lane` section. |
+| `display_name` | Provider name in A38 review records. Required for a driver with a `lane` section. |
 | `home_env` | Environment variable that selects the account's `config_dir`. Required for a driver that an account names. |
 | `home_default_dir` | Optional `~/...` or absolute path of the CLI's own default profile; for that `config_dir` the role prefix leaves `home_env` unset. |
 | `credential_env` | Optional list of credential variables that every lane, pane and role prefix clears. It must not name any driver's `home_env`. |
@@ -1629,7 +1565,7 @@ account and exits 1. On the `windows` and `rpc` paths, `agent watch window-usage
 the other accounts, prints `usage.snapshot skipped <account>: <reason>` for a
 missing or expired login, prints `usage.snapshot error: ...` per failed account,
 and exits 1 on an error. The lock keys are `usage.snapshot:<driver>` and
-`usage.snapshot:<driver>:<account>`. The dashboard tells the snapshot shapes
+`usage.snapshot:<driver>:<account>`. A reader tells the snapshot shapes
 apart by their fields: a spend snapshot names its `account`, and a windows
 snapshot names `account_email` and `windows`.
 

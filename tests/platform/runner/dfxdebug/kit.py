@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import json
 from dataclasses import dataclass, field
+from datetime import UTC, datetime
 from types import SimpleNamespace
 from typing import Any, cast
 
@@ -40,9 +41,7 @@ def sign_in_body(*, wgs: list[str] | None = None, **changes: Any) -> Json:
     return body
 
 
-def store(
-    env: Env, body: Json, *, owner: str = ALICE, author: str = "alice", version: int = 1, epoch: int = 1
-) -> str:
+def store(env: Env, body: Json, *, owner: str = ALICE, author: str = "alice", version: int = 1, epoch: int = 1) -> str:
     """Put a sealed `dfx_debug` record of `owner` on the rig's hub (under the owner's `CK` of `epoch`); its record
     ID."""
     record_id = uuid7()
@@ -112,7 +111,13 @@ def session(wg: str = WG, owner: str | None = ALICE) -> LocalSession:
 
 def operation(actor: str | None = ALICE, wg: str = WG) -> Any:
     return SimpleNamespace(
-        id=uuid7(), task_id=pid("task/one"), session_id=pid("session/one"), org_id=ORG, wg_id=wg, actor_id=actor
+        id=uuid7(),
+        task_id=pid("task/one"),
+        session_id=pid("session/one"),
+        org_id=ORG,
+        wg_id=wg,
+        actor_id=actor,
+        created_at=datetime.now(UTC),
     )
 
 

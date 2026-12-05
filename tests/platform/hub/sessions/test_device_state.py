@@ -121,7 +121,8 @@ def test_a_restart_on_the_same_device_resumes(world: World, fleet: Fleet) -> Non
     task, first = desk.started()
     desk.walk(first, "prompt_delivering", "working")
     desk.prompt(desk.scene.writer, task)  # never delivered: the session fails first
-    desk.transition(first, "failed", "agent_exited")
+    # a failure of the session's own work (a failure of the platform gets its automatic attempt, HOT-51)
+    desk.transition(first, "failed", "oom")
     desk.hub.clock.advance(3)
     second = desk.prompt(desk.scene.writer, task).json()["session_id"]
     ids = prompt_ids(desk, task)
@@ -195,6 +196,7 @@ def test_children_and_unassigned_workgroups(world: World, fleet: Fleet) -> None:
             "pending_prompts": [],
             "delivered_prompt_event_ids": {},
             "prompt_queue": {"via_agent": [], "withdrawn": []},
+            "restore_reports": True,
         }
 
 
@@ -274,3 +276,21 @@ def test_a_session_of_a_closed_task_says_so(world: World, fleet: Fleet) -> None:
     found = {item["session_id"]: item for item in state(fleet, desk.scene.device)["sessions"]}
     assert found[session]["task_closed"] is True
     assert "task_closed" not in found[open_session]
+
+
+def test_a_session_of_a_test_workgroup_asks_for_a_vm_of_its_own(world: World, fleet: Fleet) -> None:
+    """ADR-112: every session of a test workgroup is `vm_dedicated` - no chosen VM is named for it; absent: false."""
+    desk = org_desk(world)
+    task, session = desk.started()
+    vm = desk.vm(desk.scene.device, "running")
+    desk.execute("UPDATE hub.task SET placement_device_id = %s, placement_vm_id = %s WHERE id = %s",
+                 desk.scene.device.id, vm, task)  # fmt: skip
+    item = {entry["session_id"]: entry for entry in state(fleet, desk.scene.device)["sessions"]}[session]
+    assert (item.get("vm_dedicated"), item.get("vm_id_pref")) == (None, vm)
+    desk.execute(
+        "INSERT INTO hub.wg_vm_policy (wg_id, vm_per_task, set_by, set_at) VALUES (%s, true, %s, %s)",
+        desk.wg, desk.scene.writer.id, desk.hub.clock(),
+    )  # fmt: skip
+    item = {entry["session_id"]: entry for entry in state(fleet, desk.scene.device)["sessions"]}[session]
+    assert item["vm_dedicated"] is True
+    assert "vm_id_pref" not in item

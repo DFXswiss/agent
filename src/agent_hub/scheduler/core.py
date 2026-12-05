@@ -1,34 +1,48 @@
 """The deterministic scheduler (03-api.md section 4.6.2, ADR-002, ADR-009, ADR-013, ADR-049, ADR-075).
 
-`choose(candidates, vm_allowance=…, pinned=…)` picks the device for a new session from the devices assigned to the
-workgroup (directly or through the organization). For each candidate the hub knows the workgroup's live VMs on that
-device with their occupying sessions (`Vm`) and the sessions of the workgroup placed there without a VM yet
-(`pending`). The *room* of a VM is `capacity.sessions_per_vm` minus its sessions (unbounded when the device reports no
-limit, `sessions_per_vm = 0`). Pending sessions use the room of the running VMs first, then of VMs in another state,
-then of stopped ones; what is left needs new VMs (one per `sessions_per_vm` sessions, a single one without a limit),
-each taking a free slot and one VM of the workgroup's allowance.
+`choose(candidates, pinned=…)` picks the device for a new session from the devices assigned to the workgroup (directly
+or through the organization). For each candidate the hub knows the workgroup's live VMs on that device with their
+occupying sessions (`Vm`) and the sessions of the workgroup placed there without a VM yet (`pending`). The *room* of a
+VM is unbounded: the runner measures the VM's free resources itself (ADR-075 addendum 2). Only an older runner that
+still reports a fixed `capacity.sessions_per_vm` bounds it to that number minus its sessions. Pending sessions use the
+room of the running VMs first, then of VMs in another state, then of stopped ones; what is left needs new VMs (one per
+`sessions_per_vm` sessions, a single one without that number), each taking a free slot. No fixed number of VMs per
+workgroup exists (the former `AGENT_HUB_VMS_PER_WG` is ignored): the free resources of the devices decide.
 
 - Only **online** candidates count; without one the answer is `NoPlacement("device_offline")`.
-- Level 1: a running VM of the workgroup with room left. Level 2: a stopped VM with room (it needs a free slot only
-  after the device **refused** a session of the workgroup, `Candidate.refused`, KOR-14, ADR-049). Level 3: a VM in
-  another state with room (the same refusal rule), else a new VM: a ready pool VM or a free slot (after the pending
-  sessions' new VMs),
-  the workgroup's allowance of new VMs not used up (`vm_allowance`, from `AGENT_HUB_VMS_PER_WG`; None = no limit) and,
-  when the device reports `disk_free_mib`, at least `NEW_VM_DISK_MIB` free. Otherwise the device is skipped.
+- Level 1: a running VM of the workgroup with room left. Level 2: a stopped VM with room. Level 3: a VM in another
+  state with room, else a new VM: a ready pool VM or a free slot (after the pending sessions' new VMs) and, when the
+  device reports `disk_free_mib`, at least `NEW_VM_DISK_MIB` free. Levels 1-3 with an existing VM need a free slot
+  after the device **refused** a session of the workgroup (`Candidate.refused`, KOR-14, ADR-049): the runner measured
+  its VMs full (HOT-32), so the session goes to a device with a free slot. Such a device with a running VM is level 4
+  (`LAST_RESORT`): asked again only when no other device can take the session. Otherwise the device is skipped.
 - A device assigned only through the organization whose wrap of the workgroup's current key is missing
   (`Candidate.keys` False) is skipped as well (it could not open the task).
 - A platform device of an org whose credit is used up (`Candidate.unpaid`, KOR-31, ADR-062) is never chosen; own
   devices of the org still are.
-- The rest is ordered by (level, most free slots, most free VM memory budget, smallest device ID); the first one
-  wins. Estimates: level 1 2500 ms, level 2 6500 ms, level 3 3000 ms with `pool_ready > 0` and 8000 ms without.
-- Nothing usable: `capacity_exhausted`, or `wg_vm_limit` when a device had a free slot but the workgroup's allowance
-  was used up, or `keys_pending` when only devices without the key had room; `credit_exhausted` when an online
-  device was skipped for the credit (the task waits and is placed once credit is added). With a chosen device
-  (`pinned`) the reasons are `placement_offline` and `placement_full`; with a chosen VM (`Candidate.pinned_vm`) only
-  that VM's room counts.
+- The rest is ordered by the free room of the device first (ADR-471, rule E-50: sessions, and the work VMs that run
+  beside them, go to the device with the most free room): a device without the capacity warning (`Capacity.low`)
+  before one with it, then the free RAM of the real host measured from the device with the most of it, in whole
+  session VMs (the sort key of `ranked`, `SPACE_STEP_MIB`: devices within one VM of the best one rank alike, so the
+  level decides there; a runner that does not report `memory_free_mib` counts as having none), then (level, most free
+  slots, most free VM memory budget, smallest device ID); the first one wins. Before that order, a device whose inbox
+  is still catching up on the workgroup's scope (`Candidate.catching_up`: its last pull did not drain the scope, so a
+  new prompt would wait behind older events) goes after every device with room (levels 1-3) and before the level-4
+  devices. It is still chosen when no other device has room: no waiting reason is given for it, because the pull
+  skips the epochs the device never held (`agent_hub.device.pull`) and its catch-up is short, while a waiting task
+  would only start later. Estimates:
+  level 1 2500 ms, level 2 6500 ms, level 3 3000 ms with `pool_ready > 0` and 8000 ms without.
+- Nothing usable: `capacity_exhausted`, or `keys_pending` when only devices without the key had room;
+  `credit_exhausted` when an online device was skipped for the credit (the task waits and is placed once credit is
+  added). With a chosen device (`pinned`) the reasons are `placement_offline` and `placement_full`; with a chosen VM
+  (`Candidate.pinned_vm`) only that VM's room counts.
 
 The same inputs always give the same device (no clock, no randomness, no dictionary order). `Capacity.low` is the
-capacity warning of every device list: fewer than 10 % of the VM slots are free (a device without slots is low).
+capacity warning of every device list, the runner's own rule on the inputs it reports (contracts/changes/DEVICE-CPU.md):
+the CPU load over the admission's bound (`cpu_load_pct > cpu_load_max_pct`) or less than 10 % of the RAM above the
+reserve free for a new VM (`memory_free_mib`). For a runner that does not report them yet: `vm_slots_free` is under
+10 % of `vm_slots_total` (a device without them is low); it derives both from the bytes of the real host (ADR-364),
+so that warning says the host is really short as well.
 """
 
 from __future__ import annotations
@@ -41,12 +55,18 @@ ESTIMATE_RUNNING_MS = 2500
 ESTIMATE_STOPPED_MS = 6500
 ESTIMATE_POOL_MS = 3000
 ESTIMATE_CLONE_MS = 8000
+SPACE_STEP_MIB = 8192
+"""The free RAM of a device counts as equal to the best device's while it is less than one session VM (ADR-075
+addendum 5: 8 GiB) below it: there the level decides (a running VM of the workgroup before a new one), so one
+workgroup does not start a VM on every device for a difference that would not hold one more VM. Measured from the best
+device, not in fixed steps, so the best device and every device within one VM of it always rank alike."""
 NEW_VM_DISK_MIB = 20480
 """Free disk a new VM needs when the device reports `disk_free_mib` (the default `VM_DISK_GIB` of 20 GiB)."""
 DEVICE_OFFLINE = "device_offline"
 CAPACITY_EXHAUSTED = "capacity_exhausted"
 CREDIT_EXHAUSTED = "credit_exhausted"
 WG_VM_LIMIT = "wg_vm_limit"
+"""No longer given (the workgroup VM limit is gone, ADR-075 addendum 2); kept as a known reason of stored tasks."""
 KEYS_PENDING = "keys_pending"
 PLACEMENT_OFFLINE = "placement_offline"
 PLACEMENT_FULL = "placement_full"
@@ -55,6 +75,8 @@ PLATFORM_ACCESS_REQUIRED = "platform_access_required"
 DEVICE_FAILED = "device_failed"
 """The task's main session is interrupted because its device failed (ADR-087; set by the task derivation)."""
 RUNNING, STOPPED, OTHER = "running", "stopped", "other"
+LAST_RESORT = 4
+"""The level of a running VM on a device that refused the workgroup and has no free slot (HOT-32)."""
 CAPACITY_KEYS = ("vm_memory_budget_mib", "vm_memory_used_mib", "vm_slots_total", "vm_slots_free", "pool_ready")
 OPTIONAL_KEYS = (
     "cpus",
@@ -65,6 +87,9 @@ OPTIONAL_KEYS = (
     "work_vms_running",
     "sessions_per_vm",
     "vms_max",
+    "memory_free_mib",
+    "cpu_load_pct",
+    "cpu_load_max_pct",
 )
 MAX_COUNT = 9007199254740991
 """The largest `count` of the contracts (2^53 - 1)."""
@@ -105,7 +130,7 @@ class Capacity:
     vm_slots_free: int = 0
     pool_ready: int = 0
     sessions_per_vm: int = 0
-    """Occupying sessions per VM; 0 = no limit (also for a runner that does not report it)."""
+    """Occupying sessions per VM an older runner reports; 0 = no limit (every current runner: it measures the room)."""
     disk_free_mib: int | None = None
     optional: Mapping[str, int] = field(default_factory=dict)
     """The reported optional counters and settings (for the device lists)."""
@@ -128,9 +153,33 @@ class Capacity:
         return max(self.vm_memory_budget_mib - self.vm_memory_used_mib, 0)
 
     @property
+    def host_free_mib(self) -> int:
+        """The RAM the real host has free beyond its reserve, less what the work VMs waiting in its queue will take
+        (`memory_free_mib`, ADR-364, contracts/changes/DEVICE-CPU.md: a device with a queue ranks lower); 0 for a runner
+        that does not report it."""
+        return self.optional.get("memory_free_mib", 0)
+
+    @property
+    def cpu_short(self) -> bool:
+        """The runner reports its CPU load over the admission's bound (`cpu_load_pct > cpu_load_max_pct`); False while
+        it reports neither."""
+        load, bound = self.optional.get("cpu_load_pct"), self.optional.get("cpu_load_max_pct")
+        return load is not None and bound is not None and load > bound
+
+    @property
+    def memory_short(self) -> bool:
+        """Less than 10 % of the RAM above the reserve is free for a new VM (`memory_free_mib`, exact integer form; a
+        device without that RAM is short). A runner that does not report `memory_free_mib` (before DEVICE-CPU): the
+        free VM slots under 10 % of the slots (a device without slots is short) - CPU included, it cuts the slots."""
+        free = self.optional.get("memory_free_mib")
+        if free is None:
+            return self.vm_slots_total == 0 or self.vm_slots_free * 10 < self.vm_slots_total
+        return self.vm_memory_budget_mib == 0 or free * 10 < self.vm_memory_budget_mib
+
+    @property
     def low(self) -> bool:
-        """`vm_slots_free / vm_slots_total < 0.1` (exact integer form); a device without slots is low."""
-        return self.vm_slots_total == 0 or self.vm_slots_free * 10 < self.vm_slots_total
+        """The capacity warning (module docstring): the CPU or the memory is short."""
+        return self.cpu_short or self.memory_short
 
     @property
     def disk_ok(self) -> bool:
@@ -166,7 +215,6 @@ class Fit:
     new_vm: bool
     slots_free: int
     pending_new_vms: int
-    blocked_by_allowance: bool = False
 
 
 _ORDER = {RUNNING: 0, OTHER: 1, STOPPED: 2}
@@ -193,14 +241,17 @@ class Candidate:
     """A chosen VM (only its room counts); None when no VM is chosen or the chosen one is gone."""
     unpaid: bool = False
     """A platform device while the org's credit is used up (KOR-31, ADR-062): never chosen."""
+    catching_up: bool = False
+    """The device's inbox is still catching up on the workgroup's scope (its last pull did not drain it): another
+    device with room goes first."""
 
     def considered(self) -> list[Vm]:
         """The VMs whose room counts, in the order pending sessions use it (running, other, stopped; then by ID)."""
         found = [vm for vm in self.vms if self.pinned_vm is None or vm.vm_id == self.pinned_vm]
         return sorted(found, key=lambda vm: (_ORDER[vm.state], vm.vm_id))
 
-    def fit(self, allowance: int | None) -> Fit:
-        """The fit of one more session (module docstring); `allowance` = new VMs the workgroup may still create."""
+    def fit(self) -> Fit:
+        """The fit of one more session (module docstring)."""
         capacity = self.capacity
         remaining = self.pending
         left: dict[str, int] = {RUNNING: 0, OTHER: 0, STOPPED: 0}
@@ -216,22 +267,24 @@ class Candidate:
             left[OTHER] += UNBOUNDED if per_vm == 0 else pending_new * per_vm - remaining
         slots = capacity.vm_slots_free - pending_new
         exempt = not self.refused
-        if left[RUNNING] > 0:
+        if left[RUNNING] > 0 and (exempt or slots > 0):
             return Fit(1, False, slots, pending_new)
         if left[STOPPED] > 0 and (exempt or slots > 0):
             return Fit(2, False, slots, pending_new)
         if left[OTHER] > 0 and (exempt or slots > 0):
             return Fit(3, False, slots, pending_new)
         # a new VM takes a ready pool VM (no further slot) or a free slot
-        if self.pinned_vm is not None or slots + capacity.pool_ready <= 0 or not capacity.disk_ok:
-            return Fit(0, False, slots, pending_new)
-        if allowance is not None and allowance <= 0:
-            return Fit(0, False, slots, pending_new, blocked_by_allowance=True)
-        return Fit(3, True, slots, pending_new)
+        if self.pinned_vm is None and slots + capacity.pool_ready > 0 and capacity.disk_ok:
+            return Fit(3, True, slots, pending_new)
+        if left[RUNNING] > 0:
+            # refused, no free slot: its running VM was measured full; asked again only when no device can do better
+            # (its VMs may have room again: the refusal ends with the next session placed there)
+            return Fit(LAST_RESORT, False, slots, pending_new)
+        return Fit(0, False, slots, pending_new)
 
     def estimate_ms(self, fit: Fit) -> int:
         """The countdown estimate when this device is chosen with `fit`."""
-        if fit.level == 1:
+        if fit.level in (1, LAST_RESORT):
             return ESTIMATE_RUNNING_MS
         if fit.level == 2:
             return ESTIMATE_STOPPED_MS
@@ -256,31 +309,33 @@ class NoPlacement:
 Decision = Placement | NoPlacement
 
 
-def allowance_left(candidates: Iterable[Candidate], vm_allowance: int | None) -> int | None:
-    """The new VMs the workgroup may still create after the VMs its pending sessions need."""
-    if vm_allowance is None:
-        return None
-    return vm_allowance - sum(item.fit(None).pending_new_vms for item in candidates if item.online)
-
-
-def ranked(candidates: Iterable[Candidate], vm_allowance: int | None = None) -> list[tuple[Candidate, Fit]]:
+def ranked(candidates: Iterable[Candidate]) -> list[tuple[Candidate, Fit]]:
     """The usable candidates with their fit, in scheduler order."""
-    items = list(candidates)
-    allowance = allowance_left(items, vm_allowance)
-    found = [(item, item.fit(allowance)) for item in items if item.online and item.keys and not item.unpaid]
+    found = [(item, item.fit()) for item in candidates if item.online and item.keys and not item.unpaid]
     usable = [(item, fit) for item, fit in found if fit.level > 0]
+    best = max((item.capacity.host_free_mib for item, _fit in usable), default=0)
     return sorted(
         usable,
-        key=lambda pair: (pair[1].level, -pair[1].slots_free, -pair[0].capacity.free_memory_mib, pair[0].device_id),
+        key=lambda pair: (
+            pair[1].level == LAST_RESORT,
+            pair[0].catching_up,
+            pair[0].capacity.low,
+            # whole session VMs less free RAM than the best device (ADR-471): within one VM the level decides
+            (best - pair[0].capacity.host_free_mib) // SPACE_STEP_MIB,
+            pair[1].level,
+            -pair[1].slots_free,
+            -pair[0].capacity.free_memory_mib,
+            pair[0].device_id,
+        ),
     )
 
 
-def order(candidates: Iterable[Candidate], vm_allowance: int | None = None) -> list[Candidate]:
+def order(candidates: Iterable[Candidate]) -> list[Candidate]:
     """The usable candidates in scheduler order."""
-    return [item for item, _fit in ranked(candidates, vm_allowance)]
+    return [item for item, _fit in ranked(candidates)]
 
 
-def _reason(items: list[Candidate], vm_allowance: int | None, *, pinned: bool) -> str:
+def _reason(items: list[Candidate], *, pinned: bool) -> str:
     online = [item for item in items if item.online]
     if not online:
         return PLACEMENT_OFFLINE if pinned else DEVICE_OFFLINE
@@ -288,19 +343,16 @@ def _reason(items: list[Candidate], vm_allowance: int | None, *, pinned: bool) -
         return CREDIT_EXHAUSTED
     if pinned:
         return KEYS_PENDING if not any(item.keys for item in online) else PLACEMENT_FULL
-    allowance = allowance_left(items, vm_allowance)
-    if any(item.keys and item.fit(allowance).blocked_by_allowance for item in online):
-        return WG_VM_LIMIT
-    if any(not item.keys and item.fit(allowance).level > 0 for item in online):
+    if any(not item.keys and item.fit().level > 0 for item in online):
         return KEYS_PENDING
     return CAPACITY_EXHAUSTED
 
 
-def choose(candidates: Iterable[Candidate], vm_allowance: int | None = None, *, pinned: bool = False) -> Decision:
+def choose(candidates: Iterable[Candidate], *, pinned: bool = False) -> Decision:
     """The placement of a new session (module docstring)."""
     items = list(candidates)
-    found = ranked(items, vm_allowance)
+    found = ranked(items)
     if not found:
-        return NoPlacement(_reason(items, vm_allowance, pinned=pinned))
+        return NoPlacement(_reason(items, pinned=pinned))
     item, fit = found[0]
     return Placement(device_id=item.device_id, estimate_ms=item.estimate_ms(fit))

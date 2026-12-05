@@ -1,6 +1,6 @@
 // Session content through the device double (`scripts/hub_test_events.py`, WEB-05): device-authored session events
 // sealed with the workgroup key and stored with every hub check, and subagent sessions. Used by the chat, sessions and
-// terminal specs (`e2e/devices/`).
+// Claude Code specs (`e2e/devices/`).
 import { formatTime } from '../../src/core/encoding/time';
 import { buildBatch } from '../../src/core/log/rotation';
 import { verifyPlatformLog } from '../../src/core/log/platform';
@@ -45,17 +45,9 @@ export async function childSession(
   return answer.session_id;
 }
 
-/** A `session.terminal` body with output frames `[t_ms, data]` (160 × 48 unless given). */
-export function terminalChunk(frames: readonly [number, string][], size: [number, number] = [160, 48]) {
-  return {
-    kind: 'session.terminal',
-    body: {
-      offset_ms_start: frames[0]![0],
-      frames: frames.map(([t, data]) => [t, 'o', data]),
-      cols: size[0],
-      rows: size[1],
-    },
-  };
+/** A `session.output` event with `text` (the text protocol of a session, KONZEPT E-46). */
+export function outputEvent(text: string): SessionEvent {
+  return { kind: 'session.output', body: { text } };
 }
 
 /** Changes the user's own access to a workgroup with a `grant` entry (an admin may do so; WEB-06 has no UI yet). */

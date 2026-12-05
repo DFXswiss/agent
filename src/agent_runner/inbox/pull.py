@@ -9,7 +9,8 @@ assigned to in acting orgs and their org scopes), one cursor per scope (`runner.
 Every event is checked before anything acts on it, in this order:
 
 1. the item belongs to a pulled scope and is new (`scope_seq` above the cursor; gaps are normal because the hub
-   never sends `session.terminal` to devices); the header names the same scope and org and is well-formed (E1/E2);
+   never sends a watched kind to devices and deletes events it no longer keeps); the header names the same scope and
+   org and is well-formed (E1/E2);
    an event ID handled before by this daemon under another `scope_seq` is a replay (`event_conflict`);
 2. L10: an `lh` beyond the verified head refreshes the platform log and that org's log; if the hub's own head reaches
    `lh` but its entries did not verify, the event is refused (`log_chain`); if the hub withholds them it is a
@@ -328,7 +329,7 @@ class Inbox:
         key = await load_scope_key(conn, run.sync.storage_key, scope, item.scope_id, epoch)
         if key is None and not refreshed[0]:
             refreshed[0] = True
-            await wraps.sync_wraps(run)
+            await wraps.sync_wraps(run, lent=conn)  # on the inbox's connection, never a second one (review of HOT-42)
             key = await load_scope_key(conn, run.sync.storage_key, scope, item.scope_id, epoch)
         if key is None and run.book.device_id in log.epoch_holders(scope, item.scope_id, epoch):
             self.line(f"key_waiting scope={item.scope_id} seq={item.scope_seq} epoch={epoch}")

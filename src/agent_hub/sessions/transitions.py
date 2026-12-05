@@ -7,9 +7,10 @@ caller's audit rows (lock order of `agent_hub.sessions.taskstate`). It
 1. finds the session (`404 not_found`) and checks that it runs on the reporting device (`403 forbidden`);
 2. checks the reason: `failed` needs a session failure reason, every other state none or an error code
    (`400 request_invalid`);
-3. checks the state machine (`agent_hub.sessions.derive.step`): the current state again is no change
-   (`Applied.changed` False), a refused step raises `TransitionRefused` (`400 request_invalid`: the outbox
-   acknowledges such an item as `rejected`);
+3. checks the state machine (`agent_hub.sessions.derive.step`; for the runner's full current state after a refused
+   transition, `resync`, `derive.resync_step`, HOT-44): the current state again is no change (`Applied.changed`
+   False), a refused step raises `TransitionRefused` with the hub's and the reported state (`400 request_invalid`: the
+   outbox acknowledges such an item as `rejected` and names the hub's state in its result);
 4. appends `session_transition` (`at` = device clock, `received_at` = hub clock, `reported_by`), updates the session
    (`state`, `state_reason`, `ready_at` = receive time of the first `prompt_delivering`, `first_working_at` = receive
    time of the first `working`, `ended_at` for `stopped`/`failed`, reported `agent_version`/`model_access`/
@@ -21,7 +22,7 @@ caller's audit rows (lock order of `agent_hub.sessions.taskstate`). It
    record carries the wait);
 5. records the `session` frame (row + transition), the `task` frame and the signal `task.state` in `Applied.effects`;
    a session that ends (`stopped`, `failed`) or is suspended revokes its main orchestrator (`session_ended`) in the
-   same transaction
+   same transaction - a suspend of a hosted orchestrator's main session does not (ADR-320 section 4) -
    and ends the streams of its key after the commit (`agent_hub.agents.orchestrator.end_session`, ADR-082 section
    6.6);
 6. after a `stopped`: lets `agent_hub.sessions.prompts.carry_over` start the next main session for the prompts the
@@ -31,7 +32,9 @@ caller's audit rows (lock order of `agent_hub.sessions.taskstate`). It
    with `model_access_unavailable` gets the same attempt when a model credential of the owner arrived while the start
    ran (`agent_hub.sessions.model_retry`, ADR-079; otherwise the owner's next credential write creates it); a
    `failed` with `device_shutdown` or `guest_unreachable` of a main session interrupted by a device failure (a device
-   back after a restart) gets its successor on any device (`agent_hub.sessions.failover`, ADR-087 section 3).
+   back after a restart) gets its successor on any device (`agent_hub.sessions.failover`, ADR-087 section 3); every
+   other `failed` with a reason the platform is responsible for gets the hub's automatic next attempt, within its
+   limit (`agent_hub.sessions.recovery`, HOT-51), decided before step 4 like the capacity attempt.
 
 The caller sends the effects with `Applied.effects.flush()` **after its commit**. `hub_transition` is the same step for
 changes the hub makes itself (closing a task, stopping a session without device).
@@ -47,11 +50,12 @@ from uuid import UUID
 
 import psycopg
 
-from agent_hub.agents import orchestrator
+from agent_hub.agents import hosted, orchestrator
 from agent_hub.agents.keys import key_id_of
+from agent_hub.contexts import start_failures
 from agent_hub.errors import HubError
 from agent_hub.scheduler import load
-from agent_hub.sessions import failover, model_retry, prompts, retry, rows
+from agent_hub.sessions import failover, model_retry, prompts, recovery, retry, rows
 from agent_hub.sessions.derive import (
     ALLOWED,
     FAILED,
@@ -61,6 +65,7 @@ from agent_hub.sessions.derive import (
     STATES,
     STOPPED,
     SUSPENDED,
+    resync_step,
     step,
 )
 from agent_hub.sessions.effects import Effects
@@ -89,6 +94,10 @@ SESSION_FAILURE_REASONS = frozenset(
         "hook_unavailable",
         "model_quota_exhausted",
         "device_failed",
+        "vm_set_aside",
+        "stalled",
+        "local_unreachable",
+        "local_session_removed",
     }
 )
 """A copy of `contracts/enums/session-failure-reasons.json` (a test compares them)."""
@@ -102,10 +111,13 @@ _ERROR_CODE_RE = re.compile(r"[a-z][a-z0-9_]{0,63}")
 
 
 class TransitionRefused(HubError):
-    """A transition the state machine does not allow (`400 request_invalid`)."""
+    """A transition the state machine does not allow (`400 request_invalid`); `current` is the session's state at the
+    hub and `new` the reported one (HOT-44: the push names `current` in the item's result and both are logged)."""
 
-    def __init__(self) -> None:
+    def __init__(self, current: str | None = None, new: str | None = None) -> None:
         super().__init__("request_invalid")
+        self.current = current
+        self.new = new
 
 
 @dataclass(frozen=True)
@@ -223,8 +235,9 @@ def record(
         target=("session", session.id),
     )
     effects.org_frame(task.org_id, "session", rows.session_frame(connection, session.id))
-    if ends or state == SUSPENDED:
-        # a suspended VM holds no orchestrator keys either: the place is never held by a dead agent (ADR-082 §9.9)
+    if ends or (state == SUSPENDED and not hosted.keeps_on_suspend(connection, session.id)):
+        # a suspended VM holds no orchestrator keys either: the place is never held by a dead agent (ADR-082 §9.9);
+        # the hosted orchestrator keeps its keys across a pause (ADR-320 section 4)
         for user, agent in orchestrator.end_session(connection, session.id, received_at):
             effects.close_keys(user, [key_id_of(agent)])
             # the guest ends the orchestrator and deletes its keys (`orchestrators` step `revoked`); a session with an
@@ -281,11 +294,15 @@ def apply(
     model_access: str | None = None,
     model_id: str | None = None,
     wait: tuple[datetime | None, bool] = NO_WAIT,
+    resync: bool = False,
+    restored_object: str | None = None,
 ) -> Applied:
     """Apply a reported transition in the caller's transaction (module docstring).
 
     `reported_by` is the reporting device (None only for a hub-internal caller); refusals raise `HubError`. `wait` is
-    the reported `(wait_until, dfx_choice)` (KOR-50).
+    the reported `(wait_until, dfx_choice)` (KOR-50). `resync` marks the runner's full current state after a refused
+    transition (HOT-44): it is taken from every state that has not begun to end (`derive.resync_step`).
+    `restored_object`: the checkpoint a failed start had restored (`agent_hub.contexts.start_failures`).
     """
     if state not in STATES:
         raise HubError("request_invalid")
@@ -303,22 +320,19 @@ def apply(
     if reported_by is not None and str(session.device_id) != str(reported_by):
         raise HubError("forbidden")
     details = _details(agent_version, model_access, model_id)
-    result = step(session.state, state)
+    result = (resync_step if resync else step)(session.state, state)
     if result == REFUSED:
-        raise TransitionRefused()
+        raise TransitionRefused(session.state, state)
     actor = Actor("device", UUID(str(reported_by))) if reported_by is not None else Actor("hub")
     if result == SAME:
         return _rewait(connection, task, session, checked, wait=wait, at=at, received_at=received_at, actor=actor)
     applied = Applied(changed=True, state=state)
-    refused = state == FAILED and checked == retry.REASON
-    attempt = retry.planned(connection, task, session.id, received_at) if refused else None
-    attempt_reason = retry.REASON
-    if state == FAILED and checked == model_retry.REASON:
-        attempt = model_retry.planned(connection, task, session.id, received_at)
-        attempt_reason = model_retry.REASON
-    lost, author = (False, None)
-    if state == FAILED and checked in failover.REBOOT_REASONS:
-        lost, author = failover.interrupted_main(connection, task, session.id)
+    if state == FAILED:
+        # before the failure is stored and the next attempt exists: the checkpoint this failed start had restored
+        start_failures.record(connection, session.id, checked, restored_object, received_at)
+    attempt, attempt_reason, (lost, author), plan = (
+        _next(connection, task, session, checked, received_at) if state == FAILED else (None, "", (False, None), None)
+    )
     record(
         connection,
         task,
@@ -330,18 +344,41 @@ def apply(
         actor=actor,
         effects=applied.effects,
         details=details,
-        derive=attempt is None and not lost,
+        derive=attempt is None and not lost and plan is None,
         wait=wait,
     )
     if attempt is not None:
         retry.start(connection, task, attempt, applied.effects, attempt_reason)
     if lost:
         _continue(connection, task, session, author, now=received_at, effects=applied.effects)
+    if plan is not None:
+        recovery.start(connection, task, session.id, plan, now=received_at, effects=applied.effects)
     if state == STOPPED:
         prompts.carry_over(
             connection, cast(TaskRow, lock_task(connection, task.id)), session.id, received_at, applied.effects
         )
     return applied
+
+
+def _next(
+    connection: Connection, task: TaskRow, session: SessionRow, reason: str | None, now: datetime
+) -> tuple[retry.Attempt | None, str, tuple[bool, UUID | None], recovery.Plan | None]:
+    """What follows a `failed` of the locked session, decided before the failure is stored (module docstring, step 6):
+    the hub's attempt after a capacity refusal or after the owner connected model access (with the reason of its
+    first transition), the successor after a device failure (`(lost, triggered_by)`), or the platform's automatic next
+    attempt after a failure of its own (`agent_hub.sessions.recovery`) - at most one of them."""
+    attempt, attempt_reason = None, retry.REASON
+    if reason == retry.REASON:
+        attempt = retry.planned(connection, task, session.id, now)
+    elif reason == model_retry.REASON:
+        attempt, attempt_reason = model_retry.planned(connection, task, session.id, now), model_retry.REASON
+    lost: tuple[bool, UUID | None] = (False, None)
+    if reason in failover.REBOOT_REASONS:
+        lost = failover.interrupted_main(connection, task, session.id)
+    plan = None
+    if attempt is None and not lost[0]:
+        plan = recovery.planned(connection, task, session.id, reason, was=session.state, now=now)
+    return attempt, attempt_reason, lost, plan
 
 
 def _continue(

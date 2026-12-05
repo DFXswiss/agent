@@ -58,6 +58,13 @@ class FakeMachine:
     `mounted`)."""
     fstab: str | None = None
     """`/etc/fstab` before the test (None: no such file)."""
+    watcher: bool = True
+    """The watcher's LaunchDaemon is loaded and runs (`launchctl print`); `bootout` unloads it, `bootstrap` loads it
+    unless `watcher_sticks` is false (the bootstrap that did not stick, HOT-57)."""
+    watcher_sticks: bool = True
+    state: str | None = "ok utun3"
+    """The state line the running watcher writes (`watcher_state` answers None while no watcher runs)."""
+    slept: list[float] = field(default_factory=list)
 
     def volumes(self) -> str:
         """`diskutil list -plist` with the volume when there is one, beside the system volume."""
@@ -77,9 +84,14 @@ class FakeMachine:
             firewall.Slot(index=i, account=name, uid=uid, ssh_port=47200 + i)
             for i, (name, uid) in enumerate((n, u) for n, u in self.uids.items() if n != "runner")
         ]
+        anchor = firewall.render(slots, self.egress, 500)
+        if firewall.ANCHOR_UP_PATH in self.files and self.egress:  # what the watcher loads from what install wrote
+            anchor = self.files[firewall.ANCHOR_UP_PATH][0].replace(firewall.EGRESS_TOKEN, self.egress)
+        elif firewall.ANCHOR_PATH in self.files:
+            anchor = self.files[firewall.ANCHOR_PATH][0]
         outputs = {
             firewall.READ_COMMANDS[0]: "Status: Enabled for 1 days\n",
-            firewall.READ_COMMANDS[1]: "" if self.flushed else firewall.render(slots, self.egress, 500),
+            firewall.READ_COMMANDS[1]: "" if self.flushed else anchor,
             firewall.READ_COMMANDS[2]: self.main,
             firewall.READ_COMMANDS[3]: "lo0\nen0\n",
             firewall.READ_COMMANDS[4]: "\n".join((*firewall.BLOCKED_V4, *firewall.BLOCKED_V6)) + "\n",
@@ -111,6 +123,8 @@ class FakeMachine:
             code, out = 0, CONTAINER_PLIST
         elif key == (accounts.DISKUTIL, "list", "-plist"):
             code, out = 0, self.volumes()
+        elif key == (firewall.LAUNCHCTL, "print", f"system/{firewall.DAEMON_LABEL}"):
+            code, out = (0, "\tstate = running\n") if self.watcher else (113, "")
         else:
             code, out = 0, ""
             self.effect(key)
@@ -124,6 +138,10 @@ class FakeMachine:
             self.gid = None
         elif key == (firewall.PFCTL, "-a", firewall.ANCHOR, "-F", "all"):
             self.flushed = True
+        elif key == (firewall.LAUNCHCTL, "bootout", f"system/{firewall.DAEMON_LABEL}"):
+            self.watcher = False
+        elif key == (firewall.LAUNCHCTL, "bootstrap", "system", firewall.DAEMON_PATH):
+            self.watcher = self.watcher_sticks
         elif key[:3] == (accounts.DISKUTIL, "apfs", "deleteVolume"):
             self.mounted, self.volume_at = False, None
         elif key[:3] == (accounts.DISKUTIL, "apfs", "addVolume"):
@@ -174,7 +192,12 @@ class FakeMachine:
             exists=self.exists,
             remove_dir=self.remove_dir,
             give_lima_config=self.give_lima_config,
+            sleep=self.slept.append,
+            watcher_state=self.watcher_state,
         )
+
+    def watcher_state(self) -> str | None:
+        return self.state if self.watcher else None
 
     def give_lima_config(self, home: str, uid: int, gid: int) -> str:
         self.given.append((home, uid, gid))
@@ -190,10 +213,17 @@ def fake(monkeypatch: pytest.MonkeyPatch) -> FakeMachine:
     return machine
 
 
+@pytest.fixture(autouse=True)
+def two_slot_device(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A device whose RAM above the host's base need (4 GiB of 16000 MiB), with the bounded overcommit of the admission
+    (twice it), holds two standard work VMs with their host share: two slot accounts."""
+    monkeypatch.setattr(workvm_cli, "physical_memory_mib", lambda: 16000)
+
+
 @pytest.fixture
 def cli(make_host: Callable[..., Any], runner_home: Path) -> Callable[..., tuple[int, str, str]]:
     def call(*argv: str, euid: int = 0, **env: str) -> tuple[int, str, str]:
-        values = {"AGENT_RUNNER_HOME": str(runner_home), "AGENT_RUNNER_WORKVM_SLOTS": "2", **env}
+        values = {"AGENT_RUNNER_HOME": str(runner_home), **env}
         captured = make_host(values, geteuid=lambda: euid)
         code = run_cli(["workvm", *argv], captured.host)
         return code, captured.stdout.getvalue(), captured.stderr.getvalue()
@@ -214,7 +244,9 @@ def test_install_creates_everything(fake: FakeMachine, cli: Callable[..., tuple[
         "runner.workvm.install step=accounts count=2 created=2",
         f"runner.workvm.install step=wrapper path={accounts.WRAPPER_PATH}",
         f"runner.workvm.install step=sudoers path={accounts.SUDOERS_PATH}",
-        "runner.workvm.install step=firewall steps=10 anchor=com.apple/000.agent.workvm",
+        "runner.workvm.install step=retired count=0",
+        "runner.workvm.install step=firewall steps=9 anchor=com.apple/000.agent.workvm",
+        "runner.workvm.install step=watcher state=ok egress=utun3",
         "runner.workvm.install result=ok slots=2",
     ]
     quota = str(200 * 2**30)
@@ -234,6 +266,20 @@ def test_install_creates_everything(fake: FakeMachine, cli: Callable[..., tuple[
     assert (firewall.LAUNCHCTL, "bootstrap", "system", firewall.DAEMON_PATH) in fake.calls
     # the mount point survives a restart only through fstab (HOT-25)
     assert fake.files[volume.FSTAB] == (FSTAB_ENTRY, 0o644)
+
+
+def test_install_creates_the_accounts_the_ram_can_use(
+    fake: FakeMachine, cli: Callable[..., tuple[int, str, str]], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """ADR-059 addendum 4, ADR-075 addendum 2: as many slot accounts as the admission admits standard VMs (the RAM
+    above the reserve with the overcommit); an old WORKVM_SLOTS changes nothing."""
+    monkeypatch.setattr(workvm_cli, "physical_memory_mib", lambda: 20000)  # base 4096: twice 15904 hold 3 of 8400
+    code, out, _ = cli(*INSTALL, AGENT_RUNNER_WORKVM_SLOTS="1")
+    assert code == 0
+    assert "runner.workvm.install step=accounts count=3 created=3" in out.splitlines()
+    assert out.splitlines()[-1] == "runner.workvm.install result=ok slots=3"
+    code, out, _ = cli("status", euid=501)
+    assert out.splitlines()[0] == "runner.workvm.status slots=3 self=no accounts=0 missing=3"
 
 
 def test_install_keeps_what_exists(fake: FakeMachine, cli: Callable[..., tuple[int, str, str]]) -> None:
@@ -278,7 +324,6 @@ def test_install_refuses_a_lima_config_it_cannot_give(
     "case",
     [
         (INSTALL, {}, 501, "runner.error code=workvm_root_required"),
-        (INSTALL, {"AGENT_RUNNER_WORKVM_SLOTS": "0"}, 0, "runner.error code=workvm_not_configured name=WORKVM_SLOTS"),
         (
             INSTALL,
             {"AGENT_RUNNER_WORKVM_SLOTS_SELF": "1", "AGENT_RUNNER_TEST_MODE": "1"},
@@ -343,7 +388,10 @@ def test_install_refused_sudoers(fake: FakeMachine, cli: Callable[..., tuple[int
     code, out, err = cli(*INSTALL)
     assert (code, err) == (1, "runner.error code=workvm_sudoers_invalid\n")
     assert accounts.SUDOERS_PATH not in fake.files
-    assert "step=wrapper" in out
+    # checked before anything of the slots changes: no wrapper, no retired accounts ended
+    assert accounts.WRAPPER_PATH not in fake.files
+    assert "step=wrapper" not in out
+    assert "step=retired" not in out
 
 
 def test_install_failing_firewall(fake: FakeMachine, cli: Callable[..., tuple[int, str, str]]) -> None:
@@ -352,6 +400,104 @@ def test_install_failing_firewall(fake: FakeMachine, cli: Callable[..., tuple[in
     code, out, err = cli(*INSTALL)
     assert (code, err) == (1, "runner.error code=workvm_firewall_install name=pfctl\n")
     assert "step=firewall" not in out
+
+
+def test_install_fails_when_the_watcher_does_not_stay_loaded(
+    fake: FakeMachine, cli: Callable[..., tuple[int, str, str]]
+) -> None:
+    """HOT-57: the update's `workvm install` reported success although the watcher's LaunchDaemon was not loaded
+    afterwards. Now a bootstrap that does not stick is retried and, when the watcher never runs, `install` ends with
+    a failure and its reason - never `result=ok`."""
+    fake.mounted = True
+    fake.watcher_sticks = False
+    code, out, err = cli(*INSTALL)
+    assert (code, err) == (1, "runner.error code=workvm_firewall_install name=watcher_not_running\n")
+    assert "result=ok" not in out
+    bootstraps = [call for call in fake.calls if call[:2] == (firewall.LAUNCHCTL, "bootstrap")]
+    assert len(bootstraps) == firewall.BOOTSTRAP_ATTEMPTS
+    assert firewall.STATE_PATH in fake.removed  # no old `ok` survives the reload
+
+
+@pytest.mark.parametrize(
+    ("change", "reason"),
+    [
+        ({"state": "unhooked"}, "watcher_unhooked"),
+        ({"egress": "utun9", "state": "ok utun3"}, None),
+    ],
+)
+def test_install_waits_for_the_watcher_and_the_matching_anchor(
+    fake: FakeMachine, cli: Callable[..., tuple[int, str, str]], change: dict[str, Any], reason: str | None
+) -> None:
+    """The watcher runs but reports a problem: `install` fails with the watcher's reason after waiting
+    `VERIFY_POLLS`. A live anchor on another interface than the watcher reports still matches its own rendering."""
+    fake.mounted = True
+    for name, value in change.items():
+        setattr(fake, name, value)
+    code, out, err = cli(*INSTALL)
+    if reason is None:
+        assert (code, err) == (0, "")
+        assert "runner.workvm.install step=watcher state=ok egress=utun9" in out.splitlines()
+        assert fake.slept == []
+    else:
+        assert (code, err) == (1, f"runner.error code=workvm_firewall_install name={reason}\n")
+        assert fake.slept == [firewall.POLL_SECONDS] * (firewall.VERIFY_POLLS - 1)
+
+
+def test_install_fails_on_an_anchor_that_does_not_match(
+    fake: FakeMachine, cli: Callable[..., tuple[int, str, str]]
+) -> None:
+    fake.mounted = True
+    fake.answers[firewall.READ_COMMANDS[1]] = (0, "block return out quick all user = 602\n")
+    code, _, err = cli(*INSTALL)
+    assert (code, err) == (1, "runner.error code=workvm_firewall_install name=anchor_mismatch\n")
+
+
+def test_install_with_fewer_slots_ends_the_retired_accounts_first(
+    fake: FakeMachine, cli: Callable[..., tuple[int, str, str]]
+) -> None:
+    """HOT-57 point 5: the slot number follows the RAM; an earlier install made more slot accounts. Every process of
+    an account the new install no longer names is killed before its rules leave the anchor (while the old anchor
+    still names it), and the new anchor blocks it entirely: no VM of it runs on without a boundary."""
+    fake.mounted = True
+    fake.uids.update({"wvm00": 602, "wvm01": 603, "wvm02": 604, "wvm07": 609})
+    code, out, err = cli(*INSTALL)
+    assert (code, err) == (0, "")
+    assert "runner.workvm.install step=retired count=2" in out.splitlines()
+    kills = [call for call in fake.calls if call[0] == firewall.PKILL]
+    assert kills == [(firewall.PKILL, "-KILL", "-u", "wvm02"), (firewall.PKILL, "-KILL", "-u", "wvm07")]
+    first_load = fake.calls.index((firewall.PFCTL, "-a", firewall.ANCHOR, "-f", firewall.ANCHOR_PATH))
+    assert all(fake.calls.index(kill) < first_load for kill in kills)
+    anchor = fake.files[firewall.ANCHOR_PATH][0]
+    assert anchor.endswith("block return out quick user 604\n# retired slot account\nblock return out quick user 609\n")
+    assert "wvm02" not in fake.files[accounts.SUDOERS_PATH][0]
+    assert "wvm02" not in fake.files[accounts.WRAPPER_PATH][0]
+
+
+def test_uninstall_removes_the_retired_accounts_too(
+    fake: FakeMachine, cli: Callable[..., tuple[int, str, str]]
+) -> None:
+    fake.uids.update({"wvm00": 602, "wvm01": 603, "wvm05": 607})
+    _, out, _ = cli("uninstall", "--keep-volume")
+    assert "runner.workvm.uninstall step=accounts count=3 removed=3" in out.splitlines()
+    assert (firewall.PKILL, "-KILL", "-u", "wvm05") in fake.calls
+    assert "wvm05" not in fake.uids
+
+
+def test_check_and_status_name_a_watcher_that_does_not_run(
+    fake: FakeMachine, cli: Callable[..., tuple[int, str, str]]
+) -> None:
+    """HOT-57: the anchor loaded once looks right, but no watcher runs (no fresh state): `firewall check` and `status`
+    say so first instead of `ok=yes`."""
+    fake.uids.update({"wvm00": 602, "wvm01": 603})
+    fake.watcher = False
+    code, out, _ = cli("firewall", "check", euid=501)
+    assert code == 1
+    assert out.splitlines() == [
+        "runner.workvm.firewall ok=no internet=no egress=utun3",
+        "runner.workvm.firewall.problem code=watcher_down",
+    ]
+    _, out, _ = cli("status", euid=501)
+    assert "runner.workvm.firewall.problem code=watcher_down" in out.splitlines()
 
 
 def test_render(fake: FakeMachine, cli: Callable[..., tuple[int, str, str]]) -> None:
@@ -380,9 +526,11 @@ def test_render_and_check_need_the_accounts(
 
 
 @pytest.mark.parametrize("command", ["render", "check"])
-def test_render_and_check_need_slots(fake: FakeMachine, cli: Callable[..., tuple[int, str, str]], command: str) -> None:
-    code, _, err = cli("firewall", command, AGENT_RUNNER_WORKVM_SLOTS="0")
-    assert (code, err) == (1, "runner.error code=workvm_not_configured name=WORKVM_SLOTS\n")
+def test_render_and_check_refuse_self_mode(
+    fake: FakeMachine, cli: Callable[..., tuple[int, str, str]], command: str
+) -> None:
+    code, _, err = cli("firewall", command, AGENT_RUNNER_WORKVM_SLOTS_SELF="1", AGENT_RUNNER_TEST_MODE="1")
+    assert (code, err) == (1, "runner.error code=workvm_slots_self name=WORKVM_SLOTS_SELF\n")
 
 
 def test_render_refuses_a_bad_egress(fake: FakeMachine, cli: Callable[..., tuple[int, str, str]]) -> None:
@@ -483,11 +631,9 @@ def test_status_with_missing_accounts(fake: FakeMachine, cli: Callable[..., tupl
     assert not any(call[:2] == SUDO for call in fake.calls)
 
 
-def test_status_self_mode_and_no_slots(fake: FakeMachine, cli: Callable[..., tuple[int, str, str]]) -> None:
+def test_status_self_mode(fake: FakeMachine, cli: Callable[..., tuple[int, str, str]]) -> None:
     code, out, _ = cli("status", AGENT_RUNNER_WORKVM_SLOTS_SELF="1", AGENT_RUNNER_TEST_MODE="1")
     assert (code, out) == (0, "runner.workvm.status slots=2 self=yes accounts=0 missing=0\n")
-    code, out, _ = cli("status", AGENT_RUNNER_WORKVM_SLOTS="0")
-    assert (code, out) == (0, "runner.workvm.status slots=0 self=no accounts=0 missing=0\n")
     assert fake.calls == []
 
 
@@ -564,10 +710,7 @@ def test_install_plan_changes_nothing(fake: FakeMachine, cli: Callable[..., tupl
         "runner.workvm.plan.firewall action=run"
         f' argv="/sbin/pfctl -a {firewall.ANCHOR} -f /etc/pf.anchors/agent.workvm" may_fail=no' in lines
     )
-    assert (
-        "runner.workvm.plan.firewall action=run"
-        ' argv="/bin/launchctl bootout system/swiss.dfx.agent-runner.pf" may_fail=yes' in lines
-    )
+    assert f"runner.workvm.plan.firewall action=reload path={firewall.DAEMON_PATH}" in lines
     assert lines[-1] == f"runner.workvm.plan main_ruleset=untouched pf_conf=untouched anchor={firewall.ANCHOR} hook=ok"
     assert fake.files == {}
     reads = (workvm_cli.ID, accounts.DSCL)
@@ -725,7 +868,11 @@ def test_plan_facts_of_every_step_kind() -> None:
     ("env", "euid", "error"),
     [
         ({}, 501, "runner.error code=workvm_root_required"),
-        ({"AGENT_RUNNER_WORKVM_SLOTS": "0"}, 0, "runner.error code=workvm_not_configured name=WORKVM_SLOTS"),
+        (
+            {"AGENT_RUNNER_WORKVM_SLOTS_SELF": "1", "AGENT_RUNNER_TEST_MODE": "1"},
+            0,
+            "runner.error code=workvm_slots_self name=WORKVM_SLOTS_SELF",
+        ),
     ],
 )
 def test_uninstall_refusals(
@@ -777,7 +924,6 @@ def image_cli(
         values = {
             "AGENT_RUNNER_HOME": str(runner_home),
             "AGENT_RUNNER_VM_PREFIX": "wp-c-",
-            "AGENT_RUNNER_WORKVM_SLOTS": "2",
             "AGENT_RUNNER_WORKVM_TEMPLATE": str(template),
             **env,
         }
@@ -798,8 +944,10 @@ def test_image_build_then_list(image_cli: Any) -> None:
     assert lines[0].startswith("runner.workvm.image step=create name=wp-c-wimg-build-")
     assert [line.split()[1] for line in lines[:-1]] == [
         f"step={step}"
-        for step in ("create", "start", "bundle", "provision", "smoke", "seal", "stop", "rename", "export", "register")
-    ]
+        for step in (
+            "create", "start", "bundle", "provision", "reboot", "smoke", "seal", "stop", "rename", "export", "register"
+        )
+    ]  # fmt: skip
     assert re.fullmatch(r"runner\.workvm\.image name=wp-c-wimg-v1 state=ready seconds=\d+\.\d{3}", lines[-1])
     exported = image_cli.exports / "wp-c-wimg-v1.img"
     assert exported.stat().st_mode & 0o777 == 0o644
@@ -830,12 +978,6 @@ def test_image_build_failure_is_logged(image_cli: Any, runner_home: Path) -> Non
     assert log.stat().st_mode & 0o777 == 0o600
     assert image_cli.fake.instances == {}
     assert image_cli("list")[1] == "runner.workvm.images count=0\n"
-
-
-def test_image_build_needs_slots(image_cli: Any) -> None:
-    code, out, err = image_cli("build", AGENT_RUNNER_WORKVM_SLOTS="0")
-    assert (code, out, err) == (1, "", "runner.error code=workvm_not_configured name=WORKVM_SLOTS\n")
-    assert image_cli.fake.calls == []
 
 
 def test_image_list_without_store(image_cli: Any) -> None:

@@ -160,7 +160,7 @@ def github_tarball(*members: tuple[tarfile.TarInfo, bytes]) -> bytes:
 def test_repack_strips_the_top_directory_and_normalises_members() -> None:
     raw = github_tarball(
         member("o-r-abc1234/src", tarfile.DIRTYPE),
-        member("o-r-abc1234/src/app.py", data=b"x = 1\n", uid=1000, uname="dev"),
+        member("o-r-abc1234/src/app.py", data=b"x = 1\n", uid=1000, uname="dev", mode=0o664),
         member("o-r-abc1234/run.sh", data=b"run\n", mode=0o775),
         member("o-r-abc1234/link", tarfile.SYMTYPE, linkname="/etc/passwd"),
     )
@@ -172,7 +172,7 @@ def test_repack_strips_the_top_directory_and_normalises_members() -> None:
         assert [(m.name, m.type, m.mode, m.uid, m.mtime) for m in members] == [
             ("src", tarfile.DIRTYPE, 0o700, 0, 0),
             ("src/app.py", tarfile.REGTYPE, 0o600, 0, 0),
-            ("run.sh", tarfile.REGTYPE, 0o600, 0, 0),
+            ("run.sh", tarfile.REGTYPE, 0o700, 0, 0),  # HOT-62: the owner execute bit is kept
         ]
         reader = result.extractfile("src/app.py")
         assert reader is not None

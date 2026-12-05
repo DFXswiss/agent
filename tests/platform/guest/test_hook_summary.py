@@ -77,9 +77,9 @@ def test_routine_calls_become_one_summary_before_the_next_single_record(journal:
     journal.append("session.hook", {"event": "PreToolUse", "tool": "Grep", "decision": "allow"}, SESSION_ID)
     journal.append("session.hook", {"event": "PreToolUse", "decision": "allow"}, SESSION_ID)  # no tool name
     journal.append("session.hook", PRE, OTHER_ID)
-    journal.append("session.terminal", {"offset_ms_start": 0, "frames": [[0, "o", "x"]], "cols": 1, "rows": 1},
+    journal.append("session.output", {"message_id": "msg_1", "role": "assistant", "text": "x", "turn": 1},
                    SESSION_ID)  # fmt: skip
-    assert [kind for kind, _, _ in records(journal)] == ["session.hook", "session.terminal"]
+    assert [kind for kind, _, _ in records(journal)] == ["session.hook", "session.output"]
     clock.advance(0.25)
     journal.append("session.hook", STOP, SESSION_ID)
     found = records(journal)

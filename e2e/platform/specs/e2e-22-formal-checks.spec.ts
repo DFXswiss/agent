@@ -31,6 +31,7 @@ import {
   seedGitHub,
   worldOf,
 } from '../fixtures/github.ts';
+import { fill } from '../fixtures/flows.ts';
 import { navTo } from '../fixtures/nav.ts';
 import {
   expectAnswerInChat,
@@ -43,8 +44,12 @@ import {
   uuid,
 } from '../fixtures/platform.ts';
 
-const scenario: unknown = JSON.parse(
-  readFileSync(new URL('../scenarios/e2e-22-formal-checks.json', import.meta.url), 'utf8'),
+// The fake token has the real form so the secret scan refuses it; it is put together here at run time, so no file of
+// the repository holds a string that looks like a token (ADR-382: the comment gate's commit passes the same scan).
+const FAKE_TOKEN = ['ghp', 'kz22Fake00000000'].join('_');
+const scenario: unknown = fill(
+  JSON.parse(readFileSync(new URL('../scenarios/e2e-22-formal-checks.json', import.meta.url), 'utf8')),
+  { FAKE_TOKEN },
 );
 const LOGIN = 'kz22-octo-d8s3j6';
 const HELLO = 'octo-org/hello';

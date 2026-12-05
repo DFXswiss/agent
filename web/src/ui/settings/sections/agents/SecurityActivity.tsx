@@ -15,6 +15,7 @@ import { type RowAttributes, type RowProps, WindowedList } from '../../../lists/
 import { agentNamesSelector, agentsOf, shallowSame } from '../../../screens/audit/select';
 import { useAppEnv } from '../../../shell/context';
 import { useReason } from '../github/reason';
+import '../../../../core/i18n/lazy/agents';
 
 /** Rows rendered at first, rows added by a move or a loaded page, the cap. */
 export const WINDOW = 100;

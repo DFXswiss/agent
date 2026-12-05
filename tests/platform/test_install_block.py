@@ -1,6 +1,6 @@
 """The installation block of the guide for AI agents runs as written (KOR-67, owner rules E-26, E-27, E-19).
 
-`docs/platform/agents.md` section 0 is executed line by line with `sh -e` in an empty environment: a fresh home
+`src/agent_platform/guide.md` section 0 is executed line by line with `sh -e` in an empty environment: a fresh home
 directory, `PATH` of the operating system only (no Homebrew, no Python of the test run). The one substitution is the
 package source: the published archive of the integration branch becomes an archive of this checkout with the same
 layout, so the gate tests the package it is about to ship. The block must end within a minute and leave a working
@@ -30,7 +30,7 @@ from pathlib import Path
 import pytest
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
-GUIDE = REPO_ROOT / "docs" / "platform" / "agents.md"
+GUIDE = REPO_ROOT / "src" / "agent_platform" / "guide.md"
 PUBLISHED = "https://github.com/DFXswiss/agent/archive/refs/heads/ad5f2026-live.tar.gz"
 # The paths a source archive of the distribution needs (pyproject.toml: readme, license, packages below src).
 ARCHIVED = ("pyproject.toml", "README.md", "LICENSE", "src")

@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://agent.dfx.swiss/contracts/api/github-identities-list.response.json",
   "title": "GET /v1/me/github-identities response",
-  "description": "The GitHub identities the caller can open (own records and the company records of every organization the caller is an active member of) and the defaults of those organizations and of the workgroups the caller reads (03-api.md section 4.8, ADR-078).",
+  "description": "The GitHub identities the caller can open (own records and the company records of every organization the caller is an active member of), the defaults of those organizations and of the workgroups the caller reads and the workgroups each of those company records is enabled for (03-api.md section 4.8, ADR-078, ADR-113; enablement is absent from a hub before ADR-113).",
   "type": "object",
   "properties": {
     "identities": {
@@ -20,6 +20,14 @@
       },
       "minItems": 0,
       "maxItems": 10000
+    },
+    "enablement": {
+      "type": "array",
+      "items": {
+        "$ref": "objects.json#/$defs/github_enablement"
+      },
+      "minItems": 0,
+      "maxItems": 20000
     }
   },
   "required": [

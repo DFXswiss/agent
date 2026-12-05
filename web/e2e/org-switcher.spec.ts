@@ -14,7 +14,7 @@ test('creating an organization and switching between organizations @R-2.4', asyn
     const url = new URL(request.url());
     if (url.pathname === '/v1/stream') streams.push(url.searchParams.get('org')!);
   });
-  await expect(page.getByTestId('org-switcher.current')).toHaveText('Private');
+  await expect(page.getByTestId('org-switcher.current')).toHaveText('Privat Ada Lovelace');
   await page.getByTestId('org-switcher.current').click();
   await expect(page.getByTestId('org-switcher.item')).toHaveCount(1);
   await page.getByTestId('org-switcher.create.open').click();
@@ -39,9 +39,9 @@ test('creating an organization and switching between organizations @R-2.4', asyn
   // switch back: the stream reconnects with the other org
   await page.getByTestId('org-switcher.current').click();
   await expect(page.getByTestId('org-switcher.item')).toHaveCount(2);
-  await page.getByTestId('org-switcher.item').filter({ hasText: 'Private' }).click();
+  await page.getByTestId('org-switcher.item').filter({ hasText: 'Privat Ada Lovelace' }).click();
   await expect(page).toHaveURL(new RegExp(`/o/${ada.org}$`));
-  await expect(page.getByTestId('org-switcher.current')).toHaveText('Private');
+  await expect(page.getByTestId('org-switcher.current')).toHaveText('Privat Ada Lovelace');
   await expect.poll(() => streams.at(-1)).toBe(ada.org);
   expect(streams).toContain(acme);
 });

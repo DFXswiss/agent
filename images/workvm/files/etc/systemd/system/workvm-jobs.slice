@@ -1,0 +1,11 @@
+# The commands of the session and the test runs (HOT-45). They may use the whole VM, but with lower priority than the
+# control channel (workvm-control.slice): CPU weight 10 against 1000, and the job helper caps the slice at vCPU - 1
+# (CPUQuota, set at the first job start because the count of vCPUs is known only in the running VM) and starts each
+# job with nice 10 and idle-class I/O.
+[Unit]
+Description=Work VM jobs (commands and test runs)
+Before=slices.target
+
+[Slice]
+CPUWeight=10
+IOWeight=10

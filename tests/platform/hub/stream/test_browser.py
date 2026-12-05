@@ -127,14 +127,13 @@ def test_watch_rights_queries_and_audit(scene: Scene, live: LiveHub) -> None:
         with pytest.raises(Refused) as refused:
             live.stream(browser_key(scene.writer), org=scene.org, **query)
         assert (refused.value.status, refused.value.body["error"]) == (400, "request_invalid"), query
-    _watch(live, scene.writer, scene.org, session, terminal=session)
+    _watch(live, scene.writer, scene.org, session)
     rows = scene.rows(
         "SELECT action, result, org_id::text, wg_id::text, task_id::text, session_id::text FROM hub.audit"
         " WHERE action LIKE 'read.stream%%' AND result = 'ok' ORDER BY seq"
     )
     assert rows == [
         ("read.stream", "ok", scene.org, None, None, None),
-        ("read.stream.terminal", "ok", scene.org, scene.wg, task, session),
         ("read.stream.browser", "ok", scene.org, scene.wg, task, session),
     ]
 
@@ -196,9 +195,9 @@ def test_the_live_route(scene: Scene, hub: HubHarness, live: LiveHub) -> None:
         assert (refused.status_code, refused.json()) == (409, {"error": "not_watched"})
     watching = _watch(live, scene.writer, scene.org, session)
     plain = live.stream(browser_key(scene.reader), org=scene.org)
-    terminal = live.stream(browser_key(scene.reader), org=scene.org, terminal=session)
+    other = live.stream(browser_key(scene.writer), org=scene.org)
     _hello(plain)
-    _hello(terminal)
+    _hello(other)
     bad = [
         (_frame(scene, foreign), "/frame"),
         (_frame(scene, session, wg=new_id()), "/frame"),
@@ -225,7 +224,7 @@ def test_the_live_route(scene: Scene, hub: HubHarness, live: LiveHub) -> None:
     assert _stored(scene, session) == [(BROWSER, 2, second)]  # the latest frame replaces the one before
     assert watching.frame().data["frame"] == second  # type: ignore[union-attr]
     assert plain.quiet() == []
-    assert terminal.quiet() == []
+    assert other.quiet() == []
     older = _frame(scene, session, seq=1)
     assert _post(hub, key, session, older).json() == {"until": until, "kbps": 1000}  # answered, not taken
     assert _stored(scene, session) == [(BROWSER, 2, second)]

@@ -1,7 +1,7 @@
 """U-HUB-stream (browsers): `GET /v1/stream` on a real uvicorn server with a streaming client - hello and heads,
 live frames, heartbeat comments, cursor replay, the gap trigger, resync after a replay past the limit, a buffer
-overflow and a hub restart, and the rights filter per frame including watched terminals (03-api.md section 5,
-ADR-016). Every frame is validated against contracts/ws/sse/."""
+overflow and a hub restart, and the rights filter per frame including watched browsers (03-api.md section 5). There
+is no terminal frame (E-46). Every frame is validated against contracts/ws/sse/."""
 
 from __future__ import annotations
 
@@ -177,28 +177,28 @@ def test_replay_past_the_limit_sends_resync(scene: Scene, live: LiveHub, monkeyp
     assert (resync.event, resync.data) == ("resync", {"reason": "replay_limit"})
 
 
-def test_unwatched_terminal_leaves_a_gap_and_watched_terminal_is_sent(scene: Scene, live: LiveHub) -> None:
+def test_an_unwatched_kind_leaves_a_gap_and_is_never_replayed(scene: Scene, live: LiveHub) -> None:
     _, session = scene.start_session()
-    watching = live.stream(_key(scene.writer), org=scene.org, terminal=session)
+    watching = live.stream(_key(scene.writer), org=scene.org, browser=session)
     plain = live.stream(_key(scene.reader), org=scene.org)
     assert watching.frame().event == "hello"  # type: ignore[union-attr]
     assert plain.frame().event == "hello"  # type: ignore[union-attr]
-    [terminal] = scene.append(scene.device, scene.session_event(scene.device, session, "session.terminal"))
+    [action] = scene.append(scene.device, scene.session_event(scene.device, session, "browser.action"))
     [output] = scene.append(scene.device, scene.session_event(scene.device, session, "session.output"))
     first = watching.frames(2)
     assert [(item.event, item.data["scope_seq"]) for item in first] == [
-        ("terminal", terminal.scope_seq),
+        ("browser_action", action.scope_seq),
         ("event", output.scope_seq),
     ]
     gap = plain.frame()
     assert gap is not None
-    # the reader's cursor is below the terminal event: the frame above cursor + 1 makes the client pull the gap
-    assert (gap.event, gap.data["scope_seq"]) == ("event", terminal.scope_seq + 1)
+    # the reader's cursor is below the watched event: the frame above cursor + 1 makes the client pull the gap
+    assert (gap.event, gap.data["scope_seq"]) == ("event", action.scope_seq + 1)
     assert plain.quiet() == []
-    # a replay includes the watched session's terminal events only
-    cursor = f"{scene.wg}:{terminal.scope_seq - 1}"
-    replay = live.stream(_key(scene.writer), org=scene.org, cursors=cursor, terminal=session)
-    assert [item.event for item in replay.frames(3)] == ["hello", "terminal", "event"]
+    # a replay never sends a watched kind (a viewer reads it with the events route)
+    cursor = f"{scene.wg}:{action.scope_seq - 1}"
+    replay = live.stream(_key(scene.writer), org=scene.org, cursors=cursor, browser=session)
+    assert [item.event for item in replay.frames(2)] == ["hello", "event"]
     unwatched = live.stream(_key(scene.reader), org=scene.org, cursors=cursor)
     assert [item.event for item in unwatched.frames(2)] == ["hello", "event"]
 
@@ -251,16 +251,17 @@ def test_refused_requests(scene: Scene, live: LiveHub, hub: HubHarness) -> None:
         live.stream(_key(scene.stranger), org=scene.org)
     assert (stranger.value.status, stranger.value.body) == (404, {"error": "not_found"})
     _, session = scene.start_session()
-    with pytest.raises(Refused) as foreign_terminal:
-        live.stream(_key(_outsider(scene)), org=scene.org, terminal=session)
-    assert foreign_terminal.value.status == 404
-    with pytest.raises(Refused) as unknown_terminal:
-        live.stream(_key(scene.writer), org=scene.org, terminal=new_id())
-    assert unknown_terminal.value.status == 404
+    with pytest.raises(Refused) as foreign_browser:
+        live.stream(_key(_outsider(scene)), org=scene.org, browser=session)
+    assert foreign_browser.value.status == 404
+    with pytest.raises(Refused) as unknown_browser:
+        live.stream(_key(scene.writer), org=scene.org, browser=new_id())
+    assert unknown_browser.value.status == 404
     invalid: list[Json] = [
         {"org": "nope"},
-        {"org": scene.org, "terminal": [new_id() for _ in range(4)]},
-        {"org": scene.org, "terminal": [session, session]},
+        {"org": scene.org, "terminal": session},  # E-46: there is no terminal stream
+        {"org": scene.org, "browser": [new_id() for _ in range(4)]},
+        {"org": scene.org, "browser": [session, session]},
         {"org": scene.org, "cursors": f"{scene.wg}:x"},
         {"org": scene.org, "cursors": f"{scene.wg}:1,{scene.wg}:2"},
         {"org": scene.org, "cursors": ",".join(f"{new_id()}:1" for _ in range(257))},
@@ -381,10 +382,10 @@ def test_a_closing_hub_refuses_new_streams(scene: Scene, live: LiveHub) -> None:
 
 def test_query_parser() -> None:
     org, wg = new_id(), new_id()
-    query = sse.parse_query(org, [], f"{wg}:0,{org}:17", "1")
+    query = sse.parse_query(org, f"{wg}:0,{org}:17", "1")
     assert query.cursors == {uuid.UUID(wg): 0, uuid.UUID(org): 17}
     assert query.monitoring
-    assert sse.parse_query(org, [], None, None).cursors == {}
+    assert sse.parse_query(org, None, None).cursors == {}
 
 
 def test_signed_headers_cover_the_target(live: LiveHub, hub: HubHarness) -> None:

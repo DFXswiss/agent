@@ -20,7 +20,9 @@ Per event, in order (the first failing check gives the code, 03-api.md section 1
    active principal at `lh` and not a decertified platform device, E3 kind/scope/author matrix and header rules, E8
    size, E4 signature, E5 right at `lh` **and** at receipt, E6 current epoch or the previous one within 600 s after
    the rotation (receipt time of the newest `scope_epoch` row; never for removed authors), E7 the session of a session
-   kind runs on the author device (`hub.session`, rows of the tasks area: same session, task and workgroup). A person
+   kind runs on the author device (`hub.session`, rows of the tasks area: same session, task and workgroup); the text
+   log of a local session by its starter (KONZEPT E-47, removed by ADR-484) is no longer taken: the hub names no
+   starter, so E7 refuses it (`author_not_writer`) and its stored events stay readable. A person
    of the support roster of the verified platform log (ADR-096) may author the support kinds of a workgroup released
    with `write`; its event is stored with author kind `user` and audited as `support.write`.
 

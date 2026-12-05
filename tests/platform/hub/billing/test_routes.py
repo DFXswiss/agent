@@ -7,6 +7,7 @@ from __future__ import annotations
 from decimal import Decimal
 
 from agent_hub.billing import credit
+from tests.platform.hub.agents.own import own_agent
 from tests.platform.hub.billing.support import FLASH, Bill
 from tests.platform.hub.orgs.support import new_id
 
@@ -155,6 +156,28 @@ def test_consumption_per_person(bill: Bill) -> None:
         reading,
     ]
     assert billed["workgroups"][0]["runtime_micro_usd"] == 8000
+
+
+def test_consumption_of_a_task_only_the_agent_wrote_belongs_to_its_user(bill: Bill) -> None:
+    """An agent is never more and never less than its user (11-agent-access.md section 6, ADR-082): a prompt of the
+    user's own-identity agent carries the agent's ID as its author; the runner names the user (`triggered_by`, the
+    acting user of the turn) - and an older runner may name the agent. Either way the consumption is the user's, not
+    unattributed; another person is still not attributed through the agent's prompt."""
+    bill.platform()
+    bill.add_prices()
+    task, session = bill.meter.session("platform")
+    scene = bill.scene
+    writer = scene.writer.id
+    own = own_agent(bill.hub, scene.writer, [scene.draft])
+    scene.append(own.actor, scene.prompt(own.actor, task))
+    assert bill.runtime(session, 30_000, triggered_by=writer) == ("ok", None)
+    assert bill.runtime(session, 10_000, triggered_by=own.actor.id) == ("ok", None)
+    assert bill.runtime(session, 5_000, triggered_by=scene.reader.id) == ("ok", None)
+    charged = bill.rows("SELECT triggered_by::text FROM hub.charge ORDER BY at, origin_seq")
+    assert charged == [(writer,), (writer,), (None,)]
+    assert sorted(bill.rows("SELECT user_id::text, quantity FROM hub.charge_person_daily")) == sorted(
+        [(writer, 40_000), ("00000000-0000-0000-0000-000000000000", 5_000)]
+    )
 
 
 def test_foreign_and_unknown_ids_are_not_found(bill: Bill) -> None:

@@ -1,0 +1,7 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/ops/person.request.result.json",
+  "title": "operation person.request result",
+  "description": "Result of the operation type person.request (03-api.md section 9, ADR-351).",
+  "$ref": "objects.json#/$defs/result_person_request"
+}

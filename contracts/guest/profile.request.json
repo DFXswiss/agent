@@ -1,0 +1,51 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/guest/profile.request.json",
+  "title": "guest POST /v1/profile request",
+  "description": "Request of POST /v1/profile (05-runner.md section 5.6): a py-spy profile of the control process or the API process, asked for by a platform operator. A dump takes neither seconds, rate, threads, gil nor idle (request_invalid). Local variables are never captured; there is no option for them.",
+  "type": "object",
+  "properties": {
+    "process": {
+      "enum": [
+        "control",
+        "server"
+      ]
+    },
+    "mode": {
+      "enum": [
+        "record",
+        "dump"
+      ]
+    },
+    "seconds": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 300
+    },
+    "rate": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 1000
+    },
+    "threads": {
+      "type": "boolean"
+    },
+    "gil": {
+      "type": "boolean"
+    },
+    "idle": {
+      "type": "boolean"
+    },
+    "native": {
+      "type": "boolean"
+    },
+    "subprocesses": {
+      "type": "boolean"
+    }
+  },
+  "required": [
+    "process",
+    "mode"
+  ],
+  "additionalProperties": false
+}

@@ -1,8 +1,9 @@
-"""Compute, check or write `contracts/VERSION` (docs/platform/spec/07-testing.md section 4).
+"""Compute the contracts version (docs/platform/spec/07-testing.md section 4).
 
-VERSION is the SHA-256 over the manifest lines `<sha256 of the file>  <relative path>\\n` of every file under
-`contracts/` except `VERSION`, sorted by POSIX path. The same definition is recomputed by the copy check in the
-agent repository.
+The version is the SHA-256 over the manifest lines `<sha256 of the file>  <relative path>\\n` of every file under
+`contracts/` except a root-level `VERSION`, sorted by POSIX path. It is computed on demand and never stored: a
+committed value would be rewritten by every pull request that touches `contracts/` and conflict with all the others
+after each merge. CON-04 of the E2E orchestrator runs this script in the hub's and in the runner's checkout.
 """
 
 from __future__ import annotations
@@ -39,22 +40,13 @@ def compute(root: Path) -> str:
 
 
 def main(argv: Sequence[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description="contracts/VERSION")
+    parser = argparse.ArgumentParser(description="print the contracts version")
     parser.add_argument("--root", type=Path, default=DEFAULT_ROOT)
-    mode = parser.add_mutually_exclusive_group()
-    mode.add_argument("--write", action="store_true", help="write VERSION")
-    mode.add_argument("--check", action="store_true", help="exit 1 if VERSION is stale")
     args = parser.parse_args(argv)
-    value = compute(args.root)
-    version_file = args.root / "VERSION"
-    if args.write:
-        version_file.write_text(value + "\n")
-    elif args.check:
-        current = version_file.read_text().strip() if version_file.is_file() else ""
-        if current != value:
-            print(f"contracts/VERSION is stale: {current or 'missing'} != {value}", file=sys.stderr)
-            return 1
-    print(value)
+    if not args.root.is_dir():
+        print(f"{args.root}: no contracts directory", file=sys.stderr)
+        return 2
+    print(compute(args.root))
     return 0
 
 

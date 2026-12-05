@@ -12,7 +12,6 @@
     "event_batch_bytes": 4194304,
     "events_per_request": 100,
     "event_ct_bytes": 262144,
-    "terminal_ct_bytes": 65536,
     "whiteboard_text_bytes": 65536,
     "session_certificate_seconds": 43080,
     "invite_user_seconds": 259200,

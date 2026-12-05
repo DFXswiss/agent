@@ -6,12 +6,17 @@ from __future__ import annotations
 
 import asyncio
 import json
-from collections.abc import Callable
+import ssl
+from collections import OrderedDict
+from collections.abc import Awaitable, Callable
 from typing import Any
 
 import httpx
 import pytest
 
+from agent_guest import profiler
+from agent_runner import httpshare
+from agent_runner.guestlink import client as client_module
 from agent_runner.guestlink.client import GuestClient, Health, JournalPage
 from agent_runner.guestlink.errors import (
     GuestError,
@@ -31,6 +36,19 @@ SESSION = "01a1ee56-5e00-7003-8f1b-340691d99f03"
 
 def run(coro: Any) -> Any:
     return asyncio.run(coro)
+
+
+async def discard(_data: bytes) -> None:
+    return None
+
+
+def collector(chunks: list[bytes]) -> Callable[[bytes], Awaitable[None]]:
+    """An awaitable `write` (HOT-49) that keeps the chunks."""
+
+    async def write(data: bytes) -> None:
+        chunks.append(data)
+
+    return write
 
 
 # -- real guest -------------------------------------------------------------------------------------------------
@@ -56,6 +74,61 @@ def test_health_and_assign(guest: Guest) -> None:
         409,
         "already_assigned",
     )
+
+
+def test_many_clients_build_no_tls_context_and_share_the_socket_transport(
+    guest: Guest, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """HOT-63: a client per call built a TLS context with the whole CA bundle (2 ms, 700 KiB) and a connection pool;
+    the runner grew by 14 MB/s. Now the clients of one socket share its transport and the process's one context; a
+    closed client leaves the shared transport working for the others, also while they run."""
+    built: list[object] = []
+    real = ssl.create_default_context
+
+    def counting(*args: Any, **kwargs: Any) -> ssl.SSLContext:
+        built.append(args or kwargs)
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(ssl, "create_default_context", counting)
+    monkeypatch.setattr(httpshare, "_contexts", {})
+    monkeypatch.setattr(httpshare, "_guests", OrderedDict())
+
+    async def body() -> Any:
+        clients = [GuestClient(guest.socket, guest.token) for _ in range(300)]
+        clients += [GuestClient(f"{guest.socket}.{n}", guest.token) for n in range(3)]
+        first, second = clients[0], clients[1]
+        transports = {id(client._client._transport.inner) for client in clients[:300]}  # type: ignore[attr-defined]
+        running = asyncio.ensure_future(second.journal(0, wait=1))
+        await first.aclose()
+        health = await second.health()
+        await running
+        for client in clients[1:]:
+            await client.aclose()
+        async with GuestClient(guest.socket, guest.token) as again:
+            return transports, health, await again.health()
+
+    transports, health, again = run(body())
+    assert len(built) == 1  # the process's one context, built at the first client
+    assert len(transports) == 1
+    assert len(httpshare._guests) == 4
+    assert health.boot_id == again.boot_id == BOOT_ID
+
+
+def test_a_transport_handed_in_is_used(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(ssl, "create_default_context", lambda *a, **k: pytest.fail("TLS context built"))
+    seen: list[str] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen.append(request.url.path)
+        return httpx.Response(401)
+
+    async def body() -> None:
+        async with GuestClient("/nonexistent.sock", "tok", transport=httpx.MockTransport(handler)) as client:
+            with pytest.raises(GuestUnauthorized):
+                await client.health()
+
+    run(body())
+    assert seen == ["/v1/health"]
 
 
 def test_wrong_token_and_missing_socket(guest: Guest) -> None:
@@ -168,6 +241,25 @@ def test_session_endpoints_send_the_documented_requests() -> None:
     assert json.loads(seen[4].content) == {"prompt_id": "p2", "text": "more", "speaker": speaker}
 
 
+def test_a_profile_waits_for_its_duration() -> None:
+    """05-runner.md section 5.6: `POST /v1/profile`, read limit = duration (default 30 s) + margin; a dump none."""
+    seen, client = recorder()
+
+    async def body() -> None:
+        async with client:
+            await client.profile({"process": "control", "mode": "record", "seconds": 200})
+            await client.profile({"process": "control", "mode": "record"})
+            await client.profile({"process": "server", "mode": "dump"})
+
+    run(body())
+    assert [(r.method, r.url.path) for r in seen] == [("POST", "/v1/profile")] * 3
+    assert json.loads(seen[2].content) == {"process": "server", "mode": "dump"}
+    margin = client_module.PROFILE_MARGIN_S
+    reads = [r.extensions["timeout"]["read"] for r in seen]
+    assert reads == [200 + margin, profiler.DEFAULT_SECONDS + margin, margin]
+    assert margin == profiler.GRACE_SECONDS + 30
+
+
 def test_orchestrator_endpoints_send_the_documented_requests() -> None:
     """05-runner.md section 17.3 (KOR-57): keys, handover and the answer of a relay record."""
     seen, client = recorder()
@@ -180,6 +272,9 @@ def test_orchestrator_endpoints_send_the_documented_requests() -> None:
             await client.answer_relay("pend-2", {"error": "refused"})
             with pytest.raises(GuestProtocolError):
                 await client.answer_relay("../x", {})
+            # ADR-320 section 4: the state of the claimed orchestrator out of one VM and into another
+            assert await client.orchestrator_export(SESSION) == {}
+            await client.orchestrator_import(SESSION, {"pairing_id": "p", "files": {}})
 
     run(body())
     assert [(r.method, r.url.path) for r in seen] == [
@@ -187,10 +282,14 @@ def test_orchestrator_endpoints_send_the_documented_requests() -> None:
         ("POST", f"/v1/sessions/{SESSION}/orchestrator/handover"),
         ("POST", f"/v1/sessions/{SESSION}/orchestrator/end"),
         ("POST", "/v1/relay/pend-2/answer"),
+        ("POST", f"/v1/sessions/{SESSION}/orchestrator/export"),
+        ("POST", f"/v1/sessions/{SESSION}/orchestrator/import"),
     ]
     assert json.loads(seen[0].content) == {"hub_url": "https://hub.example"}
     assert json.loads(seen[2].content) == {"pairing_id": "p"}
     assert json.loads(seen[3].content) == {"error": "refused"}
+    assert json.loads(seen[4].content) == {}
+    assert json.loads(seen[5].content) == {"pairing_id": "p", "files": {}}
 
 
 def test_files_import_and_export() -> None:
@@ -207,9 +306,9 @@ def test_files_import_and_export() -> None:
         chunks: list[bytes] = []
         async with mock(handler) as client:
             imported = await client.import_files(SESSION, "work", b"abc", replace=True)
-            got = await client.export_files(SESSION, "work", chunks.append, paths=["a.txt"])
-            await client.export_files(SESSION, "out", chunks.append)
-            await client.export_files(SESSION, ".", chunks.append, known=["0" * 32])
+            got = await client.export_files(SESSION, "work", collector(chunks), paths=["a.txt"], head=4096)
+            await client.export_files(SESSION, "out", collector(chunks))
+            await client.export_files(SESSION, ".", collector(chunks), known=["0" * 32])
         return imported, got, b"".join(chunks)
 
     imported, got, data = run(body())
@@ -221,7 +320,7 @@ def test_files_import_and_export() -> None:
     assert seen[0].url.params["replace"] == "true"
     assert seen[0].headers["Content-Type"] == "application/x-tar"
     assert seen[0].content == b"abc"
-    assert json.loads(seen[1].content) == {"dir": "work", "paths": ["a.txt"]}
+    assert json.loads(seen[1].content) == {"dir": "work", "paths": ["a.txt"], "head": 4096}
     assert json.loads(seen[2].content) == {"dir": "out"}
 
 
@@ -262,7 +361,7 @@ def test_export_failures() -> None:
 
         async with mock(handler) as client:
             with pytest.raises(GuestError) as caught:
-                await client.export_files(SESSION, "work", lambda _b: None)
+                await client.export_files(SESSION, "work", discard)
             return caught.value
 
     refused = run(body(httpx.Response(404, json={"error": "not_found"})))
@@ -292,6 +391,49 @@ def test_error_bodies_and_bad_answers() -> None:
 
         caught = run(body())
         assert getattr(caught, "error", None) == error
+
+
+def test_a_schema_refusal_keeps_the_fields_it_names() -> None:
+    """A `400 request_invalid` names the failing fields of the request (`detail.pointers`); the refusal keeps them."""
+    cases: list[tuple[httpx.Response, tuple[str, ...]]] = [
+        (
+            httpx.Response(400, json={"error": "request_invalid", "detail": {"pointers": ["/restore/note", 7]}}),
+            ("/restore/note",),
+        ),
+        (httpx.Response(400, json={"error": "request_invalid", "detail": "x"}), ()),
+        (httpx.Response(400, json={"error": "request_invalid"}), ()),
+        (httpx.Response(500, content=b"not json"), ()),
+    ]
+    for response, pointers in cases:
+        _, client = recorder(response)
+
+        async def body(client: GuestClient = client) -> GuestRefused:
+            async with client:
+                with pytest.raises(GuestRefused) as caught:
+                    await client.create_session({"session_id": SESSION})
+                return caught.value
+
+        assert run(body()).pointers == pointers
+
+
+def test_a_refusal_keeps_the_cause_the_guest_names() -> None:
+    """`detail.cause` (a failed context export names why it failed); an older guest sends none, and anything that is
+    no code is left out."""
+    cases: list[tuple[httpx.Response, str | None]] = [
+        (httpx.Response(503, json={"error": "unavailable", "detail": {"cause": "enospc"}}), "enospc"),
+        (httpx.Response(503, json={"error": "unavailable", "detail": {"cause": "No space"}}), None),
+        (httpx.Response(503, json={"error": "unavailable"}), None),
+    ]
+    for response, cause in cases:
+        _, client = recorder(response)
+
+        async def body(client: GuestClient = client) -> GuestRefused:
+            async with client:
+                with pytest.raises(GuestRefused) as caught:
+                    await client.create_session({"session_id": SESSION})
+                return caught.value
+
+        assert run(body()).cause == cause
 
 
 def test_timeout_is_unreachable() -> None:
@@ -433,7 +575,7 @@ def test_ids_and_actions_are_checked_before_sending() -> None:
                 client.control("", "stop"),
                 client.ping("x y", {}),
                 client.import_files("..", "d", b""),
-                client.export_files("?", "d", lambda _b: None),
+                client.export_files("?", "d", discard),
                 client.answer_pending("a/../b", {}),
             ):
                 with pytest.raises(GuestProtocolError):
@@ -461,7 +603,7 @@ def test_context_export_and_stage() -> None:
 
     async def body() -> Any:
         async with mock(handler) as client:
-            await client.export_context(SESSION, chunks.append, workspace_max_bytes=5, transcript_max_bytes=6)
+            await client.export_context(SESSION, collector(chunks), workspace_max_bytes=5, transcript_max_bytes=6)
             return await client.stage_context(SESSION, pieces(), 4)
 
     assert run(body()) == {"files": 2, "bytes": 4}
@@ -482,7 +624,7 @@ def test_context_export_failures() -> None:
 
         async with mock(handler) as client:
             with pytest.raises(GuestError) as caught:
-                await client.export_context(SESSION, lambda _b: None, workspace_max_bytes=0, transcript_max_bytes=1)
+                await client.export_context(SESSION, discard, workspace_max_bytes=0, transcript_max_bytes=1)
             return caught.value
 
     refused = run(body(httpx.Response(413, json={"error": "size_exceeded"})))

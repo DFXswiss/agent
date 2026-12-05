@@ -7,6 +7,7 @@ import { selectUnlock } from '../../core/org/unlock';
 import { useStore } from '../hooks/useStore';
 import { useI18n } from '../i18n';
 import { useAppEnv } from '../shell/context';
+import '../../core/i18n/lazy/workgroups';
 
 export function Unlocking(props: { readonly org: string; readonly wg: string; readonly children?: ReactNode }) {
   const { org, wg, children } = props;

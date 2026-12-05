@@ -106,8 +106,9 @@ test('a linked pull request in conflict is fixed by the task and reported as fix
   expect(await layoutProblems(page)).toEqual([]);
   await row.getByTestId('pulls.fix').click();
   await expect(row.getByTestId('pulls.fix.sent')).toBeVisible();
-  // the situation view offers the same button on the task's entry
+  // the start page offers the same button on the task's entry (the task runs: the list of the tile "Running")
   await openNav(page, 'home');
+  await page.getByTestId('overview.count.working').click();
   const entry = page.getByTestId('attention.item').filter({ hasText: 'Write the release notes' }).first();
   const line = entry.getByTestId('attention.pull');
   await expect(line).toHaveAttribute('data-conflict', 'conflict');
@@ -136,7 +137,7 @@ test('a linked pull request in conflict is fixed by the task and reported as fix
     { state: 'succeeded', result: { branch: 'release-notes', sha: MERGE, url: `https://github.com/${REF.repo}` } },
   );
   await entry.getByTestId('attention.open').click();
-  await openChat(page); // the chat is the second tab (KONZEPT E-43)
+  await openChat(page); // the chat is the third tab (ADR-105)
   await expect(page.getByTestId('chat.prompt.text').last()).toHaveText(fixConflictsInstruction(REF));
   await page.getByTestId('task.tabs.pulls').click();
   const panel = page.getByTestId('task.pulls');

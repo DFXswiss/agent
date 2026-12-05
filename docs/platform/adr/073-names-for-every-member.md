@@ -1,6 +1,13 @@
 # ADR-073: Every member has a name – an admin-given name (`member.name`) and the own name set on first open
 
 Status: Accepted (2026-11-24; draft reviewed with fresh context before it was built)
+Changed 2026-12-03 by [ADR-484](484-cloud-task-window.md): rank 1 reads the self rule as ADR-082 defines it,
+`ref == acting(author)`, so a `member.profile` an agent with its own identity writes for its user is the user's own
+name (the newest own profile wins); both readers, web and agent tool, filed or dropped it before.
+
+- [KONZEPT](../KONZEPT.md): [§5](../KONZEPT.md#k-5), [E-18](../KONZEPT.md#e-18), [E-19](../KONZEPT.md#e-19)
+- Deviates from DESIGN.md: no
+- Summary: Every member has a name: an admin-given provisional name (`member.name`) for members and invitations, the own name written on first open, never an ID as the main line
 
 ## Context
 A member's display name existed only as the member's own `member.profile` event in the org scope (`ref == author`,
@@ -21,7 +28,8 @@ sees them in plaintext ([§5 point 2](../KONZEPT.md#k-5-b2)).
    someone (the invitation's ID as `ref`), or later for a member without an own name. It is an event, not a log entry:
    the membership log is plaintext for the hub. Runners do not pull it (`device_pull: false`).
 2. **Which name is shown** (web and agent tool alike, from events that pass the reader checks E1–E5 only):
-   1. the member's own `member.profile` (`ref == author`) – always first, whatever its time;
+   1. the member's own `member.profile` (`ref == acting(author)`: written by the member or by its agent,
+      [ADR-082](082-agent-own-identity.md); the newest wins) – always first, whatever its time;
    2. else the `member.name` with `ref` = the member with the highest `scope_seq` among those whose author is an admin
       **in the current verified log** and that were written during the member's **current membership** (`lh` ≥ its
       `joined_seq`);

@@ -2,7 +2,8 @@
 """Stand-in for the Python of the hub and of the agent checkout in the orchestrator tests.
 
 Switches come from `$HOME/fake.env` (`FAKE_<NAME>=value`); every call is logged to `$HOME/fake.log`.
-`-m orchestrator.<module>` runs the real interpreter (the golden module of the suite).
+`-m orchestrator.<module>` runs the real interpreter (the golden module of the suite), and so does the contracts version
+script of a checkout (CON-04).
 """
 
 import hashlib
@@ -65,7 +66,7 @@ class Json(BaseHTTPRequestHandler):
 note("python " + " ".join(ARGS))
 module = ARGS[1] if ARGS[:1] == ["-m"] else ""
 
-if module.startswith("orchestrator."):
+if module.startswith("orchestrator.") or (ARGS[:1] and ARGS[0].endswith("/scripts/contracts_version.py")):
     real = "@REAL@"
     os.execv(real, [real, *ARGS])
 

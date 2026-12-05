@@ -13,7 +13,8 @@
   (`400 request_invalid` without), the epoch the org's current one + 1 (`409 version_conflict`, `detail.expected`),
   every wrap passing W3 for the org's `cred` scope and covering every reader device; the version must be the stored
   one (`409 version_conflict`, `detail.expected`); a first own record becomes primary;
-- `DELETE /v1/github-identities/{id}` (company records by admins only), `PUT …/primary` (own records only);
+- `DELETE /v1/github-identities/{id}` (company records by admins only), `PUT …/primary` (own records only),
+  `PUT …/workgroups` (company records by admins of their org; the list answers `enablement`, ADR-113);
 - `PUT /v1/github-defaults/{scope}/{scope_id}` (org: admins; wg: admins and writers; a company record of that org
   only, `403 identity_forbidden`) and `PUT /v1/tasks/{task}/github-identity` (own or company records of an org of
   the caller); a non-null choice is `409 peer_outdated` with `detail.devices` while `outdated` names devices;
@@ -39,6 +40,8 @@ class Identities:
     records: dict[str, Json] = field(default_factory=dict)
     defaults: dict[tuple[str, str], Json] = field(default_factory=dict)
     org_epochs: dict[str, int] = field(default_factory=dict)
+    enabled: dict[str, list[str]] = field(default_factory=dict)
+    """The workgroups each company record is enabled for (ADR-113)."""
     outdated: list[str] = field(default_factory=list)
     puts: list[Json] = field(default_factory=list)
 
@@ -133,7 +136,25 @@ def install(hub: HubFake) -> None:  # noqa: PLR0915
             if (scope == ORG and scope_id in orgs) or (scope == "wg" and scope_id in wgs)
         ]
         listed = sorted(rows(user), key=lambda row: (row["updated_at"], row["id"]), reverse=True)
-        return 200, {"identities": [meta(row) for row in listed], "defaults": defaults}
+        enablement = [
+            {"identity_id": identity, "wg_id": wg}
+            for identity, wg_ids in sorted(found.enabled.items())
+            if identity in found.records and found.records[identity]["owner_id"] in orgs
+            for wg in wg_ids
+        ]
+        return 200, {"identities": [meta(row) for row in listed], "defaults": defaults, "enablement": enablement}
+
+    def enable(request: Request, body: Json, identity: str) -> tuple[int, Any]:
+        """`PUT /v1/github-identities/{id}/workgroups` (ADR-113): admins of the owning org, company records only."""
+        row = visible(cast(str, request.user), identity)
+        if row is None:
+            return 404, {"error": "not_found"}
+        if row["owner_kind"] != ORG:
+            return 403, {"error": "identity_forbidden"}
+        if not is_admin(row["owner_id"], cast(str, request.user)):
+            return 403, {"error": "forbidden"}
+        found.enabled[identity] = sorted(body["wg_ids"])
+        return 200, {}
 
     def get(request: Request, body: Any, identity: str) -> tuple[int, Any]:
         row = visible(cast(str, request.user), identity)
@@ -305,5 +326,6 @@ def install(hub: HubFake) -> None:  # noqa: PLR0915
     hub.add_route("PUT", identity_path, put)
     hub.add_route("DELETE", identity_path, delete)
     hub.add_route("PUT", identity_path + "/primary", primary)
+    hub.add_route("PUT", identity_path + "/workgroups", enable)
     hub.add_route("PUT", r"/v1/github-defaults/(?P<scope>[a-z]+)/(?P<scope_id>[0-9a-f-]+)", set_default)
     hub.add_route("PUT", r"/v1/tasks/(?P<task>[0-9a-f-]+)/github-identity", task_identity)

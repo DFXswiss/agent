@@ -1,0 +1,428 @@
+"""The box helpers of a dedicated Mac (ADR-325 sections 3, 4 and 7; docs/platform/spec/17-dedicated-mac.md section 4):
+`agent-mac` (probe, account, screen) and the job helper `workvm-job`, which adapts the work image's helper to macOS.
+
+Both are plain python3 stdlib scripts; they are imported from their paths as `test_workvm_job.py` imports the work
+image's helper. The accounts database (`pwd`), `subprocess`, the file paths and - where the core helper is not the
+subject - the core helper are replaced; nothing runs as another user, nothing touches `/etc`, `/var` or `/workspace`."""
+
+from __future__ import annotations
+
+import importlib.machinery
+import importlib.util
+import io
+import json
+import os
+import pwd
+import runpy
+import subprocess
+import sys
+import types
+from collections.abc import Sequence
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+SBIN = Path(__file__).resolve().parents[3] / "images" / "mac" / "files" / "usr" / "local" / "sbin"
+AGENT_MAC = SBIN / "agent-mac"
+JOB_HELPER = SBIN / "workvm-job"
+CORE = Path(__file__).resolve().parents[3] / "images" / "workvm" / "files" / "usr" / "local" / "sbin" / "workvm-job"
+NAME = "agent-0000000a"
+JOB = "j-00000000000a"
+
+
+def load(path: Path, name: str) -> Any:
+    loader = importlib.machinery.SourceFileLoader(name, str(path))
+    spec = importlib.util.spec_from_loader(name, loader)
+    assert spec is not None
+    module = importlib.util.module_from_spec(spec)
+    loader.exec_module(module)
+    return module
+
+
+def entry(name: str, uid: int, gid: int = 20) -> pwd.struct_passwd:
+    return pwd.struct_passwd((name, "*", uid, gid, name, f"/Users/{name}", "/bin/zsh"))
+
+
+class Runs:
+    """`subprocess.run` of a helper: records argv and input; `code` is the exit of every call."""
+
+    def __init__(self, code: int = 0) -> None:
+        self.code = code
+        self.calls: list[tuple[list[str], str | None, dict[str, Any]]] = []
+
+    def __call__(self, argv: list[str], *, input: str | None = None, **kwargs: Any) -> Any:
+        self.calls.append((list(argv), input, kwargs))
+        return types.SimpleNamespace(returncode=self.code)
+
+
+def exits(capsys: pytest.CaptureFixture[str], call: Any, *args: Any) -> str:
+    """Run a helper command that must fail; its stderr line (exit code 2)."""
+    with pytest.raises(SystemExit) as caught:
+        call(*args)
+    assert caught.value.code == 2
+    return capsys.readouterr().err
+
+
+# -- agent-mac ---------------------------------------------------------------------------------------------------
+
+
+@pytest.fixture
+def mac(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Any:
+    module = load(AGENT_MAC, "agent_mac")
+    state = tmp_path / "state"
+    state.mkdir()
+    sudoers = tmp_path / "sudoers.d"
+    sudoers.mkdir()
+    monkeypatch.setattr(module, "GENERATION", str(state / "generation"))
+    monkeypatch.setattr(module, "ACCOUNT_FILE", str(state / "account"))
+    monkeypatch.setattr(module, "WORKSPACE", str(tmp_path / "workspace"))
+    monkeypatch.setattr(module, "SUDOERS", str(sudoers))
+    monkeypatch.setattr(module, "HELPER", str(tmp_path / "workvm-job"))
+    monkeypatch.setattr(module, "CORE", str(tmp_path / "workvm-job-core"))
+    return module
+
+
+def test_the_probe_names_the_generation_the_people_the_workspace_and_the_helper(
+    mac: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    Path(mac.GENERATION).write_text("5C0FFEE0-0000-4000-8000-00000000000A\n", encoding="utf-8")
+    accounts = [entry("root", 0), entry("_www", 70), entry("_hidden", 600), entry("agentctl", 501), entry(NAME, 502)]
+    monkeypatch.setattr(mac.pwd, "getpwall", lambda: accounts)
+    mac.main(["probe"])  # a box fresh from its erase: no workspace, the helper not installed yet
+    assert json.loads(capsys.readouterr().out) == {
+        "generation": "5C0FFEE0-0000-4000-8000-00000000000A",
+        "accounts": ["agent-0000000a", "agentctl"],
+        "workspace": False,
+        "helper": False,
+    }
+    Path(mac.HELPER).write_text("#!/bin/sh\n", encoding="utf-8")
+    Path(mac.HELPER).chmod(0o755)
+    mac.main(["probe"])  # executable helper, but no core: still no helper
+    assert json.loads(capsys.readouterr().out)["helper"] is False
+    Path(mac.CORE).write_text("", encoding="utf-8")
+    os.symlink(tmp_path / "elsewhere", mac.WORKSPACE)  # a dangling link counts as a workspace left behind
+    mac.main(["probe"])
+    found = json.loads(capsys.readouterr().out)
+    assert (found["workspace"], found["helper"]) == (True, True)
+
+
+def test_the_probe_without_a_generation_file_fails(mac: Any, capsys: pytest.CaptureFixture[str]) -> None:
+    assert exits(capsys, mac.main, ["probe"]) == "agent-mac: no generation\n"
+
+
+def test_account_add_makes_the_administrator_with_its_workspace_and_sudoers_rule(
+    mac: Any, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    runs = Runs()
+    monkeypatch.setattr(mac.subprocess, "run", runs)
+    monkeypatch.setattr(mac.pwd, "getpwnam", lambda name: entry(name, 502, 20))
+    owned: list[tuple[str, int, int]] = []
+    monkeypatch.setattr(mac.os, "chown", lambda path, uid, gid: owned.append((path, uid, gid)))
+    mac.main(["account-add", NAME])
+    assert json.loads(capsys.readouterr().out) == {"ok": True}
+    [(argv, given, kwargs)] = runs.calls
+    assert argv == ["/usr/sbin/sysadminctl", "-addUser", NAME, "-fullName", NAME, "-password", "-", "-admin"]
+    assert given is not None  # the password goes on stdin, never into argv
+    assert given.endswith("\n")
+    assert len(given.strip()) >= 32
+    assert given.strip() not in " ".join(argv)
+    assert (kwargs["check"], kwargs["timeout"]) == (False, 120)
+    assert Path(mac.WORKSPACE).is_dir()
+    assert owned == [(mac.WORKSPACE, 502, 20)]
+    rule = Path(mac.SUDOERS) / NAME
+    assert rule.read_text(encoding="utf-8") == f"{NAME} ALL=(ALL) NOPASSWD: ALL\n"
+    assert rule.stat().st_mode & 0o777 == 0o440
+    assert Path(mac.ACCOUNT_FILE).read_text(encoding="utf-8") == NAME + "\n"
+
+
+def test_account_add_refuses_a_name_and_stops_when_sysadminctl_fails(
+    mac: Any, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    runs = Runs(code=1)
+    monkeypatch.setattr(mac.subprocess, "run", runs)
+    for name in ("root", "agent-0000000A", "agent-0000000a;x", "../agent-0000000a"):
+        assert exits(capsys, mac.main, ["account-add", name]) == "agent-mac: invalid account name\n"
+    assert runs.calls == []
+    assert exits(capsys, mac.main, ["account-add", NAME]) == "agent-mac: /usr/sbin/sysadminctl exit 1\n"
+    assert not Path(mac.WORKSPACE).exists()
+    assert not (Path(mac.SUDOERS) / NAME).exists()
+    assert not Path(mac.ACCOUNT_FILE).exists()
+
+
+def test_the_screen_starts_for_the_allocations_account_with_the_one_time_password(
+    mac: Any, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    Path(mac.ACCOUNT_FILE).write_text(NAME + "\n", encoding="utf-8")
+    runs = Runs()
+    monkeypatch.setattr(mac.subprocess, "run", runs)
+    monkeypatch.setattr(sys, "stdin", io.StringIO("Ab3dEf7h\n"))
+    mac.main(["screen-start"])
+    assert json.loads(capsys.readouterr().out) == {"ok": True}
+    [(argv, given, _kwargs)] = runs.calls
+    assert argv[0] == mac.KICKSTART
+    assert argv[argv.index("-users") + 1] == NAME
+    assert argv[argv.index("-vncpw") + 1] == "Ab3dEf7h"
+    assert given is None
+    mac.main(["screen-stop"])
+    assert json.loads(capsys.readouterr().out) == {"ok": True}
+    assert runs.calls[1][0] == [mac.KICKSTART, "-deactivate", "-configure", "-access", "-off"]
+
+
+def test_the_screen_refuses_a_password_that_is_not_eight_letters_or_digits(
+    mac: Any, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    runs = Runs()
+    monkeypatch.setattr(mac.subprocess, "run", runs)
+    for text in ("", "short\n", "Ab3dEf7h9\n", "Ab3d-f7h\n"):
+        monkeypatch.setattr(sys, "stdin", io.StringIO(text))
+        assert exits(capsys, mac.main, ["screen-start"]) == "agent-mac: invalid password\n"
+    assert runs.calls == []
+    runs.code = 3
+    assert exits(capsys, mac.main, ["screen-stop"]) == f"agent-mac: {mac.KICKSTART} exit 3\n"
+
+
+@pytest.mark.parametrize("argv", [[], ["nope"], ["probe", "x"], ["account-add"], ["screen-stop", "x"]])
+def test_agent_mac_refuses_an_unknown_command_or_a_wrong_count(
+    mac: Any, capsys: pytest.CaptureFixture[str], argv: list[str]
+) -> None:
+    usage = "agent-mac: usage: agent-mac probe|account-add NAME|screen-start|screen-stop\n"
+    assert exits(capsys, mac.main, argv) == usage
+
+
+def test_agent_mac_as_a_program_reads_its_arguments(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.setattr(sys, "argv", [str(AGENT_MAC)])
+    assert exits(capsys, runpy.run_path, str(AGENT_MAC), None, "__main__").startswith("agent-mac: usage:")
+
+
+# -- workvm-job --------------------------------------------------------------------------------------------------
+
+
+@pytest.fixture
+def helper(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Any:
+    module = load(JOB_HELPER, "mac_workvm_job")
+    monkeypatch.setattr(module, "JOBS", str(tmp_path / "jobs"))
+    return module
+
+
+@pytest.fixture
+def user() -> pwd.struct_passwd:
+    return entry(NAME, 502, 20)
+
+
+def core_module(tmp_path: Path, popen: Any = None, apply: Any = None) -> Any:
+    """The real core helper of the work image, with its workspace in `tmp_path` and, when given, its `Popen` and
+    `apply` replaced before the adaptation takes them."""
+    core = load(CORE, "workvm_job_core_under_test")
+    core.WORKSPACE = str(tmp_path / "workspace")
+    if popen is not None:
+        core.subprocess = types.SimpleNamespace(Popen=popen)
+    if apply is not None:
+        core.apply = apply
+    return core
+
+
+def test_load_core_and_account_read_their_files(
+    helper: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, user: pwd.struct_passwd
+) -> None:
+    core = helper.load_core(str(CORE))
+    assert core.__name__ == "workvm_job_core"
+    assert callable(core.main)
+    assert core.ROOT == "/var/lib/workvm/jobs"
+    names: list[str] = []
+
+    def getpwnam(name: str) -> pwd.struct_passwd:
+        names.append(name)
+        return user
+
+    monkeypatch.setattr(helper.pwd, "getpwnam", getpwnam)
+    path = tmp_path / "account"
+    path.write_text(f" {NAME}\n", encoding="utf-8")
+    assert helper.account(str(path)) is user
+    assert names == [NAME]
+
+
+def test_adapt_runs_the_jobs_in_their_own_root_with_the_accounts_environment(
+    helper: Any, tmp_path: Path, user: pwd.struct_passwd
+) -> None:
+    core = helper.adapt(core_module(tmp_path), user)
+    assert core.ROOT == helper.JOBS
+    environment = {
+        "PATH": helper.PATH,
+        "HOME": f"/Users/{NAME}",
+        "USER": NAME,
+        "LOGNAME": NAME,
+        "SHELL": "/bin/zsh",
+        "LANG": "en_US.UTF-8",
+        "TERM": "dumb",
+    }
+    assert environment == core.BASE_ENV
+
+
+def test_a_job_is_active_only_while_its_supervisor_lives(
+    helper: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, user: pwd.struct_passwd
+) -> None:
+    core = helper.adapt(core_module(tmp_path), user)
+    directory = Path(helper.JOBS) / JOB
+    directory.mkdir(parents=True)
+    assert core.unit_active(JOB) is False  # no supervisor.pid
+    (directory / "supervisor.pid").write_text("not a pid", encoding="utf-8")
+    assert core.unit_active(JOB) is False
+    (directory / "supervisor.pid").write_text(str(os.getpid()), encoding="utf-8")
+    assert core.unit_active(JOB) is True
+    signalled: list[tuple[int, int]] = []
+
+    def gone(pid: int, sig: int) -> None:
+        signalled.append((pid, sig))
+        raise ProcessLookupError(pid)
+
+    monkeypatch.setattr(helper.os, "kill", gone)
+    assert core.unit_active(JOB) is False  # the PID is dead
+    assert signalled == [(os.getpid(), 0)]
+
+
+class Spawned:
+    """`subprocess` of the helper's `cmd_start`: records the supervisor it starts."""
+
+    DEVNULL = -3
+
+    def __init__(self) -> None:
+        self.started: list[tuple[list[str], dict[str, Any]]] = []
+
+    def Popen(self, argv: Sequence[str], **kwargs: Any) -> Any:  # the name of subprocess.Popen
+        self.started.append((list(argv), kwargs))
+        return types.SimpleNamespace(pid=4242)
+
+
+def test_start_writes_the_job_and_detaches_its_supervisor(
+    helper: Any,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    user: pwd.struct_passwd,
+) -> None:
+    core = helper.adapt(core_module(tmp_path), user)
+    spawned = Spawned()
+    monkeypatch.setattr(helper, "subprocess", spawned)
+    spec = {"command": "xcodebuild -version", "env": {"A": 1}, "stdin": "yes\n"}
+    monkeypatch.setattr(sys, "stdin", io.StringIO(json.dumps(spec)))
+    core.cmd_start(JOB, "/workspace/app", "600")
+    assert json.loads(capsys.readouterr().out) == {"job_id": JOB, "state": "running"}
+    directory = Path(helper.JOBS) / JOB
+    assert Path(helper.JOBS).stat().st_mode & 0o777 == 0o700
+    assert directory.stat().st_mode & 0o777 == 0o700
+    written = json.loads((directory / "spec.json").read_text(encoding="utf-8"))
+    assert {key: written[key] for key in ("command", "env", "cwd", "timeout")} == {
+        "command": "xcodebuild -version",
+        "env": {"A": "1"},
+        "cwd": "/workspace/app",
+        "timeout": 600,
+    }
+    assert isinstance(written["created_at"], int)
+    assert (directory / "output").read_bytes() == b""
+    assert (directory / "stdin").read_text(encoding="utf-8") == "yes\n"
+    assert (directory / "supervisor.pid").read_text(encoding="utf-8") == "4242"
+    [(argv, kwargs)] = spawned.started
+    assert argv == [sys.executable, "-I", str(JOB_HELPER), "_run", JOB]
+    assert kwargs == {
+        "stdin": Spawned.DEVNULL,
+        "stdout": Spawned.DEVNULL,
+        "stderr": Spawned.DEVNULL,
+        "start_new_session": True,
+        "close_fds": True,
+    }
+
+    other = "j-00000000000b"
+    monkeypatch.setattr(sys, "stdin", io.StringIO(json.dumps({"command": "true"})))
+    core.cmd_start(other, "/workspace", "0")  # no env, no stdin
+    assert json.loads((Path(helper.JOBS) / other / "spec.json").read_text(encoding="utf-8"))["env"] == {}
+    assert not (Path(helper.JOBS) / other / "stdin").exists()
+
+
+@pytest.mark.parametrize("spec", [[], {"command": 1}, {}])
+def test_start_refuses_an_invalid_spec_or_job_id(
+    helper: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], spec: object
+) -> None:
+    core = helper.adapt(core_module(tmp_path), entry(NAME, 502, 20))
+    monkeypatch.setattr(sys, "stdin", io.StringIO(json.dumps(spec)))
+    assert exits(capsys, core.cmd_start, JOB, "/workspace", "0") == "workvm-job: invalid job spec\n"
+    assert not (Path(helper.JOBS) / JOB).exists()
+    assert exits(capsys, core.cmd_start, "j-1", "/workspace", "0") == "workvm-job: invalid job id\n"
+
+
+def test_only_the_jobs_shell_drops_to_the_allocations_account(
+    helper: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, user: pwd.struct_passwd
+) -> None:
+    opened: list[tuple[list[str], dict[str, Any]]] = []
+
+    def popen(argv: Sequence[str], **kwargs: Any) -> str:
+        opened.append((list(argv), kwargs))
+        return "process"
+
+    monkeypatch.setattr(helper.os, "getgrouplist", lambda name, gid: [gid, 80] if name == NAME else [])
+    core = helper.adapt(core_module(tmp_path, popen=popen), user)
+    assert core.subprocess.Popen(["/bin/bash", "-lc", "make"], cwd="/workspace") == "process"
+    assert core.subprocess.Popen(("git", "status"), cwd="/workspace") == "process"
+    assert opened == [
+        (["/bin/bash", "-lc", "make"], {"cwd": "/workspace", "user": 502, "group": 20, "extra_groups": [20, 80]}),
+        (["git", "status"], {"cwd": "/workspace"}),
+    ]
+    assert (core.subprocess.DEVNULL, core.subprocess.TimeoutExpired) == (
+        subprocess.DEVNULL,
+        subprocess.TimeoutExpired,
+    )
+
+
+def test_the_mirror_gives_every_file_of_the_workspace_to_the_account(
+    helper: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, user: pwd.struct_passwd
+) -> None:
+    workspace = tmp_path / "workspace"
+    applied: list[tuple[str, Any, Any]] = []
+
+    def apply(root: str, source: Any, out: Any) -> dict[str, int]:
+        applied.append((root, source, out))
+        (workspace / "app" / "Sources").mkdir(parents=True)
+        (workspace / "app" / "Sources" / "main.swift").write_text("print(1)\n", encoding="utf-8")
+        (workspace / "README.md").write_text("x\n", encoding="utf-8")
+        os.symlink("README.md", workspace / "link")
+        return {"files": 2}
+
+    owned: list[tuple[str, int, int]] = []
+    monkeypatch.setattr(helper.os, "lchown", lambda path, uid, gid: owned.append((path, uid, gid)))
+    core = helper.adapt(core_module(tmp_path, apply=apply), user)
+    assert core.apply(str(workspace), "source", "out") == {"files": 2}
+    assert applied == [(str(workspace), "source", "out")]
+    expected = {"app", "app/Sources", "app/Sources/main.swift", "README.md", "link", ""}
+    assert {os.path.relpath(path, workspace) if path != str(workspace) else "" for path, _u, _g in owned} == expected
+    assert len(owned) == len(expected)
+    assert {(uid, gid) for _path, uid, gid in owned} == {(502, 20)}
+    assert owned[-1][0] == str(workspace)  # the root last, after everything below it
+
+
+def test_main_dispatches_to_the_adapted_core(
+    helper: Any,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    user: pwd.struct_passwd,
+) -> None:
+    # A job whose supervisor is gone without a final state: the core's `list` sees it through the replaced
+    # `unit_active` (no systemd on macOS) and reports it killed.
+    directory = Path(helper.JOBS) / JOB
+    directory.mkdir(parents=True)
+    (directory / "spec.json").write_text(json.dumps({"command": "sleep 99", "created_at": 1000}), encoding="utf-8")
+    (directory / "state.json").write_text(json.dumps({"state": "running", "started_at": 1000}), encoding="utf-8")
+    monkeypatch.setattr(helper, "load_core", lambda: core_module(tmp_path))
+    monkeypatch.setattr(helper, "account", lambda: user)
+    helper.main(["list"])
+    [job] = json.loads(capsys.readouterr().out)
+    assert (job["job_id"], job["command"], job["state"]) == (JOB, "sleep 99", "killed")
+
+
+def test_the_job_helper_as_a_program_needs_its_core(monkeypatch: pytest.MonkeyPatch) -> None:
+    # Outside a box neither the core helper nor the account file exist: the program stops before doing anything.
+    monkeypatch.setattr(sys, "argv", [str(JOB_HELPER), "list"])
+    with pytest.raises(FileNotFoundError):
+        runpy.run_path(str(JOB_HELPER), run_name="__main__")

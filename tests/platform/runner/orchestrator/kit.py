@@ -41,6 +41,7 @@ ROOT_KEY = b64u_encode(bytes(range(32, 64)))
 WALL = 1_795_000_000.0
 VM = "vm-0a0b0c0d"
 OTHER_VM = "vm-0e0f0a0b"
+STORAGE_KEY = bytes(range(100, 132))
 Json = dict[str, Any]
 
 
@@ -88,6 +89,8 @@ class Guest:
     failing: set[str] = field(default_factory=set)
     """Calls that always fail (`GuestUnreachable`)."""
     answered: asyncio.Event = field(default_factory=asyncio.Event)
+    exported: Json | None = None
+    """The answer of `orchestrator_export` (default: this guest's pairing with one file)."""
 
     def keys(self) -> Json:
         return {
@@ -117,6 +120,15 @@ class Guest:
     async def orchestrator_handover(self, sid: str, request: Json) -> None:
         self.calls.append(("handover", (sid, request)))
         self._maybe_fail("handover")
+
+    async def orchestrator_export(self, sid: str) -> Json:
+        self.calls.append(("export", sid))
+        self._maybe_fail("export")
+        return dict(self.exported or {"pairing_id": self.pairing_id, "files": {"agent.key": "a2V5"}})
+
+    async def orchestrator_import(self, sid: str, state: Json) -> None:
+        self.calls.append(("import", (sid, state)))
+        self._maybe_fail("import")
 
     async def answer_relay(self, pending_id: str, answer: Json) -> None:
         self.calls.append(("relay", (pending_id, answer)))
@@ -261,7 +273,7 @@ async def kit(dsn: str, **settings: Any) -> AsyncIterator[Kit]:
         device_kind="platform",
         catalog=cast(Any, None),
         strategies={},
-        storage_key=b"",
+        storage_key=STORAGE_KEY,
         platform_key=lambda **_kw: None,
         upstream_openrouter="",
         log=lines.append,

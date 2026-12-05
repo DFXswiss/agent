@@ -26,7 +26,7 @@ type Open = 'none' | 'login' | 'edit' | 'use' | 'mailbox' | 'remove';
 
 export function SubscriptionCard({ item, onChanged }: { readonly item: Subscription; readonly onChanged: () => void }) {
   const { app } = useAppEnv();
-  const { t } = useI18n();
+  const { t, error } = useI18n();
   const reason = useReason();
   const [open, setOpen] = useState<Open>('none');
   const current = { name: item.name ?? '', note: item.note ?? '' };
@@ -52,8 +52,9 @@ export function SubscriptionCard({ item, onChanged }: { readonly item: Subscript
     });
   };
   const title = item.primary ? t('subscription-login.primary') : (item.name ?? t('subscription-login.unnamed'));
-  const changeable = !item.primary && item.status !== 'unverifiable';
-  const loginClass = item.status === 'not_logged_in' ? PRIMARY : BUTTON;
+  // a record that does not open (or is not checked yet) offers no change; one not checked yet offers nothing at all
+  const changeable = !item.primary && item.status !== 'unverifiable' && item.status !== 'unchecked';
+  const loginClass = item.status === 'not_logged_in' || item.status === 'login_needed' ? PRIMARY : BUTTON;
   const removable = !item.primary && item.status === 'unverifiable' && open === 'none';
   return (
     <article className="flex flex-col gap-2 rounded border border-gray-300 p-3" data-testid={`subcard.${item.id}`}>
@@ -68,6 +69,12 @@ export function SubscriptionCard({ item, onChanged }: { readonly item: Subscript
       <p data-testid="subcard.status" data-status={item.status}>
         {t(`subscription-login.status.${item.status}`)}
       </p>
+      {item.status === 'unverifiable' && (
+        // the code and the error catalog's text of it (ADR-082 §9.14): for `author_not_writer` it names the repair
+        <p role="alert" data-testid="subcard.unverifiable" data-code={item.code}>
+          {reason(String(item.code))} ({item.code}): {error(String(item.code)).body} {error(String(item.code)).action}
+        </p>
+      )}
       {revoke && (
         <p role="status" data-testid="subcard.revoke">
           {t('subscription-login.revoke')}{' '}
@@ -79,7 +86,9 @@ export function SubscriptionCard({ item, onChanged }: { readonly item: Subscript
       {changeable && open === 'none' && (
         <div className="flex flex-wrap gap-2">
           <button type="button" className={loginClass} onClick={() => setOpen('login')} data-testid="subcard.login">
-            {item.status === 'not_logged_in' ? t('subscription-login.login-now') : t('subscription-login.login-again')}
+            {item.status === 'not_logged_in' || item.status === 'login_needed'
+              ? t('subscription-login.login-now')
+              : t('subscription-login.login-again')}
           </button>
           <button type="button" className={BUTTON} onClick={() => setOpen('edit')} data-testid="subcard.edit">
             {t('subscription-login.edit')}

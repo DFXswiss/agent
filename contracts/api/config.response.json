@@ -52,9 +52,6 @@
         "event_ct_bytes": {
           "$ref": "../common.json#/$defs/positive"
         },
-        "terminal_ct_bytes": {
-          "$ref": "../common.json#/$defs/positive"
-        },
         "whiteboard_text_bytes": {
           "$ref": "../common.json#/$defs/positive"
         },
@@ -95,7 +92,6 @@
         "event_batch_bytes",
         "events_per_request",
         "event_ct_bytes",
-        "terminal_ct_bytes",
         "whiteboard_text_bytes",
         "session_certificate_seconds",
         "invite_user_seconds",

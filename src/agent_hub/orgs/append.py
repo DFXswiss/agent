@@ -28,6 +28,9 @@
    to an org that has such an assignment, only when every active device of the org after the batch reports the
    feature `log.org_assign` on its live channel (`409 peer_outdated`, ADR-075 §5: older runners cannot read the new
    entries);
+6b. a batch in which a platform device joins by itself (ADR-471), or that adds a device (other than by its own
+   `accept`) to an org whose log holds such a join, only when every active device of the org after the batch reports
+   `log.platform_join` (`409 peer_outdated`: older runners refuse the entry);
 7. the events of the batch through `agent_hub.events.store.append_events` (E1-E9 against the log after the batch,
    after its epochs are stored so that E6 sees the new rotation time).
 
@@ -56,14 +59,14 @@ from agent_hub.audit.chain import AuditRow, append_audit
 from agent_hub.audit.invites import audit_invite_use
 from agent_hub.crypto.encoding import b64u_decode, canonical
 from agent_hub.crypto.errors import CryptoError
-from agent_hub.device.features import LOG_ORG_ASSIGN, LOG_SUPPORT, outdated_devices
+from agent_hub.device.features import LOG_ORG_ASSIGN, LOG_PLATFORM_JOIN, LOG_SUPPORT, LOG_TRUST, outdated_devices
 from agent_hub.errors import ERROR_STATUSES, HubError
 from agent_hub.events.store import StoredEvent, append_events
 from agent_hub.log.batch import BatchResult, check_batch
 from agent_hub.log.entries import Head, entry_hash
 from agent_hub.log.platform import PlatformState
 from agent_hub.log.state import DEVICE, USER, WG, OrgState
-from agent_hub.log.verify import VerifiedLog
+from agent_hub.log.verify import VerifiedLog, platform_join
 from agent_hub.notifications.rules import Notification
 from agent_hub.orgs import logs, projection
 from agent_hub.orgs.admit import MAX_DETAIL_DEVICES, admitted_notices, check_admits
@@ -310,7 +313,39 @@ def require_org_assign_feature(
         raise HubError("peer_outdated", detail={"devices": outdated[:MAX_DETAIL_DEVICES]})
 
 
+def _joins(log: VerifiedLog, first: int = 1) -> list[int]:
+    """The `seq` of every entry from `first` on that is a platform device joining by itself (ADR-471)."""
+    return [
+        seq
+        for seq in range(max(first, 1), log.head.seq + 1)
+        if platform_join(log.states[seq - 1], cast(Body, log.entries[seq]["body"]))
+    ]
+
+
+def require_platform_join_feature(connection: Connection, before: VerifiedLog, after: VerifiedLog) -> None:
+    """ADR-471: `409 peer_outdated` (with `detail.devices`) for a batch with a platform device's own join while an
+    active device of the org (the joining one included) has not announced `log.platform_join`, and for a batch that
+    adds a device (other than by its own `accept`) to an org whose log already holds such a join: an older runner
+    would refuse the entry (`log_signature`)."""
+    added = _joins(after, before.head.seq + 1)
+    if not added and not _joins(before):
+        return
+    accepted = {
+        str(cast(Body, after.entries[seq]["body"])["subject"])
+        for seq in range(before.head.seq + 1, after.head.seq + 1)
+        if cast(Body, after.entries[seq]["body"])["type"] == "accept"
+        and cast(Body, after.entries[seq]["body"]).get("kind") == DEVICE
+    }
+    devices = members(after.state)[1] - accepted
+    if not added:
+        devices -= members(before.state)[1]
+    outdated = outdated_devices(connection, devices, LOG_PLATFORM_JOIN)
+    if outdated:
+        raise HubError("peer_outdated", detail={"devices": outdated[:MAX_DETAIL_DEVICES]})
+
+
 SUPPORT_TYPES = frozenset({"support_grant", "support_revoke"})
+TRUST_TYPES = frozenset({"trust"})
 
 
 def require_support_feature(
@@ -318,14 +353,28 @@ def require_support_feature(
 ) -> None:
     """ADR-096: `409 peer_outdated` (with `detail.devices`) for a batch with a support entry while an active device of
     the org has not announced `log.support`, and for a batch that adds a device (other than by its own `accept`) to an
-    org whose log already holds one: an older runner would stop at the unknown entry type."""
-    if not any(cast(Body, entry["body"])["type"] in SUPPORT_TYPES for entry in after.entries):
+    org whose log already holds one: an older runner would stop at the unknown entry type. The same for `trust` and
+    `log.trust` (ADR-082 section 9.1 as amended)."""
+    for types, feature in ((SUPPORT_TYPES, LOG_SUPPORT), (TRUST_TYPES, LOG_TRUST)):
+        _require_entry_feature(connection, before, after, bodies, types=types, feature=feature)
+
+
+def _require_entry_feature(
+    connection: Connection,
+    before: VerifiedLog,
+    after: VerifiedLog,
+    bodies: Sequence[Body],
+    *,
+    types: frozenset[str],
+    feature: str,
+) -> None:
+    if not any(cast(Body, entry["body"])["type"] in types for entry in after.entries):
         return
     accepted = {str(body["subject"]) for body in bodies if body["type"] == "accept" and body.get("kind") == DEVICE}
     devices = members(after.state)[1] - accepted
-    if not any(body["type"] in SUPPORT_TYPES for body in bodies):
+    if not any(body["type"] in types for body in bodies):
         devices -= members(before.state)[1]
-    outdated = outdated_devices(connection, devices, LOG_SUPPORT)
+    outdated = outdated_devices(connection, devices, feature)
     if outdated:
         raise HubError("peer_outdated", detail={"devices": outdated[:MAX_DETAIL_DEVICES]})
 
@@ -405,6 +454,7 @@ def append_batch(
     bodies = [cast(Body, entry["body"]) for entry in after.entries[log.head.seq + 1 :]]
     require_org_assign_feature(connection, log.state, after.state, bodies)
     require_support_feature(connection, log, after, bodies)
+    require_platform_join_feature(connection, log, after)
     _accepts(connection, org_id, bodies, appender, now)
     excluded = frozenset() if platform is None else platform.excluded(after.state)
     admits = check_admits(connection, after, bodies, excluded)

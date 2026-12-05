@@ -199,6 +199,35 @@ def test_the_session_pairing_claims_through_the_relay_and_works_afterwards(
     assert len(relay_fake.lines) > 2
 
 
+def test_a_session_pairing_journals_the_pairing_it_replaces(orch: Tool, hub: HubFake) -> None:
+    """ADR-082 section 9.14: a first session pairing replaces nobody and journals nothing; one over a stored pairing
+    journals it with `SESSION_REASON` before the old keys go."""
+    user = hub.add_user()
+    first = start(orch, hub)
+    assert handover(orch, approve(hub, user, first))[0] == 0
+    assert not (orch.home / "replacements.jsonl").exists()
+    second = start(orch, hub)
+    code, done = handover(orch, approve(hub, user, second))
+    assert code == 0, done
+    lines = [json.loads(line) for line in (orch.home / "replacements.jsonl").read_text().splitlines()]
+    assert [(line["replaced"], line["agent_id"], line["reason"]) for line in lines] == [
+        (first["pairing_id"], second["pairing_id"], session.SESSION_REASON)
+    ]
+    assert json.loads((orch.home / "state.json").read_text())["agent_id"] == second["pairing_id"]
+
+
+def test_an_unsound_journal_stops_the_handover_before_the_claim(orch: Tool, hub: HubFake) -> None:
+    user = hub.add_user()
+    started = start(orch, hub)
+    journal = orch.home / "replacements.jsonl"
+    journal.write_text("")
+    journal.chmod(0o644)
+    code, refused = handover(orch, approve(hub, user, started))
+    assert (code, refused["error"]) == (1, "state_damaged")
+    assert hub.agents[started["pairing_id"]].state != "active"  # never claimed
+    assert (orch.home / "pending.json").exists()
+
+
 def test_a_new_session_pairing_replaces_a_pending_one(orch: Tool, hub: HubFake) -> None:
     first = start(orch, hub)
     second = start(orch, hub)
@@ -330,7 +359,7 @@ def test_pair_session_options_and_session_mode(orch: Tool, hub: HubFake, tool: T
     assert tool.run("pair", "--handover", stdin=stdin)[1]["error"] == "invalid_argument"
     # outside session mode
     assert tool.run("pair", "--session", stdin=stdin)[1]["error"] == "invalid_argument"
-    for extra in (["--remote"], ["--message", "hi"]):
+    for extra in (["--remote"], ["--message", "hi"], ["--replace", "--reason", "x"]):
         # options of a pairing on a computer never go with --session
         assert tool.run("pair", "--session", *extra, stdin=stdin)[1]["error"] == "invalid_argument"
     assert tool.run("pair", "--session", "--handover", stdin=stdin)[1]["error"] == "invalid_argument"
@@ -374,13 +403,68 @@ def test_commands_without_sense_in_a_session_are_refused(orch: Tool, argv: list[
     assert (code, document) == (1, {"ok": False, "error": "not_in_session", "next": NEXT["not_in_session"]})
 
 
+ORCHESTRATION = [
+    ["guide"],
+    ["search", "task"],
+    ["status"],  # its own connection, a read
+    ["task", "create", "--wg", "w", "--text", "-"],
+    ["task", "capture", "--wg", "w", "--title", "t", "--assignee", "p"],
+    ["task", "start", "--task", "t"],
+    ["task", "prompt", "--task", "t", "--text", "Approved."],
+    ["task", "queue", "--task", "t"],
+    ["task", "show", "--task", "t"],
+    ["task", "follow", "--task", "t"],
+    ["task", "wait", "--task", "t"],
+    ["task", "list", "--wg", "w"],
+    ["task", "overview"],
+    ["task", "close", "--task", "t"],
+    ["session", "show", "--session", "s"],
+    ["session", "stop", "--session", "s"],
+    ["session", "interrupt", "--session", "s"],
+    ["modes", "list"],
+    ["task", "mode", "on", "--task", "t", "--mode", "test"],
+    ["task", "mode", "off", "--task", "t", "--mode", "test"],
+]
+"""ADR-320 section 3: capture tasks and manage other sessions, nothing else; the working modes of a task are a field
+of the tasks it captures (E-49: its person switches them in the web, KOR-75)."""
+
+
+@pytest.mark.parametrize("argv", ORCHESTRATION, ids=lambda argv: " ".join(argv[:2]))
+def test_the_orchestration_commands_are_allowed_in_a_session(argv: list[str]) -> None:
+    assert relay.refused_in_session(argv) is False
+
+
+@pytest.mark.parametrize(
+    "argv",
+    [
+        ["org", "list"],
+        ["wg", "list"],
+        ["member", "list", "--org", "o"],
+        ["device", "list"],
+        ["whiteboard", "show", "--wg", "w"],
+        ["billing"],
+        ["github", "status"],
+        ["test", "log", "--session", "s"],
+        ["api", "GET", "/v1/me"],
+        ["optimize", "--org", "o"],
+        ["community", "post"],
+        ["task", "profile", "--task", "t"],
+        ["task", "edit", "--task", "t"],
+        ["session", "workvm", "--session", "s"],
+        ["credentials", "list"],
+    ],
+)
+def test_every_other_command_is_refused_in_a_session(argv: list[str]) -> None:
+    """ADR-320 section 3: GitHub, members, workgroups, devices, whiteboards, billing, tests and any other work."""
+    assert relay.refused_in_session(argv) is True
+
+
 def test_refusal_rules() -> None:
-    for allowed in (["task", "list", "--wg", "w"], ["test", "log", "--session", "s"], ["--help"], [], ["org"]):
+    for allowed in (["--help"], []):
         assert relay.refused_in_session(allowed) is False
     assert relay.refused_in_session(["mcp", "--socket", "/x"]) is False
     assert relay.refused_in_session(["mcp", "--socket=/x"]) is False
     assert relay.refused_in_session(["pair", "--session"]) is False
-    assert relay.refused_in_session(["status"]) is False
     assert relay.refused_in_session(["--version"]) is False
 
 

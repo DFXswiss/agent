@@ -20,6 +20,7 @@ const PHONES: [string, (typeof devices)[string]][] = [
 /** Specs that also run on the phones (outside `e2e/devices/`). */
 const MOBILE_SPECS = [
   'notfound.spec.ts',
+  'landing.spec.ts',
   'responsive.spec.ts',
   'a11y.spec.ts',
   'security.spec.ts',
@@ -45,6 +46,8 @@ const MOBILE_DEVICE_SPECS = [
   '**/devices/tickets.spec.ts',
   // the task dashboard (ADR-108): filters and counters over two organizations on a phone too
   '**/devices/dashboard.spec.ts',
+  // the memory and CPU bars of a device card and the (i) of its capacity warning (DEVICE-CPU) on a phone too
+  '**/devices/capacity.spec.ts',
 ];
 /** The volume gate (ADR-086 §4, KOR-35): its own projects, each in a lane of its own (own hub and data set). */
 const VOLUME_SPECS = '**/volume/*.spec.ts';
@@ -67,7 +70,14 @@ export default defineConfig({
   reporter: [['list']],
   globalSetup: './e2e/fixtures/global-setup.ts',
   globalTeardown: './e2e/fixtures/global-teardown.ts',
-  use: { baseURL: ORIGIN, browserName: 'chromium', headless: true, trace: 'retain-on-failure' },
+  // text only (KONZEPT E-46): a failed test keeps a trace of DOM snapshots and sources, never screenshots or a video
+  use: {
+    baseURL: ORIGIN,
+    browserName: 'chromium',
+    headless: true,
+    trace: { mode: 'retain-on-failure', screenshots: false, snapshots: true, sources: true },
+    video: 'off',
+  },
   projects: [
     // the lanes first: the dispatcher hands out workers in this order, so each lane starts at once
     // one worker each (one signed-in user per project); the data set is seeded once per lane (`volume/data.ts`)

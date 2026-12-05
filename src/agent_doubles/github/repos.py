@@ -65,6 +65,13 @@ the token user's fork (or answers the existing one, whatever its name; a taken n
 ``POST …/merge-upstream {branch}`` fast-forwards the fork's branch to the parent's (``merge_type`` ``none`` when it is
 not behind; ``409`` when the two diverged, ``422`` when either side lacks the branch or the repository is no fork). A
 pull request whose ``head`` is ``<owner>:<branch>`` of another account comes from that account's fork.
+``object_format`` (``sha1``, the default, or ``sha256``) is the repository's object format: a ``sha256`` repository
+hashes every object with SHA-256 and answers 64-digit object ids everywhere, as GitHub does for a repository created
+with that format (a fork shares its parent's objects and so its format). ``former_names`` (HOT-56) are full names
+the repository had before a rename or transfer (`World.rename` renames one later): a request to a former name that
+no repository uses now answers ``301 Moved Permanently`` (``307`` for other methods than ``GET``) with ``Location``
+``<api>/repositories/<id>``, as GitHub answers the old name of a renamed repository, when the token reaches the
+repository; otherwise ``404``.
 ``ssh_signing_keys`` registers SSH signing keys of the user (a key line or ``{"key", "title"}``), as
 ``POST /user/ssh_signing_keys`` would (`agent_doubles.github.sshsig`: Ed25519 only; a key belongs to one account).
 Which token may manage keys follows its ``kind`` and ``scopes`` (`agent_doubles.github.server`).
@@ -114,6 +121,8 @@ from agent_doubles.github.objects import (
     EXEC_MODE,
     FILE_MODE,
     LINK_MODE,
+    OBJECT_FORMATS,
+    SHA1,
     Commit,
     ObjectError,
     ObjectStore,
@@ -132,8 +141,9 @@ TOKEN_KINDS = frozenset({"app", "oauth", "classic", "fine_grained"})
 LABEL_COLOR = "ededed"
 LOGIN_RE = re.compile(r"^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})$")
 REPO_NAME_RE = re.compile(r"^[A-Za-z0-9._-]{1,100}$")
-SHA_RE = re.compile(r"^[0-9a-f]{40}$")
-SHORT_SHA_RE = re.compile(r"^[0-9a-f]{7,40}$")
+SHA_RE = re.compile(r"^(?:[0-9a-f]{40}|[0-9a-f]{64})$")
+"""A full object id of a SHA-1 (40 hex digits) or a SHA-256 repository (64)."""
+SHORT_SHA_RE = re.compile(r"^[0-9a-f]{7,64}$")
 
 
 class SeedError(ValueError):
@@ -574,6 +584,8 @@ class FileChange:
     additions: int
     deletions: int
     patch: str | None
+    previous: str | None = None
+    """The old path of a ``renamed`` file (GitHub's ``previous_filename``)."""
 
 
 NO_NEWLINE = "\\ No newline at end of file"
@@ -608,13 +620,31 @@ def unified_patch(old: list[str], new: list[str]) -> tuple[str | None, int, int]
 
 def diff_trees(objects: ObjectStore, old_tree: str, new_tree: str) -> list[FileChange]:
     """The changed files from `old_tree` to `new_tree`, by path (``added``, ``removed``, ``modified`` or ``changed``
-    for a mode change); binary files have no patch and count no lines."""
+    for a mode change); binary files have no patch and count no lines. A removed and an added file with the same
+    content are one ``renamed`` file with its ``previous`` path and no changed line, as GitHub reports an exact
+    rename (each removed path in path order takes the first added path with its blob); a rename that also changes the
+    content stays a removed and an added file here."""
     old = objects.files(old_tree)
     new = objects.files(new_tree)
     changes: list[FileChange] = []
+    renamed: dict[str, str] = {}
+    for gone in sorted(path for path in old if path not in new):
+        target = next(
+            (
+                path
+                for path in sorted(new)
+                if path not in old and path not in renamed and new[path].sha == old[gone].sha
+            ),
+            None,
+        )
+        if target is not None:
+            renamed[target] = gone
     for path in sorted(set(old) | set(new)):
         before, after = old.get(path), new.get(path)
-        if before == after:
+        if before == after or path in renamed.values():
+            continue
+        if path in renamed:
+            changes.append(FileChange(path, "renamed", new[path].sha, 0, 0, None, renamed[path]))
             continue
         if before is None:
             status = "added"
@@ -684,6 +714,7 @@ class World:
             self.repos: dict[str, Repo] = {}
             self.organizations: dict[str, Organization] = {}
             self.signing_keys: dict[int, SigningKey] = {}
+            self.moved: dict[str, Repo] = {}
             self._tick = 0
             self._ids = 1000
 
@@ -795,6 +826,24 @@ class World:
     def repo(self, owner: str, name: str) -> Repo | None:
         return self.repos.get(f"{owner}/{name}".lower())
 
+    def moved_to(self, owner: str, name: str) -> Repo | None:
+        """The repository a former name now redirects to (HOT-56), None when the name is in use or never was one."""
+        if self.repo(owner, name) is not None:
+            return None
+        return self.moved.get(f"{owner}/{name}".lower())
+
+    def rename(self, repo: Repo, name: str) -> None:
+        """Give `repo` a new name in its account; the old name redirects to it (GitHub's ``301``), as GitHub keeps a
+        renamed repository's old name until another repository takes it."""
+        if not REPO_NAME_RE.match(name) or self.repo(repo.owner, name) is not None:
+            raise SeedError(f"repository name {name!r} is invalid or taken")
+        old = repo.key
+        del self.repos[old]
+        repo.name = name
+        self.repos[repo.key] = repo
+        self.moved[old] = repo
+        self.moved.pop(repo.key, None)
+
     def forks(self, repo: Repo) -> list[Repo]:
         """The forks of `repo`, by full name."""
         return sorted((found for found in self.repos.values() if found.parent is repo), key=lambda found: found.key)
@@ -898,7 +947,7 @@ class World:
             self._tick,
             self._ids,
         )
-        organizations = dict(self.organizations)
+        organizations, moved = dict(self.organizations), dict(self.moved)
         try:
             for raw in _list(data.get("users", []), "users"):
                 self._seed_user(_object(raw, "user"))
@@ -911,7 +960,7 @@ class World:
         except SeedError:
             # A refused seed leaves nothing behind (seeding only adds new objects, so restoring the tables suffices).
             self.users, self.tokens, self.installations, self.repos, self.signing_keys, self._tick, self._ids = saved
-            self.organizations = organizations
+            self.organizations, self.moved = organizations, moved
             raise
 
     def _seed_user(self, data: dict[str, Any]) -> None:
@@ -1064,9 +1113,14 @@ class World:
                 "comments",
                 "fork_of",
                 "allow_forking",
+                "former_names",
+                "object_format",
             },
             "repository",
         )
+        object_format = _text(data, "object_format", "repository", SHA1)
+        if object_format not in OBJECT_FORMATS:
+            raise SeedError(f"repository.object_format must be one of {sorted(OBJECT_FORMATS)}")
         full_name = _text(data, "full_name", "repository")
         owner, sep, name = full_name.partition("/")
         if not sep or not LOGIN_RE.match(owner) or not REPO_NAME_RE.match(name):
@@ -1085,6 +1139,7 @@ class World:
             _optional_text(data, "description", "repository"),
             self.stamp(),
             _bool(data, "has_issues", "repository", True),
+            objects=ObjectStore(object_format),
             allow_forking=_bool(data, "allow_forking", "repository", True),
         )
         if "fork_of" in data:
@@ -1101,12 +1156,23 @@ class World:
                 raise SeedError(f"tag {tag} points to an unknown ref")
             repo.refs[f"refs/tags/{tag}"] = sha
         self.repos[repo.key] = repo
+        self._seed_former_names(repo, _names(data, "former_names", "repository"))
         for raw in _list(data.get("issues", []), "repository.issues"):
             self._seed_issue(repo, _object(raw, "issue"))
         for raw in _list(data.get("pulls", []), "repository.pulls"):
             self._seed_pull(repo, _object(raw, "pull"))
         for raw in _list(data.get("comments", []), "repository.comments"):
             self._seed_comment(repo, _object(raw, "comment"))
+
+    def _seed_former_names(self, repo: Repo, names: list[str]) -> None:
+        """Former full names of `repo` that redirect to it (HOT-56); a name in use or already redirecting is refused."""
+        for former in names:
+            before, sep, rest = former.partition("/")
+            if not sep or not LOGIN_RE.match(before) or not REPO_NAME_RE.match(rest):
+                raise SeedError(f"repository {repo.full_name}: invalid former name {former!r}")
+            if former.lower() in self.repos or former.lower() in self.moved:
+                raise SeedError(f"repository {repo.full_name}: former name {former} is in use")
+            self.moved[former.lower()] = repo
 
     def _seed_branch(self, repo: Repo, data: dict[str, Any]) -> None:
         _check_keys(data, {"name", "from", "commits"}, "branch")

@@ -1,5 +1,5 @@
 {
-  "description": "The class of every operation type (ADR-094 section 2). Built-in profiles (roles) are derived from the classes: read_only = read, delegate, ask; development = read, write, run, delegate, ask; security = read, run, scan, delegate, ask; review = read, review, run, delegate, ask; merge = read, merge, delegate, ask. Every type of ops/INDEX.json has exactly one class. `tools`: every platform MCP tool with what a profile must allow for it - `read` (a read tool, bounded by the profile's read reach), `operation` (each requested type is checked) or the operation type it stands for (work VM and browser tools). `head_changing`: the types that make or move a commit (separation of duties).",
+  "description": "The class of every operation type (ADR-094 section 2). Built-in profiles (roles) are derived from the classes: read_only = read, delegate, ask; development = read, write, run, delegate, ask; security = read, run, scan, delegate, ask; review = read, review, run, delegate, ask; merge = read, merge, delegate, ask. Every type of ops/INDEX.json has exactly one class. `tools`: every platform MCP tool with what a profile must allow for it - `read` (a read tool, bounded by the profile's read reach), `operation` (each requested type is checked) or the operation type it stands for (work VM and browser tools). `head_changing`: the types that make or move a commit (separation of duties). The built-in profile orchestrator (ADR-320) allows no type at all.",
   "classes": [
     "read",
     "write",
@@ -14,6 +14,7 @@
     "browser.close": "run",
     "browser.open": "run",
     "dfx.debug": "read",
+    "github.bundle": "read",
     "github.checkout": "read",
     "github.comment": "write",
     "github.commit": "write",
@@ -21,6 +22,7 @@
     "github.create_issue": "write",
     "github.create_pull_request": "write",
     "github.get_checks": "read",
+    "github.list_commits": "read",
     "github.get_issue": "read",
     "github.get_pull_request": "read",
     "github.list_identities": "read",
@@ -31,17 +33,23 @@
     "github.merge": "merge",
     "github.merge_base": "write",
     "github.push": "write",
+    "github.rebase": "write",
     "github.request_connection": "read",
     "github.update_issue": "write",
     "github.update_pull_request": "write",
     "human.approval": "ask",
     "human.question": "ask",
+    "mac.release": "run",
+    "mac.request": "run",
     "mail.find": "read",
+    "person.request": "ask",
     "review.verdict": "review",
     "security.report": "scan",
     "subagent.instruct": "delegate",
     "subagent.request": "delegate",
     "subagent.stop": "delegate",
+    "task.complete": "ask",
+    "task.mode": "write",
     "task.set_title": "write",
     "test.run": "run",
     "workvm.release": "run",
@@ -89,6 +97,7 @@
   },
   "head_changing": [
     "github.commit",
-    "github.push"
+    "github.push",
+    "github.rebase"
   ]
 }

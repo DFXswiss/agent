@@ -33,7 +33,7 @@ export function PrfRequired({ context, released = true, removed = true, onRetry 
       <p className="text-sm text-gray-700">{t('passkeys.prf-required.delete')}</p>
       <button
         type="button"
-        className="min-h-11 self-start rounded bg-gray-900 px-4 text-white"
+        className="min-h-11 self-start rounded bg-blue-700 px-4 text-white"
         onClick={onRetry}
         data-testid="prf-required.retry"
       >

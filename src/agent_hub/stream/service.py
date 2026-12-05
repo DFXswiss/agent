@@ -282,11 +282,7 @@ class StreamService:
         self._snapshot()
 
     def _snapshot(self) -> None:
-        streams = [stream for items in self.by_org.values() for stream in items]
-        self._watching = {
-            "terminal": frozenset(session for stream in streams for session in stream.watched),
-            "browser": frozenset(self.browser_watchers),
-        }
+        self._watching = {"browser": frozenset(self.browser_watchers)}
 
     def abandon(self, stream: BrowserStream) -> None:
         """Forget a stream that was opened but will never be served (its route failed after `open_browser`)."""
@@ -361,9 +357,7 @@ class StreamService:
             raise HubError("not_found")
         if self.is_closing():  # the hub began to shut down during the read: never register after `close_all`
             raise HubError("unavailable")
-        stream = BrowserStream(
-            user_id, query, scopes, query.terminals, buffer=self.buffer, key_id=key_id, browsers=query.browsers
-        )
+        stream = BrowserStream(user_id, query, scopes, buffer=self.buffer, key_id=key_id, browsers=query.browsers)
         self._add(stream)
         try:
             if query.browsers:
@@ -386,13 +380,13 @@ class StreamService:
     async def _refresh(self, stream: BrowserStream) -> None:
         try:
             scopes, watched = await asyncio.to_thread(
-                self._transaction, self._rights, stream.org, stream.user_id, stream.watched | stream.browsers
+                self._transaction, self._rights, stream.org, stream.user_id, stream.browsers
             )
         except Exception:
             LOG.error("stream %s: the rights could not be read again", stream.stream_id, exc_info=True)
             return
         lost = stream.browsers - watched
-        stream.update_rights(scopes, stream.watched & watched, stream.browsers & watched)
+        stream.update_rights(scopes, stream.browsers & watched)
         if scopes is not None and lost:
             self._unwatch(stream, lost)
 
@@ -419,16 +413,19 @@ class StreamService:
 
     # --- device sockets ---
 
-    async def run_device(self, websocket: WebSocket, device_id: UUID, features: Sequence[str] = ()) -> None:
+    async def run_device(
+        self, websocket: WebSocket, device_id: UUID, features: Sequence[str] = (), *, name: str | None = None
+    ) -> None:
         """Serve one device socket from the upgrade to the disconnect (agent_hub.stream.ws); `features` are the
-        capabilities the device announced (`agent_hub.device.features`)."""
+        capabilities the device announced (`agent_hub.device.features`), `name` the hardware name it proposed
+        (`agent_hub.device.name_hint`)."""
         if self.closing:
             await websocket.close(RESTART)
             return
         window = self.context.config.device_online_seconds
         now = self._connect_time(device_id)
         was_online = await asyncio.to_thread(
-            self._transaction, presence.connect, device_id, self.instance, now, window, features=features
+            self._transaction, presence.connect, device_id, self.instance, now, window, features=features, name=name
         )
         if was_online is None:  # no longer usable (changed since the gate resolved the key)
             await websocket.close(POLICY)

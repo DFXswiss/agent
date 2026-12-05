@@ -3,7 +3,9 @@ handlers claimed with `BASE_KINDS`, ADR-037).
 
 - `operator_quota` (platform devices only, else `403 forbidden`): the complete snapshot of the device's operator
   subscriptions replaces the stored one unless the stored one was taken later (`hub.operator_quota`, one row per
-  device; `GET /v1/orgs/{org}/quotas` reads it).
+  device; `GET /v1/orgs/{org}/quotas` reads it), and every token file of a kept snapshot keeps its sample for the
+  course of "net free" (`agent_hub.subscriptions.history.record_operator`, ADR-091 section 3c; an older snapshot
+  changes no sample either).
 - `dfx_key_state` (platform devices only): `issuer: true` enters the device in `hub.dfx_issuer`, `false` removes it
   (`agent_hub.models.dfx.issuer` elects among them).
 - `dfx_key_issued`, `dfx_key_usage` (platform devices only): `agent_hub.models.dfx.issued` and `usage_booked`.
@@ -11,7 +13,9 @@ handlers claimed with `BASE_KINDS`, ADR-037).
   `403 forbidden`): the model-quota wait of a session in any live state (ADR-081 sections 3 and 4) - `wait_until`
   (null clears the wait) and `dfx_choice`; a report older than the stored change (`session.wait_at`) changes
   nothing. A change derives the task again (its attention record shows `quota_wait` / `quota_choice` while its main
-  session waits).
+  session waits). With `cause: github_quota` (HOT-52) the item is instead the GitHub quota wait of the session's
+  operations: `session.github_wait_until` / `github_wait_at` the same way (the model-quota wait stays as it is); the
+  task shows `working/github_wait` with that time while a live session of it waits.
 - `audit` (an extension after the outbox area's handler): a stored `session.model_switched` notifies the task's
   owner (`agent_hub.notifications.rules.switch_rule`, published after the commit) - except the cause `renewed`
   (HOT-26: a refused access continued on its renewal; the task's line is enough, nobody needs to act).
@@ -34,8 +38,10 @@ from agent_hub.notifications import rules
 from agent_hub.outbox.base import Handler, ItemContext, moment, session_on_device
 from agent_hub.outbox.bodies import AuditBody, DfxKeyStateBody, OperatorQuotaBody, SessionWaitBody, UsageBody
 from agent_hub.sessions.taskstate import Actor, TaskRow, lock_task, refresh_task
+from agent_hub.subscriptions import history
 
 RENEWED = "renewed"
+GITHUB_QUOTA = "github_quota"
 UPSERT_SNAPSHOT = (
     "INSERT INTO hub.operator_quota (device_id, at, snapshot, received_at) VALUES (%s, %s, %s, %s)"
     " ON CONFLICT (device_id) DO UPDATE SET at = EXCLUDED.at, snapshot = EXCLUDED.snapshot,"
@@ -47,7 +53,11 @@ def operator_quota(item: ItemContext, body: OperatorQuotaBody) -> None:
     """Keep the newest snapshot of the device (module docstring)."""
     dfx.require_platform(item)
     snapshot = [entry.model_dump() for entry in body.subscriptions]
-    item.connection.execute(UPSERT_SNAPSHOT, (item.device, moment(body.at), Jsonb(snapshot), item.now))
+    kept = item.connection.execute(UPSERT_SNAPSHOT, (item.device, moment(body.at), Jsonb(snapshot), item.now))
+    # a snapshot older than the stored one changes nothing, not even the samples: with the same read it would replace
+    # the newer entry (state, limit) of a file in its bucket
+    if kept.rowcount:
+        history.record_operator(item.connection, item.device, snapshot, moment(body.at))
 
 
 def dfx_key_state(item: ItemContext, body: DfxKeyStateBody) -> None:
@@ -89,6 +99,16 @@ def session_wait(item: ItemContext, body: SessionWaitBody) -> None:
     _org, _wg, task_id, session = session_on_device(item, body.session_id)
     task = cast(TaskRow, lock_task(item.connection, task_id))
     until = None if body.wait_until is None else moment(body.wait_until)
+    if body.cause == GITHUB_QUOTA:
+        changed = item.connection.execute(
+            "UPDATE hub.session SET github_wait_until = %s, github_wait_at = %s WHERE id = %s"
+            " AND (github_wait_at IS NULL OR github_wait_at <= %s)"
+            " AND github_wait_until IS DISTINCT FROM %s::timestamptz RETURNING id",
+            (until, moment(body.at), session, moment(body.at), until),
+        ).fetchone()
+        if changed is not None:
+            refresh_task(item.connection, task, item.now, Actor("device", item.device), item.effects)
+        return
     choice = body.dfx_choice and until is not None
     changed = item.connection.execute(
         "UPDATE hub.session SET wait_until = %s, dfx_choice = %s, wait_at = %s WHERE id = %s"

@@ -18,6 +18,16 @@ session itself (the hub then takes `session.vm_id` from the session transitions 
 store a task or session choice or a default while an active device assigned to a workgroup of the org has not
 announced it (`agent_hub.github.identities.require_feature`, `409 peer_outdated`).
 
+`github.enablement` (ADR-113): the runner uses a company GitHub account only in the workgroups it is enabled for
+(`github_enablement` of the device state) and never in a private organization. The hub refuses to store a non-empty
+enablement while an active device assigned to a workgroup of the org has not announced it (`409 peer_outdated`).
+
+`log.platform_join` (ADR-471, E-50): the runner verifies the `device_assign_org` a platform device signs for itself
+and, on a platform device, joins every organization of `platform_join` in `GET /v1/device/state`. The hub refuses a
+batch with such an entry, and a batch that adds a device to an org whose log holds one, while an active device of the
+org has not announced it (`409 peer_outdated`, `agent_hub.orgs.append`), and offers a device only organizations whose
+devices all announced it (`agent_hub.platformjoin.store`).
+
 `log.policy` (ADR-079): the runner verifies the platform-log entries `platform_policy` and `org_operator_subscriptions`
 and the platform role `operator` (the hub refuses to append them while an active platform device has not announced it,
 `agent_hub.platform.log`).
@@ -29,6 +39,10 @@ profile to a task while an active device assigned to a workgroup of the org has 
 `log.support` (ADR-096): the runner verifies the membership-log entries `support_grant`/`support_revoke` and the
 platform role `support` (the hub refuses to append them while an active device - of the org, or for the platform log
 of any kind - has not announced it: an older runner would stop at the unknown type or value).
+
+`log.trust` (ADR-082 section 9.1 as amended): the runner verifies the membership-log entry `trust` (a user's explicit
+confirmation of its membership); the hub refuses to append it while an active device of the org has not announced it,
+like `log.support`.
 
 `platform.analysis` (KOR-53, ADR-097 section 2): the runner answers the read tools `get_usage`, `list_audit`,
 `list_workgroup_operations` and `get_metrics` from the device routes of the workgroup. The hub creates an analysis task
@@ -53,18 +67,25 @@ HEADER = "agent-features"
 LOG_ADMIT = "log.admit"
 LOG_ORG_ASSIGN = "log.org_assign"
 """The runner verifies `device_assign_org` / `device_unassign_org` (ADR-075 section 5)."""
+LOG_PLATFORM_JOIN = "log.platform_join"
+"""The runner verifies a platform device's own `device_assign_org` (ADR-471) and joins organizations by itself."""
 LOG_POLICY = "log.policy"
 """The runner verifies the platform log with `platform_policy`, `org_operator_subscriptions` and the role `operator`
 (ADR-079)."""
 LOG_SUPPORT = "log.support"
 """The runner verifies the support release (ADR-096): `support_grant`/`support_revoke` and the role `support`."""
+LOG_TRUST = "log.trust"
+"""The runner verifies `trust` and the consent it gives (ADR-082 section 9.1 as amended)."""
 VM_CHOICE = "vm.choice"
 """The runner chooses the VM of each session and names it in `session_transition` (ADR-075 section 4)."""
 GITHUB_IDENTITIES = "github.identities"
+GITHUB_ENABLEMENT = "github.enablement"
+"""The runner applies the enablement of company GitHub accounts per workgroup and the private organization (ADR-113)."""
 PROMPT_WITHDRAW = "prompt.withdraw"
 AGENT_PROFILES = "agent.profiles"
 PLATFORM_ANALYSIS = "platform.analysis"
-MAX_FEATURES = 16
+MAX_FEATURES = 24
+"""Room for every token a runner announces (17 with every GitHub way since ADR-113) and some more."""
 _TOKEN_RE = re.compile(r"[a-z0-9][a-z0-9._-]{0,31}")
 
 

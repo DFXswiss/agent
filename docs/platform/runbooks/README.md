@@ -11,13 +11,19 @@ device, runner device, second device. The cutover to production is a separate pl
 | [claude-code-upgrade-gate.md](claude-code-upgrade-gate.md) | Changing the pinned Claude Code version: attack suite, model-double E2E, PERF-01 |
 | [runner-installation.md](runner-installation.md) | Runner installation as LaunchDaemon, configuration, `doctor`, operator markers, failing inbox consumers, uninstall |
 | [operator-subscriptions.md](operator-subscriptions.md) | The operator's Claude subscriptions for approved organizations on a platform device: token files, approval, `doctor`, log and metrics (ADR-052) |
+| [subscription-relogin.md](subscription-relogin.md) | Logging a Claude subscription in again after "Check needed", "Login needed" or "no data": automatic only with an own mailbox, the manual browser path step by step, keeping a measure-only subscription measure-only, pitfalls |
 | [model-access.md](model-access.md) | Model access with fallback and visible quotas, DFX access on own hardware: release order, placing the provider's management key, checks (ADR-081) |
 | [hub-operation.md](hub-operation.md) | Hub process (one per database), configuration, migrations, rate limits behind NAT, audit verification |
 | [monitoring-patch-handover.md](monitoring-patch-handover.md) | Rendering and handing over the monitoring patch for the infrastructure repository |
 | [export-restore.md](export-restore.md) | Org export and restore, projection rebuild, runner store wipe (DR-01) |
+| [hub-storage.md](hub-storage.md) | Storage bounds of the hub's checkpoints, the one-time cleanup of the backlog, giving space back (ADR-111) |
 | [local-development-and-tests.md](local-development-and-tests.md) | Setup, `make platform-ci`, `make platform-ci-linux`, `e2e/platform/run.sh` |
 | [operator-github.md](operator-github.md) | The operator's GitHub token on a platform device: setup, atomic replacement, approving and withdrawing users |
 | [agent-account-takeover.md](agent-account-takeover.md) | Account taken over through a stolen agent key: disconnect all, security activity, operator-assisted recovery (ADR-056) |
 | [credit.md](credit.md) | Billing: rollout without stopping anyone, setting credit (command and database), the daily USD/CHF rate, the export for the books, operations check (ADR-062) |
 | [own-device-release.md](own-device-release.md) | Release key, build, signing and notarisation, publishing the runner package of own devices, update behaviour on the devices (ADR-074) |
+| [dedicated-mac.md](dedicated-mac.md) | Dedicated Macs: cabling to the controller, the runner's key, the bootstrap package, adding a box, the erase commands (MDM or DFU restore), set-up after a restore, retiring (ADR-325) |
+| [guest-services-restart.md](guest-services-restart.md) | Restarting the guest services of a session VM without ending its sessions: when it is safe, the order, the checks (HOT-55) |
+| [vm-disk-full.md](vm-disk-full.md) | A workgroup VM short of disk: what the runner and the guest do by themselves, what to look at, the one manual step for VMs of a guest from before ADR-539 |
+| [profiling.md](profiling.md) | A py-spy profile of a guest VM's control or API process or of the runner, for platform operators: prerequisites, the command, reading the flame graph and the hottest frames, faults (ADR-465) |
 | [work-vms.md](work-vms.md) | Work VMs on a runner device: rehearsal on a test device, installation (`install --plan`), operation, faults (hook, order, egress), removal (ADR-059) |

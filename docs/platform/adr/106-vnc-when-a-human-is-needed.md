@@ -2,6 +2,10 @@
 
 Status: Accepted (2026-11-26)
 
+- [KONZEPT](../KONZEPT.md): [E-39](../KONZEPT.md#e-39), [E-04](../KONZEPT.md#e-04), [E-25](../KONZEPT.md#e-25), [E-33](../KONZEPT.md#e-33)
+- Deviates from DESIGN.md: no
+- Summary: Remote control by VNC when a process needs a human: a real RFB connection to the screen of the login or browser VM (Chromium with a window on Xvfb, `x11vnc` on the VM's loopback, one-time password), only for the owner's own identity, never an agent; `vnc.open` and a tunnel through the hub's signed WebSockets, encrypted end to end per direction; `needs_human` as the event, `agent-platform vnc` and `subscriptions --vnc` open Screen Sharing without a link; closes when the process goes on or after idle; audit without content
+
 ## Context
 - The client (2026-11-26): "ich will keinen link, ich will dass du alles erledigst und wenn ich eingreifen muss dann
   gibst du mir kurz vnc"; earlier: "bei so einer situation bitte vnc öffnene, dann mach ich das kurz". Occasion: when
@@ -50,7 +54,9 @@ Status: Accepted (2026-11-26)
 - **Tunnel through the hub over the existing signed connection**: both ends open a WebSocket at the hub, signed like
   the device WebSocket – the client `GET /v1/vnc/{request}` (right `owner`; the request must be an active `vnc.open`
   root of the user signed by the user), the device `GET /v1/device/vnc/{request}` (right `device_addressed`). The hub
-  pairs them (at most 120 s), sends each `{"type":"paired"}` and then copies binary records unchanged until one end
+  pairs them (at most 120 s), sends each `{"type":"paired"}` (changed by ADR-544: the same relay carries the terminal
+  tunnels, whose ends get the pairing message named for them; an end that leaves or sends before the other one joined
+  is let go, a record sent right after its pairing is handed on) and then copies binary records unchanged until one end
   leaves or the request expires. The pairing lives in the memory of the hub process (the hub runs as one process).
 - **End to end encrypted**: each direction has its own key `HKDF-SHA256(key, salt = request ID, "agent-vnc-v1\0" ‖
   c2d|d2c)`; a record is `AES-256-GCM` of a chunk of at most 16 KiB of the RFB stream with the record's number as

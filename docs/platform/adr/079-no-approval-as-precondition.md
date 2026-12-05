@@ -4,6 +4,10 @@ Status: Accepted (2026-11-24). Amends ADR-026 (platform access), ADR-052 (operat
 branches no longer protect the operator's account on the platform side), ADR-075 §7 (operator's waiting list) and
 ADR-076 §5 and §8 (notifications, actions).
 
+- [KONZEPT](../KONZEPT.md): [Grundprinzip](../KONZEPT.md#k-gp), [§1](../KONZEPT.md#k-1), [§3](../KONZEPT.md#k-3), [§4](../KONZEPT.md#k-4), [E-05](../KONZEPT.md#e-05), [E-11](../KONZEPT.md#e-11), [E-19](../KONZEPT.md#e-19)
+- Deviates from DESIGN.md: no
+- Summary: No approval as a precondition: the register of prerequisites with a completeness test, root-signed switches (`open_platform_access`, `open_platform_invites`), the operator-subscription list in the platform log and the role `operator`, no protected-branch default, and missing model access, credit and devices are asked for
+
 ## Context
 - Rule [E-11](../KONZEPT.md#e-11): what the user or the connected account may do, the AI may do too, without anything
   being entered, unlocked or confirmed first; restricting settings are voluntary options, never a precondition, and
@@ -79,6 +83,8 @@ operator's own key – never the hub's word) and `waiting` (now also organizatio
   migration `0023_no_approval`) and recomputes `org.platform_access` of every organization when the switch changes;
   the projection rebuild does the same. Turning the switch **off** again takes access from every organization without
   an explicit grant at once (new assignments are refused; existing ones stay until an admin removes them, as ADR-026).
+  *Since [ADR-471](471-platform-devices-serve-every-organization.md) platform access needs no assignment by an
+  admin: every certified platform device joins an organization with platform access by itself.*
 - **Invitations (f).** With `open_platform_invites` on, every user may create platform invitations
   (`POST /v1/platform/invites`, the screen, `agent-platform platform invite`); a user without the role lists and
   revokes only its **own** invitations. The invitation itself stays mandatory (§1 Punkt 1, E-18):
@@ -86,7 +92,8 @@ operator's own key – never the hub's word) and `waiting` (now also organizatio
 - **Operator subscriptions (c).** The runner serves a session from the pool when the session's organization is
   granted by its latest `org_operator_subscriptions` in the **verified platform log**; an organization without such
   an entry is served while `OPERATOR_SUBSCRIPTION_ORGS` lists it (the move into the log; **an entry of the log wins**,
-  also a revocation). A change takes effect at the runner's next platform-log refresh (seconds), without a restart: a
+  also a revocation). The main session of a user's hosted orchestrator is judged for the first organization of that
+  user the pool serves this way, not for its private organization (ADR-320, change of 2026-12-04). A change takes effect at the runner's next platform-log refresh (seconds), without a restart: a
   grant serves the next start, a revocation withdraws the access of bound sessions at the next renewal (ADR-052 §7).
   `OPERATOR_SUBSCRIPTION_DIR` alone is now valid; the list without it stays `config_invalid`. The move ends when every
   listed organization has an entry in the log; then the variable is removed at the next restart. All members of a

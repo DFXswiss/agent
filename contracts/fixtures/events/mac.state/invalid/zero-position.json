@@ -1,0 +1,15 @@
+{
+  "mac_id": "mac-0123abcd",
+  "state": "waiting",
+  "scope": "task",
+  "purpose": "Build the iOS app",
+  "box": "mini-01",
+  "model": "Mac mini (M6)",
+  "chip": "Apple M6",
+  "position": 0,
+  "reason": null,
+  "until": "2026-11-26T22:00:00.000Z",
+  "started_at": "2026-11-26T18:00:00.000Z",
+  "ended_at": null,
+  "runtime_ms": 0
+}

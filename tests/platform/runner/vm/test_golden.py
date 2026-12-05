@@ -7,6 +7,7 @@ would be. Every build step has a failure test that proves the instance and the r
 
 from __future__ import annotations
 
+import dataclasses
 import json
 import os
 import shutil
@@ -150,6 +151,22 @@ class TestSource:
         root = self.tree(tmp_path)
         loaded = golden.load_source(root / "images" / "golden.yaml")
         assert (loaded.root, loaded.claude_version, loaded.guest_version) == (root, "2.1.400", "0.2.0")
+        assert loaded.guest_changes == ()  # a tree of the former rule: the version line, no named changes
+
+    def test_the_guest_version_of_a_tree_with_change_files(self, tmp_path: Path) -> None:
+        """ADR-491: the version comes from `contract_changes/`, the line of the former rule is not read any more."""
+        root = self.tree(tmp_path)
+        ledger = root / "src" / "agent_guest" / "contract_changes"
+        ledger.mkdir()
+        (ledger / "base.json").write_text('{"version": "0.31.0"}', encoding="utf-8")
+        for name in ("HOT-2", "ADR-491"):
+            (ledger / f"{name}.json").write_text("{}", encoding="utf-8")
+        loaded = golden.load_source(root / "images" / "golden.yaml")
+        assert (loaded.guest_version, loaded.guest_changes) == ("0.33.0", ("ADR-491", "HOT-2"))
+        (ledger / "lower.json").write_text("{}", encoding="utf-8")
+        with pytest.raises(RunnerError) as caught:
+            golden.load_source(root / "images" / "golden.yaml")
+        assert caught.value.code == "golden_source_missing"
 
     @pytest.mark.parametrize(
         "damage",
@@ -299,7 +316,11 @@ class TestBuild:
     ) -> None:
         http = FakeHttp(OSError("not yet"), (503, b""), (200, json.dumps(healthy()).encode()))
         builder = make_builder(http)
+        source = dataclasses.replace(source, guest_changes=("HOT-1", "HOT-2"))
         result = builder.build(source, BuildOptions(cpus=2, memory_mib=4096, disk_gib=30))
+        with psycopg.connect(store_dsn, autocommit=True) as conn:
+            recorded = conn.execute("SELECT guest_changes FROM runner.golden WHERE version = %s", (VERSION,)).fetchone()
+        assert recorded == (["HOT-1", "HOT-2"],)  # the changes of the guest, for the gates (ADR-491)
         final = f"{PREFIX}golden-{VERSION}"
         build_name = f"{PREFIX}golden-build-abababab"
         assert result.golden.version == VERSION

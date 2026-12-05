@@ -76,7 +76,7 @@ test('@E2E-58 @R-6.6 @needs-vm the situation view shows where a person is needed
   await home(page);
   const question = entry(page, 'needs_decision', asked);
   await expect(question).toBeVisible({ timeout: 60_000 });
-  await expect(question.getByTestId('attention.item.reason')).toHaveText('The agent has a question');
+  await expect(question.getByTestId('attention.item.state')).toHaveText('Question for you');
   await expect(question.getByTestId('attention.question')).toHaveText(QUESTION);
   await expect(page.getByTestId('attention.counter.mine')).toHaveAttribute('data-count', '1');
   await expect(page.getByTestId('shell.badge.attention').filter({ visible: true })).toHaveCount(1);

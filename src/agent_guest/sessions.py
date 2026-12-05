@@ -37,14 +37,20 @@ stays waiting. ``agent_ended`` of the old run and ``agent_starting`` of the new 
 with ``--resume`` of its conversation and further MCP configurations (the main orchestrator's second server once its
 agent tool claimed), and the session notice of the resumed conversation carries the given sentence once.
 
-A watcher thread per started session reads the exit status of the pane command (``tmux.py``, one status file per run):
+A watcher per started session - a job on the one watchers' thread of the process (``ticker.py``, HOT-55), woken when
+the launch directory changes - reads the exit status of the pane command (``tmux.py``, one status file per run), and
+every ``TMUX_CHECK_SECONDS`` looks whether the pane is still there (one ``tmux list-sessions`` for all sessions, at
+most once every half check):
 status 126 (the launcher) fails the session with ``sandbox_failed``, any other end within ``START_WINDOW_SECONDS``
 with ``agent_start_failed``, a later one with ``agent_exited`` - unless the session is being stopped or suspended; a
 failed session's unit is stopped as well.
 
 ``stop`` (``POST /v1/sessions/{id}/control {"action":"stop"}``): ``systemctl stop agent-session-<id>`` (SIGTERM, 10 s,
 SIGKILL: ``TimeoutStopSec=10s``), close the tmux session, ``stopping`` then ``stopped``. Directories, user and harness
-file are kept ``RETENTION_SECONDS`` (7 days) and then removed by the cleanup job (``cleanup``). ``stop(..., final=
+file of an ended session are removed by the cleanup job (``cleanup``, every minute, ADR-539) once the host holds its
+final state (an export after its end, ``saved``; a subagent at once, it has none): ``SAVED_GRACE_SECONDS`` (1 h) after
+that, under disk pressure (``DISK_PRESSURE_FREE_FRACTION``) already ``PRESSURE_SETTLE_SECONDS`` after it, oldest
+first; ``RETENTION_SECONDS`` (7 days) after its end in any case. ``stop(..., final=
 "suspended")`` is the building block of GST-06's suspend; the session keeps its state (``idle``) until the stop ended,
 so the suspend is recorded in the session's root-only meta file (``"suspending": true``) until then, and a restarted
 control process finishes it as ``suspended`` (``reattach``; KOR-09, AUD-02 NA-03).
@@ -83,7 +89,7 @@ Extension points (modules of ``control_routes/``, ADR-027 section 4, discovered 
 
 * ``SESSION_EVENTS``: mapping event -> ``callback(context, session_id)`` for ``sandbox_ready``, ``agent_starting``
   (the tmux session exists) and ``agent_ended`` (the pane command ended, for whatever reason): the attachment points
-  of recorder, transcript and scanner (GST-05). A failing callback is logged and never changes the session.
+  of transcript and scanner (GST-05). A failing callback is logged and never changes the session.
 * ``CONTROL_ACTIONS``: mapping action -> ``handler(context, session_id)`` for the control actions other than
   ``stop`` (GST-06: ``interrupt``, ``suspend``); see ``control_routes/sessions.py``.
 
@@ -91,12 +97,13 @@ A guest decision ends a live session with ``SessionManager.fail_running`` (``hoo
 
 Interface: ``SessionManager``, ``manager(context)``, ``install(context, manager)``, ``credential_provisioned``,
 ``stop_session``, ``restart_session``, ``reload_session``, ``deferred_prompt``, ``take_notice``, ``notice_keys``,
-``free_uid``, ``Paths``, ``System``, ``LinuxSystem``.
+``free_uid``, ``disk_space``, ``Paths``, ``System``, ``LinuxSystem``.
 """
 
 from __future__ import annotations
 
 import base64
+import contextlib
 import grp
 import hashlib
 import json
@@ -113,6 +120,7 @@ import time
 import traceback
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field, replace
+from functools import partial
 from pathlib import Path
 from typing import Any, Protocol
 
@@ -124,13 +132,26 @@ from agent_guest.journal import canonical
 from agent_guest.prompts import PromptRegistry
 from agent_guest.sandbox import unit
 from agent_guest.state import Session, StateError
+from agent_guest.ticker import Ticker
 
 UID_RANGE = range(20000, 30000)
 NOLOGIN = "/usr/sbin/nologin"
 LAUNCH_DIR = "/run/agent-guest/launch"
 META_DIR = "/var/lib/agent-guest/sessions"
 RETENTION_SECONDS = 7 * 24 * 3600
-CLEANUP_INTERVAL_SECONDS = 3600.0
+"""The latest an ended session leaves the guest, saved on the host or not (the rule before ADR-539)."""
+SAVED_GRACE_SECONDS = 3600
+"""An ended session whose final state the host holds leaves the guest this long after that (ADR-539)."""
+PRESSURE_SETTLE_SECONDS = 900
+"""... and under disk pressure already this long after it: the runner seals and caches an export it received within
+seconds, and a checkpoint that failed after the export is taken again within the runner's whole retry window (8
+attempts, 5 s doubling: the last about 635 s after the first, `agent_runner.contexts.checkpoint`)."""
+DISK_PRESSURE_FREE_FRACTION = 0.3
+"""Below this share of its size free (what a session may still write), the file system of the sessions is short of
+disk: saved ended sessions leave already after `PRESSURE_SETTLE_SECONDS`, oldest first, until it is not short any more.
+6 GiB of 20 writable are about 7 GiB free as the runner measures it (root's 5 % included), above its default
+`VM_DISK_FREE_MIN_MIB` of 5 GiB: the guest frees space before the placement closes the VM."""
+CLEANUP_INTERVAL_SECONDS = 60.0
 START_WINDOW_SECONDS = 10.0
 WATCH_INTERVAL_SECONDS = 0.25
 TMUX_CHECK_SECONDS = 2.0
@@ -344,17 +365,25 @@ class _Start:
     """The session's rights profile (ADR-094 section 3), None without."""
 
 
-@dataclass
+@dataclass(eq=False)
 class _Running:
     status_file: str
     started: float
-    thread: threading.Thread | None = None
+    checked: float = 0.0
+    """When the watcher last asked tmux whether the pane is still there (``monotonic``)."""
     started_at: float | None = None
     """Wall time of the run's start (``journalctl --since``); ``None`` when unknown."""
     stopped: bool = False
     """``stop`` ended this run: its watcher may see the pane end only after a resume and must not fail the session."""
     start: _Start | None = None
     """What ``restart`` needs to run the agent again (its token blanked: a restart makes a new one)."""
+
+
+def disk_space(path: str) -> tuple[int, int]:
+    """Free bytes a session may still write (``f_bavail``: without the blocks reserved for root) and the size of the
+    file system holding ``path``."""
+    found = os.statvfs(path)
+    return found.f_bavail * found.f_frsize, found.f_blocks * found.f_frsize
 
 
 @dataclass
@@ -371,9 +400,20 @@ class SessionManager:
     monotonic: Callable[[], float] = time.monotonic
     watch_interval: float = WATCH_INTERVAL_SECONDS
     tmux_check: float = TMUX_CHECK_SECONDS
+    disk: Callable[[str], tuple[int, int]] = field(default=disk_space)
+    """Free and total bytes of the file system holding a path (``disk_space``; tests replace it)."""
     _lock: threading.RLock = field(default_factory=threading.RLock, init=False)
+    _saved: dict[str, float] = field(default_factory=dict, init=False)
+    """When the host got the final state of an ended session (``saved``), also when the meta file could not take it."""
+    _stopped: dict[str, float] = field(default_factory=dict, init=False)
+    """The end of a session whose meta file could not take it (a full disk), or that the cleanup found ended without
+    one: from then on (``end_time``)."""
     _closed: threading.Event = field(default_factory=threading.Event, init=False)
     _cleanup: threading.Thread | None = field(default=None, init=False)
+    _watcher: Ticker | None = field(default=None, init=False)
+    _ending: list[threading.Thread] = field(default_factory=list, init=False)
+    _listed: frozenset[str] | None = field(default=None, init=False)
+    _listed_at: float = field(default=float("-inf"), init=False)
     _starts: dict[str, _Start] = field(default_factory=dict, init=False)
     _running: dict[str, _Running] = field(default_factory=dict, init=False)
     _stopping: set[str] = field(default_factory=set, init=False)
@@ -426,9 +466,14 @@ class SessionManager:
         except DriverError:
             raise SessionError("request_invalid") from None
         context = data["harness"]["context_markdown"]
+        rules = data["harness"].get("personal_rules")
         prompt = data.get("initial_prompt")
         texts = [context] if prompt is None else [context, prompt["text"]]
-        if not context.strip() or any("\x00" in text or not _encodable(text) for text in texts):
+        if rules is not None:
+            texts.append(rules)
+        if not context.strip() or (rules is not None and not rules.strip()):
+            raise SessionError("request_invalid")
+        if any("\x00" in text or not _encodable(text) for text in texts):
             raise SessionError("request_invalid")
 
     def _facts(self, data: Mapping[str, Any], restarted: bool) -> harness.SessionFacts:
@@ -456,7 +501,12 @@ class SessionManager:
             rules = harness.load_rules(self.paths.rules_file)
         except harness.HarnessError:
             raise SessionError("sandbox_failed") from None
-        text = harness.render(rules, self._facts(data, restarted), data["harness"]["context_markdown"])
+        text = harness.render(
+            rules,
+            self._facts(data, restarted),
+            data["harness"]["context_markdown"],
+            data["harness"].get("personal_rules"),
+        )
         model, prompt = data["model"], data.get("initial_prompt")
         start = _Start(
             token=new_token(),
@@ -742,10 +792,7 @@ class SessionManager:
         self._running[session_id] = running
         self._remember_run(session_id, status_file, deferred=self._deferred.get(session_id))
         running.started_at = self.context.journal.clock.now()
-        running.thread = threading.Thread(
-            target=self._watch, args=(session_id, running), name="agent-guest-session", daemon=True
-        )
-        running.thread.start()
+        self._start_watch(session_id, running)
         return True
 
     def restart(self, session_id: str) -> bool:
@@ -863,21 +910,57 @@ class SessionManager:
 
     # -- end of the agent ---------------------------------------------------------------------------------
 
-    def _watch(self, session_id: str, running: _Running) -> None:
-        name = tmux.session_name(session_id)
-        last_check = self.monotonic()
-        while True:
-            code = tmux.read_status(running.status_file)
-            if code is None and self.monotonic() - last_check >= self.tmux_check:
-                last_check = self.monotonic()
-                if not self.tmux.has_session(name):
-                    code = tmux.read_status(running.status_file)
-                    code = -1 if code is None else code
-            if code is not None:
-                break
-            if self._closed.wait(self.watch_interval):
-                return
-        self._ended(session_id, running, code, self.monotonic() - running.started)
+    def _start_watch(self, session_id: str, running: _Running) -> None:
+        """Watch a running agent: a job on the one watchers' thread of the process (``ticker.py``, HOT-55), woken
+        whenever a file of the launch directory changes (the status file of an ended run is moved there)."""
+        with self._lock:
+            if self._watcher is None:
+                self._watcher = Ticker("agent-guest-session")
+            watcher = self._watcher
+        running.checked = self.monotonic()
+        watcher.schedule(running, partial(self._watch_pass, session_id, running))
+        watcher.watch(running, self.paths.launch_dir)
+
+    def _watch_pass(self, session_id: str, running: _Running) -> float | None:
+        """One look at a running agent: its status file, and every ``tmux_check`` seconds whether its pane is still
+        there (``_pane_alive``). The next look comes after ``tmux_check`` seconds when the launch directory is watched
+        (a status file wakes the job at once), else after ``watch_interval``; ``None`` once the run ended."""
+        if self._closed.is_set():
+            return None
+        code = tmux.read_status(running.status_file)
+        if code is None and self.monotonic() - running.checked >= self.tmux_check:
+            running.checked = self.monotonic()
+            if not self._pane_alive(tmux.session_name(session_id)):
+                code = tmux.read_status(running.status_file)
+                code = -1 if code is None else code
+        if code is None:
+            assert self._watcher is not None
+            watched = self._watcher.watching(running)
+            return max(self.tmux_check, self.watch_interval) if watched else self.watch_interval
+        # The end in a thread of its own: stopping the unit, the capture's last read and scan take seconds, and the
+        # watchers of the other sessions must not wait for them.
+        ending = threading.Thread(
+            target=self._ended,
+            args=(session_id, running, code, self.monotonic() - running.started),
+            name="agent-guest-session-end",
+            daemon=True,
+        )
+        with self._lock:
+            self._ending = [thread for thread in self._ending if thread.is_alive()]
+            self._ending.append(ending)
+        ending.start()
+        return None
+
+    def _pane_alive(self, name: str) -> bool:
+        """Whether the tmux session ``name`` is still there. One ``list-sessions`` answers for every running agent for
+        half of ``tmux_check`` (one tmux call instead of one per session); a name it does not list - or a listing that
+        failed - is asked once more on its own (``has-session``), so only tmux itself decides that a pane is gone."""
+        now = self.monotonic()
+        # reused for half a check at most: a pane that ends without a status file is seen within 1.5 checks
+        if now - self._listed_at >= self.tmux_check / 2:
+            self._listed, self._listed_at = self.tmux.list_sessions(), now
+        listed = self._listed
+        return (listed is not None and name in listed) or self.tmux.has_session(name)
 
     def _ended(self, session_id: str, running: _Running, code: int, elapsed: float) -> None:
         failed = False
@@ -993,10 +1076,23 @@ class SessionManager:
             self.context.journal.insert(db, "session.state", {"state": state, "at": self._at()}, session.id)
 
     def _mark_stopped(self, session_id: str) -> None:
+        """Record the end of the session in its meta file; a full disk that refuses it leaves the end in memory
+        (``end_time``), so the cleanup still finds the session (ADR-539)."""
         meta = self._meta(session_id)
         if meta:
-            meta["stopped_at"] = self.context.journal.clock.now()
-            self._write_meta(session_id, meta)
+            now = self.context.journal.clock.now()
+            meta["stopped_at"] = now
+            try:
+                self._write_meta(session_id, meta)
+            except OSError:
+                self._stopped[session_id] = now
+                sys.stderr.write("agent-guest-control: end of a session not recorded\n")
+
+    def end_time(self, session_id: str, meta: Mapping[str, Any]) -> float | None:
+        """When the session ended: its meta file's ``stopped_at``, else what ``_mark_stopped`` or the cleanup kept in
+        memory, None when unknown."""
+        found = meta.get("stopped_at")
+        return found if isinstance(found, int | float) else self._stopped.get(session_id)
 
     # -- restart of the control process ---------------------------------------------------------------
 
@@ -1082,37 +1178,130 @@ class SessionManager:
         started = started_at if isinstance(started_at, int | float) and elapsed else None
         running = _Running(status_file=status_file, started=self.monotonic() - elapsed, started_at=started)
         self._running[session.id] = running
-        running.thread = threading.Thread(
-            target=self._watch, args=(session.id, running), name="agent-guest-session", daemon=True
-        )
-        running.thread.start()
+        self._start_watch(session.id, running)
 
     # -- retention --------------------------------------------------------------------------------------
 
+    def saved(self, session_id: str, began: float) -> None:
+        """An export of the session that began at ``began`` was handed out to its last byte, or found nothing to save
+        (``control_routes/context.py``). When the session had ended (``stopped``/``failed``) before it began, the host
+        holds its final state and its directories may leave the guest (``cleanup``, ADR-539). Kept in memory and in
+        the meta file; a meta file the full disk refuses is written again by a later export."""
+        with self._lock:
+            session = self.context.state.session(session_id)
+            meta = self._meta(session_id)
+            stopped_at = self.end_time(session_id, meta)
+            if session is None or session.state not in FINAL_STATES or stopped_at is None:
+                return
+            if began < stopped_at:
+                return
+            now = self.context.journal.clock.now()
+            self._saved[session_id] = now
+            meta["saved_at"] = now
+            try:
+                self._write_meta(session_id, meta)
+            except OSError:
+                sys.stderr.write("agent-guest-control: saved state of a session not recorded\n")
+
+    def released_at(self, session_id: str, meta: Mapping[str, Any], stopped_at: float) -> float | None:
+        """Since when nothing on the guest is needed any more of an ended session (ADR-539), None while something is:
+
+        * a subagent (``depth`` > 0) at its end - a child never gets a context checkpoint (ADR-072), nothing reads its
+          sandbox after its end, and its results reached the host through the journal while it ran;
+        * any other session once an export after its end was handed out (``saved``): the host's final checkpoint;
+        * else never - a main session without that export (the runner's final checkpoint is still due, or the session
+          is the main orchestrator's, which has none, 05-runner.md section 17.6) stays until ``RETENTION_SECONDS``."""
+        identity = meta.get("identity")
+        depth = identity.get("depth") if isinstance(identity, dict) else None
+        if type(depth) is int and depth > 0:
+            return stopped_at
+        found = self._saved.get(session_id, meta.get("saved_at"))
+        return found if isinstance(found, int | float) else None
+
+    def short_of_disk(self) -> bool:
+        """Whether the file system of the sessions has less than ``DISK_PRESSURE_FREE_FRACTION`` free; an unreadable
+        file system is not short (the rules by age still hold)."""
+        try:
+            free, total = self.disk(self.paths.sessions_root)
+        except OSError:
+            return False
+        return free < total * DISK_PRESSURE_FREE_FRACTION
+
     def cleanup(self) -> list[str]:
-        """Remove directories, harness file and user of sessions that ended (``stopped``/``failed``) 7 days ago, and
-        context stagings that were never used (``contexts.prune``)."""
+        """Remove directories, harness file and user of ended sessions (``stopped``/``failed``; never one that is
+        suspended or runs) and context stagings that were never used (``contexts.prune``), oldest end first (ADR-539):
+
+        * ``SAVED_GRACE_SECONDS`` after the host got its final state (``released_at``);
+        * while the disk is short (``short_of_disk``) already ``PRESSURE_SETTLE_SECONDS`` after that, measured again
+          after every removal and ended once it is not short any more;
+        * ``RETENTION_SECONDS`` after its end in any case.
+
+        A session whose final state the host does not hold stays, also when the disk is short: the runner's placement
+        then keeps new sessions away from the VM (``vm.room``) and the alert names it. An ended session without a known
+        end (its meta file could not take it, or it has none) whose directory is still there counts as ended now; that
+        end is written to its meta file when the disk takes it. A removed session keeps its row in the journal and has
+        neither directory nor meta file: it is not seen again."""
         contexts.prune(self.paths.sessions_root, time.time())
         now = self.context.journal.clock.now()
-        removed = []
+        ended: list[tuple[float, str, Session, float | None]] = []
         for session in self.context.state.sessions():
             if session.state not in FINAL_STATES:
                 continue
             meta = self._meta(session.id)
-            stopped_at = meta.get("stopped_at")
-            if not isinstance(stopped_at, int | float) or now - stopped_at < RETENTION_SECONDS:
-                continue
-            # Ended sessions never change again (a new request for them is state_conflict): no lock needed.
-            shutil.rmtree(self.paths.session_dir(session.id), ignore_errors=True)
-            Path(self.paths.harness_file(session.id)).unlink(missing_ok=True)
-            name = unit.user_name(session.id)
-            if session.uid >= 0 and self.system.user_uid(name) == session.uid and not self.system.remove_user(name):
-                continue  # retried by the next run; the metadata file keeps the end time
-            Path(self._meta_file(session.id)).unlink(missing_ok=True)
-            Path(self._deferred_file(session.id)).unlink(missing_ok=True)
-            toolsready.forget(self.context, session.id)
-            removed.append(session.id)
+            stopped_at = self.end_time(session.id, meta)
+            if stopped_at is None:
+                if not os.path.isdir(self.paths.session_dir(session.id)):
+                    continue  # removed before (its row stays in the journal) or never created: nothing to free
+                meta, stopped_at = self._end_now(session.id, now)
+            ended.append((stopped_at, session.id, session, self.released_at(session.id, meta, stopped_at)))
+        short = self.short_of_disk()
+        removed, kept = [], 0
+        for stopped_at, _, session, released in sorted(ended, key=lambda item: item[:2]):
+            if now - stopped_at < RETENTION_SECONDS:
+                if released is None:
+                    kept += 1
+                    continue
+                if now - released < (PRESSURE_SETTLE_SECONDS if short else SAVED_GRACE_SECONDS):
+                    continue
+            if self._remove(session):
+                removed.append(session.id)
+                short = short and self.short_of_disk()
+        if short:  # what is left is live or not saved on the host: the runner's placement keeps new sessions away
+            sys.stderr.write(
+                f"agent-guest-control: disk short after cleanup: removed={len(removed)} not_saved={kept}\n"
+            )
         return removed
+
+    def _end_now(self, session_id: str, now: float) -> tuple[dict[str, Any], float]:
+        """The meta file and end of an ended session the cleanup found without a known end, read again under the lock:
+        ``_mark_stopped`` (the end) and ``saved`` write the same file under it, so an end written meanwhile is kept, and
+        else ``now`` becomes the end - in memory, and in the meta file when the disk takes it (``saved_at`` kept)."""
+        with self._lock:
+            meta = self._meta(session_id)
+            found = self.end_time(session_id, meta)
+            if found is not None:
+                return meta, found
+            self._stopped[session_id] = now
+            with contextlib.suppress(OSError):
+                self._write_meta(session_id, {**meta, "stopped_at": now})
+            return meta, now
+
+    def _remove(self, session: Session) -> bool:
+        """Remove what is left of the ended ``session``; False when its user could not be removed (retried by the next
+        run; the metadata file keeps the end time)."""
+        # Ended sessions never change again (a new request for them is state_conflict): no lock needed.
+        shutil.rmtree(self.paths.session_dir(session.id), ignore_errors=True)
+        Path(self.paths.harness_file(session.id)).unlink(missing_ok=True)
+        name = unit.user_name(session.id)
+        if session.uid >= 0 and self.system.user_uid(name) == session.uid and not self.system.remove_user(name):
+            return False
+        Path(self._meta_file(session.id)).unlink(missing_ok=True)
+        Path(self._deferred_file(session.id)).unlink(missing_ok=True)
+        toolsready.forget(self.context, session.id)
+        with self._lock:
+            self._saved.pop(session.id, None)
+            self._stopped.pop(session.id, None)
+        return True
 
     def cleanup_loop(self, interval: float = CLEANUP_INTERVAL_SECONDS) -> None:
         while not self._closed.wait(interval):
@@ -1122,10 +1311,14 @@ class SessionManager:
                 traceback.print_exc(file=sys.stderr)
 
     def close(self) -> None:
-        """Stop the watcher and cleanup threads and wait for them (units and tmux sessions keep running)."""
+        """Stop the watchers' and the cleanup thread and wait for them (units and tmux sessions keep running)."""
         self._closed.set()
         with self._lock:
-            threads = [running.thread for running in self._running.values() if running.thread is not None]
+            watcher = self._watcher
+        if watcher is not None:
+            watcher.close()
+        with self._lock:
+            threads = list(self._ending)
         if self._cleanup is not None:
             threads.append(self._cleanup)
         for thread in threads:
@@ -1300,6 +1493,12 @@ def install(context: ControlContext, created: SessionManager) -> SessionManager:
     vars(context)[_MANAGER] = created
     context.on_close(created.close)
     return created
+
+
+def paths_of(context: ControlContext) -> Paths:
+    """The paths of the installed manager, else the golden image's defaults; never creates a manager."""
+    existing = vars(context).get(_MANAGER)
+    return existing.paths if isinstance(existing, SessionManager) else Paths()
 
 
 def manager(context: ControlContext) -> SessionManager:

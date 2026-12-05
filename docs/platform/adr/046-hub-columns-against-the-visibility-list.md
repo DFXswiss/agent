@@ -2,6 +2,9 @@
 
 Status: Accepted (2026-11-22)
 
+- [KONZEPT](../KONZEPT.md): 04 §7; 07 §2.1
+- Deviates from DESIGN.md: no
+
 ## Context
 - `04-crypto.md` section 7 lists exhaustively what the hub sees in plaintext; everything confidential (`00-overview.md`
   section 3) reaches it only as ciphertext (ADR-003). E2E-09 has to show "no deviation from section 7" for the real
@@ -21,6 +24,9 @@ Status: Accepted (2026-11-22)
   - `device.os`, `device.arch`, `device.agent_version`, `device.capacity`, `vm.cpus`, `vm.memory_mib`, `vm.disk_gib`
     → **metrics**: capacity and platform facts of an execution device, the scheduler's input (`03-api.md`
     section 4.6.2) and shown on the device page; no user content.
+  - `device_presence.inbox_drained` → **metrics**: the IDs of the scopes the device's last pull drained, the
+    scheduler's input for inbox catch-up (`03-api.md` section 4.6.2); content type `uuids` (`uuid[]`, no text to
+    check).
   - `session.agent_kind`, `session.agent_version`, `session.estimate_ms`, `vm.golden_version` → **tasks** (session
     state: which agent software runs, the countdown estimate).
   - `org.private`, `org.platform_access`, `org.rotation_pending`, `wg.is_default` → **logs** (projections of the signed

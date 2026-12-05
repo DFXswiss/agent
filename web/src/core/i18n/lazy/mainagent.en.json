@@ -34,7 +34,6 @@
   "agents.later": "Show later agents",
   "agents.earlier": "Show earlier agents",
   "item.identity.automatic": "Automatic",
-  "item.no-attention": "No situation known yet",
   "tree.identity": "acts as",
   "audit.main": "Main agent {agent} on behalf of {person}",
   "audit.main.nobody": "Main agent {agent} (no single person)",

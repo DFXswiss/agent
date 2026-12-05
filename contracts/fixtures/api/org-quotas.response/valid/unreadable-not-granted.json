@@ -16,10 +16,5 @@
   },
   "platform": {
     "available": false
-  },
-  "summary": {
-    "usable": 0,
-    "exhausted": 1,
-    "next_release": null
   }
 }

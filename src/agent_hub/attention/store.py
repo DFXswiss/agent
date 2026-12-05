@@ -15,8 +15,9 @@ input of the derivation calls it at the end of its transaction (`agent_hub.sessi
 3. writes only on a change; `updated_at` grows strictly per row (at least 1 µs past the stored value), so a client
    that keeps the newest record by `updated_at` never drops a later write as stale. `seq` counts the occasions: +1
    when the category changes, or the reason or ref inside `needs_decision` / `blocked`; `since` is the time the task
-   entered its category (a phase change inside `working` changes neither). A new row starts with `seq` 1 and `since`
-   = the task's last state change;
+   entered its category (a phase change inside `working` changes neither) - inside `done` the time it entered its
+   reason, so a task closed after it lay idle counts as finished when it was closed, by a person, the system or its
+   agent (HOT-53, "Finished today"). A new row starts with `seq` 1 and `since` = the task's last state change;
 4. records, for a change, the stream frame `attention` (the `attention_row`, for the readers of the task's workgroup)
    and, when an occasion of `needs_decision` / `blocked` starts, the signal `task.attention` (`task_id`, `org_id`,
    `wg_id`, `owner_id`, `category`, `reason`, `seq`, `task_state`; sent after the commit, the notifications area
@@ -34,6 +35,8 @@ import psycopg
 
 from agent_hub.attention.derive import (
     BLOCKING_CODES,
+    DONE,
+    GITHUB_WAIT,
     OCCASIONS,
     QUESTION_TYPES,
     QUOTA_CHOICE,
@@ -68,8 +71,9 @@ ROW_FIELDS = (
     "updated_at",
     "wait_until",
 )
-QUOTA_REASONS = frozenset({QUOTA_CHOICE[1], QUOTA_WAIT[1]})
-"""The reasons whose rows carry `wait_until` (ADR-081 section 5); every other row leaves the field out."""
+QUOTA_REASONS = frozenset({QUOTA_CHOICE[1], QUOTA_WAIT[1], GITHUB_WAIT[1]})
+"""The reasons whose rows carry `wait_until` (ADR-081 section 5; `github_wait`, HOT-52); every other row leaves the
+field out."""
 ROW_COLUMNS = ", ".join(f"a.{name}" for name in ROW_FIELDS)
 _STORED = (
     "org_id, wg_id, owner_id, category, reason, ref_kind, ref_id, since, seq, subagents_total, subagents_active,"
@@ -125,7 +129,12 @@ _INPUTS = (
     " OR EXISTS (SELECT 1 FROM hub.org_device o"
     " JOIN hub.org_member p ON p.org_id = o.org_id AND p.principal_id = o.device_id AND p.removed_seq IS NULL"
     " JOIN hub.device v ON v.id = o.device_id AND v.state = 'active'"
-    " WHERE o.org_id = t.org_id AND o.unassigned_seq IS NULL))"
+    " WHERE o.org_id = t.org_id AND o.unassigned_seq IS NULL)),"
+    # the person a `todo` task waits for when it is not its owner (ADR-351)
+    " CASE WHEN t.status = 'todo' AND t.assignee_id <> t.owner_id THEN t.assignee_id END,"
+    # a pull request the task opened (a link of a session) that is neither merged nor closed (HOT-53, rule 6)
+    " EXISTS (SELECT 1 FROM hub.pr_link l WHERE l.task_id = t.id AND l.session_id IS NOT NULL AND l.outcome IS NULL),"
+    " s.github_wait_until"
     " FROM hub.task t"
     " LEFT JOIN LATERAL (SELECT id, state, state_reason, wait_until, dfx_choice FROM hub.session"
     " WHERE task_id = t.id AND depth = 0"
@@ -133,7 +142,11 @@ _INPUTS = (
     " CROSS JOIN LATERAL (SELECT COALESCE(bool_or(depth = 0 AND state = 'working'), false) AS main_working,"
     " COALESCE(bool_or(depth > 0 AND state = 'working'), false) AS subagent_working,"
     " count(*) FILTER (WHERE depth > 0) AS subagents_total,"
-    " count(*) FILTER (WHERE depth > 0 AND state NOT IN ('stopped', 'failed')) AS subagents_active"
+    " count(*) FILTER (WHERE depth > 0 AND state NOT IN ('stopped', 'failed')) AS subagents_active,"
+    # the earliest GitHub quota wait of a live session that has not passed (HOT-52; a runner restarted during a wait
+    # never reports its end, and such a passed time must not hide a later wait of another session)
+    " min(github_wait_until) FILTER (WHERE state NOT IN ('stopped', 'failed') AND github_wait_until > %(now)s)"
+    " AS github_wait_until"
     " FROM hub.session WHERE task_id = t.id) s"
     " WHERE t.id = %(task)s"
 )
@@ -165,10 +178,13 @@ def read_inputs(connection: Connection, task_id: UUID | str, now: datetime) -> R
     """The inputs of the derivation of a known task."""
     row = cast(
         tuple[Any, ...],
-        connection.execute(_INPUTS, {"task": task_id, "running": list(RUNNING_OPERATION_STATES)}).fetchone(),
+        connection.execute(
+            _INPUTS, {"task": task_id, "running": list(RUNNING_OPERATION_STATES), "now": now}
+        ).fetchone(),
     )
     state, reason, state_at, main_id, main_state, main_reason, wait_until, dfx_choice, consent, org_id = row[:10]
-    turn, prompt, main_working, subagent_working, total, active, running, device = row[10:]
+    turn, prompt, main_working, subagent_working, total, active, running, device, assigned_to, pulls_open = row[10:20]
+    github_wait = row[20]
     last_turn: tuple[Operation, ...] = ()
     if turn is not None:
         found = connection.execute(
@@ -199,13 +215,19 @@ def read_inputs(connection: Connection, task_id: UUID | str, now: datetime) -> R
         main_dfx_choice=bool(dfx_choice),
         model_consent=bool(consent),
         credit_exhausted=_credit_exhausted(connection, (main_state, main_reason, wait_until, org_id), now),
+        assigned_to=assigned_to,
+        # a time that passed is no wait: a runner restarted during a reported wait never sends its end (review of
+        # HOT-52 stage 3b), and the operation goes on by itself at that time anyway
+        github_wait_until=github_wait if github_wait is not None and github_wait > now else None,
+        pulls_open=bool(pulls_open),
     )
     return Read(inputs, int(total), int(active), state_at)
 
 
 def _lock(connection: Connection, task_id: UUID | str, now: datetime) -> tuple[Stored, bool] | None:
     """The task's attention row held `FOR UPDATE` and whether this call inserted it; None for an unknown task. A
-    captured task without a session gets its record too (`done/idle`: no agent works on it, ADR-107 section 6)."""
+    captured task without a session gets its record too (`done/unstarted`: no agent works on it, ADR-107 section 6,
+    HOT-53)."""
     connection.execute("SELECT pg_advisory_xact_lock(%s)", (AUDIT_LOCK,))
     inserted = connection.execute(
         "INSERT INTO hub.task_attention (task_id, org_id, wg_id, owner_id, category, reason, since, seq,"
@@ -226,6 +248,9 @@ def _next(current: Stored, new: bool, derived: Attention, read: Read, now: datet
         seq, since = 1, read.state_at
     elif derived.category != current.category:
         seq, since = current.seq + 1, now
+    elif derived.category == DONE and derived.reason != current.reason:
+        # `done/idle` becomes `done/closed` (or back): "Finished today" counts the close, by whoever booked it (HOT-53)
+        seq, since = current.seq, now
     elif derived.category in OCCASIONS and (derived.reason, derived.ref_kind, derived.ref_id) != (
         current.reason,
         current.ref_kind,

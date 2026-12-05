@@ -1,6 +1,6 @@
 // The stored credentials (06-web.md section 8.2): kind, version, last change and what may be shown of it (GitHub login,
 // subscription e-mail, mailbox address and host, the API URL and the number of released workgroups of the DFX debug
-// sign-in – never a token, key, password, signature or wallet address), unverifiable records with their
+// sign-in, the KAS login – never a token, key, password, signature or wallet address), unverifiable records with their
 // code, and "Delete" with a confirmation (`DELETE /v1/me/credentials/{kind}`; devices purge their caches).
 import { useState } from 'react';
 import { type CredentialKind, deleteCredential, type Summary } from '../../../../core/credentials/records';
@@ -28,6 +28,10 @@ function useDetail(): (summary: Summary) => string | null {
         return t('credentials.list.dfx_debug', { url: summary.apiUrl, workgroups: String(summary.wgs.length) });
       case 'anthropic_api_key':
         return null;
+      case 'personal_rules':
+        return t('credentials.list.rules', { characters: summary.characters });
+      case 'kas':
+        return t('credentials.list.kas', { login: summary.login });
     }
   };
 }
@@ -81,9 +85,16 @@ export function CredentialList({
   readonly onChanged: () => void;
 }) {
   const { app } = useAppEnv();
-  const { t, locale } = useI18n();
+  const { t, locale, error } = useI18n();
   const reason = useReason();
   const detail = useDetail();
+  // "nicht prüfbar" with the code; for a record whose author is no writer any more the error catalog's text, which
+  // names the repair (ADR-082 §9.14) - deleting it would lose what `credentials rotate --force` re-signs; any other
+  // code keeps the plain instruction
+  const unverifiable = (code: string): string =>
+    code === 'author_not_writer'
+      ? t('credentials.unverifiable.why', { code, why: `${error(code).body} ${error(code).action}` })
+      : t('credentials.list.unverifiable', { code });
   const [deleting, setDeleting] = useState<CredentialKind | null>(null);
   const [busy, setBusy] = useState(false);
   const [failure, setFailure] = useState<string | null>(null);
@@ -127,7 +138,7 @@ export function CredentialList({
                     className="text-sm text-red-800"
                     data-testid={`credentials.item.${entry.kind}.code`}
                   >
-                    {t('credentials.list.unverifiable', { code: String(entry.code) })}
+                    {unverifiable(String(entry.code))}
                   </span>
                 )}
                 <span className="text-sm text-gray-600" data-testid={`credentials.item.${entry.kind}.version`}>

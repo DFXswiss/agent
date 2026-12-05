@@ -2,9 +2,11 @@
 4.10; twins of `web/src/core/credentials/records.ts`, `credentials/login.ts` and `github/connection.ts`).
 
 - `credentials list`: `GET /v1/me/credentials`, every record opened and checked like the web (owner the user, kind
-  as listed, author the user or a device the verified logs entitle to the user's `CK`, signature, `CK` of the record's
-  epoch, body exactly as `contracts/credentials/<kind>.json` allows); only the non-secret summary is printed, never a
-  token, key or password. A record that fails is `unverifiable` with its code.
+  as listed, author the user, the actor or a device the verified logs entitle to the user's `CK`, signature, `CK` of
+  the record's epoch, body exactly as `contracts/credentials/<kind>.json` allows); only the non-secret summary is
+  printed, never a token, key or password. A record that fails is `unverifiable` with its code; one an agent of the
+  user wrote last that its successor replaced (`author_not_writer`, `resign.Resigner.hint`) names as `next` the
+  rotation of `CK`, which re-signs it (ADR-082 sections 9.5 and 9.14).
 - `credentials set-mailbox`: the mailbox of the login automation; the password comes from stdin; the name, purpose
   and release of the stored primary mailbox stay (ADR-099).
 - `credentials set-dfx-debug`: the debug sign-in of the DFX API (ADR-110): the signature from stdin (never on the
@@ -61,11 +63,13 @@ from agent_platform.credentials import (
     revocable,
     valid_body,
     valid_dfx_debug,
+    valid_kas,
     valid_mailbox,
 )
 from agent_platform.devicereq import choose_device, finish, resume, show_in_browser, submit, wait
 from agent_platform.errors import PlatformError
 from agent_platform.eventio import rows_of, uuid_argument
+from agent_platform.resign import Resigner
 from agent_runner.crypto.credential import open_credential, verify_credential
 from agent_runner.crypto.encoding import parse_json
 from agent_runner.crypto.errors import CryptoError
@@ -77,7 +81,7 @@ GH_HOST = "github.com"
 GH_TIMEOUT_S = 30
 
 
-def summary(kind: str, body: dict[str, Any]) -> dict[str, Any]:
+def summary(kind: str, body: dict[str, Any]) -> dict[str, Any]:  # noqa: PLR0911 - one return per kind
     """What of a checked body may be shown: never a token, key or password."""
     if kind == "github":
         return {
@@ -94,6 +98,11 @@ def summary(kind: str, body: dict[str, Any]) -> dict[str, Any]:
         return {"email": body["email"], "host": body["imap_host"]}
     if kind == "dfx_debug":
         return {"api_url": body["api_url"], "wgs": list(body.get("use", {"wgs": []})["wgs"])}
+    if kind == "personal_rules":
+        # the text itself: `agent-platform rules show` (ADR-344)
+        return {"characters": len(body["text"])}
+    if kind == "kas":
+        return {"login": body["login"]}
     return {}
 
 
@@ -106,8 +115,10 @@ class Unverifiable(Exception):
 
 
 def _author_key(account: Account, author: object) -> bytes:
-    if isinstance(author, str) and (author in (account.user_id, account.actor) or author in account.former_agents()):
-        return account.author_key(author)
+    """The reader's rule of ADR-082 section 9.5, as the web client's `authorKey`: the user, the actor (the active agent)
+    or an entitled device; a record of a replaced agent is re-signed by the rotation of `CK` (`credkey`)."""
+    if isinstance(author, str) and author in (account.user_id, account.actor):
+        return account.key_of(author)
     found = devicereq.device_keys(account, author) if isinstance(author, str) else None
     if found is None:
         raise Unverifiable("author_not_writer")
@@ -145,6 +156,7 @@ def fetch_record(account: Account, kind: str) -> object:
 
 def credentials_list(account: Account) -> dict[str, Any]:
     entries = []
+    resigner = Resigner(account)  # reads the logs only for a record a former author wrote
     for item in rows_of(account.call("GET", "/v1/me/credentials"), "credentials"):
         kind = item.get("kind")
         if kind not in KINDS:
@@ -156,7 +168,9 @@ def credentials_list(account: Account) -> dict[str, Any]:
         try:
             entries.append({**listed, "status": "verified", **open_record(account, str(kind), record)})
         except Unverifiable as error:
-            entries.append({**listed, "status": "unverifiable", "code": error.code})
+            # the rotation of `CK` as `next` only when a replaced agent of the user wrote it (ADR-082 section 9.14)
+            hint = resigner.hint(record) if error.code == "author_not_writer" else {}
+            entries.append({**listed, "status": "unverifiable", "code": error.code, **hint})
     entries.sort(key=lambda entry: KINDS.index(entry["kind"]))
     return {"credentials": entries}
 
@@ -191,6 +205,20 @@ def set_mailbox(account: Account, args: Any, password: str) -> dict[str, Any]:
     if not valid_mailbox(body):
         raise PlatformError("invalid_argument")
     return {**put_record(account, "mailbox", body, keep_release), "kind": "mailbox"}
+
+
+def set_kas(account: Account, args: Any, password: str) -> dict[str, Any]:
+    """`credentials set-kas`: the login of the KAS account at the mail provider that holds the subscriptions'
+    mailboxes (`subscriptions mailbox --from-kas`). The password comes from standard input only, like the password of
+    `set-mailbox`; it is never printed."""
+    body = {"login": args.login.strip(), "password": password.removesuffix("\n")}
+    if not valid_kas(body):
+        body.clear()
+        raise PlatformError("invalid_argument", reason="kas")
+    result = put_record(account, "kas", body)
+    login = body["login"]
+    body.clear()
+    return {**result, "kind": "kas", "login": login}
 
 
 DFX_DEBUG = "dfx_debug"
@@ -271,7 +299,9 @@ def github_status(account: Account) -> dict[str, Any]:
     try:
         return {"status": "connected", **open_record(account, "github", record)}
     except Unverifiable as error:
-        return {"status": "unverifiable", "code": error.code}
+        # the rotation of `CK` as `next` only when a replaced agent of the user wrote it (ADR-082 section 9.14)
+        hint = Resigner(account).hint(record) if error.code == "author_not_writer" else {}
+        return {"status": "unverifiable", "code": error.code, **hint}
 
 
 def token_input(text: str) -> str:
@@ -389,6 +419,10 @@ def _mailbox_command(account: Account, args: Any, context: Context) -> dict[str,
     return set_mailbox(account, args, context.read_stdin())
 
 
+def _kas_command(account: Account, args: Any, context: Context) -> dict[str, Any]:
+    return set_kas(account, args, context.read_stdin())
+
+
 def _dfx_debug_command(account: Account, args: Any, context: Context) -> dict[str, Any]:
     return set_dfx_debug(account, args, context.read_stdin())
 
@@ -448,6 +482,17 @@ def register(tree: Tree) -> None:
     sub.add_argument("--imap-port", type=int, default=993)
     sub.add_argument("--imap-user", required=True)
     sub.add_argument("--email", required=True)
+    sub = tree.command(
+        group,
+        "set-kas",
+        _kas_command,
+        "store the login of the KAS account that holds the subscriptions' mailboxes (password on stdin)",
+        writes=True,
+        example="printf '%s' \"$KAS_PASSWORD\" | agent-platform credentials set-kas --login w0000000",
+        words="kas all-inkl technische verwaltung postfächer mailanbieter zugang mail provider hosting login",
+        then="agent-platform subscriptions mailbox --from-kas --all-missing --dry-run",
+    )
+    sub.add_argument("--login", required=True, help="the KAS login of the account (not its password)")
     sub = tree.command(
         group,
         "set-dfx-debug",

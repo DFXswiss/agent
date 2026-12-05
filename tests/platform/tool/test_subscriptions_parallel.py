@@ -323,6 +323,9 @@ def test_mailbox_sets_clears_and_checks_the_own_mailbox(tool: Tool, hub: HubFake
     checked = tool.run("subscriptions", "mailbox", "--id", record_id, "--check", "--wait", "5")[1]
     assert (checked["step"], checked["valid"], checked["device_id"]) == ("done", True, device)
     assert opened(hub, checked["request_id"]) == {"subscription_id": record_id}
+    code, ported = tool.run(*argv, "--mailbox-port", "143", stdin=PASSWORD)
+    assert code == 0, ported
+    assert stored(hub, account, record_id)["mailbox"] == {**BOX, "imap_port": 143}
     cleared = tool.run("subscriptions", "mailbox", "--id", record_id, "--clear")[1]
     assert cleared["mailbox"] is None
     assert "mailbox" not in stored(hub, account, record_id)

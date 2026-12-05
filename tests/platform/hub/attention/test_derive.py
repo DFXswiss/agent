@@ -80,6 +80,8 @@ def test_every_outcome_of_every_table_is_a_listed_reason_of_its_category() -> No
         (_inputs("failed", main_reason="guest_unreachable"), Attention("blocked", "guest_error", "session", MAIN)),
         (_inputs("failed", main_reason="sandbox_failed"), Attention("blocked", "guest_error", "session", MAIN)),
         (_inputs("failed", main_reason="capacity_exhausted"), Attention("blocked", "no_capacity", "session", MAIN)),
+        # HOT-34: the workgroup's VM was set aside and no replacement could be made - said as it is
+        (_inputs("failed", main_reason="vm_set_aside"), Attention("blocked", "vm_set_aside", "session", MAIN)),
         (_inputs("failed", main_reason="agent_exited"), Attention("blocked", "session_failed", "session", MAIN)),
         (_inputs("failed", main_reason="oom"), Attention("blocked", "session_failed", "session", MAIN)),
         # the task's reason stands in for a missing main reason; no main session: no ref
@@ -248,7 +250,7 @@ def test_a_main_session_waiting_for_model_quota() -> None:
     until = datetime(2026, 11, 21, 14, 5, tzinfo=UTC)
     waiting = {"main_state": "suspended", "main_reason": "model_quota_exhausted", "main_wait_until": until}
     choice = Attention("needs_decision", "quota_choice", "session", MAIN, until)
-    wait = Attention("working", "quota_wait", wait_until=until)
+    wait = Attention("blocked", "quota_wait", "session", MAIN, until)
     assert derive.derive(_inputs("idle", main_dfx_choice=True, **waiting)) == choice
     assert derive.derive(_inputs("idle", main_dfx_choice=True, model_consent=True, **waiting)) == wait
     assert derive.derive(_inputs("idle", main_dfx_choice=True, credit_exhausted=True, **waiting)) == wait
@@ -269,3 +271,20 @@ def test_a_main_session_waiting_for_model_quota() -> None:
     )
     for category, reason in (derive.QUOTA_CHOICE, derive.QUOTA_WAIT):
         assert reason in derive.CATEGORIES[category][1]
+
+
+def test_an_operation_waiting_for_the_github_quota() -> None:
+    """HOT-52: an operation of a live session waits for the GitHub account's quota and goes on by itself - "In
+    progress" with the time; a question of the last turn and the model-quota wait come first."""
+    until = datetime(2026, 12, 2, 0, 34, 37, tzinfo=UTC)
+    wait = Attention("working", "github_wait", None, None, until)
+    assert derive.derive(_inputs("working", main_state="working", github_wait_until=until)) == wait
+    assert derive.derive(_inputs("idle", main_state="idle", github_wait_until=until)) == wait
+    model = datetime(2026, 12, 2, 2, 0, tzinfo=UTC)
+    assert derive.derive(_inputs("working", main_state="working", main_wait_until=model, github_wait_until=until)) == (
+        Attention("blocked", "quota_wait", "session", MAIN, model)
+    )
+    assert derive.derive(_inputs("closed", github_wait_until=until)) == Attention("done", "closed")
+    assert derive.derive(_inputs("scheduling", main_id=None, github_wait_until=until)).reason != "github_wait"
+    assert derive.GITHUB_WAIT[1] in derive.CATEGORIES[derive.GITHUB_WAIT[0]][1]
+    assert derive.overview_of(*derive.GITHUB_WAIT) == derive.OVERVIEW_WORKING

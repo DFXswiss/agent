@@ -81,7 +81,10 @@ describe('queue of the task', () => {
     prompts = [
       queued('e1', t.me.id),
       queued('e2', t.me.id, { via_agent: true, state: 'waiting_for_device', scope_seq: 4 }),
-      queued('e3', BOB, { scope_seq: 5 }),
+      queued('e3', BOB, {
+        scope_seq: 5,
+        undelivered: { since: '2026-11-24T10:10:00.000Z', reason: 'session_paused' },
+      }),
       queued('e4', CAROL, { via_agent: true, state: 'withdrawing', scope_seq: 6 }),
       queued('e5', BOB, { via_agent: true, scope_seq: 7 }),
       queued('e6', t.me.id, { state: 'withdrawing', scope_seq: 8 }),
@@ -112,6 +115,18 @@ describe('queue of the task', () => {
     expect(items[1]).toHaveAttribute('data-author', t.me.id);
     expect(within(items[1]!).getByTestId('chat.queue.state')).toHaveTextContent('Waiting for the device');
     expect(within(items[3]!).getByTestId('chat.queue.state')).toHaveTextContent('Being withdrawn');
+    // an instruction past the hub's period says that it has not reached the AI, and why
+    expect(items.map((item) => within(item).queryByTestId('chat.queue.undelivered') !== null)).toEqual([
+      false,
+      false,
+      true,
+      false,
+      false,
+      false,
+    ]);
+    const late = within(items[2]!).getByTestId('chat.queue.undelivered');
+    expect(late).toHaveAttribute('data-reason', 'session_paused');
+    expect(late).toHaveTextContent('the session is paused and has not been resumed');
     // only one's own prompts that are not being withdrawn can be withdrawn
     expect(items.map((item) => within(item).queryByTestId('chat.queue.withdraw') !== null)).toEqual([
       true,

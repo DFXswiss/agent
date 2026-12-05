@@ -2,6 +2,10 @@
 
 Status: Accepted (2026-11-24)
 
+- [KONZEPT](../KONZEPT.md): [§1](../KONZEPT.md#k-1), [§3](../KONZEPT.md#k-3), [Idee 35](../KONZEPT.md#k-idee-35)
+- Deviates from DESIGN.md: no
+- Summary: An own Mac becomes an execution device without a terminal: one signed, versioned runner package, one system dialog for the agent way and for a download, removal and updates with a way back without a terminal
+
 ## Context
 - The concept lets users connect their own hardware, for example a Mac Studio
   ([§3 point 3](../KONZEPT.md#k-3-b3)), coupled with an invitation code and authenticated by a device key without SSH

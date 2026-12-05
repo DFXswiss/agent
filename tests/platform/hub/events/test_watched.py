@@ -13,18 +13,18 @@ from agent_hub.stream.publish import Audience, MemoryPublisher
 from tests.platform.hub.events.support import Scene
 
 
-def test_the_list_names_terminal_output_and_browser_actions() -> None:
-    assert [(item.kind, item.frame, item.param, item.replay) for item in watched.WATCHED] == [
-        ("session.terminal", "terminal", "terminal", True),
-        ("browser.action", "browser_action", "browser", False),
+def test_the_list_names_browser_actions_only() -> None:
+    """E-46: the terminal recording is no watched kind (and no kind at all) any more."""
+    assert [(item.kind, item.frame, item.param) for item in watched.WATCHED] == [
+        ("browser.action", "browser_action", "browser"),
     ]
-    assert {"session.terminal", "browser.action"} == watched.KINDS
-    assert {"terminal", "browser_action"} == watched.FRAMES
-    assert watched.PARAMS == ("terminal", "browser")
+    assert {"browser.action"} == watched.KINDS
+    assert {"browser_action"} == watched.FRAMES
+    assert watched.PARAMS == ("browser",)
     assert watched.frame_of("browser.action") == "browser_action"
-    assert watched.frame_of("session.terminal") == "terminal"
     assert watched.frame_of("browser.state") == "event"
     assert {rule.kind for rule in KIND_RULES} >= watched.KINDS
+    assert "session.terminal" not in {rule.kind for rule in KIND_RULES}
 
 
 def test_device_pulls_never_return_a_watched_kind() -> None:
@@ -40,19 +40,14 @@ def _seqs(response: Any) -> list[int]:
 
 def test_a_watched_kind_is_read_only_when_listed(scene: Scene) -> None:
     _task, session = scene.start_session()
-    action, terminal, state = scene.append(
+    action, state = scene.append(
         scene.device,
         scene.session_event(scene.device, session, "browser.action"),
-        scene.session_event(scene.device, session, "session.terminal"),
         scene.session_event(scene.device, session, "browser.state"),
     )
     after = str(action.scope_seq - 1)
     assert _seqs(scene.read(scene.reader, after=after)) == [state.scope_seq]
     assert _seqs(scene.read(scene.reader, after=after, kinds="browser.action")) == [action.scope_seq]
-    assert _seqs(scene.read(scene.reader, after=after, kinds="session.terminal,browser.action")) == [
-        action.scope_seq,
-        terminal.scope_seq,
-    ]
 
 
 def test_the_announcement_follows_the_list(

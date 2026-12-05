@@ -12,6 +12,8 @@ export interface NavEntry extends Ordered {
   readonly to: string;
   /** Message key `<area>.<key>` of the label. */
   readonly labelKey: string;
+  /** Marked as the current page also on the pages below its path (`/subscriptions/usage`), not only on its own. */
+  readonly nested?: boolean;
   /** Hides the entry while true (e.g. signed out, or the hub lacks the area). */
   readonly hidden?: (state: StoreState) => boolean;
   /** A count shown as a badge ("99+" above 99); none at 0. */

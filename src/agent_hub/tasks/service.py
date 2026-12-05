@@ -16,9 +16,10 @@ After the commit: the event announcement, the hint `session.start`, the `task`/`
 Idempotency over `task_id`: the same request again (same workgroup, owner, GitHub identity, byte-identical events and,
 when the request names one, the same stored `placement`; without one the stored workgroup default is not compared)
 answers the current state of the task with `replayed: true`; anything else under a known `task_id` is
-`409 id_conflict`. An optional `github_identity` (ADR-078 section 3) must be usable by the caller (`403
-identity_forbidden`, `agent_hub.github.identities`) and passes the feature gate of the org (`409 peer_outdated`); it
-is stored as `task.github_identity`.
+`409 id_conflict`. An optional `github_identity` (ADR-078 section 3) must be usable by the caller for a task of the
+workgroup - an own record, or a company record of the workgroup's organization enabled for the workgroup and never in a
+private organization (ADR-113; `403 identity_forbidden`, `agent_hub.github.identities`) - and passes the feature gate
+of the org (`409 peer_outdated`); it is stored as `task.github_identity`.
 
 **`add_prompt`** (`POST /v1/tasks/{task}/prompts`, `task:write`): the `prompt` event (of the task, in its workgroup) is
 stored, then the task is locked. Follow-ups of one task are serialised before anything else (a per-task advisory lock,
@@ -50,10 +51,12 @@ from uuid import UUID
 import psycopg
 from psycopg.types.json import Jsonb
 
+from agent_hub.agents import hosted
 from agent_hub.analysis import request as analysis_request
 from agent_hub.attention import store as attention_store
 from agent_hub.audit.chain import ACTING_AGENT
 from agent_hub.audit.recorder import unchanged
+from agent_hub.auth.keys import Principal
 from agent_hub.crypto.errors import CryptoError
 from agent_hub.crypto.ids import uuid7
 from agent_hub.errors import HubError
@@ -62,12 +65,14 @@ from agent_hub.events.store import StoredEvent, append_events, hub_error, stored
 from agent_hub.github import identities
 from agent_hub.http.context import HubContext
 from agent_hub.log.events import check_replay
+from agent_hub.modes.choice import choose
 from agent_hub.notifications import rules
 from agent_hub.orgs import rights
 from agent_hub.placement import service as placement
+from agent_hub.profiles.model import BUILTIN, ORCHESTRATOR
 from agent_hub.scheduler import load
 from agent_hub.scheduler.core import CATEGORIES, WAITING_FOR_DEVICE, Decision, NoPlacement
-from agent_hub.sessions import prompts, rows
+from agent_hub.sessions import prompts, recovery, rows
 from agent_hub.sessions.derive import ENDING, FINAL, IDLE, SCHEDULING, STOPPED, STOPPING
 from agent_hub.sessions.effects import Effects
 from agent_hub.sessions.lifecycle import create_main_session
@@ -151,6 +156,10 @@ class Given:
     """The analysis fields the request named (scope, and `since`/`until` when given; ADR-097 section 1): a repetition
     names the same values (an omitted time is not compared, its default moves with the hub's time)."""
     ticket: Ticket = field(default_factory=Ticket)
+    orchestrator: bool = False
+    """The request named `orchestrator: true` (ADR-320): a repetition names it too."""
+    start: bool = False
+    """The request named `start: true` (KONZEPT E-56): the task it repeats has its main session."""
 
 
 def _replayed_create(
@@ -179,6 +188,8 @@ def _replayed_create(
         raise HubError("id_conflict")
     if given.requested is not None and (found[3], found[4]) != given.requested:
         raise HubError("id_conflict")
+    if hosted.is_hosted_task(connection, task_id) != given.orchestrator:
+        raise HubError("id_conflict")
     results = []
     for event in events:
         stored = stored_event(connection, str(event["header"]["id"]))
@@ -190,12 +201,94 @@ def _replayed_create(
             raise hub_error(error) from None
         results.append({"id": event["header"]["id"], "scope_id": stored[1], "scope_seq": stored[2], "replayed": True})
     first = _first_main(connection, task_id)
+    if given.start and first is None:
+        raise HubError("id_conflict")  # a captured task repeated with `start`: its answer would name no session
     return {
         "task": rows.task_json(connection, task_id),
         "session": None if first is None else _session_answer(connection, first),
         "events": results,
         "replayed": True,
     }
+
+
+def _choose_modes(
+    context: HubContext,
+    connection: Connection,
+    *,
+    principal: Principal | None,
+    user: UUID,
+    task: TaskRow,
+    modes: Sequence[str],
+    effects: Effects,
+) -> None:
+    """The working modes chosen with a new task: only what the person names, nothing by default (ADR-098 section 2);
+    a captured task keeps them for its first start (ADR-107)."""
+    if modes:
+        choose(
+            context,
+            connection,
+            principal=cast(Principal, principal),
+            user=user,
+            task=task,
+            names=modes,
+            effects=effects,
+        )
+
+
+@dataclass(frozen=True)
+class NewTask:
+    """What decides the profile snapshot of a new task (`_profile_snapshot`)."""
+
+    user: UUID
+    task_id: UUID
+    wg_id: UUID
+    now: datetime
+    captured: bool
+
+
+def _profile_snapshot(
+    connection: Connection, new: NewTask, checked: analysis_request.Analysis | None, *, orchestrator: bool
+) -> Jsonb | None:
+    """The task's profile snapshot at its creation: an analysis's (ADR-097); for the user's hosted orchestrator
+    (ADR-320) the built-in `orchestrator`, after its checks (never captured or an analysis, `400 request_invalid`; only
+    in the user's private organization and one per user, `hosted.check_new`) and with its row (`hosted.mark`, checked
+    against the task at the commit); else none."""
+    if orchestrator:
+        if new.captured or checked is not None:
+            raise HubError("request_invalid", detail={"pointers": ["/orchestrator"]})
+        hosted.check_new(connection, new.user, new.wg_id)
+        hosted.mark(connection, new.user, new.task_id, new.now)
+        return Jsonb(BUILTIN[ORCHESTRATOR].as_json())
+    return None if checked is None else Jsonb(checked.profile().as_json())
+
+
+def _create_detail(checked: analysis_request.Analysis | None, *, captured: bool, orchestrator: bool) -> dict[str, Any]:
+    """The detail of the audit `task.create`: the origin, the user's hosted orchestrator (ADR-320), an analysis's
+    scope, a captured task (ADR-107)."""
+    detail: dict[str, Any] = {"origin": "browser", **({"orchestrator": True} if orchestrator else {})}
+    if checked is not None:
+        detail["analysis"] = checked.scope
+    if captured:
+        detail["captured"] = True
+    return detail
+
+
+def _placed(
+    context: HubContext,
+    connection: Connection,
+    *,
+    user: UUID,
+    wg_id: UUID,
+    requested: tuple[UUID, str | None] | None,
+    now: datetime,
+    captured: bool,
+) -> tuple[Any, Decision | None]:
+    """The stored placement of a new task and the decision for its main session; a captured task has none
+    (ADR-107)."""
+    pin = placement.for_new_task(connection, wg_id, requested)
+    if captured:
+        return pin, None
+    return pin, load.decide(connection, wg_id, now, context.config.device_online_seconds, pin=pin, owner=user)
 
 
 def create_task(
@@ -209,12 +302,22 @@ def create_task(
     github_identity: UUID | None = None,
     author: str | None = None,
     analysis: Mapping[str, Any] | None = None,
+    modes: Sequence[str] = (),
+    principal: Principal | None = None,
     ticket: Ticket | None = None,
+    orchestrator: bool = False,
+    start: bool = False,
 ) -> Outcome:
     """`POST /v1/tasks` (module docstring); `requested` is the chosen device and VM of the request, `author` the
     author of the events (the user's own-identity agent, ADR-082; default the user), `analysis` the request's
-    analysis (ADR-097), `ticket` its ticket fields (ADR-107). `events` holds the `task.meta` and the `prompt`, or
-    only the `task.meta` of a captured task: no session, no scheduler decision, state `idle`, status `todo`."""
+    analysis (ADR-097), `modes` the working modes the creating person chooses and `principal` the request's principal
+    (ADR-098 section 3, `agent_hub.modes.choice`), `ticket` its ticket fields (ADR-107), `orchestrator` the user's
+    hosted orchestrator (ADR-320: only in the user's private organization, one per user, with the built-in profile
+    `orchestrator`; never captured or an analysis). `events` holds the `task.meta` and the `prompt`, or only the
+    `task.meta` of a captured task: no session, no scheduler decision, state `idle`, status `todo`. `start` (KONZEPT
+    E-56, ADR-544: the window of the agent tool) takes only the `task.meta` and starts the main session all the same,
+    without a first prompt: Claude Code waits in its terminal for the person, who attaches to it and types (never with
+    an analysis or for the hosted orchestrator, `400 request_invalid` at `/start`)."""
     now = context.clock()
     fields_given = ticket or Ticket()
     given = Given(
@@ -222,9 +325,13 @@ def create_task(
         requested=requested,
         analysis=None if analysis is None else dict(analysis),
         ticket=fields_given,
+        orchestrator=orchestrator,
+        start=start,
     )
     actor = Actor("user", user)
-    captured = len(events) == 1
+    if start and (len(events) != 1 or analysis is not None or orchestrator):
+        raise HubError("request_invalid", detail={"pointers": ["/start"]})
+    captured = len(events) == 1 and not start
     if captured and analysis is not None:
         raise HubError("request_invalid", detail={"pointers": ["/analysis"]})
     with context.pool.connection() as connection, connection.transaction():
@@ -237,9 +344,8 @@ def create_task(
         # checked against the hub's time only for a new task: a late retry still gets the stored answer
         checked = None if analysis is None else analysis_request.parse(analysis, now)
         if github_identity is not None:
-            identities.require_usable(connection, github_identity, user)
-            identities.require_feature(
-                connection, cast(UUID, rights.wg_org(connection, wg_id)), context.config.platform_root_key
+            identities.require_choice(
+                connection, github_identity, user, wg_id=wg_id, root_key=context.config.platform_root_key
             )
         if checked is not None:
             analysis_request.require_features(
@@ -248,11 +354,8 @@ def create_task(
         org_id = cast(UUID, rights.wg_org(connection, wg_id))
         fields.check_assignee(connection, org_id, fields_given.assignee_id, "/assignee_id")
         fields.check_topic(connection, org_id, fields_given.topic_id, "/topic_id")
-        pin = placement.for_new_task(connection, wg_id, requested)
-        decision = (
-            None
-            if captured
-            else load.decide(connection, wg_id, now, context.config.device_online_seconds, pin=pin, owner=user)
+        pin, decision = _placed(
+            context, connection, user=user, wg_id=wg_id, requested=requested, now=now, captured=captured
         )
         stored = append_events(
             connection, list(events), author or str(user), now=now, root_key=context.config.platform_root_key
@@ -278,7 +381,9 @@ def create_task(
                 now,
                 github_identity,
                 None if checked is None else Jsonb(checked.stored()),
-                None if checked is None else Jsonb(checked.profile().as_json()),
+                _profile_snapshot(
+                    connection, NewTask(user, task_id, wg_id, now, captured), checked, orchestrator=orchestrator
+                ),
                 fields.TODO if captured else fields.IN_PROGRESS,
                 *fields_given.stored(),
             ),
@@ -291,13 +396,12 @@ def create_task(
         )
         placement.store_for_new_task(connection, task_id, pin)
         task = TaskRow(task_id, org_id, wg_id, user, state, None)
-        detail: dict[str, Any] = {"origin": "browser"}
-        if checked is not None:
-            detail["analysis"] = checked.scope
-        if captured:
-            detail["captured"] = True
+        detail = _create_detail(checked, captured=captured, orchestrator=orchestrator)
         audit(connection, actor, "task.create", task, now, detail=detail)
         outcome = Outcome(body={}, stored=stored)
+        _choose_modes(
+            context, connection, principal=principal, user=user, task=task, modes=modes, effects=outcome.effects
+        )
         if decision is None:
             # a captured task's attention record: `done/idle`, no agent works on it (ADR-107 section 6, ADR-108)
             attention_store.refresh(connection, task_id, now, outcome.effects)
@@ -310,7 +414,14 @@ def create_task(
             return outcome
         session_id = new_session_id(now)
         create_main_session(
-            connection, task, session_id, decision, now, actor=actor, effects=outcome.effects, triggered_by=user
+            connection,
+            task,
+            session_id,
+            decision,
+            now,
+            actor=actor,
+            effects=outcome.effects,
+            triggered_by=user,
         )
         outcome.body = {
             "task": rows.task_json(connection, task_id),
@@ -432,6 +543,8 @@ def add_prompt(
             session_id = str(main.id)
             if main.device_id is None:  # it waits with the task's scheduling reason
                 waiting = CATEGORIES.get(task.state_reason or "") == WAITING_FOR_DEVICE
+                # a person wrote: the platform's automatic attempt waits no longer for its time (HOT-51)
+                recovery.hurry(connection, main.id)
             else:
                 waiting = not presence.is_online(connection, main.device_id, now, window)
             if main.device_id is not None:
@@ -485,8 +598,11 @@ def close(context: HubContext, user: UUID, task_id: UUID) -> Outcome:
 
 def control(context: HubContext, user: UUID, session_id: UUID, action: str) -> Outcome:
     """`POST /v1/sessions/{session}/control` (`task:write`): the hint `session.control {session_id, action}` to the
-    session's device and the audit row `session.control`. A session that already ended is left alone; a session
-    without a device has no runner to ask: `stop` ends it at once (`stopped`), `interrupt` does nothing."""
+    session's device and the audit row `session.control`. The hint may be lost, so neither action depends on it
+    (`agent_hub.sessions.controls`): a `stop` moves a session with a device to `stopping` at once, which every
+    reconcile of the device carries out, and an `interrupt` of a `working` session stays in the device state while the
+    turn it was sent to lasts. A session that already ended is left alone; a session without a device has no runner to
+    ask: `stop` ends it at once (`stopped`), `interrupt` does nothing."""
     now = context.clock()
     actor = Actor("user", user)
     with context.pool.connection() as connection, connection.transaction():
@@ -498,6 +614,8 @@ def control(context: HubContext, user: UUID, session_id: UUID, action: str) -> O
         outcome = Outcome(body={})
         if session.state not in FINAL:
             if session.device_id is not None:
+                if action == "stop":
+                    hub_transition(connection, task, session, STOPPING, now, actor=actor, effects=outcome.effects)
                 outcome.effects.hint(session.device_id, CONTROL_HINT, {"session_id": str(session_id), "action": action})
             elif action == "stop":
                 hub_transition(connection, task, session, STOPPED, now, actor=actor, effects=outcome.effects)

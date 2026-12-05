@@ -9,14 +9,18 @@ checks `org:member`):
   latest `org_operator_subscriptions`, ADR-079); only then `subscriptions`: the newest snapshot of every active
   platform device that is an active member of the organization (`hub.operator_quota`), ordered by device and name.
   `used_percent` / `resets_at` are those of the subscription's fullest window of the whole subscription
-  (`five_hour`, `seven_day`; per-model windows do not count, ADR-081 section 2); null without one.
+  (`five_hour`, `seven_day`; per-model windows do not count, ADR-081 section 2); null without one. `fable`: for
+  using Fable only (ADR-091 section 3a) the fullest of the 5 hours, the week and the week of Fable - Fable use counts
+  in all three, the week of Fable is a cap inside the week (2026-12-02), so the Fable value is never freer than the
+  general one - and `release`, the time the last of them at 100 % or more resets (`subscription_state` with `fable`;
+  null while none is used up).
 - `platform.available`: an online, active platform device is an active member of the organization, or one of the
   organization's devices holds a live per-device DFX key.
-- `summary`: over the listed subscriptions - the own one (when the caller has any record of it: windows, an
-  unreadable mark or a limit) and the operator's. The own subscription is exhausted while its latest limit has no
-  release time or one in the future, or a window of the whole subscription reads at least 100 % with a reset in the
-  future (`subscription_state`); an operator subscription by its state (`usable` and `exhausted` count, the others
-  not). `next_release` is the earliest future release time of the exhausted ones.
+
+There is no count here (ADR-091 section 3b): it listed only the own subscription and the token files, never the
+further subscriptions the pool uses, and so contradicted the one count of the subscriptions - the provider line of "My
+subscriptions", over every subscription of `GET /v1/me/subscriptions` and the token files of this answer, by the
+states below.
 
 The rule for one subscription is shared with `GET /v1/me/subscriptions` (ADR-091 section 3), which names it for every
 subscription record of the caller (`subscription_usage`, `own_usage`; there always over the windows the record's
@@ -24,7 +28,15 @@ reading shows, for the own subscription those of the newest measuring device wit
 
 - `binding_window(windows, now)`: the window that binds a subscription now - of its whole windows the one with the
   highest use, a window whose reset has passed counting 0 (it is free again), the week on a tie.
-- `subscription_state(windows, now, ...)`: None while it is usable, else its release (above).
+- `subscription_state(windows, now, ...)`: None while it is usable, else its release: it is exhausted while a window
+  of the whole subscription reads at least 100 % with a reset in the future (released when the last of them resets)
+  or its latest limit has no release time or one in the future. A token file brings its state from its device.
+
+The same rule with `fable=True` is the state for using Fable only (the switch "Fable" of "My subscriptions", ADR-091
+section 3a): the counted windows are the 5 hours, the week and the week of Fable (`weekly:<model>` whose model names
+Fable, `is_fable`) - Fable use counts in all three, so the one with the highest use binds, the week of Fable on a tie
+(then the week); any of them at 100 % or more with a reset in the future - or without a known reset - exhausts the
+subscription for Fable. A reading without a week of Fable counts its 5 hours and week only.
 """
 
 from __future__ import annotations
@@ -42,10 +54,26 @@ from agent_hub.usage.routes import quota_rows
 Connection = psycopg.Connection[Any]
 WHOLE = ("five_hour", "seven_day")
 FULL = 100.0
+MODEL_WEEK = "weekly:"
+FABLE = "fable"
 
 
 def _when(value: datetime | None) -> str | None:
     return None if value is None else format_time(value)
+
+
+def is_fable(window: str) -> bool:
+    """A week per model whose model names Fable (`weekly:Fable`, `weekly:claude-fable-5-2`, ...)."""
+    return window.startswith(MODEL_WEEK) and FABLE in window[len(MODEL_WEEK) :].lower()
+
+
+def _counted(window: str, fable: bool) -> bool:
+    return window in WHOLE or (fable and is_fable(window))
+
+
+def _rank(window: str) -> int:
+    """The order on a tie: the week of Fable, then the week, then the 5 hours."""
+    return 2 if is_fable(window) else 1 if window == "seven_day" else 0
 
 
 def _used_now(window: dict[str, Any], now: datetime) -> float:
@@ -54,33 +82,43 @@ def _used_now(window: dict[str, Any], now: datetime) -> float:
     return 0 if resets is not None and parse_time(resets) <= now else window["used_percent"]
 
 
-def binding_window(windows: list[dict[str, Any]], now: datetime) -> dict[str, Any] | None:
-    """The window of the whole subscription that binds it now (module docstring), with its use at `now`; None without
-    one. A window per model binds only its model (ADR-081 section 2)."""
-    whole = [window for window in windows if window["window"] in WHOLE]
-    found = max(whole, key=lambda window: (_used_now(window, now), window["window"] == "seven_day"), default=None)
+def binding_window(windows: list[dict[str, Any]], now: datetime, *, fable: bool = False) -> dict[str, Any] | None:
+    """The window of the whole subscription (with `fable` also the week of Fable) that binds it now (module docstring),
+    with its use at `now`; None without one. A window per model binds only its model (ADR-081 section 2)."""
+    counted = [window for window in windows if _counted(window["window"], fable)]
+    found = max(counted, key=lambda window: (_used_now(window, now), _rank(window["window"])), default=None)
     return None if found is None else {**found, "used_percent": _used_now(found, now)}
 
 
 def subscription_state(
-    windows: list[dict[str, Any]], now: datetime, *, limited: bool = False, until: datetime | None = None
+    windows: list[dict[str, Any]],
+    now: datetime,
+    *,
+    limited: bool = False,
+    until: datetime | None = None,
+    fable: bool = False,
 ) -> datetime | None:
-    """None while a subscription is usable, else its release (module docstring): a window of the whole subscription at
-    100 % or more with a reset in the future (released when the last of them resets), or a latest limit (`limited`)
-    without a release (`until`, then `now`) or with one in the future."""
-    full = [
-        parse_time(window["resets_at"])
-        for window in windows
-        if window["window"] in WHOLE and window["used_percent"] >= FULL and window["resets_at"] is not None
+    """None while a subscription is usable, else its release (module docstring): a counted window (with `fable` also
+    the week of Fable) at 100 % or more with a reset in the future (released when the last of them resets), or a latest
+    limit (`limited`) without a release (`until`, then `now`) or with one in the future. With `fable` a used-up window
+    without a known reset blocks too, and then the release is unknown (`now`, shown as none) whatever the others
+    reset."""
+    used_up = [window for window in windows if _counted(window["window"], fable) and window["used_percent"] >= FULL]
+    if fable and any(window["resets_at"] is None for window in used_up):
+        # it blocks for an unknown time: a later reset of another used-up window is no release
+        return now
+    releases = [
+        moment
+        for moment in (parse_time(window["resets_at"]) for window in used_up if window["resets_at"] is not None)
+        if moment > now
     ]
-    releases = [moment for moment in full if moment > now]
     if limited and (until is None or until > now):
         releases.append(until or now)
     return max(releases) if releases else None
 
 
-def _usage(windows: list[dict[str, Any]], release: datetime | None, now: datetime) -> dict[str, Any]:
-    bound = binding_window(windows, now)
+def _usage(windows: list[dict[str, Any]], release: datetime | None, now: datetime, fable: bool) -> dict[str, Any]:
+    bound = binding_window(windows, now, fable=fable)
     return {
         "usable": release is None,
         "binding": None if bound is None else bound["window"],
@@ -88,65 +126,83 @@ def _usage(windows: list[dict[str, Any]], release: datetime | None, now: datetim
     }
 
 
-def subscription_usage(windows: list[dict[str, Any]], now: datetime) -> dict[str, Any]:
-    """`state` of a further subscription in `GET /v1/me/subscriptions`: whether it is usable, its binding window and
-    the release of an exhausted one (null when unknown)."""
-    return _usage(windows, subscription_state(windows, now), now)
+def subscription_usage(windows: list[dict[str, Any]], now: datetime, *, fable: bool = False) -> dict[str, Any]:
+    """`state` (with `fable` `fable_state`) of a further subscription in `GET /v1/me/subscriptions`: whether it is
+    usable, its binding window and the release of an exhausted one (null when unknown)."""
+    return _usage(windows, subscription_state(windows, now, fable=fable), now, fable)
 
 
-def own_usage(connection: Connection, user: UUID, windows: list[dict[str, Any]], now: datetime) -> dict[str, Any]:
-    """The same `state` of the caller's own (primary) subscription, by the rule the `summary` counts with (with its
-    latest limit), over `windows`: those its reading in `GET /v1/me/subscriptions` shows (the newest measuring
-    device's, `agent_hub.subscriptions.store`), so that its binding window and release never come from a stale row of
-    another device."""
+def own_usage(
+    connection: Connection, user: UUID, windows: list[dict[str, Any]], now: datetime, *, fable: bool = False
+) -> dict[str, Any]:
+    """The same `state` (with `fable` `fable_state`) of the caller's own (primary) subscription, by the same rule
+    (with its latest limit), over `windows`: those its reading in `GET /v1/me/subscriptions`
+    shows (the newest measuring device's, `agent_hub.subscriptions.store`), so that its binding window and release
+    never come from a stale row of another device."""
     limit = connection.execute("SELECT until FROM hub.quota_limit WHERE owner_id = %s", (user,)).fetchone()
-    release = subscription_state(windows, now, limited=limit is not None, until=None if limit is None else limit[0])
-    return _usage(windows, release, now)
+    release = subscription_state(
+        windows, now, limited=limit is not None, until=None if limit is None else limit[0], fable=fable
+    )
+    return _usage(windows, release, now, fable)
 
 
-def _own(connection: Connection, user: UUID, now: datetime) -> tuple[dict[str, Any], datetime | bool | None]:
-    """The `own` part and its state: False (no record), None (usable) or the release time (exhausted)."""
-    windows = quota_rows(connection, user)
+def _own(connection: Connection, user: UUID) -> dict[str, Any]:
+    """The `own` part: the windows, since when it is not readable and the latest observed limit."""
     unreadable = connection.execute("SELECT since FROM hub.quota_unreadable WHERE owner_id = %s", (user,)).fetchone()
     limit = connection.execute(
         "SELECT at, until, readable FROM hub.quota_limit WHERE owner_id = %s", (user,)
     ).fetchone()
-    part = {
-        "windows": windows,
+    return {
+        "windows": quota_rows(connection, user),
         "unreadable": None if unreadable is None else {"since": format_time(unreadable[0])},
         "limited": None
         if limit is None
         else {"at": format_time(limit[0]), "until": _when(limit[1]), "readable": limit[2]},
     }
-    if not windows and unreadable is None and limit is None:
-        return part, False
-    return part, subscription_state(windows, now, limited=limit is not None, until=None if limit is None else limit[1])
+
+
+def operator_entry(entry: dict[str, Any], now: datetime) -> dict[str, Any]:
+    """One token file of a device's snapshot as `operator.subscriptions` names it at `now` (module docstring); also the
+    entry of its history sample (`agent_hub.subscriptions.history`, at its measurement time)."""
+    fullest = binding_window(entry["windows"], now)
+    # for Fable the fullest of the 5 hours, the week and the week of Fable: Fable use counts in all three (the week of
+    # Fable is a cap inside the week, 2026-12-02), so the general week limits it as much as its own
+    fable = binding_window(entry["windows"], now, fable=True)
+    fable_release = subscription_state(entry["windows"], now, fable=True)
+    return {
+        "label": entry["name"],
+        "state": entry["state"],
+        "readable": entry["readable"],
+        "used_percent": None if fullest is None else fullest["used_percent"],
+        "resets_at": None if fullest is None else fullest["resets_at"],
+        "limited_at": entry["limited_at"],
+        "until": entry["until"],
+        "fetched_at": entry["fetched_at"],
+        "fable": {
+            "used_percent": None if fable is None else fable["used_percent"],
+            "resets_at": None if fable is None else fable["resets_at"],
+            "release": _when(fable_release),
+        },
+    }
+
+
+OPERATOR_DEVICES = (
+    "SELECT d.id FROM hub.device d JOIN hub.org_member m ON m.org_id = %s AND m.principal_id = d.id"
+    " AND m.removed_seq IS NULL WHERE d.kind = 'platform' AND d.state = 'active'"
+)
+"""The active platform devices that are active members of an organization: whose token files it is granted."""
 
 
 def _subscriptions(connection: Connection, org: UUID, now: datetime) -> list[dict[str, Any]]:
     rows = connection.execute(
-        "SELECT q.snapshot FROM hub.operator_quota q JOIN hub.device d ON d.id = q.device_id AND d.kind = 'platform'"
-        " AND d.state = 'active' JOIN hub.org_member m ON m.org_id = %s AND m.principal_id = d.id"
-        " AND m.removed_seq IS NULL ORDER BY d.id",
+        f"SELECT q.snapshot FROM hub.operator_quota q WHERE q.device_id IN ({OPERATOR_DEVICES}) ORDER BY q.device_id",
         (org,),
     ).fetchall()
-    found = []
-    for (snapshot,) in rows:
-        for entry in sorted(snapshot, key=lambda entry: entry["name"]):
-            fullest = binding_window(entry["windows"], now)
-            found.append(
-                {
-                    "label": entry["name"],
-                    "state": entry["state"],
-                    "readable": entry["readable"],
-                    "used_percent": None if fullest is None else fullest["used_percent"],
-                    "resets_at": None if fullest is None else fullest["resets_at"],
-                    "limited_at": entry["limited_at"],
-                    "until": entry["until"],
-                    "fetched_at": entry["fetched_at"],
-                }
-            )
-    return found
+    return [
+        operator_entry(entry, now)
+        for (snapshot,) in rows
+        for entry in sorted(snapshot, key=lambda entry: entry["name"])
+    ]
 
 
 def _platform(connection: Connection, org: UUID, now: datetime, window: int) -> bool:
@@ -164,29 +220,9 @@ def org_quotas(
     connection: Connection, org: UUID, user: UUID, *, now: datetime, window: int, platform: PlatformState | None
 ) -> dict[str, Any]:
     """The answer of `GET /v1/orgs/{org}/quotas` (module docstring)."""
-    own, own_state = _own(connection, user, now)
     granted = platform is not None and platform.operator_subscribed(str(org))
-    subscriptions = _subscriptions(connection, org, now) if granted else []
-    usable = 1 if own_state is None else 0
-    releases: list[datetime] = []
-    if isinstance(own_state, datetime):
-        releases.append(own_state)
-    exhausted = len(releases)
-    for entry in subscriptions:
-        if entry["state"] == "usable":
-            usable += 1
-        elif entry["state"] == "exhausted":
-            exhausted += 1
-            if entry["until"] is not None:
-                releases.append(parse_time(entry["until"]))
-    future = [moment for moment in releases if moment > now]
     return {
-        "own": own,
-        "operator": {"granted": granted, "subscriptions": subscriptions},
+        "own": _own(connection, user),
+        "operator": {"granted": granted, "subscriptions": _subscriptions(connection, org, now) if granted else []},
         "platform": {"available": _platform(connection, org, now, window)},
-        "summary": {
-            "usable": usable,
-            "exhausted": exhausted,
-            "next_release": _when(min(future)) if future else None,
-        },
     }

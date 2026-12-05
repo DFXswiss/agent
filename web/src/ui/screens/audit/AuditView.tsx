@@ -64,6 +64,7 @@ import {
   tasksOf,
   titlesSelector,
 } from './select';
+import '../../../core/i18n/lazy/names';
 
 const pad = (value: number) => String(value).padStart(2, '0');
 

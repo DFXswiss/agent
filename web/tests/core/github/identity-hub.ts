@@ -32,6 +32,8 @@ export interface Stored {
 export class IdentityHub {
   readonly records = new Map<string, Stored>();
   defaults: unknown[] = [];
+  /** `enablement` of the list (ADR-113); undefined leaves it out like a hub before ADR-113. */
+  enablement: unknown[] | undefined = undefined;
   readonly puts: { id: string; body: Record<string, unknown> }[] = [];
   failPut: HubError[] = [];
   answerVersion: number | null = null;
@@ -39,6 +41,15 @@ export class IdentityHub {
   constructor(readonly t: CredWorld) {
     const fallback = t.client.request.bind(t.client);
     t.client.request = async (method: string, target: string, options: { body?: unknown } = {}) => {
+      const enable = /^\/v1\/github-identities\/([^/]+)\/workgroups$/.exec(target);
+      if (enable !== null && method === 'PUT') {
+        t.client.calls.push({ method, target, body: options.body });
+        const id = decodeURIComponent(enable[1]!);
+        const wgs = (options.body as { wg_ids: string[] }).wg_ids;
+        const others = (this.enablement ?? []).filter((item) => (item as { identity_id: string }).identity_id !== id);
+        this.enablement = [...others, ...wgs.map((wg) => ({ identity_id: id, wg_id: wg }))];
+        return {};
+      }
       const match = /^\/v1\/github-identities\/([^/]+)$/.exec(target);
       if (match === null) return fallback(method, target, options);
       t.client.calls.push({ method, target, body: options.body });
@@ -60,6 +71,7 @@ export class IdentityHub {
         updated_at: TS,
       })),
       defaults: this.defaults,
+      ...(this.enablement !== undefined && { enablement: this.enablement }),
     };
   }
 
@@ -117,8 +129,9 @@ export async function sealed(
   );
 }
 
-export async function world(options: { member?: boolean } = {}) {
-  const t = await credWorld(options);
+/** A team organization unless `private` (ADR-113: company accounts are offered only there). */
+export async function world(options: { member?: boolean; private?: boolean } = {}) {
+  const t = await credWorld({ private: false, ...options });
   const hub = new IdentityHub(t);
   return { t, hub };
 }

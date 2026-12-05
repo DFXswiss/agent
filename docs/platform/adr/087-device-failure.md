@@ -2,6 +2,10 @@
 
 Status: Accepted (2026-11-25)
 
+- [KONZEPT](../KONZEPT.md): [Idee 44](../KONZEPT.md#k-idee-44), [§16 Punkt 5](../KONZEPT.md#k-16-b5) and [§16 Punkt 7](../KONZEPT.md#k-16-b7), [Idee 38](../KONZEPT.md#k-idee-38), [E-02](../KONZEPT.md#e-02), [E-04](../KONZEPT.md#e-04), [E-05](../KONZEPT.md#e-05), [E-19](../KONZEPT.md#e-19)
+- Deviates from DESIGN.md: no
+- Summary: Device failure: active sessions of a device away beyond a deadline are interrupted, the task moves deterministically to another suitable device (own hardware only to the organization's own) with the pinned checkpoint and the interrupted instruction repeated, the lost session is fenced by its session ID, test runs are cancelled and repeated by the session; with one device a restart continues instead of failing
+
 Implements [Idee 44](../KONZEPT.md#k-idee-44) (cloud sessions continue after a device failure on another device,
 with an interruption but without losing the last synchronised context; temporary test and browser VMs need no resume,
 they start again and their logs and results stay), [§16 point 5](../KONZEPT.md#k-16-b5) (a device failure may
@@ -95,7 +99,9 @@ For every task whose newest main session is live on a failed device (interrupted
    state names it as the successor's `context` while it is complete (then the newest again), so a checkpoint the lost
    device uploads late never changes what the successor restores. `failovers {session_id, from_session,
    cancelled_runs}` tells the runner not to wait for the final checkpoint of the lost session (it will not come;
-   ADR-072 §7 would wait `CONTEXT_WAIT_SECONDS`). The session notice says in one sentence that the session continues
+   ADR-072 §7 would wait `CONTEXT_WAIT_SECONDS`). (Addendum 2026-12-04: the hub's attempts after a failure of its own,
+   ADR-371, carry the same entry, also through a chain of attempts that delivered nothing; the restore skips the wait
+   only when `from_session` is the session the successor continues, `resume_from`.) The session notice says in one sentence that the session continues
    on another device after the device it ran on failed, the time of the checkpoint, that work after it may be lost,
    which test runs were cancelled, and that a work VM must be requested again. An attempt after a refused successor
    (ADR-049) keeps `failover_of` and the pinned checkpoint.

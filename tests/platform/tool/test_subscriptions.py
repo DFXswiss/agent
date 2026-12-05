@@ -9,6 +9,10 @@ from typing import Any, cast
 import pytest
 
 from agent_platform import devicereq, subscriptions
+from agent_platform.account import Account
+from agent_platform.errors import PlatformError
+from agent_platform.resign import Resigner
+from agent_platform.state import Home
 from agent_runner.crypto.credential import new_header, open_credential, seal_credential
 from agent_runner.crypto.encoding import body_json, parse_json
 from agent_runner.crypto.ids import uuid7
@@ -121,6 +125,41 @@ def test_only_devices_that_announced_subscriptions_are_used(tool: Tool, hub: Hub
     assert (failed["error"], failed["failure"]) == ("device_request_failed", "login_cli_failed")
 
 
+def test_list_marks_an_own_subscription_of_an_organization_account(tool: Tool, hub: HubFake, account: User) -> None:
+    """HOT-39 (ADR-081 section 8): the hub's `duplicate` is shown with the command that removes the copy."""
+    primary = sealed(hub, account, body())
+    hub.credentials[(account.id, KIND)] = {"record": primary, "version": 1}
+    further = add(hub, account.id, sealed(hub, account, body(name="Team")), reading(10.0))
+    state_of(hub).duplicates.add(primary["header"]["id"])
+    entries = {item["id"]: item for item in tool.run("subscriptions", "list")[1]["subscriptions"]}
+    own = entries[primary["header"]["id"]]
+    assert (own["duplicate"], own["status"], own["name"]) == (True, "logged_in", "own sessions")
+    assert own["next"] == f"agent-platform subscriptions remove --id {primary['header']['id']}"
+    assert "duplicate" not in entries[further]
+
+
+def test_list_says_what_a_subscription_needs_never_not_readable(tool: Tool, hub: HubFake, account: User) -> None:
+    """SUB-NEED: the hub's need becomes what is to be done - a login, a check for humans, or the platform at work."""
+    since = "2026-11-30T19:30:00.000Z"
+    check = add(hub, account.id, sealed(hub, account, body(name="C")), reading(None, unreadable=True))
+    login = add(hub, account.id, sealed(hub, account, body(name="L")), reading(10.0))
+    renewing = add(hub, account.id, sealed(hub, account, body(token=None, name="R")))
+    needs = state_of(hub).needs
+    needs[check] = {"cause": "token_expired", "blocker": "human_check", "since": since}
+    needs[login] = {"cause": "token_expiring", "blocker": "mailbox_missing", "since": since}
+    needs[renewing] = {"cause": "renewal_failed", "blocker": None, "since": since}
+    entries = {item["id"]: item for item in tool.run("subscriptions", "list")[1]["subscriptions"]}
+    assert {key: (entries[key]["status"], entries[key]["since"]) for key in (check, login, renewing)} == {
+        check: ("check_needed", since),
+        login: ("login_needed", since),
+        renewing: ("renewing", since),
+    }
+    assert entries[check]["need"] == {"cause": "token_expired", "blocker": "human_check"}
+    assert entries[check]["next"] == f"agent-platform subscriptions login --id {check}"
+    assert "next" not in entries[renewing]  # the platform is at work
+    assert all(item["status"] != "not_readable" for item in entries.values())
+
+
 def test_list_shows_status_use_and_reading_never_a_token(tool: Tool, hub: HubFake, account: User) -> None:
     _org, _wg, device = assign_device(tool, hub, account)
     primary = sealed(hub, account, body())
@@ -165,7 +204,8 @@ def test_list_shows_status_use_and_reading_never_a_token(tool: Tool, hub: HubFak
     assert entries[out]["next"] == f"agent-platform subscriptions login --id {out}"
     assert entries[out]["use"] == {"pool": False, "orgs": []}
     assert entries[out]["measured_at"] is None
-    assert (entries[refused]["status"], entries[refused]["since"]) == ("not_readable", entries[refused]["measured_at"])
+    # never "not readable" (SUB-NEED): without the hub's need (an older hub) a login is needed since the refusal
+    assert (entries[refused]["status"], entries[refused]["since"]) == ("login_needed", entries[refused]["measured_at"])
     assert entries[refused]["next"] == f"agent-platform subscriptions login --id {refused}"  # a setup token: log in
     assert "next" not in entries[primary["header"]["id"]]
     assert {key: entries[key]["code"] for key in (bad_use, wrong_key, stale, stranger)} == {
@@ -183,6 +223,46 @@ def test_list_shows_status_use_and_reading_never_a_token(tool: Tool, hub: HubFak
     assert tool.run("subscriptions", "list")[1]["subscriptions"] == []
     state_of(hub).raw_list = {"subscriptions": [{"id": out}]}
     assert tool.run("subscriptions", "list")[1]["reason"] == "response_invalid"
+
+
+def test_the_re_seal_after_a_rotation_leaves_what_it_cannot_open(
+    tool: Tool, hub: HubFake, account: User, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """ADR-082 section 9.14 (`resign_replaced`; what it re-signs is in `realhub/test_replaced_agent_realhub.py`): the
+    primary record is the rotation's, a record that verifies is not written, one that does not open with the
+    re-signer's rule - a foreign author, a wrong key - or is gone is left as it is; other failures are the caller's."""
+    hub.credentials[(account.id, KIND)] = {"record": sealed(hub, account, body()), "version": 1}
+    add(hub, account.id, sealed(hub, account, body(name="Own")))
+    add(hub, account.id, sealed(hub, account, body(), author=uuid7()))
+    add(hub, account.id, sealed(hub, account, body(), key=b"w" * 32))
+    listed = tool.run("subscriptions", "list")[1]["subscriptions"]
+    # a foreign author: unverifiable, no repair named (the rotation does not re-sign it)
+    assert [item.get("next") for item in listed if item.get("code") == "author_not_writer"] == [None]
+    opened = Account.open(Home.from_env(tool.env))
+    try:
+        assert subscriptions.resign_replaced(opened, Resigner(opened)) == 0
+        assert state_of(hub).puts == []
+        meta = {"primary": False, "owner_id": account.id, "version": 1, "epoch": 1, "reading": None}
+        stamp = {"created_at": now_ms_text(), "updated_at": now_ms_text()}
+        state_of(hub).raw_list = {"subscriptions": [{"id": uuid7(), **meta, **stamp}]}
+        assert subscriptions.resign_replaced(opened, Resigner(opened)) == 0  # gone between the list and its read
+        state_of(hub).raw_list = None
+        # a record the rule re-signs (the stub stands for a replaced agent's key) that the hub refuses to store: the
+        # step fails and runs again, never "left"
+        monkeypatch.setattr(Resigner, "key", lambda _self, _author, _ts: account.identity.sig_public())
+        state_of(hub).refuse_put = True
+        with pytest.raises(PlatformError) as refused:
+            subscriptions.resign_replaced(opened, Resigner(opened))
+        assert refused.value.fields["hub_error"] == "forbidden"
+
+        def unreachable(*_args: object) -> object:
+            raise PlatformError("hub_unreachable")
+
+        monkeypatch.setattr(subscriptions, "fetch", unreachable)
+        with pytest.raises(PlatformError, match="hub_unreachable"):
+            subscriptions.resign_replaced(opened, Resigner(opened))
+    finally:
+        opened.close()
 
 
 def test_rename_note_logout_and_remove_seal_the_record_again(tool: Tool, hub: HubFake, account: User) -> None:
@@ -337,12 +417,18 @@ def test_usage_shows_who_used_how_much(tool: Tool, hub: HubFake, account: User) 
              "measured": measured, "total": total, "people": [mine, theirs]}  # fmt: skip
     foreign = {"subscription_id": uuid7(), "owner_id": owner, "primary": True, "own": False, **span,
                "measured": None, "total": None, "people": [_person(account.id, 5, 0.5, None)]}  # fmt: skip
-    state_of(hub).usage = {"period": "five_hour", "subscriptions": [entry, foreign]}
+    # an own record another author wrote: it says it does not verify, with its code (ADR-082 section 9.14)
+    stranger = add(hub, account.id, sealed(hub, account, body(), author=uuid7()))
+    unchecked = {**entry, "subscription_id": stranger, "measured": None, "total": None, "people": []}
+    state_of(hub).usage = {"period": "five_hour", "subscriptions": [entry, foreign, unchecked]}
     code, found = tool.run("subscriptions", "usage")
     assert code == 0, found
     assert state_of(hub).usage_queries[-1] == {"period": "five_hour"}
-    first, second = found["subscriptions"]
+    first, second, third = found["subscriptions"]
     assert (first["name"], first["email"], second["name"]) == ("Team", "team@example.com", None)
+    assert "status" not in first
+    assert "status" not in second
+    assert (third["name"], third["status"], third["code"]) == (None, "unverifiable", "author_not_writer")
     assert [(p["user_id"], p["you"], p["estimated_percent"]) for p in first["people"]] == [
         (account.id, True, 30.0),
         (colleague, False, 10.0),

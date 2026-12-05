@@ -325,6 +325,38 @@ def test_logins_of_different_subscriptions_run_side_by_side_up_to_the_slot_limit
     run(store_dsn, body)
 
 
+def test_profiles_of_different_processes_run_side_by_side(store_dsn: str) -> None:
+    """ADR-465: the slot of `process.profile` is its `vm` and `target`; a second capture of another process does not
+    replace the running one, a newer request for the same process does."""
+    hold = asyncio.Event()
+
+    async def handler(flow: Flow) -> None:
+        await flow.respond({"step": "chunk", "index": 0, "data": "AAAA"})
+        await hold.wait()
+        await flow.respond({"step": "failed", "code": "busy"}, final=True)
+
+    def profile(target: str, vm: str | None = None) -> dict[str, Any]:
+        return {"target": target, "mode": "dump", **({} if vm is None else {"vm": vm})}
+
+    async def body(env: Env) -> None:
+        service = make_service(env, {"process.profile": handler})
+        roots = [
+            env.hub.add_request(seal_request("process.profile", body_, ts=WALL - 9))
+            for body_ in (profile("runner"), profile("control", "arp-1"), profile("server", "arp-1"))
+        ]
+        for root in roots:
+            await service.process(root)
+        await until(lambda: all(env.hub.bodies(root) for root in roots), "three captures side by side")
+        again = env.hub.add_request(seal_request("process.profile", profile("control", "arp-1")))
+        await service.process(again)
+        await until(lambda: is_state(env, roots[1], ("abandoned", 1)), "the same process replaced")
+        hold.set()
+        await settle(service)
+        assert [env.hub.bodies(root)[-1]["step"] for root in (roots[0], roots[2], again)] == ["failed"] * 3
+
+    run(store_dsn, body)
+
+
 def test_a_kind_without_handler_and_failing_handlers_are_answered_failed(store_dsn: str) -> None:
     async def raises(flow: Flow) -> None:
         raise RuntimeError("boom")
@@ -584,6 +616,10 @@ def test_the_daemon_task_and_the_service_of_a_device_that_is_not_enrolled(store_
             "claude.login",
             "credential.check",
             "mailbox.check",
+            "mac.restore",
+            "process.profile",
+            "vnc.open",
+            "terminal.attach",
         }
         env.context.stopping.set()
         await task.run(env.context)
@@ -729,3 +765,16 @@ def test_a_finished_flow_is_not_replaced_by_a_newer_root(store_dsn: str) -> None
         assert await state(env, newer) == ("answered", 1)
 
     run(store_dsn, body)
+
+
+def test_a_terminal_request_lives_twelve_hours_and_its_slot_is_the_window() -> None:
+    """ADR-544: the person's terminal of a window stays open for hours (the hub keeps the request as long); several
+    windows of a person run side by side, a reconnect of one window replaces its own former flow."""
+    assert service_module.expiry("terminal.attach") == 12 * 3600
+    assert service_module.expiry("vnc.open") == service_module.EXPIRY_S
+    window = uuid7()
+    body = {"session": uuid7(), "window": window, "public_key": "ssh-ed25519 x"}
+    request = service_module.Incoming(
+        id=uuid7(), user="u", kind="terminal.attach", follows="", ts=0.0, body=body, user_kem=b"", owner="u"
+    )
+    assert request.slot == window

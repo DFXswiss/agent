@@ -20,10 +20,18 @@ runner log and the metrics.
   the format check of the subscription login); a refresh token or anything else is ignored with `reason=format`.
   A file is read again only when its identity (device, inode, modification time, size) changed, so a renewed token is
   picked up at the next scan and an unchanged file costs one `open`/`fstat`.
-- **Choice** (`Pool.choose`): among the usable files (not used up, ADR-081) the one with the most room in its quota
-  (the lowest `used_percent` of its fullest window of the last reading, `quota.operator`; files without a known quota
-  after those with one), then the one with the fewest bound sessions, then the one unused the longest (bound or
-  answered last), then by name.
+- **Choice** (`Pool.choose`, ADR-081 section 3): among the usable files (not used up, ADR-081) the one with the
+  lowest **estimated load** (`Pool.load`): the `used_percent` of its fullest window of the last reading
+  (`quota.operator`) plus `START_SHARE` points for each session bound to it since that reading (not yet in the
+  figure) and `LIVE_SHARE` points for each other session bound to it (it keeps drawing until the next reading). A file
+  without a reading (its usage endpoint refused the token, or the reading had no window of the whole subscription)
+  is on the same scale: it starts from the mean `used_percent` of the usable files with a reading (0 without any),
+  and every session bound to it in this daemon counts `START_SHARE` (no figure ever contains it). Then the one with
+  the fewest bound sessions, then the one unused the longest (bound or answered last), then by name. The estimate
+  only orders the usable files: it never excludes one (no cap per file), so when only one file has room every start
+  goes there. A session waits on a used-up entry (`used_up`, `model.access`) only while no entry it may use is usable
+  (2026-12-01: "es gibt keine knappheit"); when there is none, `pick` logs every entry with the reason it is no
+  choice (`operator_pool_empty ... skipped=<name>:<reason>,...`, `Pool.skipped`).
 - **Binding** (`bind`, table `runner.operator_binding`): a session is bound to a file, never to a value. The gateway
   of the guest holds the token it was provisioned with; whenever the identity of the bound file changes the runner
   provisions the current content again (`model.gateways`, the task `operator_subscriptions` checks every
@@ -52,7 +60,9 @@ runner log and the metrics.
   lists (`subscriptions.shared`) join the pool as entries named `sub-<record ID>` (`refresh_shared`): the record is
   fetched and verified like every record of its owner (`credentials.subscriptions`) and used only for a session of an
   organization its **sealed** `use` allows - `orgs` names it, or `pool` and the owner holds the platform role
-  `operator` while the verified platform log grants the organization the operator's subscriptions. A record without a
+  `operator` while the organization may use the operator's pool by the rule of the token files (`allows`: the verified
+  platform log, without an entry there the environment list; before 2026-12-01 only the log, so an organization of the
+  environment list waited on a used-up token file while the shared subscriptions were free). A record without a
   token, without a use or that does not open is no entry. The entry's identity is its record version, so a new login
   ends a block like a renewed file; the choice, binding, blocks, deferrals and exhaustion are those of the files. A
   pool exists without the directory once the desired state lists a shared subscription (`ensure`); metrics, `doctor`
@@ -82,7 +92,7 @@ from pathlib import Path
 from typing import Any
 
 from agent_runner.credentials import subscriptions
-from agent_runner.credentials.cache import CredentialUnavailable
+from agent_runner.credentials.cache import CredentialUnavailable, RecordRefused
 from agent_runner.crypto.log.platform import PlatformState
 from agent_runner.model import limits
 from agent_runner.orgs.book import book_for
@@ -102,6 +112,13 @@ belong to a request sent with the token before (a late record of an expired, alr
 LIMIT_S = 600.0
 """One session blocks or defers at most one file within this time (the guest is untrusted: a forged refusal cannot
 take the whole pool away)."""
+START_SHARE = 10.0
+"""Points of a file's fullest window one session bound since the file's last reading is expected to draw before the
+next reading (ADR-081 section 3: eleven sessions filled a five-hour window in about 90 minutes, roughly 9 points
+each; another window rose 39 points in one hour)."""
+LIVE_SHARE = 2.0
+"""Points a session bound before the file's last reading is expected to draw until the next one (its start, the
+expensive part, is in the figure already)."""
 REFUSED = frozenset({401, 403})
 LIMITED = 429
 FLAGS = os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK
@@ -222,6 +239,11 @@ class Pool:
     """The file's current content refused the model ("not in the plan", `model.limits.Limits.refuses`; HOT-26)."""
     quota: dict[str, float] = field(default_factory=dict)
     """File name -> `used_percent` of its fullest window of the last reading (`model.limits.fullest`)."""
+    measured: dict[str, float] = field(default_factory=dict)
+    """File name -> time (`clock`) of the reading behind `quota` (`measure`)."""
+    bound_at: dict[str, float] = field(default_factory=dict)
+    """Session ID -> time (`clock`) of its binding; a binding loaded from the store has none (older than any reading
+    of this daemon)."""
     reported: dict[str, object] = field(default_factory=dict)
     platform: Callable[[], PlatformState | None] = lambda: None
     """The verified platform state of the daemon (`orgs.book`), None before the first verification."""
@@ -253,13 +275,10 @@ class Pool:
         if org_id in use.orgs:
             return True
         state = self.platform()
-        return (
-            use.pool
-            and state is not None
-            and state.has_role(use.owner, OPERATOR_ROLE)
-            and org_id in state.operator_subscriptions
-            and state.operator_subscribed(org_id)
-        )
+        # the organizations of the operator's pool are those of the token files (`allows`: the platform log, and
+        # without an entry there the environment list) - never fewer, so an organization the files serve is never
+        # left with the files only while the shared subscriptions of the pool are free (2026-12-01)
+        return use.pool and state is not None and state.has_role(use.owner, OPERATOR_ROLE) and self.allows(org_id)
 
     def serves(self, org_id: str | None) -> bool:
         """The organization may use the files or a shared subscription of the pool."""
@@ -385,13 +404,59 @@ class Pool:
         if not usable:
             return None
         counts = Counter(self.bindings.values())
+        base = self.base(usable)
 
-        def order(name: str) -> tuple[bool, float, int, float, str]:
-            room = self.quota.get(name)
-            used = (room is None, room or 0.0)
-            return (*used, counts[name], self.last_used.get(name, float("-inf")), name)
+        def order(name: str) -> tuple[float, int, float, str]:
+            return (self.load(name, base), counts[name], self.last_used.get(name, float("-inf")), name)
 
         return min(usable, key=order)
+
+    def skipped(self, org_id: str | None = None, model: str | None = None) -> dict[str, str]:
+        """Why each entry is no choice of `choose` for a session of `org_id` on `model`: `not_allowed`, its state
+        (`exhausted`, `blocked`, `deferred`, `ignored`) or `refuses_model` (HOT-26); the usable ones are left out."""
+        found: dict[str, str] = {}
+        for name in self.entries():
+            state = self.state(name)
+            if not (name in self.files if org_id is None else self.allowed(name, org_id)):
+                found[name] = "not_allowed"
+            elif state != USABLE:
+                found[name] = state
+            elif self.refuses(name, model):
+                found[name] = "refuses_model"
+        return found
+
+    def base(self, names: Iterable[str]) -> float:
+        """The `used_percent` an entry without a reading counts with: the mean of the known ones among `names`, 0.0
+        without any (module docstring)."""
+        known = [self.quota[name] for name in names if name in self.quota]
+        return sum(known) / len(known) if known else 0.0
+
+    def load(self, name: str, base: float | None = None) -> float:
+        """The estimated load of an entry for the choice (module docstring); without a reading of its own the entry
+        starts from `base` (by default that of the usable entries)."""
+        used = self.quota.get(name)
+        if used is None:
+            used = self.base(n for n in self.entries() if self.state(n) == USABLE) if base is None else base
+        since = self.measured.get(name, float("-inf"))
+        fresh = live = 0
+        for session_id, bound in self.bindings.items():
+            if bound != name:
+                continue
+            if self.bound_at.get(session_id, float("-inf")) > since:
+                fresh += 1
+            else:
+                live += 1
+        return used + START_SHARE * fresh + LIVE_SHARE * live
+
+    def measure(self, name: str, used: float | None) -> None:
+        """A quota reading of `name`: the `used_percent` of its fullest window, None when not readable; the bindings
+        made until now are in the figure from here on."""
+        if used is None:
+            self.quota.pop(name, None)
+            self.measured.pop(name, None)
+        else:
+            self.quota[name] = used
+            self.measured[name] = self.clock()
 
     # -- refusals ----------------------------------------------------------------------------------------------------
 
@@ -497,24 +562,25 @@ def attach(context: Any, pool: Pool) -> None:
 # -- bindings (`runner.operator_binding`) ------------------------------------------------------------------------------
 
 
-async def load(context: Any, pool: Pool) -> None:
-    """The bindings and the persisted blocks of the store, once per daemon."""
+async def load(context: Any, pool: Pool, conn: Any = None) -> None:
+    """The bindings and the persisted blocks of the store, once per daemon; on `conn` when the caller holds one
+    (`limits.on`)."""
     if pool.loaded:
         return
-    async with store_session(context.pool) as conn:
-        cursor = await conn.execute("SELECT session_id::text, file_name FROM runner.operator_binding")
+    async with limits.on(context, conn) as db:
+        cursor = await db.execute("SELECT session_id::text, file_name FROM runner.operator_binding")
         rows = await cursor.fetchall()
     pool.bindings.update({row[0]: row[1] for row in rows})
-    found = await limits.load(context)
+    found = await limits.load(context, conn)
     for name, identity in found.blocks().items():
         pool.blocked.setdefault(name, parse_identity(identity))
     pool.loaded = True
 
 
-async def keep_blocks(context: Any, pool: Pool) -> None:
+async def keep_blocks(context: Any, pool: Pool, conn: Any = None) -> None:
     """Persist the pool's blocks (`runner.access_limit`): new ones are written, ended ones (a renewed or removed
     file, `scan`) are deleted."""
-    found = await limits.load(context)
+    found = await limits.load(context, conn)
     stored = found.blocks()
     for name, identity in pool.blocked.items():
         text = identity_text(identity)
@@ -527,23 +593,25 @@ async def keep_blocks(context: Any, pool: Pool) -> None:
                 limited_at=found.wall(),
                 identity=text,
             )
-            await limits.mark(context, limit)
-    await limits.release(context, [limits.operator_key(name) for name in stored if name not in pool.blocked])
+            await limits.mark(context, limit, conn)
+    await limits.release(context, [limits.operator_key(name) for name in stored if name not in pool.blocked], conn)
 
 
-async def bound(context: Any, session_id: str) -> str | None:
-    """The file `session_id` is bound to; None when the pool is off or the session is not bound."""
-    pool = pool_for(context)
+async def bound(context: Any, session_id: str, conn: Any = None) -> str | None:
+    """The file `session_id` is bound to; None when the pool is off or the session is not bound. The pool is that of
+    `ensure`: after a restart one made of shared subscriptions only exists before its first choice as well, so the
+    binding of a session still running on it is seen."""
+    pool = ensure(context)
     if pool is None:
         return None
-    await load(context, pool)
+    await load(context, pool, conn)
     return pool.bindings.get(session_id)
 
 
 async def bind(context: Any, pool: Pool, session_id: str, name: str) -> None:
     await load(context, pool)
     pool.bindings[session_id] = name  # before the store's round trip: a concurrent start sees it
-    pool.last_used[name] = pool.delivered_at[session_id] = pool.clock()
+    pool.last_used[name] = pool.delivered_at[session_id] = pool.bound_at[session_id] = pool.clock()
     async with store_session(context.pool) as conn:
         await conn.execute(
             "INSERT INTO runner.operator_binding (session_id, file_name) VALUES (%s, %s) "
@@ -553,6 +621,12 @@ async def bind(context: Any, pool: Pool, session_id: str, name: str) -> None:
         # the origin outlives the binding: usage processed after the session ended is still charged (KOR-31)
         await conn.execute(
             "INSERT INTO runner.operator_origin (session_id) VALUES (%s) ON CONFLICT DO NOTHING", (session_id,)
+        )
+        # a session on the pool moved to another entry in place: the access key its next resolution checks is the new
+        # entry's (`model.access.stored_access`; a resolution writes label and key itself)
+        await conn.execute(
+            "UPDATE runner.session SET model_key = %s WHERE id = %s AND model_label = 'operator'",
+            (limits.operator_key(name), session_id),
         )
 
 
@@ -569,6 +643,7 @@ async def unbind(context: Any, session_id: str) -> None:
     if pool is None:
         return
     await load(context, pool)
+    pool.bound_at.pop(session_id, None)
     if pool.bindings.pop(session_id, None) is None:
         return
     async with store_session(context.pool) as conn:
@@ -592,16 +667,18 @@ async def prune(context: Any, keep: set[str]) -> None:
         pool.reported.pop(f"exhausted:{sid}", None)
         pool.reported.pop(f"limited:{sid}", None)
         pool.delivered_at.pop(sid, None)
+        pool.bound_at.pop(sid, None)
         pool.acted_at.pop(sid, None)
         pool.acted_on.pop(sid, None)
 
 
 async def observed(
-    context: Any, session_id: str, status: object, provisioned: Identity | None
+    context: Any, session_id: str, status: object, provisioned: Identity | None, conn: Any = None
 ) -> tuple[str, bool] | None:
     """The gateway's `usage` record of a request of `session_id` (module docstring: refusals): the file the session
-    is bound to and whether a `429` counts towards its streak; None when the session is not bound."""
-    name = await bound(context, session_id)
+    is bound to and whether a `429` counts towards its streak; None when the session is not bound. `conn`: the journal
+    consumer's connection, so the bindings and blocks never need a second one (review of HOT-42)."""
+    name = await bound(context, session_id, conn)
     if name is None:
         return None
     pool = pool_for(context)
@@ -609,7 +686,7 @@ async def observed(
     blocked = dict(pool.blocked)
     counts = pool.observe(name, status, provisioned, session_id)
     if pool.blocked != blocked:
-        await keep_blocks(context, pool)
+        await keep_blocks(context, pool, conn)
     return name, counts
 
 
@@ -622,7 +699,9 @@ async def pick(context: Any, org_id: str, model: str | None = None) -> tuple[str
         return None
     name = pool.choose(org_id=org_id, model=model)
     if name is None:
-        pool.log(f"runner.model operator_pool_empty problem={pool.problem or 'none'}")
+        # every entry with the reason it is no choice, so a wait on a used-up entry explains itself in the log
+        why = ",".join(f"{entry}:{reason}" for entry, reason in sorted(pool.skipped(org_id, model).items()))
+        pool.log(f"runner.model operator_pool_empty problem={pool.problem or 'none'}{f' skipped={why}' if why else ''}")
         return None
     current = pool.current(name)
     assert current is not None
@@ -773,6 +852,13 @@ async def _shared_entry(context: Any, pool: Pool, record_id: str, owner: str) ->
         return False
     known = pool.uses.get(name)
     if known is not None and known.version == found.version and name in pool.shared:
+        # the same version is not opened again, but its author is checked again: one a new pairing replaced or the
+        # person revoked since is no writer any more, and the entry leaves the pool (ADR-082 section 9.14)
+        try:
+            await subscriptions.verify(context, record_id, owner, found.record)
+        except RecordRefused:
+            pool.note(f"shared:{record_id}", "invalid", f"shared_unusable id={record_id} reason=invalid")
+            return False
         return not _expired(pool, name)
     try:
         async with subscriptions.opened(context, found) as body:

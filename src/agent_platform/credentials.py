@@ -6,8 +6,11 @@
 A record is written as the user: encrypted under the user's newest verified `CK` (self-wraps signed by the identity
 only), signed by the identity as author, `PUT /v1/me/credentials/{kind}` with `expected_version` (the stored version;
 0 for a new record, which keeps the record ID of the stored one). A stored record is read back only when its author is
-the user and its signature verifies under the identity; its body is opened with the `CK` epoch of its header. A
+the user or the actor and its signature verifies under that key; its body is opened with the `CK` epoch of its header. A
 `guard` may decide from the stored record not to write; a `409 version_conflict` is retried once on a re-read record.
+A stored version that a former agent of the user wrote (replaced or disconnected, `Account.former_agents`) is not
+written over: the write is refused (`author_not_writer`) - the rotation re-signs such a primary record (ADR-082 section
+9.5) - so no field the guard keeps is lost.
 """
 
 from __future__ import annotations
@@ -24,7 +27,9 @@ from agent_runner.crypto.encoding import body_json, format_time, parse_json, par
 from agent_runner.crypto.errors import CryptoError
 from agent_runner.crypto.ids import is_uuid7, uuid7
 
-KINDS = ("github", "anthropic_api_key", "claude_subscription", "mailbox", "dfx_debug")
+KINDS = ("github", "anthropic_api_key", "claude_subscription", "mailbox", "dfx_debug", "personal_rules", "kas")
+RULES_MAX_CHARS = 20000
+"""The `text` bound of `contracts/credentials/personal_rules.json` (ADR-344)."""
 LOGIN_RE = re.compile(r"[A-Za-z0-9-]{1,39}")
 EMAIL_RE = re.compile(r"[!-?A-~]{1,64}@[A-Za-z0-9-]{1,63}(\.[A-Za-z0-9-]{1,63}){0,8}")
 PRINTABLE_RE = re.compile(r"[!-~]{1,4096}")
@@ -48,6 +53,8 @@ GITHUB_OPTIONAL = frozenset({"source", "name", "signing_key"})
 
 Guard = Callable[[Mapping[str, Any], object, Mapping[str, Any] | None], dict[str, Any] | None]
 """`guard(new body, stored record or None, stored body or None)`: a result to return instead of writing, or None."""
+Fields = Callable[[], Mapping[str, Any]]
+"""Further plaintext fields of the `PUT` body, asked for only when the record is written (`account_ref`, HOT-39)."""
 
 
 # --- bodies ---
@@ -164,6 +171,21 @@ def valid_dfx_debug(body: dict[str, Any]) -> bool:
     )
 
 
+KAS_LOGIN_RE = re.compile(r"[a-z0-9]{1,32}")
+"""A KAS login (`contracts/credentials/kas.json`), the name of the account at the mail provider (`w0…`)."""
+
+
+def valid_kas(body: dict[str, Any]) -> bool:
+    """A body of `contracts/credentials/kas.json`: the login of a KAS account and its password."""
+    password = body.get("password")
+    return (
+        set(body) == {"login", "password"}
+        and _text(body["login"], KAS_LOGIN_RE)
+        and isinstance(password, str)
+        and 1 <= len(password) <= 1024
+    )
+
+
 def _subscription(body: dict[str, Any]) -> bool:
     keys = {"token", "email", "kind", *(("expires_at",) if "expires_at" in body else ())}
     return (
@@ -175,27 +197,45 @@ def _subscription(body: dict[str, Any]) -> bool:
     )
 
 
+def valid_rules(value: object) -> bool:
+    """The `text` of a `personal_rules` body (ADR-344): 1 to `RULES_MAX_CHARS` characters, not only white space, no
+    NUL."""
+    return isinstance(value, str) and 1 <= len(value) <= RULES_MAX_CHARS and value.strip() != "" and "\x00" not in value
+
+
+def _api_key(body: dict[str, Any]) -> bool:
+    return set(body) == {"key"} and _text(body["key"], PRINTABLE_RE)
+
+
+def _personal_rules(body: dict[str, Any]) -> bool:
+    return set(body) == {"text"} and valid_rules(body["text"])
+
+
+BODY_CHECKS: dict[str, Callable[[dict[str, Any]], bool]] = {
+    "anthropic_api_key": _api_key,
+    "github": valid_github,
+    "mailbox": valid_mailbox,
+    "dfx_debug": valid_dfx_debug,
+    "personal_rules": _personal_rules,
+    "kas": valid_kas,
+}
+"""The body check of each kind; every other kind is a subscription record."""
+
+
 def valid_body(kind: str, body: object) -> bool:
     """Whether `body` is exactly what `contracts/credentials/<kind>.json` allows for a record of `kind`."""
     if not isinstance(body, dict):
         return False
-    if kind == "anthropic_api_key":
-        return set(body) == {"key"} and _text(body["key"], PRINTABLE_RE)
-    if kind == "github":
-        return valid_github(body)
-    if kind == "mailbox":
-        return valid_mailbox(body)
-    if kind == "dfx_debug":
-        return valid_dfx_debug(body)
-    return _subscription(body)
+    return BODY_CHECKS.get(kind, _subscription)(body)
 
 
 # --- records ---
 
 
 def read_record(account: Account, kind: str) -> tuple[dict[str, Any] | None, dict[str, Any] | None]:
-    """`(stored record, its body)`: the body only when the user, this agent or a former agent of the user authored it
-    and a verified `CK` opens it."""
+    """`(stored record, its body)`: the body only when the user or this agent (the actor) authored it and a verified
+    `CK` opens it - the reader's rule of ADR-082 section 9.5; a record a former agent wrote is opened again once the
+    rotation of `CK` re-signed it (section 9.14), so nothing it wrote is kept or shown before."""
     try:
         answer = account.call("GET", f"/v1/me/credentials/{kind}")
     except PlatformError as error:
@@ -205,9 +245,12 @@ def read_record(account: Account, kind: str) -> tuple[dict[str, Any] | None, dic
     record = answer.get("record")
     if not isinstance(record, dict):
         raise unverified("response_invalid")
+    found = record.get("header")
+    writer = found.get("author") if isinstance(found, dict) else None
+    if writer not in (account.user_id, account.actor):
+        return record, None
     try:
-        found = record.get("header")
-        author = account.author_key(str(found.get("author") if isinstance(found, dict) else None))
+        author = account.key_of(str(writer))
         header = verify_credential(record, author)
         key = account.cred_keys()[int(str(header["epoch"]))]
         body = parse_json(open_credential(key, record, author))
@@ -218,11 +261,19 @@ def read_record(account: Account, kind: str) -> tuple[dict[str, Any] | None, dic
     return record, body
 
 
-def _put(account: Account, kind: str, body: dict[str, Any], guard: Guard | None) -> dict[str, Any]:
+def _put(
+    account: Account, kind: str, body: dict[str, Any], guard: Guard | None, plain: Fields | None
+) -> dict[str, Any]:
     record, current = read_record(account, kind)
+    found = record.get("header") if record is not None else None
+    if current is None and isinstance(found, dict) and found.get("author") in account.former_agents():
+        # a former agent of the user (replaced or disconnected) wrote the current version: the rotation re-signs it
+        # (section 9.5), so it is never written over and no field the guard keeps is lost
+        raise unverified("author_not_writer")
     skipped = None if guard is None else guard(body, record, current)
     if skipped is not None:
         return skipped
+    extra = {} if plain is None else dict(plain())
     header = record.get("header") if record is not None else None
     version = int(header["version"]) if isinstance(header, dict) else 0
     record_id = str(header["id"]) if isinstance(header, dict) else uuid7()
@@ -237,15 +288,18 @@ def _put(account: Account, kind: str, body: dict[str, Any], guard: Guard | None)
         ts=format_time(datetime.now(UTC)),
     )
     sealed = seal_credential(key, fields, body_json(body), account.signer.sig)
-    answer = account.call("PUT", f"/v1/me/credentials/{kind}", {"record": sealed, "expected_version": version})
+    answer = account.call("PUT", f"/v1/me/credentials/{kind}", {"record": sealed, "expected_version": version, **extra})
     return {"stored": True, "version": answer.get("version")}
 
 
-def put_record(account: Account, kind: str, body: dict[str, Any], guard: Guard | None = None) -> dict[str, Any]:
-    """Store a new version of the user's record of `kind`; one retry after `409 version_conflict`."""
+def put_record(
+    account: Account, kind: str, body: dict[str, Any], guard: Guard | None = None, plain: Fields | None = None
+) -> dict[str, Any]:
+    """Store a new version of the user's record of `kind` (with the further plaintext fields of `plain`, asked for
+    only when it is written); one retry after `409 version_conflict`."""
     try:
-        return _put(account, kind, body, guard)
+        return _put(account, kind, body, guard, plain)
     except PlatformError as error:
         if error.fields.get("hub_error") != "version_conflict":
             raise
-    return _put(account, kind, body, guard)
+    return _put(account, kind, body, guard, plain)

@@ -1,0 +1,19 @@
+{
+  "description": "Endpoints of the GitHub account that writes (ADR-113): the workgroups a company GitHub account is enabled for.",
+  "rights": [
+    "user"
+  ],
+  "auth": [
+    "browser"
+  ],
+  "endpoints": [
+    {
+      "method": "PUT",
+      "path": "/v1/github-identities/{id}/workgroups",
+      "rights": [
+        "user"
+      ],
+      "section": "4.8"
+    }
+  ]
+}

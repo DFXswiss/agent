@@ -1,6 +1,10 @@
 # ADR-036: E2E runs use TEST_MODE goldens with root for the test hooks
 
 Status: Accepted (2026-11-22)
+Changed 2026-12-02 by [E-52](../KONZEPT.md#e-52): typing into a session's pane is no longer forbidden; E2E-35 now checks that typed text runs as a turn without author. A guest endpoint that types keys is still not built (nothing needs it). The text below is the decision as it was.
+
+- [KONZEPT](../KONZEPT.md): 07 §5.2, §9
+- Deviates from DESIGN.md: no
 
 ## Context
 The M1 scenarios B (SCN-02) need three things inside the run's VMs that the hardened golden does not allow:
@@ -28,6 +32,13 @@ default user keeps sudo.
 - `agent-guest-harden.service` keeps the Lima default user's **unrestricted sudo only in a TEST_MODE golden**
   (`/etc/sudoers.d/91-agent-guest-test`, removed and re-evaluated on every boot; written only when
   `/var/lib/agent-golden/install.json` says `"test_mode": true`). A production golden never has it.
+  *Addendum 2026-12-02 ([ADR-465](465-operator-profiles.md) section 6):* every golden, production included, now
+  gives the Lima default user root through the image's own rule (`/etc/sudoers.d/90-agent-guest`). The TEST_MODE
+  grant of this decision stays exactly as it is and no longer adds anything; TEST_MODE is not used for the operator's
+  root. *Second addendum 2026-12-02 (ADR-465 addendum):* the image's rule gives root only where the runner hands the
+  guest `AGENT_GUEST_OPERATOR_ROOT=on` (runner setting `GUEST_OPERATOR_ROOT`, on by default on platform devices);
+  elsewhere it is again the restricted rule, so this TEST_MODE grant adds root there as before. Both are independent:
+  the parameter never writes or removes the TEST_MODE grant, and TEST_MODE never chooses the rule.
 - The E2E orchestrator's test hooks (`orchestrator/guestvm.py`, `routes/sessions_vm.py`, `routes/hooks.py`) use
   `limactl shell <vm> sudo -n …` on VMs with the run prefix only; they are reachable only through the run's control API
   (bearer token), never from the hub, the browser or a session.

@@ -12,7 +12,10 @@
 // "Automatic" while the workgroup has a default is applied to the created task afterwards (`PUT
 // /v1/tasks/{task}/placement`, best effort), since a request without `placement` takes the default.
 // When the user may choose a GitHub identity (ADR-078 section 3: own accounts, company accounts of the
-// organization), a choice "GitHub account" goes with the task (`github_identity`; default automatic).
+// organization enabled for the workgroup, ADR-113), a choice "GitHub account" goes with the task (`github_identity`;
+// default automatic).
+// The field "Working modes" (`ModeChoice`, ADR-098 section 3) starts empty with every composer; the chosen modes go with
+// the task as `modes` (left out when none is chosen).
 // Files and images (ADR-109, `Attachments.tsx`): attached by the button, by dropping them onto the composer or by
 // pasting into the prompt field; uploaded and committed before the prompt is sealed, named in its `attachments`.
 import { type KeyboardEvent, useEffect, useId, useRef, useState } from 'react';
@@ -30,6 +33,7 @@ import { useAboveKeyboard } from '../responsive/keyboard';
 import { GithubConnect } from '../settings/sections/github/Connect';
 import { useDirectory } from '../screens/tasks/hooks';
 import { AUTOMATIC, IdentityChoice } from './IdentityChoice';
+import { ModeChoice } from './ModeChoice';
 import { AttachButton, attachHandlers, AttachmentList, useAttachments } from './Attachments';
 import type { AttachmentRef } from '../../core/attachments/transfer';
 
@@ -37,6 +41,9 @@ import type { AttachmentRef } from '../../core/attachments/transfer';
 export function sameObjects(a: readonly AttachmentRef[], b: readonly AttachmentRef[]): boolean {
   return a.map((ref) => ref.object).join() === b.map((ref) => ref.object).join();
 }
+
+const sameModes = (a: readonly string[], b: readonly string[]): boolean =>
+  a.length === b.length && a.every((name, index) => name === b[index]);
 
 /** Failures after which the same request (same IDs) is sent again: the hub may not have seen it or may succeed later. */
 export const RETRYABLE: ReadonlySet<string> = new Set(['unavailable', 'rate_limited', 'seq_conflict']);
@@ -66,6 +73,7 @@ export function Composer({ org, wg, suggestions = false }: ComposerProps) {
   const [status, setStatus] = useState<Status>({ kind: 'idle' });
   const [github, setGithub] = useState(false);
   const [identity, setIdentity] = useState(AUTOMATIC);
+  const [modes, setModes] = useState<readonly string[]>([]);
   const directory = useDirectory(org, false);
   const prepared = useRef<PreparedTask | null>(null);
   const { devices, choice, setChoice } = useDeviceChoice(wg);
@@ -104,7 +112,8 @@ export function Composer({ org, wg, suggestions = false }: ComposerProps) {
         known.prompt === text &&
         sameObjects(known.attachments, refs) &&
         samePlacement(known.placement, choice) &&
-        (known.body.github_identity ?? AUTOMATIC) === identity
+        (known.body.github_identity ?? AUTOMATIC) === identity &&
+        sameModes(known.body.modes ?? [], modes)
           ? known
           : await prepareTask(app.tasks, {
               org,
@@ -112,6 +121,7 @@ export function Composer({ org, wg, suggestions = false }: ComposerProps) {
               prompt: text,
               attachments: refs,
               placement: choice,
+              modes,
               ...(identity !== AUTOMATIC && { githubIdentity: identity }),
             });
       prepared.current = task;
@@ -121,7 +131,8 @@ export function Composer({ org, wg, suggestions = false }: ComposerProps) {
       prepared.current = null;
       attachments.clear();
       await applyAutomatic(app.tasks, sent.task.task_id, choice, hasDefault);
-      navigate(`/o/${encodeURIComponent(org)}/t/${encodeURIComponent(sent.task.task_id)}`);
+      // the person started an agent: the task opens on "Claude Code" with its start (the plain link opens "Details")
+      navigate(`/o/${encodeURIComponent(org)}/t/${encodeURIComponent(sent.task.task_id)}?tab=terminal`);
     } catch (failure) {
       const code = sendErrorCode(failure);
       // only a retry that can succeed re-uses the request; anything else is prepared anew (e.g. after a rotation)
@@ -201,12 +212,14 @@ export function Composer({ org, wg, suggestions = false }: ComposerProps) {
         )}
         <IdentityChoice
           org={org}
+          wg={wg}
           orgName={directory.orgName}
           value={identity}
           onChange={setIdentity}
           disabled={sending}
           testId="composer.identity"
         />
+        <ModeChoice value={modes} onChange={setModes} disabled={sending} />
         <div className="flex items-center gap-3">
           <button
             type="submit"

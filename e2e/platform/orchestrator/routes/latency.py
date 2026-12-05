@@ -1,26 +1,21 @@
-"""Latency measurement of PERF-03 and PERF-04 (07-testing.md section 2.2; 03-api.md section 5; 05-runner.md section 7).
-Only for specs, never a product path:
+"""Latency measurement of PERF-03 (07-testing.md section 2.2; 03-api.md section 5; 05-runner.md section 7). Only for
+specs, never a product path:
 
 - `POST /latency/marks` (`{"session": "<id>", "count": n, "interval_ms": m}`): starts a transient unit in the
   session's VM that writes `count` lines `PERF-MARK nnnnn` to the tty of the session's tmux pane, one every
-  `interval_ms`: terminal output the recorder flushes (every 100 ms) into `session.terminal` events, the load of both
-  measurements. Writing to the pane's tty is output, not input: the session never reads it. Answers `{vm, unit}`.
+  `interval_ms`, the load of the measurement. Writing to the pane's tty is output, not input: the session never reads
+  it. Answers `{vm, unit}`.
 - `POST /latency/events` (`{"label": "PERF-03 T1", "since_ms": t, "frames": [[scope_id, scope_seq, at_ms], …],
   "limit_ms"?: 300, "runner"?: "runner-1"}`): event latency **runner outbox write → browser frame**. `frames` are the
-  `event`/`terminal` frames of the browser's live stream with their arrival time (browser clock = this device's clock).
-  Each frame is matched with its hub event (`origin_device_id`, `origin_seq`, received after `since_ms`) and that
-  with the runner's outbox row (`created_at`, the runner device's clock, corrected by the measured offset).
-- `POST /latency/terminal` (`{"label": "PERF-04 T1", "session": "<id>", "opened_ms": t, "renders": [[chunks, at_ms],
-  …], "limit_ms"?: 1000}`): terminal latency **recorder flush → xterm render**. `renders` are the samples of the open
-  terminal view (the number of chunks applied and the time the screen rendered them; the first sample is the state
-  when the view was opened). Chunk `n` is the session's `n`-th `session.terminal` event; its event time is the
-  recorder flush (VM clock, corrected by the measured offset). Only chunks the hub received after `opened_ms` count.
+  `event` frames of the browser's live stream with their arrival time (browser clock = this device's clock). Each
+  frame is matched with its hub event (`origin_device_id`, `origin_seq`, received after `since_ms`) and that with the
+  runner's outbox row (`created_at`, the runner device's clock, corrected by the measured offset).
 
-Both evaluations append one row per sample to `<artifacts>/perf-event-latency.csv` resp. `perf-terminal-latency.csv`,
-one line with summary, clock offset and device load (`uptime` of the hub device and the runner device) to
-`<artifacts>/perf-latency.jsonl`, and answer `{summary: {samples, p50_ms, p95_ms, max_ms, limit_ms, passed}, clock,
-load, unmatched, csv}`. The hub device is the browser's and the orchestrator's device in both topologies
-(07-testing.md section 5.2), so hub receive times need no correction.
+The evaluation appends one row per sample to `<artifacts>/perf-event-latency.csv`, one line with summary, clock offset
+and device load (`uptime` of the hub device and the runner device) to `<artifacts>/perf-latency.jsonl`, and answers
+`{summary: {samples, p50_ms, p95_ms, max_ms, limit_ms, passed}, clock, load, unmatched, csv}`. The hub device is the
+browser's and the orchestrator's device in both topologies (07-testing.md section 5.2), so hub receive times need no
+correction. The terminal latency of PERF-04 went with the terminal view (KONZEPT E-46).
 """
 
 from __future__ import annotations
@@ -41,14 +36,12 @@ from orchestrator.routes import runner_store
 from orchestrator.services import HUB_DATABASE
 
 EVENT_LIMIT_MS = 300.0
-TERMINAL_LIMIT_MS = 1000.0
 CLOCK_SAMPLES = 7
 CLOCK: Callable[[], float] = time.time
 MAX_MARKS = 20_000
 MARK_INTERVAL_MS = (20, 5000)
 MAX_SAMPLES = 50_000
 EVENT_CSV = "perf-event-latency.csv"
-TERMINAL_CSV = "perf-terminal-latency.csv"
 SUMMARY_LOG = "perf-latency.jsonl"
 EVENT_COLUMNS = (
     "iteration",
@@ -63,7 +56,6 @@ EVENT_COLUMNS = (
     "latency_ms",
     "hub_to_browser_ms",
 )
-TERMINAL_COLUMNS = ("iteration", "label", "session_id", "chunk", "scope_seq", "flush_ms", "render_ms", "latency_ms")
 _UUID_RE = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$")
 _TTY_RE = re.compile(r"^/dev/pts/[0-9]{1,6}$")
 RUNNER_SESSIONS = "SELECT id::text AS id FROM runner.session"
@@ -152,10 +144,6 @@ def _frame(item: Any) -> bool:
     )
 
 
-def _render(item: Any) -> bool:
-    return isinstance(item, list) and len(item) == 2 and _integer(item[0]) and item[0] >= 0 and _number(item[1])
-
-
 # ------------------------------------------------------------------ devices
 
 
@@ -197,20 +185,9 @@ def runner_clock(ctx: Context, runner_name: str) -> dict[str, float]:
     return _offset(read)
 
 
-def vm_clock(ctx: Context, session: str) -> dict[str, float]:
-    """The clock of the session's VM minus this device's clock (`date` as root in the VM)."""
-    try:
-        vm = guestvm.session_vm(ctx, session)
-    except guestvm.GuestVmError as exc:
-        raise RouteError(404, "not_found", str(exc)) from None
-    return _offset(lambda: float(_in_vm(ctx, vm, ["date", "+%s.%N"]).strip()))
-
-
-def device_load(ctx: Context, runner_name: str | None) -> dict[str, str]:
+def device_load(ctx: Context, runner_name: str) -> dict[str, str]:
     """`uptime` of the hub device and of the runner device (the load during a measurement belongs to its result)."""
-    nodes = {"hub": ctx.hub_node}
-    if runner_name is not None:
-        nodes["runner"] = ctx.runners[runner_name].node
+    nodes = {"hub": ctx.hub_node, "runner": ctx.runners[runner_name].node}
     load = {}
     for role, node in nodes.items():
         done = node.run(["uptime"], timeout=10.0)
@@ -342,60 +319,7 @@ def post_events(ctx: Context, _params: dict[str, str], body: Any) -> tuple[int, 
     return 200, {"summary": result, "clock": clock, "load": load, "unmatched": unmatched, "csv": path}
 
 
-def post_terminal(ctx: Context, _params: dict[str, str], body: Any) -> tuple[int, Any]:
-    data = _body(body)
-    label, limit, session = _label(data), _limit(data, TERMINAL_LIMIT_MS), _session(data)
-    renders = _samples(data.get("renders"), _render, "renders")
-    opened = data.get("opened_ms")
-    if not _number(opened):
-        raise RouteError(400, "invalid", "opened_ms must be a time in ms")
-    events = _hub_rows(
-        ctx,
-        "SELECT scope_seq, (extract(epoch FROM ts) * 1000)::float8 AS ts_ms,"
-        " (extract(epoch FROM received_at) * 1000)::float8 AS received_ms FROM hub.event"
-        f" WHERE session_id = '{session}' AND kind = 'session.terminal' ORDER BY scope_seq",
-    )
-    clock = vm_clock(ctx, session)
-    iteration, rows, latencies = _iteration(ctx), [], []
-    seen, not_received = renders[0][0], 0
-    for count, at in renders[1:]:
-        for chunk in range(seen + 1, min(count, len(events)) + 1):
-            event = events[chunk - 1]
-            if event["received_ms"] < opened:
-                continue
-            flushed = event["ts_ms"] - clock["offset_ms"]
-            latencies.append(at - flushed)
-            rows.append(
-                {
-                    "iteration": iteration,
-                    "label": label,
-                    "session_id": session,
-                    "chunk": chunk,
-                    "scope_seq": event["scope_seq"],
-                    "flush_ms": f"{flushed:.1f}",
-                    "render_ms": f"{at:.1f}",
-                    "latency_ms": f"{at - flushed:.1f}",
-                }
-            )
-        not_received += max(0, count - max(seen, len(events)))
-        seen = max(seen, count)
-    result = summary(latencies, limit)
-    unmatched = {"chunks_without_event": not_received}
-    load = device_load(ctx, "runner-1" if "runner-1" in ctx.runners else None)
-    entry = {
-        "label": label,
-        "iteration": iteration,
-        "kind": "terminal",
-        "summary": result,
-        "clock": clock,
-        "load": load,
-    }
-    path = _record(ctx, TERMINAL_CSV, TERMINAL_COLUMNS, rows, entry | {"unmatched": unmatched})
-    return 200, {"summary": result, "clock": clock, "load": load, "unmatched": unmatched, "csv": path}
-
-
 ROUTES = [
     Route("POST", "/latency/marks", post_marks),
     Route("POST", "/latency/events", post_events),
-    Route("POST", "/latency/terminal", post_terminal),
 ]

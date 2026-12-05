@@ -10,7 +10,7 @@ import hashlib
 import io
 import json
 import tarfile
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
@@ -258,6 +258,36 @@ def test_a_commit_without_changes_is_refused_before_registration(
     run10(store_dsn, github, tmp_path, body)
 
 
+def test_an_allowed_empty_commit_keeps_the_parent_tree(store_dsn: str, start_github: Any, tmp_path: Path) -> None:
+    """DRAFT-PR: `allow_empty: true` makes the signed initial commit a task opens its draft pull request with before it
+    writes code - the parent's tree, no tree posted; with a change it is an ordinary commit."""
+    github = start_github(world=world())
+
+    async def body(r: R10) -> None:
+        sid = await r.session()
+        root = await checked_out(r, sid)
+        start = len(r.journal())
+        params = {"repo": REPO, "branch": "work", "message": "Open the draft pull request.", "allow_empty": True}
+        done = await r.run(sid, "github.commit", params)
+        assert done.state == "succeeded", done.answer
+        assert done.result is not None
+        assert done.result["files_changed"] == 0
+        objects = repo(github).objects
+        assert done.result["tree_sha"] == objects.commit(done.result["parent_sha"]).tree
+        assert objects.commit(done.result["commit_sha"]).tree == done.result["tree_sha"]
+        posted = [line for line in r.journal()[start:] if line.startswith("POST")]
+        assert not any("/git/trees" in line or "/git/blobs" in line for line in posted), posted
+        assert any("/git/commits" in line for line in posted), posted
+        assert files_of(github, done.result["commit_sha"]) == files_of(github, done.result["parent_sha"])
+        (root / "notes.txt").write_text("new\n")
+        changed = await r.run(sid, "github.commit", {**params, "message": "Add notes."})
+        assert changed.state == "succeeded", changed.answer
+        assert changed.result is not None
+        assert changed.result["files_changed"] == 1
+
+    run10(store_dsn, github, tmp_path, body)
+
+
 def test_every_spelling_of_a_repository_shares_one_directory(store_dsn: str, start_github: Any, tmp_path: Path) -> None:
     """KOR-10 (AUD-02 NB-04): GitHub names are case-insensitive, so are the allow-list and the dedupe; the checkout
     goes to `repos/<owner>/<name>` in lower case, names it in `dir`, and a commit in another spelling exports it."""
@@ -290,6 +320,8 @@ def test_precheck_refusals(store_dsn: str, start_github: Any, tmp_path: Path, mo
         await checked_out(r, sid)
         github.faults({"route": "GET /repos/{owner}/{repo}/git/trees/{tree}", "kind": "truncated", "limit": 1})
         assert refused(await r.run(sid, "github.commit", params)) == "size_exceeded"
+        # GitHub truncates a tree every time, the double only once: the runner keeps a tree by its SHA (HOT-52)
+        r.ok.env.context.github_settings.cache.clear()
         monkeypatch.setattr(snapshot, "MAX_EXPORT_BYTES", 100)
         assert refused(await r.run(sid, "github.commit", params)) == "size_exceeded"
         monkeypatch.undo()
@@ -299,10 +331,11 @@ def test_precheck_refusals(store_dsn: str, start_github: Any, tmp_path: Path, mo
         r.guest.export_override = lambda write: "0" * 64
         assert refused(await r.run(sid, "github.commit", params)) == "upstream_error"
         r.guest.export_override = None
+        # GitHub failed: held and checked again (HOT-52), rejected only at the end of the wait
         github.faults({"route": "GET /repos/{owner}/{repo}", "kind": "error", "status": 502})
-        assert refused(await r.run(sid, "github.commit", params)) == "upstream_error"
+        assert refused(await r.ok.gave_up(await r.run(sid, "github.commit", params))) == "upstream_error"
         github.faults({"route": "GET /repos/{owner}/{repo}/git/ref/{ref}", "kind": "error", "status": 502})
-        assert refused(await r.run(sid, "github.commit", params)) == "upstream_error"
+        assert refused(await r.ok.gave_up(await r.run(sid, "github.commit", params))) == "upstream_error"
         hidden = await r.run(sid, "github.commit", {**params, "repo": "octo-org/hidden"})
         assert (hidden.state, hidden.held_reason) == ("received", "github_access")  # KOR-65: held with a next step
         delattr(r.ok.env.context, PIPELINE_ATTRIBUTE)
@@ -593,6 +626,14 @@ BAD: list[Case] = [
     lambda: export(GOOD, ("a", b"A"), ("a", b"A")),
     lambda: export(GOOD, ("d", b""), kind=tarfile.DIRTYPE),
     lambda: export(GOOD, ("l", b""), kind=tarfile.SYMTYPE),
+    # HOT-62: a mode outside git's two file modes, or modes for some files only
+    lambda: export({"files": [{**entry("a", b"A"), "mode": "120000"}], "skipped": []}, ("a", b"A")),
+    lambda: export({"files": [{**entry("a", b"A"), "mode": None}], "skipped": []}, ("a", b"A")),
+    lambda: export({"files": [{**entry("a", b"A"), "mode": ["100755"]}], "skipped": []}, ("a", b"A")),
+    lambda: export({"files": [{**entry("a", b"A"), "mode": {"x": 1}}], "skipped": []}, ("a", b"A")),
+    lambda: export(
+        {"files": [{**entry("a", b"A"), "mode": "100755"}, entry("b", b"B")], "skipped": []}, ("a", b"A"), ("b", b"B")
+    ),
 ]
 
 
@@ -614,3 +655,102 @@ def test_read_export_needs_the_manifest_first(tmp_path: Path) -> None:
         read(tmp_path, b"", "0" * 64)
     with pytest.raises(SnapshotInvalid):
         snapshot.read_blob(tmp_path, "e" * 40)
+
+
+def test_blobs_of_a_sha256_repository_are_stored_and_read_by_their_sha256_id(tmp_path: Path) -> None:
+    data = b"A"
+    manifest = {"files": [entry("a", data)], "skipped": []}
+    raw = json.dumps(manifest).encode()
+    buffer = io.BytesIO()
+    with tarfile.open(fileobj=buffer, mode="w") as out:
+        for name, content in ((snapshot.MANIFEST, raw), ("a", data)):
+            info = tarfile.TarInfo(name)
+            info.size = len(content)
+            out.addfile(info, io.BytesIO(content))
+    export = tmp_path / "export.tar"
+    export.write_bytes(buffer.getvalue())
+    found = snapshot.read_export(export, hashlib.sha256(raw).hexdigest(), tmp_path / "blobs", gitobj.SHA256)
+    blob = gitobj.blob_sha(data, gitobj.SHA256)
+    assert found.files["a"].blob == blob
+    assert snapshot.read_blob(tmp_path, blob) == data
+    (tmp_path / "blobs" / blob).write_bytes(b"B")
+    for name in (blob, blob[:63], "../" + blob[3:]):  # altered, and names that are no object ID
+        with pytest.raises(SnapshotInvalid):
+            snapshot.read_blob(tmp_path, name)
+
+
+# -- modes (HOT-62) --------------------------------------------------------------------------------------------------
+
+
+def test_read_export_keeps_the_modes(tmp_path: Path) -> None:
+    manifest = {
+        "files": [{**entry("a", b"A"), "mode": "100755"}, {**entry("b", b"B"), "mode": "100644"}],
+        "skipped": [],
+    }
+    found = read(tmp_path, *export(manifest, ("a", b"A"), ("b", b"B")))
+    assert found.modes is True
+    assert {path: item.mode for path, item in found.files.items()} == {"a": "100755", "b": "100644"}
+    older = read(tmp_path, *export(GOOD, ("a", b"A")))
+    assert (older.modes, older.files["a"].mode) == (False, None)
+
+
+def moded(executable: Sequence[str] = (), **files: bytes) -> Snapshot:
+    return Snapshot(
+        {
+            path.replace("__", "/"): SnapFile(
+                len(data),
+                gitobj.blob_sha(data),
+                gitobj.EXEC_MODE if path.replace("__", "/") in executable else gitobj.FILE_MODE,
+            )
+            for path, data in files.items()
+        },
+        [],
+        True,
+    )
+
+
+def test_plan_takes_the_workspace_modes_where_the_directory_holds_them() -> None:
+    files = {"keep.txt": b"keep", "tool": b"tool", "dir__a": b"a", "new.sh": b"new", "new.txt": b"plain"}
+    # the directory holds git's modes: a mode-only change is a change, both ways, and new files take theirs
+    found = commit.plan(BASE, moded(["keep.txt", "new.sh"], **files), None, kept=True)
+    entries = {item["path"]: (item["mode"], item["sha"]) for item in found.entries}
+    assert entries == {
+        "keep.txt": (gitobj.EXEC_MODE, gitobj.blob_sha(b"keep")),
+        "tool": (gitobj.FILE_MODE, gitobj.blob_sha(b"tool")),
+        "new.sh": (gitobj.EXEC_MODE, gitobj.blob_sha(b"new")),
+        "new.txt": (gitobj.FILE_MODE, gitobj.blob_sha(b"plain")),
+    }
+    # the same workspace in a directory imported before HOT-62: existing files keep the parent's modes
+    legacy = commit.plan(BASE, moded(["keep.txt", "new.sh"], **files), None, kept=False)
+    assert {item["path"]: item["mode"] for item in legacy.entries} == {
+        "new.sh": gitobj.EXEC_MODE,
+        "new.txt": gitobj.FILE_MODE,
+    }
+    # a guest before HOT-62 names no modes: as before
+    older = commit.plan(BASE, snap(**files), None, kept=True)
+    assert {item["path"]: item["mode"] for item in older.entries} == {
+        "new.sh": gitobj.FILE_MODE,
+        "new.txt": gitobj.FILE_MODE,
+    }
+    # unchanged modes are no change
+    same = commit.plan(
+        BASE, moded(["tool"], **{k: v for k, v in files.items() if not k.startswith("new")}), None, kept=True
+    )
+    assert same.files_changed == 0
+
+
+@pytest.mark.parametrize(
+    ("old", "mode", "kept", "expected"),
+    [
+        (None, "100755", False, "100755"),
+        (None, None, True, "100644"),
+        ((gitobj.EXEC_MODE, "s"), "100644", True, "100644"),
+        ((gitobj.EXEC_MODE, "s"), "100644", False, "100755"),
+        ((gitobj.FILE_MODE, "s"), "100755", True, "100755"),
+        ((gitobj.FILE_MODE, "s"), None, True, "100644"),
+        ((gitobj.LINK_MODE, "s"), "100755", False, "100755"),
+        ((gitobj.SUBMODULE_MODE, "s"), None, False, "100644"),
+    ],
+)
+def test_file_mode(old: tuple[str, str] | None, mode: str | None, kept: bool, expected: str) -> None:
+    assert commit.file_mode(old, SnapFile(1, "s", mode), kept=kept) == expected

@@ -1,7 +1,7 @@
 """U-GST-capture: capture at the session lifecycle and the PostToolUse addon (05-runner.md 5.5, 6.4, 7; GST-05).
 
 Builds on the guest fixtures (control process, journal with fake clock, API server). The session lives in a temporary
-base owned by the test user; tmux is a recording fake, the pane a FIFO written by the test.
+base owned by the test user; tmux is a recording fake. The pane is never recorded (E-46): no test here pipes it.
 """
 
 from __future__ import annotations
@@ -18,6 +18,7 @@ from typing import Any
 import pytest
 
 from agent_guest import hooks, sessions, tmux, transcript
+from agent_guest import scanner as scanner_module
 from agent_guest.apisock import ApiClient, ApiSockError, token_sha256
 from agent_guest.config import GuestConfig
 from agent_guest.control import ControlContext, ControlService
@@ -64,13 +65,12 @@ def base(tmp_path: Path) -> Path:
 
 
 @pytest.fixture
-def capture(context: ControlContext, fake_tmux: FakeTmux, short_tmp: Path) -> Iterator[Capture]:
+def capture(context: ControlContext, fake_tmux: FakeTmux) -> Iterator[Capture]:
     created = Capture(
         context,
         tmux.Tmux(socket="/run/agent-guest/tmux.sock", run=fake_tmux, scope=False),
-        fake_tmux,
-        fifo_dir=str(short_tmp / "capture"),
         scan_seconds=0.02,
+        reconcile_seconds=0.02,
         poll=0.01,
     )
     capture_routes.install(context, created)
@@ -109,15 +109,7 @@ def emit(context: ControlContext, event: str, session_id: str = SID) -> None:
     capture_routes.SESSION_EVENTS[event](context, session_id)
 
 
-def pane(capture: Capture, data: bytes, session_id: str = SID) -> None:
-    fd = os.open(f"{capture.fifo_dir}/{session_id}.fifo", os.O_WRONLY | os.O_NONBLOCK)
-    try:
-        os.write(fd, data)
-    finally:
-        os.close(fd)
-
-
-def test_a_session_run_is_captured_from_start_to_end(
+def test_a_session_run_is_captured_from_start_to_end_as_text(
     context: ControlContext, capture: Capture, base: Path, fake_tmux: FakeTmux
 ) -> None:
     session = save(context, base, "sandbox_ready")
@@ -125,10 +117,8 @@ def test_a_session_run_is_captured_from_start_to_end(
     assert (base / "capture-index.json").exists()
     context.state.save_session(replace(session, state="agent_starting"))
     emit(context, "agent_starting")
-    assert fake_tmux.subcommands() == ["pipe-pane"]
-    pane(capture, b"\x1b[2J welcome")
-    until(lambda: journal(context, "session.terminal"))
-    # HOT-09: the pane output moves nothing; prompt_delivering is the delivery watcher's (TUI and platform tools)
+    # E-46: the pane is never piped; HOT-09: prompt_delivering is the delivery watcher's (TUI and platform tools)
+    assert fake_tmux.subcommands() == []
     assert journal(context, "session.state") == []
     project = base / "home" / ".claude" / "projects" / transcript.cwd_key(f"{base}/work")
     project.mkdir(parents=True)
@@ -146,10 +136,26 @@ def test_a_session_run_is_captured_from_start_to_end(
     emit(context, "agent_ended")
     assert capture.sessions == {}
     assert [body["text"] for body in journal(context, "session.output")] == ["Hello"]
-    frames = [frame for body in journal(context, "session.terminal") for frame in body["frames"]]
-    assert "".join(frame[2] for frame in frames) == "\x1b[2J welcome"
-    assert fake_tmux.subcommands()[-1] == "pipe-pane"
-    assert not os.path.exists(f"{capture.fifo_dir}/{SID}.fifo")
+    assert fake_tmux.subcommands() == []
+    assert not (base / "terminal.cast").exists()
+    kinds = {record["kind"] for record in context.journal.read(0, 1000)[0]}
+    assert kinds <= {"session.output", "session.tool", "session.hook", "session.file", "session.state"}
+
+
+def test_the_end_of_a_capture_gives_its_texts_back_to_the_budget(
+    context: ControlContext, capture: Capture, base: Path
+) -> None:
+    """HOT-55: ``agent_ended`` releases the scanner's known contents at once, also while the capture object is still
+    referenced (the weakref finalizer alone would wait for the scanner to be dropped)."""
+    save(context, base, "sandbox_ready")
+    before = scanner_module.TEXT_BUDGET.used
+    emit(context, "sandbox_ready")
+    held = capture.sessions[SID]
+    assert held.scanner._text_bytes == len("from the runner\n")
+    assert scanner_module.TEXT_BUDGET.used == before + held.scanner._text_bytes
+    emit(context, "agent_ended")
+    assert held.scanner._texts == {}
+    assert scanner_module.TEXT_BUDGET.used == before
 
 
 def test_a_resumed_run_replaces_the_previous_one(
@@ -157,22 +163,64 @@ def test_a_resumed_run_replaces_the_previous_one(
 ) -> None:
     save(context, base, "agent_starting")
     capture.agent_starting(SID)
-    first = capture.sessions[SID].recorder
+    first = capture.sessions[SID].follower
     capture.agent_starting(SID)
-    assert capture.sessions[SID].recorder is not first
-    assert fake_tmux.subcommands() == ["pipe-pane", "pipe-pane", "pipe-pane"]
+    assert capture.sessions[SID].follower is not first
+    assert first is not None
+    assert first not in capture.follows._jobs  # the earlier follower's job ended
+    assert capture.follows._jobs.keys() == {capture.sessions[SID].follower}
+    assert fake_tmux.subcommands() == []
 
 
-def test_a_pane_that_cannot_be_piped_still_gets_the_transcript(
-    context: ControlContext, capture: Capture, base: Path, fake_tmux: FakeTmux, capsys: pytest.CaptureFixture[str]
+def test_the_start_up_hook_removes_the_recordings_of_an_older_image(
+    context: ControlContext, tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    save(context, base, "agent_starting")
-    fake_tmux.codes["pipe-pane"] = 1
-    emit(context, "agent_starting")
-    entry = capture.sessions[SID]
-    assert entry.recorder is None
-    assert entry.follower is not None
-    assert "terminal capture could not start" in capsys.readouterr().err
+    """E-46: ``terminal.cast`` of every session directory and the recorder's FIFO directory go at start-up; a link or
+    a directory of that name, and the files of the workspace, stay."""
+    root = tmp_path / "sessions"
+    recorded, linked, folder = root / "a", root / "b", root / "c"
+    for directory in (recorded / "work", linked, folder / "terminal.cast"):
+        directory.mkdir(parents=True)
+    (recorded / "terminal.cast").write_text('{"version": 2}\n')
+    (recorded / "work" / "terminal.cast").write_text("the user's own file\n")
+    (linked / "terminal.cast").symlink_to(recorded / "work" / "terminal.cast")
+    (root / "not-a-directory").write_text("x")
+    fifos = tmp_path / "capture"
+    fifos.mkdir()
+    (fifos / "a.fifo").write_text("")
+    pointing = tmp_path / "capture-link"
+    pointing.symlink_to(folder, target_is_directory=True)
+    directories = (str(fifos), str(tmp_path / "missing"), str(pointing))
+    assert capture_routes.purge_recordings(str(root), directories) == 2
+    assert not (recorded / "terminal.cast").exists()
+    assert not fifos.exists()
+    assert pointing.is_symlink()  # a link is never followed
+    assert folder.is_dir()
+    assert (recorded / "work" / "terminal.cast").exists()
+    assert (linked / "terminal.cast").is_symlink()
+    assert (folder / "terminal.cast").is_dir()
+    assert capture_routes.purge_recordings(str(tmp_path / "absent"), ()) == 0
+
+    manager = sessions.SessionManager(
+        context,
+        system=None,  # type: ignore[arg-type]
+        tmux=tmux.Tmux(run=FakeTmux(), scope=False),
+        driver=ClaudeCodeDriver("2.1.330"),
+        paths=sessions.Paths(sessions_root=str(root)),
+    )
+    sessions.install(context, manager)
+    (recorded / "terminal.cast").write_text("again\n")
+    capture_routes.startup(context)
+    assert not (recorded / "terminal.cast").exists()
+    assert "removed 1 terminal recording(s)" in capsys.readouterr().err
+    capture_routes.startup(context)
+    assert capsys.readouterr().err == ""
+    assert sessions.paths_of(context) is manager.paths
+
+
+def test_the_paths_without_a_manager_are_the_image_defaults(context: ControlContext) -> None:
+    assert sessions.paths_of(context) == sessions.Paths()
+    assert "_session_manager" not in vars(context)  # asking never creates a manager
 
 
 def test_events_of_unknown_or_ended_sessions_change_nothing(
@@ -202,8 +250,10 @@ def test_running_sessions_without_capture_are_attached_again(
     capture.terminal.has_session = has_session  # type: ignore[method-assign]
     capture.attach_running()
     assert set(capture.sessions) == {SID}
+    first = capture.sessions[SID].follower
     capture.attach_running()
-    assert fake_tmux.subcommands() == ["pipe-pane"]
+    assert capture.sessions[SID].follower is first
+    assert fake_tmux.subcommands() == []
 
 
 def test_scan_failures_are_logged_and_the_loop_goes_on(
@@ -228,7 +278,7 @@ def test_scan_failures_are_logged_and_the_loop_goes_on(
 def test_file_hints_of_the_hook_are_checked_by_the_scan(context: ControlContext, capture: Capture, base: Path) -> None:
     session = save(context, base, "working")
     entry = capture.ensure_scanner(SID)
-    entry.stop.set()
+    assert capture.scans.cancel(entry)
     (base / "work" / "hinted.txt").write_text("h")
     FILE_HINTS.add(SID, f"{base}/work/hinted.txt")
     capture.scan(session, entry.scanner)
@@ -244,8 +294,7 @@ def test_the_op_reports_a_written_file_at_once(
     save(context, base, "working")
     entry = capture.ensure_scanner(SID)
     # the periodic scan reports the same change on its own; stopped here, so the op is the one that reports it
-    entry.stop.set()
-    entry.thread.join(30)
+    assert capture.scans.cancel(entry, timeout=30)
     (base / "work" / "a.txt").write_text("a\n")
     reply = api_client.call("capture.file_written", {"session_id": SID, "path": f"{base}/work/a.txt", "op": "write"})
     assert reply == {"reported": True}
@@ -294,8 +343,9 @@ def test_the_capture_shares_the_tmux_client_of_the_session_manager(context: Cont
     sessions.install(context, manager)
     created = capture_routes.capture(context)
     assert created.terminal is terminal
-    assert created.run is runner
+    assert created.reconcile_seconds == context.config.reconcile_seconds  # AGENT_GUEST_RECONCILE_SECONDS
     assert capture_routes.capture(context) is created
+    assert Capture(context).terminal is not terminal  # a capture of its own gets a client of its own
 
 
 def test_the_addon_is_registered_for_post_tool_use() -> None:
@@ -385,7 +435,7 @@ def test_a_file_written_while_the_session_ends_is_left_to_its_last_scan(
 
 
 def test_the_capture_ends_with_the_control_process(
-    guest_config: GuestConfig, clock: FakeClock, fake_tmux: FakeTmux, short_tmp: Path, base: Path
+    guest_config: GuestConfig, clock: FakeClock, fake_tmux: FakeTmux, base: Path
 ) -> None:
     service = ControlService(guest_config, clock, startup=())
     context = service.start()
@@ -395,9 +445,8 @@ def test_the_capture_ends_with_the_control_process(
             Capture(
                 context,
                 tmux.Tmux(socket="/run/agent-guest/tmux.sock", run=fake_tmux, scope=False),
-                fake_tmux,
-                fifo_dir=str(short_tmp / "capture"),
                 scan_seconds=0.02,
+                reconcile_seconds=0.02,
                 poll=0.01,
             ),
         )
@@ -405,17 +454,19 @@ def test_the_capture_ends_with_the_control_process(
         emit(context, "agent_starting")
         running = created.sessions[SID]
         assert running.follower is not None
-        assert running.recorder is not None
-        threads = [running.thread, running.follower._thread, running.recorder._thread]
+        until(lambda: None not in (created.scans._thread, created.hints._thread, created.follows._thread))
+        threads = [created.scans._thread, created.hints._thread, created.follows._thread]
     finally:
         service.stop()
     assert created.sessions == {}
     assert not any(thread is not None and thread.is_alive() for thread in threads)
-    assert fake_tmux.subcommands() == ["pipe-pane", "pipe-pane"]
+    assert created.scans._jobs == {}
+    assert created.hints._jobs == {}
+    assert created.follows._jobs == {}
     # a closed capture attaches nothing any more: not for a late session event, an op or a restart hook
     emit(context, "agent_starting")
     created.attach_running()
     with pytest.raises(StateError, match="not_found"):
         created.ensure_scanner(SID)
     assert created.sessions == {}
-    assert fake_tmux.subcommands() == ["pipe-pane", "pipe-pane"]
+    assert fake_tmux.subcommands() == []

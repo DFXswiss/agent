@@ -28,10 +28,14 @@ from agent_runner.store import migrate as migrate_module
 from agent_runner.store.cluster import (
     DARWIN_WAL_SYNC_METHOD,
     DATABASE,
+    FILES_PER_BACKEND,
     ClusterTools,
     device_tools,
     durable_wal_sync_method,
+    ensure_connections,
     ensure_durable,
+    ensure_files,
+    restart_inherited,
     start_store,
     stop_store,
     store_exists,
@@ -46,14 +50,23 @@ from agent_runner.store.migrate import (
 from agent_runner.store.pool import open_pool
 
 TABLES = {
-    "scope_key": ["scope", "scope_id", "epoch", "key_ct", "source", "created_at"],
+    "scope_key": ["scope", "scope_id", "epoch", "key_ct", "source", "created_at", "wrapped_by", "wrapper_seq"],
     "log_entry": ["org_id", "seq", "entry_text", "entry_hash"],
     "log_head": ["org_id", "seq", "hash"],
     "platform_log_entry": ["seq", "entry_text", "entry_hash"],
     "outbox": ["origin_seq", "item_kind", "body_ct", "sealed", "created_at", "pushed_at"],
     "sync_state": ["key", "value"],
     "inbox_cursor": ["scope_id", "scope_seq"],
-    "golden": ["version", "lima_name", "claude_version", "guest_version", "image_digest", "built_at", "state"],
+    "golden": [
+        "version",
+        "lima_name",
+        "claude_version",
+        "guest_version",
+        "image_digest",
+        "built_at",
+        "state",
+        "guest_changes",  # 0058 (ADR-491): the guest contract changes of the golden's guest
+    ],
     "vm": [
         "id",
         "lima_name",
@@ -67,6 +80,8 @@ TABLES = {
         "created_at",
         "assigned_at",
         "last_session_at",
+        # 0044 (HOT-38, ADR-112): the task a VM of a test workgroup was made for
+        "dedicated_task_id",
     ],
     "session": [
         "id",
@@ -89,6 +104,9 @@ TABLES = {
         # 0016 (HOT-14): the acting user of the current turn
         "turn_actor",
         "turn_open",
+        # 0068_session_model_label: the access a session last ran on (the pool is no own subscription)
+        "model_label",
+        "model_key",
     ],
     # 0003 (RUN-05) adds task_id, scope_seq, channel and attempts
     # 0026 (KOR-46, ADR-083) adds via_agent
@@ -143,6 +161,8 @@ TABLES = {
         "actor_id",
         # 0019 (KOR-65): the next step of an operation held for repository access
         "held_next",
+        # 0046 (ADR-110 section 6): the admission of a `dfx.debug` query
+        "dfx_admitted_at",
     ],
     "guest_cursor": ["vm_id", "journal_seq"],
     "credential_cache": ["owner_id", "kind", "version", "record"],
@@ -175,6 +195,10 @@ TABLES = {
     "workvm_mirror": ["workvm_id", "session_id", "root", "manifest", "updated_at"],
     "workvm_image": ["name", "state", "built_at"],
     "workvm_pool": ["lima_name", "slot", "image", "memory_mib", "state", "created_at", "ready_at"],
+    # 0042 (ADR-059 addendum 4): the requests that wait for a work VM slot
+    "workvm_wait": ["ticket", "seq", "kind", "slot", "since", "until"],
+    # 0043 (HOT-37, ADR-111): what of a session's repository directories is already in git
+    "git_tree": ["session_id", "dir", "commit_sha", "repo", "branch", "files", "pushed", "updated_at"],
     # 0006 (RUN-09): the last response number of a device request
     "device_request": ["id", "kind", "user_id", "state", "updated_at", "last_seq"],
     # 0002 (RUN-04): latest profile events for the harness context of a session; 0009 (KOR-03): keyed per scope
@@ -253,6 +277,40 @@ TABLES = {
     "platform_prompt": ["prompt_id", "session_id", "actor_id", "cause", "created_at", "accepted_at"],
     # 0041 (FIX-02): turns a retryable model error ended and that the platform continues
     "turn_retry": ["session_id", "stop_error", "failed_at", "attempts", "due_at", "continued_at"],
+    # 0047 (HOT-34): workgroup VMs set aside after a failed restart, kept for the analysis
+    "vm_broken": ["vm_id", "code", "marked_at"],
+    # 0048 (HOT-43): the base tips the branch keeper acted on per session and pull request; 0061_keeper_findings
+    # (ADR-497): the migration note of a findings notice that reached the session
+    "branch_keeper": [
+        "session_id",
+        "repo",
+        "number",
+        "base_sha",
+        "head_sha",
+        "outcome",
+        "merge_sha",
+        "conflicts",
+        "created_at",
+        "notified_at",
+        "findings",
+    ],
+    # 0059_moved_target (ADR-497): the last turn end of a session checked for a moved target branch as its reason;
+    # 0062_moved_target_turn_start: the start of the turn that check read, confirmed by a second check
+    "moved_target": ["session_id", "message_id", "final", "answers", "pulls", "updated_at", "turn_start", "confirmed"],
+    # 0054 (HOT-53): what became of the pull requests of this device's tasks and the hub's answer for their task
+    "pr_outcome": [
+        "operation_id",
+        "outcome",
+        "outcome_at",
+        "checked_at",
+        "epoch",
+        "tag",
+        "task_state",
+        "waiting",
+        "reported_at",
+    ],
+    # 0049 (ADR-320 section 4): the sealed state of a claimed orchestrator, kept for its move to another VM
+    "orchestrator_state": ["session_id", "pairing_id", "owner_id", "epoch", "ct", "vm_id", "saved_at"],
     # 0023 (KOR-50, ADR-081 section 7): the sealed DFX key envelopes of an org device, the requests an issuer answered
     "dfx_key": ["org_id", "key_ref", "issuer_device_id", "envelope", "accepted_at"],
     "dfx_key_issued": ["request_id", "org_id", "device_id", "key_ref", "issued_at"],
@@ -286,6 +344,10 @@ TABLES = {
     # 0037 (HOT-24): the switch's attempts and the requests it took over survive restarts
     "golden_switch_attempt": ["vm_id", "kind", "count", "reason", "next_at"],
     "golden_switch_request": ["vm_id", "requested_at"],
+    # 0045 (HOT-38): VMs an operator asked to replace (`agent-runner vm replace`)
+    "vm_replace_request": ["vm_id", "requested_at"],
+    # 0060_vm_cordon: VMs an operator closed for new sessions (`agent-runner vm cordon`)
+    "vm_cordon": ["vm_id", "cordoned_at"],
     "context_object": [
         "object_id",
         "task_id",
@@ -322,6 +384,7 @@ TABLES = {
         "started_at",
         "ended_at",
         "result",
+        "resources",  # 0056 (ADR-390): the size the run got and why
     ],
     # 0028 (KOR-44, ADR-085): platform browser sessions
     "browser_session": [
@@ -344,7 +407,7 @@ TABLES = {
         "closed_at",
         "close_reason",
     ],
-    "context_pr_link": ["operation_id", "state", "attempts", "next_at", "updated_at"],
+    "context_pr_link": ["operation_id", "state", "attempts", "next_at", "updated_at", "epoch", "tag"],
     # the last audited list of OPERATOR_GITHUB_USERS, keyed hashes only (KOR-47, migration 0022)
     "operator_github_user": ["user_hmac"],
     # the preparation of a merge commit and the workspace digests (KOR-48, migration 0027_merge_prep)
@@ -365,11 +428,14 @@ TABLES = {
         "commit_sha",
         "created_at",
     ],
-    "workspace_state": ["session_id", "dir", "digest", "commit_sha", "branch", "updated_at"],
+    "workspace_state": ["session_id", "dir", "digest", "commit_sha", "branch", "updated_at", "artefacts"],
     # GitHub identities (KOR-47, migration 0017)
     "github_identity_cache": ["id", "owner_id", "owner_kind", "is_primary", "version", "record"],
     "github_selection": ["session_id", "task_id", "github_identity", "task_github_identity"],
     "github_default": ["scope", "scope_id", "identity_id"],
+    # 0055 (ADR-113): the workgroups each company GitHub record is enabled for, and whether a hub sent them
+    "github_enablement": ["identity_id", "wg_id"],
+    "github_enablement_known": ["id"],
     # 0026 (KOR-46, ADR-083): withdrawals this device carried out and reported
     "prompt_withdrawal": ["event_id", "withdrawn_at"],
     # 0029 (KOR-35, ADR-086): usage deltas of a session merged over 10 s
@@ -394,6 +460,64 @@ TABLES = {
     "session_profile": ["session_id", "profile", "created_at"],
     # 0038 (KOR-74, ADR-099 section 3): the newest verified version of each mailbox record (no rollback)
     "mailbox_seen": ["id", "owner_id", "version"],
+    # 0052 (ADR-325): the stock of dedicated Macs, their allocations, mirrors and erasures
+    "mac_box": [
+        "id",
+        "name",
+        "host",
+        "ssh_port",
+        "serial",
+        "model",
+        "chip",
+        "cpus",
+        "memory_gib",
+        "disk_gib",
+        "erase_method",
+        "ecid",
+        "state",
+        "state_since",
+        "host_key",
+        "generation",
+        "problem",
+        "added_at",
+    ],
+    "mac": [
+        "id",
+        "box_id",
+        "scope",
+        "task_id",
+        "session_id",
+        "requested_by",
+        "org_id",
+        "wg_id",
+        "owner_id",
+        "triggered_by",
+        "purpose",
+        "account",
+        "state",
+        "created_at",
+        "last_used_at",
+        "until",
+        "released_at",
+        "release_reason",
+    ],
+    "mac_mirror": ["mac_id", "session_id", "root", "manifest", "updated_at"],
+    "mac_erase": [
+        "id",
+        "box_id",
+        "mac_id",
+        "method",
+        "started_at",
+        "ended_at",
+        "outcome",
+        "mdm_command",
+        "mdm_sent_at",
+        "package_command",
+    ],
+    # 0053 (KOR-75, ADR-098 sections 3 and 4): the modes of the device's tasks, their drivers and the rate budget
+    "task_mode": ["task_id", "mode", "version", "chosen_by", "way", "changed_at", "driver"],
+    "mode_driver": ["task_id", "mode", "step", "counters", "next_at", "updated_at", "wake_ref"],
+    "mode_rate": ["identity", "window_start", "used"],
     "schema_version": ["version", "name", "checksum", "applied_at"],
 }
 OUTBOX_KINDS = [
@@ -425,9 +549,10 @@ def copy_migrations(target: Path) -> Path:
 
 def test_migration_files() -> None:
     migrations = load_migrations()
-    # later packages add numbered migrations (ADR-027 section 5); 0001 is the complete schema of RUN-01
+    # numbered migrations up to the switch of ADR-504, IDs after it; 0001 is the complete schema of RUN-01
     assert (migrations[0].version, migrations[0].name) == (1, "runner")
-    assert [m.version for m in migrations] == list(range(1, len(migrations) + 1))
+    numbered = [m.version for m in migrations if m.version < 10**13]
+    assert numbered == list(range(1, len(numbered) + 1))
     data = (MIGRATIONS_DIR / "0001_runner.sql").read_bytes()
     assert migrations[0].checksum == hashlib.sha256(data).hexdigest()
     assert ADVISORY_LOCK == 742180200
@@ -457,6 +582,30 @@ def test_mig01_every_table_and_column(runner_dsn: str) -> None:
     for table, column in rows:
         found.setdefault(table, []).append(column)
     assert found == TABLES
+
+
+def test_the_wrapper_migration_drops_platform_keys_without_a_wrapper(runner_dsn: str, tmp_path: Path) -> None:
+    """`0065_scope_key_wrapper` (ADR-470): a `CK` taken through the platform key before the wrapper was kept has no
+    known wrapper and is deleted (the next run takes it again with its wrapper); every other key stays."""
+    early = tmp_path / "early"
+    early.mkdir()
+    for path in sorted(MIGRATIONS_DIR.glob("*.sql")):
+        if path.name < "0065_":
+            (early / path.name).write_bytes(path.read_bytes())
+    migrate(runner_dsn, early)
+    owner = uid()
+    with psycopg.connect(runner_dsn, autocommit=True) as conn:
+        conn.execute(
+            "INSERT INTO runner.scope_key (scope, scope_id, epoch, key_ct, source)"
+            " VALUES ('cred', %s, 1, %s, 'platform'), ('cred', %s, 2, %s, 'wrap')",
+            (owner, b"sealed", owner, b"sealed"),
+        )
+    migrate(runner_dsn)
+    with psycopg.connect(runner_dsn) as conn:
+        rows = conn.execute(
+            "SELECT epoch, source, wrapped_by FROM runner.scope_key WHERE scope_id = %s", (owner,)
+        ).fetchall()
+    assert rows == [(2, "wrap", None)]
 
 
 def test_mig01_constraints_with_fixtures(runner_dsn: str) -> None:
@@ -591,6 +740,8 @@ def test_failing_migration_reports_the_step_only(runner_dsn: str, tmp_path: Path
         (["0001_a.sql", "0001_b.sql"], "0001_b"),
         (["1_a.sql"], "1_a.sql"),
         (["0001_A.sql"], "0001_A.sql"),
+        (["0001_a.sql", "20261203101530_x.sql", "20261203101530_y.sql"], "20261203101530_y"),
+        (["0001_a.sql", "02026120310153_x.sql"], "02026120310153_x.sql"),
     ],
 )
 def test_invalid_migration_sets(files: list[str], bad: str, tmp_path: Path) -> None:
@@ -600,6 +751,53 @@ def test_invalid_migration_sets(files: list[str], bad: str, tmp_path: Path) -> N
     with pytest.raises(RunnerError) as caught:
         load_migrations(tmp_path)
     assert (caught.value.code, caught.value.name) == ("migration_invalid", bad)
+
+
+def test_an_unmet_requirement_is_invalid(tmp_path: Path) -> None:
+    (tmp_path / "0001_a.sql").write_text("SELECT 1;\n", encoding="utf-8")
+    (tmp_path / "20261203101530_x.sql").write_text("-- requires: 0002_b\nSELECT 1;\n", encoding="utf-8")
+    with pytest.raises(RunnerError) as caught:
+        load_migrations(tmp_path)
+    assert (caught.value.code, caught.value.name) == ("migration_invalid", "20261203101530_x")
+
+
+def _version_type(dsn: str) -> str:
+    with psycopg.connect(dsn) as conn:
+        row = conn.execute(
+            "SELECT data_type FROM information_schema.columns"
+            " WHERE table_schema = 'runner' AND table_name = 'schema_version' AND column_name = 'version'"
+        ).fetchone()
+    assert row is not None
+    return str(row[0])
+
+
+def test_id_migrations_apply_in_version_order_also_late(runner_dsn: str, tmp_path: Path) -> None:
+    # ADR-504: IDs follow the numbers; an ID created earlier but merged later is applied after a newer one.
+    directory = copy_migrations(tmp_path / "m")
+    count = len(load_migrations())
+    (directory / "20261203101535_newer.sql").write_text("CREATE TABLE runner.id_newer (id int);\n", encoding="utf-8")
+    assert migrate(runner_dsn, directory) == MigrationResult("applied", count=count + 1)
+    assert _version_type(runner_dsn) == "bigint"
+    (directory / "20261203101530_older.sql").write_text(
+        "-- requires: 0001_runner\nCREATE TABLE runner.id_older (id int);\n", encoding="utf-8"
+    )
+    assert migrate(runner_dsn, directory) == MigrationResult("applied", count=1)
+    with psycopg.connect(runner_dsn) as conn:
+        versions = [row[0] for row in conn.execute("SELECT version FROM runner.schema_version ORDER BY version")]
+    assert versions[-2:] == [20261203101530, 20261203101535]
+    assert migrate(runner_dsn, directory) == MigrationResult("unchanged", count=count + 2)
+    with pytest.raises(RunnerError) as caught:
+        migrate(runner_dsn)
+    assert (caught.value.code, caught.value.name) == ("migration_unknown", "20261203101530")
+
+
+def test_an_integer_version_column_of_an_older_store_is_widened(runner_dsn: str) -> None:
+    assert migrate(runner_dsn).status == "applied"
+    with psycopg.connect(runner_dsn, autocommit=True) as conn:
+        conn.execute("ALTER TABLE runner.schema_version ALTER COLUMN version TYPE integer")
+    assert _version_type(runner_dsn) == "integer"
+    assert migrate(runner_dsn).status == "unchanged"
+    assert _version_type(runner_dsn) == "bigint"
 
 
 def test_unreachable_store() -> None:
@@ -824,6 +1022,72 @@ def test_every_start_checks_and_sets_the_wal_sync_method(tmp_path: Path) -> None
         assert ensure_durable(admin, ClusterTools(wal_sync_method="open_sync")) == "set"
     finally:
         stop_store(pg_dir)
+
+
+def test_the_daemons_cluster_gets_the_connections_its_pools_need(tmp_path: Path) -> None:
+    """HOT-42: PostgreSQL's 100 connections of `initdb` capped the daemon's pools below what the host carries. The
+    daemon's start raises `max_connections` once (a restart of its own cluster, before it opens its pools); later
+    starts only check it. Tools of a shared server never change it."""
+    pg_dir = tmp_path / "pg"
+    tools = ClusterTools(own_server=True)
+    try:
+        dsn = start_store(pg_dir, tools, connections=150)
+        with psycopg.connect(dsn) as conn:
+            row = conn.execute("SHOW max_connections").fetchone()
+        assert row == ("150",)
+        assert "max_connections = '150'" in (pg_dir / "data" / "postgresql.auto.conf").read_text(encoding="utf-8")
+        admin = pg.ensure_cluster(pg_dir)
+        assert ensure_connections(admin, pg_dir, 150, tools) == "ok"
+        assert ensure_connections(admin, pg_dir, 120, tools) == "ok"  # more than enough already: never lowered
+        assert ensure_connections(admin, pg_dir, 999, ClusterTools()) == "default"
+        assert start_store(pg_dir, tools, connections=150) == dsn
+    finally:
+        stop_store(pg_dir)
+    assert device_tools().own_server is True
+    assert ClusterTools().own_server is False
+
+
+def test_the_daemons_cluster_bounds_the_files_of_each_backend(tmp_path: Path) -> None:
+    """HOT-61: the cluster inherits the daemon's raised open-file limit; `max_files_per_process` bounds each backend
+    (one restart at the first start, later starts only check it; tools of a shared server leave it alone)."""
+    pg_dir = tmp_path / "pg"
+    tools = ClusterTools(own_server=True)
+    try:
+        dsn = start_store(pg_dir, tools, connections=110)
+        with psycopg.connect(dsn) as conn:
+            row = conn.execute("SHOW max_files_per_process").fetchone()
+        assert row == (str(FILES_PER_BACKEND),)
+        admin = pg.ensure_cluster(pg_dir)
+        assert ensure_files(admin, pg_dir, tools) == "ok"
+        assert ensure_files(admin, pg_dir, ClusterTools()) == "default"
+    finally:
+        stop_store(pg_dir)
+
+
+def test_a_cluster_an_older_daemon_left_running_is_restarted_once(tmp_path: Path) -> None:
+    """HOT-61: PostgreSQL outlives the daemon that started it and keeps its limits; the next daemon stops it before
+    `start_store` starts it as its own child. A stopped cluster, a missing one and a shared server stay as they are."""
+    pg_dir = tmp_path / "pg"
+    tools = ClusterTools(own_server=True)
+    assert restart_inherited(pg_dir, tools) is False  # no cluster yet
+    try:
+        start_store(pg_dir, tools)
+        assert restart_inherited(pg_dir, ClusterTools()) is False  # a shared server is never stopped
+        assert pg.cluster_running(pg_dir) is True
+        assert restart_inherited(pg_dir, tools) is True
+        assert pg.cluster_running(pg_dir) is False
+        assert restart_inherited(pg_dir, tools) is False  # stopped already
+    finally:
+        stop_store(pg_dir)
+
+
+def test_a_cluster_that_cannot_be_probed_is_store_unavailable(tmp_path: Path) -> None:
+    def broken(_pg_dir: Path) -> bool:
+        raise pg.PgError("pg_ctl is not installed")
+
+    with pytest.raises(RunnerError) as caught:
+        restart_inherited(tmp_path / "pg", ClusterTools(own_server=True, running=broken))
+    assert caught.value.code == "store_unavailable"
 
 
 def test_a_value_that_does_not_hold_is_store_not_durable(tmp_path: Path) -> None:

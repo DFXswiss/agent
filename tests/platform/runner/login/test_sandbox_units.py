@@ -7,6 +7,7 @@ import asyncio
 import base64
 import builtins
 import dataclasses
+import imaplib
 import json
 import os
 from collections.abc import Callable
@@ -17,7 +18,7 @@ from typing import Any
 
 import pytest
 
-from agent_cli.account_login import MAX_MESSAGE_BYTES, Mailbox
+from agent_cli.account_login import DATE_SLACK_SECONDS, MAX_MESSAGE_BYTES, Mailbox
 from agent_cli.store import StoreError
 from agent_runner.login import automation, mailcode, pages, requests, sandbox
 from agent_runner.login.automation import AutomationFailed, Driver, Plan
@@ -28,7 +29,7 @@ from agent_runner.workvm.jobs import ShellResult
 
 BOX = Mailbox(host="h", user="u", password="p", port=993)
 FAST = LoginOptions(page_timeout=0.3, page_poll=0.01, mail_poll=0.01, mail_wait=1.0, verify_tick=0.01)
-FAST = dataclasses.replace(FAST, verify_wait=0.3, verify_settle=0.0)
+FAST = dataclasses.replace(FAST, verify_wait=0.3, verify_settle=0.0, mail_turn_hold=0.0)
 
 
 def page(kind: str, **extra: Any) -> str:
@@ -507,7 +508,7 @@ def test_the_mail_is_read_link_first_then_the_code_and_imap_errors_are_retried(m
             raise value
         return str(value)
 
-    monkeypatch.setattr(automation, "newest_magic_link", link)
+    monkeypatch.setattr(mailcode, "newest_link", link)
     monkeypatch.setattr(mailcode, "newest_code", code)
 
     async def main() -> list[Any]:
@@ -563,7 +564,8 @@ class Flow:
         self.follow_ups = follow_ups
         self.sent: list[dict[str, Any]] = []
         self.id = "req-1"
-        self.context = SimpleNamespace(log=SimpleNamespace(lines=[], write=lambda _t: None, flush=lambda: None))
+        self.lines: list[str] = []
+        self.context = SimpleNamespace(log=SimpleNamespace(write=self.lines.append, flush=lambda: None))
 
     async def respond(self, body: dict[str, Any], **_kw: Any) -> None:
         self.sent.append(body)
@@ -615,17 +617,43 @@ def test_a_click_of_the_owner_passes_the_check_and_an_agent_click_or_a_bad_follo
 
 
 @pytest.mark.parametrize(
-    ("follow_ups", "extended", "picture"),
+    ("follow_ups", "extended", "picture", "lines"),
     [
-        ([follow({"relay": True})], True, SHOT),
-        ([], True, None),
-        ([], False, SHOT),
+        ([follow({"relay": True})], True, SHOT, ["verify_started kind=challenge", "verify_relayed kind=challenge"]),
+        ([], True, None, ["verify_started kind=challenge", "verify_timeout kind=challenge why=widget frames=0"]),
+        ([], False, SHOT, []),
     ],
 )
-def test_the_check_is_given_up(follow_ups: list[Any], extended: bool, picture: Picture | None) -> None:
+def test_the_check_is_given_up_and_the_log_names_the_page_seen_last(
+    follow_ups: list[Any], extended: bool, picture: Picture | None, lines: list[str]
+) -> None:
     flow = Flow(follow_ups)
     with pytest.raises(AutomationFailed, match="human_check"):
-        check_human(flow, Scripted([page("challenge")], picture=picture), extended=extended)
+        check_human(flow, Scripted([page("challenge", why="widget")], picture=picture), extended=extended)
+    assert flow.lines == [f"runner.login {line} request_id=req-1\n" for line in lines]
+
+
+def test_the_log_names_the_page_that_ended_the_check() -> None:
+    flow = Flow([follow({"click": {"x": 0.5, "y": 0.5}})])
+    check_human(flow, Scripted([page("challenge"), page("check_email")], picture=SHOT))
+    assert flow.lines == [
+        "runner.login verify_started kind=challenge request_id=req-1\n",
+        "runner.login verify_passed kind=check_email request_id=req-1\n",
+    ]
+
+
+@pytest.mark.parametrize(
+    ("why", "kind", "read"),
+    [
+        ("widget", "challenge", "widget"),
+        ("title", "challenge", "title"),
+        ("nope", "challenge", None),
+        ("widget", "check_email", None),
+        (None, "challenge", None),
+    ],
+)
+def test_only_a_challenge_names_what_made_it_one(why: Any, kind: str, read: str | None) -> None:
+    assert pages.parse(page(kind, why=why)).why == read
 
 
 def test_a_changing_picture_is_sent_until_the_frames_are_used_up(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -641,71 +669,268 @@ def test_a_changing_picture_is_sent_until_the_frames_are_used_up(monkeypatch: py
     with pytest.raises(AutomationFailed, match="human_check"):
         check_human(flow, Changing([page("challenge")]), opts=dataclasses.replace(FAST, verify_wait=5.0))
     assert [body["frame"] for body in flow.sent] == [1, 2, 3]
+    assert flow.lines[-1] == "runner.login verify_frames_used frames=3 request_id=req-1\n"
+
+
+def _check_then_mail(script: list[str]) -> tuple[str, list[tuple[float | None, bool]], list[float | None]]:
+    """Drive `script` with a clock that moves on every read; what the check and the mail read saw (since, holding)."""
+    box = Scripted(script)
+    ticks = iter(range(1, 100))
+    seen: list[tuple[float | None, bool]] = []
+    read: list[float | None] = []
+
+    async def main() -> str:
+        driver = Driver(
+            box,
+            PLAN,
+            url="https://x.example/oauth/authorize",
+            opts=FAST,
+            progress=lambda _s: asyncio.sleep(0),
+            human=lambda _b, _p: owner(),
+            end=asyncio.get_running_loop().time() + 1.0,
+            clock=lambda: float(next(ticks)),
+        )
+
+        async def owner() -> None:
+            seen.append((driver.since, driver.holding))
+            box._next("human sends the address")
+
+        async def mail(_with_code: bool) -> tuple[str, str]:
+            read.append(driver.since)
+            return "link", "https://x.example/magic-link#t"
+
+        driver._mail = mail  # type: ignore[method-assign,assignment]
+        code = await driver.run()
+        assert not driver.lock.locked()
+        return code
+
+    return asyncio.run(main()), seen, read
+
+
+def test_the_mail_sent_from_within_the_check_is_awaited_from_the_start_of_the_check() -> None:
+    """The owner sends the address in the check: the mailbox's turn and the mail's time start with the check, not
+    with the page after it (a mail is only taken when it is not older than that time)."""
+    script = [page("challenge"), page("check_email"), page("authorize", marks=["authorize"]), page("code", code="C#S")]
+    code, seen, read = _check_then_mail(script)
+    assert (code, seen, read) == ("C#S", [(1.0, True)], [1.0])
+
+
+def test_a_check_after_the_mail_was_read_takes_no_turn_of_the_mailbox() -> None:
+    """The turn runs from the address to the mail read (ADR-100 section 2): a later check (on the authorize page, say)
+    neither waits for logins that share the mailbox nor keeps them waiting."""
+    script = [
+        page("challenge"),
+        page("check_email"),
+        page("challenge"),
+        page("authorize", marks=["authorize"]),
+        page("code", code="C#S"),
+    ]
+    code, seen, read = _check_then_mail(script)
+    assert (code, seen, read) == ("C#S", [(1.0, True), (1.0, False)], [1.0])
+
+
+def test_a_check_after_the_address_keeps_the_time_of_the_address() -> None:
+    script = [
+        page("email", marks=["email", "continue"]),
+        page("challenge"),
+        page("check_email"),
+        page("code", code="C#S"),
+    ]
+    code, seen, read = _check_then_mail(script)
+    assert (code, seen, read) == ("C#S", [(1.0, True)], [1.0])
+
+
+@pytest.mark.timing  # the turn is given up within a bound after `mail_turn_hold` (CONTRIBUTING: `timing`)
+def test_the_mailbox_turn_ends_only_a_while_after_the_mail_was_read() -> None:
+    """Logins that share a mailbox: the next one sends its address only `mail_turn_hold` after this one read its mail,
+    so the mail this one took was received before the next one's window starts (ADR-100 section 2)."""
+    box = Scripted([page("challenge"), page("check_email"), page("code", code="C#S")])
+
+    async def main() -> tuple[str, bool, bool]:
+        driver = Driver(
+            box,
+            PLAN,
+            url="https://x.example/oauth/authorize",
+            opts=dataclasses.replace(FAST, mail_turn_hold=0.05),
+            progress=lambda _s: asyncio.sleep(0),
+            human=lambda _b, _p: owner(),
+            end=asyncio.get_running_loop().time() + 1.0,
+            clock=lambda: 1.0,
+        )
+
+        async def owner() -> None:
+            box._next("human sends the address")
+
+        async def mail(_with_code: bool) -> tuple[str, str]:
+            return "link", "https://x.example/magic-link#t"
+
+        driver._mail = mail  # type: ignore[method-assign,assignment]
+        code = await driver.run()
+        held = driver.lock.locked()
+        await asyncio.sleep(0.5)
+        return code, held, driver.lock.locked()
+
+    assert asyncio.run(main()) == ("C#S", True, False)
 
 
 # --- the code of the mail ------------------------------------------------------------------------------------------
 
 
-def mail(text: str, *, html: bool = False, date: str = "Thu, 26 Nov 2026 12:00:00 +0000") -> bytes:
+RECEIVED = 1_795_694_400.0
+"""2026-11-26 12:00:00 UTC: when the mail server received a test mail."""
+
+
+def mail(text: str, *, html: bool = False, sender: str = "Claude <no-reply-4b1e@mail.anthropic.com>") -> bytes:
     message = EmailMessage()
-    message["From"] = "Claude <no-reply@mail.anthropic.com>"
-    message["Date"] = date
+    message["From"] = sender
+    message["Date"] = "Thu, 26 Nov 2026 12:00:00 +0000"
     message.set_content(text, subtype="html" if html else "plain")
     return message.as_bytes()
 
 
 class Imap:
-    def __init__(self, folders: dict[str, list[bytes]], *, junk: bool = True, failing: str | None = None) -> None:
+    """An IMAP server: `INBOX` (and any other folder) of raw mails; `received` is the receive time per INBOX mail
+    (`RECEIVED` by default, None: the answer names none), `after` answers `INTERNALDATE` after the message text."""
+
+    def __init__(
+        self,
+        folders: dict[str, list[bytes]],
+        *,
+        failing: str | None = None,
+        received: list[float | None] | None = None,
+        after: bool = False,
+    ) -> None:
         self.folders = folders
-        self.junk = junk
         self.failing = failing
-        self.selected = ""
+        self.received = received
+        self.after = after
+        self.selected: list[str] = []
+        self.searched: list[tuple[Any, ...]] = []
         self.logged_out = False
 
     def login(self, user: str, password: str) -> None:
         return None
 
     def select(self, folder: str, readonly: bool) -> tuple[str, list[bytes]]:
-        folder = folder.strip('"')
-        self.selected = folder
+        self.selected.append(folder)
         return ("OK" if folder in self.folders and self.failing != "select" else "NO"), [b""]
 
-    def list(self) -> tuple[str, list[bytes]]:
-        return "OK", [b'(\\HasNoChildren \\Junk) "/" "Junk"'] if self.junk else []
-
-    def search(self, *_a: Any) -> tuple[str, builtins.list[bytes]]:
+    def search(self, *criteria: Any) -> tuple[str, builtins.list[bytes]]:
+        self.searched.append(criteria)
         if self.failing == "search":
             return "NO", []
-        count = len(self.folders[self.selected])
+        count = len(self.folders["INBOX"])
         return "OK", [" ".join(str(n + 1) for n in range(count)).encode()]
 
-    def fetch(self, number: bytes, _what: str) -> tuple[str, builtins.list[Any]]:
+    def fetch(self, number: bytes, what: str) -> tuple[str, builtins.list[Any]]:
+        assert what == f"(INTERNALDATE BODY.PEEK[]<0.{MAX_MESSAGE_BYTES + 1}>)"
         if self.failing == "fetch":
             return "NO", []
-        return "OK", [(b"1 (BODY[] {1}", self.folders[self.selected][int(number) - 1]), b")"]
+        index = int(number) - 1
+        raw = self.folders["INBOX"][index]
+        if raw == b"":
+            return "OK", [None]  # an answer without the message
+        when = RECEIVED if self.received is None else self.received[index]
+        item = b"" if when is None else b"INTERNALDATE " + imaplib.Time2Internaldate(when).encode()
+        if self.after:
+            return "OK", [(number + b" (BODY[] {1}", raw), b" " + item + b")"]
+        return "OK", [(number + b" (" + item + b" BODY[] {1}", raw), b")"]
 
     def logout(self) -> None:
         self.logged_out = True
+        if self.failing == "logout":
+            raise imaplib.IMAP4.error("gone")
 
 
 def newest(imap: Imap, since: float = 0.0) -> str | None:
-    return mailcode.newest_code(BOX, since, mail_from="anthropic.com", imap_factory=lambda *_a, **_k: imap)
+    return mailcode.newest_code(BOX, since, mail_from="mail.anthropic.com", imap_factory=lambda *_a, **_k: imap)
 
 
-def test_the_code_of_the_newest_sign_in_mail_is_found_in_inbox_or_junk() -> None:
-    old = mail("Your login code is 111111.", date="Thu, 26 Nov 2026 11:00:00 +0000")
+def test_the_code_of_the_newest_sign_in_mail_is_found_in_the_inbox_only() -> None:
+    old = mail("Your login code is 111111.")
     new = mail("<p>Your login code is <b>222222</b>.</p>", html=True)
-    assert newest(Imap({"INBOX": [old], "Junk": [new]})) == "222222"
-    assert newest(Imap({"INBOX": [new], "Junk": [old]})) == "222222"
-    assert newest(Imap({"INBOX": [mail("Hello, no number here.")], "Junk": []})) is None
-    assert newest(Imap({"INBOX": [old]}, junk=False)) == "111111"
-    assert newest(Imap({"INBOX": [old], "Junk": [old]})) == "111111"
-    assert newest(Imap({"INBOX": [b"x" * (MAX_MESSAGE_BYTES + 1)]})) is None
-    assert newest(Imap({"INBOX": [old]}), since=2e9) is None
-    message = EmailMessage()
-    message["From"] = "Claude <no-reply@mail.anthropic.com>"
-    message.set_content("Your code: 333333")
-    assert newest(Imap({"INBOX": [message.as_bytes()], "Junk": [message.as_bytes()]})) == "333333"
+    imap = Imap({"INBOX": [old, new]}, received=[RECEIVED - 60, RECEIVED])
+    assert newest(imap) == "222222"
+    assert imap.searched == [(None, "FROM", '"mail.anthropic.com"')]
+    imap = Imap({"INBOX": [old], "Junk": [new]})
+    assert newest(imap) == "111111"
+    assert imap.selected == ["INBOX"]
+    assert newest(Imap({"INBOX": [mail("Hello, no number here.")]})) is None
+    assert newest(Imap({"INBOX": [old, b"x" * (MAX_MESSAGE_BYTES + 1), b""]})) == "111111"
+    assert newest(Imap({"INBOX": [old]}, after=True)) == "111111"
+    assert newest(Imap({"INBOX": [old]}, failing="logout")) == "111111"  # a failed logout loses nothing
+
+
+def test_the_servers_receive_time_decides_never_the_date_header() -> None:
+    old, new = mail("Your login code is 111111."), mail("Your login code is 222222.")
+    # Received before `since` (minus the slack): the mail is skipped.
+    assert newest(Imap({"INBOX": [old]}), since=RECEIVED + 3600) is None
+    assert newest(Imap({"INBOX": [old]}), since=RECEIVED + DATE_SLACK_SECONDS) == "111111"
+    # A mail put into INBOX later with an earlier receive time does not hide a newer one below it.
+    moved = Imap({"INBOX": [new, old]}, received=[RECEIVED, RECEIVED - 3600])
+    assert newest(moved, since=RECEIVED - 60) == "222222"
+    # The mail received last wins, whatever its Date header says; one without a receive time is skipped.
+    assert newest(Imap({"INBOX": [new, old]}, received=[RECEIVED - 60, RECEIVED])) == "111111"
+    assert newest(Imap({"INBOX": [old, new]}, received=[RECEIVED, None])) == "111111"
+    # A receive time written into the message text does not count.
+    written = mail('INTERNALDATE "01-Jan-2030 00:00:00 +0000" code 333333')
+    assert newest(Imap({"INBOX": [old, written]}, received=[RECEIVED, None])) == "111111"
+
+
+def test_a_malformed_receive_time_is_none() -> None:
+    assert mailcode.arrival([7, (b'1 (INTERNALDATE "26-Foo-2026 12:00:00 +0000" BODY[] {1}', b"x"), b")"]) is None
+    assert mailcode.arrival([(b"1 (BODY[] {1}", b"x"), b")"]) is None
+    when = mailcode.arrival([(b'1 (INTERNALDATE "26-Nov-2026 12:00:00 +0000" BODY[] {1}', b"x")])
+    assert when is not None
+    assert when.timestamp() == RECEIVED
+
+
+@pytest.mark.parametrize(
+    "sender",
+    [
+        '"mail.anthropic.com" <someone@example.invalid>',
+        '"no-reply@mail.anthropic.com" <someone@example.invalid>',
+        "Claude <no-reply@mail.anthropic.com.example.invalid>",
+        "Claude <no-reply@other-mail.anthropic.com>",
+        "Claude <no-reply@x.mail.anthropic.com>",
+        "no-reply@mail.anthropic.com, someone@example.invalid",
+        "undisclosed-recipients:;",
+    ],
+)
+def test_the_code_is_taken_only_from_an_address_at_the_sender_domain(sender: str) -> None:
+    genuine, other = mail("Your login code is 111111."), mail("Your login code is 222222.", sender=sender)
+    assert newest(Imap({"INBOX": [genuine, other]})) == "111111"
+
+
+def test_the_sender_domain_is_compared_without_case_and_only_once() -> None:
+    upper = mail("Your login code is 111111.", sender="<NO-REPLY@MAIL.ANTHROPIC.COM>")
+    assert newest(Imap({"INBOX": [upper]})) == "111111"
+    twice = upper.replace(b"From:", b"From: someone@example.invalid\nFrom:", 1)
+    assert newest(Imap({"INBOX": [twice]})) is None
+
+
+@pytest.mark.parametrize(
+    "header",
+    [b"someone@example.invalid)<no-reply@mail.anthropic.com>", b"no-reply @mail.anthropic.com"],
+)
+def test_the_address_counts_only_as_written_once_in_the_header(header: bytes) -> None:
+    genuine = mail("Your login code is 111111.")
+    other = genuine.replace(b"Claude <no-reply-4b1e@mail.anthropic.com>", header, 1).replace(b"111111", b"222222")
+    assert b"From: " + header + b"\n" in other
+    assert newest(Imap({"INBOX": [genuine, other]})) == "111111"
+
+
+def test_the_link_of_the_newest_sign_in_mail() -> None:
+    link = "https://claude.example/magic-link#t0k3n"
+    imap = Imap({"INBOX": [mail(f"Sign in: {link}"), mail("Sign in: https://claude.example/other")]})
+    found = mailcode.newest_link(
+        BOX,
+        0.0,
+        pattern=automation.magic_pattern("https://claude.example/oauth/authorize"),
+        mail_from="mail.anthropic.com",
+        imap_factory=lambda *_a, **_k: imap,
+    )
+    assert found == link
 
 
 @pytest.mark.parametrize("failing", ["select", "search", "fetch"])

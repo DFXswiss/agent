@@ -22,7 +22,10 @@ export const GAPS: Readonly<Record<string, Gap>> = {};
  * the global teardown accepts them as not measured only while they are listed here – and fails when the seed could
  * produce them after all (the entry must go) or reports one that is not listed. Counted as gaps in the report.
  */
-export const UNSEEDABLE: Readonly<Record<string, string>> = {};
+export const UNSEEDABLE: Readonly<Record<string, string>> = {
+  'chat:session.input':
+    'the hub takes no session.input since the local session was removed (ADR-484); the volume data set has none',
+};
 
 /** The known gap of `key` in the running test's project, if listed. */
 export function gapOf(info: TestInfo, key: string): Gap | null {

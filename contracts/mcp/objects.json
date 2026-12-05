@@ -1132,6 +1132,33 @@
       "minLength": 1,
       "maxLength": 128
     },
+    "operation_waiting": {
+      "type": "object",
+      "description": "HOT-52: why a pending operation waits and when the platform goes on with it by itself - github_quota: the GitHub account's request quota is used up until its reset; github_unavailable: GitHub did not answer properly, checked again at until. message is the platform's own sentence, never text of a session",
+      "properties": {
+        "reason": {
+          "type": "string",
+          "enum": [
+            "github_quota",
+            "github_unavailable"
+          ]
+        },
+        "until": {
+          "$ref": "../common.json#/$defs/time"
+        },
+        "message": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 1024
+        }
+      },
+      "required": [
+        "reason",
+        "until",
+        "message"
+      ],
+      "additionalProperties": false
+    },
     "operation_outcome": {
       "oneOf": [
         {
@@ -1207,7 +1234,7 @@
         },
         {
           "type": "object",
-          "description": "not final within the wait time; duplicate_of when the original is still running",
+          "description": "not final within the wait time; duplicate_of when the original is still running; waiting when the operation waits for GitHub and goes on by itself (HOT-52)",
           "properties": {
             "operation_id": {
               "$ref": "../common.json#/$defs/uuid"
@@ -1218,6 +1245,9 @@
             },
             "duplicate_of": {
               "$ref": "../common.json#/$defs/uuid"
+            },
+            "waiting": {
+              "$ref": "#/$defs/operation_waiting"
             }
           },
           "required": [
@@ -1304,7 +1334,7 @@
         },
         {
           "type": "object",
-          "description": "not final within the wait time; duplicate_of when the original is still running",
+          "description": "not final within the wait time; duplicate_of when the original is still running; waiting when the operation waits for GitHub and goes on by itself (HOT-52)",
           "properties": {
             "operation_id": {
               "$ref": "../common.json#/$defs/uuid"
@@ -1315,6 +1345,9 @@
             },
             "duplicate_of": {
               "$ref": "../common.json#/$defs/uuid"
+            },
+            "waiting": {
+              "$ref": "#/$defs/operation_waiting"
             }
           },
           "required": [
@@ -1401,7 +1434,7 @@
         },
         {
           "type": "object",
-          "description": "not final within the wait time; duplicate_of when the original is still running",
+          "description": "not final within the wait time; duplicate_of when the original is still running; waiting when the operation waits for GitHub and goes on by itself (HOT-52)",
           "properties": {
             "operation_id": {
               "$ref": "../common.json#/$defs/uuid"
@@ -1412,6 +1445,9 @@
             },
             "duplicate_of": {
               "$ref": "../common.json#/$defs/uuid"
+            },
+            "waiting": {
+              "$ref": "#/$defs/operation_waiting"
             }
           },
           "required": [
@@ -1568,6 +1604,7 @@
             "The tool call could not be checked and is denied.",
             "Write and Edit are allowed only inside the session workspace.",
             "This path is protected in agent.dfx.swiss sessions and cannot be written.",
+            "The orchestrator changes no files. Create a task for the change and instruct it through the orchestrator tools.",
             "Read, Glob and Grep are allowed only inside the session workspace and the session harness file.",
             "Your question was passed to the person through agent.dfx.swiss. End your turn now; the answer arrives as your next prompt."
           ]
@@ -1625,9 +1662,20 @@
       "pattern": "^j-[0-9a-f]{12}$",
       "description": "ID of a job in the work VM"
     },
+    "workvm_target": {
+      "type": "string",
+      "enum": [
+        "vm",
+        "mac"
+      ],
+      "description": "vm (default): the work VM; mac: the session's dedicated Mac (mac.request, ADR-325)"
+    },
     "input_workvm_exec": {
       "type": "object",
       "properties": {
+        "target": {
+          "$ref": "#/$defs/workvm_target"
+        },
         "command": {
           "type": "string",
           "minLength": 1,
@@ -1697,6 +1745,9 @@
     "input_workvm_output": {
       "type": "object",
       "properties": {
+        "target": {
+          "$ref": "#/$defs/workvm_target"
+        },
         "job_id": {
           "$ref": "#/$defs/workvm_job_id"
         },
@@ -1726,6 +1777,9 @@
     "input_workvm_kill": {
       "type": "object",
       "properties": {
+        "target": {
+          "$ref": "#/$defs/workvm_target"
+        },
         "job_id": {
           "$ref": "#/$defs/workvm_job_id"
         },
@@ -1745,11 +1799,20 @@
       "additionalProperties": false
     },
     "input_workvm_status": {
-      "$ref": "../common.json#/$defs/empty"
+      "type": "object",
+      "properties": {
+        "target": {
+          "$ref": "#/$defs/workvm_target"
+        }
+      },
+      "additionalProperties": false
     },
     "input_workvm_sync": {
       "type": "object",
       "properties": {
+        "target": {
+          "$ref": "#/$defs/workvm_target"
+        },
         "direction": {
           "type": "string",
           "enum": [
@@ -1833,6 +1896,9 @@
         },
         "synced": {
           "$ref": "#/$defs/workvm_synced"
+        },
+        "resources": {
+          "$ref": "../ops/objects.json#/$defs/workvm_resources"
         }
       },
       "required": [
@@ -1969,6 +2035,88 @@
       ],
       "additionalProperties": false
     },
+    "workvm_status_mac": {
+      "type": "object",
+      "description": "the session's dedicated Mac (workvm_status with target mac, ADR-325)",
+      "properties": {
+        "mac_id": {
+          "$ref": "../ops/objects.json#/$defs/mac_id"
+        },
+        "state": {
+          "type": "string",
+          "enum": [
+            "assigned",
+            "releasing"
+          ]
+        },
+        "scope": {
+          "$ref": "../ops/objects.json#/$defs/workvm_scope"
+        },
+        "box": {
+          "$ref": "../ops/objects.json#/$defs/mac_box"
+        },
+        "model": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "chip": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "cpus": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 256
+        },
+        "memory_gib": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 4096
+        },
+        "disk_gib": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 65536
+        },
+        "account": {
+          "type": "string",
+          "pattern": "^agent-[0-9a-f]{8}$"
+        },
+        "purpose": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 500
+        },
+        "until": {
+          "$ref": "../common.json#/$defs/time"
+        },
+        "created_at": {
+          "$ref": "../common.json#/$defs/time"
+        },
+        "last_used_at": {
+          "$ref": "../common.json#/$defs/time"
+        }
+      },
+      "required": [
+        "mac_id",
+        "state",
+        "scope",
+        "box",
+        "model",
+        "chip",
+        "cpus",
+        "memory_gib",
+        "disk_gib",
+        "account",
+        "purpose",
+        "until",
+        "created_at",
+        "last_used_at"
+      ],
+      "additionalProperties": false
+    },
     "workvm_queue_position": {
       "anyOf": [
         {
@@ -2006,6 +2154,9 @@
           "pattern": "^[ -~]+$",
           "minLength": 1,
           "maxLength": 1024
+        },
+        "resources": {
+          "$ref": "../ops/objects.json#/$defs/workvm_resources"
         }
       },
       "required": [
@@ -2019,7 +2170,18 @@
     },
     "output_workvm_status": {
       "type": "object",
+      "description": "workvm: the work VM; mac (target mac): the dedicated Mac (ADR-325); the runner sends exactly one of them",
       "properties": {
+        "mac": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/workvm_status_mac"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "workvm": {
           "anyOf": [
             {
@@ -2143,7 +2305,6 @@
         }
       },
       "required": [
-        "workvm",
         "jobs"
       ],
       "additionalProperties": false
@@ -3719,7 +3880,7 @@
         },
         {
           "type": "object",
-          "description": "not final within the wait time; duplicate_of when the original is still running",
+          "description": "not final within the wait time; duplicate_of when the original is still running; waiting when the operation waits for GitHub and goes on by itself (HOT-52)",
           "properties": {
             "operation_id": {
               "$ref": "../common.json#/$defs/uuid"
@@ -3730,6 +3891,9 @@
             },
             "duplicate_of": {
               "$ref": "../common.json#/$defs/uuid"
+            },
+            "waiting": {
+              "$ref": "#/$defs/operation_waiting"
             }
           },
           "required": [

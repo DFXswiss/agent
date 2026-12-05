@@ -936,7 +936,10 @@ def test_a_rejection_code_outside_the_list_is_not_logged_verbatim(harness: Harne
             env.hub.scripted.append((200, answer, {}))
             await env.sync.pusher.push_once()
             assert "item_rejected origin_seq=1 item_kind=metrics error=invalid\n" in env.log()
-            assert "runner.alert" not in env.log()
+            # the forged text never becomes a log line of its own; the rejection's own alert names the closed code
+            assert "runner.alert origin_seq_conflict" not in env.log()
+            alerts = [line for line in env.log().splitlines() if line.startswith("runner.alert")]
+            assert alerts == ["runner.alert outbox_item_rejected origin_seq=1 item_kind=metrics error=invalid"]
 
     run(body)
 

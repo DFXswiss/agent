@@ -19,7 +19,8 @@
 // `browser.open` (ADR-085) has the requested URL as subject and the browser ID, the opened URL and the VM's ready time
 // as facts; `browser.close` the browser ID, the number of actions and the reason. `subagent.instruct` (ADR-088) has
 // the start of its prompt as subject and the subagent session as fact; `subagent.stop` the subagent session as subject
-// and fact with its state after the stop.
+// and fact with its state after the stop. `mac.request` (ADR-325) has its purpose as subject and the dedicated Mac,
+// its box and the end of its reservation as facts; `mac.release` the dedicated Mac.
 import { safeUrl } from '../chat/links';
 import { parseTestRunResult, TEST_RUN_TYPE, type TestRunResult } from '../chat/testrun';
 import { isRecord } from '../registry';
@@ -84,6 +85,8 @@ export interface OperationView {
   readonly type: string;
   readonly state: string;
   readonly errorCode: string | null;
+  /** The device's sentence of a failed operation (verified result), which names the one next step where there is one. */
+  readonly errorMessage: string | null;
   readonly duplicateOf: string | null;
   readonly sessionId: string | null;
   readonly createdAt: string | null;
@@ -150,6 +153,12 @@ function testSubject(params: Readonly<Record<string, unknown>>): string | null {
   return `${text(params.kind) ?? 'custom'}: ${shortened(command)}`;
 }
 
+/** The start of the `command` a `workvm.request` is for, or null without one. */
+function commandOf(params: Readonly<Record<string, unknown>>): string | null {
+  const command = text(params.command);
+  return command === null ? null : shortened(command);
+}
+
 /** A short description of the parameters (module comment). */
 export function subjectOf(type: string, params: Readonly<Record<string, unknown>>): string | null {
   if (type === 'subagent.request') return text(params.purpose);
@@ -159,11 +168,16 @@ export function subjectOf(type: string, params: Readonly<Record<string, unknown>
   }
   if (type === 'subagent.stop') return text(params.session_id);
   if (type === 'task.set_title') return text(params.title);
-  if (type === 'workvm.request') return text(params.size) ?? 'standard';
+  // ADR-390: a request for a command gets the size its script declares, not `size`
+  if (type === 'workvm.request') return commandOf(params) ?? text(params.size) ?? 'standard';
   if (type === 'workvm.release') return text(params.scope) ?? 'task';
+  if (type === 'mac.request') return text(params.purpose);
+  if (type === 'mac.release') return text(params.scope) ?? 'task';
   if (type === TEST_RUN_TYPE) return testSubject(params);
   if (type === 'browser.open') return text(params.url);
   if (type === 'human.question' || type === 'human.approval') return text(params.question);
+  // ADR-351: the title of the task captured for the person
+  if (type === 'person.request') return text(params.title);
   const repo = text(params.repo);
   if (repo === null) return null;
   if (typeof params.number === 'number') return `${repo}#${params.number}`;
@@ -290,6 +304,14 @@ export function factsOf(type: string, result: Readonly<Record<string, unknown>>,
     case 'workvm.request':
     case 'workvm.release':
       return link('workvm', result.workvm_id, null);
+    case 'mac.request':
+      return [
+        ...link('mac', result.mac_id, null),
+        ...link('box', result.box, null),
+        ...link('until', result.until, null),
+      ];
+    case 'mac.release':
+      return link('mac', result.mac_id, null);
     case TEST_RUN_TYPE:
       return [...link('run', result.run_id, null), ...link('exit_code', result.exit_code, null)];
     case 'browser.open':
@@ -319,11 +341,15 @@ export function operationView(
   const type = row?.type ?? (params.status === 'verified' ? params.value.type : 'unknown');
   const state = row?.state ?? (result.status === 'verified' ? result.value.status : 'received');
   const succeeded = result.status === 'verified' && result.value.result !== null ? result.value.result : null;
+  const failure = result.status === 'verified' ? result.value.error : null;
+  const errorCode = row?.error_code ?? failure?.code ?? null;
   return {
     id: operation,
     type,
     state,
-    errorCode: row?.error_code ?? (result.status === 'verified' ? (result.value.error?.code ?? null) : null),
+    errorCode,
+    // the sentence only of the failure the card names (the row's code may be newer than the result)
+    errorMessage: failure !== null && failure.code === errorCode ? failure.message : null,
     duplicateOf: row?.duplicate_of ?? null,
     sessionId: row?.session_id ?? null,
     createdAt: row?.created_at ?? null,

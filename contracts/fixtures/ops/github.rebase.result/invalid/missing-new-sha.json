@@ -1,0 +1,10 @@
+{
+  "branch": "feat/x",
+  "onto": "develop",
+  "upstream": "example-org/example-repo",
+  "old_sha": "0123456789abcdef0123456789abcdef01234567",
+  "base_sha": "fedcba9876543210fedcba9876543210fedcba98",
+  "commits": 0,
+  "up_to_date": true,
+  "url": "https://github.example/example-user/example-repo/tree/feat/x"
+}

@@ -123,7 +123,7 @@ ADR-027 §4 or after the owner has merged (strict dependency). Spec references p
 | RUN-04 | agent | 05 §6.1 (steps 1–5, budget), §6.4 runner side, §10.1/§10.3 platform kind, §14 n/a: session start orchestration, guestlink journal loop (`guest_cursor`) → device events (`session.*`) + transitions + outbox, session stop/close, `agent_kind` | `src/agent_runner/sessions/`, `src/agent_runner/model/selection.py` |
 | RUN-05 | agent | 05 §2.2 step 6, §6.2–§6.3, 03 §4.6.3: prompt verification, `prompt_delivery`, ordering, delivered list after wipe, suspend/resume/restart with history, interrupt/stop controls from hints | `src/agent_runner/prompts/` |
 | GST-05 | agent | 05 §6.4, §7, §4.6.5–6: transcript tailer (session.output/tool), asciicast recorder (pipe-pane FIFO, monotonic offsets, `m` markers, incremental UTF-8, 100 ms/16 KiB), workspace scanner + PostToolUse file records | `src/agent_guest/{transcript,recorder,scanner}.py` |
-| GST-06 | agent | 05 §6.2 control side, §6.3: input clearing, send-keys chunks, bracketed paste, Enter + capture-pane verification, `delivery_failed`, interrupt/suspend/resume (`--resume`), Stop-hook idle state | `src/agent_guest/delivery.py`, `control_routes/control.py`, `hook_addons/idle.py`; extends `control_routes/prompts.py` (GST-03, M0) |
+| GST-06 | agent | 05 §6.2 control side, §6.3: input clearing, send-keys chunks, bracketed paste, Enter + capture-pane verification, `delivery_failed`, interrupt/suspend/resume (`--resume`), end_turn of a missed Stop hook (CHECKPOINT-CAUSE), Stop-hook idle state | `src/agent_guest/delivery.py`, `control_routes/control.py`, `hook_addons/idle.py`; extends `control_routes/prompts.py` (GST-03, M0) |
 | WEB-02 | agent-core | 06 §2.2–§2.3, §2.6, §11.1–11.2, 03 §5: `core/net` (signed fetch, response check, SSE-over-fetch, gaps, resync), `core/store` + slices registry + `useStore`, `core/persist` (IndexedDB), jobs runner, log/wrap verification jobs | `web/src/core/{net,store,persist,jobs}/` |
 | WEB-03 | agent-core | 06 §2.4 (shell routes `/`, `/login`, `/invite`, `/settings` shell), §3.1 (platform path), §3.1.1, §3.2, §3.4, §11.7, §12.6 base: app shell (header slots, nav, connection banner), registration with PRF, recovery code, login/unlock, private genesis | `web/src/ui/{shell,screens/invite,screens/login,settings}/` |
 | WEB-04 | agent-core | 06 §4 (entry, suggestions, send sequence incl. auto-assign batch, countdown), §5.1 | `web/src/ui/screens/{home,tasks}/`, `web/src/ui/countdown/` |
@@ -193,8 +193,10 @@ ADR-027 §4 or after the owner has merged (strict dependency). Spec references p
    §4 (hub routers/jobs/CLI/outbox handlers/device-state sections, runner tasks/reconcile steps/journal handlers/
    executors/request handlers/hint handlers, guest routes/MCP tools/hook addons, web screens/nav/catalogs/settings
    sections/task tabs/chat items/header items/store slices/jobs, E2E specs/control routes/scenarios).
-2. Schemas: complete in M0 (HUB-01, RUN-01); later migrations take the next free number; duplicates refused by the
-   merge script.
+2. Schemas: complete in M0 (HUB-01, RUN-01); later migrations take the next free number - in a series that
+   `.agent/migration-ids.json` names an ID from `scripts/new_migration.py` (ADR-504 §2 and §6); the check
+   `agent/migrations` names a collision before the merge (ADR-386 §2), and a duplicate that reached develop is repaired
+   by moving only unreleased migrations (ADR-504 §7).
 3. Contracts: CTR-01/02 in M0; later only additive or defect fixes with `contracts/changes/<ID>.md`; `VERSION` derived;
    agent copy synced by the merge script.
 4. Fixtures: component conftests owned by HUB-01/HUB-02, RUN-01, GST-01, DBL-01, WEB-01, SCN-00; areas use
@@ -277,10 +279,10 @@ least one E2E test or gate; ACC-FINAL re-checks the matrix with `e2e/platform/te
 | R-6.6 | WEB-13, WEB-05 | E2E-29 | SCN-08 |
 | R-6.7 | HUB-01, HUB-16, HUB-10 | E2E-15  (asserts `audit.event_id` links to the encrypted change event) | SCN-07 |
 | R-6.8 | RUN-02, HUB-06, HUB-10, WEB-02 | E2E-14, E2E-33 | SCN-02, DR-01 |
-| R-6.9 | HUB-07, WEB-02 | PERF-03, PERF-04, E2E-14 | SCN-08/PFM-01, SCN-02 |
+| R-6.9 | HUB-07, WEB-02 | PERF-03, E2E-14 (PERF-04 retired, KONZEPT E-46) | SCN-08/PFM-01, SCN-02 |
 | R-6.10 | WEB-05 | E2E-13 | SCN-02 |
-| R-6.11 | GST-05, WEB-05 | E2E-12 | SCN-02 |
-| R-6.12 | WEB-05, GST-03, GST-06 | E2E-12, E2E-35 | SCN-02 |
+| R-6.11 | GST-05, WEB-05 | U-WEB-claude-code, U-HUB-text-only (E2E-12 retired, KONZEPT E-46) | SCN-02 |
+| R-6.12 | WEB-05, GST-03, GST-06 | E2E-35 | SCN-02 |
 | R-7.1 | RUN-15, HUB-16, WEB-12 | E2E-17 | SCN-07 |
 | R-7.2 | RUN-15, HUB-16, WEB-12 | E2E-17 | SCN-07 |
 | R-7.3 | HUB-16, MON-01 | E2E-17 | SCN-07 |

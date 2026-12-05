@@ -1,4 +1,4 @@
-"""contracts/VERSION is current (CON-04 basis, docs/platform/spec/07-testing.md section 4)."""
+"""The contracts version is computed from `contracts/` (CON-04 basis, docs/platform/spec/07-testing.md section 4)."""
 
 from __future__ import annotations
 
@@ -22,11 +22,6 @@ def _load_script() -> ModuleType:
 
 
 script = _load_script()
-
-
-def test_version_is_current() -> None:
-    version = (REPO_ROOT / "contracts" / "VERSION").read_text()
-    assert version == script.compute(REPO_ROOT / "contracts") + "\n", "run `make contracts-version`"
 
 
 def test_default_root_is_the_contracts_directory() -> None:
@@ -55,20 +50,23 @@ def test_manifest_definition(tmp_path: Path) -> None:
     assert script.compute(tmp_path) == hashlib.sha256(lines.encode()).hexdigest()
 
 
-def test_write_then_check(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+def test_main_prints_the_version_of_the_root(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
     _tree(tmp_path)
-    assert script.main(["--root", str(tmp_path), "--check"]) == 1
-    assert "stale: old" in capsys.readouterr().err
-    assert script.main(["--root", str(tmp_path), "--write"]) == 0
-    value = capsys.readouterr().out.strip()
-    assert (tmp_path / "VERSION").read_text() == value + "\n"
-    assert script.main(["--root", str(tmp_path), "--check"]) == 0
+    assert script.main(["--root", str(tmp_path)]) == 0
+    assert capsys.readouterr().out == script.compute(tmp_path) + "\n"
+    assert (tmp_path / "VERSION").read_text() == "old\n"
 
 
-def test_check_without_version_file(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
-    (tmp_path / "x").write_text("x")
-    assert script.main(["--root", str(tmp_path), "--check"]) == 1
-    assert "stale: missing" in capsys.readouterr().err
+def test_main_reads_the_contracts_of_the_repository_by_default(capsys: pytest.CaptureFixture[str]) -> None:
+    assert script.main([]) == 0
+    assert capsys.readouterr().out == script.compute(REPO_ROOT / "contracts") + "\n"
+
+
+def test_main_refuses_a_root_that_is_no_directory(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    assert script.main(["--root", str(tmp_path / "missing")]) == 2
+    captured = capsys.readouterr()
+    assert captured.out == ""
+    assert captured.err == f"{tmp_path / 'missing'}: no contracts directory\n"
 
 
 def test_print_only(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:

@@ -35,13 +35,29 @@ decisions/KOR-33.md, review KOR-33 nos. 1, 3, 6, 10, 16-18, 20 and 22). Replaces
    epoch (a log state of that epoch, review no. 17) -, `object`/`org`/`wg`/`task` equal the restoring session's,
    chunk count, total size and digest, every chunk opens (AEAD) with `k_ctx` of the manifest's epoch key; the gzip
    stream decompresses within `archive.archive_bytes` into a 0700 scratch file, passes `archive.inspect` and its
-   `context.json` names the task and the manifest's session. Decryption, decompression and the archive checks run in
-   worker threads. A cached checkpoint that fails these checks is read again from the hub when the hub holds it
-   (review no. 18). A checkpoint whose restore made an agent start fail on this device before
-   (`store.restore_failed`) is not used again (`restore_failed`).
+   `context.json` names the task and the manifest's session. Decryption and decompression run in the threads of
+   `bulkio` (as every file step of a restore, HOT-49), the archive check in a worker process (`offload`, HOT-40). A
+   cached checkpoint that fails these checks is read again from the hub when the hub holds it (review no. 18). A
+   checkpoint whose restore made the start fail on this device (`agent_start_failed` or `sandbox_failed` before the
+   restored agent ran, marked by `sessions.events.fail` - also when the guest refused the request itself) is not used
+   by the next start of the task, and never again after `store.RESTORE_FAILURES_MAX` such failures
+   (`store.restore_refused`, log `restore_skipped`): that start takes the reported emergency path (`restore_failed`),
+   with the workspace from the task's branch and its messages (`RESTORE_FAILED_LINE`, also for the other
+   `restore_failed` cases), and the task shows the one sentence of the web's `resume.reason.restore_failed`. The hub
+   keeps the same rule for every device (`agent_hub.contexts.start_failures`): a desired entry that names
+   `context_refused` takes that emergency path at once, without waiting for a final checkpoint and without a
+   checkpoint the hub holds or an older one (`refused_object`) - unless the cache holds a checkpoint of the session
+   itself or of its source that the hub does not hold (upload pending or refused) and, when this device has the
+   refused one as well, that is newer than it: that one is restored.
 4. `compatible`: `agent_kind` must be Claude Code and the target VM's Claude Code at least the highest `version` of
    the transcript lines (spike KOR-33).
-5. `POST /v1/contexts/{session}/stage` to the session's VM (its own timeout: the guest does the heavy rewriting there,
+5. **What git holds** (HOT-37, ADR-111 section 1): an archive with `git.json` is expanded first
+   (`gitpart.expand`): the committed files of each named repository come from the device's encrypted copies; a
+   repository with a copy the device does not hold or cannot read is left `pending` - the archive's changes go to
+   `restore-pending/<dir>/`, the note names the commit to check out, and the workspace counts as `partial`; it never
+   fails the restore. The note also names the rebuildable directories the checkpoint left out. The restored session
+   gets the complete repositories as its git bases (`gittree.adopt`), so its own checkpoints leave them out again.
+6. `POST /v1/contexts/{session}/stage` to the session's VM (its own timeout: the guest does the heavy rewriting there,
    not in the create, review no. 9), then the request gets `restore {claude_session_id, object_id, note}`: `note` is the
    one sentence about what changed (`restored_line`: same VM, another VM of this device, the new version of a VM
    switched to a newer golden (ADR-093) or a VM of another device - review no. 22 -, the checkpoint time, the workspace
@@ -64,16 +80,16 @@ earlier start from this checkpoint failed). Never silent.
 
 from __future__ import annotations
 
-import asyncio
 import shutil
 import tempfile
-from collections.abc import AsyncIterator, Mapping
-from dataclasses import dataclass
+from collections.abc import Mapping
+from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any, BinaryIO, cast
+from typing import Any, cast
 
-from agent_runner.contexts import archive, store
+from agent_runner import bulkio
+from agent_runner.contexts import archive, gitpart, gittree, offload, store
 from agent_runner.contexts.env import ContextEnv, audit_body
 from agent_runner.contexts.store import StoredObject
 from agent_runner.crypto import context as crypto
@@ -97,7 +113,7 @@ HUB_STEP_S = 5.0
 READ_BYTES = 1024 * 1024
 TRANSIENT_CODES = frozenset({"unavailable", "rate_limited"})
 SETTLED_STATES = frozenset({"idle", "suspended", "stopped", "failed"})
-FAILED_START_REASONS = frozenset({"agent_start_failed", "sandbox_failed"})
+FAILED_START_REASONS = store.START_FAILURES
 STARTED_STATES = frozenset({"working", "idle", "suspended"})
 RESTORED = "session.context_restored"
 FALLBACK = "session.context_fallback"
@@ -112,6 +128,14 @@ STALE_TEXT = (
 )
 _EARLIEST = datetime.min.replace(tzinfo=UTC)
 WORK_VM_TEXT = " A work VM you used before does not exist any more: request a new one when you need it."
+NOTE_MAX = 4096
+"""The longest `restore.note` the guest accepts (`contracts/guest/sessions-create.request.json`)."""
+RESTORE_FAILED_LINE = (
+    "- The saved state of the earlier session of this task could not be used (it could not be restored, or a start"
+    " from it failed), so this session starts without it: your workspace is empty. When the task has a branch or pull"
+    " request, check it out (github.checkout) and continue from there and from the task's messages."
+)
+"""The harness line of the emergency path `restore_failed`, after `RESTART_LINE`."""
 
 
 class RestoreFailed(Exception):
@@ -134,6 +158,55 @@ class Restored:
     object_id: str
     context: archive.Context
     manifest: Mapping[str, Any]
+    pending: tuple[gitpart.Pending, ...] = ()
+    """Repositories whose committed files this device does not hold (`gitpart.expand`)."""
+    dropped: tuple[str, ...] = ()
+    """Rebuildable directories the checkpoint left out (`gitpart.REBUILDABLE`), workspace paths."""
+
+    @property
+    def workspace_state(self) -> str:
+        return "partial" if self.pending else self.context.workspace_state
+
+
+def pending_text(restored: Restored) -> str:
+    """What the session must fetch from git or build again itself (empty when nothing)."""
+    text = ""
+    if restored.pending:
+        named = "; ".join(
+            f"{item.dir}: github.checkout of {item.repo} at {item.commit}"
+            + (f" (branch {item.branch})" if item.branch else "")
+            + f", then move your changes from {gitpart.PENDING}/{item.dir} over it"
+            for item in restored.pending
+        )
+        text += (
+            " The committed files of these repositories are not on this device and were not restored, only your"
+            f" changes to them (paths you had deleted are listed in {gitpart.PENDING}/<dir>.deleted): {named}."
+        )
+    if restored.dropped:
+        text += (
+            " These dependency and cache directories were not kept and must be installed or built again: "
+            + ", ".join(restored.dropped)
+            + "."
+        )
+    return text
+
+
+def fit_note(line: str, restored: Restored, max_length: int = NOTE_MAX) -> str:
+    """`line` and `pending_text`, at most `max_length` characters (`restore.note` of the guest's request contract): a
+    longer text names the rebuildable directories only by their count, then cuts the list of repositories off with a
+    pointer to `restore-pending/`. Without the bound a workspace with many such directories or repositories made a
+    note the guest refuses (`400 request_invalid` at `/restore/note`), and every start from that checkpoint failed."""
+    note = line + pending_text(restored)
+    if len(note) <= max_length:
+        return note
+    count = len(restored.dropped)
+    note = line + pending_text(replace(restored, dropped=()))
+    if count:
+        note += f" {count} dependency and cache directories were not kept and must be installed or built again."
+    if len(note) <= max_length:
+        return note
+    tail = f" ... (cut; see {gitpart.PENDING}/ for every repository that was not restored)."
+    return note[: max(0, max_length - len(tail))].rstrip() + tail
 
 
 @dataclass(frozen=True)
@@ -279,10 +352,33 @@ class Restorer:
         failover = failover_of(env.sessions.desired, session.id)
         if failover is not None and failover.from_session != source:
             failover = None
+        refused = refused_object(entry)
         stale = False
-        if source is not None and failover is None:
-            ref, stale = await self.wait_final(session, source, ref)
-        chosen = choose(await self.candidates(session, source, ref))
+        if refused is not None:
+            # the hub refused the checkpoint after a failed start from it (on any device): no wait, no checkpoint the
+            # hub holds (it offered its newest, so every other one is older) and no older one - only a cached
+            # checkpoint of this session or of its source the hub does not hold (upload pending or refused), newer
+            # than the refused one when this device has that one as well
+            env.line(f"restore_skipped session_id={session.id} object_id={refused} reason=start_failed_at_hub")
+            found = await self.candidates(session, source, None)
+            floor = max((item.key for item in found if item.object_id == refused), default=None)
+            chosen = choose(
+                [
+                    item
+                    for item in found
+                    if item.cached is not None
+                    and item.cached.state != "committed"
+                    and item.cached.session_id in (session.id, source)
+                    and (floor is None or item.key > floor)
+                ]
+            )
+            if chosen is None:
+                return await self.fallback(session, request, "restore_failed")
+            ref = None
+        else:
+            if source is not None and failover is None:
+                ref, stale = await self.wait_final(session, source, ref)
+            chosen = choose(await self.candidates(session, source, ref))
         if chosen is None:
             earlier = session.state == "resuming" or await restarted(env.sessions, session, request)
             return await self.fallback(session, request, "context_missing") if earlier else None
@@ -296,9 +392,9 @@ class Restorer:
         request["restore"] = {
             "claude_session_id": restored.context.claude_session_id,
             "object_id": object_id,
-            "note": restored_line(restored, where=where, stale=stale, failover=failover),
+            "note": fit_note(restored_line(restored, where=where, stale=stale, failover=failover), restored),
         }
-        detail: dict[str, Any] = {"object_id": object_id, "workspace": restored.context.workspace_state, "stale": stale}
+        detail: dict[str, Any] = {"object_id": object_id, "workspace": restored.workspace_state, "stale": stale}
         if where == "golden" and failover is None and "vm_switch" in (env.sessions.desired or {}):
             detail["moved"] = "golden"  # only to a hub that knows the field (it names `vm_switch`, ADR-093 section 4)
         async with env.sessions.transaction() as conn:
@@ -336,9 +432,12 @@ class Restorer:
         harness["context_markdown"] = str(harness["context_markdown"]).rstrip("\n") + "\n" + line
 
     async def fallback(self, session: LocalSession, request: dict[str, Any], reason: str) -> str:
-        """The reported emergency path: a fresh session told to read the task's messages."""
+        """The reported emergency path: a fresh session told to read the task's messages - when the checkpoint could
+        not be used (`restore_failed`) also to take the workspace from the task's branch (`RESTORE_FAILED_LINE`)."""
         env = self.env
         self._add_line(request, RESTART_LINE.format(task_id=session.task_id))
+        if reason == "restore_failed":
+            self._add_line(request, RESTORE_FAILED_LINE)
         body = audit_body(
             action=FALLBACK, result="failed", task_id=session.task_id, session_id=session.id, detail={"reason": reason}
         )
@@ -441,14 +540,16 @@ class Restorer:
     async def restore(self, session: LocalSession, object_id: str, cached: StoredObject | None) -> Restored:
         env = self.env
         async with env.sessions.transaction() as conn:
-            if await store.restore_failed(conn, session.task_id, object_id):
+            if await store.restore_refused(conn, session.task_id, object_id, session.id):
+                self.env.line(f"restore_skipped session_id={session.id} object_id={object_id} reason=start_failed")
                 raise RestoreFailed("restore_failed")
-        scratch = Path(tempfile.mkdtemp(dir=env.scratch, prefix="ctx-"))
+        expanded: gitpart.Expanded | None = None
+        scratch = Path(await bulkio.run(tempfile.mkdtemp, dir=env.scratch, prefix="ctx-"))
         try:
             tar = scratch / "context.tar"
             manifest, fetched = await self.fetch_verified(session, object_id, cached, tar)
             try:
-                context = await asyncio.to_thread(_inspect, tar, self._limits())
+                context = await offload.inspect(tar, self._limits())
             except archive.ArchiveInvalid:
                 raise RestoreFailed("context_invalid") from None
             if context.task_id != session.task_id or context.session_id != manifest["session"]:
@@ -457,7 +558,15 @@ class Restorer:
                 target = await records.agent_version(conn, session.vm_id)
             if not compatible(context, target):
                 raise RestoreFailed("version_incompatible")
-            await self._stage(session, tar)
+            staged = tar
+            if context.git:  # the files git holds come back from the device's copies (HOT-37)
+                # `inspect` checked the archive and its git.json; a blob the device lacks leaves its repository pending
+                staged = scratch / "expanded.tar"
+                expanded = await offload.expand(tar, staged, env.blobs, self._limits())
+            await self._stage(session, staged)
+            if expanded is not None:
+                async with env.sessions.transaction() as conn:
+                    await gittree.adopt(conn, session.id, expanded.bases)
             if fetched is not None:
                 async with env.sessions.transaction() as conn:
                     await store.insert_object(
@@ -474,11 +583,19 @@ class Restorer:
                 async with env.sessions.transaction() as conn:
                     known = await store.get_object(conn, object_id)
                 if known is None:
-                    env.cache.remove(object_id)
+                    await bulkio.run(env.cache.remove, object_id)
             raise
         finally:
-            shutil.rmtree(scratch, ignore_errors=True)
-        return Restored(object_id=object_id, context=context, manifest=manifest)
+            await bulkio.run(shutil.rmtree, scratch, ignore_errors=True)
+        if expanded is None:
+            return Restored(object_id=object_id, context=context, manifest=manifest)
+        return Restored(
+            object_id=object_id,
+            context=context,
+            manifest=manifest,
+            pending=tuple(expanded.pending),
+            dropped=tuple(expanded.dropped),
+        )
 
     def _limits(self) -> Any:
         return archive.limits_for(self.env.transcript_bytes, self.env.workspace_bytes)
@@ -490,14 +607,9 @@ class Restorer:
             raise RestoreFailed("restore_failed")
         size = tar.stat().st_size
 
-        async def body() -> AsyncIterator[bytes]:
-            with tar.open("rb") as source:
-                while data := await asyncio.to_thread(source.read, READ_BYTES):
-                    yield data
-
         try:
             async with await env.sessions.client(vm) as guest:
-                await guest.stage_context(session.id, body(), size)
+                await guest.stage_context(session.id, bulkio.read_chunks(tar, READ_BYTES), size)
         except GuestError as refused:
             env.line(f"stage_refused session_id={session.id} error={refused.code}")
             raise RestoreFailed("restore_failed") from None
@@ -576,20 +688,20 @@ class Restorer:
                 if size > cast(int, manifest["size"]):
                     raise RestoreFailed("context_invalid")
                 try:
-                    await asyncio.to_thread(_open_into, inflater, k_ctx, object_id, index, chunk)
+                    await bulkio.run(_open_into, inflater, k_ctx, object_id, index, chunk)
                 except (CryptoError, archive.ArchiveInvalid):
                     raise RestoreFailed("context_invalid") from None
             if size != manifest["size"] or crypto.digest_of_hashes(hashes) != manifest["digest"]:
                 raise RestoreFailed("context_invalid")
             try:
-                inflater.finish()
+                await bulkio.run(inflater.finish)
             except archive.ArchiveInvalid:
                 raise RestoreFailed("context_invalid") from None
         return manifest, None if cached is not None else str(sig)
 
     async def _chunk(self, object_id: str, index: int, download: bool) -> bytes:
         env = self.env
-        found = None if download else await asyncio.to_thread(env.cache.read_chunk, object_id, index)
+        found = None if download else await bulkio.run(env.cache.read_chunk, object_id, index)
         if found is not None:
             return found
         answer = await self._hub(f"/v1/device/contexts/{object_id}/chunks/{index}")
@@ -598,13 +710,8 @@ class Restorer:
         except CryptoError:
             raise RestoreFailed("context_invalid") from None
         if download:
-            await asyncio.to_thread(env.cache.write_chunk, object_id, index, data)
+            await bulkio.run(env.cache.write_chunk, object_id, index, data)
         return data
-
-
-def _inspect(path: Path, limits: Any) -> archive.Context:
-    with path.open("rb") as source:
-        return archive.inspect(cast(BinaryIO, source), limits)
 
 
 def _open_into(inflater: archive.Inflater, k_ctx: bytes, object_id: str, index: int, chunk: bytes) -> None:
@@ -621,6 +728,17 @@ def _entry(answer: Mapping[str, object], session_id: str) -> Mapping[str, Any] |
         if isinstance(item, dict) and item.get("session_id") == session_id:
             return item
     return None
+
+
+def refused_object(entry: Mapping[str, Any] | None) -> str | None:
+    """The desired entry's `context_refused.object_id`: the checkpoint the hub does not let this session restore
+    (`agent_hub.contexts.start_failures`); None when absent or malformed (an older hub never sends it)."""
+    found = None if entry is None else entry.get("context_refused")
+    value = found.get("object_id") if isinstance(found, Mapping) else None
+    try:
+        return wire.uuid_text(value, "sessions")
+    except wire.ResponseInvalid:
+        return None
 
 
 def _source(session: LocalSession, entry: Mapping[str, Any] | None) -> str | None:

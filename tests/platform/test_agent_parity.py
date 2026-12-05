@@ -19,8 +19,8 @@ The tables of `agent-parity.md` are checked against the three sources of this ch
   them are `n/a` or `pending` with their reason.
 - **The tool** (the argparse tree of `agent_platform.cli.build_parser`). Every row has a known state; every command
   of a `done` row exists with the options it names; a `pending` row names the package that delivers it; an `n/a` row
-  gives its reason. The guide (`docs/platform/agents.md`) has an example of every command, and every example names an
-  existing command.
+  gives its reason. The guide (`src/agent_platform/guide.md`) has an example of every command, and every example
+  names an existing command.
 
 A new screen, settings section or route of the web client, a new browser route of the hub that the client calls, or
 a new command without an example therefore fails here until the table, the tool and the guide follow. A new button
@@ -43,7 +43,7 @@ from agent_platform.cli import build_parser
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 MATRIX = REPO_ROOT / "docs" / "platform" / "agent-parity.md"
-GUIDE = REPO_ROOT / "docs" / "platform" / "agents.md"
+GUIDE = REPO_ROOT / "src" / "agent_platform" / "guide.md"
 WEB = REPO_ROOT / "web" / "src"
 SCREENS = WEB / "ui" / "screens"
 SECTIONS = WEB / "ui" / "settings" / "sections"

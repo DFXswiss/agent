@@ -33,8 +33,11 @@ test('the fallback settings are saved for the account and the model access of th
   await own.check();
   await page.getByTestId('model.save').click();
   await expect(page.getByTestId('model.saved')).toBeVisible();
-  // a new organization has no subscription to list and nothing used up
-  await expect(page.getByTestId('model-quotas.summary')).toHaveText('Subscriptions: 0 available · 0 used up');
+  // a new user has no subscription: the one count of the subscriptions is the card "My subscriptions", which says
+  // so (ADR-091 section 3b); the section has no count of its own
+  const section = page.getByTestId('model-quotas.section');
+  await expect(section.getByTestId('subscriptions.card.empty')).toBeVisible();
+  await expect(section.getByTestId('model-quotas.summary')).toHaveCount(0);
   await expect(page.getByTestId('model-quotas.own.none')).toBeVisible();
   await expect(page.getByTestId('model-quotas.platform')).toBeVisible();
   await page.reload();
@@ -53,7 +56,7 @@ test('settings opened directly show the quotas of an organization without a furt
   await page.getByTestId('login.submit').click();
   await expect(page.getByTestId('settings.page')).toBeVisible();
   // the landing org is active and named in place; nothing waits for a choice
-  await expect(page.getByTestId('model-quotas.summary')).toHaveText('Subscriptions: 0 available · 0 used up');
+  await expect(page.getByTestId('model-quotas.own.none')).toBeVisible();
   await expect(page.getByTestId('model-quotas.org.select')).not.toHaveValue('');
   await expect(page.getByTestId('billing.loading')).toHaveCount(0);
   await expect(page.getByTestId('quotas.intro')).toBeVisible();

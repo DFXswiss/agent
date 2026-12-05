@@ -31,11 +31,8 @@ export const HEADER_KEYS = [
   'nonce',
 ] as const;
 export const SCOPES = ['org', 'wg'] as const;
-/** E8: `ct` at most 256 KiB decoded (ciphertext including the 16-byte tag). */
+/** E8: `ct` at most 256 KiB decoded (ciphertext including the 16-byte tag), one limit for every kind (KONZEPT E-46). */
 export const MAX_CT_BYTES = 256 * 1024;
-/** E8: terminal chunks (`session.terminal`) at most 64 KiB decoded. */
-export const MAX_TERMINAL_CT_BYTES = 64 * 1024;
-export const TERMINAL_KIND = 'session.terminal';
 /** The only org-scope kind whose header may name a workgroup in `wg`. */
 export const WG_PROFILE_KIND = 'wg.profile';
 const REF_RE = /^[A-Za-z0-9._:/-]{1,200}$/;
@@ -66,12 +63,12 @@ export function checkHeader(value: unknown): F.Fields {
   return header;
 }
 
-/** The E8 limit for this header's kind. */
-export function maxCtBytes(header: F.Fields): number {
-  return header.kind === TERMINAL_KIND ? MAX_TERMINAL_CT_BYTES : MAX_CT_BYTES;
-}
-
-export const FORMAT: signed.Format = { checkHeader, deriveKey: eventKey, sigLabel: LABEL_EVENT_SIG, maxCt: maxCtBytes };
+export const FORMAT: signed.Format = {
+  checkHeader,
+  deriveKey: eventKey,
+  sigLabel: LABEL_EVENT_SIG,
+  maxCt: () => MAX_CT_BYTES,
+};
 
 export interface HeaderInput {
   id: string;

@@ -14,17 +14,41 @@ coalesced:
    counting an attempt until it runs again or is deleted (`store.due` leaves such requests out); a session that is
    unknown here, a subagent, or whose VM is deleted ends the request (`dropped`);
 2. the guest streams the archive (`POST /v1/sessions/{id}/context/export` with the workspace and transcript limits)
-   into a scratch file of the runner's `tmp/` (0700, removed afterwards);
-3. `archive.inspect` checks it with the untrusted-archive rules - in a worker thread, like every CPU or disk bound
-   step here (review no. 8) - and its `context.json` must name this session and task; an archive whose transcript
-   and workspace are unchanged (`Context.content_sha256`, review no. 11) ends here (`identical`);
-4. gzip, 2 MiB pieces, each sealed with `k_ctx` of a new object (UUIDv7, random salt) under the **current** epoch key
+   into a scratch file of the runner's `tmp/` (0700, removed afterwards). The file is written in the threads of
+   `bulkio` (HOT-49): a blocking write in the event loop's thread held the whole daemon for seconds;
+3. `archive.inspect` checks it with the untrusted-archive rules - in a worker process (`offload`, HOT-40: in a thread
+   its pure-Python walk over tens of thousands of members held the interpreter lock the event loop needs), the other
+   CPU or disk bound steps - sealing, reading cached chunks, removing the scratch directory and evicted objects - in
+   the threads of `bulkio` (review no. 8, HOT-49) - and its `context.json` must name this session and
+   task; an archive whose transcript and workspace are unchanged (`Context.content_sha256`, review no. 11) ends
+   here (`identical`). Before that, a `working` session whose conversation ends with a final answer
+   (`Context.turn_ended`) and did not change since its export before (`Context.conversation_sha256`, the conversation
+   file alone; `_watch_turn`) may wait for input while it counts as working - the end of its turn never arrived. The
+   runner asks its guest to end that turn (`_missed_end`, control action `end_turn`, only a guest that has it): the
+   guest checks it under the pane's lock - the session is `working` there, its conversation ends with a final answer
+   and was quiet for a minute, the pane shows an input box and no running turn - and only then reports `idle`
+   itself, without a key into the pane. That `idle` reaches the runner through the journal like every end of a turn,
+   so the instructions that wait for the session are delivered. Only this shape of a missed end is noticed: a turn
+   whose conversation ends with a prompt or a tool result is left to the watchdogs, and subagents are not
+   checkpointed;
+4. only what git does not hold (HOT-37, ADR-111 section 1): for the repository directories whose pushed commit the
+   runner knows (`gittree.bases`) `gitpart.reduce` leaves out the files of that commit and the untracked
+   rebuildable directories (`gitpart.REBUILDABLE`) and names both in `git.json`; the committed content left out is
+   kept encrypted on the device (`env.blobs`) for a restore here. The log line `checkpoint_taken` carries the
+   measurement (`workspace_bytes`, `stored_bytes`, ...);
+5. gzip, 2 MiB pieces, each sealed with `k_ctx` of a new object (UUIDv7, random salt) under the **current** epoch key
    of the workgroup (`runner.scope_key`), written to the cache; the manifest is signed with the device key and the
    object recorded `sealed` together with the content hash (one transaction); the upload task is woken.
 
 Export failures: a guest refusal (`not_found`: no such session - or a guest without the export route, which answers
 the same, HOT-24; `state_conflict`: no conversation yet; `size_exceeded`: transcript over its limit) drops this request
 with a log line; an unreachable guest or a missing epoch key postpones it with backoff, at most `MAX_ATTEMPTS` times.
+Every refusal names the guest's cause (`cause=`, the error's `detail.cause`; `unknown` from an older guest, which
+answered every failure of its export `unavailable` without one - on 2026-12-03 eight such attempts were dropped and
+nothing told why -, or for an error the guest does not name). A dropped request does not let a VM go without the
+checkpoint: the switch to a new golden and a requested `vm replace` hold the VM while a session that worked has none
+(`store.checkpoint_holds`: `checkpoint_due`, `checkpoint_missing`) and make it due again
+(`vm.golden_switch.REFRESHABLE`).
 A refused archive (`ArchiveInvalid`) is dropped - among them `context_incomplete`, a conversation without a complete
 turn: nothing to save yet (the guest's export waits for a quiet transcript and refuses such a conversation itself,
 `state_conflict`; this check also holds against an older guest). A guest refusal `unavailable` (a passing fault of
@@ -67,20 +91,26 @@ from typing import Any
 
 from psycopg import AsyncConnection
 
-from agent_runner.contexts import archive, store
+from agent_runner import bulkio
+from agent_runner.contexts import archive, gittree, offload, store
 from agent_runner.contexts.env import ContextEnv
 from agent_runner.contexts.store import DueSession, StoredObject
 from agent_runner.crypto import context as crypto
 from agent_runner.crypto.encoding import b64u_encode
 from agent_runner.crypto.ids import uuid7
 from agent_runner.crypto.kdf import SALT_BYTES
+from agent_runner.errors import RunnerError
 from agent_runner.guestlink.errors import GuestError, GuestRefused
 from agent_runner.orgs.keys import load_scope_key
 from agent_runner.sessions import records
+from agent_runner.subagents import guest_features
 from agent_runner.sync.http import HubRefusal, HubTransportError
 from agent_runner.vm import records as vm_records
 
 MAX_ATTEMPTS = 8
+WORKING = "working"
+END_TURN = "end_turn"
+"""The guest's control action that ends a turn whose end never arrived (`_missed_end`, `guest_features.END_TURN`)."""
 BACKOFF_BASE_S = 5.0
 BACKOFF_CAP_S = 3600.0
 EXPORTS_AT_ONCE = 4
@@ -105,11 +135,6 @@ async def current_key(conn: AsyncConnection[Any], storage_key: bytes, wg_id: str
         return None
     key = await load_scope_key(conn, storage_key, "wg", wg_id, int(epoch))
     return None if key is None else (int(epoch), key)
-
-
-def inspect_file(path: Path, limits: Any) -> archive.Context:
-    with path.open("rb") as source:
-        return archive.inspect(source, limits)
 
 
 class _Stop(Exception):
@@ -209,19 +234,20 @@ class Checkpointer:
             raise _Stop("vm_gone")
         if vm.state != "running":
             raise _Stop("vm_not_running", wait=True)
-        scratch = Path(tempfile.mkdtemp(dir=env.scratch, prefix="ctx-"))
+        scratch = Path(await bulkio.run(tempfile.mkdtemp, dir=env.scratch, prefix="ctx-"))
         try:
             tar = scratch / "context.tar"
             await self._export(due, vm, tar)
             limits = archive.limits_for(env.transcript_bytes, env.workspace_bytes)
             try:
-                found = await asyncio.to_thread(inspect_file, tar, limits)
+                found = await offload.inspect(tar, limits)
             except archive.ArchiveInvalid as invalid:
                 why = f"archive_invalid code={invalid.code}"
                 first = await self._first(due)
                 raise _ended(invalid.code, why, nothing=NOTHING_ARCHIVES, first=first) from None
             if found.session_id != sid or found.task_id != session.task_id:
                 raise _Stop("archive_invalid code=context_invalid")
+            await self._watch_turn(session, vm, found)
             if found.content_sha256 == due.archive_sha256:
                 async with env.sessions.transaction() as conn:
                     await store.taken(
@@ -236,9 +262,14 @@ class Checkpointer:
                 return None
             async with env.sessions.transaction() as conn:
                 key = await current_key(conn, env.sessions.storage_key, session.wg_id)
+                bases = await gittree.bases(conn, sid)
             if key is None:
                 raise _Stop("key_missing", postpone=True)
-            stored = await asyncio.to_thread(self._seal, session, key, tar)
+            sealed_tar, reduction = tar, None
+            if bases:  # only what git does not hold (HOT-37)
+                sealed_tar = scratch / "reduced.tar"
+                reduction = await offload.reduce(tar, sealed_tar, bases, env.blobs, limits)
+            stored = await bulkio.run(self._seal, session, key, sealed_tar)
             async with env.sessions.transaction() as conn:
                 await store.insert_object(
                     conn,
@@ -258,27 +289,65 @@ class Checkpointer:
                     at=env.now(),
                 )
         finally:
-            shutil.rmtree(scratch, ignore_errors=True)
+            await bulkio.run(shutil.rmtree, scratch, ignore_errors=True)
+        measured = f" {reduction.line()}" if reduction is not None else f" workspace_bytes={found.workspace_bytes}"
         env.line(
             f"checkpoint_taken session_id={sid} object_id={stored.object_id} chunks={stored.manifest['chunks']}"
-            f" bytes={stored.bytes} workspace={found.workspace_state} omitted={found.workspace_omitted}"
+            f" bytes={stored.bytes} workspace={found.workspace_state} omitted={found.workspace_omitted}{measured}"
         )
         return stored
+
+    async def _watch_turn(self, session: records.LocalSession, vm: Any, found: archive.Context) -> None:
+        """A `working` session whose conversation ends with a final answer and did not change since its export before
+        (`ContextEnv.conversations`: the conversation file alone, so a workspace that changes does not hide it) may
+        wait for input while it counts as working: its guest is asked (`_missed_end`). A session that does not work
+        is forgotten here; after a restart of the daemon the first export only records the hash."""
+        conversations = self.env.conversations
+        if session.state != WORKING:
+            conversations.pop(session.id, None)
+            return
+        before = conversations.get(session.id)
+        conversations[session.id] = found.conversation_sha256
+        if found.turn_ended and before == found.conversation_sha256:
+            await self._missed_end(session.id, vm)
+
+    async def _missed_end(self, sid: str, vm: Any) -> None:
+        """The session counts as `working`, but its conversation ended with a final answer and has not changed since
+        its export before: the end of its turn may never have arrived (2026-12-03: three resumed sessions stood
+        `working` for hours, their agents idle at the input, their instructions waiting). The guest decides
+        (`end_turn`, module docstring): it ends the turn and journals `idle` only when the session waits for input
+        there; `state_conflict` means it does not (`turn_end_refused`). A guest without the action (an older golden,
+        `guest_features.END_TURN`) is not asked. Nothing changes here: the guest's `idle` comes through the journal
+        with every observer of an end of a turn."""
+        env = self.env
+        async with env.sessions.transaction() as conn:
+            if not await guest_features.current_guest(conn, vm.id, guest_features.END_TURN):
+                return
+        try:
+            async with await env.sessions.client(vm) as guest:
+                await guest.control(sid, END_TURN)
+        except GuestRefused as refused:
+            outcome = "refused" if refused.error == "state_conflict" else "failed"
+            env.line(f"turn_end_{outcome} session_id={sid} error={refused.error}")
+            return
+        except (GuestError, RunnerError) as exc:
+            env.line(f"turn_end_failed session_id={sid} code={exc.code}")
+            return
+        env.line(f"turn_end_missed session_id={sid}")
 
     async def _export(self, due: DueSession, vm: Any, tar: Path) -> None:
         """Stream the guest's archive of the session into `tar`; `_Stop` when the guest refuses or fails."""
         env = self.env
         try:
-            with tar.open("wb") as out:
-                async with await env.sessions.client(vm) as guest:
-                    await guest.export_context(
-                        due.session_id,
-                        out.write,
-                        workspace_max_bytes=env.workspace_bytes,
-                        transcript_max_bytes=env.transcript_bytes,
-                    )
+            async with bulkio.FileSink(tar) as out, await env.sessions.client(vm) as guest:
+                await guest.export_context(
+                    due.session_id,
+                    out.write,
+                    workspace_max_bytes=env.workspace_bytes,
+                    transcript_max_bytes=env.transcript_bytes,
+                )
         except GuestRefused as refused:
-            why = f"export_refused error={refused.error}"
+            why = f"export_refused error={refused.error} cause={refused.cause or 'unknown'}"
             if refused.error in RETRY_REFUSALS:
                 raise _Stop(why, postpone=True) from None
             first = await self._first(due)
@@ -412,7 +481,7 @@ class Checkpointer:
         commit = False
         try:
             for index in range(obj.uploaded, chunks):
-                data = await asyncio.to_thread(env.cache.read_chunk, oid, index)
+                data = await bulkio.run(env.cache.read_chunk, oid, index)
                 if data is None:
                     return await self._finish(obj, "refused", "upload_refused code=chunk_missing")
                 body: dict[str, str] = {"session_id": obj.session_id, "ct": b64u_encode(data)}
@@ -525,10 +594,11 @@ class Checkpointer:
             total -= row.bytes
         if total > env.cache_bytes:
             env.line(f"cache_full bytes={total} limit={env.cache_bytes}")
+        await bulkio.run(env.blobs.evict)
         for object_id in removed:
             async with env.sessions.transaction() as conn:
                 await store.delete_object(conn, object_id)
-            await asyncio.to_thread(env.cache.remove, object_id)
+            await bulkio.run(env.cache.remove, object_id)
         return removed
 
     # -- loop ----------------------------------------------------------------------------------------------------

@@ -19,6 +19,7 @@ from typing import Any
 
 import pytest
 
+import agent_guest
 from agent_guest import __main__ as cli
 from agent_guest import control as control_module
 from agent_guest import registry
@@ -90,7 +91,7 @@ def test_health_unassigned(control_client: ControlClient, schemas: SchemaSet) ->
     assert reply.status == 200
     body = reply.json()
     assert body == {
-        "guest_version": "0.13.0",
+        "guest_version": agent_guest.__version__,
         "claude_version": "2.1.330",
         "state": "unassigned",
         "sessions": [],
@@ -356,7 +357,7 @@ def test_concurrent_appends_through_api_sock(
 
 
 def test_hello_and_resolve(api_client: ApiClient, context: ControlContext, session: Session) -> None:
-    assert api_client.hello() == {"guest_version": "0.13.0"}
+    assert api_client.hello() == {"guest_version": agent_guest.__version__}
     assert api_client.resolve_session(SESSION_TOKEN) == {
         "id": SESSION_ID,
         "uid": 20000,
@@ -398,6 +399,31 @@ def test_append_op_refusals(api_client: ApiClient, session: Session, args: dict[
     with pytest.raises(ApiSockError) as error:
         api_client.call("journal.append", args)
     assert error.value.code == code
+
+
+def test_append_op_takes_only_usage_for_a_session_that_ended(
+    api_client: ApiClient, context: ControlContext, session: Session
+) -> None:
+    """The model gateway may read an answer to its end after its session stopped (GST-04 decision 13): its ``usage``
+    record is still taken, every other record of the API process is refused."""
+    context.state.save_session(make_session(state="stopped"))
+    with pytest.raises(ApiSockError) as error:
+        api_client.append("session.hook", HOOK, SESSION_ID)
+    assert error.value.code == "not_found"
+    counts = ("input_tokens", "output_tokens", "cache_read_tokens", "cache_write_tokens", "thinking_tokens")
+    usage = {
+        "request_id": "req_1",
+        "model": "vendor/model-1",
+        **dict.fromkeys(counts, 1),
+        "context_window_tokens": 1000,
+        "request_bytes": 10,
+        "response_bytes": 0,
+        "status": 200,
+        "cost_usd": 0.002,
+    }
+    seq = api_client.append("usage", usage, SESSION_ID)
+    last = context.journal.read(0, 100)[0][-1]
+    assert (last["seq"], last["kind"], last["session_id"]) == (seq, "usage", SESSION_ID)
 
 
 def test_append_op_details_and_vm_level(api_client: ApiClient, session: Session) -> None:
@@ -705,16 +731,23 @@ def test_a_sigterm_as_soon_as_the_socket_answers_ends_cleanly(
     """The handlers are installed before the service listens: a stop right after start ends with 0 (AUD-02 F5)."""
     original = control_module.ControlService.start
 
+    switch: list[float] = []
+
     def start_then_sigterm(self: ControlService) -> None:
         original(self)
+        switch.append(sys.getswitchinterval())
         handler = signal.getsignal(signal.SIGTERM)
         assert callable(handler)
         handler(signal.SIGTERM, None)
 
     monkeypatch.setattr(control_module.ControlService, "start", start_then_sigterm)
     previous = signal.getsignal(signal.SIGTERM)
+    interval = sys.getswitchinterval()
     assert main([], guest_env) == 0
     assert signal.getsignal(signal.SIGTERM) is previous
+    # HOT-55: the process runs with the short switch interval; this test process gets its own back
+    assert switch == [pytest.approx(control_module.SWITCH_SECONDS)]
+    assert sys.getswitchinterval() == interval
     assert not os.path.exists(guest_env["AGENT_GUEST_CONTROL_SOCKET"])
 
 

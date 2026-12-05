@@ -32,9 +32,11 @@
 # other series would look fresh forever.
 #
 # agent-runner-capacity-low (warning, 10m). Bottleneck warning (KONZEPT §7,
-# R-7.7): agent_runner_device_capacity_low is 1 while fewer than 10 % of the VM
-# slots of the device are free. New work waits for a slot or goes to another
-# device; the same flag is the capacity_low badge of the web monitoring screen.
+# R-7.7, ADR-364): agent_runner_device_capacity_low is 1 while the host is
+# really short: less than 10 % of the RAM above its reserve is really free
+# (vm_stat, idle work VMs counted as given back) or its CPU is over the
+# admission's bound. New work goes to another device or waits; the same flag is
+# the capacity_low badge of the web monitoring screen.
 #
 # agent-runner-vm-probe-failed (warning, 5m). A VM that should run (pool,
 # assigning, running) did not answer GET /v1/health on its control socket
@@ -53,6 +55,143 @@
 # agent-runner-hub-disconnected (critical, 10m). The device WebSocket to the hub
 # has been closed for 10 minutes: the device takes no new work and its outbox
 # grows (agent_runner_device_outbox_backlog).
+#
+# agent-runner-vm-broken (critical, 0m). A stopped workgroup VM could not be
+# started again (limactl start failed twice, or its guest never became healthy)
+# and was set aside: agent_runner_device_vms_broken > 0. Its sessions move to a
+# new VM by themselves; the VM keeps its disk for the analysis until the
+# operator deletes its instance (runner log line runner.alert vm_broken names
+# it).
+#
+# agent-hub-database-per-task (warning, 30m). The hub database is larger than
+# 50 MiB per active task (agent_hub_database_bytes_per_active_task of the hub's
+# own textfile agent_hub.prom, HOT-37). What a task really needs - its
+# conversation, one small checkpoint, its audit rows - is far below that, so a
+# table without a working bound shows up here before the disk fills.
+#
+# agent-runner-store-pool-timeouts (warning, 0m). A request of the runner got
+# no connection of its own store within the pool's waiting time (PoolTimeout):
+# agent_runner_store_connection_timeouts_total rose within 10 minutes (HOT-42).
+# The pool's size follows the host, so a request that waits for a connection
+# at all is a bug: one timeout is enough to look at.
+#
+# agent-runner-vm-start-failed (warning, 0m). A workgroup VM or a work VM did
+# not start although Lima's starts are retried (HOT-42): the start
+# failure counters rose within 15 minutes. The runner log names the reason.
+#
+# agent-runner-workvm-steps-failing (critical, 0m). More than 100 steps of the
+# work VM passes (health, idle, reconcile, ...) failed unexpectedly within 10
+# minutes: increase of agent_runner_workvm_step_failures_total. One VM whose
+# every step fails makes about 50 in 10 minutes (health every 30 s, slot,
+# idle and guard every minute) and stays below, as does one that fails now and
+# then; a device whose steps fail for many VMs at once (on 2026-12-02 about
+# 400 in 10 minutes, for 27 minutes) does not. The runner log lines
+# runner.workvm step_failed name the step, the VM, the error type and place.
+#
+# agent-runner-self-check-failed (critical, 0m). The runner process could not
+# start a thread, open a file or start a process (its own check every 15 s,
+# agent_runner_device_self_check_failures_total{reason}), or it ended itself
+# for that (agent_runner_device_self_restarts_total{reason}, kept in its store
+# across restarts, so the next daemon reports it even when the exhausted one
+# could no longer write its metrics): one of them rose within 15 minutes. A
+# minute of refusals of a limit of its own process (threads, open_files) ends
+# the runner with exit 75 and launchd starts it again (log lines runner.alert
+# pass_failing area=selfcheck and runner.alert self_restart); threads_in_system,
+# open_files_in_system and processes are limits outside the process and only
+# raise the alert.
+#
+# agent-runner-agent-start-timeout (warning, 0m). A session start ended
+# because its agent made no progress (no CPU time) or took longer than the
+# longest start: agent_runner_device_start_timeouts_total rose within 15
+# minutes (HOT-42). The runner sets a main session's start up again on another
+# VM; after that the hub makes the next attempt.
+#
+# agent-runner-reads-slow (critical, 0m). A platform call of a session (a read,
+# a work VM or browser call, an operation request) was taken or answered more
+# than 30 s after the session made it (HOT-46): the session has already seen a
+# timeout or a pending that is no longer true. One call is enough; the runner
+# log line runner.alert read_slow names the session, the kind and the stage
+# (pickup: the runner took it late; answer: the answer came late), and the
+# audit runner.alert read_slow names the session in the hub.
+#
+# agent-runner-outbox-rejected (warning, 0m). The hub refused outbox items of
+# the device within the last 15 minutes: increase of
+# agent_runner_device_outbox_rejected_total > 0 (HOT-44). A refused item never
+# reaches the hub; a refused session transition leaves the hub with a wrong
+# session state until the runner's full-state report (resync) is taken. The
+# runner log lines runner.sync item_rejected and runner.alert
+# session_transition_rejected name kind, code and for sessions both states.
+#
+# agent-runner-subscription-unmeasurable (warning, 0m). A subscription the
+# device measures could not be measured for more than 30 minutes
+# (agent_runner_subscription_unmeasurable_seconds over 1800): its token ended,
+# was refused or its renewal failed. The labels name the record ID, the cause
+# and what stops the platform (blocker none: the platform logs it in again by
+# itself; human_check, mailbox_missing, login_failed, manual: its owner was
+# asked under "Needs your decision"). The gauge is an age, so no for is needed.
+#
+# agent-runner-workvm-unresponsive (critical, 0m). A running work VM has not
+# answered its job helper for more than 2 minutes (HOT-45):
+# agent_runner_workvm_unresponsive > 0. The runner counts the two minutes
+# itself (health pass every 30 s), so the rule has no `for`. Its test runs keep
+# their output on the host and end only after 15 minutes of silence. The runner
+# log line runner.alert workvm_unresponsive and the audit runner.alert name the
+# work VM.
+#
+# agent-runner-vm-memory (warning, 5m). The memory inside a workgroup VM
+# (kind agent) or a work VM (kind work) has an alarm for 5 minutes:
+# agent_runner_vm_memory_alarm == 1 (08-monitoring.md section 1.1). Alarms:
+# MemAvailable below the VM's reserve (10 % of its RAM, the room the placement
+# keeps free, HOT-50), full memory pressure (PSI full over 60 s above 0) or a
+# process the VM's kernel ended for lack of memory within 15 minutes. The host
+# value of a VM says nothing about this. The runner log line
+# runner.alert vm_memory names the VM, its light and the alarms.
+#
+# agent-runner-vm-disk-low (critical, 5m). The root file system inside a
+# workgroup VM has had less than VM_DISK_FREE_MIN_MIB free for 5 minutes:
+# agent_runner_vm_disk_low == 1 (ADR-539). The VM takes no new session and no
+# resume that may go elsewhere meanwhile (placement passes it over as disk);
+# its guest removes ended sessions whose final state the host holds, oldest
+# first, from 15 minutes after that state reached the host. A VM that stays low
+# holds live or not yet saved data: look at it (runbook vm-disk-full.md). The
+# runner log line runner.alert vm_disk_low names the VM and its free and total
+# MiB.
+#
+# agent-runner-workvm-boundary (critical, 0m). The network boundary of the work
+# VMs does not hold (HOT-57): agent_runner_workvm_boundary_ok is 0 - the watcher
+# does not run (no fresh state) or the loaded anchor does not match. The runner
+# checks it every minute itself, so the rule has no `for`. The runner log line
+# runner.alert workvm_boundary and the audit runner.alert (target kind
+# workvm_boundary, target the first problem) name the problems.
+#
+# agent-runner-guest-memory-high (warning, 15m). The two guest
+# services of a VM (agent-guest-control, agent-guest-api) hold more than
+# 300 MB together (agent_runner_vm_guest_service_memory_bytes, HOT-55); a
+# fresh VM needs about 50 MB. The memory is missing from the sessions'
+# reserve.
+#
+# agent-runner-guest-memory-growing (warning, 30m). The lowest
+# combined memory of both services in the last hour lies more than 100 MB
+# above the lowest of the hour two hours before: memory that is not given back
+# keeps accumulating (HOT-55). The lowest value of an hour ignores the short
+# peaks of large requests.
+#
+# agent-runner-threads-high (critical, 5m). The runner daemon process holds
+# more than 2048 threads (agent_runner_process_threads) for 5 minutes. A
+# steady daemon holds a few hundred; macOS refuses more than 16384 threads per
+# process, and from then on no subprocess and no work VM can start. On
+# 2026-12-02 a thread pool that kept every thread grew by about 140 threads a
+# minute and reached the limit two hours after the start; this rule fires
+# about 20 minutes after such a start, long before the limit. The runner log
+# line runner.alert threads_high names the count; a restart of the daemon
+# buys time, the cause is in the code.
+#
+# agent-runner-github-quota-low (warning, 0m). Less than 20 % of a GitHub
+# account's request quota is left (agent_runner_github_rate_remaining over
+# agent_runner_github_rate_limit below 0.2, per account and resource; HOT-52,
+# ADR-370). The branch keeper already waits then; GitHub steps of sessions wait
+# for the reset once it is used up. The panel "GitHub quota" of the devices
+# dashboard shows which type of work used it.
 
 apiVersion: 1
 
@@ -182,13 +321,14 @@ groups:
           severity: warning
           component: agent-platform
         annotations:
-          summary: Fewer than 10 % of the VM slots of a runner device are free
+          summary: A runner device is really short of memory or CPU
           description: >-
-            agent_runner_device_capacity_low is 1 for 10 minutes: fewer than 10 %
-            of the VM slots (agent_runner_device_vm_slots_free of
-            agent_runner_device_vm_slots) are free. New sessions wait for a slot
-            or are placed on another device. Add a device, raise the VM memory
-            budget or stop idle VMs.
+            agent_runner_device_capacity_low is 1 for 10 minutes: less than 10 %
+            of the device's RAM above its reserve is really free (idle work VMs
+            already counted as given back) or its CPU load is over the
+            admission's bound (ADR-364). New sessions are placed on another
+            device or wait. Check what uses the host's memory and CPU, or add a
+            device.
         data:
           - refId: A
             relativeTimeRange: { from: 300, to: 0 }
@@ -431,6 +571,1004 @@ groups:
               expression: B
               conditions:
                 - evaluator: { type: lt, params: [1] }
+                  operator: { type: and }
+                  query: { params: [C] }
+                  reducer: { type: last, params: [] }
+                  type: query
+
+      - uid: agent-hub-database-per-task
+        title: Agent hub database grows beyond its tasks
+        condition: C
+        execErrState: OK
+        noDataState: OK
+        for: 30m
+        labels:
+          severity: warning
+          component: agent-platform
+        annotations:
+          summary: The hub database is larger than 50 MiB per active task
+          description: >-
+            agent_hub_database_bytes_per_active_task is above 50 MiB for 30
+            minutes. A table without a working bound grows (HOT-37): look at
+            agent_hub_table_bytes and run agent-hub storage-cleanup.
+        data:
+          - refId: A
+            relativeTimeRange: { from: 300, to: 0 }
+            datasourceUid: prometheus
+            model:
+              refId: A
+              datasource: { type: prometheus, uid: prometheus }
+              expr: >-
+                max by (server) (agent_hub_database_bytes_per_active_task)
+              instant: true
+              range: false
+              intervalMs: 1000
+              maxDataPoints: 43200
+          - refId: B
+            relativeTimeRange: { from: 300, to: 0 }
+            datasourceUid: __expr__
+            model:
+              refId: B
+              type: reduce
+              datasource: { type: __expr__, uid: __expr__ }
+              expression: A
+              reducer: last
+          - refId: C
+            relativeTimeRange: { from: 300, to: 0 }
+            datasourceUid: __expr__
+            model:
+              refId: C
+              type: threshold
+              datasource: { type: __expr__, uid: __expr__ }
+              expression: B
+              conditions:
+                - evaluator: { type: gt, params: [52428800] }
+                  operator: { type: and }
+                  query: { params: [C] }
+                  reducer: { type: last, params: [] }
+                  type: query
+
+      - uid: agent-runner-vm-broken
+        title: Agent runner VM set aside after a failed restart
+        condition: C
+        execErrState: OK
+        noDataState: OK
+        for: 0m
+        labels:
+          severity: critical
+          component: agent-platform
+        annotations:
+          summary: A workgroup VM of a runner device could not be started again and was set aside
+          description: >-
+            agent_runner_device_vms_broken is above 0: a stopped workgroup VM
+            failed its restart (limactl start twice, or its guest never became
+            healthy). It gets no session any more and its sessions move to a new
+            VM; it keeps its disk for the analysis. The runner log line
+            runner.alert vm_broken names the VM and the error. After the analysis
+            delete the instance with limactl delete.
+        data:
+          - refId: A
+            relativeTimeRange: { from: 300, to: 0 }
+            datasourceUid: prometheus
+            model:
+              refId: A
+              datasource: { type: prometheus, uid: prometheus }
+              expr: >-
+                max by (server) (agent_runner_device_vms_broken)
+              instant: true
+              range: false
+              intervalMs: 1000
+              maxDataPoints: 43200
+          - refId: B
+            relativeTimeRange: { from: 300, to: 0 }
+            datasourceUid: __expr__
+            model:
+              refId: B
+              type: reduce
+              datasource: { type: __expr__, uid: __expr__ }
+              expression: A
+              reducer: last
+          - refId: C
+            relativeTimeRange: { from: 300, to: 0 }
+            datasourceUid: __expr__
+            model:
+              refId: C
+              type: threshold
+              datasource: { type: __expr__, uid: __expr__ }
+              expression: B
+              conditions:
+                - evaluator: { type: gt, params: [0] }
+                  operator: { type: and }
+                  query: { params: [C] }
+                  reducer: { type: last, params: [] }
+                  type: query
+
+      - uid: agent-runner-store-pool-timeouts
+        title: Agent runner store connection requests timed out
+        condition: C
+        execErrState: OK
+        noDataState: OK
+        for: 0m
+        labels:
+          severity: warning
+          component: agent-platform
+        annotations:
+          summary: A request of the agent runner got no store connection in time
+          description: >-
+            agent_runner_store_connection_timeouts_total rose within the last
+            10 minutes: a step of the runner waited longer than the pool's
+            waiting time for a connection of its own store (PoolTimeout). Look
+            at agent_runner_store_connection_requests_waiting, the queue of
+            session starts (agent_runner_device_session_starts) and the lines with
+            PoolTimeout in the runner log around that time (every line carries
+            its ts=).
+        data:
+          - refId: A
+            relativeTimeRange: { from: 600, to: 0 }
+            datasourceUid: prometheus
+            model:
+              refId: A
+              datasource: { type: prometheus, uid: prometheus }
+              expr: >-
+                sum by (server) (increase(agent_runner_store_connection_timeouts_total[10m]))
+              instant: true
+              range: false
+              intervalMs: 1000
+              maxDataPoints: 43200
+          - refId: B
+            relativeTimeRange: { from: 600, to: 0 }
+            datasourceUid: __expr__
+            model:
+              refId: B
+              type: reduce
+              datasource: { type: __expr__, uid: __expr__ }
+              expression: A
+              reducer: last
+          - refId: C
+            relativeTimeRange: { from: 600, to: 0 }
+            datasourceUid: __expr__
+            model:
+              refId: C
+              type: threshold
+              datasource: { type: __expr__, uid: __expr__ }
+              expression: B
+              conditions:
+                - evaluator: { type: gt, params: [0] }
+                  operator: { type: and }
+                  query: { params: [C] }
+                  reducer: { type: last, params: [] }
+                  type: query
+
+      - uid: agent-runner-vm-start-failed
+        title: Agent runner VM start failed
+        condition: C
+        execErrState: OK
+        noDataState: OK
+        for: 0m
+        labels:
+          severity: warning
+          component: agent-platform
+        annotations:
+          summary: A workgroup VM or a work VM of a runner device failed to start
+          description: >-
+            agent_runner_vm_start_failures_total (workgroup VMs) or
+            agent_runner_workvm_start_failures_total (work VMs) rose within the
+            last 15 minutes. Lima's starts are retried; a failure
+            that remains is logged with its reason (runner.workvm start_failed
+            or resume_failed reason=... attempts=..., vm.start_failed) in the
+            runner log.
+        data:
+          - refId: A
+            relativeTimeRange: { from: 900, to: 0 }
+            datasourceUid: prometheus
+            model:
+              refId: A
+              datasource: { type: prometheus, uid: prometheus }
+              expr: >-
+                sum by (server) (increase(agent_runner_vm_start_failures_total[15m]))
+                + sum by (server) (increase(agent_runner_workvm_start_failures_total[15m]))
+              instant: true
+              range: false
+              intervalMs: 1000
+              maxDataPoints: 43200
+          - refId: B
+            relativeTimeRange: { from: 900, to: 0 }
+            datasourceUid: __expr__
+            model:
+              refId: B
+              type: reduce
+              datasource: { type: __expr__, uid: __expr__ }
+              expression: A
+              reducer: last
+          - refId: C
+            relativeTimeRange: { from: 900, to: 0 }
+            datasourceUid: __expr__
+            model:
+              refId: C
+              type: threshold
+              datasource: { type: __expr__, uid: __expr__ }
+              expression: B
+              conditions:
+                - evaluator: { type: gt, params: [0] }
+                  operator: { type: and }
+                  query: { params: [C] }
+                  reducer: { type: last, params: [] }
+                  type: query
+
+      - uid: agent-runner-workvm-steps-failing
+        title: Agent runner work VM steps keep failing
+        condition: C
+        execErrState: OK
+        noDataState: OK
+        for: 0m
+        labels:
+          severity: critical
+          component: agent-platform
+        annotations:
+          summary: The work VM passes of a runner device fail for many VMs at once
+          description: >-
+            agent_runner_workvm_step_failures_total rose by more than 100 within
+            10 minutes, more than one VM whose every step fails makes (about
+            50): the health, idle and other passes fail for many work VMs, so
+            work VMs cannot be started, checked or ended. The runner log lines
+            runner.workvm step_failed name the step, the VM, the error type and
+            its place.
+        data:
+          - refId: A
+            relativeTimeRange: { from: 600, to: 0 }
+            datasourceUid: prometheus
+            model:
+              refId: A
+              datasource: { type: prometheus, uid: prometheus }
+              expr: >-
+                sum by (server) (increase(agent_runner_workvm_step_failures_total[10m]))
+              instant: true
+              range: false
+              intervalMs: 1000
+              maxDataPoints: 43200
+          - refId: B
+            relativeTimeRange: { from: 600, to: 0 }
+            datasourceUid: __expr__
+            model:
+              refId: B
+              type: reduce
+              datasource: { type: __expr__, uid: __expr__ }
+              expression: A
+              reducer: last
+          - refId: C
+            relativeTimeRange: { from: 600, to: 0 }
+            datasourceUid: __expr__
+            model:
+              refId: C
+              type: threshold
+              datasource: { type: __expr__, uid: __expr__ }
+              expression: B
+              conditions:
+                - evaluator: { type: gt, params: [100] }
+                  operator: { type: and }
+                  query: { params: [C] }
+                  reducer: { type: last, params: [] }
+                  type: query
+
+      - uid: agent-runner-self-check-failed
+        title: Agent runner process refused threads, files or processes
+        condition: C
+        execErrState: OK
+        noDataState: OK
+        for: 0m
+        labels:
+          severity: critical
+          component: agent-platform
+        annotations:
+          summary: The runner process could not start a thread, open a file or start a process
+          description: >-
+            agent_runner_device_self_check_failures_total or
+            agent_runner_device_self_restarts_total rose within the last 15
+            minutes: the runner's own check (every 15 s) was refused by the
+            system, and after one minute of refusals of a limit of its own
+            process (threads, open_files) the runner ended itself with exit 75
+            so that launchd starts it again. The restarts are kept
+            in the runner's store, so the alert also sees a restart of a
+            process that could no longer write its metrics. The runner log
+            lines runner.alert pass_failing area=selfcheck and self_restart
+            name the reason (threads, threads_in_system, open_files,
+            open_files_in_system, processes); threads_in_system,
+            open_files_in_system and processes are limits outside the process
+            and only raise this alert.
+        data:
+          - refId: A
+            relativeTimeRange: { from: 900, to: 0 }
+            datasourceUid: prometheus
+            model:
+              refId: A
+              datasource: { type: prometheus, uid: prometheus }
+              expr: >-
+                sum by (server) (increase(agent_runner_device_self_check_failures_total[15m]))
+                + sum by (server) (increase(agent_runner_device_self_restarts_total[15m]))
+              instant: true
+              range: false
+              intervalMs: 1000
+              maxDataPoints: 43200
+          - refId: B
+            relativeTimeRange: { from: 900, to: 0 }
+            datasourceUid: __expr__
+            model:
+              refId: B
+              type: reduce
+              datasource: { type: __expr__, uid: __expr__ }
+              expression: A
+              reducer: last
+          - refId: C
+            relativeTimeRange: { from: 900, to: 0 }
+            datasourceUid: __expr__
+            model:
+              refId: C
+              type: threshold
+              datasource: { type: __expr__, uid: __expr__ }
+              expression: B
+              conditions:
+                - evaluator: { type: gt, params: [0] }
+                  operator: { type: and }
+                  query: { params: [C] }
+                  reducer: { type: last, params: [] }
+                  type: query
+
+      - uid: agent-runner-agent-start-timeout
+        title: Agent runner session start timed out
+        condition: C
+        execErrState: OK
+        noDataState: OK
+        for: 0m
+        labels:
+          severity: warning
+          component: agent-platform
+        annotations:
+          summary: The agent of a session made no progress during its start or took too long
+          description: >-
+            agent_runner_device_start_timeouts_total rose within the last 15
+            minutes: a session stayed agent_starting without its agent using
+            CPU, or longer than the longest start. The runner sets a main
+            session's start up again on another VM, after that the hub makes
+            the next attempt; the runner log lines runner.session
+            agent_start_timeout and start_restarted name the session and the
+            VMs.
+        data:
+          - refId: A
+            relativeTimeRange: { from: 900, to: 0 }
+            datasourceUid: prometheus
+            model:
+              refId: A
+              datasource: { type: prometheus, uid: prometheus }
+              expr: >-
+                sum by (server) (increase(agent_runner_device_start_timeouts_total[15m]))
+              instant: true
+              range: false
+              intervalMs: 1000
+              maxDataPoints: 43200
+          - refId: B
+            relativeTimeRange: { from: 900, to: 0 }
+            datasourceUid: __expr__
+            model:
+              refId: B
+              type: reduce
+              datasource: { type: __expr__, uid: __expr__ }
+              expression: A
+              reducer: last
+          - refId: C
+            relativeTimeRange: { from: 900, to: 0 }
+            datasourceUid: __expr__
+            model:
+              refId: C
+              type: threshold
+              datasource: { type: __expr__, uid: __expr__ }
+              expression: B
+              conditions:
+                - evaluator: { type: gt, params: [0] }
+                  operator: { type: and }
+                  query: { params: [C] }
+                  reducer: { type: last, params: [] }
+                  type: query
+
+      - uid: agent-runner-reads-slow
+        title: Agent session platform calls answered late
+        condition: C
+        execErrState: OK
+        noDataState: OK
+        for: 0m
+        labels:
+          severity: critical
+          component: agent-platform
+        annotations:
+          summary: Platform calls of agent sessions waited more than 30 s for the runner
+          description: >-
+            agent_runner_device_reads_slow_total increased within 5 minutes: a
+            read, work VM call or operation request of a session was taken or
+            answered more than 30 s after the session made it, so the session saw
+            a timeout or a stale pending. The runner log line runner.alert
+            read_slow names the session, the kind and the stage.
+        data:
+          - refId: A
+            relativeTimeRange: { from: 300, to: 0 }
+            datasourceUid: prometheus
+            model:
+              refId: A
+              datasource: { type: prometheus, uid: prometheus }
+              expr: >-
+                sum by (server) (increase(agent_runner_device_reads_slow_total[5m]))
+              instant: true
+              range: false
+              intervalMs: 1000
+              maxDataPoints: 43200
+          - refId: B
+            relativeTimeRange: { from: 300, to: 0 }
+            datasourceUid: __expr__
+            model:
+              refId: B
+              type: reduce
+              datasource: { type: __expr__, uid: __expr__ }
+              expression: A
+              reducer: last
+          - refId: C
+            relativeTimeRange: { from: 300, to: 0 }
+            datasourceUid: __expr__
+            model:
+              refId: C
+              type: threshold
+              datasource: { type: __expr__, uid: __expr__ }
+              expression: B
+              conditions:
+                - evaluator: { type: gt, params: [0] }
+                  operator: { type: and }
+                  query: { params: [C] }
+                  reducer: { type: last, params: [] }
+                  type: query
+
+      - uid: agent-runner-outbox-rejected
+        title: Agent runner outbox items refused by the hub
+        condition: C
+        execErrState: OK
+        noDataState: OK
+        for: 0m
+        labels:
+          severity: warning
+          component: agent-platform
+        annotations:
+          summary: The hub refused outbox items of a runner device
+          description: >-
+            agent_runner_device_outbox_rejected_total increased within 15
+            minutes: the hub acknowledged items of this device as rejected, so
+            they never took effect. A refused session transition leaves a wrong
+            session state at the hub until the runner's full-state report is
+            taken. The runner log lines runner.sync item_rejected and
+            runner.alert session_transition_rejected name kind, code and for
+            sessions the hub's and the reported state.
+        data:
+          - refId: A
+            relativeTimeRange: { from: 900, to: 0 }
+            datasourceUid: prometheus
+            model:
+              refId: A
+              datasource: { type: prometheus, uid: prometheus }
+              expr: >-
+                sum by (server) (increase(agent_runner_device_outbox_rejected_total[15m]))
+              instant: true
+              range: false
+              intervalMs: 1000
+              maxDataPoints: 43200
+          - refId: B
+            relativeTimeRange: { from: 900, to: 0 }
+            datasourceUid: __expr__
+            model:
+              refId: B
+              type: reduce
+              datasource: { type: __expr__, uid: __expr__ }
+              expression: A
+              reducer: last
+          - refId: C
+            relativeTimeRange: { from: 900, to: 0 }
+            datasourceUid: __expr__
+            model:
+              refId: C
+              type: threshold
+              datasource: { type: __expr__, uid: __expr__ }
+              expression: B
+              conditions:
+                - evaluator: { type: gt, params: [0] }
+                  operator: { type: and }
+                  query: { params: [C] }
+                  reducer: { type: last, params: [] }
+                  type: query
+
+      - uid: agent-runner-subscription-unmeasurable
+        title: Agent subscription not measurable
+        condition: C
+        execErrState: OK
+        noDataState: OK
+        for: 0m
+        labels:
+          severity: warning
+          component: agent-platform
+        annotations:
+          summary: A subscription has not been measurable for more than 30 minutes
+          description: >-
+            agent_runner_subscription_unmeasurable_seconds is over 1800: the
+            device that measures the subscription could not read its quota for
+            30 minutes. The label cause says why (token_expired, token_refused,
+            renewal_failed), blocker what stops the platform (none: it logs the
+            subscription in again by itself; human_check, mailbox_missing,
+            login_failed, manual: its owner was asked under "Needs your
+            decision"). The label subscription is the record ID.
+        data:
+          - refId: A
+            relativeTimeRange: { from: 300, to: 0 }
+            datasourceUid: prometheus
+            model:
+              refId: A
+              datasource: { type: prometheus, uid: prometheus }
+              expr: >-
+                max by (server, subscription, cause, blocker) (agent_runner_subscription_unmeasurable_seconds)
+              instant: true
+              range: false
+              intervalMs: 1000
+              maxDataPoints: 43200
+          - refId: B
+            relativeTimeRange: { from: 300, to: 0 }
+            datasourceUid: __expr__
+            model:
+              refId: B
+              type: reduce
+              datasource: { type: __expr__, uid: __expr__ }
+              expression: A
+              reducer: last
+          - refId: C
+            relativeTimeRange: { from: 300, to: 0 }
+            datasourceUid: __expr__
+            model:
+              refId: C
+              type: threshold
+              datasource: { type: __expr__, uid: __expr__ }
+              expression: B
+              conditions:
+                - evaluator: { type: gt, params: [1800] }
+                  operator: { type: and }
+                  query: { params: [C] }
+                  reducer: { type: last, params: [] }
+                  type: query
+
+      - uid: agent-runner-workvm-unresponsive
+        title: Agent work VM does not answer
+        condition: C
+        execErrState: OK
+        noDataState: OK
+        for: 0m
+        labels:
+          severity: critical
+          component: agent-platform
+        annotations:
+          summary: A work VM of a runner device has not answered for more than 2 minutes
+          description: >-
+            agent_runner_workvm_unresponsive is above 0: a running work VM has not
+            answered its job helper for more than 2 minutes (HOT-45). Its test
+            runs keep their output on the host and end after 15 minutes of
+            silence. The runner log line runner.alert workvm_unresponsive names
+            the work VM, its slot and scope.
+        data:
+          - refId: A
+            relativeTimeRange: { from: 300, to: 0 }
+            datasourceUid: prometheus
+            model:
+              refId: A
+              datasource: { type: prometheus, uid: prometheus }
+              expr: >-
+                max by (server) (agent_runner_workvm_unresponsive)
+              instant: true
+              range: false
+              intervalMs: 1000
+              maxDataPoints: 43200
+          - refId: B
+            relativeTimeRange: { from: 300, to: 0 }
+            datasourceUid: __expr__
+            model:
+              refId: B
+              type: reduce
+              datasource: { type: __expr__, uid: __expr__ }
+              expression: A
+              reducer: last
+          - refId: C
+            relativeTimeRange: { from: 300, to: 0 }
+            datasourceUid: __expr__
+            model:
+              refId: C
+              type: threshold
+              datasource: { type: __expr__, uid: __expr__ }
+              expression: B
+              conditions:
+                - evaluator: { type: gt, params: [0] }
+                  operator: { type: and }
+                  query: { params: [C] }
+                  reducer: { type: last, params: [] }
+                  type: query
+
+      - uid: agent-runner-vm-memory
+        title: Agent VM short of memory inside
+        condition: C
+        execErrState: OK
+        noDataState: OK
+        for: 5m
+        labels:
+          severity: warning
+          component: agent-platform
+        annotations:
+          summary: The memory inside a VM of a runner device has an alarm for 5 minutes
+          description: >-
+            agent_runner_vm_memory_alarm is 1: inside a workgroup VM (kind agent)
+            or a work VM (kind work) MemAvailable is below the VM's reserve, the
+            kernel reports full memory pressure (PSI) or it ended a process for lack
+            of memory within 15 minutes (08-monitoring.md section 1.1). The runner
+            log line runner.alert vm_memory names the VM, its light and the
+            alarms; the platform overview shows the values.
+        data:
+          - refId: A
+            relativeTimeRange: { from: 300, to: 0 }
+            datasourceUid: prometheus
+            model:
+              refId: A
+              datasource: { type: prometheus, uid: prometheus }
+              expr: >-
+                max by (server, vm, kind) (agent_runner_vm_memory_alarm)
+              instant: true
+              range: false
+              intervalMs: 1000
+              maxDataPoints: 43200
+          - refId: B
+            relativeTimeRange: { from: 300, to: 0 }
+            datasourceUid: __expr__
+            model:
+              refId: B
+              type: reduce
+              datasource: { type: __expr__, uid: __expr__ }
+              expression: A
+              reducer: last
+          - refId: C
+            relativeTimeRange: { from: 300, to: 0 }
+            datasourceUid: __expr__
+            model:
+              refId: C
+              type: threshold
+              datasource: { type: __expr__, uid: __expr__ }
+              expression: B
+              conditions:
+                - evaluator: { type: gt, params: [0] }
+                  operator: { type: and }
+                  query: { params: [C] }
+                  reducer: { type: last, params: [] }
+                  type: query
+
+      - uid: agent-runner-vm-disk-low
+        title: Agent VM short of disk inside
+        condition: C
+        execErrState: OK
+        noDataState: OK
+        for: 5m
+        labels:
+          severity: critical
+          component: agent-platform
+        annotations:
+          summary: The disk inside a workgroup VM has been below its minimum for 5 minutes
+          description: >-
+            agent_runner_vm_disk_low is 1: the root file system inside a
+            workgroup VM has less free than VM_DISK_FREE_MIN_MIB (ADR-539). The
+            VM takes no new session and no resume that may go elsewhere; its
+            guest removes ended sessions whose final state the host holds,
+            oldest first, so what stays is live or not yet saved. The runner
+            log line runner.alert vm_disk_low names the VM; runbook
+            vm-disk-full.md.
+        data:
+          - refId: A
+            relativeTimeRange: { from: 300, to: 0 }
+            datasourceUid: prometheus
+            model:
+              refId: A
+              datasource: { type: prometheus, uid: prometheus }
+              expr: >-
+                max by (server, vm, wg) (agent_runner_vm_disk_low)
+              instant: true
+              range: false
+              intervalMs: 1000
+              maxDataPoints: 43200
+          - refId: B
+            relativeTimeRange: { from: 300, to: 0 }
+            datasourceUid: __expr__
+            model:
+              refId: B
+              type: reduce
+              datasource: { type: __expr__, uid: __expr__ }
+              expression: A
+              reducer: last
+          - refId: C
+            relativeTimeRange: { from: 300, to: 0 }
+            datasourceUid: __expr__
+            model:
+              refId: C
+              type: threshold
+              datasource: { type: __expr__, uid: __expr__ }
+              expression: B
+              conditions:
+                - evaluator: { type: gt, params: [0] }
+                  operator: { type: and }
+                  query: { params: [C] }
+                  reducer: { type: last, params: [] }
+                  type: query
+
+      - uid: agent-runner-workvm-boundary
+        title: Agent work VM boundary not loaded
+        condition: C
+        execErrState: OK
+        noDataState: OK
+        for: 0m
+        labels:
+          severity: critical
+          component: agent-platform
+        annotations:
+          summary: The network boundary of the work VMs of a runner device does not hold
+          description: >-
+            agent_runner_workvm_boundary_ok is 0: the watcher of the work VMs'
+            network boundary does not run, or the loaded pf anchor does not match
+            the rendered one (HOT-57). The device starts no work VM until it holds
+            again; waiting does not help. The runner log line runner.alert
+            workvm_boundary names the problems; agent-runner doctor fails
+            workvm_boundary. Remedy: agent-runner workvm install as root.
+        data:
+          - refId: A
+            relativeTimeRange: { from: 300, to: 0 }
+            datasourceUid: prometheus
+            model:
+              refId: A
+              datasource: { type: prometheus, uid: prometheus }
+              expr: >-
+                max by (server) (1 - agent_runner_workvm_boundary_ok)
+              instant: true
+              range: false
+              intervalMs: 1000
+              maxDataPoints: 43200
+          - refId: B
+            relativeTimeRange: { from: 300, to: 0 }
+            datasourceUid: __expr__
+            model:
+              refId: B
+              type: reduce
+              datasource: { type: __expr__, uid: __expr__ }
+              expression: A
+              reducer: last
+          - refId: C
+            relativeTimeRange: { from: 300, to: 0 }
+            datasourceUid: __expr__
+            model:
+              refId: C
+              type: threshold
+              datasource: { type: __expr__, uid: __expr__ }
+              expression: B
+              conditions:
+                - evaluator: { type: gt, params: [0] }
+                  operator: { type: and }
+                  query: { params: [C] }
+                  reducer: { type: last, params: [] }
+                  type: query
+
+      - uid: agent-runner-guest-memory-high
+        title: Agent guest services use much memory
+        condition: C
+        execErrState: OK
+        noDataState: OK
+        for: 15m
+        labels:
+          severity: warning
+          component: agent-platform
+        annotations:
+          summary: The two guest services of a VM hold more than 300 MB together
+          description: >-
+            agent_runner_vm_guest_service_memory_bytes of agent-guest-control and
+            agent-guest-api together is above 300 MB for 15 minutes (a fresh VM
+            needs about 50 MB). The memory is missing from the sessions' reserve.
+            The label vm names the VM; restarting the services safely is described
+            in docs/platform/runbooks/guest-services-restart.md.
+        data:
+          - refId: A
+            relativeTimeRange: { from: 300, to: 0 }
+            datasourceUid: prometheus
+            model:
+              refId: A
+              datasource: { type: prometheus, uid: prometheus }
+              expr: >-
+                sum by (server, vm) (agent_runner_vm_guest_service_memory_bytes)
+              instant: true
+              range: false
+              intervalMs: 1000
+              maxDataPoints: 43200
+          - refId: B
+            relativeTimeRange: { from: 300, to: 0 }
+            datasourceUid: __expr__
+            model:
+              refId: B
+              type: reduce
+              datasource: { type: __expr__, uid: __expr__ }
+              expression: A
+              reducer: last
+          - refId: C
+            relativeTimeRange: { from: 300, to: 0 }
+            datasourceUid: __expr__
+            model:
+              refId: C
+              type: threshold
+              datasource: { type: __expr__, uid: __expr__ }
+              expression: B
+              conditions:
+                - evaluator: { type: gt, params: [300000000] }
+                  operator: { type: and }
+                  query: { params: [C] }
+                  reducer: { type: last, params: [] }
+                  type: query
+
+      - uid: agent-runner-guest-memory-growing
+        title: Agent guest services keep growing
+        condition: C
+        execErrState: OK
+        noDataState: OK
+        for: 30m
+        labels:
+          severity: warning
+          component: agent-platform
+        annotations:
+          summary: The memory floor of the guest services of a VM keeps rising
+          description: >-
+            The lowest combined memory of agent-guest-control and agent-guest-api
+            in the last hour is more than 100 MB above the lowest of the hour two
+            hours earlier, for 30 minutes. Taking the lowest value of an hour
+            ignores the short peaks of large requests: only memory that is not
+            given back raises it. The label vm names the VM.
+        data:
+          - refId: A
+            relativeTimeRange: { from: 14400, to: 0 }
+            datasourceUid: prometheus
+            model:
+              refId: A
+              datasource: { type: prometheus, uid: prometheus }
+              expr: >-
+                min_over_time(sum by (server, vm) (agent_runner_vm_guest_service_memory_bytes)[1h:1m])
+                - min_over_time(sum by (server, vm) (agent_runner_vm_guest_service_memory_bytes)[1h:1m] offset 2h)
+              instant: true
+              range: false
+              intervalMs: 1000
+              maxDataPoints: 43200
+          - refId: B
+            relativeTimeRange: { from: 14400, to: 0 }
+            datasourceUid: __expr__
+            model:
+              refId: B
+              type: reduce
+              datasource: { type: __expr__, uid: __expr__ }
+              expression: A
+              reducer: last
+          - refId: C
+            relativeTimeRange: { from: 14400, to: 0 }
+            datasourceUid: __expr__
+            model:
+              refId: C
+              type: threshold
+              datasource: { type: __expr__, uid: __expr__ }
+              expression: B
+              conditions:
+                - evaluator: { type: gt, params: [100000000] }
+                  operator: { type: and }
+                  query: { params: [C] }
+                  reducer: { type: last, params: [] }
+                  type: query
+
+      - uid: agent-runner-threads-high
+        title: Agent runner holds too many threads
+        condition: C
+        execErrState: OK
+        noDataState: OK
+        for: 5m
+        labels:
+          severity: critical
+          component: agent-platform
+        annotations:
+          summary: The runner daemon holds more than 2048 threads
+          description: >-
+            agent_runner_process_threads is above 2048 for 5 minutes. A steady
+            daemon holds a few hundred; macOS refuses more than 16384 threads
+            per process, and from then on no subprocess and no work VM can
+            start. The runner log line runner.alert threads_high names the
+            count; restarting the daemon buys time until the leak is fixed.
+        data:
+          - refId: A
+            relativeTimeRange: { from: 300, to: 0 }
+            datasourceUid: prometheus
+            model:
+              refId: A
+              datasource: { type: prometheus, uid: prometheus }
+              expr: >-
+                max by (server) (agent_runner_process_threads)
+              instant: true
+              range: false
+              intervalMs: 1000
+              maxDataPoints: 43200
+          - refId: B
+            relativeTimeRange: { from: 300, to: 0 }
+            datasourceUid: __expr__
+            model:
+              refId: B
+              type: reduce
+              datasource: { type: __expr__, uid: __expr__ }
+              expression: A
+              reducer: last
+          - refId: C
+            relativeTimeRange: { from: 300, to: 0 }
+            datasourceUid: __expr__
+            model:
+              refId: C
+              type: threshold
+              datasource: { type: __expr__, uid: __expr__ }
+              expression: B
+              conditions:
+                - evaluator: { type: gt, params: [2048] }
+                  operator: { type: and }
+                  query: { params: [C] }
+                  reducer: { type: last, params: [] }
+                  type: query
+
+      - uid: agent-runner-github-quota-low
+        title: GitHub quota below 20 %
+        condition: C
+        execErrState: OK
+        noDataState: OK
+        for: 0m
+        labels:
+          severity: warning
+          component: agent-platform
+        annotations:
+          summary: Less than 20 % of a GitHub account's request quota is left
+          description: >-
+            agent_runner_github_rate_remaining over agent_runner_github_rate_limit
+            is below 0.2 for an account (account:<GitHub account ID>) and a
+            resource (core, graphql). The branch keeper waits while it is low;
+            once the quota is used up, GitHub steps of sessions wait for its
+            reset (HOT-52, ADR-370). The panel "GitHub quota" of the devices
+            dashboard shows the requests by type of work and endpoint.
+        data:
+          - refId: A
+            relativeTimeRange: { from: 300, to: 0 }
+            datasourceUid: prometheus
+            model:
+              refId: A
+              datasource: { type: prometheus, uid: prometheus }
+              expr: >-
+                min by (server, account, resource) ((agent_runner_github_rate_remaining / agent_runner_github_rate_limit)
+                and on (server, account, resource) (agent_runner_github_rate_reset_timestamp_seconds > time()))
+              instant: true
+              range: false
+              intervalMs: 1000
+              maxDataPoints: 43200
+          - refId: B
+            relativeTimeRange: { from: 300, to: 0 }
+            datasourceUid: __expr__
+            model:
+              refId: B
+              type: reduce
+              datasource: { type: __expr__, uid: __expr__ }
+              expression: A
+              reducer: last
+          - refId: C
+            relativeTimeRange: { from: 300, to: 0 }
+            datasourceUid: __expr__
+            model:
+              refId: C
+              type: threshold
+              datasource: { type: __expr__, uid: __expr__ }
+              expression: B
+              conditions:
+                - evaluator: { type: lt, params: [0.2] }
                   operator: { type: and }
                   query: { params: [C] }
                   reducer: { type: last, params: [] }

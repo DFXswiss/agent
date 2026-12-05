@@ -7,28 +7,49 @@
 2a. the main session is live (not `stopped`/`failed`) and waits for model quota - a wait time set (a `suspended`
    transition with `model_quota_exhausted` or the item `session_wait`, any live state including the start chain) or
    `suspended` with that reason → `needs_decision/quota_choice` (ref: the session) when DFX access would be available
-   (`dfx_choice`), the task has no consent yet and the org's credit is not exhausted, else `working/quota_wait`; both
-   carry the session's `wait_until`. A cleared wait gives the other rules back;
+   (`dfx_choice`), the task has no consent yet and the org's credit is not exhausted, else `blocked/quota_wait` (ref:
+   the session; before 2026-12-01 `working/quota_wait`, so a task waiting two hours for quota counted as "In
+   progress"); both carry the session's `wait_until`. A cleared wait gives the other rules back. The runner waits only
+   while no access the session may use is usable (`agent_runner.model.operator`);
 3. the main session is not `working` and the newest operation of its last turn that matters (`Inputs.last_turn`) is
    a. a `human.question` / `human.approval` that `succeeded` (`QUESTION_TYPES`) → `needs_decision/question` /
       `needs_decision/approval`, or
    b. an operation that ended `rejected`, `denied`, `failed` or `expired` (`REFUSED_STATES`) with a blocking error code
       (`BLOCKING_CODES`) and no later operation of the same type of the task `succeeded` (`Operation.superseded`)
    (ref: the operation);
+3c. task `working` or `idle` and an operation of a live session of the task waits for the GitHub account's quota (the
+   item `session_wait` with `cause: github_quota`, HOT-52) → `working/github_wait` with the earliest `wait_until`: the
+   platform goes on with it by itself, so the task is "In progress" and its text names the time; a time that has
+   passed counts as no wait (`store.read_inputs`: a runner restarted during a wait never reports its end);
 4. task `scheduling` → a waiting reason of `SCHEDULING_REASONS` (KOR-41) → its record, except `device_offline`
    (`WG_DEVICE_REASONS`), which yields to a missing assignment; else no active device assigned to the workgroup →
    `needs_decision/device_missing`; otherwise the reason's record or `working/queued`;
 5. task `starting` → `working/starting`; task `working` → an operation of the task `accepted` or `executing` →
    `working/operation`, no session of depth 0 `working` but a subagent `working` → `working/subagents`, else
    `working/working`;
-6. task `idle` → a main session reason of `IDLE_REASONS` → its record (ref: the session); otherwise `done/idle`.
+6. task `idle` → a main session reason of `IDLE_REASONS` → its record (ref: the session); a task without a main session
+   that waits as `todo` for another person than its owner (`Inputs.assigned_to`, ADR-351) → `needs_decision/assigned`
+   (ref: the user it is assigned to); a task with a pull request of its own that is neither merged nor closed
+   (`Inputs.pulls_open`, HOT-53: `hub.pr_link` with a session and no `outcome`) → `needs_decision/merge` (no ref: the
+   entry names its pull requests itself); a task that never had a main session (a captured task nobody started) →
+   `done/unstarted` (HOT-53: no agent ever worked on it, so no result is ready); otherwise `done/idle`.
 
 The mappings are tables: a later package adds a reason by a row here and in `contracts/enums/attention.json` (the
 contract test compares `CATEGORIES` with the enum). Only `needs_decision` and `blocked` records carry a ref; a record
 of `working` or `done` names no object (a phase change inside `working` is no new occasion).
 
 The overview of the open tasks (`OVERVIEW`, `overview_of`) reads only these records: `working` is "In progress",
-`needs_decision` "Waiting for a person", `blocked` and `done/idle` "No agent"; `done/closed` is not open.
+`needs_decision` "Waiting for a person", `blocked`, `done/idle` and `done/unstarted` "No agent"; `done/closed` is not
+open.
+
+The situation of an open task (`SITUATIONS`, `situation_of`; HOT-53, ADR-387 section 4) splits these overviews into what
+really is the matter, one situation per record: `answer` (a question or an approval waits for its person), `person` (a
+task assigned to a person who has not begun), `merge` (its pull request waits for the merge), `decision` (another
+decision of a person: a connection, credit, a device, model quota), `stuck` (every other `blocked` record: somebody must
+push it), `paused` (`blocked/quota_wait`: it waits for model quota and continues by itself, the card's "Paused"),
+`result` (`done/idle`: the agent ended its turn, nothing is open, nobody booked it done), `todo` (`done/unstarted`:
+nobody started an agent on it) and `working`. Each lies in exactly one overview, so the start page, the task overview
+and the tools count the same tasks.
 """
 
 from __future__ import annotations
@@ -45,7 +66,16 @@ CATEGORIES: Mapping[str, tuple[str, tuple[str, ...]]] = MappingProxyType(
     {
         NEEDS_DECISION: (
             ASCENDING,
-            ("question", "approval", "connection_missing", "credit_empty", "device_missing", "quota_choice"),
+            (
+                "question",
+                "approval",
+                "connection_missing",
+                "credit_empty",
+                "device_missing",
+                "quota_choice",
+                "assigned",
+                "merge",
+            ),
         ),
         BLOCKED: (
             DESCENDING,
@@ -58,10 +88,12 @@ CATEGORIES: Mapping[str, tuple[str, tuple[str, ...]]] = MappingProxyType(
                 "operation_refused",
                 "device_failed",
                 "limit_reached",
+                "vm_set_aside",
+                "quota_wait",
             ),
         ),
-        WORKING: (DESCENDING, ("queued", "starting", "working", "operation", "subagents", "quota_wait")),
-        DONE: (DESCENDING, ("idle", "closed")),
+        WORKING: (DESCENDING, ("queued", "starting", "working", "operation", "subagents", "github_wait")),
+        DONE: (DESCENDING, ("idle", "closed", "unstarted")),
     }
 )
 """Category → (list order, reasons): a copy of `contracts/enums/attention.json` (a test compares them)."""
@@ -81,6 +113,8 @@ FAILED_REASONS: Mapping[str, Outcome] = MappingProxyType(
         "guest_unreachable": (BLOCKED, "guest_error"),
         "sandbox_failed": (BLOCKED, "guest_error"),
         "capacity_exhausted": (BLOCKED, "no_capacity"),
+        # the workgroup's VM could not be started again and no replacement could be made (HOT-34): said as it is
+        "vm_set_aside": (BLOCKED, "vm_set_aside"),
     }
 )
 FAILED_DEFAULT: Outcome = (BLOCKED, "session_failed")
@@ -120,6 +154,8 @@ SCHEDULING_REASONS: Mapping[str, Outcome] = MappingProxyType(
         "credit_exhausted": (NEEDS_DECISION, "credit_empty"),
         # the main session's device failed (ADR-087): it continues there or on another device by itself
         "device_failed": (BLOCKED, "device_failed"),
+        # the platform starts the failed session again by itself (ADR-371): nobody must act yet
+        "recovering": (WORKING, "starting"),
         # waiting for capacity or for the key of an organization device: quiet, it goes on by itself
         "capacity_exhausted": (WORKING, "queued"),
         "wg_vm_limit": (WORKING, "queued"),
@@ -132,11 +168,20 @@ WG_DEVICE_REASONS = frozenset({"device_offline"})
 IDLE_REASONS: Mapping[str, Outcome] = MappingProxyType(
     {"budget_exceeded": (NEEDS_DECISION, "credit_empty"), "credit_exhausted": (NEEDS_DECISION, "credit_empty")}
 )
+ASSIGNED: Outcome = (NEEDS_DECISION, "assigned")
+"""Rule 6 (ADR-351): a task captured for another person waits for that person (ref kind `user`)."""
+UNSTARTED = "unstarted"
+"""Rule 6 (HOT-53): a task that never had a main session - nobody started an agent on it."""
+MERGE: Outcome = (NEEDS_DECISION, "merge")
+"""Rule 6 (HOT-53): an idle task whose own pull request is neither merged nor closed waits for the merge."""
 MODEL_QUOTA = "model_quota_exhausted"
 SUSPENDED = "suspended"
 ENDED = frozenset({"stopped", "failed"})
 QUOTA_CHOICE: Outcome = (NEEDS_DECISION, "quota_choice")
-QUOTA_WAIT: Outcome = (WORKING, "quota_wait")
+QUOTA_WAIT: Outcome = (BLOCKED, "quota_wait")
+"""No agent works while the main session waits for model quota: never "In progress" (2026-12-01)."""
+GITHUB_WAIT: Outcome = (WORKING, "github_wait")
+"""An operation of the task waits for the GitHub account's quota and goes on by itself at `wait_until` (HOT-52)."""
 RUNNING_OPERATION_STATES = ("accepted", "executing")
 WG_WIDE = frozenset({"device_missing", "device_unreachable", "no_capacity", "device_failed"})
 """Reasons that concern a whole workgroup (one notification per owner, workgroup and reason, ADR-076 section 5)."""
@@ -144,16 +189,50 @@ CLOSED = "closed"
 OVERVIEW_WORKING, OVERVIEW_WAITING, OVERVIEW_NO_AGENT = "working", "waiting", "no_agent"
 OVERVIEW: Mapping[str, tuple[str, ...]] = MappingProxyType(
     {
-        # an agent works: a session runs, starts, waits in the queue or for model quota and goes on by itself
+        # an agent works: a session runs, starts or waits in the queue and goes on by itself
         OVERVIEW_WORKING: (WORKING,),
         # a person must answer, approve or decide (a question, an approval, a connection, credit, a device, quota)
         OVERVIEW_WAITING: (NEEDS_DECISION,),
-        # no agent works and nobody is asked: the session failed or ended, the task lies idle and is not closed
+        # no agent works and nobody is asked: the session failed, ended or waits for model quota (with the time it
+        # continues), the task lies idle and is not closed
         OVERVIEW_NO_AGENT: (BLOCKED, DONE),
     }
 )
 """The overview of the open tasks (the start page's three numbers): overview → the categories it counts. Every record
 falls into exactly one overview except `done/closed` (a closed task is not open); see `overview_of`."""
+SITUATION_ANSWER, SITUATION_PERSON, SITUATION_MERGE, SITUATION_DECISION = "answer", "person", "merge", "decision"
+SITUATION_STUCK, SITUATION_PAUSED = "stuck", "paused"
+SITUATION_RESULT, SITUATION_TODO, SITUATION_WORKING = "result", "todo", "working"
+SITUATIONS: Mapping[str, tuple[str, tuple[str, ...] | None]] = MappingProxyType(
+    {
+        # in the order of the start page: what a person must do first
+        SITUATION_ANSWER: (NEEDS_DECISION, ("question", "approval")),
+        SITUATION_PERSON: (NEEDS_DECISION, (ASSIGNED[1],)),
+        SITUATION_MERGE: (NEEDS_DECISION, (MERGE[1],)),
+        SITUATION_DECISION: (NEEDS_DECISION, None),
+        SITUATION_STUCK: (BLOCKED, None),
+        SITUATION_PAUSED: (BLOCKED, (QUOTA_WAIT[1],)),
+        SITUATION_RESULT: (DONE, None),
+        SITUATION_TODO: (DONE, (UNSTARTED,)),
+        SITUATION_WORKING: (WORKING, None),
+    }
+)
+"""The situations of the open tasks (module docstring): situation → (category, its reasons; None: every other reason of
+the category). Every record of an open task has exactly one situation (`situation_of`)."""
+SITUATION_OVERVIEW: Mapping[str, str] = MappingProxyType(
+    {
+        SITUATION_ANSWER: OVERVIEW_WAITING,
+        SITUATION_PERSON: OVERVIEW_WAITING,
+        SITUATION_MERGE: OVERVIEW_WAITING,
+        SITUATION_DECISION: OVERVIEW_WAITING,
+        SITUATION_STUCK: OVERVIEW_NO_AGENT,
+        SITUATION_PAUSED: OVERVIEW_NO_AGENT,
+        SITUATION_RESULT: OVERVIEW_NO_AGENT,
+        SITUATION_TODO: OVERVIEW_NO_AGENT,
+        SITUATION_WORKING: OVERVIEW_WORKING,
+    }
+)
+"""The overview each situation lies in (a test proves it agrees with `OVERVIEW`)."""
 
 
 def overview_of(category: str, reason: str) -> str | None:
@@ -164,6 +243,38 @@ def overview_of(category: str, reason: str) -> str | None:
         if category in categories:
             return name
     return None
+
+
+def situation_reasons(situation: str) -> tuple[str, list[str], bool]:
+    """`(category, reasons, negated)` of a situation for a query: the record's reason is (negated: is not) one of
+    `reasons` - for a situation that takes every other reason of its category, the reasons of its siblings."""
+    category, reasons = SITUATIONS[situation]
+    if reasons is not None:
+        return category, list(reasons), False
+    taken = [
+        reason
+        for other, (other_category, other_reasons) in SITUATIONS.items()
+        if other != situation and other_category == category and other_reasons is not None
+        for reason in other_reasons
+    ]
+    if category == DONE:
+        taken.append(CLOSED)
+    return category, taken, True
+
+
+def situation_of(category: str, reason: str) -> str | None:
+    """The situation of a record (`SITUATIONS`), None for a closed task and an unknown category."""
+    if category == DONE and reason == CLOSED:
+        return None
+    fallback = None
+    for name, (situation_category, reasons) in SITUATIONS.items():
+        if situation_category != category:
+            continue
+        if reasons is None:
+            fallback = name
+        elif reason in reasons:
+            return name
+    return fallback
 
 
 @dataclass(frozen=True)
@@ -200,6 +311,12 @@ class Inputs:
     """The task's consent to DFX model access (ADR-081 section 5)."""
     credit_exhausted: bool = False
     """The org's credit is exhausted (read only for a main session waiting for model quota)."""
+    assigned_to: UUID | None = None
+    """The person a task with status `todo` is assigned to when that is not its owner (ADR-351), else None."""
+    github_wait_until: datetime | None = None
+    """The earliest end of the GitHub quota waits of the task's live sessions (HOT-52), else None."""
+    pulls_open: bool = False
+    """A pull request the task opened is neither merged nor closed (HOT-53, rule 6)."""
 
 
 @dataclass(frozen=True)
@@ -267,12 +384,20 @@ def _quota(inputs: Inputs) -> Attention:
     """Rule 2a (module docstring)."""
     if inputs.main_dfx_choice and not inputs.model_consent and not inputs.credit_exhausted:
         return Attention(*QUOTA_CHOICE, "session", inputs.main_id, inputs.main_wait_until)
-    return Attention(*QUOTA_WAIT, wait_until=inputs.main_wait_until)
+    return Attention(*QUOTA_WAIT, "session", inputs.main_id, inputs.main_wait_until)
 
 
 def _idle(inputs: Inputs) -> Attention:
     credit = IDLE_REASONS.get(inputs.main_reason or "")
-    return Attention(DONE, "idle") if credit is None else _session(credit, inputs.main_id)
+    if credit is not None:
+        return _session(credit, inputs.main_id)
+    if inputs.main_id is None and inputs.assigned_to is not None:
+        return Attention(*ASSIGNED, "user", inputs.assigned_to)
+    if inputs.pulls_open:
+        return Attention(*MERGE)
+    if inputs.main_id is None:
+        return Attention(DONE, UNSTARTED)
+    return Attention(DONE, "idle")
 
 
 def _by_state(inputs: Inputs) -> Attention:
@@ -296,4 +421,8 @@ def derive(inputs: Inputs) -> Attention:
     if waits(inputs.main_state, inputs.main_reason, inputs.main_wait_until):
         return _quota(inputs)
     asked = _last_turn(inputs)
-    return _by_state(inputs) if asked is None else asked
+    if asked is not None:
+        return asked
+    if inputs.github_wait_until is not None and inputs.task_state in ("working", "idle"):
+        return Attention(*GITHUB_WAIT, wait_until=inputs.github_wait_until)
+    return _by_state(inputs)

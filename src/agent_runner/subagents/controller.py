@@ -5,7 +5,9 @@
 - **Start** (`start_child`, the executor of `subagent.request`, `executors.py`): only after the hub accepted the
   operation and named the child (`child_session_id`). The child is started through the session start of RUN-04
   (`SessionService.schedule_start`) with `depth = parent.depth + 1`, the parent as `parent_session_id`, the parent's
-  task, owner, VM and model (or the requested, checked `model_id`). The hub lists the child only later: its model
+  task, owner and model (or the requested, checked `model_id`); the parent's VM is its first preference, and it is
+  placed by the rules of a new task (`vm.lifecycle`, ADR-075 addendum 9): a full, unmeasured, outdated or
+  older-size parent VM gives it another VM of the workgroup. The hub lists the child only later: its model
   access follows the owner's preference, fallback settings and the task's consent of the parent's entry in the desired
   state, so it moves to another allowed access exactly as its main session does (`child_desired`, HOT-31; without
   that entry the parent's recorded access and the defaults). A requested `model_id` is required: the child takes only
@@ -46,12 +48,16 @@
   answered by the registered `QueryTool` with the instructing human the journal handler captured when the read arrived
   (ADR-089 section 1), recorded as `read.session.<tool>` audit (naming the workgroup read and that human,
   `read_wg_id`/`triggered_by`) and - when the tool checked the arguments - as `platform.read` event, then answered to
-  the guest - once per pending call, at most
-  `MAX_READS_PER_SESSION` at a time per session. The event body must match `events/platform.read.json`, whose
-  `arguments` are the tool's input schema, so arguments no tool vouched for are never sealed (decisions KOR-03, AUD-01
-  A-18): a call the tool refused as `params_invalid` or that failed inside the tool gets only the audit (`failed`) and
-  a fact line (`query_arguments_refused` / `query_failed`). A read of a tool without provider is left to the guest's
-  timeout.
+  the guest - once per pending call, at most `MAX_READS_PER_SESSION` at a time per session: a further read waits up to
+  `PLACE_WAIT_S` for a place (a read with `wait_seconds` then waits that much less) and only then is refused
+  (`query_refused`, HOT-51 stage 2); a waiting read of `WAITING_TOOLS` takes no place but counts against
+  `MAX_WAITING_READS_PER_SESSION` (HOT-52). The event body must match `events/platform.read.json`, whose `arguments`
+  are the tool's input schema, so arguments no tool vouched for are never sealed (decisions KOR-03, AUD-01 A-18): a
+  call the tool refused as `params_invalid` or that failed inside the tool gets only the audit (`failed`) and a fact
+  line (`query_arguments_refused` / `query_failed`). A read of a tool without provider is left to the guest's timeout.
+  The read waits for its audit and event at most `RECORD_WAIT_S` (they take the device's outbox lock); then
+  it is answered first and they are written when the lock comes (`query_audit_late`, HOT-46). With the journal
+  record's time (`requested_at`) the answer is measured for the alarm of slow reads (`sessions.readwatch`).
 - **Reconcile** (`reconcile`, step 55): what RUN-04's step leaves to this area for `depth` > 0 - stop a child the hub
   no longer lists (unless it was created within `FRESH_S`: the desired state may predate its start) or marks
   `stopping`, or whose workgroup is no longer assigned (`unassigned`); fail a child left in a start state without a
@@ -67,10 +73,11 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import functools
+import math
 import re
 from collections import Counter
 from collections.abc import Awaitable, Callable, Coroutine, Iterable, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from typing import Any
 
@@ -88,8 +95,10 @@ from agent_runner.sessions.desired import Desired
 from agent_runner.sessions.env import SessionEnv
 from agent_runner.sessions.events import fail, session_event
 from agent_runner.sessions.extensions import InitialPrompt
+from agent_runner.sessions.readwatch import watch_for
 from agent_runner.sessions.records import FINAL, LocalSession, time_text
 from agent_runner.sessions.stop import stop_guest, stop_session
+from agent_runner.store.pool import reader
 from agent_runner.subagents import limits as subagent_limits
 from agent_runner.subagents import results, store
 from agent_runner.subagents.extensions import (
@@ -115,11 +124,43 @@ SETTLE_S = 2.0
 SETTLE_MAX_S = 30.0
 FRESH_S = 60.0
 MAX_READS_PER_SESSION = 4
+PLACE_WAIT_S = 5.0
+"""The longest a read waits for one of its session's `MAX_READS_PER_SESSION` places; well inside the guest's read
+limit of 10 s (`agent_guest.mcp_tools._forward.READ_WAIT_SECONDS`). A read with `wait_seconds` waits that much less
+after a wait for its place, so it still answers within the guest's limit."""
+BUSY = (
+    f"Too many reads of this session run at once; this one waited {PLACE_WAIT_S:g} s for a free place. Wait until one "
+    "of your running reads has ended, then try again."
+)
+BUSY_WAITING = (
+    "Too many waiting reads (get_operation or get_subagent_result with wait_seconds) of this session run at once. "
+    "Wait until one of them has ended, then try again."
+)
+MAX_WAITING_READS_PER_SESSION = 16
+"""Waiting reads (`waits`) of one session at a time: a limit of their own, so a session following its pending
+operations is never refused by its own waits and still cannot hold the read lane with any number of them."""
+WAITING_TOOLS = frozenset({"get_operation", "get_subagent_result"})
+"""Reads that mostly wait (`wait_seconds`, up to 30 s each): they count against `MAX_WAITING_READS_PER_SESSION`,
+not against `MAX_READS_PER_SESSION`
+(HOT-52: an agent that followed its pending operations with `get_operation` was refused "Too many reads of this
+session run at once" while its own waits held every slot; a waiting read polls the read lane once a second)."""
+
+
+def waits(tool: str, arguments: Mapping[str, Any]) -> bool:
+    """A read of `WAITING_TOOLS` with a positive `wait_seconds`."""
+    seconds = arguments.get("wait_seconds", 0)
+    return tool in WAITING_TOOLS and type(seconds) is int and seconds > 0
+
+
 PENDING_MEMORY = 4096
 WAIT_POLL_S = 0.5
 MAX_WAIT_S = 30
 ANSWER_ATTEMPTS = 3
 ANSWER_BACKOFF_S = 1.0
+RECORD_WAIT_S = 0.25
+"""The longest a read waits for its audit before it is answered (`_recorded`, HOT-46)."""
+QUERY_KIND = "platform.query"
+"""The journal kind of a forwarded read (`subagents.journal.KIND`)."""
 IDLE_S = 1800.0
 """The default of `AGENT_RUNNER_SESSION_IDLE_SECONDS` (`config.py`); the daemon passes its setting."""
 INTERRUPTED = frozenset({"requested", "vm_assigning", "vm_ready", "sandbox_ready"})
@@ -128,6 +169,17 @@ NO_LOCAL = frozenset({"requested", "stopped", "failed"})
 """Desired states for which a missing local child is expected (`sessions.service.NO_LOCAL`, compared by a test)."""
 NOT_CHILD = "Only child sessions of this session can be read."
 _UUID_RE = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$")
+
+
+def _shortened(arguments: Mapping[str, Any], waited: float) -> Mapping[str, Any]:
+    """The arguments a read is answered with after it waited `waited` seconds for its place: its `wait_seconds`
+    (an int, `get_operation`/`get_subagent_result`) less the started seconds waited, at least 0. A value outside
+    0..`MAX_WAIT_S` stays as asked, so the tool refuses it as before and no shortened value passes its check while the
+    original is sealed."""
+    wait = arguments.get("wait_seconds")
+    if type(wait) is not int or not 0 <= wait <= MAX_WAIT_S or waited <= 0:
+        return arguments
+    return {**arguments, "wait_seconds": max(0, wait - math.ceil(waited))}
 
 
 def ping_id(child_session_id: str) -> str:
@@ -177,12 +229,12 @@ async def model_refusal(env: Any, desired: Desired) -> tuple[str, str] | None:
 
 @dataclass(frozen=True)
 class ChildSpec:
-    """What the platform asked for: the operation, the parent and its VM, purpose and prompt."""
+    """What the platform asked for: the operation, the parent, purpose and prompt. Not the parent's VM: the child is
+    placed by the rules of every session and may get another VM of the workgroup (ADR-075 addendum 9)."""
 
     operation_id: str
     parent_id: str
     task_id: str
-    vm_id: str | None
     purpose: str
     prompt: str
     actor_id: str | None = None
@@ -218,7 +270,14 @@ class Subagents:
         self.heads: dict[str, int] = {}
         self.answered: dict[str, None] = {}
         self.reading: Counter[str] = Counter()
+        """The reads of each session under way that take a place (not `waits`), those waiting for one included."""
+        self.places: dict[str, asyncio.Semaphore] = {}
+        """The `MAX_READS_PER_SESSION` places of each session with a read under way (`_query`)."""
+        self.waiting: Counter[str] = Counter()
+        """Waiting reads per session (`MAX_WAITING_READS_PER_SESSION`)."""
         self.queries: set[asyncio.Task[None]] = set()
+        self.records: set[asyncio.Task[None]] = set()
+        """Audits of answered reads still waiting for the outbox lock (`_recorded`)."""
         self.trigger = asyncio.Event()
         self.turns = Turns(self)
 
@@ -248,6 +307,9 @@ class Subagents:
                 return {"session_id": child}
             raise OperationFailed("upstream_error", message="The hub named another session as the child.")
         desired = child_desired(self.env.desired, parent, child, ctx.params.get("model_id"))
+        if await self._in_task_vm(parent):
+            # a test workgroup (ADR-112): the child lives in its parent's VM, which was made for their task alone
+            desired = replace(desired, vm_dedicated=True)
         refused = await model_refusal(self.env, desired)
         if refused is not None:
             code, message = refused
@@ -257,7 +319,6 @@ class Subagents:
             operation_id=op.id,
             parent_id=parent.id,
             task_id=parent.task_id,
-            vm_id=parent.vm_id,
             purpose=str(ctx.params["purpose"]),
             prompt=str(ctx.params["prompt"]),
             actor_id=op.actor_id,
@@ -274,11 +335,16 @@ class Subagents:
         self.wake()
         return {"session_id": child}
 
+    async def _in_task_vm(self, parent: LocalSession) -> bool:
+        """The parent runs in a VM made for its task (`runner.vm.dedicated_task_id`, ADR-112)."""
+        row = None if parent.vm_id is None else await vm_records.get(self.env.db, parent.vm_id)
+        return row is not None and row.dedicated_task_id == parent.task_id
+
     async def amend(self, session: LocalSession, request: dict[str, Any]) -> None:
         """The `POST /v1/sessions` request of a child: initial prompt, limits, harness line (05 section 13)."""
         spec = self.specs.get(session.id)
-        if spec is None or spec.parent_id != session.parent_id or spec.vm_id != session.vm_id:
-            raise RunnerError("subagent_not_requested")
+        if spec is None or spec.parent_id != session.parent_id:
+            raise RunnerError("subagent_not_requested")  # the child's VM may be any of the workgroup (ADR-075 add. 9)
         text = initial_prompt(spec.purpose, spec.prompt)
         async with store_session(self.env.db) as conn:
             line = await speaker.for_child(
@@ -333,16 +399,16 @@ class Subagents:
         head = heads.get(key)
         if head is None:
             head = heads[key] = await self._journal_head(vm_id)
-        return await cursor.load_cursor(self.env.db, vm_id) >= head
+        return await cursor.load_cursor(reader(self.env.db), vm_id) >= head
 
     async def _journal_head(self, vm_id: str) -> int:
         """The guest journal's head of the VM, 0 when the VM does not run or cannot be reached (nothing to wait for)."""
-        row = await vm_records.get(self.env.db, vm_id)
+        row = await vm_records.get(reader(self.env.db), vm_id)
         if row is None or row.state != "running":
             return 0
         try:
             async with await self.env.client(row) as guest:
-                page = await guest.journal(await cursor.load_cursor(self.env.db, vm_id), limit=1, wait=0)
+                page = await guest.journal(await cursor.load_cursor(reader(self.env.db), vm_id), limit=1, wait=0)
         except (GuestError, RunnerError):
             return 0
         return page.head
@@ -482,8 +548,9 @@ class Subagents:
     # -- get_subagent_result -------------------------------------------------------------------------------------
 
     async def view(self, caller: LocalSession, child_id: str) -> dict[str, Any] | None:
-        """The `get_subagent_result` result for a child of `caller`, None for anything else."""
-        async with store_session(self.env.db) as conn:
+        """The `get_subagent_result` result for a child of `caller`, None for anything else (read on the read lane,
+        `store.pool.reader`, HOT-40)."""
+        async with store_session(reader(self.env.db)) as conn:
             row = await records.get(conn, child_id)
             if row is None:
                 requested = await store.requested_child(conn, caller.id, child_id)
@@ -506,7 +573,7 @@ class Subagents:
             return {"session_id": child_id, "state": "failed", "finished_at": finished}
         text = self.texts.get(child_id)
         if text is None:
-            async with store_session(self.env.db) as conn:
+            async with store_session(reader(self.env.db)) as conn:
                 text = await results.final_text(conn, self.env.storage_key, row)
             self.texts[child_id] = text
         return {"session_id": child_id, "state": "stopped", "final_text": text, "finished_at": finished}
@@ -538,10 +605,12 @@ class Subagents:
         arguments: Mapping[str, Any],
         *,
         actor_id: str | None = None,
+        requested_at: str | None = None,
     ) -> asyncio.Task[None] | None:
         """Answer a forwarded read instructed by `actor_id` in the background; None for a pending call already taken (a
-        journal page read again) or a tool without provider (left to the guest's timeout, as before any provider
-        existed)."""
+        journal page read again, or taken by the VM's priority lane first, HOT-46) or a tool without provider (left to
+        the guest's timeout, as before any provider existed). `requested_at` (the journal record's time) measures the
+        answer for the alarm of slow reads (`sessions.readwatch`)."""
         if pending_id in self.answered:
             return None
         if tool not in self.tools:
@@ -550,7 +619,9 @@ class Subagents:
         self.answered[pending_id] = None
         while len(self.answered) > PENDING_MEMORY:
             del self.answered[next(iter(self.answered))]
-        task = asyncio.ensure_future(self._query(vm, session, pending_id, tool, arguments, actor_id=actor_id))
+        task = asyncio.ensure_future(
+            self._query(vm, session, pending_id, tool, arguments, actor_id=actor_id, requested_at=requested_at)
+        )
         self.queries.add(task)
         task.add_done_callback(self.queries.discard)
         return task
@@ -564,17 +635,25 @@ class Subagents:
         arguments: Mapping[str, Any],
         *,
         actor_id: str | None,
+        requested_at: str | None = None,
     ) -> None:
-        self.reading[session.id] += 1
+        waiting = waits(tool_name, arguments)
+        places = self._enter(session.id, waiting)
+        placed = False
         try:
-            if self.reading[session.id] > MAX_READS_PER_SESSION:
+            waited = await self._admit(session.id, places)
+            placed = places is not None and waited is not None
+            if waited is None:
                 self.line(f"query_refused tool={tool_name} session_id={session.id}")
-                outcome = failure("unavailable", "Too many reads of this session run at once. Try again later.")
+                outcome = failure("unavailable", BUSY_WAITING if waiting else BUSY)
             else:
                 checked: Mapping[str, Any] | None = None
                 try:
-                    reach, profile = await profile_check.read_profile(self.env.db, session.id, session.parent_id)
-                    call = QueryCall(self.env.context, session, tool_name, arguments, actor_id, reach, profile)
+                    reach, profile = await profile_check.read_profile(
+                        reader(self.env.db), session.id, session.parent_id
+                    )
+                    asked = _shortened(arguments, waited)
+                    call = QueryCall(self.env.context, session, tool_name, asked, actor_id, reach, profile)
                     refused = profile_check.read_refusal(reach, tool_name, arguments)
                     outcome = refused if refused is not None else await self.tools[tool_name](call)
                 except Exception as exc:
@@ -585,14 +664,86 @@ class Subagents:
                         self.line(f"query_arguments_refused tool={tool_name} session_id={session.id}")
                     else:
                         checked = arguments
-                await self._record(session, tool_name, checked, outcome, actor_id)
+                await self._recorded(session, tool_name, checked, outcome, actor_id)
             await self._answer(vm, pending_id, outcome.answer())
+            if requested_at is not None:
+                waited = arguments.get("wait_seconds", 0)
+                waited = waited if type(waited) is int else 0
+                watch_for(self.env).answered(self.env, session, kind=QUERY_KIND, ts=requested_at, waited=waited)
         except Exception as exc:
             self.line(f"query_unanswered tool={tool_name} error={type(exc).__name__}")
         finally:
-            self.reading[session.id] -= 1
-            if self.reading[session.id] <= 0:
-                del self.reading[session.id]
+            self._leave(session.id, places, placed)
+
+    def _enter(self, session_id: str, waiting: bool) -> asyncio.Semaphore | None:
+        """Count a read of the session under way: a waiting read (`waits`) against `MAX_WAITING_READS_PER_SESSION`
+        (None: it takes no place, HOT-52), any other read in `reading`; then the session's places it waits for."""
+        if waiting:
+            self.waiting[session_id] += 1
+            return None
+        self.reading[session_id] += 1
+        return self.places.setdefault(session_id, asyncio.Semaphore(MAX_READS_PER_SESSION))
+
+    async def _admit(self, session_id: str, places: asyncio.Semaphore | None) -> float | None:
+        """The seconds the read waited for its place, or None when it is refused: a waiting read (`places` None) is
+        refused at once beyond `MAX_WAITING_READS_PER_SESSION`, any other read waits for a place (`_place`)."""
+        if places is None:
+            return 0.0 if self.waiting[session_id] <= MAX_WAITING_READS_PER_SESSION else None
+        return await self._place(places)
+
+    def _leave(self, session_id: str, places: asyncio.Semaphore | None, placed: bool) -> None:
+        """The end of a read counted by `_enter`: its place given back (`placed`) and the counts of the session."""
+        if places is None:
+            self.waiting[session_id] -= 1
+            if self.waiting[session_id] <= 0:
+                del self.waiting[session_id]
+            return
+        if placed:
+            places.release()
+        self.reading[session_id] -= 1
+        if self.reading[session_id] <= 0:
+            # no read of the session holds or awaits a place any more
+            del self.reading[session_id]
+            self.places.pop(session_id, None)
+
+    @staticmethod
+    async def _place(places: asyncio.Semaphore) -> float | None:
+        """A place for one read: the seconds it waited for it, or None after `PLACE_WAIT_S` without one (HOT-51
+        stage 2: a read waits for a running read of its session to end instead of being refused at once)."""
+        if not places.locked():
+            await places.acquire()  # a free place: taken at once, no wait to deduct
+            return 0.0
+        began = asyncio.get_running_loop().time()
+        try:
+            await asyncio.wait_for(places.acquire(), PLACE_WAIT_S)
+        except TimeoutError:
+            return None
+        return asyncio.get_running_loop().time() - began
+
+    async def _recorded(
+        self,
+        session: LocalSession,
+        tool: str,
+        arguments: Mapping[str, Any] | None,
+        outcome: QueryOutcome,
+        actor_id: str | None,
+    ) -> None:
+        """`_record` of an answered read, waited for at most `RECORD_WAIT_S` (HOT-46): the read's audit takes the
+        device's outbox lock, which every writer holds until its commit, so under load it may queue behind them; then
+        the read is answered first and the audit is written when its turn comes (`records`, kept until it ended;
+        `query_audit_late`). A failed write is `query_audit_failed`; the read is answered all the same (HOT-40)."""
+        task = asyncio.ensure_future(self._record(session, tool, arguments, outcome, actor_id))
+        self.records.add(task)
+        task.add_done_callback(functools.partial(self._record_done, tool))
+        await asyncio.wait({task}, timeout=RECORD_WAIT_S)
+        if not task.done():
+            self.line(f"query_audit_late tool={tool} session_id={session.id}")
+
+    def _record_done(self, tool: str, task: asyncio.Task[None]) -> None:
+        self.records.discard(task)
+        error = None if task.cancelled() else task.exception()
+        if error is not None:
+            self.line(f"query_audit_failed tool={tool} error={type(error).__name__}")
 
     async def _record(
         self,
@@ -608,7 +759,9 @@ class Subagents:
         The event's `ref` is the read target (04-crypto.md section 4.3: the hub refuses an empty one), the audited
         target ID - a UUID, as the header contract requires: the tools name checked IDs or scope IDs, else the session.
         The audit detail also names the workgroup read (`read_wg_id`, null on the organization level) and the
-        instructing human (`triggered_by`, null when unknown; ADR-089 section 4).
+        instructing human (`triggered_by`, null when unknown; ADR-089 section 4). Written on the read lane
+        (`SessionEnv.read_transaction`, HOT-40): a read never waits for a connection of the writers; when the write
+        fails the read is answered all the same (`query_audit_failed`).
         """
         at = self.env.at()
         target = outcome.target_id or session.id
@@ -625,7 +778,7 @@ class Subagents:
                 "triggered_by": actor_id,
             },
         }
-        async with self.env.transaction() as conn:
+        async with self.env.read_transaction() as conn:
             if arguments is not None:
                 read = {"tool": tool, "arguments": dict(arguments), "result_count": outcome.result_count}
                 await session_event(conn, self.env.outbox, session, kind="platform.read", body=read, ts=at, ref=target)

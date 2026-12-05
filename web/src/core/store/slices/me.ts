@@ -1,7 +1,7 @@
 // Slice `me`: the signed-in user (`GET /v1/me`), the session's certificate metadata and the unlocked identity. The
 // identity's private keys stay inside the `Identity` object (non-extractable `CryptoKey`s) and only in memory.
 import type { Identity } from '../../crypto/keys';
-import type { Slice, Store } from '../store';
+import type { Slice, Store, StoreState } from '../store';
 
 export interface SessionMeta {
   readonly keyId: string;
@@ -27,6 +27,9 @@ export const slice: Slice<'me'> = {
   name: 'me',
   initial: () => ({ userId: null, profile: null, session: null, identity: null }),
 };
+
+/** True while no user is signed in; hides the navigation entries of signed-in users (Orchestrator, Subscriptions). */
+export const signedOut = (state: StoreState): boolean => state.me.userId === null;
 
 export function setSession(store: Store, userId: string, session: SessionMeta): void {
   store.update('me', (me) => ({ ...me, userId, session }));

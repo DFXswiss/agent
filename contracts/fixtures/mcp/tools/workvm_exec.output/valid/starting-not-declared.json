@@ -1,0 +1,13 @@
+{
+  "workvm_id": "wvm-0123abcd",
+  "state": "starting",
+  "started_at": "2026-11-23T10:00:00.000Z",
+  "queue_position": null,
+  "message": "The work VM is still starting (a cold start can take several minutes); nothing was run yet. Call the tool again in a minute, or follow the start with workvm_status.",
+  "resources": {
+    "declared": null,
+    "size": "standard",
+    "reason": "not_declared",
+    "message": "No resource declaration - standard 4 CPU / 8 GiB."
+  }
+}

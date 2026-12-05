@@ -5,7 +5,9 @@ The owner asks for a VNC connection to the screen of a sandbox that waits for a 
 - `{kind: "login", id}` - the check for humans of the `claude.login` request `id` (offered by its `HumanCheck` while
   it waits, `agent_runner.vnc.screens`);
 - `{kind: "session", id}` - the platform browser of the session `id`, whose task owner is the requester (the browser
-  VM of ADR-085, while it is open).
+  VM of ADR-085, while it is open);
+- `{kind: "mac", id}` - the dedicated Mac the session `id` works on, whose task owner is the requester (ADR-325
+  section 4, `agent_runner.mac.screen.mac_offer`, while it is assigned).
 
 Only the owner's **own identity** opens a screen: a request of the owner's agent is answered `failed` `forbidden`
 (`runner.vnc refused reason=agent`), so an agent never takes over a check that is meant for a person (E-39); the hub
@@ -33,6 +35,7 @@ from typing import Any
 from websockets.exceptions import ConnectionClosed, WebSocketException
 
 from agent_runner.crypto.encoding import b64u_encode
+from agent_runner.mac.screen import mac_offer
 from agent_runner.requests.service import Flow
 from agent_runner.sessions import records
 from agent_runner.sync.ws import websocket_connect
@@ -42,7 +45,7 @@ from agent_runner.vnc.tunnel import DEVICE, Connect, SocketClosed, Tunnel, Tunne
 from agent_runner.workvm.browser_live import spawn_process
 from agent_runner.workvm.service import browsers_for
 
-KINDS = ("login", "session")
+KINDS = ("login", "session", "mac")
 UUID_RE = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$")
 TARGET = "/v1/device/vnc/{request}"
 PAIRED = '{"type":"paired"}'
@@ -148,7 +151,7 @@ async def _paired(socket: WsSocket) -> bool:
         return False
 
 
-async def _first(*futures: asyncio.Future[Any], timeout: float) -> set[asyncio.Future[Any]]:
+async def first_done(*futures: asyncio.Future[Any], timeout: float) -> set[asyncio.Future[Any]]:
     done, _ = await asyncio.wait(futures, timeout=max(timeout, 0.0), return_when=asyncio.FIRST_COMPLETED)
     return done
 
@@ -164,7 +167,7 @@ async def serve(flow: Flow, offer: Offer, key: bytes, opts: VncOptions) -> str:
             socket = WsSocket(raw)
             paired = asyncio.ensure_future(_paired(socket))
             try:
-                done = await _first(paired, ended, timeout=min(opts.pair_wait, flow.remaining() - MARGIN_SECONDS))
+                done = await first_done(paired, ended, timeout=min(opts.pair_wait, flow.remaining() - MARGIN_SECONDS))
             finally:
                 paired.cancel()
             if ended in done:
@@ -190,7 +193,7 @@ async def _join(
     _line(flow, "vnc_connected")
     spliced = asyncio.ensure_future(splice(local.reader, local.writer, socket, tunnel, idle=idle))
     try:
-        done = await _first(spliced, ended, timeout=flow.remaining() - MARGIN_SECONDS)
+        done = await first_done(spliced, ended, timeout=flow.remaining() - MARGIN_SECONDS)
         if spliced in done:
             return CLOSED.get(spliced.result(), "closed")
         return "ended" if ended in done else "timeout"
@@ -215,6 +218,9 @@ async def vnc_open(flow: Flow) -> None:
     watch: Watch | None = None
     if kind == "login":
         offer = screens_for(flow.context).find(kind, target_id, flow.user)
+    elif kind == "mac":
+        made = await mac_offer(flow, target_id, opts.check)
+        offer, watch = (None, None) if made is None else made
     else:
         made = await session_offer(flow, target_id, opts)
         offer, watch = (None, None) if made is None else made

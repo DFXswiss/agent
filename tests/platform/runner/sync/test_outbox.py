@@ -6,6 +6,7 @@ from __future__ import annotations
 import asyncio
 import json
 import random
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
@@ -146,11 +147,55 @@ def test_enqueue_refusals(harness: Harness) -> None:
                         await outbox.enqueue(conn, key, "event", draft(id="not-a-uuid"))
                     with pytest.raises(CryptoError, match="size_exceeded"):
                         await outbox.enqueue(conn, key, "event", draft(body={"text": "x" * (256 * 1024)}))
-                    with pytest.raises(CryptoError, match="size_exceeded"):
-                        await outbox.enqueue(
-                            conn, key, "event", draft(kind="session.terminal", body={"text": "x" * (64 * 1024)})
-                        )
                     assert await outbox.last_origin_seq(conn) == 0
+
+    run(body)
+
+
+def recording(**overrides: Any) -> dict[str, Any]:
+    """An event item of the terminal recording an older runner wrote (E-46)."""
+    frames = {"offset_ms_start": 0, "frames": [[0, "o", "secret on screen"]], "cols": 80, "rows": 24}
+    return draft(kind="session.terminal", body=frames, **overrides)
+
+
+def test_purge_recordings_deletes_what_the_hub_never_received_and_keeps_the_numbering(harness: Harness) -> None:
+    """E-46: before the first push the recording items above the hub's position go; the later items close the gap
+    (gapless numbering); items the hub may hold and other kinds stay; queued items of a scope go too."""
+
+    async def body() -> None:
+        async with harness.env() as env:
+            key = env.sync.storage_key
+            items = [draft(), recording(), recording(), draft(), recording(), draft(), recording()]
+            for item in items:
+                await env.enqueue("event", item)
+            await env.enqueue("metrics", {"samples": []})
+            async with env.pool.connection() as conn, conn.transaction():
+                assert await outbox.purge_recordings(conn, key, 0) == 0  # the hub's position is not known yet
+                await outbox.set_state(conn, outbox.PUSHED, "1")
+            # a queue of a scope that waits for a key: its recording item goes, the rest of the queue stays
+            waiting = uuid()
+            async with env.pool.connection() as conn, conn.transaction():
+                await outbox.enqueue(conn, key, "event", draft(wg=waiting))
+                last = await outbox.last_origin_seq(conn)
+                await outbox.hold(conn, key, last)
+                assert await outbox.enqueue(conn, key, "event", recording(wg=waiting)) == 0
+                assert await outbox.enqueue(conn, key, "event", draft(wg=waiting)) == 0
+            async with env.pool.connection() as conn, conn.transaction():
+                # the hub holds item 2 already (its answer was lost): 2 stays, 3, 5 and 7 go
+                assert await outbox.purge_recordings(conn, key, 2) == 4
+                assert await outbox.purge_recordings(conn, key, 2) == 0  # nothing left
+            async with env.pool.connection() as conn:
+                stored = await outbox.load_batch(conn, key, 0, 100)
+                cur = await conn.execute("SELECT count(*) FROM runner.outbox_held")
+                held = await cur.fetchone()
+            assert [item.origin_seq for item in stored] == [1, 2, 3, 4, 5]
+            kinds = [item.body["header"]["kind"] if item.item_kind == "event" else item.item_kind for item in stored]
+            assert kinds == ["session.output", "session.terminal", "session.output", "session.output", "metrics"]
+            assert [item.body for item in stored[2:4]] == [items[3], items[5]]
+            assert held == (2,)
+            async with env.pool.connection() as conn:
+                drafts = [found async for found in outbox.event_drafts(conn, key, datetime(2000, 1, 1, tzinfo=UTC))]
+            assert sum(1 for found in drafts if found["header"]["kind"] == "session.terminal") == 1  # item 2 only
 
     run(body)
 

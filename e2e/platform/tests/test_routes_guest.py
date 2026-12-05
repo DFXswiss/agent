@@ -149,7 +149,7 @@ def session_handler(extra: Callable[[str, list[str]], Result | None]) -> Callabl
     return handler
 
 
-def test_session_vm_and_cast(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_session_vm_and_clock(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     def extra(_vm: str, argv: list[str]) -> Result | None:
         if argv[:2] == ["id", "-u"]:
             return ok("20001\n")
@@ -157,8 +157,6 @@ def test_session_vm_and_cast(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) ->
             return ok("ActiveState=active\nMainPID=4242\nnoise\n")
         if argv[:2] == ["cat", "/proc/4242/cmdline"]:
             return ok("/opt/claude/claude\0--resume\0abc\0")
-        if argv[0] == "cat":
-            return ok('{"version": 2}\n[0.1, "o", "x"]\n')
         if argv[0] == "date":
             return ok("1000.250000000\n")
         return None
@@ -175,7 +173,6 @@ def test_session_vm_and_cast(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) ->
             "command": ["/opt/claude/claude", "--resume", "abc"],
         },
     )
-    assert call(ctx, "GET", f"/sessions/{SESSION}/cast")[1] == {"vm": VM1, "cast": '{"version": 2}\n[0.1, "o", "x"]\n'}
     assert call(ctx, "GET", "/sessions/nope/vm")[0] == 404
     ticks = iter([1000.0, 1000.4, 1000.4, 1000.5, 1000.5, 1001.0, 1001.0, 1001.2, 1001.2, 1001.4])
     monkeypatch.setattr(sessions_vm, "CLOCK", lambda: next(ticks))

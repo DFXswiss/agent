@@ -89,12 +89,23 @@ def test_a_credential_that_arrived_while_the_start_ran_continues_at_once(desk: D
     assert desk.task(task)["state"] == "starting"
 
 
-def test_an_older_credential_waits_for_the_next_write(desk: Desk) -> None:
-    """A credential stored before the session started is the one the device could not use: no loop."""
+def test_an_older_credential_gets_the_platforms_own_attempt(desk: Desk) -> None:
+    """A credential stored before the session started is the one the device could not use - a lost or unreadable
+    model sign-in, the platform's own failure (HOT-51, ADR-371): not the attempt of ADR-079 (that one follows the
+    owner's next write), but the platform's automatic next attempt, within its limit (no loop)."""
     _credential(desk, desk.scene.writer.id, "claude_subscription", desk.hub.clock())
     desk.hub.clock.advance(1)
-    task, _first = _failed(desk)
-    assert len(mains(desk, task)) == 1
+    task, first = desk.started()
+    desk.walk(first, "vm_assigning")
+    desk.hub.clock.advance(1)
+    desk.transition(first, "failed", REASON)
+    assert (desk.task(task)["state"], desk.task(task)["state_reason"]) == ("scheduling", "recovering")
+    assert desk.rows(
+        "SELECT recovery_cause, (SELECT t.reason FROM hub.session_transition t WHERE t.session_id = s.id AND t.seq = 1)"
+        " FROM hub.session s WHERE s.task_id = %s AND s.recovery_of = %s",
+        task,
+        first,
+    ) == [(REASON, "platform_recovery")]
 
 
 def test_a_failure_without_pending_prompts_or_a_closed_task_starts_nothing(desk: Desk) -> None:

@@ -39,7 +39,9 @@ the 34 paths that differed; the following commit "Unify the two repositories …
    `if: github.repository == 'DFXswiss/agent-core'`, so they never run here; deleting them was the alternative, but a
    guard keeps the legacy files readable and is undone by removing two lines. The legacy check allows exactly these
    two lines. The `platform-*.yml` workflows
-   are left as they are: GitHub CI is not part of the binding gates (owner's decision of 2026-11-23).
+   are left as they are: GitHub CI is not part of the binding gates (owner's decision of 2026-11-23). (Since
+   2026-12-01 the guard of `auto-release-pr.yaml` is `if: github.repository == 'DFXswiss/agent'`, so release pull
+   requests open here again; the legacy check allows these two lines for that file, ADR-061.)
 9. **Copy checks.** Gone: `tests/platform/contracts/test_contracts_copy.py`, `scripts/sync-contracts.sh`, the
    `sync-contracts` target and the sibling comparison of `docs/platform/` in `test_docs.py` (paths named in the
    shared documents must now exist in this tree). The runner's crypto copy stays a copy and gains a test against the

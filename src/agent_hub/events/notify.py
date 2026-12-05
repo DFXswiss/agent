@@ -11,8 +11,8 @@ the event with `agent_hub.events.read`. `parse` checks a payload and returns it 
 
 **Announcement.** After the caller's commit, `announce(stored)` handles every newly stored (not replayed) event:
 
-- the browser frame `event {scope_id, scope_seq, event}` (for a watched kind its own frame, `terminal` or
-  `browser_action`, `agent_hub.events.watched`) to the org's browsers through `agent_hub.stream.publish` (the stream
+- the browser frame `event {scope_id, scope_seq, event}` (for a watched kind its own frame, `browser_action`,
+  `agent_hub.events.watched`) to the org's browsers through `agent_hub.stream.publish` (the stream
   filters by the scopes and watched sessions of each browser, HUB-07);
 - the device hint `events {scope_id, scope_seq}` to every active device that reads the scope, except the author
   (not for a watched kind, which device pulls never return);

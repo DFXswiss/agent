@@ -19,11 +19,10 @@
 // under way.
 import { b64uDecode } from '../encoding/b64u';
 import { parseTime } from '../encoding/time';
-import { HubError } from '../net/signedFetch';
+import { HubError, type SignedClient } from '../net/signedFetch';
 import { SYSTEM_TIMERS, type StoredEvent, type Timers } from '../net/sse';
 import { isRecord } from '../registry';
 import type { EventEntry } from '../store/slices/events';
-import type { TerminalContext } from '../terminal/watch';
 import { ACTION_KIND, type ActionImage, type BrowserAction, parseBrowserAction } from './shape';
 
 /** Events per page (one event is up to about 140 KiB, mostly its picture). */
@@ -41,9 +40,9 @@ export interface RecordTarget {
 
 /** What the record needs of the signed-in browser (`AppSession.browser`; tests pass doubles). */
 export interface RecordContext {
-  readonly client: TerminalContext['client'];
-  /** Reads events of a scope with the event reader, without storing them. */
-  readonly read: TerminalContext['read'];
+  readonly client: Pick<SignedClient, 'request'>;
+  /** Reads events of a scope of `org` with the event reader, without storing them. */
+  readonly read: (org: string, scopeId: string, items: readonly StoredEvent[]) => Promise<EventEntry[]>;
   readonly timers?: Timers;
 }
 

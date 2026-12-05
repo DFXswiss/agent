@@ -35,7 +35,6 @@ BROWSER_FRAMES = frozenset(
     {
         "hello",
         "event",
-        "terminal",
         "browser_action",
         "browser_live",
         "task",

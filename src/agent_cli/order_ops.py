@@ -1,7 +1,6 @@
-"""The order operations: one table for every front end.
+"""The order operations: one table for the command line.
 
-The command line and the local dashboard call :func:`run`; no front end holds
-a rule about orders.
+The command line calls :func:`run`; it holds no rule about orders.
 """
 
 from __future__ import annotations
@@ -68,7 +67,6 @@ class Operation:
     identity: bool = False
     json_flag: bool = False
     json_root: str = ""
-    cli_only: str = ""
 
 
 REASON_BOUND = 500
@@ -826,7 +824,6 @@ OPERATIONS: tuple[Operation, ...] = (
         (_AFTER, _NOTIFY, Param("timeout", "--timeout", "SECONDS", kind="int")),
         fields=("cursor", "events"),
         nested=(("events", _EVENT_KEYS),),
-        cli_only="blocking poll of the events operation; a dashboard polls events",
     ),
     Operation(
         "ack",
@@ -955,28 +952,3 @@ def run(
             raise OrderError("device is not paired")
         kwargs["by"] = login.casefold()
     return operation.func(store, home, **kwargs)
-
-
-def view_operations() -> dict[str, Any]:
-    return {
-        operation.name: {
-            "mode": operation.mode,
-            "method": "GET" if operation.mode == "read" else "POST",
-            "path": f"/api/orders/{operation.name}",
-            "params": [
-                {
-                    "name": param.name,
-                    "flag": param.flag,
-                    "kind": param.kind,
-                    "required": param.required,
-                }
-                for param in operation.params
-            ],
-            "fields": list(operation.fields),
-            "nested": {
-                path: list(keys) for path, keys in operation.nested
-            },
-        }
-        for operation in OPERATIONS
-        if not operation.cli_only
-    }

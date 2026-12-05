@@ -72,7 +72,7 @@ interface Overview {
     device_id: string;
     online: boolean;
     capacity_low: boolean;
-    capacity: { vm_slots_total: number; vm_slots_free: number };
+    capacity: { vm_slots_total: number; vm_slots_free: number; pool_ready: number };
     latest: Sample | null;
   }[];
   readonly vms: readonly {
@@ -235,7 +235,7 @@ test('@E2E-17 @R-7.1 @R-7.2 @R-7.3 @R-7.4 @R-7.5 @R-7.6 @R-7.7 @R-13.4 @R-15.3 @
     );
     await agrees(deviceItem, 'monitoring.device.capacity', async () => {
       const item = await deviceOf();
-      return `${item.latest!.free_vm_slots ?? item.capacity.vm_slots_free} of ${item.capacity.vm_slots_total} VM slots`;
+      return `memory free, ${item.capacity.pool_ready} warm VMs`; // no VM slots (ADR-364)
     });
     await expect(deviceItem.getByTestId('monitoring.device.cpu')).toContainText(/\d\.\d{2} cores/);
     await expect(deviceItem.getByTestId('monitoring.device.network')).not.toContainText('–');

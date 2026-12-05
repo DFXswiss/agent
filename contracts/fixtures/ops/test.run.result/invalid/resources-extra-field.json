@@ -1,0 +1,18 @@
+{
+  "run_id": "tr-0123456789ab",
+  "state": "passed",
+  "exit_code": 0,
+  "duration_ms": 4200,
+  "ready_ms": 1900,
+  "summary": null,
+  "log": null,
+  "tail": "",
+  "reason": null,
+  "resources": {
+    "declared": null,
+    "size": "standard",
+    "reason": "not_declared",
+    "message": "No resource declaration - standard 4 CPU / 8 GiB.",
+    "gpus": 1
+  }
+}

@@ -7,13 +7,17 @@ Pure functions on plaintext, deterministic, no network and no `git`:
 - `branch_name` / `branch_valid`: `git check-ref-format --branch` without git (no `..`, `@{`, `//`, `/.`, control
   characters, space or `~^:?*[\\`; no leading `-`, `/`, `.`; no trailing `/`, `.`, `.lock`; no component ending in
   `.lock`; not `@` or `HEAD`; at most 200 characters), after removing a leading `refs/heads/`;
-- `ref_valid`: a branch or tag name by the branch rules, or a commit SHA of 7-40 lower-case hex digits;
+- `ref_valid`: a branch or tag name by the branch rules, or a commit SHA of 7-64 lower-case hex digits (an
+  abbreviation of 7 or more digits, or a full object ID of a SHA-1 (40) or a SHA-256 (64) repository; `FULL_SHA_RE`
+  accepts only those two full forms, and a SHA of 40 or 64 digits is taken as a full ID as given: a 40-digit
+  abbreviation of a SHA-256 ID is not resolved);
 - `path_valid`: repository-relative paths (no empty, `.`, `..` or `.git` segment - the latter case-insensitively -,
   no control character or backslash, at most 4096 characters);
 - `protected`: fnmatch-style match of a normalised branch against the workgroup's patterns (`*` matches any
   characters except `/`, everything else literally);
 - `title_valid`: the single-line title of `task.set_title` (1-120 characters, no C0 or C1 control character - NEL
   is a line break -, no line or paragraph separator);
+- `result_valid`: the one sentence of result of `task.complete` (HOT-53; the same rule, 1-280 characters);
 - `QUESTION_LIMITS`: the question of `human.question` / `human.approval` (1-4000 characters, KOR-39);
 - `find_secret`: the first deterministic secret pattern found in a text (`secret_detected` of `github.commit`; the
   scan itself runs on the snapshot of RUN-10).
@@ -27,8 +31,8 @@ import re
 from collections.abc import Iterable
 
 REPO_RE = re.compile(r"^[A-Za-z0-9-]{1,39}/[A-Za-z0-9._-]{1,100}$")
-SHA_RE = re.compile(r"^[0-9a-f]{7,40}$")
-FULL_SHA_RE = re.compile(r"^[0-9a-f]{40}$")
+SHA_RE = re.compile(r"^[0-9a-f]{7,64}$")
+FULL_SHA_RE = re.compile(r"^(?:[0-9a-f]{40}|[0-9a-f]{64})$")
 HEADS = "refs/heads/"
 BRANCH_MAX = 200
 BRANCH_FORBIDDEN_RE = re.compile(r"[\x00-\x1f\x7f ~^:?*\[\\]")
@@ -42,6 +46,7 @@ PATH_FORBIDDEN_RE = re.compile(r"[\x00-\x1f\x7f\\]")
 PATH_FORBIDDEN_SEGMENTS = ("", ".", "..")
 PATH_FORBIDDEN_SEGMENTS_CASEFOLD = (".git",)
 TITLE_RE = re.compile("^[^\\x00-\\x1f\\x7f-\\x9f\\u2028\\u2029]{1,120}$")
+RESULT_RE = re.compile("^[^\\x00-\\x1f\\x7f-\\x9f\\u2028\\u2029]{1,280}$")
 DEFAULT_PROTECTED: tuple[str, ...] = ()
 """No platform-side default (ADR-079 section 3, A17): GitHub's own branch protection applies; a workgroup may set
 its own list."""
@@ -112,6 +117,10 @@ def protected(branch: str, patterns: Iterable[str]) -> bool:
 
 def title_valid(value: object) -> bool:
     return isinstance(value, str) and TITLE_RE.fullmatch(value) is not None
+
+
+def result_valid(value: object) -> bool:
+    return isinstance(value, str) and RESULT_RE.fullmatch(value) is not None
 
 
 def find_secret(text: str) -> str | None:

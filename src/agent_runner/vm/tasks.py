@@ -2,13 +2,20 @@
 
 | Task | Loop |
 |---|---|
-| `vm-pool` | startup reconciliation (once), then refill and golden switch (ADR-093) after every assignment and 60 s |
+| `vm-pool` | reconciliation (once), on-demand pass, refill, golden switch and clean-up, test VMs, replace, rebuild |
 | `vm-idle` | health probe of the running VMs every 5 s, idle stop every 60 s (after the reconciliation) |
+
+`vm-pool` runs its steps after every assignment and every 60 s; the clean-up (`vm.golden_cleanup`) at most every 10 min.
+Its last steps delete the VMs of finished test tasks (ADR-112), carry out the operators' `agent-runner vm replace`
+requests and make the fresh VM of every workgroup VM whose instance was found missing (HOT-38).
 
 Both tasks share one `VmManager` per daemon context: `manager_for(context)` builds it on first use from the
 configuration (`limactl` from `PATH`, the daemon's store pool, `$AGENT_RUNNER_HOME/vm/` for the tokens) and keeps it
 on the context, so the session start (RUN-04) calls `manager_for(context).ensure_vm(...)` on the same instance; the
-manager gets the retire hooks of `vm.extensions` bound to the context (KOR-33).
+manager gets the retire hooks of `vm.extensions` bound to the context (KOR-33). On an own device (identity kind `org`)
+it gets `vm.on_demand`: no golden and no pool VM until a VM session needs one; the first step of `vm-pool` removes the
+pool VMs and goldens of such a device that nobody asked for, and a missing golden starts `agent-runner image build`
+in the background (`start_build`).
 Every VM state change becomes an outbox item `vm_state` (RUN-02 `runtime(context).enqueue`, then the pusher is
 woken) and brings the next heartbeat forward (`WsClient.beat_soon`: the capacity, e.g. `pool_ready`, changed); a
 device that is not enrolled has no outbox, its `vm_state` items are written as fact lines to the log. Once the daemon
@@ -21,17 +28,22 @@ from __future__ import annotations
 import functools
 import json
 import os
+import subprocess
+from collections.abc import Awaitable, Callable
 from typing import Any, cast
 
-from agent_runner import registry
+from agent_runner import admission, registry
 from agent_runner.errors import RunnerError
+from agent_runner.failplace import PassAlarm, guarded
+from agent_runner.host import cli_program
 from agent_runner.metrics.device import lima_home
 from agent_runner.registry import TaskSpec
 from agent_runner.sync.runtime import runtime
-from agent_runner.vm import lima
-from agent_runner.vm.capacity import NO_USAGE, Usage, disk_free_mib, physical_memory_mib
+from agent_runner.vm import lima, records, room
+from agent_runner.vm.capacity import NO_USAGE, Usage, disk_free_mib, measured_used_mib, physical_memory_mib
 from agent_runner.vm.extensions import Retire, retire_hooks
 from agent_runner.vm.lifecycle import VmManager
+from agent_runner.vm.on_demand import OnDemand
 from agent_runner.vm.pool import VmEnv, VmSettings
 from agent_runner.vm.records import TokenStore
 
@@ -62,6 +74,19 @@ def usage_of(context: Any, providers: list[Any]) -> Any:
     return other_usage
 
 
+def reclaim_of(context: Any, providers: list[Any]) -> Any:
+    """Ask the other areas' `RECLAIM` in turn to give back `need_mib` for a workgroup VM (ADR-059 addendum 4)."""
+
+    async def reclaim(need_mib: int) -> int:
+        released = 0
+        for give in providers:
+            if released < need_mib:
+                released += int(await give(context, need_mib - released))
+        return released
+
+    return reclaim
+
+
 def build_manager(context: Any) -> VmManager:
     config = context.config
     log = functools.partial(_line, context)
@@ -90,10 +115,38 @@ def build_manager(context: Any) -> VmManager:
         clock=context.host.clock,
         stopping=context.stopping.is_set,
         other_usage=usage_of(context, registry.capacity_usages()),
+        reclaim=reclaim_of(context, registry.capacity_reclaimers()),
+        admission=admission.of(context),
         cpus=os.cpu_count,
         disk_free_mib=functools.partial(disk_free_mib, home),
+        measured_used_mib=measured_used_mib,
+        golden_records=config.home / "golden",
     )
-    return VmManager(env, retire=Retire(context, retire_hooks(), log))
+    env.session_room = room.checker(
+        env,
+        load_max=config.vm_load_max_percent / 100,
+        tasks_of=lambda row: records.session_tasks(env.db, row.id),
+        disk_min_mib=config.vm_disk_free_min_mib,
+    )
+    manager = VmManager(env, retire=Retire(context, retire_hooks(), log))
+    identity = getattr(context, "identity", None)
+    if getattr(getattr(identity, "device", None), "kind", None) == "org":
+        # an own device: no golden and no pool VM until a VM session needs one (`vm.on_demand`, HOT-50 rule)
+        manager.on_demand = OnDemand(env, config.home, build=functools.partial(start_build, context))
+    return manager
+
+
+def start_build(context: Any) -> subprocess.Popen[bytes]:
+    """`agent-runner image build` of this installation in the background, with the daemon's settings; its output goes
+    to the image log (`<home>/log/image.log`, written by the command itself)."""
+    return subprocess.Popen(
+        [*cli_program(), "image", "build", "--json"],
+        env=dict(context.host.env),
+        stdin=subprocess.DEVNULL,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+        start_new_session=True,
+    )
 
 
 def manager_for(context: Any) -> VmManager:
@@ -106,15 +159,41 @@ def manager_for(context: Any) -> VmManager:
     return cast(VmManager, manager)
 
 
+ALARM_KEY = "_vm_pass_alarm"
+
+
+def _pass(context: Any) -> Callable[[str, Awaitable[object]], Awaitable[bool]]:
+    """Runs one pass guarded (`failplace.guarded`, HOT-59): a failure is logged with its place, the round goes on and
+    the pass's alarm is raised once (`runner.alert pass_failing area=vm`, one `PassAlarm` per daemon context)."""
+
+    def line(text: str) -> None:
+        context.log.write(text + "\n")
+        context.log.flush()
+
+    alarm = cast(PassAlarm, vars(context).setdefault(ALARM_KEY, PassAlarm(line, "vm")))
+
+    def run(name: str, work: Awaitable[object]) -> Awaitable[bool]:
+        return guarded(line, "vm", name, work, alarm=alarm)
+
+    return run
+
+
 async def run_pool(context: Any) -> None:
     manager = manager_for(context)
     # Once per daemon: after a restart of this task other VM work may be in flight, which a second
     # reconciliation would mistake for crash leftovers.
     if not manager.reconciled:
         await manager.reconcile()
+    guard = _pass(context)
     while not context.stopping.is_set():
-        await manager.refill()
-        await manager.golden_switch.run_pass()
+        if manager.on_demand is not None:
+            await guard("on_demand_clean", manager.on_demand.clean_pass())
+        await guard("refill", manager.refill())
+        await guard("golden_switch", manager.golden_switch.run_pass())
+        await guard("golden_cleanup", manager.golden_cleanup.run_pass())
+        await guard("dedicated_pass", manager.dedicated_pass())
+        await guard("replace_pass", manager.replace_pass())
+        await guard("rebuild_pass", manager.rebuild_pass())
         await manager.wait_refill(POOL_INTERVAL_S)
 
 
@@ -123,11 +202,12 @@ async def run_idle(context: Any) -> None:
     await manager.wait_reconciled()
     sleep, clock = context.host.sleep, context.host.clock
     last_idle = clock()
+    guard = _pass(context)
     while not context.stopping.is_set():
-        await manager.health_pass()
+        await guard("health_pass", manager.health_pass())
         if clock() - last_idle >= IDLE_INTERVAL_S:
             last_idle = clock()
-            await manager.idle_pass()
+            await guard("idle_pass", manager.idle_pass())
         await sleep(HEALTH_INTERVAL_S)
 
 

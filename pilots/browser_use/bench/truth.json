@@ -1,0 +1,31 @@
+{
+  "multipage": {
+    "total_quotes": 100,
+    "einstein_quotes": 10,
+    "einstein_pages": [
+      1,
+      2,
+      3,
+      4,
+      5,
+      6,
+      9
+    ]
+  },
+  "table": {
+    "london_count": 12,
+    "top_name": "Angelica Ramos",
+    "top_salary": "$1,200,000"
+  },
+  "download": {
+    "font_count": 6,
+    "font_names": [
+      "collection",
+      "otf",
+      "sfnt",
+      "ttf",
+      "woff",
+      "woff2"
+    ]
+  }
+}

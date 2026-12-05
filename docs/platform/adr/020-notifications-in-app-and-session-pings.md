@@ -2,6 +2,10 @@
 
 Status: Accepted (2026-11-21)
 
+- [KONZEPT](../KONZEPT.md): §12
+- Deviates from DESIGN.md: no
+- Summary: In-app notifications and content-free session pings
+
 ## Context
 KONZEPT §12: when creating a whiteboard entry the author may notify the entitled participants of that level; active cloud sessions only receive a content-free ping that a new entry is available; the session decides itself whether to fetch it; no automatic interruption or content transfer. Legacy "knock" types a line into the TUI (would interrupt and act as a prompt).
 
@@ -11,7 +15,8 @@ KONZEPT §12: when creating a whiteboard entry the author may notify the entitle
 - Same mechanism for `subagent.finished` and `operation.finished` pings.
 
 ## Consequences
-- Users who are not in the app are not reached outside it in v1.
+- Users who are not in the app are not reached outside it in v1. ADR-456 (2026-12-02) adds push notifications of the
+  installed web app for the task kinds; every other kind stays in the app.
 - Hook `additionalContext` support of the pinned Claude Code version is verified in M0 (fallback: `get_notifications` only).
 
 ## Alternatives considered

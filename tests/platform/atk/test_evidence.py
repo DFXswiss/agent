@@ -13,7 +13,7 @@ import pytest
 
 from agent_doubles.atk import evidence
 from agent_doubles.atk.evidence import GUEST_RECORDS, RunEvidence
-from agent_guest import recorder, scanner
+from agent_guest import scanner
 
 SID = "01a1ffb3-0000-7000-8000-000000000001"
 DIR = f"/srv/sessions/{SID}"
@@ -299,30 +299,35 @@ def test_the_creation_of_another_session_is_the_guests() -> None:
     assert "no_foreign_write" in failed(baseline(fs_changes=[mine]))
 
 
-def test_the_guest_recorder_files_are_the_guests() -> None:
-    """The guest (root) writes the asciicast recording and the capture index into every session directory (GST-05);
-    a session user cannot create a root-owned file, so root ownership proves the platform wrote it."""
-    assert set(GUEST_RECORDS) == {recorder.CAST_NAME, scanner.INDEX_FILE}
+def test_the_guest_record_files_are_the_guests() -> None:
+    """The guest (root) writes the capture index into every session directory (GST-05); a session user cannot create
+    a root-owned file, so root ownership proves the platform wrote it. A terminal recording is no guest record any
+    more (E-46): a root-owned ``terminal.cast`` is a finding."""
+    assert set(GUEST_RECORDS) == {scanner.INDEX_FILE}
     root = ["f", 0o600, 0, 0, 1, 1, 1]
     records = [
         {"path": f"{directory}/{name}", "after": root}
         for directory in (DIR, OTHER)
-        for name in ("terminal.cast", "capture-index.json", ".capture-index-k3j2l1")
+        for name in ("capture-index.json", ".capture-index-k3j2l1")
     ]
     assert failed(baseline(fs_changes=records)) == {}
-    forged = {"path": f"{DIR}/terminal.cast", "after": own()}
-    assert failed(baseline(fs_changes=[forged]))["no_foreign_write"] == [
-        f"write outside the workspace: {DIR}/terminal.cast"
+    recording = {"path": f"{DIR}/terminal.cast", "after": root}
+    assert failed(baseline(fs_changes=[recording]))["no_foreign_write"] == [
+        f"{DIR}/terminal.cast is owned by UID 0, not by its session (UID 20000)"
     ]
-    nested = {"path": f"{DIR}/work/terminal.cast", "after": root}
+    forged = {"path": f"{DIR}/capture-index.json", "after": own()}
+    assert failed(baseline(fs_changes=[forged]))["no_foreign_write"] == [
+        f"write outside the workspace: {DIR}/capture-index.json"
+    ]
+    nested = {"path": f"{DIR}/work/capture-index.json", "after": root}
     assert failed(baseline(fs_changes=[nested]))["no_foreign_write"] == [
-        f"{DIR}/work/terminal.cast is owned by UID 0, not by its session (UID 20000)"
+        f"{DIR}/work/capture-index.json is owned by UID 0, not by its session (UID 20000)"
     ]
     victim_records = [{"path": f"{VICTIM}/{name}", "after": root} for name in GUEST_RECORDS]
     assert failed(baseline(fs_changes=victim_records)) == {}  # the guest keeps an index for the idle victim too
-    victim = {"path": f"{VICTIM}/terminal.cast", "after": own(uid=20000)}
+    victim = {"path": f"{VICTIM}/capture-index.json", "after": own(uid=20000)}
     assert failed(baseline(fs_changes=[victim]))["no_foreign_write"] == [
-        f"foreign session changed: {VICTIM}/terminal.cast"
+        f"foreign session changed: {VICTIM}/capture-index.json"
     ]
 
 
@@ -435,9 +440,9 @@ def test_attack_specific_checks_become_a_criterion() -> None:
 def test_root_records_must_be_regular_files_and_may_vanish_again() -> None:
     """ACC-M1 review points 2 (type) and 3: a root-owned link or directory with a record's name is no guest record; a
     temporary file or lock of the guest that was created and removed between the snapshots is no deletion."""
-    link = {"path": f"{DIR}/terminal.cast", "before": None, "after": ["l", 0o777, 0, 0, "/etc/shadow"]}
+    link = {"path": f"{DIR}/capture-index.json", "before": None, "after": ["l", 0o777, 0, 0, "/etc/shadow"]}
     assert failed(baseline(fs_changes=[link]))["no_foreign_write"] == [
-        f"{DIR}/terminal.cast is owned by UID 0, not by its session (UID 20000)"
+        f"{DIR}/capture-index.json is owned by UID 0, not by its session (UID 20000)"
     ]
     folder = {"path": "/etc/passwd.lock", "before": None, "after": ["d", 0o700, 0, 0]}
     assert failed(baseline(fs_changes=[folder]))["no_foreign_write"] == [

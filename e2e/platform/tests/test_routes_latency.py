@@ -1,5 +1,5 @@
-"""Latency routes of SCN-08 (PERF-03 event latency, PERF-04 terminal latency, the marker writer) against a scripted
-node: hub queries (psql), the runner's store and clock, `uptime`, the session's VM."""
+"""Latency routes of SCN-08 (PERF-03 event latency, the marker writer) against a scripted node: hub queries (psql),
+the runner's store and clock, `uptime`, the session's VM."""
 
 from __future__ import annotations
 
@@ -28,7 +28,6 @@ class Devices:
 
     def __init__(self) -> None:
         self.hub_events: list[dict[str, Any]] = []
-        self.terminal: list[dict[str, Any]] = []
         self.outbox: list[dict[str, Any]] = []
         self.runner_sessions: list[dict[str, Any]] = [{"id": SESSION}]
         self.runner_time = "1000.05"
@@ -45,7 +44,7 @@ class Devices:
         if argv[0] == "/pg/psql":
             sql = argv[argv.index("-c") + 1]
             self.sql.append(sql)
-            return ok(json.dumps(self.terminal if "session.terminal" in sql else self.hub_events) + "\n")
+            return ok(json.dumps(self.hub_events) + "\n")
         if argv[:2] == ["/agent/python", "-I"]:
             return ok(self.runner_time + "\n") if self.clock_rc == 0 else failed(self.clock_rc)
         if argv[:2] == ["/agent/python", "-c"]:
@@ -121,6 +120,7 @@ def test_marks(tmp_path: Path, ticks: list[float]) -> None:
     for bad in (
         [],
         {"session": "x", "count": 1, "interval_ms": 100},
+        {"session": 1, "count": 1, "interval_ms": 100},
         {"session": SESSION, "count": 0, "interval_ms": 100},
         {"session": SESSION, "count": True, "interval_ms": 100},
         {"session": SESSION, "count": 20_001, "interval_ms": 100},
@@ -160,7 +160,7 @@ def hub_event(scope: str, seq: int, origin: int, received: float, device: str = 
         "session_id": SESSION,
         "scope_id": scope,
         "scope_seq": seq,
-        "kind": "session.terminal",
+        "kind": "session.state",
         "device": device,
         "origin_seq": origin,
         "received_ms": received,
@@ -210,7 +210,7 @@ def test_event_latency(tmp_path: Path, ticks: list[float]) -> None:
         "label": "PERF-03 T1",
         "scope_id": SCOPE,
         "scope_seq": "1",
-        "kind": "session.terminal",
+        "kind": "session.state",
         "origin_seq": "7",
         "outbox_ms": "2000100.0",
         "hub_received_ms": "2000120.0",
@@ -271,59 +271,3 @@ def test_event_latency_without_matches_and_refusals(tmp_path: Path, ticks: list[
     assert call(ctx, "POST", "/latency/events", body | {"runner": "runner-9"})[0] == 404
     ctx.cluster = None
     assert call(ctx, "POST", "/latency/events", body)[0] == 409
-
-
-def flush(seq: int, ts: float, received: float) -> dict[str, Any]:
-    return {"scope_seq": seq, "ts_ms": ts, "received_ms": received}
-
-
-def test_terminal_latency(tmp_path: Path, ticks: list[float]) -> None:
-    ctx, _node, devices = make(tmp_path)
-    # the VM's `date` says 1000.0, read at the end of a 20 ms round trip (1000.02): the VM is 20 ms behind
-    devices.terminal = [
-        flush(4, 1_000.0, 1_010.0),  # received before the view opened: history, not live
-        flush(5, 2_000.0, 2_050.0),
-        flush(6, 2_100.0, 2_150.0),
-        flush(9, 2_200.0, 2_250.0),
-    ]
-    renders = [[0, 1_500.0], [1, 1_600.0], [3, 2_400.0], [2, 2_450.0], [4, 2_600.0], [6, 2_900.0]]
-    body = {"label": "PERF-04 T1", "session": SESSION, "opened_ms": 1_500.0, "renders": renders}
-    status, answer = call(ctx, "POST", "/latency/terminal", body)
-    assert status == 200, answer
-    # chunks 2 and 3 rendered at 2_400 (flushed at 2_020 and 2_120 here), chunk 4 at 2_600 (flushed at 2_220)
-    assert answer["summary"] == {
-        "samples": 3,
-        "p50_ms": 380.0,
-        "p95_ms": 380.0,
-        "max_ms": 380.0,
-        "limit_ms": 1000.0,
-        "passed": True,
-    }
-    assert answer["clock"] == {"offset_ms": -20.0, "rtt_ms": 20.0}
-    assert answer["unmatched"] == {"chunks_without_event": 2}
-    assert answer["load"]["runner"].startswith("17:00")
-    table = list(csv.DictReader(Path(answer["csv"]).read_text().splitlines()))
-    assert [(row["chunk"], row["scope_seq"], row["latency_ms"]) for row in table] == [
-        ("2", "5", "380.0"),
-        ("3", "6", "280.0"),
-        ("4", "9", "380.0"),
-    ]
-    assert f"session_id = '{SESSION}'" in devices.sql[0]
-    # without a runner the load lists the hub device only
-    del ctx.runners["runner-1"]
-    ticks[0] = 999.98
-    answer = call(ctx, "POST", "/latency/terminal", body | {"limit_ms": 300})[1]
-    assert answer["summary"]["passed"] is False
-    assert list(answer["load"]) == ["hub"]
-    devices.vm = lambda name, argv: failed()  # no VM has the session
-    assert call(ctx, "POST", "/latency/terminal", body)[0] == 404
-    for bad in (
-        body | {"session": "x"},
-        body | {"session": 1},
-        body | {"renders": [[1]]},
-        body | {"renders": [[-1, 5.0]]},
-        body | {"renders": [[1.5, 5.0]]},
-        body | {"renders": "x"},
-        body | {"opened_ms": "now"},
-    ):
-        assert call(ctx, "POST", "/latency/terminal", bad)[0] == 400, bad

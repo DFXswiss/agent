@@ -88,6 +88,39 @@ def test_no_screen_of_the_owner_is_no_screen_and_a_server_that_does_not_start_fa
     run(main)
 
 
+def test_the_dedicated_mac_of_a_session_is_a_target(monkeypatch: pytest.MonkeyPatch) -> None:
+    """`{kind: "mac", id}` (ADR-325 section 4): the Mac's offer comes from `mac.screen.mac_offer`; without one the
+    answer is `no_screen`, with one the server starts and stops like any screen."""
+    asked: list[tuple[str, float]] = []
+    screen = DoubleScreen(VncServer(), fail=True)
+
+    async def mac_offer(flow: Any, session_id: str, check: float) -> Any:
+        asked.append((session_id, check))
+        if len(asked) == 1:
+            return None
+        offer = screens_for(flow.context).offer("mac", session_id, flow.user, screen)
+
+        async def watch() -> None:
+            await asyncio.sleep(10)
+
+        return offer, watch
+
+    monkeypatch.setattr(vnc_requests, "mac_offer", mac_offer)
+
+    async def main() -> None:
+        missing = FakeFlow({"kind": "mac", "id": SESSION})
+        await vnc_open(missing)  # type: ignore[arg-type]
+        assert final(missing)["code"] == "no_screen"
+        found = FakeFlow({"kind": "mac", "id": SESSION})
+        await vnc_open(found)  # type: ignore[arg-type]
+        assert final(found)["code"] == "upstream_error"  # the double's server does not start
+        assert "runner.vnc start_failed reason=vnc_start_failed" in found.log()
+
+    run(main)
+    assert [session for session, _check in asked] == [SESSION, SESSION]
+    assert target({"kind": "mac", "id": SESSION}) == ("mac", SESSION)
+
+
 async def _offered(
     flow: FakeFlow, server: VncServer, client: Callable[[dict[str, Any]], Awaitable[Any]] | None = None
 ) -> tuple[DoubleScreen, Any]:

@@ -1,6 +1,7 @@
-import { cpSync, mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
+import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
+import { GUIDE_FILE, GUIDE_SOURCE } from '../../build/guide.ts';
 import { writeManifest } from '../../build/manifest.ts';
 import { addAssetIntegrity, addIntegrity, listAssets, readFrom } from '../../build/sri.ts';
 import {
@@ -8,9 +9,10 @@ import {
   bundleProblems,
   check,
   compareTrees,
+  guideProblems,
   manifestProblems,
 } from '../../scripts/build-check.mjs';
-import { releaseProblems } from '../../scripts/build.mjs';
+import { releaseCheck, releaseProblems, WEB } from '../../scripts/build.mjs';
 import { WEB_DIR } from '../helpers';
 
 const ROOT_KEY = '4es19ejjw83HvBQaTcmCqzLKLe7OQffXqDUsvsMeYkE';
@@ -26,6 +28,7 @@ function output(js = 'export const a = `cannot tell which chunk the import loads
   const html = '<html><head><script type="module" src="/assets/a.js"></script></head><body></body></html>';
   const sealed = addAssetIntegrity(addIntegrity(html, readFrom(dir)), listAssets(dir), readFrom(dir));
   writeFileSync(join(dir, 'index.html'), sealed);
+  writeFileSync(join(dir, GUIDE_FILE), readFileSync(GUIDE_SOURCE));
   writeManifest(dir, { version: '1.0.0', commit: COMMIT, rootKey: ROOT_KEY });
   return dir;
 }
@@ -76,6 +79,19 @@ describe('build check', () => {
     ]);
   });
 
+  it('requires agents.md to be the exact bytes of src/agent_platform/guide.md (ADR-492)', () => {
+    const dir = output();
+    expect(guideProblems(dir)).toEqual([]);
+    const source = join(dir, 'other-guide.md');
+    writeFileSync(source, 'another text\n');
+    expect(guideProblems(dir, source)).toEqual(['agents.md differs from src/agent_platform/guide.md']);
+    writeFileSync(join(dir, GUIDE_FILE), Buffer.concat([readFileSync(GUIDE_SOURCE), Buffer.from('\n')]));
+    expect(guideProblems(dir)).toEqual(['agents.md differs from src/agent_platform/guide.md']);
+    rmSync(join(dir, GUIDE_FILE));
+    writeManifest(dir, { version: '1.0.0', commit: COMMIT, rootKey: ROOT_KEY });
+    expect(check(dir, ROOT_KEY)).toEqual(['agents.md is missing from the output']);
+  });
+
   it('checks the manifest against the output and the key', () => {
     const dir = output();
     writeFileSync(join(dir, 'late.txt'), 'x');
@@ -103,6 +119,21 @@ describe('absolute paths and release builds', () => {
     expect(absolutePathProblems(output())).toEqual([]);
   });
 
+  it('matches a machine path only as a whole path (a build as root keeps `./root.js` of a library)', () => {
+    const dir = output();
+    const map = (sources: string[]) => writeFileSync(join(dir, 'assets', 'a.js.map'), JSON.stringify({ sources }));
+    map(['../node_modules/mdast-util-to-hast/lib/handlers/root.js', 'import {root} from "./root.js"', 'x/root/y']);
+    expect(absolutePathProblems(dir, ['/root'])).toEqual([]);
+    for (const leak of ['/root/web/src/a.ts', 'file:///root/a.ts', '"/root"', 'at /root']) {
+      map([leak]);
+      expect(absolutePathProblems(dir, ['/root/'])).toEqual([
+        'assets/a.js.map: contains an absolute path of the build machine',
+      ]);
+    }
+    map(['/build/root.d/a.ts', '/build/rooted/a.ts']);
+    expect(absolutePathProblems(dir, ['/build/root'])).toEqual([]);
+  });
+
   it('refuses the test key, a missing key and a dirty tree for a release', () => {
     const clean = () => '';
     expect(releaseProblems({ VITE_PLATFORM_ROOT_KEY: 'A'.repeat(43) }, clean)).toEqual([]);
@@ -112,5 +143,16 @@ describe('absolute paths and release builds', () => {
     ]);
     expect(releaseProblems({ VITE_PLATFORM_ROOT_KEY: ROOT_KEY }, clean)).toHaveLength(1);
     expect(typeof releaseProblems({})).toBe('object');
+  });
+
+  it('runs the pull-request check itself, so both run the same checks (HOT-47)', () => {
+    const runs: string[][] = [];
+    releaseCheck((args: string[]) => void runs.push(args));
+    expect(runs).toEqual([[join(WEB, 'scripts', 'build-check.mjs')]]);
+    expect(() =>
+      releaseCheck(() => {
+        throw new Error('exit 1');
+      }),
+    ).toThrow('exit 1');
   });
 });

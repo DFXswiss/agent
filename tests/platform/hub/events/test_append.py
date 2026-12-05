@@ -15,7 +15,6 @@ from agent_hub.crypto import event as event_format
 from agent_hub.crypto import signed
 from agent_hub.crypto.encoding import b64u_decode, b64u_encode, canonical, format_time
 from agent_hub.errors import HubError
-from agent_hub.events.notify import announce
 from agent_hub.events.store import SESSION_KINDS, append_events
 from agent_hub.stream.publish import Audience, MemoryPublisher
 from tests.platform.hub.events.support import Scene
@@ -129,11 +128,29 @@ def test_device_events_with_origin_and_hints_skip_the_author(scene: Scene, publi
         scene.append(scene.device, event, origin_seqs=[9, 10])
 
 
-def test_terminal_events_go_out_as_terminal_frames(scene: Scene, published: MemoryPublisher) -> None:
+@pytest.mark.parametrize("kind", ["session.terminal", "session.screen", "session.video"])
+def test_a_recording_is_refused_and_never_stored(scene: Scene, published: MemoryPublisher, kind: str) -> None:
+    """E-46: the hub accepts text only - an event of a recording kind is `kind_not_allowed`, nothing is stored or
+    announced."""
     _task, session = scene.start_session()
-    stored = scene.append(scene.device, scene.session_event(scene.device, session, "session.terminal"))
-    announce(stored)
-    assert [item.frame for item in published.items()] == ["terminal"]  # no device hint: pulls skip terminal
+    with pytest.raises(HubError) as refused:
+        scene.append(scene.device, scene.session_event(scene.device, session, kind))
+    assert refused.value.code == "kind_not_allowed"
+    assert scene.rows("SELECT count(*) FROM hub.event WHERE kind = %s", kind) == [(0,)]
+    assert published.items() == []
+
+
+def test_a_text_message_of_a_local_session_is_no_longer_taken(scene: Scene, published: MemoryPublisher) -> None:
+    """ADR-484: the local session is removed, so no route takes `session.input` any more; `POST /v1/events` refuses it
+    with the pointer of its kind, and nothing is stored or announced."""
+    _task, session = scene.start_session()
+    event = scene.session_event(scene.writer, session, "session.input")
+    response = scene.post(scene.writer, event, extensions={"contract": False})
+    assert response.status_code == 400
+    assert response.json()["error"] == "request_invalid"
+    assert response.json()["detail"]["pointers"] == ["/events/0/event/header/kind"]
+    assert scene.rows("SELECT count(*) FROM hub.event WHERE kind = 'session.input'") == [(0,)]
+    assert published.items() == []
 
 
 def test_notify_only_on_whiteboard_entries(scene: Scene) -> None:
@@ -183,8 +200,11 @@ def test_unknown_org_is_not_found(scene: Scene) -> None:
 
 
 def test_e3_kind_matrix_and_header_rules(scene: Scene) -> None:
+    hook = scene.wg_event(scene.writer, "session.hook", task=new_id(), session=new_id())
+    assert _error(scene.post(scene.writer, hook)) == (400, {"error": "kind_not_allowed"})
+    # a person writes the text log only of a local session they started (ADR-308 second revision, E7)
     output = scene.wg_event(scene.writer, "session.output", task=new_id(), session=new_id())
-    assert _error(scene.post(scene.writer, output)) == (400, {"error": "kind_not_allowed"})
+    assert _error(scene.post(scene.writer, output)) == (400, {"error": "author_not_writer"})
     in_wg = scene.wg_event(scene.admin, "org.profile")
     assert _error(scene.post(scene.admin, in_wg)) == (400, {"error": "kind_not_allowed"})
     foreign_ref = scene.org_event(scene.writer, "member.profile", ref=scene.admin.id)
@@ -319,12 +339,12 @@ def _oversized(event: Json, size: int, author: Any) -> Json:
 def test_e8_sizes(scene: Scene) -> None:
     _task, session = scene.start_session()
     task = scene.sessions[session][0]
-    terminal = scene.session_event(scene.device, session, "session.terminal")
+    output = scene.session_event(scene.device, session, "session.output")
     with pytest.raises(HubError) as too_big:
-        scene.append(scene.device, _oversized(terminal, 64 * 1024 + 1, scene.device.identity.sig))
+        scene.append(scene.device, _oversized(output, 256 * 1024 + 1, scene.device.identity.sig))
     assert too_big.value.code == "size_exceeded"
-    fits = scene.session_event(scene.device, session, "session.terminal")
-    assert scene.append(scene.device, _oversized(fits, 64 * 1024, scene.device.identity.sig))[0].task_id == task
+    fits = scene.session_event(scene.device, session, "session.output")
+    assert scene.append(scene.device, _oversized(fits, 256 * 1024, scene.device.identity.sig))[0].task_id == task
     large = scene.wg_event(scene.writer)
     over = _oversized(large, 256 * 1024 + 1, scene.writer.identity.sig)
     assert _error(scene.post(scene.writer, over, extensions={"contract": False})) == (400, {"error": "size_exceeded"})

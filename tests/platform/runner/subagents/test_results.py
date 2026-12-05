@@ -185,6 +185,76 @@ def test_a_tool_without_provider_is_left_to_the_guest_timeout(rig: Rig) -> None:
     run(rig, body)
 
 
+def test_a_read_that_waited_for_its_place_waits_that_much_less() -> None:
+    shortened = controller_module._shortened
+    assert shortened({"operation_id": "x", "wait_seconds": 30}, 4.2) == {"operation_id": "x", "wait_seconds": 25}
+    assert shortened({"wait_seconds": 3}, 4.2) == {"wait_seconds": 0}
+    unchanged = {"wait_seconds": 30}
+    assert shortened(unchanged, 0.0) is unchanged
+    assert shortened({"session_id": "c"}, 4.2) == {"session_id": "c"}
+    assert shortened({"wait_seconds": True}, 4.2) == {"wait_seconds": True}  # not an int: left to the tool's check
+    # out of range stays as asked: the tool refuses it, no shortened value passes while the original is sealed
+    assert shortened({"wait_seconds": 35}, 5.0) == {"wait_seconds": 35}
+    assert shortened({"wait_seconds": -1}, 5.0) == {"wait_seconds": -1}
+
+
+def test_a_free_place_is_taken_without_a_wait_and_a_taken_one_after_its_wait() -> None:
+    async def body() -> None:
+        places = asyncio.Semaphore(1)
+        assert await controller_module.Subagents._place(places) == 0.0  # free: nothing to deduct
+
+        async def free_later() -> None:
+            await asyncio.sleep(0.05)
+            places.release()
+
+        task = asyncio.ensure_future(free_later())
+        waited = await controller_module.Subagents._place(places)
+        await task
+        assert waited is not None
+        assert waited >= 0.04
+        places.release()
+
+    asyncio.run(body())
+    # the guest's limit holds: the longest place wait plus the longest read wait stays within its wait for the answer
+    assert controller_module.PLACE_WAIT_S < 10.0  # agent_guest.mcp_tools._forward.READ_WAIT_SECONDS
+
+
+def test_a_read_without_a_place_in_time_is_refused_without_a_record(rig: Rig, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(controller_module, "PLACE_WAIT_S", 0.05)
+
+    async def body(env: Any) -> None:
+        found = await setup(env)
+        parent, _child = await working_child(found)
+        controller = found.controller
+        row = await found.ops.vm()
+        session = await found.stored(parent)
+        gate = asyncio.Event()
+
+        async def slow(call: QueryCall) -> QueryOutcome:
+            await gate.wait()
+            return QueryOutcome(result={}, result_count=0)
+
+        controller.tools["list_tasks"] = slow
+        refused = f"runner.subagents query_refused tool=list_tasks session_id={parent}"
+        before = len(found.guest_answers())
+        for n in range(5):
+            controller.spawn_query(row, session, f"w-{n}", "list_tasks", {})
+        for _ in range(200):
+            if refused in found.lines:
+                break
+            await asyncio.sleep(0.01)
+        assert refused in found.lines
+        gate.set()
+        await found.settle_queries()
+        errors = [a for _name, (_p, a) in found.guest_answers()[before:] if a["status"] == "error"]
+        assert len(errors) == 1
+        assert errors[0]["error"]["message"] == controller_module.BUSY
+        assert controller.reading == {}
+        assert controller.places == {}
+
+    run(rig, body)
+
+
 def test_a_pending_call_is_answered_once_and_parallel_reads_are_bounded(rig: Rig) -> None:
     async def body(env: Any) -> None:
         found = await setup(env)
@@ -197,10 +267,12 @@ def test_a_pending_call_is_answered_once_and_parallel_reads_are_bounded(rig: Rig
         assert first is not None
         assert controller.spawn_query(row, session, "p-1", "get_subagent_result", args) is None
         await found.settle_queries()
-        # more than four reads of one session at a time: the fifth is refused without a record
+        # more than four reads of one session at a time: the fifth waits for a place and is answered once one is free
         gate = asyncio.Event()
+        started: list[int] = []
 
         async def slow(call: QueryCall) -> QueryOutcome:
+            started.append(1)
             await gate.wait()
             return QueryOutcome(result={}, result_count=0)
 
@@ -208,14 +280,20 @@ def test_a_pending_call_is_answered_once_and_parallel_reads_are_bounded(rig: Rig
         before = len(found.guest_answers())
         for n in range(5):
             controller.spawn_query(row, session, f"q-{n}", "list_tasks", {})
-        for _ in range(5):
-            await asyncio.sleep(0)
-        assert f"runner.subagents query_refused tool=list_tasks session_id={parent}" in found.lines
+        for _ in range(300):
+            if len(started) >= controller_module.MAX_READS_PER_SESSION:
+                break
+            await asyncio.sleep(0.01)
+        await asyncio.sleep(0.2)
+        assert len(started) == controller_module.MAX_READS_PER_SESSION  # the fifth waits, it is not refused
+        assert f"runner.subagents query_refused tool=list_tasks session_id={parent}" not in found.lines
         gate.set()
         await found.settle_queries()
         answers = found.guest_answers()[before:]
-        assert sum(1 for _name, (_p, a) in answers if a["status"] == "error") == 1
+        assert len(answers) == 5
+        assert all(a["status"] != "error" for _name, (_p, a) in answers)
         assert controller.reading == {}
+        assert controller.places == {}
         # the memory of answered calls is bounded
         controller_module.PENDING_MEMORY, saved = 2, controller_module.PENDING_MEMORY
         try:
@@ -226,6 +304,74 @@ def test_a_pending_call_is_answered_once_and_parallel_reads_are_bounded(rig: Rig
         finally:
             controller_module.PENDING_MEMORY = saved
         await found.settle_queries()
+
+    run(rig, body)
+
+
+def test_waiting_reads_take_no_place(rig: Rig) -> None:
+    """HOT-52: reads that wait (`wait_seconds`) never use a place - an agent following its pending operations is not
+    refused, and the other reads keep their four."""
+
+    async def body(env: Any) -> None:
+        found = await setup(env)
+        parent, _child = await working_child(found)
+        controller = found.controller
+        row = await found.ops.vm()
+        session = await found.stored(parent)
+        gate = asyncio.Event()
+
+        async def slow(call: QueryCall) -> QueryOutcome:
+            await gate.wait()
+            return QueryOutcome(result={}, result_count=0)
+
+        controller.tools["list_tasks"] = slow
+        controller.tools["get_operation"] = slow
+        lines = len(found.lines)
+        for n in range(8):
+            controller.spawn_query(row, session, f"w-{n}", "get_operation", {"operation_id": "x", "wait_seconds": 30})
+        for n in range(4):
+            controller.spawn_query(row, session, f"v-{n}", "list_tasks", {})
+        for _ in range(5):
+            await asyncio.sleep(0)
+        assert not any("query_refused" in line for line in found.lines[lines:])
+        assert controller.reading == {parent: 4}
+        assert controller.waiting == {parent: 8}
+        gate.set()
+        await found.settle_queries()
+        assert controller.reading == {}
+        assert controller.waiting == {}
+        assert controller.places == {}
+
+    run(rig, body)
+
+
+def test_waiting_reads_have_a_limit_of_their_own(rig: Rig) -> None:
+    """HOT-52, review of stage 3b: at most `MAX_WAITING_READS_PER_SESSION` (16) waiting reads of one session at a time;
+    the 17th is refused, the other reads keep their four."""
+
+    async def body(env: Any) -> None:
+        found = await setup(env)
+        parent, _child = await working_child(found)
+        controller = found.controller
+        row = await found.ops.vm()
+        session = await found.stored(parent)
+        gate = asyncio.Event()
+
+        async def slow(call: QueryCall) -> QueryOutcome:
+            await gate.wait()
+            return QueryOutcome(result={}, result_count=0)
+
+        controller.tools["get_operation"] = slow
+        for n in range(17):
+            controller.spawn_query(row, session, f"w-{n}", "get_operation", {"operation_id": "x", "wait_seconds": 30})
+        for _ in range(5):
+            await asyncio.sleep(0)
+        assert controller.waiting == {parent: 16}
+        assert f"runner.subagents query_refused tool=get_operation session_id={parent}" in found.lines
+        assert controller.reading == {}
+        gate.set()
+        await found.settle_queries()
+        assert controller.waiting == {}
 
     run(rig, body)
 
@@ -278,7 +424,9 @@ def test_answers_are_retried_and_a_refusal_ends_the_attempts(rig: Rig) -> None:
     run(rig, body)
 
 
-def test_a_read_that_cannot_be_recorded_is_not_answered(rig: Rig) -> None:
+def test_a_read_that_cannot_be_recorded_is_answered_all_the_same(rig: Rig) -> None:
+    """HOT-40: a failed audit write never drops the answer of a read."""
+
     async def body(env: Any) -> None:
         found = await setup(env)
         parent, child = await working_child(found)
@@ -287,15 +435,16 @@ def test_a_read_that_cannot_be_recorded_is_not_answered(rig: Rig) -> None:
             raise RuntimeError("store down")
 
         found.controller._record = broken  # type: ignore[method-assign,assignment]
-        before = found.guest_answers()
+        before = len(found.guest_answers())
         await found.emit(
             parent,
             "platform.query",
             {"pending_id": uuid7(), "tool": "get_subagent_result", "arguments": {"session_id": child}},
         )
         await found.settle_queries()
-        assert found.guest_answers() == before
-        assert "runner.subagents query_unanswered tool=get_subagent_result error=RuntimeError" in found.lines
+        assert len(found.guest_answers()) == before + 1
+        assert "runner.subagents query_audit_failed tool=get_subagent_result error=RuntimeError" in found.lines
+        assert not any("query_unanswered" in line for line in found.lines)
 
     run(rig, body)
 

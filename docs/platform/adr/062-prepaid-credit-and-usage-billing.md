@@ -2,6 +2,10 @@
 
 Status: Accepted (2026-11-23)
 
+- [KONZEPT](../KONZEPT.md): [Idee 45](../KONZEPT.md#k-idee-45), [Idee 46](../KONZEPT.md#k-idee-46), [Idee 47](../KONZEPT.md#k-idee-47), [§16](../KONZEPT.md#k-16)
+- Deviates from DESIGN.md: no
+- Summary: Usage billing with prepaid credit: DFX tokens and DFX VM runtime charged by a versioned price list in USD, credit per organization set by the operator, controlled stop by suspend, CHF equivalent of every booking for the books (owner's decisions 15, 18, 19)
+
 ## Context
 - The complete concept (ideas 45–47, section 16) makes DFX model access and DFX execution time chargeable: tokens per
   model request, VM runtime to the second, also for subagents and temporary work VMs, paid only from prepaid credit.

@@ -25,7 +25,8 @@ def fixture(name: str) -> str:
 
 
 class FakeRun:
-    """Answers probe argv lists from a table `{argv[0] basename: (exit, stdout)}` and records the calls."""
+    """Answers probe argv lists from a table `{argv[0] basename: (exit, stdout)}` and records the calls; `top` with
+    `-stats` (the VM footprints) is the key `top-mem`, `top` without it the device CPU."""
 
     def __init__(self, answers: dict[str, tuple[int, str]] | None = None) -> None:
         self.answers = answers if answers is not None else default_answers()
@@ -34,7 +35,9 @@ class FakeRun:
     def __call__(self, argv: Sequence[str], timeout: float) -> subprocess.CompletedProcess[str]:
         assert timeout == probes.PROBE_TIMEOUT_S
         self.calls.append(list(argv))
-        code, out = self.answers.get(Path(argv[0]).name, (127, ""))
+        name = Path(argv[0]).name
+        key = "top-mem" if name == "top" and "-stats" in argv else name
+        code, out = self.answers.get(key, (127, ""))
         return subprocess.CompletedProcess(list(argv), code, out, "" if code == 0 else "failed")
 
 
@@ -42,6 +45,7 @@ def default_answers() -> dict[str, tuple[int, str]]:
     return {
         "sysctl": (0, fixture("sysctl.txt")),
         "top": (0, fixture("top.txt")),
+        "top-mem": (0, fixture("top-mem.txt")),
         "vm_stat": (0, fixture("vm_stat.txt")),
         "df": (0, fixture("df.txt")),
         "netstat": (0, fixture("netstat.txt")),

@@ -27,6 +27,7 @@ import time
 from collections.abc import Callable
 from typing import Any, cast
 
+from agent_guest import profiler
 from agent_platform.account import Account, unverified
 from agent_platform.credentials import EMAIL_RE, LOGIN_RE, SOURCES, valid_github, valid_scopes
 from agent_platform.errors import PlatformError
@@ -43,7 +44,7 @@ from agent_runner.crypto.log.state import DEVICE
 from agent_runner.crypto.log.wraps import cred_readers
 from agent_runner.crypto.request import ENC_ALG, open_response, seal_request, verify_response
 
-KINDS = ("github.connect", "claude.login", "credential.check", "mailbox.check", "vnc.open")
+KINDS = ("github.connect", "claude.login", "credential.check", "mailbox.check", "vnc.open", "mac.restore")
 ENDED = frozenset({"answered", "failed", "expired"})
 FAILURE_CODES = frozenset(
     {
@@ -62,6 +63,7 @@ FAILURE_CODES = frozenset(
         "github_not_connected",
         "forbidden",
         "no_screen",
+        "no_terminal",
     }
 )
 REQUEST_FAILED = "request_failed"
@@ -97,6 +99,7 @@ MAX_SIDE = 4096
 URL_RE = re.compile(r"https://[!-~]{1,2040}|http://(127\.0\.0\.1|localhost)(:[0-9]{1,5})?(/[!-~]{0,2000})?")
 USER_CODE_RE = re.compile(r"[A-Z0-9-]{4,16}")
 CODE_RE = re.compile(r"[!-~]{1,512}")
+MAC_BOX_RE = re.compile(r"[a-z][a-z0-9-]{0,31}")
 POLL_S = 2.0
 WAIT_MAX_S = 600
 VNC_KEY_RE = re.compile(r"[A-Za-z0-9_-]{43}")
@@ -104,6 +107,15 @@ VNC_PASSWORD_RE = re.compile(r"[A-Za-z0-9]{8}")
 VNC_IDLE_MAX = 900
 VNC_REASONS = frozenset({"ended", "idle", "closed", "unpaired", "timeout", "broken", "unreachable"})
 """Why a VNC connection ended (`vnc.open` `done.reason`, ADR-106)."""
+TERMINAL_KIND = "terminal.attach"
+SSH_KEY_RE = re.compile(r"ssh-ed25519 [A-Za-z0-9+/]{68}")
+TERMINAL_REASONS = frozenset({"closed", "refused", "unpaired", "timeout", "broken", "unreachable"})
+"""Why the person's terminal on a session's pane ended (`terminal.attach` `done.reason`, ADR-544)."""
+TERMINAL_PATH_RE = re.compile(r"/[A-Za-z0-9._/-]{1,1023}")
+"""A path of a file in the session's sandbox (`terminal.attach` `files.paths`): typed into the pane as it is, so no
+space, quote or control character."""
+MAX_TERMINAL_FILES = 10
+"""At most this many files per follow-up (`agent_runner.crypto.attachment.MAX_ATTACHMENTS`)."""
 
 Keys = tuple[bytes, bytes]
 
@@ -196,6 +208,73 @@ def _vnc(body: dict[str, Any]) -> bool:
     return body.get("step") == "done" and _keys(body, {"step", "reason"}) and body.get("reason") in VNC_REASONS
 
 
+def _terminal(body: dict[str, Any]) -> bool:
+    """A response to `terminal.attach` (ADR-544): the tunnel key and the VM's SSH host key, the paths of the files of a
+    follow-up in the session's sandbox (section "Files into the window"), or why it ended."""
+    if body.get("step") == "terminal":
+        return (
+            _keys(body, {"step", "key", "host_key"})
+            and _match(body.get("key"), VNC_KEY_RE)
+            and _match(body.get("host_key"), SSH_KEY_RE)
+        )
+    if body.get("step") == "files":
+        paths = body.get("paths")
+        return (
+            _keys(body, {"step", "paths"})
+            and isinstance(paths, list)
+            and 1 <= len(paths) <= MAX_TERMINAL_FILES
+            and all(_match(path, TERMINAL_PATH_RE, 1024) for path in paths)
+        )
+    return body.get("step") == "done" and _keys(body, {"step", "reason"}) and body.get("reason") in TERMINAL_REASONS
+
+
+def _mac_restore(body: dict[str, Any]) -> bool:
+    """`contracts/requests/mac.restore.response.json` (`done`; `failed` is checked for every kind)."""
+    problem = body.get("problem")
+    return (
+        body.get("step") == "done"
+        and _keys(body, {"step", "box", "state", "problem"})
+        and _match(body.get("box"), MAC_BOX_RE, 32)
+        and body.get("state") in ("erasing", "failed")
+        and (problem is None or (isinstance(problem, str) and len(problem) <= 500))
+    )
+
+
+PROFILE_KIND = "process.profile"
+PROFILE_TARGETS = ("control", "server", "runner")
+PROFILE_CHUNKS = profiler.MAX_CHUNKS
+PROFILE_CHUNK_CHARS = 218456
+"""Base64 of at most 160 KiB of the profile's gzip (`contracts/requests/process.profile.response.json`)."""
+PROFILE_VM_RE = re.compile(r"[a-z][a-z0-9-]{0,62}")
+BASE64_RE = re.compile(r"[A-Za-z0-9+/]+={0,2}")
+SHA256_RE = re.compile(r"[0-9a-f]{64}")
+
+
+def _profile(body: dict[str, Any]) -> bool:
+    """`contracts/requests/process.profile.response.json`: a `chunk` of the profile, or the final `done`."""
+    if body.get("step") == "chunk":
+        return (
+            _keys(body, {"step", "index", "data"})
+            and type(body["index"]) is int
+            and 0 <= body["index"] < PROFILE_CHUNKS
+            and _match(body["data"], BASE64_RE, PROFILE_CHUNK_CHARS)
+            and len(body["data"]) >= 4
+        )
+    vm, mode = body.get("vm"), body.get("mode")
+    return (
+        body.get("step") == "done"
+        and _keys(body, {"step", "target", "vm", "mode", "format", "bytes", "sha256", "chunks"})
+        and body["target"] in PROFILE_TARGETS
+        and (vm is None or _match(vm, PROFILE_VM_RE, 63))
+        and mode in profiler.FORMATS
+        and body["format"] == profiler.FORMATS[str(mode)]
+        and type(body["bytes"]) is int
+        and 0 <= body["bytes"] <= profiler.MAX_OUTPUT_BYTES
+        and _match(body["sha256"], SHA256_RE, 64)
+        and _count(body["chunks"], PROFILE_CHUNKS)
+    )
+
+
 CHECKS: dict[str, Callable[[dict[str, Any]], bool]] = {
     "github.connect": _github,
     "claude.login": _login,
@@ -203,6 +282,9 @@ CHECKS: dict[str, Callable[[dict[str, Any]], bool]] = {
     "mailbox.check": _check,
     "github.pull_status": valid_response,
     "vnc.open": _vnc,
+    "mac.restore": _mac_restore,
+    PROFILE_KIND: _profile,
+    TERMINAL_KIND: _terminal,
 }
 
 

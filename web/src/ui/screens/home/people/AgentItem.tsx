@@ -1,14 +1,12 @@
 // One main agent of a person (06-web.md section 4.0a, ADR-095 sections 5 and 6): the row of the task lists (`TaskItem`:
-// title with the agent's name and handle, workgroup, state, owner, last activity) and below it the attention reason, the
+// title with the agent's name and handle, workgroup, owner, last activity) and below it the card's one state
+// (`AgentStateLine`, section 4.0; without an attention record derived from the main session and the task row), the
 // GitHub identity the agent acts as ("Automatic" without a choice), its active and total subagents, "Rename" for
 // writers of the workgroup, "Open task" and the agent tree on demand.
 import { memo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { selectAgentAttention } from '../../../../core/agents/people';
-import { reasonText } from '../../../../core/attention/reason-text';
-import { localTimeZone } from '../../../../core/i18n';
 import { type OrgState, WG } from '../../../../core/log/state';
-import type { Category } from '../../../../core/store/slices/attention';
 import type { Directory } from '../../../../core/tasks/directory';
 import { RenameAgent } from '../../../agents/AgentName';
 import { RoleBadge } from '../../../profiles/RoleBadge';
@@ -17,6 +15,7 @@ import { useI18n } from '../../../i18n';
 import { IdentityName } from '../../../settings/sections/github/identities';
 import { useAppEnv } from '../../../shell/context';
 import { TaskEntry } from '../../tasks/TaskItem';
+import { AgentStateLine } from '../AgentStateLine';
 import { SessionTree } from '../SessionTree';
 
 const IDS = { root: 'agents.item.agent', name: 'agents.item.name', handle: 'agents.item.handle' };
@@ -32,18 +31,13 @@ export interface AgentItemProps {
 
 function Item({ org, id, state, userId, directory, now }: AgentItemProps) {
   const { app } = useAppEnv();
-  const { t, locale } = useI18n();
+  const { t } = useI18n();
   const task = useStore((store) => store.tasks.tasks[id]!, app.store);
   const attention = useStore((store) => selectAgentAttention(id)(store), app.store);
   const [open, setOpen] = useState(false);
   // a task of a workgroup the verified log does not let the user read is never shown (the hub does not send one)
   if (!state.canRead(userId, WG, task.wg_id)) return null;
   const writer = state.canWriteWg(userId, task.wg_id);
-  // a record's category is one of the four (the slices accept no other)
-  const reason =
-    attention === null
-      ? null
-      : reasonText(attention.category as Category, attention, { locale, timeZone: localTimeZone(), now });
   const identity = task.github_identity ?? null;
   return (
     <TaskEntry
@@ -56,14 +50,7 @@ function Item({ org, id, state, userId, directory, now }: AgentItemProps) {
       agentIds={IDS}
     >
       <div className="flex flex-col gap-1 px-2 pb-2 text-sm sm:flex-row sm:flex-wrap sm:items-center sm:gap-x-3">
-        <span
-          className="font-medium"
-          data-testid="agents.item.reason"
-          data-category={attention?.category ?? ''}
-          data-reason={attention?.reason ?? ''}
-        >
-          {reason === null ? t('mainagent.item.no-attention') : t(reason.key, reason.params)}
-        </span>
+        <AgentStateLine attention={attention} task={task} now={now} testId="agents.item" />
         {/* the role of the main agent is the rights profile of its task (ADR-094 section 1): the badge falls back to
             the task's profile for an ID that names no session row */}
         <RoleBadge session={id} task={id} />

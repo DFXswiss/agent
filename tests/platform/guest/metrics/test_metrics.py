@@ -18,7 +18,7 @@ from typing import Any
 
 import pytest
 
-from agent_guest import metrics, sessions
+from agent_guest import metrics, scanner, sessions
 from agent_guest.control import ControlContext
 from agent_guest.control_routes import metrics as route
 from agent_guest.schema import SchemaSet
@@ -90,7 +90,37 @@ def test_vm_values_from_proc_and_statvfs(tmp_path: Path) -> None:
         "net_tx_bytes": 1048576 + 1024,
         "uptime_seconds": 1234,
         "load1": 0.42,
+        "mem_free_bytes": 6842120 * 1024,
+        "swap_total_bytes": 0,
+        "mem_psi_some_avg10": 0.42,
+        "mem_psi_some_avg60": 0.13,
+        "mem_psi_full_avg10": 0.0,
+        "mem_psi_full_avg60": 0.0,
+        "oom_kills": 2,
     }
+
+
+def test_the_memory_pressure_parts_are_optional(tmp_path: Path) -> None:
+    """A kernel without PSI or without the OOM counter (08-monitoring.md section 1.1): the fields are left out; a PSI
+    value above 100 is clamped; malformed lines count as missing."""
+    proc = copy_proc(tmp_path)
+    (proc / "pressure" / "memory").unlink()
+    (proc / "vmstat").write_text("nr_free_pages 1\noom_kill x\n", encoding="ascii")
+    found = metrics.vm_values(metrics.Sources(proc_root=str(proc), statvfs=statvfs, clock_ticks=100))
+    assert not {"mem_psi_some_avg60", "mem_psi_full_avg10", "oom_kills"} & set(found)
+    assert found["swap_total_bytes"] == 0
+    assert metrics.parse_pressure("some avg10=250.0 avg60=0.5 avg300=0 total=1\nnoise\n") == {
+        "mem_psi_some_avg10": 100.0,
+        "mem_psi_some_avg60": 0.5,
+    }
+    assert metrics.parse_vmstat_oom(None) == {}
+    assert metrics.parse_memory_extra("MemFree: x kB\nSwapTotal: 4 kB\n") == {"swap_total_bytes": 4096}
+    # digits `int()` refuses (`²`, other scripts) and numbers no kernel counter has are no reading, never an error
+    huge = "9" * 5000
+    assert metrics.parse_memory_extra(f"MemFree: ²² kB\nSwapTotal: {huge} kB\n") == {}
+    assert metrics.parse_vmstat_oom(f"oom_kill ²\noom_kill {huge}\n") == {}
+    assert metrics.parse_pressure("some avg10=٣ avg60=1 avg300=0 total=1\n") == {}
+    assert metrics.parse_vmstat_oom("oom_kill 3\n") == {"oom_kills": 3}
 
 
 @pytest.mark.parametrize(
@@ -408,6 +438,17 @@ def own_session(
     return replace(created, uid=os.getuid() if uid is None else uid, workspace=str(base / "work"))
 
 
+def test_the_workspace_walk_does_not_join_the_text_budget(
+    context: ControlContext, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """HOT-55: the walk keeps no texts, so it must not lower the running sessions' shares of ``TEXT_BUDGET``."""
+    joined: list[int] = []
+    monkeypatch.setattr(scanner.TEXT_BUDGET, "join", lambda: joined.append(1))
+    collector = metrics.Collector(sources(tmp_path))
+    assert collector.workspace_bytes(context, own_session(tmp_path)) == 123
+    assert joined == []
+
+
 def test_route_answers_the_contract_shape(
     context: ControlContext, control_client: ControlClient, schemas: SchemaSet, tmp_path: Path
 ) -> None:
@@ -562,3 +603,27 @@ def test_counts_of_ended_sessions_are_forgotten(context: ControlContext, tmp_pat
     context.state.save_session(replace(make_session(), uid=-1, state="stopped"))
     collector.collect(context)
     assert collector.journal.counts == {}
+
+
+def test_the_guest_services_are_reported_when_their_units_exist(
+    context: ControlContext, tmp_path: Path, schemas: SchemaSet
+) -> None:
+    """HOT-55: resident memory and threads of both guest services, from the processes of their unit cgroups."""
+    proc = copy_proc(tmp_path)
+    cgroup = tmp_path / "cgroup"
+    shutil.copytree(FIXTURES / "cgroup", cgroup)
+    for pid, rss_kb, threads in ((4100, 30000, 12), (4200, 20000, 5)):
+        (proc / str(pid)).mkdir()
+        (proc / str(pid) / "status").write_text(f"VmRSS:\t{rss_kb} kB\nThreads:\t{threads}\n", encoding="ascii")
+    for unit, pid in (("agent-guest-control.service", 4100), ("agent-guest-api.service", 4200)):
+        (cgroup / "system.slice" / unit).mkdir(parents=True)
+        (cgroup / "system.slice" / unit / "cgroup.procs").write_text(f"{pid}\n", encoding="ascii")
+    found = replace(sources(tmp_path), proc_root=str(proc), cgroup_root=str(cgroup))
+    collected = metrics.Collector(found).collect(context)
+    assert collected["services"] == {
+        "control": {"rss_bytes": 30000 * 1024, "threads": 12},
+        "api": {"rss_bytes": 20000 * 1024, "threads": 5},
+    }
+    assert schemas.errors("guest/metrics.response.json", collected) == []
+    # the fixture tree without the units (another init system): no `services` at all
+    assert "services" not in metrics.Collector(sources(tmp_path)).collect(context)

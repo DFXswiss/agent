@@ -30,6 +30,7 @@ CLASSES: Mapping[str, str] = MappingProxyType(
         "browser.close": RUN,
         "browser.open": RUN,
         "dfx.debug": READ,
+        "github.bundle": READ,
         "github.checkout": READ,
         "github.comment": WRITE,
         "github.commit": WRITE,
@@ -41,23 +42,30 @@ CLASSES: Mapping[str, str] = MappingProxyType(
         "github.list_identities": READ,
         "github.list_reviews": READ,
         "github.get_checks": READ,
+        "github.list_commits": READ,
         "github.merge": MERGE,
         "github.list_issues": READ,
         "github.list_pull_requests": READ,
         "github.list_repositories": READ,
         "github.merge_base": WRITE,
         "github.push": WRITE,
+        "github.rebase": WRITE,
         "github.request_connection": READ,
         "github.update_issue": WRITE,
         "github.update_pull_request": WRITE,
         "human.approval": ASK,
         "human.question": ASK,
+        "mac.release": RUN,
+        "mac.request": RUN,
         "mail.find": READ,
+        "person.request": ASK,
         "review.verdict": REVIEW,
         "security.report": SCAN,
         "subagent.instruct": DELEGATE,
         "subagent.request": DELEGATE,
         "subagent.stop": DELEGATE,
+        "task.complete": ASK,
+        "task.mode": WRITE,
         "task.set_title": WRITE,
         "test.run": RUN,
         "workvm.release": RUN,
@@ -84,6 +92,12 @@ ROLE_CLASSES: Mapping[str, frozenset[str]] = MappingProxyType(
 2 - the classes of `read_only`, and the session start names the analysis brief of the harness)."""
 
 ANALYSIS = "analysis"
+
+ORCHESTRATOR = "orchestrator"
+"""The built-in profile of the user's hosted orchestrator (ADR-320 section 3, the owner's decision of 2026-12-01): it
+captures tasks and manages other sessions through its agent tool and does nothing else, so it allows **no** operation
+type at all - no GitHub operation, no work VM, browser or test run, no mail, no `dfx.debug`, no subagent and no question
+as an operation (it asks in its own chat)."""
 
 NAME_RE = re.compile(r"[a-z][a-z0-9_-]{0,39}")
 SCOPE_BUILTIN, SCOPE_ORG, SCOPE_WG = "builtin", "org", "wg"
@@ -112,7 +126,10 @@ def of_classes(classes: Iterable[str]) -> frozenset[str]:
 
 
 BUILTIN: Mapping[str, Profile] = MappingProxyType(
-    {name: Profile(name, of_classes(classes), REACH_ALL) for name, classes in ROLE_CLASSES.items()}
+    {
+        **{name: Profile(name, of_classes(classes), REACH_ALL) for name, classes in ROLE_CLASSES.items()},
+        ORCHESTRATOR: Profile(ORCHESTRATOR, frozenset(), REACH_ALL),
+    }
 )
 
 

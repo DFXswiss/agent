@@ -12,6 +12,7 @@ import asyncio
 import contextlib
 import hashlib
 import io
+import os
 import subprocess
 import sys
 import time
@@ -25,6 +26,7 @@ from typing import Any
 import pytest
 
 import agent_runner.sessions.service as sessions_service
+from agent_runner import admission
 from agent_runner.store.migrate import migrate
 from agent_runner.store.pool import open_pool
 from agent_runner.vm import records as vm_records
@@ -35,6 +37,7 @@ from agent_runner.workvm.manager import Identity, Settings, WorkVms
 from agent_runner.workvm.records import WorkVm
 from agent_runner.workvm.service import Bases, Boundary
 from agent_runner.workvm.shell import SlotCommand, VmShell
+from agent_runner.workvm.testrun import Spool
 
 ROOT = Path(__file__).resolve().parents[4]
 WALL = 1_800_000_000.0
@@ -94,9 +97,14 @@ def boundary_config(**changes: Any) -> SimpleNamespace:
     return SimpleNamespace(**values)
 
 
-def check(answers: Answers, **changes: Any) -> tuple[bool, FakeRun, Boundary]:
+def watching(state: str | None = "ok utun4") -> Any:
+    """The watcher's state line as `firewall.read_state` gives it (None: no fresh state, no watcher runs)."""
+    return lambda: state
+
+
+def check(answers: Answers, state: str | None = "ok utun4", **changes: Any) -> tuple[bool, FakeRun, Boundary]:
     run = FakeRun(answers)
-    boundary = Boundary(boundary_config(**changes), SLOTS, run)
+    boundary = Boundary(boundary_config(**changes), SLOTS, run, watcher_state=watching(state))
     ok = asyncio.run(boundary())
     return ok, run, boundary
 
@@ -119,7 +127,7 @@ def test_boundary_holds_without_internet_while_the_client_is_down() -> None:
 
 def test_boundary_is_cached_for_the_ttl() -> None:
     run = FakeRun(healthy())
-    boundary = Boundary(boundary_config(), SLOTS, run)
+    boundary = Boundary(boundary_config(), SLOTS, run, watcher_state=watching())
 
     async def twice() -> list[bool]:
         first = await boundary()
@@ -139,7 +147,7 @@ def test_boundary_is_cached_for_the_ttl() -> None:
 @pytest.mark.parametrize(("test_mode", "expected"), [(True, True), (False, False), (None, False)])
 def test_boundary_in_self_mode_needs_no_filter(test_mode: bool | None, expected: bool) -> None:
     ok, run, boundary = check({}, workvm_slots_self=True, test_mode=test_mode)
-    assert (ok, boundary.internet) == (expected, expected)
+    assert (ok, boundary.internet, asyncio.run(boundary.holds())) == (expected, expected, expected)
     assert run.calls == []
 
 
@@ -156,6 +164,175 @@ def test_boundary_in_self_mode_needs_no_filter(test_mode: bool | None, expected:
 def test_boundary_fails_closed(changes: Answers) -> None:
     ok, _, boundary = check({**healthy(), **changes})
     assert (ok, boundary.internet) == (False, False)
+
+
+@pytest.mark.parametrize(
+    ("state", "problem"),
+    [
+        (None, "watcher_down"),
+        ("unhooked", "watcher_unhooked"),
+        ("unordered", "watcher_unordered"),
+        ("", "watcher_state"),
+    ],
+)
+def test_boundary_fails_without_a_running_watcher(state: str | None, problem: str) -> None:
+    """HOT-57: the filter itself may look right (the anchor loaded once), but without a watcher with a fresh `ok` it
+    is not kept: the boundary fails and names the watcher first."""
+    ok, _, boundary = check(healthy(), state=state)
+    assert (ok, boundary.internet, boundary.problems) == (False, False, (problem,))
+    # only a missing watcher keeps the running VMs for a while (the reload of `workvm install`, HOT-57)
+    assert boundary.held is (problem == "watcher_down")
+
+
+def test_boundary_status_names_the_watcher_before_the_filter() -> None:
+    answers = {**healthy(), (*SUDO, "/sbin/pfctl", "-a", "com.apple/000.agent.workvm", "-sr"): (0, "pass all\n")}
+    status = service.boundary_status(SLOTS, FakeRun(answers), watching(None))
+    assert status is not None
+    assert status.problems == ("watcher_down", "anchor_mismatch")
+    assert service.boundary_status(SLOTS, FakeRun(healthy()), watching()) == firewall.check(
+        firewall.sudo_run(FakeRun(healthy())), [firewall.Slot(i, a, 601 + i, p) for i, a, p in SLOTS], 500
+    )
+
+
+def test_boundary_status_refuses_a_slot_the_anchor_refuses() -> None:
+    answers = {**healthy(), ("/usr/bin/id", "-u", "agentwvm01"): (0, "601\n")}  # the same UID twice
+    assert service.boundary_status(SLOTS, FakeRun(answers), watching()) is None
+
+
+def test_boundary_raises_the_alarm_once_and_logs_the_recovery() -> None:
+    """HOT-57: the boundary that stops holding is reported (log line and audit row through `alert`), once per failure,
+    and its recovery is logged. A watcher that is only missing (`watcher_down`, the filter matches) keeps the running
+    VMs for `WATCHER_GRACE` (the reload of `workvm install`) and raises no alarm before; new VMs wait meanwhile."""
+    lines: list[str] = []
+    raised: list[tuple[str, ...]] = []
+    state: list[str | None] = [None]
+
+    async def alert(problems: Sequence[str]) -> None:
+        raised.append(tuple(problems))
+
+    boundary = Boundary(
+        boundary_config(), SLOTS, FakeRun(healthy()), watcher_state=lambda: state[0], log=lines.append, alert=alert
+    )
+
+    async def rounds() -> list[tuple[bool, bool]]:
+        seen = []
+        for value, age in ((None, 0.0), (None, service.WATCHER_GRACE), ("ok utun4", 0.0), (None, 0.0)):
+            state[0] = value
+            boundary.checked_at -= service.BOUNDARY_TTL
+            if boundary.down_since is not None:
+                boundary.down_since -= age
+            seen.append((await boundary(), await boundary.holds()))
+        return seen
+
+    assert asyncio.run(rounds()) == [(False, True), (False, False), (True, True), (False, True)]
+    assert raised == [("watcher_down",)]
+    assert lines == [
+        "runner.alert workvm_boundary problems=watcher_down",
+        "runner.workvm boundary_restored",
+    ]
+
+
+def test_a_missing_watcher_is_checked_again_soon() -> None:
+    """While only the watcher is missing the check is repeated after `WATCHER_RECHECK`, not after the full TTL: a
+    device whose watcher is back offers work VMs within seconds."""
+    state: list[str | None] = [None]
+    boundary = Boundary(boundary_config(), SLOTS, FakeRun(healthy()), watcher_state=lambda: state[0])
+
+    async def rounds() -> list[bool]:
+        first = await boundary()
+        state[0] = "ok utun4"
+        cached = await boundary()
+        boundary.checked_at -= service.WATCHER_RECHECK
+        return [first, cached, await boundary()]
+
+    assert asyncio.run(rounds()) == [False, False, True]
+    assert service.WATCHER_RECHECK < service.BOUNDARY_TTL < service.WATCHER_GRACE
+
+
+def test_retired_slots_are_the_ones_the_anchor_file_blocks_entirely(tmp_path: Path) -> None:
+    """HOT-57: only a slot whose account the install's anchor file blocks as retired counts as retired; an unknown UID,
+    a UID of another account, a slot within the count and a missing file name none."""
+    slots = [firewall.Slot(0, "agentwvm00", 601, 47200)]
+    names = {640: "agentwvm02", 641: "agentwvm03", 650: "someone", 601: "agentwvm00"}
+    text = firewall.render(slots, None, 500, retired=[640, 641, 650, 660])
+    found = service.retired_slots("agent", 2, 47200, anchor_text=lambda: text, account_of=names.get)
+    assert found == frozenset({2, 3})
+    assert service.retired_slots("agent", 4, 47200, anchor_text=lambda: text, account_of=names.get) == frozenset()
+    assert service.retired_slots("agent", 1, 47200, anchor_text=lambda: "", account_of=names.get) == frozenset()
+    anchor = tmp_path / "anchor"
+    assert service._anchor_text(str(anchor)) == ""
+    anchor.write_text(text, encoding="utf-8")
+    assert service._anchor_text(str(anchor)) == text
+    assert service._account_of(os.getuid()) is not None
+    assert service._account_of(2**31 - 7) is None
+
+
+def test_a_filter_problem_never_gets_the_grace_of_a_missing_watcher() -> None:
+    answers = {**healthy(), (*SUDO, "/sbin/pfctl", "-a", "com.apple/000.agent.workvm", "-sr"): (0, "pass all\n")}
+    for state in (None, "ok utun4"):
+        boundary = Boundary(boundary_config(), SLOTS, FakeRun(answers), watcher_state=watching(state))
+        assert asyncio.run(boundary.holds()) is False
+        assert boundary.down_since is None
+
+
+def test_boundary_alarm_failure_is_logged_not_raised() -> None:
+    lines: list[str] = []
+
+    async def broken(_problems: Sequence[str]) -> None:
+        raise RuntimeError("outbox")
+
+    boundary = Boundary(boundary_config(), SLOTS, FakeRun({}), log=lines.append, alert=broken)
+    assert asyncio.run(boundary()) is False
+    assert boundary.problems == ("unreadable",)
+    assert lines == [
+        "runner.alert workvm_boundary problems=unreadable",
+        "runner.workvm boundary_alert_failed error=RuntimeError",
+    ]
+    assert asyncio.run(service._no_boundary_alarm(("x",))) is None
+
+
+def test_boundary_alarm_writes_the_audit_row(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    items: list[tuple[str, dict[str, Any]]] = []
+
+    class Outbox:
+        async def enqueue(self, _conn: Any, kind: str, body: dict[str, Any]) -> None:
+            items.append((kind, body))
+
+    @contextlib.asynccontextmanager
+    async def transaction() -> AsyncIterator[None]:
+        yield None
+
+    env = SimpleNamespace(outbox=Outbox(), transaction=transaction)
+    found: list[Any] = [None]
+    monkeypatch.setattr(sessions_service, "service_for", lambda _context: found[0])
+    alarm = service.BoundaryAlarm(SimpleNamespace())
+    asyncio.run(alarm(("watcher_down", "anchor_mismatch")))
+    assert items == []  # no session service yet: nothing to write
+    found[0] = SimpleNamespace(env=env)
+    asyncio.run(alarm(("watcher_down", "anchor_mismatch")))
+    asyncio.run(alarm(()))
+    assert items == [
+        (
+            "audit",
+            {
+                "action": "runner.alert",
+                "result": "failed",
+                "target_kind": "workvm_boundary",
+                "target_id": "watcher_down",
+                "detail": {"alert": "workvm_boundary", "value": 2},
+            },
+        ),
+        (
+            "audit",
+            {
+                "action": "runner.alert",
+                "result": "failed",
+                "target_kind": "workvm_boundary",
+                "target_id": "unknown",
+                "detail": {"alert": "workvm_boundary", "value": 0},
+            },
+        ),
+    ]
 
 
 # -- templates and bases -----------------------------------------------------------------------------------------
@@ -285,23 +462,23 @@ def config(home: Path, **changes: Any) -> SimpleNamespace:
     values: dict[str, Any] = {
         "home": home,
         "memory_reserve_mib": 4096,
+        "vm_memory_mib": 8192,
+        "cpu_load_max_percent": 85,
         "test_mode": False,
         "vm_prefix": "agent",
-        "workvm_slots": 2,
         "workvm_slots_self": False,
         "workvm_max_size": "large",
         "workvm_idle_seconds": 14400,
+        "workvm_keep_stopped_seconds": 7200,
         "workvm_pool_size": 1,
         "workvm_disk_quota_gib": 0,
         "workvm_queue_seconds": 900,
-        "workvm_max_per_task": 4,
-        "workvm_max_per_org": 16,
-        "workvm_max_per_owner": 8,
         "workvm_ssh_port_base": 47200,
         "workvm_template": None,
         "browser_idle_seconds": 900,
         "browser_live_max_kbps": 2000,
         "browser_search_url": "https://search.test/?q={q}",
+        "log_max_mib": 2,
     }
     values.update(changes)
     return SimpleNamespace(**values)
@@ -326,10 +503,68 @@ def fake_service(monkeypatch: pytest.MonkeyPatch, db: Any = None, found: bool = 
     return seen
 
 
-def test_no_work_vms_without_slots(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+INSTALLED = service.installed
+
+
+@pytest.fixture(autouse=True)
+def installed_device(monkeypatch: pytest.MonkeyPatch) -> None:
+    """An installed device whose RAM above the reserve (4096 MiB here) holds one standard work VM, two with the
+    overcommit of the admission: two accounts."""
+    monkeypatch.setattr(service, "physical_memory_mib", lambda: 4096 + 8400 + 100)
+    monkeypatch.setattr(service, "installed", lambda slots: True)
+
+
+def test_the_ram_decides_the_accounts_and_the_installation_switches_on(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """ADR-059 addendum 4, ADR-075 addendum 2: no setting of a number; the slot accounts follow the RAM above the
+    reserve, and work VMs are on once `workvm install` created the first slot account (checked once per daemon)."""
+    monkeypatch.setattr(service, "installed", INSTALLED)
     seen = fake_service(monkeypatch)
-    assert service.workvms_for(context(tmp_path, workvm_slots=0)) is None
-    assert seen == []
+    probed: list[list[str]] = []
+    present: set[str] = set()
+
+    def run(argv: Sequence[str], timeout: float) -> subprocess.CompletedProcess[str]:
+        probed.append(list(argv))
+        return subprocess.CompletedProcess(list(argv), 0 if argv[-1] in present else 1, "", "")
+
+    monkeypatch.setattr(service, "run_command", run)
+    monkeypatch.setattr(service, "physical_memory_mib", lambda: 4096 + 5 * 8400 + 100)
+    missing = context(tmp_path)
+    assert service.workvms_for(missing) is None
+    assert service.workvms_for(missing) is None  # not probed again
+    assert (probed, seen) == ([["/usr/bin/id", "-u", "agentwvm00"]], [])
+    present.update(f"agentwvm0{index}" for index in range(5))
+    built = service.workvms_for(context(tmp_path))
+    assert built is not None
+    assert built.deps.settings.slots == 5
+
+
+def test_a_device_installed_with_fewer_accounts_offers_those_it_has(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """HOT-45: the admission would admit ten (the RAM holds five, twice with the overcommit), `workvm install` created
+    three (an older install). Before, the daemon counted every slot and its boundary check failed for the missing
+    accounts; now it offers the three and says so."""
+    monkeypatch.setattr(service, "installed", INSTALLED)
+    fake_service(monkeypatch)
+    present = {"agentwvm00", "agentwvm01", "agentwvm02"}
+
+    def run(argv: Sequence[str], timeout: float) -> subprocess.CompletedProcess[str]:
+        return subprocess.CompletedProcess(list(argv), 0 if argv[-1] in present else 1, "", "")
+
+    monkeypatch.setattr(service, "run_command", run)
+    monkeypatch.setattr(service, "physical_memory_mib", lambda: 4096 + 5 * 8400 + 100)
+    ctx = context(tmp_path)
+    built = service.workvms_for(ctx)
+    assert built is not None
+    assert built.deps.settings.slots == 3
+    boundary, bases = built.deps.boundary_ok, built.deps.base_for
+    assert isinstance(boundary, Boundary)
+    assert isinstance(bases, Bases)
+    assert [account for _, account, _ in boundary.slots] == sorted(present)
+    assert bases.command.accounts == ("agentwvm00", "agentwvm01", "agentwvm02")
+    assert "runner.workvm slots_short installed=3 possible=10\n" in ctx.log.getvalue()
 
 
 def test_no_work_vms_before_enrollment(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
@@ -368,13 +603,13 @@ def test_wiring_with_slot_accounts(monkeypatch: pytest.MonkeyPatch, tmp_path: Pa
         max_size="large",
         idle_seconds=14400,
         queue_seconds=900,
-        max_per_task=4,
-        max_per_org=16,
-        max_per_owner=8,
         ssh_port_base=47200,
         test_mode=False,
         pool_size=1,
+        keep_stopped_seconds=7200,
     )
+    assert deps.admission is admission.of(ctx)  # the device's one admission, shared with the workgroup VMs
+    assert deps.admission.cpu_load_max == 0.85
     assert deps.now() == datetime.fromtimestamp(WALL, UTC)
     assert deps.sleep is host_sleep
     assert deps.scratch == tmp_path / "tmp"
@@ -407,7 +642,7 @@ def test_wiring_with_slot_accounts(monkeypatch: pytest.MonkeyPatch, tmp_path: Pa
 def test_wiring_in_self_mode_with_a_template(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     fake_service(monkeypatch)
     template = tmp_path / "workvm.yaml"
-    ctx = context(tmp_path, workvm_slots_self=True, test_mode=True, workvm_slots=1, workvm_template=template)
+    ctx = context(tmp_path, workvm_slots_self=True, test_mode=True, workvm_template=template)
     workvms = service.workvms_for(ctx)
     assert workvms is not None
     bases = workvms.deps.base_for
@@ -557,12 +792,17 @@ def test_free_memory_counts_held_workgroup_vms_and_work_vms(
 ) -> None:
     monkeypatch.setattr(service, "physical_memory_mib", lambda: 65536)
 
-    async def run() -> tuple[int, int]:
+    async def run() -> tuple[int, int, int]:
         db = await open_pool(store_dsn)
         try:
             fake_service(monkeypatch, db)
-            workvms = service.workvms_for(context(tmp_path))
+            ctx = context(tmp_path)
+            workvms = service.workvms_for(ctx)
             assert workvms is not None
+            admission.of(ctx).pending = lambda: 1000  # a workgroup VM admitted and still being cloned
+            with monkeypatch.context() as measuring:
+                measuring.setattr(service, "measured_used_mib", lambda: 20000)  # the host really uses 20000 MiB
+                measured = await workvms.deps.free_memory_mib()
             empty = await workvms.deps.free_memory_mib()
             vms = [("pool", 8192), ("assigning", 512), ("running", 4096), ("stopping", 1024), ("stopped", 2048)]
             vms.append(("deleted", 999))
@@ -581,13 +821,15 @@ def test_free_memory_counts_held_workgroup_vms_and_work_vms(
             work = [("running", 8192), ("stopped", 16384), ("deleting", 4096), ("deleted", 32768)]
             for n, (state, memory) in enumerate(work):
                 await insert_workvm(db, workvm_row(f"wvm-0000000{n}", slot=n, state=state, memory_mib=memory))
-            return empty, await workvms.deps.free_memory_mib()
+            return measured, empty, await workvms.deps.free_memory_mib()
         finally:
             await db.close()
 
-    empty, used = asyncio.run(run())
-    assert empty == 65536 - 4096
-    assert used == 65536 - 4096 - (8192 + 512 + 4096 + 1024) - (8192 + 4096)
+    measured, empty, used = asyncio.run(run())
+    assert measured == 65536 - 20000 - 4096 - 1000  # what is really free beyond the reserve (ADR-364)
+    assert empty == 65536 - 4096 - 1000  # unmeasured: the promise counts
+    # every VM with its host share (ADR-075 addendum 4): four workgroup VMs hold a slot, two work VMs their RAM
+    assert used == 65536 - 4096 - 1000 - (8192 + 512 + 4096 + 1024 + 4 * 208) - (8192 + 4096 + 2 * 208)
 
 
 # -- test runs, log capture and credit (KOR-43) ----------------------------------------------------------------------
@@ -601,7 +843,11 @@ def test_test_runs_are_built_once_over_the_work_vms(monkeypatch: pytest.MonkeyPa
     assert runs.workvms is service.existing(ctx)
     assert service.testruns_for(ctx) is runs
     assert isinstance(runs.capture, service.Capturer)
-    assert service.testruns_for(context(tmp_path, workvm_slots=0)) is None
+    assert runs.capture_spool == runs.capture.spooled  # HOT-45: the log from the host mirror
+    assert runs.spool_keep == 2 * 1024 * 1024
+    assert isinstance(runs.workvms.deps.alert, service.Alarm)
+    monkeypatch.setattr(service, "installed", lambda slots: False)
+    assert service.testruns_for(context(tmp_path)) is None  # not installed
 
 
 def test_credit_is_checked_only_on_a_platform_device(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
@@ -675,6 +921,106 @@ def test_the_capturer_stores_the_last_part_of_a_job_as_a_log(monkeypatch: pytest
     assert job_ref == "j-00000000000b"
 
 
+def test_the_capturer_stores_the_host_mirror_of_a_run(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    """HOT-45: the log of a test run comes from the host mirror, without the VM."""
+    import agent_runner.contexts.env as contexts_env  # noqa: PLC0415
+    import agent_runner.contexts.logs as contexts_logs  # noqa: PLC0415
+
+    stored: list[tuple[Any, ...]] = []
+
+    async def store_log(env: Any, owner: Any, *, ref: str, total: int, pieces: Any) -> dict[str, Any]:
+        stored.append((owner.session_id, ref, total, b"".join([piece async for piece in pieces])))
+        return {"object_id": "y"}
+
+    monkeypatch.setattr(contexts_logs, "store_log", store_log)
+    found: dict[str, Any] = {"env": None}
+    monkeypatch.setattr(contexts_env, "contexts_for", lambda ctx: found["env"])
+    capture = service.Capturer(SimpleNamespace(config=SimpleNamespace(log_max_mib=1)), lambda vm: None)
+    spool = Spool(tmp_path / "output", keep=100)
+    spool.add(0, b"collected 3 items\n")
+    identity = Identity("o", "w", "t", "s")
+    assert asyncio.run(capture.spooled(identity, spool, spool.end, "tr-00000000000a")) is None  # no environment yet
+    found["env"] = "env"
+    assert asyncio.run(capture.spooled(identity, spool, spool.end, "tr-00000000000a")) == {"object_id": "y"}
+    assert stored == [("s", "tr-00000000000a", 18, b"collected 3 items\n")]
+
+
+def test_the_alarm_writes_an_audit_row_through_the_outbox(monkeypatch: pytest.MonkeyPatch) -> None:
+    """HOT-45: a work VM silent for two minutes is an audit row `runner.alert` `workvm_unresponsive`."""
+    enqueued: list[tuple[Any, str, dict[str, Any]]] = []
+
+    class Outbox:
+        async def enqueue(self, conn: Any, kind: str, body: dict[str, Any]) -> None:
+            enqueued.append((conn, kind, body))
+
+    class Env:
+        outbox = Outbox()
+
+        @contextlib.asynccontextmanager
+        async def transaction(self) -> Any:
+            yield "conn"
+
+    found: list[Any] = [None]
+    monkeypatch.setattr(sessions_service, "service_for", lambda ctx: found[0])
+    alarm = service.Alarm("ctx")
+    vm: Any = SimpleNamespace(id="wvm-0000000a")
+    asyncio.run(alarm(vm, 130))  # not enrolled: nothing to write to
+    assert enqueued == []
+    found[0] = SimpleNamespace(env=Env())
+    asyncio.run(alarm(vm, 130))
+    assert enqueued == [
+        (
+            "conn",
+            "audit",
+            {
+                "action": "runner.alert",
+                "result": "failed",
+                "target_kind": "workvm",
+                "target_id": "wvm-0000000a",
+                "detail": {"alert": "workvm_unresponsive", "value": 130},
+            },
+        )
+    ]
+
+
+def test_the_alarm_of_a_slow_start_writes_an_audit_row_through_the_outbox(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Owner, 2026-12-03: a start that waited longer than 60 s in the queue is an audit row `runner.alert`
+    `workvm_start_wait` with the seconds - what the release's operational check counts."""
+    enqueued: list[tuple[Any, str, dict[str, Any]]] = []
+
+    class Outbox:
+        async def enqueue(self, conn: Any, kind: str, body: dict[str, Any]) -> None:
+            enqueued.append((conn, kind, body))
+
+    class Env:
+        outbox = Outbox()
+
+        @contextlib.asynccontextmanager
+        async def transaction(self) -> Any:
+            yield "conn"
+
+    found: list[Any] = [None]
+    monkeypatch.setattr(sessions_service, "service_for", lambda ctx: found[0])
+    alarm = service.SlowStartAlarm("ctx")
+    asyncio.run(alarm("wvm-0000000b", 377, "slot"))  # not enrolled: nothing to write to
+    assert enqueued == []
+    found[0] = SimpleNamespace(env=Env())
+    asyncio.run(alarm("wvm-0000000b", 377, "slot"))
+    assert enqueued == [
+        (
+            "conn",
+            "audit",
+            {
+                "action": "runner.alert",
+                "result": "failed",
+                "target_kind": "workvm",
+                "target_id": "wvm-0000000b",
+                "detail": {"alert": "workvm_start_wait", "value": 377},
+            },
+        )
+    ]
+
+
 def json_text(value: Any) -> str:
     import json  # noqa: PLC0415
 
@@ -696,7 +1042,9 @@ def test_the_browser_is_built_once_with_its_live_picture(monkeypatch: pytest.Mon
     assert service.existing_browsers(ctx) is browsers
     assert (browsers.settings.idle_seconds, browsers.settings.search_url) == (900, "https://search.test/?q={q}")
     assert browsers.live.max_kbps == 2000
-    assert service.browsers_for(context(tmp_path, workvm_slots=0)) is None
+    monkeypatch.setattr(service, "installed", lambda slots: False)
+    assert service.browsers_for(context(tmp_path)) is None  # not installed
+    monkeypatch.setattr(service, "installed", lambda slots: True)
 
     spawned: list[Any] = []
 

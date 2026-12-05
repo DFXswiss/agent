@@ -92,7 +92,11 @@ class FakeTui:
         self.submitted.append(submitted)
         self.text, self.pasted = "", False
         if self.hook:
-            accepted = PromptRegistry(self.context.journal, self.context.state).check(SESSION_ID, submitted)
+            # the hook's check op: other text than the prompt is refused while the delivery writes (E-52)
+            writing = delivery.delivering(self.context, SESSION_ID)
+            accepted = PromptRegistry(self.context.journal, self.context.state).check(
+                SESSION_ID, submitted, delivering=writing
+            )
             if not accepted and self.put_back_refused:
                 self.put_back(submitted)
 
@@ -454,6 +458,9 @@ def test_a_prompt_waits_while_the_session_works(
     assert engine.deliver(SESSION_ID, PROMPT_ID, "Next step.")
     assert sum(clock_.slept) >= 30.0
     assert tui.submitted == ["Next step."]
+    # HOT-55: while the session works the wait doubles up to a second (a turn may last minutes), then it is short again
+    assert clock_.slept[:6] == [0.05, 0.1, 0.2, 0.4, 0.8, delivery.WORKING_POLL_SECONDS]
+    assert clock_.slept.count(delivery.WORKING_POLL_SECONDS) >= 25
 
 
 @pytest.mark.parametrize("state", ["sandbox_ready", "agent_starting", "suspended"])
@@ -656,7 +663,7 @@ def test_a_refusal_while_waiting_for_the_acceptance_is_not_final(
     def hook_late(elapsed: float) -> None:
         registry = PromptRegistry(context.journal, context.state)
         if len(tui.submitted) == 1 and not any(body["state"] == "prompt_refused" for body in journal(context)):
-            registry.check(SESSION_ID, "mixed " + text)
+            registry.check(SESSION_ID, "mixed " + text, delivering=delivery.delivering(context, SESSION_ID))
         elif len(tui.submitted) == 2 and not any(body["state"] == "prompt_accepted" for body in journal(context)):
             registry.check(SESSION_ID, text)
 
@@ -747,7 +754,7 @@ def test_a_prompt_accepted_after_a_refusal_is_not_typed_again(
 
     def refuse_then_accept() -> None:
         registry = PromptRegistry(context.journal, context.state)
-        registry.check(SESSION_ID, "mixed " + text)
+        registry.check(SESSION_ID, "mixed " + text, delivering=delivery.delivering(context, SESSION_ID))
         registry.check(SESSION_ID, text)
 
     tui.on_enter = refuse_then_accept
@@ -976,6 +983,89 @@ def test_interrupt_sends_escape_under_the_pane_lock(engine: delivery.Delivery, t
     engine.interrupt(SESSION_ID)
     assert tui.keys == [("Escape",)]
     assert engine.pane_lock(SESSION_ID) is engine.pane_lock(SESSION_ID)
+
+
+def test_a_prompt_held_for_a_working_session_is_typed_shortly_after_an_interrupt(
+    context: ControlContext, engine: delivery.Delivery, tui: FakeTui, clock_: Clock
+) -> None:
+    """2026-12-02: the runner hands the next instruction to the guest while the session works; a person's interrupt
+    ends the turn and the instruction goes in after ``INTERRUPT_SETTLE_SECONDS``, once."""
+    put(context, "working")
+    register(context, "Stopp. Nichts mehr bauen.")
+
+    def interrupted(elapsed: float) -> None:
+        if elapsed >= 3.0 and context.state.session(SESSION_ID).state == "working":  # type: ignore[union-attr]
+            engine.interrupt(SESSION_ID)
+            set_state(context, "idle")  # control.interrupt marks it idle
+
+    clock_.on_sleep = interrupted
+    assert engine.deliver(SESSION_ID, PROMPT_ID, "Stopp. Nichts mehr bauen.")
+    assert tui.submitted == ["Stopp. Nichts mehr bauen."]
+    assert clock_.slept.count(delivery.INTERRUPT_SETTLE_SECONDS) == 1
+    assert engine._interrupted == {}
+    # an interrupt long ago does not hold a prompt back
+    engine._interrupted[SESSION_ID] = context.journal.clock.now() - delivery.INTERRUPT_SETTLE_SECONDS
+    assert not engine._settle(SESSION_ID)
+    assert not engine._settle(SESSION_ID)
+
+
+def test_a_prompt_held_for_a_working_session_that_a_pause_suspends_is_withdrawn_without_a_refusal(
+    context: ControlContext, make: Callable[..., delivery.Delivery], tui: FakeTui, clock_: Clock
+) -> None:
+    """A credit or model pause interrupts the working session and suspends it: the held prompt is neither typed into
+    the paused session nor refused for good; its registration goes, and the runner hands it over again with the
+    resume."""
+    put(context, "working")
+    register(context, "Weiter mit Schritt 2.")
+    engine = make(wait_seconds=1.0)
+    engine._queued.add((SESSION_ID, PROMPT_ID))  # queued by the registration (submit would run it inline here)
+
+    def paused(elapsed: float) -> None:
+        state = context.state.session(SESSION_ID).state  # type: ignore[union-attr]
+        if elapsed >= 2.0 and state == "working":
+            engine.interrupt(SESSION_ID)
+            set_state(context, "idle")
+        elif state == "idle":
+            set_state(context, "suspended")  # the pause's suspend, within the settle time
+
+    clock_.on_sleep = paused
+    assert not engine.deliver(SESSION_ID, PROMPT_ID, "Weiter mit Schritt 2.")
+    assert tui.submitted == []
+    assert journal(context) == []  # no prompt_refused: the instruction is not ended
+    assert not registered(context)
+    assert (SESSION_ID, PROMPT_ID) not in engine._queued
+    # a prompt that never waited for a working session is refused as before when the session stays suspended
+    register(context, "Hallo.", SECOND_ID)
+    assert not engine.deliver(SESSION_ID, SECOND_ID, "Hallo.")
+    assert without_at(journal(context)) == [refused(SECOND_ID)]
+
+
+def test_a_prompt_held_for_a_working_session_waits_for_a_slow_resume_after_a_pause(
+    context: ControlContext, make: Callable[..., delivery.Delivery], tui: FakeTui, clock_: Clock
+) -> None:
+    """The pause ends within the wait, but the resumed agent is still starting when the limit is over: the held prompt
+    goes on waiting and is typed once the resumed agent is ready - neither refused nor dropped."""
+    put(context, "working")
+    register(context, "Weiter.")
+    engine = make(wait_seconds=1.0)
+    phases = [(1.0, "working", "idle"), (1.6, "idle", "suspended"), (1.8, "suspended", "agent_starting")]
+
+    def pause_and_slow_resume(elapsed: float) -> None:
+        state = context.state.session(SESSION_ID).state  # type: ignore[union-attr]
+        for at, before, after in phases:
+            if elapsed >= at and state == before:
+                if before == "working":
+                    engine.interrupt(SESSION_ID)
+                set_state(context, after)
+                return
+        if elapsed >= 6.0 and state == "agent_starting":  # far beyond the 1 s limit
+            set_state(context, "idle")
+
+    clock_.on_sleep = pause_and_slow_resume
+    assert engine.deliver(SESSION_ID, PROMPT_ID, "Weiter.")
+    assert tui.submitted == ["Weiter."]
+    assert sum(clock_.slept) >= 6.0
+    assert [body["state"] for body in journal(context)] == ["prompt_accepted"]
 
 
 # -------------------------------------------------------------------------------------------- TUI ready
@@ -1298,14 +1388,19 @@ def test_tmux_pane_types_captures_and_pastes_through_the_root_socket() -> None:
     pane.paste(NAME, "multi\nline")
     argvs = [argv for argv, _ in recorder.calls]
     socket = ["tmux", "-S", "/run/agent-guest/tmux.sock"]
+    # before every key and every paste a mode a person's terminal left behind is ended (KONZEPT E-56)
+    leave = [*socket, "if-shell", "-F", "-t", f"={NAME}:", "#{pane_in_mode}", f"send-keys -X -t ={NAME}: cancel"]
     assert argvs == [
+        leave,
         [*socket, "send-keys", "-t", f"={NAME}:", "-l", "--", "abc;"],
+        leave,
         [*socket, "send-keys", "-t", f"={NAME}:", "--", "Enter"],
         [*socket, "capture-pane", "-p", "-t", f"={NAME}:"],
+        leave,
         [*socket, "load-buffer", "-b", f"p-{SESSION_ID}", "-"],
         [*socket, "paste-buffer", "-p", "-d", "-b", f"p-{SESSION_ID}", "-t", f"={NAME}:"],
     ]
-    load, paste = recorder.calls[3][1], recorder.calls[4][1]
+    load, paste = recorder.calls[6][1], recorder.calls[7][1]
     assert load["input"] == "multi\nline"
     assert load["env"] == paste["env"] == tmux.CLIENT_ENV
     assert paste["stdin"] == subprocess.DEVNULL
@@ -1319,7 +1414,8 @@ def test_tmux_pane_paste_failures_raise(failing: str) -> None:
         pane.paste(NAME, "text")
     subcommands = [argv[3] for argv, _ in recorder.calls]
     # A loaded buffer is deleted when the paste fails: the text does not stay in the server's memory.
-    expected = ["load-buffer"] if failing == "load-buffer" else ["load-buffer", "paste-buffer", "delete-buffer"]
+    loaded = ["load-buffer"] if failing == "load-buffer" else ["load-buffer", "paste-buffer", "delete-buffer"]
+    expected = ["if-shell", *loaded]
     assert subcommands == expected
 
 
@@ -1349,3 +1445,50 @@ def test_a_prompt_accepted_after_the_acceptance_wait_is_neither_cleared_nor_refu
     assert not engine.deliver(SESSION_ID, PROMPT_ID, "Hello.")
     assert [body["state"] for body in journal(context)] == ["prompt_accepted"]
     assert tui.keys.count(("C-e", "C-u")) == 0
+
+
+def test_the_delivery_marks_the_pane_while_it_writes(
+    context: ControlContext, engine: delivery.Delivery, tui: FakeTui
+) -> None:
+    """KONZEPT E-52: the hook refuses other text only while the delivery writes a registered prompt (from typing it
+    until the hook decided); before and after it, and for a session nobody delivers to, nothing is marked."""
+    put(context, "idle")
+    text = "Explain the build."
+    register(context, text)
+    seen: list[bool] = []
+    tui.on_enter = lambda: seen.append(delivery.delivering(context, SESSION_ID))
+    assert not delivery.delivering(context, SESSION_ID)
+    assert engine.deliver(SESSION_ID, PROMPT_ID, text)
+    assert seen == [True]
+    assert not delivery.delivering(context, SESSION_ID)
+    assert not engine._wait_ready("01a1ee56-5e00-7003-8f1b-340691d99fff", set())  # an unknown session takes nothing
+
+
+def test_the_text_of_a_refused_prompt_is_not_taken_as_typed_text(
+    context: ControlContext, engine: delivery.Delivery, tui: FakeTui
+) -> None:
+    """E-52 with a delivery that gave up: a hook Claude Code calls late for the text left in the TUI must not run the
+    failed prompt as a turn of no platform prompt after the runner was told `delivery_failed`. The refusal holds for
+    `WITHDRAWN_SECONDS` and only for that text in that session; other typed text is a turn as before."""
+    put(context, "idle")
+    tui.ignore_enters = 10
+    text = "Stays in the input line."
+    register(context, text)
+    assert not engine.deliver(SESSION_ID, PROMPT_ID, text)
+    assert without_at(journal(context)) == [refused()]
+    other_session = "01a1ee56-5e00-7003-8f1b-340691d99fff"
+    assert delivery.withdrawn(context, SESSION_ID, text)
+    assert delivery.withdrawn(context, SESSION_ID, f"  {text}\n")  # the hook's text is normalised like a prompt
+    assert not delivery.withdrawn(context, SESSION_ID, "Something else.")
+    assert not delivery.withdrawn(context, SESSION_ID, None)
+    assert not delivery.withdrawn(context, other_session, text)
+    assert control_prompts.check(context, {"session_id": SESSION_ID, "prompt": text}) == {
+        "accepted": False,
+        "speaker": None,
+    }
+    assert control_prompts.check(context, {"session_id": SESSION_ID, "prompt": "Something else."})["accepted"]
+    now = context.journal.clock.now()
+    assert set(engine._withdrawn.values()) == {now + delivery.WITHDRAWN_SECONDS}
+    engine._withdrawn = dict.fromkeys(engine._withdrawn, now)  # the time is up
+    assert not delivery.withdrawn(context, SESSION_ID, text)
+    assert engine._withdrawn == {}

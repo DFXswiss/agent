@@ -39,7 +39,8 @@ cache (`cache.py`, `credential_cache`), which is what `opened(context, owner, "g
 - `opened(context, row)`: the decrypted body for one use (verified again, key of the record's epoch); the body is
   never written or logged.
 - `generation(conn)`: a positive 31-bit number that changes whenever a cached `github` record, a cached identity
-  record, a session's or task's choice or a default changes (None when the device has none of them). Held operations
+  record, a session's or task's choice, a default or the enablement of a company record (ADR-113) changes (None when
+  the device has none of them). Held operations
   remember it instead of one record's version (`operations.pipeline`, KOR-25): a refused check is repeated once any
   of them changed.
 
@@ -353,7 +354,9 @@ GENERATION_SQL = (
     " UNION ALL SELECT 'i:' || id || ':' || version FROM runner.github_identity_cache"
     " UNION ALL SELECT 's:' || session_id || ':' || COALESCE(github_identity::text, '') || ':'"
     " || COALESCE(task_github_identity::text, '') FROM runner.github_selection"
-    " UNION ALL SELECT 'd:' || scope || ':' || scope_id || ':' || identity_id FROM runner.github_default) AS t(x)"
+    " UNION ALL SELECT 'd:' || scope || ':' || scope_id || ':' || identity_id FROM runner.github_default"
+    " UNION ALL SELECT 'e:' || identity_id || ':' || wg_id FROM runner.github_enablement"
+    " UNION ALL SELECT 'k:' || id FROM runner.github_enablement_known) AS t(x)"
 )
 
 

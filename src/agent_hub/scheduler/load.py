@@ -9,7 +9,9 @@ sessions (`hub.session` with that `vm_id` in a state of `OCCUPYING`); the sessio
 device without a VM yet are its *pending* sessions. A device assigned only through the organization (`org_device`, no
 explicit assignment batch delivered its keys) needs the wraps of the workgroup's and the org's current keys for itself
 (`key_wrap`) and, for a task, of its owner's current credential key (`with_owner`), else it counts with `keys`
-False. The workgroup's allowance of new VMs is `AGENT_HUB_VMS_PER_WG` minus its live VMs on all devices.
+False. No fixed number bounds the workgroup's VMs (ADR-075 addendum 2): the devices' free resources decide. A platform
+device that joined the org by itself (ADR-471, `agent_hub.platformjoin.sql.self_joined`) is no candidate while the
+org has no platform access: every verifier excludes it then (`PlatformState.excluded`).
 
 Refusals for lack of capacity (KOR-14, ADR-049; a session the device ended `failed` with `capacity_exhausted`):
 
@@ -27,6 +29,12 @@ A chosen device (`Pin`, ADR-075 section 6) restricts the candidates to it while 
 longer a live VM there counts as not chosen. Without any candidate the decision is `no_device`, or
 `platform_access_required` when the org has no access to the operator's devices and no device of its own.
 
+Inbox (05-runner.md section 2.3): a device whose last pull in the runner's form did not drain the workgroup's scope
+(`device_presence.inbox_drained`, written by `agent_hub.device.pull.record_drained`; NULL after a connect until the
+next pull) counts with `Candidate.catching_up`. The choice uses what the device already sends: the cursors of its
+pull, with the hub's answer telling whether events were left behind. A comparison of the cursor with the scope head
+would not do, because the pull leaves out watched kinds and the epochs the device never held.
+
 Credit (KOR-31, ADR-062): while the org of the workgroup is exhausted (`agent_hub.billing.credit.exhausted`), its
 platform devices are `Candidate.unpaid`.
 """
@@ -41,7 +49,7 @@ from uuid import UUID
 import psycopg
 
 from agent_hub.billing import credit
-from agent_hub.scheduler import settings
+from agent_hub.platformjoin.sql import self_joined
 from agent_hub.scheduler.core import (
     NO_DEVICE,
     OTHER,
@@ -82,10 +90,9 @@ class Pin:
 
 @dataclass(frozen=True)
 class Inputs:
-    """The candidates, the workgroup's allowance of new VMs (None = no limit) and whether a chosen device counts."""
+    """The candidates and whether a chosen device counts."""
 
     candidates: list[Candidate]
-    allowance: int | None
     pinned: bool = False
 
 
@@ -134,12 +141,17 @@ def _rows(connection: Connection, wg_id: UUID | str, now: datetime, online_secon
         " AND e.scope_id = a.wg_id))"
         " AND EXISTS (SELECT 1 FROM hub.key_wrap k WHERE k.scope = 'org' AND k.scope_id = w.org_id"
         " AND k.recipient_id = d.id AND k.epoch = (SELECT max(e.epoch) FROM hub.scope_epoch e WHERE e.scope = 'org'"
-        " AND e.scope_id = w.org_id)), d.kind, w.org_id"
+        " AND e.scope_id = w.org_id)), d.kind, w.org_id, COALESCE(a.wg_id = ANY(p.inbox_drained), false)"
         " FROM hub.wg_device a JOIN hub.wg w ON w.id = a.wg_id"
         " JOIN hub.org_member m ON m.org_id = w.org_id AND m.principal_id = a.device_id AND m.removed_seq IS NULL"
         " JOIN hub.device d ON d.id = a.device_id AND d.state = 'active'"
         " LEFT JOIN hub.device_presence p ON p.device_id = d.id"
-        " WHERE a.wg_id = %s AND a.unassigned_seq IS NULL ORDER BY d.id",
+        " WHERE a.wg_id = %s AND a.unassigned_seq IS NULL"
+        # ADR-471: a platform device that joined by itself is no candidate while the org has no platform access (every
+        # verifier excludes it then, `PlatformState.excluded`)
+        " AND NOT (NOT (SELECT g.platform_access FROM hub.org g WHERE g.id = w.org_id)"
+        f" AND {self_joined('w.org_id', 'd.id')})"
+        " ORDER BY d.id",
         (online_after(now, online_seconds), online_seconds, list(OCCUPYING), wg_id),
     ).fetchall()
 
@@ -160,6 +172,7 @@ def candidates(connection: Connection, wg_id: UUID | str, now: datetime, online_
             keys=not row[6] or bool(row[7]),
             org_only=bool(row[6]),
             unpaid=unpaid and row[8] == "platform",
+            catching_up=not row[10],
         )
         for row in found
     ]
@@ -188,15 +201,6 @@ def with_owner(connection: Connection, found: list[Candidate], owner: UUID | str
     ]
 
 
-def allowance(connection: Connection, wg_id: UUID | str) -> int | None:
-    """`AGENT_HUB_VMS_PER_WG` minus the workgroup's live VMs on all devices (None without a limit)."""
-    limit = settings.vms_per_wg()
-    if limit is None:
-        return None
-    row = connection.execute("SELECT count(*) FROM hub.vm WHERE wg_id = %s AND state <> 'deleted'", (wg_id,)).fetchone()
-    return limit - int(row[0]) if row is not None else limit
-
-
 def pinned(found: list[Candidate], pin: Pin | None) -> tuple[list[Candidate], bool]:
     """The candidates restricted to a chosen device while it is one (a chosen VM only while it is live there)."""
     if pin is None:
@@ -220,7 +224,7 @@ def inputs(
     """The scheduler's inputs for a new session of the workgroup (module docstring)."""
     found = with_owner(connection, candidates(connection, wg_id, now, online_seconds), owner)
     found, is_pinned = pinned(found, pin)
-    return Inputs(found, allowance(connection, wg_id), is_pinned)
+    return Inputs(found, is_pinned)
 
 
 def without_device(connection: Connection, wg_id: UUID | str) -> NoPlacement:
@@ -260,4 +264,4 @@ def decide(
     found = inputs(connection, wg_id, now, online_seconds, pin=pin, owner=owner)
     if not found.candidates:
         return without_device(connection, wg_id)
-    return choose(found.candidates, found.allowance, pinned=found.pinned)
+    return choose(found.candidates, pinned=found.pinned)

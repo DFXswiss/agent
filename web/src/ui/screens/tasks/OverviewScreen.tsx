@@ -9,8 +9,8 @@
 // per group, status and urgency (`TaskCounters.tsx`); a click on one filters. "Capture task"
 // records a task without an agent in a writable workgroup of the route's organization (E-41).
 // Filters live in the screen's state, not in the URL: a search text in the address would reach the hub on a reload.
-// The one exception is the situation (`?situation=mine|blocked|working|done`, the counters of the situation view link
-// here, `core/attention/situation.ts`): chosen, the list shows exactly the tasks its counter counts, as the hub's
+// The one exception is the situation (`?situation=mine|blocked|working|done`, `core/attention/situation.ts`): chosen,
+// the list shows exactly the tasks of that situation, as the hub's
 // attention list of the route's organization (across the readable workgroups, paged by the hub), and the other filters
 // give way to it.
 import { useId, useMemo, useState } from 'react';
@@ -40,7 +40,7 @@ interface Place {
   readonly wg: string;
 }
 
-/** The situation filter: every task, or the tasks of one counter of the situation view. */
+/** The situation filter: every task, or the tasks of one situation. */
 function SituationFilter({
   value,
   onChange,

@@ -5,6 +5,7 @@
 // deliver what the admin does not hold) or the whole organization, assign a listed device to the whole organization
 // (ADR-075 section 5, with the plain statement of what the device receives), and rename. Each runs through the
 // confirmation dialog with the batch progress of the member screen.
+import '../../../core/i18n/lazy/lists';
 import { useCallback, useId, useState } from 'react';
 import type { OrgState } from '../../../core/log/state';
 import { keyRing } from '../../../core/org/batch';
@@ -29,6 +30,7 @@ import { ActionDialog, BUTTON } from '../members/ActionDialog';
 import { usePagedList } from '../members/usePagedList';
 import { deviceName } from './parts';
 import { NoName } from '../../names/names';
+import '../../../core/i18n/lazy/names';
 
 function WorkgroupSelect(props: {
   readonly choices: readonly string[];

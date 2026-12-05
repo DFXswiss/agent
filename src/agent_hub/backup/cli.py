@@ -6,7 +6,8 @@
   stdout, and prints `exported <rows>` (on stderr when the file goes to stdout). It reads as the writer role
   (`AGENT_HUB_DATABASE`, the hub's configuration) and signs with the hub key.
 - `agent-hub restore --in <file> [--in <file> ...]` (`agent_hub.backup.restore`) needs the hub configuration and
-  `AGENT_HUB_OWNER_DATABASE`; it prints `restored <rows>` or `failed <step>`.
+  `AGENT_HUB_OWNER_DATABASE`; it prints `restored <rows>` or `failed <step>`. The files are read line by line, never
+  as a whole (HOT-36).
 - `agent-hub rebuild-projections [--check]` (`agent_hub.backup.rebuild`) prints one JSON line
   `{"ok","check","rebuilt","differences"}`.
 
@@ -151,8 +152,11 @@ def restore_command(args: argparse.Namespace) -> int:
     except RestoreFailed as failure:
         print(f"failed {failure.step}", file=sys.stderr)
         return EXIT_CONFIG
+    contents = [Path(name) for name in args.inputs]
     try:
-        contents = [Path(name).read_bytes() for name in args.inputs]
+        for path in contents:  # readable before the database is touched; read line by line by the restore
+            with path.open("rb"):
+                pass
     except OSError:
         return _refused("failed file:read")
     try:

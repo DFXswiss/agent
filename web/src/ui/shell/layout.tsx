@@ -6,10 +6,14 @@
 // from `lg` a left sidebar. Routes that need an unlocked identity send a locked or anonymous browser to
 // `/login?next=…`; inside `/o/:org` the org becomes the active one (its live channel runs), outside an org path the
 // landing org does when none is active yet (`AppSession.landingOrg`, KOR-68); the user's own name is
-// written into it once its log is verified if the user has none there yet (ADR-073, `ensureOwnNameOnce`), and an org
-// in the blocking error state shows that state instead of the screen.
+// written into it once its log is verified if the user has none there yet (ADR-073, `ensureOwnNameOnce`), an admin's
+// client labels its devices without a label by their hardware names (`labelUnnamedDevicesOnce`), an admin names a
+// default workgroup still called "Default" like the org and the founder a private org still called "Private" (or
+// after a new own name) "Privat <own name>" (`ensureNamesOnce`), and an org in the blocking error state shows that
+// state instead of the screen. A signed-in browser with the push worker starts push (`usePushStart`). The public
+// landing page at `/` is rendered without the shell: it has its own header and footer (section 2.4a).
 import { useEffect } from 'react';
-import { matchPath, Navigate, Outlet, useLocation } from 'react-router-dom';
+import { matchPath, Navigate, Outlet, useLocation, useNavigate } from 'react-router-dom';
 import { watchSessionExpiry } from '../../core/account/expiry';
 import { ensureOwnNameOnce } from '../../core/account/own-name';
 import { meOrgs } from '../../core/account/session';
@@ -17,6 +21,8 @@ import { orgEntry } from '../../core/store/slices/orgs';
 import { setOnline } from '../../core/store/slices/connection';
 import { CONTENT_ID, SkipLink } from '../a11y/SkipLink';
 import { useStore } from '../hooks/useStore';
+import { useI18n } from '../i18n';
+import { usePushStart } from '../push/start';
 import { BottomNav } from '../responsive/BottomNav';
 import { Footer } from '../responsive/Footer';
 import { useKeyboardInset } from '../responsive/keyboard';
@@ -43,6 +49,10 @@ export function Layout() {
     app.store,
   );
   const profile = useStore((state) => state.me.profile, app.store);
+  const navigate = useNavigate();
+  const { locale } = useI18n();
+  // push of this browser, once signed in: only a browser with the push worker loads the push code (`ui/push/start.ts`)
+  usePushStart(unlocked ? app.client : null, locale, navigate);
   useEffect(() => {
     if (!unlocked) return;
     if (org !== null) {
@@ -58,6 +68,16 @@ export function Layout() {
     if (org === null || !unlocked || !member) return;
     const orgs = meOrgs(app.store.getState().me.profile).map((item) => item.org_id);
     void ensureOwnNameOnce(app.tasks, org, orgs);
+    // the naming jobs run once per org and nothing waits for them: their code loads with them, not with the first
+    // load (06-web.md section 12.2). The module is a plain parameter: a destructured one makes the bundler wrap the
+    // import() in an async function that the integrity check cannot read (HOT-47). A chunk that cannot be loaded
+    // (network, a build replaced by a newer one, a refused integrity check) ends the attempt like a failed job: nothing
+    // is left unhandled, and the next open of the org tries again (the job itself was not started, so nothing marks
+    // it as done).
+    void import('../../core/org/device-names')
+      .then((names) => names.labelUnnamedDevicesOnce(app.tasks, org))
+      .catch(() => null);
+    void import('../../core/org/orgname').then((names) => names.ensureNamesOnce(app.tasks, org)).catch(() => null);
   }, [app, org, unlocked, member]);
   useEffect(() => watchSessionExpiry(app.store), [app]);
   useEffect(() => {
@@ -73,6 +93,8 @@ export function Layout() {
   if (!unlocked && needsUnlock(location.pathname)) {
     return <Navigate to={loginTarget(location.pathname, location.search)} replace />;
   }
+  // the public landing page (06-web.md section 2.4a) brings its own header and footer, in the look of dfx.swiss
+  if (location.pathname === '/') return <Outlet />;
   const docked = unlocked && keyboard === 0;
   return (
     <div

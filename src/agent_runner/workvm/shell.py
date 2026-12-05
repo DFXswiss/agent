@@ -7,12 +7,14 @@ reaches the slot account. In `TEST_MODE` with `WORKVM_SLOTS_SELF` every slot is 
 `limactl` (no host filter: refused by the configuration outside `TEST_MODE`).
 
 `SlotCommand.prefix(slot)` is the argv before `limactl`'s own arguments; `sync_runner(slot)` is the `LimactlRun` of
-`agent_runner.vm.lima.Lima` for that slot. A slot whose home is missing (its volume hangs elsewhere after a restart,
-HOT-25) has no Lima home, so no instance can exist there: `sync_runner` answers without running anything - `list`
-with no instance, `delete` like `limactl` for a missing instance (so a deletion counts as done and the work VM task
-never fails on it again and again), everything else as a failure (`slot home missing`). `VmShell` runs a command
-inside a work VM (`limactl shell`) with bounded output, optional stdin (bytes or a file) and optional output into a
-file.
+`agent_runner.vm.lima.Lima` for that slot, `partial_remover(slot)` its remover of interrupted clones (through the
+same wrapper, HOT-59) and `lima(slot, prefix)` the `Lima` with both. A slot whose home is missing (its volume hangs
+elsewhere after a restart, HOT-25) has no Lima home, so no instance can exist there: `sync_runner` answers without
+running anything - `list` with no instance, `delete` like `limactl` for a missing instance (so a deletion counts as
+done and the work VM task never fails on it again and again), everything else as a failure (`slot home missing`).
+`VmShell` runs a command inside a work VM (`limactl shell`) with bounded output, optional stdin (bytes or a file) and
+optional output into a file; the file is read and written in the threads of `bulkio` (HOT-49), never in the event
+loop's thread.
 """
 
 from __future__ import annotations
@@ -21,17 +23,30 @@ import asyncio
 import contextlib
 import errno
 import os
+import re
 import shutil
 import subprocess
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
-from agent_runner.vm.lima import EXIT_NOT_FOUND, EXIT_TIMEOUT, LimactlRun
-from agent_runner.workvm.accounts import HOME_ROOT
+from agent_runner import bulkio
+from agent_runner.vm.lima import (
+    EXIT_NOT_FOUND,
+    EXIT_TIMEOUT,
+    Instance,
+    Lima,
+    LimactlRun,
+    LimaError,
+    LimaTimeout,
+    PartialRemover,
+)
+from agent_runner.workvm.accounts import HOME_ROOT, PARTIAL_ABSENT, PARTIAL_REMOVED, PARTIAL_VERB
 from agent_runner.workvm.jobs import ShellResult
 
 WRAPPER = "/usr/local/libexec/agent-runner-workvm-limactl"
+_REFUSED = re.compile(r"partial clone NOT removed: ([a-z_]+)")
+"""The closed reason of a refusal of the wrapper's removal (`accounts.wrapper_script`)."""
 CHUNK = 65536
 
 
@@ -66,6 +81,40 @@ class SlotCommand:
                 return subprocess.CompletedProcess(command, EXIT_TIMEOUT, "", "limactl: timed out")
 
         return run
+
+    def partial_remover(self, slot: int) -> PartialRemover | None:
+        """How `Lima.delete` removes the leftover of an interrupted clone in the slot's Lima home (HOT-59): with slot
+        accounts through the same `sudo -n -u <account> <wrapper>` as `limactl` (`accounts.PARTIAL_VERB`; the runner
+        account may not read a slot home, 0700), never by touching the directory itself; None in self mode (the runner
+        owns the directory, `lima.remove_own_partial`). A slot without its home has no leftover (False)."""
+        if not self.accounts:
+            return None
+        prefix = self.prefix(slot)
+        home = f"{self.home_root}/{self.accounts[slot]}"
+
+        def remove(instance: Instance, timeout: float) -> bool:
+            if not self.has_home(home):
+                return False
+            command = [*prefix, PARTIAL_VERB, instance.name]
+            try:
+                done = subprocess.run(command, capture_output=True, text=True, timeout=timeout, check=False)
+            except subprocess.TimeoutExpired:
+                raise LimaTimeout("delete", detail="partial clone: timed out") from None
+            answer = done.stdout.strip()
+            if done.returncode == 0 and answer in (PARTIAL_REMOVED, PARTIAL_ABSENT):
+                return answer == PARTIAL_REMOVED
+            # a closed detail only: the wrapper's stderr may name the slot home (`rm: cannot remove '<path>'`)
+            refused = _REFUSED.search(done.stderr or "")
+            detail = (
+                f"partial clone NOT removed: {refused.group(1)}" if refused else f"partial clone: rc={done.returncode}"
+            )
+            raise LimaError("lima_failed", "delete", returncode=done.returncode, detail=detail)
+
+        return remove
+
+    def lima(self, slot: int, prefix: str) -> Lima:
+        """The `Lima` of one slot: its `limactl` and its remover of interrupted clones go the same way."""
+        return Lima(self.sync_runner(slot), prefix=prefix, remove_partial=self.partial_remover(slot))
 
 
 NO_HOME = "slot home missing"
@@ -124,8 +173,8 @@ class VmShell:
         assert process.stdout is not None
         kept = bytearray()
         size, truncated = 0, False
-        sink = open(out, "wb") if out is not None else None  # noqa: SIM115 - closed below
-        try:
+        async with contextlib.AsyncExitStack() as stack:
+            sink = None if out is None else await stack.enter_async_context(bulkio.FileSink(out))
             while chunk := await process.stdout.read(CHUNK):
                 size += len(chunk)
                 if size > limit:
@@ -134,12 +183,9 @@ class VmShell:
                         process.kill()
                     break
                 if sink is not None:
-                    sink.write(chunk)
+                    await sink.write(chunk)
                 else:
                     kept += chunk
-        finally:
-            if sink is not None:
-                sink.close()
         returncode = await process.wait()
         await feeder
         return ShellResult(returncode, bytes(kept), truncated)
@@ -150,8 +196,8 @@ async def _feed(process: asyncio.subprocess.Process, stdin: bytes | Path | None)
         return
     try:
         if isinstance(stdin, Path):
-            with open(stdin, "rb") as source:
-                while chunk := source.read(CHUNK):
+            async with contextlib.aclosing(bulkio.read_chunks(stdin, CHUNK)) as chunks:
+                async for chunk in chunks:
                     process.stdin.write(chunk)
                     await process.stdin.drain()
         else:

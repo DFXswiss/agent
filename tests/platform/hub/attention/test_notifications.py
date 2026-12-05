@@ -76,7 +76,8 @@ def test_an_idle_task_without_a_decision_still_notifies_idle(situation: Situatio
 
 def test_a_failed_task_notifies_once_either_failed_or_needing_a_decision(situation: Situation) -> None:
     stuck, stuck_session = situation.working()
-    situation.step(stuck_session, "failed", "agent_exited")
+    # a failure of the session's own work: one of the platform gets its automatic next attempt first (HOT-51)
+    situation.step(stuck_session, "failed", "oom")
     assert situation.kind(stuck) == ("blocked", "session_failed")
     credit, credit_session = situation.working()
     situation.step(credit_session, "failed", "budget_exceeded")

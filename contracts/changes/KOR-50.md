@@ -57,7 +57,8 @@ hardware).
   {at, until, readable}|null}, operator: {granted, subscriptions (≤ 1000): [{label, state, readable, used_percent:
   number|null, resets_at, limited_at, until, fetched_at}]}, platform: {available}, summary: {usable, exhausted,
   next_release: time|null}}`. Endpoint table `tests/platform/contracts/spec/endpoints-kor50.json`.
-- `enums/attention.json`: `needs_decision/quota_choice` and `working/quota_wait` (appended to their categories).
+- `enums/attention.json`: `needs_decision/quota_choice` and `working/quota_wait` (appended to their categories; `quota_wait` moved to
+  `blocked` on 2026-12-01, `contracts/changes/ADR-081-quota-wait.md`).
 
 Path parameters follow the existing convention of `api/INDEX.json` (`{task}`, `{org}`).
 

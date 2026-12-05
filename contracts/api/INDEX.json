@@ -1895,6 +1895,40 @@
     },
     {
       "method": "POST",
+      "path": "/v1/device/pr-outcomes",
+      "name": "device-pr-outcomes-post",
+      "section": "6.1",
+      "auth": "device",
+      "rights": [
+        "device:session"
+      ],
+      "path_params": {},
+      "request_kind": "body",
+      "request": "api/device-pr-outcomes-post.request.json",
+      "response": "api/device-pr-outcomes-post.response.json",
+      "read_resource": null,
+      "streaming": false,
+      "owner": "HOT-53"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/device/platform-join",
+      "name": "device-platform-join-post",
+      "section": "6.1",
+      "auth": "device",
+      "rights": [
+        "device"
+      ],
+      "path_params": {},
+      "request_kind": "body",
+      "request": "api/device-platform-join-post.request.json",
+      "response": "api/device-platform-join-post.response.json",
+      "read_resource": null,
+      "streaming": false,
+      "owner": "E-50"
+    },
+    {
+      "method": "POST",
       "path": "/v1/device/sessions/{session}/browser/live",
       "name": "device-browser-live",
       "section": "6.1",
@@ -2314,6 +2348,23 @@
     },
     {
       "method": "GET",
+      "path": "/v1/me/orchestrator",
+      "name": "me-orchestrator-get",
+      "section": "11.4",
+      "auth": "browser",
+      "rights": [
+        "user"
+      ],
+      "path_params": {},
+      "request_kind": "query",
+      "request": "api/me-orchestrator-get.request.json",
+      "response": "api/me-orchestrator-get.response.json",
+      "read_resource": "me.orchestrator",
+      "streaming": false,
+      "owner": "ADR-320"
+    },
+    {
+      "method": "GET",
       "path": "/v1/me/audit",
       "name": "me-audit",
       "section": "11.4",
@@ -2657,6 +2708,44 @@
     },
     {
       "method": "GET",
+      "path": "/v1/tasks/{task}/consumption",
+      "name": "task-consumption",
+      "section": "4.11",
+      "auth": "browser",
+      "rights": [
+        "task:read"
+      ],
+      "path_params": {
+        "task": "uuid"
+      },
+      "request_kind": "query",
+      "request": "api/task-consumption.request.json",
+      "response": "api/task-consumption.response.json",
+      "read_resource": "task.consumption",
+      "streaming": false,
+      "owner": "ADR-477"
+    },
+    {
+      "method": "GET",
+      "path": "/v1/orgs/{org}/market-prices",
+      "name": "market-prices",
+      "section": "4.11a",
+      "auth": "browser",
+      "rights": [
+        "org:admin"
+      ],
+      "path_params": {
+        "org": "uuid"
+      },
+      "request_kind": "query",
+      "request": "api/market-prices.request.json",
+      "response": "api/market-prices.response.json",
+      "read_resource": "org.market_prices",
+      "streaming": false,
+      "owner": "ADR-477"
+    },
+    {
+      "method": "GET",
       "path": "/v1/workgroups/{wg}/placement",
       "name": "workgroup-placement-get",
       "section": "4.5",
@@ -2958,6 +3047,25 @@
     },
     {
       "method": "PUT",
+      "path": "/v1/github-identities/{id}/workgroups",
+      "name": "github-enablement-put",
+      "section": "4.8",
+      "auth": "browser",
+      "rights": [
+        "user"
+      ],
+      "path_params": {
+        "id": "uuid"
+      },
+      "request_kind": "body",
+      "request": "api/github-enablement-put.request.json",
+      "response": "api/github-enablement-put.response.json",
+      "read_resource": null,
+      "streaming": false,
+      "owner": "ADR-113"
+    },
+    {
+      "method": "PUT",
       "path": "/v1/github-defaults/{scope}/{scope_id}",
       "name": "github-default-put",
       "section": "4.8",
@@ -3124,6 +3232,23 @@
     },
     {
       "method": "GET",
+      "path": "/v1/platform/fleet",
+      "name": "platform-fleet",
+      "section": "4.11",
+      "auth": "browser",
+      "rights": [
+        "platform:admin"
+      ],
+      "path_params": {},
+      "request_kind": "query",
+      "request": "api/platform-fleet.request.json",
+      "response": "api/platform-fleet.response.json",
+      "read_resource": "platform.fleet",
+      "streaming": false,
+      "owner": "FLEET"
+    },
+    {
+      "method": "GET",
       "path": "/v1/me/subscriptions",
       "name": "subscriptions-list",
       "section": "4.8",
@@ -3155,6 +3280,23 @@
       "read_resource": "me.subscriptions.usage",
       "streaming": false,
       "owner": "KOR-75"
+    },
+    {
+      "method": "GET",
+      "path": "/v1/me/subscriptions/history",
+      "name": "subscriptions-history",
+      "section": "4.8",
+      "auth": "browser",
+      "rights": [
+        "user"
+      ],
+      "path_params": {},
+      "request_kind": "query",
+      "request": "api/subscriptions-history.request.json",
+      "response": "api/subscriptions-history.response.json",
+      "read_resource": "me.subscriptions.history",
+      "streaming": false,
+      "owner": "SUB-HISTORY"
     },
     {
       "method": "GET",
@@ -3479,6 +3621,103 @@
     },
     {
       "method": "GET",
+      "path": "/v1/modes",
+      "name": "modes-list",
+      "section": "4.15",
+      "auth": "browser",
+      "rights": [
+        "user"
+      ],
+      "path_params": {},
+      "request_kind": "query",
+      "request": "api/modes-list.request.json",
+      "response": "api/modes-list.response.json",
+      "read_resource": "modes",
+      "streaming": false,
+      "owner": "KOR-75"
+    },
+    {
+      "method": "PUT",
+      "path": "/v1/tasks/{task}/modes/{mode}",
+      "name": "task-mode-put",
+      "section": "4.15",
+      "auth": "browser",
+      "rights": [
+        "wg:write"
+      ],
+      "path_params": {
+        "task": "uuid",
+        "mode": "mode_name"
+      },
+      "request_kind": "body",
+      "request": "api/task-mode-put.request.json",
+      "response": "api/task-mode-put.response.json",
+      "read_resource": null,
+      "streaming": false,
+      "owner": "KOR-75"
+    },
+    {
+      "method": "DELETE",
+      "path": "/v1/tasks/{task}/modes/{mode}",
+      "name": "task-mode-delete",
+      "section": "4.15",
+      "auth": "browser",
+      "rights": [
+        "wg:write"
+      ],
+      "path_params": {
+        "task": "uuid",
+        "mode": "mode_name"
+      },
+      "request_kind": "query",
+      "request": "api/task-mode-delete.request.json",
+      "response": "api/task-mode-delete.response.json",
+      "read_resource": null,
+      "streaming": false,
+      "owner": "KOR-75"
+    },
+    {
+      "method": "PUT",
+      "path": "/v1/device/tasks/{task}/modes/{mode}",
+      "name": "device-task-mode-put",
+      "section": "6.1",
+      "auth": "device",
+      "rights": [
+        "device:wg"
+      ],
+      "path_params": {
+        "task": "uuid",
+        "mode": "mode_name"
+      },
+      "request_kind": "body",
+      "request": "api/device-task-mode-put.request.json",
+      "response": "api/device-task-mode-put.response.json",
+      "read_resource": null,
+      "streaming": false,
+      "owner": "KOR-75"
+    },
+    {
+      "method": "PUT",
+      "path": "/v1/device/tasks/{task}/modes/{mode}/driver",
+      "name": "device-task-mode-driver-put",
+      "section": "6.1",
+      "auth": "device",
+      "rights": [
+        "device:wg"
+      ],
+      "path_params": {
+        "task": "uuid",
+        "mode": "mode_name"
+      },
+      "request_kind": "body",
+      "request": "api/device-task-mode-driver-put.request.json",
+      "response": "api/device-task-mode-driver-put.response.json",
+      "read_resource": null,
+      "streaming": false,
+      "owner": "KOR-75"
+    },
+    {
+      "method": "GET",
       "path": "/v1/support/releases",
       "name": "support-releases",
       "section": "4.14",
@@ -3534,6 +3773,74 @@
     },
     {
       "method": "GET",
+      "path": "/v1/platform/key",
+      "name": "platform-key-get",
+      "section": "4.16",
+      "auth": "root",
+      "rights": [
+        "root"
+      ],
+      "path_params": {},
+      "request_kind": "query",
+      "request": "api/platform-key-get.request.json",
+      "response": "api/platform-key-get.response.json",
+      "read_resource": "platform.key",
+      "streaming": false,
+      "owner": "ADR-470"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/platform/key",
+      "name": "platform-key-post",
+      "section": "4.16",
+      "auth": "root",
+      "rights": [
+        "root"
+      ],
+      "path_params": {},
+      "request_kind": "body",
+      "request": "api/platform-key-post.request.json",
+      "response": "api/platform-key-post.response.json",
+      "read_resource": null,
+      "streaming": false,
+      "owner": "ADR-470"
+    },
+    {
+      "method": "GET",
+      "path": "/v1/device/platform-key",
+      "name": "device-platform-key-get",
+      "section": "4.16",
+      "auth": "device",
+      "rights": [
+        "device"
+      ],
+      "path_params": {},
+      "request_kind": "query",
+      "request": "api/device-platform-key-get.request.json",
+      "response": "api/device-platform-key-get.response.json",
+      "read_resource": "device.platform_key",
+      "streaming": false,
+      "owner": "ADR-470"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/device/platform-key/wraps",
+      "name": "device-platform-key-wraps",
+      "section": "4.16",
+      "auth": "device",
+      "rights": [
+        "device"
+      ],
+      "path_params": {},
+      "request_kind": "body",
+      "request": "api/device-platform-key-wraps.request.json",
+      "response": "api/device-platform-key-wraps.response.json",
+      "read_resource": null,
+      "streaming": false,
+      "owner": "ADR-470"
+    },
+    {
+      "method": "GET",
       "path": "/v1/vnc/{request}",
       "name": "vnc-client",
       "section": "4.10",
@@ -3569,6 +3876,208 @@
       "read_resource": null,
       "streaming": true,
       "owner": "ADR-106"
+    },
+    {
+      "method": "GET",
+      "path": "/v1/sessions/{session}/terminal/{request}",
+      "name": "terminal-client",
+      "section": "4.10",
+      "auth": "browser",
+      "rights": [
+        "task:read"
+      ],
+      "path_params": {
+        "session": "uuid",
+        "request": "uuid"
+      },
+      "request_kind": "stream",
+      "request": "ws/terminal/query.json",
+      "response": "ws/terminal/record.json",
+      "read_resource": null,
+      "streaming": true,
+      "owner": "ADR-544"
+    },
+    {
+      "method": "GET",
+      "path": "/v1/device/terminal/{request}",
+      "name": "device-terminal",
+      "section": "6.1",
+      "auth": "device",
+      "rights": [
+        "device_addressed"
+      ],
+      "path_params": {
+        "request": "uuid"
+      },
+      "request_kind": "stream",
+      "request": "ws/terminal/query.json",
+      "response": "ws/terminal/record.json",
+      "read_resource": null,
+      "streaming": true,
+      "owner": "ADR-544"
+    },
+    {
+      "method": "GET",
+      "path": "/v1/push/key",
+      "name": "push-key",
+      "section": "4.9",
+      "auth": "browser",
+      "rights": [
+        "user"
+      ],
+      "path_params": {},
+      "request_kind": "query",
+      "request": "api/push-key.request.json",
+      "response": "api/push-key.response.json",
+      "read_resource": "push.key",
+      "streaming": false,
+      "owner": "PWA-PUSH"
+    },
+    {
+      "method": "GET",
+      "path": "/v1/me/push-subscriptions",
+      "name": "push-subscriptions-list",
+      "section": "4.9",
+      "auth": "browser",
+      "rights": [
+        "user"
+      ],
+      "path_params": {},
+      "request_kind": "query",
+      "request": "api/push-subscriptions-list.request.json",
+      "response": "api/push-subscriptions-list.response.json",
+      "read_resource": "me.push_subscriptions",
+      "streaming": false,
+      "owner": "PWA-PUSH"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/me/push-subscriptions",
+      "name": "push-subscriptions-create",
+      "section": "4.9",
+      "auth": "browser",
+      "rights": [
+        "user"
+      ],
+      "path_params": {},
+      "request_kind": "body",
+      "request": "api/push-subscriptions-create.request.json",
+      "response": "api/push-subscriptions-create.response.json",
+      "read_resource": null,
+      "streaming": false,
+      "owner": "PWA-PUSH"
+    },
+    {
+      "method": "DELETE",
+      "path": "/v1/me/push-subscriptions/{id}",
+      "name": "push-subscriptions-delete",
+      "section": "4.9",
+      "auth": "browser",
+      "rights": [
+        "user"
+      ],
+      "path_params": {
+        "id": "uuid"
+      },
+      "request_kind": "query",
+      "request": "api/push-subscriptions-delete.request.json",
+      "response": "api/push-subscriptions-delete.response.json",
+      "read_resource": null,
+      "streaming": false,
+      "owner": "PWA-PUSH"
+    },
+    {
+      "method": "GET",
+      "path": "/v1/me/personal-rules",
+      "name": "personal-rules-list",
+      "section": "4.8",
+      "auth": "browser",
+      "rights": [
+        "user"
+      ],
+      "path_params": {},
+      "request_kind": "query",
+      "request": "api/personal-rules-list.request.json",
+      "response": "api/personal-rules-list.response.json",
+      "read_resource": "me.personal_rules",
+      "streaming": false,
+      "owner": "ADR-478"
+    },
+    {
+      "method": "GET",
+      "path": "/v1/personal-rules/{id}",
+      "name": "personal-rules-get",
+      "section": "4.8",
+      "auth": "browser",
+      "rights": [
+        "user"
+      ],
+      "path_params": {
+        "id": "uuid"
+      },
+      "request_kind": "query",
+      "request": "api/personal-rules-get.request.json",
+      "response": "api/personal-rules-get.response.json",
+      "read_resource": "personal_rules",
+      "streaming": false,
+      "owner": "ADR-478"
+    },
+    {
+      "method": "PUT",
+      "path": "/v1/personal-rules/{id}",
+      "name": "personal-rules-put",
+      "section": "4.8",
+      "auth": "browser",
+      "rights": [
+        "user"
+      ],
+      "path_params": {
+        "id": "uuid"
+      },
+      "request_kind": "body",
+      "request": "api/personal-rules-put.request.json",
+      "response": "api/personal-rules-put.response.json",
+      "read_resource": null,
+      "streaming": false,
+      "owner": "ADR-478"
+    },
+    {
+      "method": "DELETE",
+      "path": "/v1/personal-rules/{id}",
+      "name": "personal-rules-delete",
+      "section": "4.8",
+      "auth": "browser",
+      "rights": [
+        "user"
+      ],
+      "path_params": {
+        "id": "uuid"
+      },
+      "request_kind": "query",
+      "request": "api/personal-rules-delete.request.json",
+      "response": "api/personal-rules-delete.response.json",
+      "read_resource": null,
+      "streaming": false,
+      "owner": "ADR-478"
+    },
+    {
+      "method": "GET",
+      "path": "/v1/device/personal-rules/{owner}",
+      "name": "device-personal-rules-get",
+      "section": "6.1",
+      "auth": "device",
+      "rights": [
+        "device_eligible"
+      ],
+      "path_params": {
+        "owner": "uuid"
+      },
+      "request_kind": "query",
+      "request": "api/device-personal-rules-get.request.json",
+      "response": "api/device-personal-rules-get.response.json",
+      "read_resource": "device.personal_rules",
+      "streaming": false,
+      "owner": "ADR-478"
     }
   ]
 }

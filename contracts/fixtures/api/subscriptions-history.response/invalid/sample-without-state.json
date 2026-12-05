@@ -1,0 +1,27 @@
+{
+  "since": "2026-12-01T12:00:00.000Z",
+  "until": "2026-12-02T12:00:00.000Z",
+  "step": 300,
+  "subscriptions": [
+    {
+      "id": "01937a00-0000-7000-8000-000000000001",
+      "samples": [
+        {
+          "at": "2026-12-01T12:14:03.120Z",
+          "reading": {
+            "fetched_at": "2026-12-01T12:14:03.120Z",
+            "device_id": "01937a00-0000-7000-8000-0000000000d1",
+            "unreadable": true,
+            "windows": []
+          },
+          "fable_state": {
+            "usable": true,
+            "binding": null,
+            "release": null
+          }
+        }
+      ]
+    }
+  ],
+  "operator": []
+}

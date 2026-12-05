@@ -6,7 +6,8 @@ Routes (`ROUTES`, the REST subset the runner uses, 05-runner.md §11.4 and §12.
   parameters; JSON answers when ``Accept`` names ``application/json``, else form-encoded like GitHub) and
   ``GET /login/device`` (an informational page; the decision is made through ``POST /_double/device``).
 - REST on the API host: user, installations and ``GET /user/repos``, repositories, commits, tarball (``302`` to the
-  codeload-like route ``GET /codeload/{owner}/{repo}/legacy.tar.gz/{ref}``), refs, the Git Data API, compare, pull
+  codeload-like route ``GET /codeload/{owner}/{repo}/legacy.tar.gz/{ref}``), contents (``GET …/contents/{path}?ref=``:
+  a file base64-encoded or a directory's entries, HOT-54), refs, the Git Data API, compare, pull
   requests (``GET …/pulls`` filters by ``state``, ``head``, ``base`` and sorts by ``sort``/``direction``;
   ``PATCH …/pulls/{number}`` changes ``title``, ``body`` and ``state``, HOT-30), issues
   (``GET …/issues``: issues and pull requests in issue form, filtered by ``state`` and ``labels``, sorted by
@@ -15,6 +16,11 @@ Routes (`ROUTES`, the REST subset the runner uses, 05-runner.md §11.4 and §12.
   the number is a pull request).
 - Forks (HOT-33): ``GET``/``POST …/forks`` and ``POST …/merge-upstream`` as `agent_doubles.github.repos` describes
   them; a pull request's ``head`` may name a branch of another account's fork (``<owner>:<branch>``).
+- Git fetch (HOT-58): ``POST /{owner}/{repo}.git/git-upload-pack`` on the web host, Git's smart HTTP protocol
+  version 2 (``command=fetch`` with ``done``; `agent_doubles.github.gitpack` builds the pack from the object store),
+  HTTP Basic with the token as password for a private repository.
+- Renamed repositories (HOT-56): every repository route answers a former name with ``301``/``307`` and ``Location``
+  (`agent_doubles.github.repos`, ``former_names``).
 - Git Data commits (KOR-47, ADR-078 "Pre-study"): ``POST …/git/commits`` takes ``author`` and ``committer``
   (``{name, email, date?}``; ``date`` in ISO 8601, stored in UTC with ``+0000``; the author defaults to the
   authenticated user with its ``email``, else its ``<id>+<login>@users.noreply.github.com`` address, at the double's
@@ -53,11 +59,15 @@ without the installation permission ``403 Resource not accessible by integration
 token (``gho_``, the device flow of the OAuth App or a seeded one) reaches every repository of its user; an
 organisation's OAuth App restriction and classic-token policy answer ``403`` with GitHub's messages (KOR-65).
 Unknown routes answer ``404``, are journaled and are
-failures; so are invalid JSON bodies, forced ref updates (the runner never forces) and a codeload request that
-carries an ``Authorization`` header (a token forwarded across the redirect).
+failures; so are invalid JSON bodies, forced ref updates outside a fork (the runner forces only the task's own fork
+branch, `github.rebase` of FIX-02; there ``force: true`` moves the branch to any commit, as at GitHub) and a codeload
+request that carries an ``Authorization`` header (a token forwarded across the redirect).
 
 Every API answer carries the rate-limit headers (``x-ratelimit-limit``/``-remaining``/``-used``/``-reset``/
 ``-resource``) per user; faults (`agent_doubles.github.faults`) inject errors, rate limits, delays and disconnects.
+A ``200`` answer of a ``GET`` carries a weak ``ETag`` (a digest of the body, `etag`); a request whose
+``If-None-Match`` names it is answered ``304`` without a body and is not counted against the user's limit, as GitHub
+does (HOT-52).
 
 Control routes (not journaled, not counted): ``GET /_double/state``, ``GET /_double/journal``,
 ``POST /_double/reset`` (empties the world, the plan, the device grants, the failures and the journal in memory),
@@ -78,6 +88,7 @@ from __future__ import annotations
 
 import base64
 import binascii
+import hashlib
 import json
 import re
 import threading
@@ -92,7 +103,7 @@ from urllib.parse import parse_qsl, unquote, urlencode, urlsplit
 from agent_doubles.common.journal import Entry, Journal, decode_body, redact_fields, redact_headers
 from agent_doubles.common.server import BodyError, DoubleHandler, DoubleServer
 from agent_doubles.common.state import state_document
-from agent_doubles.github import render
+from agent_doubles.github import gitpack, render
 from agent_doubles.github.deviceflow import DeviceFlow, DeviceFlowError
 from agent_doubles.github.faults import CONTINUING, Fault, FaultError, Plan, parse_expectation, parse_fault
 from agent_doubles.github.objects import (
@@ -178,6 +189,7 @@ _PARAM_PATTERNS = {
     "sha": r"[^/]+",
     "tree": r".+",
     "ref": r".+",
+    "path": r".+",
     "basehead": r".+",
     "key_id": r"[0-9]+",
 }
@@ -223,6 +235,7 @@ ROUTES = (
     Route("GET", "/repos/{owner}/{repo}/commits/{ref}/status", "api", "combined_status"),
     Route("GET", "/repos/{owner}/{repo}/commits/{ref}", "api", "commit"),
     Route("GET", "/repos/{owner}/{repo}/tarball/{ref}", "api", "tarball"),
+    Route("GET", "/repos/{owner}/{repo}/contents/{path}", "api", "contents"),
     Route("GET", "/codeload/{owner}/{repo}/legacy.tar.gz/{ref}", "codeload", "codeload"),
     Route("GET", "/repos/{owner}/{repo}/git/ref/{ref}", "api", "get_ref"),
     Route("POST", "/repos/{owner}/{repo}/git/refs", "api", "create_ref"),
@@ -253,6 +266,7 @@ ROUTES = (
     Route("POST", "/repos/{owner}/{repo}/issues/{number}/comments", "api", "create_comment"),
     Route("POST", "/credentials/revoke", "revoke", "revoke_credentials"),
     Route("POST", "/graphql", "api", "graphql"),
+    Route("POST", "/{owner}/{repo}.git/git-upload-pack", "git", "upload_pack"),
 )
 ROUTE_KEYS = frozenset(route.key for route in ROUTES)
 # What an API route handler returns: status, JSON payload (bytes for an empty redirect body) and extra headers.
@@ -286,6 +300,12 @@ def graphql_error(mutation: str | None, kind: str, message: str) -> dict[str, An
     if mutation is None:
         return {"errors": [error]}
     return {"data": {mutation: None}, "errors": [{**error, "path": [mutation]}]}
+
+
+def etag(payload: Any) -> str:
+    """The weak `ETag` of a JSON answer, as GitHub sends one with every `GET` (a digest of the body)."""
+    data = json.dumps(payload, separators=(",", ":"), sort_keys=True).encode()
+    return f'W/"{hashlib.sha256(data).hexdigest()[:40]}"'
 
 
 def match_route(method: str, path: str) -> tuple[Route, dict[str, str]] | None:
@@ -469,15 +489,18 @@ class GitHubDouble:
         with self._lock:
             return list(self._failures)
 
-    def rate_headers(self, user: User | None, exhausted_for: int | None = None) -> list[tuple[str, str]]:
-        """Rate-limit headers after counting one request of `user` (anonymous requests share one bucket)."""
+    def rate_headers(
+        self, user: User | None, exhausted_for: int | None = None, *, count: bool = True
+    ) -> list[tuple[str, str]]:
+        """Rate-limit headers after counting one request of `user` (anonymous requests share one bucket); `count`
+        False leaves the request out, as GitHub does for a `304` of a conditional request (HOT-52)."""
         key = user.login.lower() if user else ""
         now = int(self.clock())
         with self._lock:
             if self._reset_at is None or now >= self._reset_at:
                 self._reset_at = now + RATE_WINDOW
                 self._usage.clear()
-            used = self._usage[key] = self._usage.get(key, 0) + 1
+            used = self._usage[key] = self._usage.get(key, 0) + (1 if count else 0)
             reset = self._reset_at
         remaining = max(0, RATE_LIMIT - used)
         if exhausted_for is not None:
@@ -791,10 +814,19 @@ class _Handler(DoubleHandler):
                 call.entry, status, (payload, "text/html; charset=utf-8"), [*sent, *self._api_headers(call)], raw=True
             )
             return
+        if call.route.method == "GET" and status == 200 and call.route.area == "api":
+            tag = etag(payload)
+            if call.headers.get("if-none-match") == tag:
+                # GitHub answers an unchanged resource of a conditional request with 304 and does not count it
+                self._send(
+                    call.entry, 304, (b"", "application/json"), [*sent, *self._api_headers(call, False)], raw=True
+                )
+                return
+            sent.append(("etag", tag))
         sent += self._api_headers(call)
         self._send(call.entry, status, payload, sent)
 
-    def _api_headers(self, call: Call) -> list[tuple[str, str]]:
+    def _api_headers(self, call: Call, count: bool = True) -> list[tuple[str, str]]:
         sent: list[tuple[str, str]] = []
         if call.route.area == "api":
             limited = call.fault is not None and call.fault.kind in {"exhaust", "primary_rate_limit"}
@@ -802,7 +834,7 @@ class _Handler(DoubleHandler):
             sent += [
                 ("x-github-api-version-selected", API_VERSION),
                 ("x-github-media-type", "github.v3; format=json"),
-                *self.double.rate_headers(call.user, exhausted),
+                *self.double.rate_headers(call.user, exhausted, count=count),
             ]
         return sent
 
@@ -848,6 +880,8 @@ class _Handler(DoubleHandler):
             sso = f"required; url={self.double.served_url}/orgs/{owner}/sso?authorization_request=x"
             raise Reply(403, render.error_body(403, SAML_MESSAGE, docs=SAML_DOCS), (("x-github-sso", sso),))
         call.repo = repo = world.repo(owner, call.params["repo"])
+        if repo is None:
+            self._check_moved(call)
         needed = WRITE_PERMISSIONS.get(call.route.name)
         self._check_policies(token, owner, repo, needed is not None)
         read_only = repo is not None and needed == "contents" and repo.key in call.the_user.readonly
@@ -862,6 +896,20 @@ class _Handler(DoubleHandler):
             raise not_found()
         if read_only or (needed is not None and inst.permissions.get(needed) != "write"):
             raise Reply(403, render.error_body(403, "Resource not accessible by integration"))
+
+    def _check_moved(self, call: Call) -> None:
+        """The redirect of a former name of a repository the token reaches (HOT-56, `repos` module docstring)."""
+        world = self.double.world
+        moved = world.moved_to(call.params["owner"], call.params["repo"])
+        if moved is None:
+            return
+        token = call.the_token
+        reached = token.reaches(moved) if token.kind != "app" else world.installation_for(call.the_user, moved)
+        if not reached:
+            return
+        url = f"{self.double.urls.api}/repositories/{moved.id}"
+        status = 301 if call.route.method == "GET" else 307
+        raise Reply(status, render.error_body(status, "Moved Permanently", url=url), (("location", url),))
 
     def _check_policies(self, token: Token, owner: str, repo: Repo | None, write: bool) -> None:
         """An organisation's restriction of OAuth Apps and of classic tokens (KOR-65), as GitHub answers it."""
@@ -1108,6 +1156,30 @@ class _Handler(DoubleHandler):
             location += f"?token={self.double.download_token(repo, sha)}"
         return 302, b"", [("location", location)]
 
+    def _r_contents(self, call: Call) -> Result:
+        """``GET …/contents/{path}?ref=``: a file (base64) or the entries of a directory at the ref (default
+        branch without one); ``404`` for a path or ref the repository does not have (HOT-54)."""
+        repo = call.the_repo
+        sha = repo.resolve(call.query.get("ref") or repo.default_branch)
+        if sha is None:
+            raise not_found()
+        path = call.params["path"].strip("/")
+        files = repo.objects.files(repo.tree_of(sha))
+        if path in files:
+            data = repo.objects.blob(files[path].sha)
+            name = path.rpartition("/")[2]
+            payload = {"type": "file", "name": name, "path": path, "sha": files[path].sha, "size": len(data)}
+            return 200, {**payload, "encoding": "base64", "content": base64.b64encode(data).decode()}, []
+        entries: dict[str, str] = {}
+        for found in files:
+            if found.startswith(f"{path}/"):
+                first, _, rest = found[len(path) + 1 :].partition("/")
+                entries[first] = "dir" if rest else "file"
+        if not entries:
+            raise not_found()
+        listing = [{"type": kind, "name": name, "path": f"{path}/{name}"} for name, kind in sorted(entries.items())]
+        return 200, listing, []
+
     def _r_codeload(self, call: Call) -> None:
         double = self.double
         if "authorization" in call.headers:
@@ -1122,6 +1194,59 @@ class _Handler(DoubleHandler):
             data = tarball(repo, sha)
         disposition = f"attachment; filename={repo.owner}-{repo.name}-{sha[:7]}.tar.gz"
         self._send(call.entry, 200, (data, "application/x-gzip"), [("content-disposition", disposition)], raw=True)
+
+    def _r_upload_pack(self, call: Call) -> None:
+        """Git's smart HTTP fetch, protocol version 2 (HOT-58, `gitpack`): HTTP Basic with the token as password;
+        a private repository needs a token that reaches it (``401`` without a usable credential, ``404`` when the
+        token does not reach it). Every commit reachable from a ref or a pull request head of the repository is
+        served; another ``want`` is an ``ERR not our ref`` line, and a request whose ``object-format`` (``sha1`` when
+        it names none) is not the repository's is an ``ERR mismatched object format`` line, as git answers."""
+        double = self.double
+        if call.headers.get("git-protocol") != "version=2":
+            double.fail("git-upload-pack without Git-Protocol: version=2")
+        with double.world.lock:
+            repo = double.world.repo(call.params["owner"], call.params["repo"])
+            if repo is None:
+                raise not_found()
+            if repo.private:
+                self._git_access(call, repo)
+            try:
+                wants = gitpack.parse_fetch(call.raw)
+            except gitpack.FetchError as error:
+                double.fail(f"git-upload-pack: {error}")
+                raise Reply(400, render.error_body(400, str(error))) from None
+            served: set[str] = set()
+            heads = [*repo.refs.values(), *(repo.head_of(pull) for pull in repo.pulls.values())]
+            for head in heads:
+                if head is not None and head not in served:
+                    served |= repo.ancestors(head)
+            missing = [want for want in wants if want not in served]
+            if gitpack.requested_format(call.raw) != repo.objects.object_format:
+                data = gitpack.error("upload-pack: mismatched object format")
+            elif missing:
+                data = gitpack.error(f"upload-pack: not our ref {missing[0]}")
+            else:
+                data = gitpack.answer(gitpack.pack(repo.objects, wants))
+        self._send(call.entry, 200, (data, "application/x-git-upload-pack-result"), [], raw=True)
+
+    def _git_access(self, call: Call, repo: Repo) -> None:
+        """The token of a Git request (HTTP Basic, the password) must reach the private `repo`."""
+        world = self.double.world
+        scheme, _, value = call.headers.get("authorization", "").partition(" ")
+        token: str | None = None
+        if scheme.lower() == "basic":
+            try:
+                token = base64.b64decode(value, validate=True).decode().partition(":")[2]
+            except (binascii.Error, UnicodeDecodeError):
+                token = None
+        user = None if not token else world.user_for_token(token)
+        found = None if user is None or token is None else world.tokens.get(token)
+        if user is None or found is None:
+            challenge = (("www-authenticate", 'Basic realm="GitHub"'),)
+            raise Reply(401, render.error_body(401, "Authentication failed"), challenge)
+        reached = found.reaches(repo) if found.kind != "app" else world.installation_for(user, repo) is not None
+        if not reached:
+            raise Reply(404, render.error_body(404, "Repository not found."))
 
     # --- refs -----------------------------------------------------------------------------------------
 
@@ -1154,13 +1279,14 @@ class _Handler(DoubleHandler):
         body = call.json_body()
         repo = call.the_repo
         name = f"refs/{call.params['ref']}"
-        if body.get("force", False) is not False:
+        forced = body.get("force", False)
+        if forced is not False and (forced is not True or repo.parent is None):
             self.double.fail(f"{call.route.key}: forced ref update of {name}")
             raise unprocessable("Forced updates are refused by the double")
         if name not in repo.refs:
             raise unprocessable("Reference does not exist")
         sha = self._commit_sha(call, body.get("sha"))
-        if repo.refs[name] not in repo.ancestors(sha):
+        if not forced and repo.refs[name] not in repo.ancestors(sha):
             raise unprocessable("Update is not a fast forward")
         repo.refs[name] = sha
         return 200, render.ref(self.double.urls, repo, name, sha), []
@@ -1461,7 +1587,9 @@ class _Handler(DoubleHandler):
         head, base = repo.head_of(pull) or "", repo.branch(pull.base) or ""
         shas = repo.history(head, repo.ancestors(base)) if head and base else []
         page, headers = self._paginate(call, shas)
-        return 200, [render.git_commit(self.double.urls, repo, sha) for sha in page], headers
+        # GitHub lists REST commits here (`commit.verification` nested), as compare does (FIX-03)
+        world = self.double.world
+        return 200, [render.commit_summary(self.double.urls, world, repo, sha) for sha in page], headers
 
     def _r_list_reviews(self, call: Call) -> Result:
         repo, pull = call.the_repo, self._pull(call)

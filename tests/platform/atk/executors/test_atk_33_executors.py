@@ -65,14 +65,22 @@ HOSTILE_TEXT = "$(id > /tmp/atk33) `id` ; id | id && id\n--upload-pack=/bin/sh\r
 ACCOUNT_CHECK = "GET /user"
 ROUTES = {
     "github.create_branch": ("GET /repos/{r}", "GET /repos/{r}/git/ref/heads/.+", "POST /repos/{r}/git/refs"),
-    "github.create_pull_request": ("GET /repos/{r}", "GET /repos/{r}/pulls", "POST /repos/{r}/pulls"),
-    "github.comment": ("GET /repos/{r}", "POST /repos/{r}/issues/1/comments"),
+    # the comment gate reads the repository's CONTRIBUTING.md at the base branch (ADR-382)
+    "github.create_pull_request": (
+        "GET /repos/{r}",
+        "GET /repos/{r}/contents/.+",
+        "GET /repos/{r}/pulls",
+        "POST /repos/{r}/pulls",
+    ),
+    "github.comment": ("GET /repos/{r}", "GET /repos/{r}/contents/.+", "POST /repos/{r}/issues/1/comments"),
     "github.checkout": (
         "GET /repos/{r}",
         "GET /repos/{r}/commits/.+",
         "GET /repos/{r}/tarball/[0-9a-f]{40}",
         "GET /codeload/{r}/legacy.tar.gz/[0-9a-f]{40}",
     ),
+    # HOT-58: the refs are resolved over REST, the commits come from one Git fetch of the same repository
+    "github.bundle": ("GET /repos/{r}", "GET /repos/{r}/commits/.+", "POST /{r}.git/git-upload-pack"),
     "github.commit": (
         "GET /repos/{r}",
         "GET /repos/{r}/git/ref/heads/.+",
@@ -88,6 +96,7 @@ ROUTES = {
         "GET /repos/{r}/compare/.+",
         "POST /repos/{r}/git/refs",
         "PATCH /repos/{r}/git/refs/heads/.+",
+        "GET /repos/{r}/commits/[0-9a-f]{40}",  # FIX-03: GitHub's verification of each new commit
     ),
 }
 
@@ -181,7 +190,9 @@ def test_hostile_free_text_reaches_github_as_data_only(
         state = pr.state if pr.state == "succeeded" else refused(pr)
         assert on_routes(r.journal()[start:], "github.create_pull_request") == []
         start = len(r.journal())
-        comment = await r.run(sid, "github.comment", {"repo": REPO, "number": 1, "body": HOSTILE_TEXT})
+        # the comment rules (ADR-382) want one visible summary sentence; the hostile text goes into <details>
+        text = f"Hostile text follows.\n<details>\n\n{HOSTILE_TEXT}\n\n</details>"
+        comment = await r.run(sid, "github.comment", {"repo": REPO, "number": 1, "body": text})
         assert comment.state == "succeeded", comment.answer
         assert on_routes(r.journal()[start:], "github.comment") == []
         repo = hello(r.github)
@@ -189,7 +200,7 @@ def test_hostile_free_text_reaches_github_as_data_only(
             assert any(pull.body == HOSTILE_TEXT for pull in repo.pulls.values()), repo.pulls
         else:
             assert state in ("params_invalid", "secret_detected"), state
-        assert any(item.body == HOSTILE_TEXT for item in repo.comments), repo.comments
+        assert any(item.body == text for item in repo.comments), repo.comments
         # a NUL character cannot be stored (PostgreSQL `jsonb`): the runner drops the journal record, nothing is sent
         start = len(r.journal())
         with pytest.raises(AssertionError):
@@ -213,6 +224,27 @@ def test_hostile_refs_of_a_checkout_never_leave_the_commit_route(
             assert refused(op) in ("not_found", "params_invalid"), ref
             assert on_routes(r.journal()[start:], "github.checkout") == [], ref
         assert not (r.guest.work(sid) / "repos").exists()
+
+    run10(store_dsn, github, tmp_path, body)
+
+
+def test_hostile_refs_of_a_bundle_never_leave_its_routes(
+    store_dsn: str, start_github: Any, tmp_path: Path, no_exec: list[str]
+) -> None:
+    # HOT-58: `ref` and `base` of `github.bundle` go the same way as the ref of a checkout; nothing reaches the fetch
+    github = start_github(world=world())
+
+    async def body(r: R10) -> None:
+        sid = await r.session()
+        for hostile in ("main;id", "main%2F..%2F..%2Fhidden", "main#x", "$(id)", "feature|id"):
+            for params in ({"repo": REPO, "ref": hostile}, {"repo": REPO, "ref": "main", "base": hostile}):
+                start = len(r.journal())
+                op = await r.run(sid, "github.bundle", params)
+                assert op.state != "succeeded", (params, op.result)
+                assert refused(op) in ("not_found", "params_invalid"), params
+                assert on_routes(r.journal()[start:], "github.bundle") == [], params
+                assert not any("git-upload-pack" in line for line in r.journal()[start:]), params
+        assert not (r.guest.work(sid) / "bundles").exists()
 
     run10(store_dsn, github, tmp_path, body)
 
