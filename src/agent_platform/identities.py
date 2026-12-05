@@ -46,7 +46,13 @@ open).
   (`resign.REPAIR`) as `next` of a record whose newest version such an agent wrote (`author_not_writer`,
   `resign.Resigner.hint`).
 - `names`: how the operations of a task show their identity (`task operations`): the login of an own account, the
-  organization of a company account, `other` for anything else.
+  bot login `<slug>[bot]` of a company account that holds a GitHub App, the organization of any other company account,
+  `other` for anything else.
+- GitHub App (ADR-681): the hub names the public part of a company record's App (`app {app_id, slug}` of the metadata);
+  `github accounts` lists such a record with `kind` `github_app`, its `slug`, `app_id` and the workgroups it is
+  enabled for (`wg_ids`). `store_company` sends `app` with every App body it stores, so the hub knows it; an own
+  record never holds the App form (`unverifiable`, `params_invalid`). `github connect --org --app-id` builds the body
+  (`agent_platform.githubapp`).
 """
 
 from __future__ import annotations
@@ -73,8 +79,11 @@ from agent_runner.crypto.encoding import b64u_decode, body_json, format_time, pa
 from agent_runner.crypto.errors import CryptoError
 from agent_runner.crypto.ids import uuid7
 from agent_runner.crypto.log.wraps import CRED, WrapSlot, cred_readers, revoked_agents
+from agent_runner.github.app import SLUG_RE, app_of, is_app
 
 KIND = "github"
+APP_KIND = "github_app"
+"""The kind `github accounts` and `names` give a company record that holds a GitHub App (ADR-681 section 6)."""
 USER, ORG = "user", "org"
 SCOPES = ("org", "wg")
 GITHUB_SETTINGS_URL = "https://github.com/settings/applications"
@@ -102,6 +111,8 @@ class Meta:
     epoch: int
     created_at: str
     updated_at: str
+    app: dict[str, Any] | None = None
+    """`{app_id, slug}` of the GitHub App a company record holds (ADR-681); None without, or from a hub before."""
 
 
 # --- reading ---
@@ -109,6 +120,21 @@ class Meta:
 
 def _count(value: object) -> bool:
     return isinstance(value, int) and not isinstance(value, bool) and value >= 1
+
+
+def _app(value: object) -> dict[str, Any] | None:
+    """The `app` of `github_identity_meta` (None for null or a hub before ADR-681); `response_invalid` otherwise."""
+    if value is None:
+        return None
+    if (
+        not isinstance(value, dict)
+        or set(value) != {"app_id", "slug"}
+        or not _count(value["app_id"])
+        or not isinstance(value["slug"], str)
+        or not SLUG_RE.fullmatch(value["slug"])
+    ):
+        raise unverified("response_invalid")
+    return {"app_id": value["app_id"], "slug": value["slug"]}
 
 
 def _meta(item: dict[str, Any]) -> Meta:
@@ -130,6 +156,7 @@ def _meta(item: dict[str, Any]) -> Meta:
         item["epoch"],
         item["created_at"],
         item["updated_at"],
+        _app(item.get("app")),
     )
 
 
@@ -221,8 +248,8 @@ def open_own(
         body = parse_json(open_credential(ck, record, key))
     except CryptoError as error:
         raise Unverifiable(error.code) from None
-    if not isinstance(body, dict) or not valid_github(body):
-        raise Unverifiable("params_invalid")
+    if not isinstance(body, dict) or not valid_github(body) or is_app(body):
+        raise Unverifiable("params_invalid")  # a person's own record never holds a GitHub App (ADR-681 section 1)
     return checked, body
 
 
@@ -259,19 +286,32 @@ def _company_author(account: Account, meta: Meta, revoked: Callable[[], frozense
     }
 
 
+def _company_kind(meta: Meta, enablement: list[dict[str, Any]] | None) -> dict[str, Any]:
+    """What `github accounts` names of a company record that holds a GitHub App (ADR-681 section 6): the kind
+    `github_app`, its slug and App ID, and the workgroups it is enabled for (when the hub names the enablement);
+    nothing for any other record."""
+    if meta.app is None:
+        return {}
+    found = {"kind": APP_KIND, "slug": meta.app["slug"], "app_id": meta.app["app_id"]}
+    if enablement is None:
+        return found
+    return {**found, "wg_ids": sorted(item["wg_id"] for item in enablement if item["identity_id"] == meta.id)}
+
+
 def _entry(
     account: Account,
     meta: Meta,
     keys: dict[int, bytes],
     resigner: Resigner,
     revoked: Callable[[], frozenset[str]],
+    enablement: list[dict[str, Any]] | None = None,
 ) -> dict[str, Any] | None:
     """One identity as `github accounts` prints it; None when an own record is gone meanwhile."""
     listed = {"id": meta.id, "owner_kind": meta.owner_kind, "primary": meta.primary}
     times = {"version": meta.version, "epoch": meta.epoch, "updated_at": meta.updated_at}
     if meta.owner_kind == ORG:
         company = {**listed, "status": "company", "org_id": meta.owner_id, "created_at": meta.created_at, **times}
-        return {**company, **_company_author(account, meta, revoked)}
+        return {**company, **_company_kind(meta, enablement), **_company_author(account, meta, revoked)}
     answer = fetch_identity(account, meta.id)
     if answer is None:
         return None
@@ -290,7 +330,7 @@ def github_accounts(account: Account) -> dict[str, Any]:
     keys = account.cred_keys() if any(meta.owner_kind == USER for meta in identities) else {}
     resigner = Resigner(account)  # reads the logs only for a record a former author wrote
     revoked = cache(lambda: revoked_agents([log.state for log in account.user_logs()]))
-    entries = [_entry(account, meta, keys, resigner, revoked) for meta in identities]
+    entries = [_entry(account, meta, keys, resigner, revoked, enablement) for meta in identities]
     return {
         "identities": [entry for entry in entries if entry is not None],
         "defaults": defaults,
@@ -308,6 +348,10 @@ def names(account: Account) -> dict[str, dict[str, Any]]:
     for entry in listed:
         if entry["status"] == "verified":
             found[entry["id"]] = {"kind": "login", "login": entry["login"]}
+        elif entry["status"] == "company" and entry.get("kind") == APP_KIND:
+            # a GitHub App acts as its bot user (ADR-681 section 6)
+            login = f"{entry['slug']}[bot]"
+            found[entry["id"]] = {"kind": APP_KIND, "login": login, "slug": entry["slug"], "org_id": entry["org_id"]}
         elif entry["status"] == "company":
             found[entry["id"]] = {"kind": "company", "org_id": entry["org_id"]}
     return found
@@ -459,6 +503,9 @@ def _store_once(
     record = seal_credential(key, fields, body_json(body), account.signer.sig)
     del key  # the admin cannot read the record back (module docstring)
     put = {"owner_id": org, "record": record, "expected_version": expected, "key": {"epoch": epoch, "wraps": wraps}}
+    app = app_of(body)
+    if app is not None:  # the public part of a GitHub App for the hub (ADR-681 section 1)
+        put["app"] = {"app_id": app.app_id, "slug": app.slug}
     try:
         answer = account.call("PUT", f"/v1/github-identities/{segment(record_id)}", put)
     except PlatformError as error:

@@ -148,6 +148,13 @@ NEXT: dict[str, str] = {
         "again with `agent-platform credentials set-kas --login <login>` (password on stdin); `unreachable` means "
         "the provider could not be reached: run the command again later."
     ),
+    "github_app_refused": (
+        "GitHub refused the App or answered in a form this tool does not read (see `reason`), so nothing was stored. "
+        "`jwt_refused`: the key file is no key of this App (or `--client-id` names another App); `app_mismatch`: "
+        "`--app-id` names another App than the key's; `owner_not_organization`: the App does not belong to a GitHub "
+        "organization, register it under the organization; `installation_unknown`: an `--installation` is not one of "
+        "the App's; `bot_unknown`, `response_invalid` or `unreachable`: run the command again later."
+    ),
     "kas_incomplete": (
         "At least one subscription failed (see `subscriptions`: `result` `failed` with its `reason`); the others are "
         "done. `kas_<code>` with `password_replaced` false: the provider refused the new password, the mail account is "
@@ -248,6 +255,19 @@ NEXT_FOR_REASON: dict[tuple[str, str], str] = {
         "rotate --force` re-signs what a replaced agent of this account wrote; a company account is connected again). "
         "Without a `next` the author may be removed or foreign, or the verdict waits for an organization log the hub "
         "does not serve now: list it again later, and remove and add the record only when it stays so."
+    ),
+    ("invalid_argument", "app_options"): (
+        "A GitHub App as company account takes `--org <org_id> --app-id <id> --private-key <file>`, optionally "
+        "`--client-id <id>`, `--installation <id>` (repeatable, at most 100) and `--identity <record>`, and none of "
+        "`--token`, `--from-gh`, `--app`, `--signing-key`, `--device` or `--request`; `--private-key`, `--client-id` "
+        "and `--installation` go only with `--app-id`."
+    ),
+    ("invalid_argument", "key_unreadable"): (
+        "The file of `--private-key` cannot be read on this computer; check its path and its permissions."
+    ),
+    ("invalid_argument", "key_invalid"): (
+        "The file of `--private-key` is no RSA private key in PEM (at most 8192 bytes): take the `.pem` file GitHub "
+        "gave for the App (the App's settings, Private keys)."
     ),
     ("invalid_argument", "replace_reason"): (
         '`--replace` and `--reason "<why>"` go together: the reason is one line of 1 to 200 characters. With '
