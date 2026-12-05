@@ -11,12 +11,13 @@ import threading
 import time
 from collections.abc import Callable
 from dataclasses import replace
+from functools import partial
 from typing import Any, cast
 
 import pytest
 
 from agent_guest import hooks, server
-from agent_guest.apisock import SENT, ApiClient, ApiSockError
+from agent_guest.apisock import NOT_SENT, SENT, ApiClient, ApiSockError
 from agent_guest.config import GuestConfig
 from agent_guest.hooks import HookAddon, HookCall
 from agent_guest.routing import Router
@@ -51,6 +52,11 @@ def body_of(response: Any) -> Any:
 
 def failures(control: Control) -> int:
     return control.appended.count(("guest.error", {"code": "hook_handler_failed"}))
+
+
+def reported_once(control: Control) -> bool:
+    """The session was ended once, for its prompt."""
+    return control.reported() == [{"session_id": SESSION_ID, "event": "UserPromptSubmit"}]
 
 
 class Recording:
@@ -256,6 +262,54 @@ def test_a_call_that_reached_the_control_process_is_not_repeated(monkeypatch: py
     with pytest.raises(ApiSockError):
         hooks._again("PreToolUse", unsent)  # only a turn's end is tried again
     assert calls == [2]
+
+
+def test_the_attempts_of_a_turns_end_stop_waiting_within_their_budget(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Each attempt itself waits up to `apisock.RECONNECT_SECONDS` for a control process that is away: the waits of
+    `_again` stop once attempts and waits used `TURN_RETRY_BUDGET_SECONDS`, then one last attempt."""
+    now = [0.0]
+    waits: list[float] = []
+
+    def sleep(seconds: float) -> None:
+        waits.append(seconds)
+        now[0] += seconds
+
+    def away() -> None:
+        now[0] += 10.0  # the attempt waited RECONNECT_SECONDS for the control process
+        raise ApiSockError("unavailable")
+
+    monkeypatch.setattr(hooks, "MONOTONIC", lambda: now[0])
+    monkeypatch.setattr(hooks, "SLEEP", sleep)
+    with pytest.raises(ApiSockError):
+        hooks._again("Stop", away)
+    assert waits == [1.0, 2.0]  # 10 + 1 + 10 + 2 + 10 = 33 s: past the 31 s, no further wait
+    assert now[0] == 43.0  # the last attempt after it
+
+    def at_once() -> None:
+        raise ApiSockError("unavailable", [NOT_SENT])
+
+    now[0], waits[:] = 0.0, []
+    with pytest.raises(ApiSockError):
+        hooks._again("Stop", at_once)
+    assert waits == list(hooks.TURN_RETRY_SECONDS)  # attempts that fail at once keep every wait
+
+
+def test_a_prompt_check_that_never_reached_the_control_process_leaves_the_session_alone(
+    guest_config: GuestConfig, schemas: SchemaSet
+) -> None:
+    """The control process stayed away longer than the wait for it: the check was never sent, nothing was accepted,
+    Claude Code has its `block` - like a refusal, the session goes on. A check that was sent may have accepted the
+    prompt: that session still ends, and so does one whose check the control process answered `unavailable` itself
+    (an error after the acceptance was committed)."""
+    control = Control(unsent=("prompt.check",))
+    response = handle(guest_config, schemas, control, "UserPromptSubmit", hook_body("UserPromptSubmit", prompt="x"))
+    assert body_of(response) == hooks.closed_answer("UserPromptSubmit")
+    eventually(lambda: failures(control) == 1)
+    assert control.reported() == []
+
+    for other in (Control(sent=("prompt.check",)), Control(fail=("prompt.check",))):
+        handle(guest_config, schemas, other, "UserPromptSubmit", hook_body("UserPromptSubmit", prompt="x"))
+        eventually(partial(reported_once, other))
 
 
 def test_a_turns_end_without_any_control_process_answers_in_time(
