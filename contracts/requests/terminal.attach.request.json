@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://agent.dfx.swiss/contracts/requests/terminal.attach.request.json",
   "title": "device request body terminal.attach",
-  "description": "the person's terminal on the tmux pane of a session (KONZEPT E-56, ADR-544): session = the session whose pane is attached, window = the window on the person's computer (the slot: one connection per window, a reconnect of the window replaces its former one), public_key = the Ed25519 key the agent tool made for this one connection (OpenSSH public line without comment). Sent by the user or the user's agent (KONZEPT E-49); the hub checks the right on the session's task at the tunnel; no follow-up requests",
+  "description": "the person's terminal on the tmux pane of a session (KONZEPT E-56, ADR-544): session = the session whose pane is attached, window = the window on the person's computer or the browser terminal's page (the slot: one connection per window, a reconnect of the window replaces its former one), public_key = the Ed25519 key the agent tool or the browser made for this one connection (OpenSSH public line without comment; the browser's private key is a non-extractable WebCrypto key, KONZEPT E-56 change of 2026-12-04). Sent by the user or the user's agent (KONZEPT E-49); the hub checks the right on the session's task at the tunnel; no follow-up requests",
   "type": "object",
   "properties": {
     "session": {

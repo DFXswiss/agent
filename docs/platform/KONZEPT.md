@@ -1628,6 +1628,18 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
 - **Umsetzung:** gebaut – [ADR-544](adr/544-window-ssh-tmux-attach.md): Gerätanfrage `terminal.attach`, der Tunnel
   des Hubs (das Relais der VNC-Tunnel von [ADR-106](adr/106-vnc-when-a-human-is-needed.md)), je Verbindung ein
   `sshd -i` in der VM mit erzwungenem `tmux attach`, `window new` mit einer Hauptsession ohne ersten Prompt.
+- **Änderung 2026-12-04 (im Browser öffnen):** Neben „tmux starten“ (das lokale Terminal) hat jede Session, an die man
+  sich hängen kann, „Im Browser öffnen“: ein Terminal in der Webseite, das das Claude Code dieser Session ist, genau
+  wie im lokalen Fenster (ganze Fläche, Tasten, Grösse, Scrollen, Kopieren und Einfügen; wer nur lesen darf, liest
+  nur). Es bleibt Ende-zu-Ende verschlüsselt wie das lokale Fenster: der SSH-Client läuft im Browser selbst, der
+  Schlüssel der Verbindung entsteht im Browser und verlässt ihn nie, der Host-Schlüssel der VM kommt aus der
+  versiegelten Antwort des Geräts, und der Browser nutzt denselben Tunnel des Hubs. Hub und Runner sehen nur
+  Chiffretext; eine Variante, in der der Hub SSH beendet und den Bildschirm sieht, gibt es nicht. Gespeichert wird
+  davon nichts ([E-46](#e-46), Klarstellung vom 2026-12-04). Dieselben Rechte, dieselbe Prüfung jede Minute, dieselbe
+  Anfrage `terminal.attach`. Wortlaut: auf „Ist das schwierig?“ zu tmux-Sessions im Browser, nachdem die Wege erklärt
+  waren (ein SSH-Client im Browser, der die Ende-zu-Ende-Verschlüsselung behält, oder der Hub spricht SSH und sieht
+  den Bildschirm, wovon abgeraten wurde):
+  > Ja genau, mach daraus einen eigenen Task. Grundsätzlich will ich das haben, aber ist jetzt auch nicht oberste Prio.
 
 ## Teil C – Auslegungen, bis der Auftraggeber anders entscheidet
 

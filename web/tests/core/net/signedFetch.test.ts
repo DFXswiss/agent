@@ -2,7 +2,11 @@
 // catalog, the session notices and the stream request.
 import { describe, expect, it } from 'vitest';
 import { fromUtf8, utf8 } from '../../../src/core/encoding/bytes';
+import { p256VerifyRaw } from '../../../src/core/crypto/keys';
+import { requestText, sha256Hex } from '../../../src/core/net/responseCheck';
 import {
+  AUTH_PROTOCOL,
+  TUNNEL_PROTOCOL,
   NONCE_BYTES,
   RENEW_BEFORE_MS,
   errorOf,
@@ -67,6 +71,22 @@ describe('signed requests', () => {
     expect(hub.requests[0]!.body).toHaveLength(0);
     expect(hub.requests[0]!.headers['content-type']).toBeUndefined();
     expect(hub.requests[0]!.headers['agent-nonce']).not.toBe(hub.requests[1]!.headers['agent-nonce']);
+  });
+
+  it('signs a WebSocket upgrade in the subprotocol offer (agent_hub.http.subprotocol)', async () => {
+    const session = await makeSession();
+    const client = new SignedClient({ fetch, host: HOST, hubKey: HUB_KEY, session: () => session, now: () => T0 });
+    const target = '/v1/sessions/0190f000-0000-7000-8000-0000000000e1/terminal/0190f000-0000-7000-8000-0000000000e2';
+    const [tunnel, auth] = await client.upgradeProtocols(target);
+    expect(tunnel).toBe(TUNNEL_PROTOCOL);
+    expect(auth!.startsWith(AUTH_PROTOCOL)).toBe(true);
+    expect(auth).toMatch(/^agent-auth\.[A-Za-z0-9_-]+$/);
+    const [keyId, agentTime, nonce, signature] = fromUtf8(b64uDecode(auth!.slice(AUTH_PROTOCOL.length))).split('\n');
+    expect([keyId, agentTime]).toEqual([session.keyId, '2026-11-21T12:00:00Z']);
+    const text = requestText(keyId!, 'GET', HOST, target, agentTime!, nonce!, await sha256Hex(new Uint8Array(0)));
+    await expect(p256VerifyRaw(session.publicKey, b64uDecode(signature!), text)).resolves.toBeUndefined();
+    const signedOut = new SignedClient({ fetch, host: HOST, hubKey: HUB_KEY, session: () => null });
+    await expect(signedOut.upgradeProtocols(target)).rejects.toMatchObject({ code: 'unauthorized' });
   });
 
   it('derives the host line from the origin', () => {
