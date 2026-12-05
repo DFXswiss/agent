@@ -650,7 +650,7 @@ agent-platform github connect --identity <identity_id> --signing-key   # reconne
 agent-platform github primary --identity <identity_id>                 # the account used when nothing is chosen
 agent-platform github remove --identity <identity_id>
 agent-platform github rewrap               # further own accounts under the newest credential key (also after rotate)
-agent-platform github connect --org <org_id> --wait 120                # a company account (admins of the org)
+agent-platform github connect --org <org_id> --app-id <app_id> --private-key app.pem   # the org's GitHub App (admins)
 agent-platform github default set --org <org_id> --identity <identity_id>   # or --wg <wg_id>; --none clears it
 agent-platform github enable --identity <identity_id> --wg <wg_id>      # the workgroups of a company account (admins); --none: none
 agent-platform task create --wg <wg_id> --text "…" --github-identity <identity_id>   # the task acts as that account
@@ -672,14 +672,26 @@ there (`revoke_at` names the page).
 (`github accounts`). The primary one is used when nothing else is chosen. A task, a workgroup default or an
 organization default can name another one: the platform takes the task's choice, then the workgroup's default, then
 the organization's default, then the primary account of the human who gave the latest prompt. Defaults can only be
-company accounts. A company account belongs to an organization: only its admins connect one (`github connect --org`);
-the device's answer is sealed on this computer for the organization's execution devices only, so afterwards neither
-your user nor you can read it back, and `github accounts` shows it by organization and date only. `--identity` with
-`--org` reconnects that company account. `--signing-key` asks the device for an own SSH signing key of the account
+company accounts. A company account belongs to an organization: only its admins connect one. The company account of a
+team organization is a GitHub App owned by its GitHub organization (ADR-681): `github connect --org <org_id> --app-id
+<app_id> --private-key <file>` reads the App's private key file (never printed), asks GitHub with the App's JWT for
+the App, its bot user `<slug>[bot]` and its installations (`--installation <id>` names them instead; `--client-id` when
+the JWT is to name the App by its client ID), and stores it without a device; it prints the record ID, the slug, the
+App ID and the installations. A refusal of GitHub is `github_app_refused` with its `reason` (for example
+`owner_not_organization` for an App of a personal account), and `hub_error: peer_outdated` names the execution
+`devices` that need a newer runner first. Every `github.*` operation of a workgroup it is enabled for and is the
+default of then acts as `<slug>[bot]`, and GitHub signs its commits. A token of a person - also your user's GitHub CLI
+login or a personal access token - is no company account: `github connect --org` without `--app-id` stores only the
+operator's account and refuses any other answer (`github_app_refused`, reason `token_company`, nothing stored); the
+web's company accounts screen shows the same registration command and the setup guide. Whatever is stored for a company account is sealed
+on this computer for the organization's execution devices only, so afterwards neither your user nor you can read it
+back; `github accounts` shows it by organization and date, an App with `kind: github_app`, its `slug`, `app_id` and
+the workgroups it is enabled for (`wg_ids`). `--identity` with `--org` reconnects that company account (also with
+`--app-id`, for example with a new key). `--signing-key` asks the device for an own SSH signing key of an own account
 (`signing`: `registered`, or `scope_missing` when the token may not add signing keys). A choice or default refused
 with `hub_error: peer_outdated` names the execution `devices` that need a newer runner first; tell your user.
-`task operations` names the account each operation acted with (`github_account`) and who triggered it
-(`triggered_by`).
+`task operations` names the account each operation acted with (`github_account`; an App by its bot login) and who
+triggered it (`triggered_by`).
 
 **Personal rules**
 

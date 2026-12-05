@@ -40,6 +40,7 @@ from .a38_errors import (
 from .local_ci import LocalCiError, parse_comment
 from .pr_guard_config import (
     _LOGIN_RE,
+    BOT_SUFFIX,
     CONFIG_PATH as PR_GUARD_CONFIG_PATH,
     PrGuardConfigError,
     company_accounts,
@@ -1615,7 +1616,10 @@ def _human_coauthor(text: str, patterns: AttributionPatterns, company: frozenset
     A human trailer names no configured tool or noreply address and is no
     company account: neither its display name nor the local part of its
     GitHub noreply address (``<id>+<login>@users.noreply.github.com``) is a
-    listed login.
+    listed login. A bot is never that human (ADR-681): a display name or
+    address login ending in ``[bot]`` (the bot user of a GitHub App,
+    ``<id>+<slug>[bot]@users.noreply.github.com``) does not count, listed
+    or not.
     """
     for match in _COAUTHOR_LINE_RE.finditer(text):
         line = match.group(0)
@@ -1626,6 +1630,8 @@ def _human_coauthor(text: str, patterns: AttributionPatterns, company: frozenset
         name = (rest[: email_m.start()] if email_m else rest).strip().casefold()
         local = email_m.group(1).split("@", 1)[0].casefold() if email_m else ""
         login = local.split("+", 1)[1] if "+" in local else local
+        if name.endswith(BOT_SUFFIX) or login.endswith(BOT_SUFFIX):
+            continue
         if name and name not in company and login not in company:
             return True
     return False

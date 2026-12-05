@@ -49,11 +49,13 @@ request).
 
 from __future__ import annotations
 
+import contextlib
 import re
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from typing import Any, cast
 
-from agent_runner.github import identity, migration_numbers, ops, pulls
+from agent_runner.github import app, identity, migration_numbers, ops, pulls
 from agent_runner.github.client import GitHubClient, GitHubError
 from agent_runner.github.device_flow import UUID_RE
 from agent_runner.operations import settings as workgroup_settings
@@ -240,9 +242,18 @@ def _opener(user: object) -> str | None:
     return login if isinstance(login, str) and LOGIN_RE.fullmatch(login) else None
 
 
-async def _pull_state(client: GitHubClient, allowed: WorkgroupSettings, repo: str, number: int) -> dict[str, Any]:
+async def _pull_state(
+    client_of: Callable[[str], Awaitable[GitHubClient]], allowed: WorkgroupSettings, repo: str, number: int
+) -> dict[str, Any]:
+    """One pull request's state (`found: false` with its code when it cannot be read); a company account's App that is
+    not installed on the repository is `repo_not_accessible` for that pull request alone (ADR-681), as GitHub's
+    refusal of a token that does not reach it."""
     if not allowed.allows(repo):
         return {"repo": repo, "number": number, "found": False, "code": "repo_not_allowed"}
+    try:  # a client that does not open fails the whole request (`_read`), except an App that does not reach the repo
+        client = await client_of(repo)
+    except app.NotInstalled:
+        return {"repo": repo, "number": number, "found": False, "code": "repo_not_accessible"}
     try:
         return {"repo": repo, "number": number, **_state(await pulls.read_pull(client, repo, number))}
     except GitHubError as error:
@@ -252,16 +263,20 @@ async def _pull_state(client: GitHubClient, allowed: WorkgroupSettings, repo: st
         return {"repo": repo, "number": number, "found": False, "code": codes.get(error.kind, "upstream_error")}
 
 
-async def _migrations(client: GitHubClient, states: list[Any]) -> None:
-    """Adds `migrations` to the open pull requests whose base declares migration series (module docstring)."""
-    reader = migration_numbers.Reader(client)
+async def _migrations(client_of: Callable[[str], Awaitable[GitHubClient]], states: list[Any]) -> None:
+    """Adds `migrations` to the open pull requests whose base declares migration series (module docstring); each
+    repository is read with its own client (`client_of`), one reader per repository."""
+    readers: dict[str, migration_numbers.Reader] = {}
     read: list[dict[str, Any]] = []
     groups: dict[tuple[str, str], dict[int, migration_numbers.Inputs | None]] = {}
     for item in states:
         if not item["found"] or item["state"] != "open":
             continue
+        key = item["repo"].lower()
+        if key not in readers:
+            readers[key] = migration_numbers.Reader(await client_of(item["repo"]))
         try:
-            found = await reader.inputs(item["repo"], item["number"], item["base_ref"])
+            found = await readers[key].inputs(item["repo"], item["number"], item["base_ref"])
         except (GitHubError, migration_numbers.SeriesError):
             continue
         if found is not False:
@@ -284,10 +299,23 @@ async def _read(flow: Flow, request: Request, found: identity.Resolved, allowed:
     operation = cast(Any, Reader(flow.user))
     states: list[Any] = []
     try:
-        async with ops.identity_client(flow.context, operation, found.data()) as client:
+        async with contextlib.AsyncExitStack() as stack:
+            opened: dict[str, GitHubClient] = {}
+
+            async def client_of(repo: str) -> GitHubClient:
+                """One client per repository: a company account's App reads with a token of exactly that repository
+                (`ops.on_repo`, ADR-681 section 2); a token of a person is the same for every repository."""
+                key = repo.lower()
+                if key not in opened:
+                    scoped = ops.on_repo(operation, repo)
+                    opened[key] = await stack.enter_async_context(
+                        ops.identity_client(flow.context, scoped, found.data())
+                    )
+                return opened[key]
+
             for repo, number in request.pulls:
-                states.append(await _pull_state(client, allowed, repo, number))
-            await _migrations(client, states)
+                states.append(await _pull_state(client_of, allowed, repo, number))
+            await _migrations(client_of, states)
     except ops.NotConnected:
         raise Failed("github_not_connected", "step=open reason=not_connected") from None
     except GitHubError:

@@ -47,7 +47,7 @@ from urllib.parse import parse_qs, urlsplit
 
 import httpx
 
-from agent_runner.ci.github import app_jwt
+from agent_runner.github.app import app_jwt
 
 APP_NAME = "agent CI"
 APP_URL = "https://agent.dfx.swiss"

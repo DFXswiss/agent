@@ -196,7 +196,8 @@ Event kinds, scopes and allowed authors (hub and readers enforce; bodies in `03-
 ```
 
 `kind` ∈ {`github`, `anthropic_api_key`, `claude_subscription`, `mailbox`, `dfx_debug`, `personal_rules`, `kas`}.
-Bodies (`contracts/credentials/`): `github {token, login, user_id, scopes, created_at}`, `anthropic_api_key {key}`,
+Bodies (`contracts/credentials/`): `github {token, login, user_id, scopes, created_at}` (or, for a company record
+only, the GitHub App form below), `anthropic_api_key {key}`,
 `claude_subscription {token, email, kind:"setup_token"|"login_token", expires_at?}` (`login_token`: transferred from
 the user's local Claude Code login by the agent tool, ADR-056), `mailbox {imap_host, imap_port, imap_user,
 imap_password, email}`, `dfx_debug {address, signature, api_url, use?}` (ADR-110), `personal_rules {text, wg?, quote?,
@@ -219,6 +220,14 @@ request; the admin forgets the key and cannot read the record back, and readers 
 is not an active admin. Devices holding an epoch wrap it to devices entitled later (§5.11). After a `CK` rotation a
 current client re-seals the user's non-primary `github` records the rotation left out. The `github` body may carry
 the identity's own SSH signing key (`signing_key`), readable by everyone who can open the record.
+
+**GitHub App company record (ADR-681 section 1).** A company record may hold a GitHub App owned by the organization's
+GitHub organization instead of a token (second form of `contracts/credentials/github.json`): `{source:"app", login
+"<slug>[bot]", user_id (the bot user's account ID), scopes [], created_at, app {app_id, client_id?, slug, private_key,
+installations[{id, account}]}}` - **no `token` and no `signing_key`** (GitHub signs the App's commits). It is sealed,
+written and read exactly like every company record above (KM-35); only an organization owns this form, and a record of
+a user that holds it does not open for an operation. Neither the private key nor a JWT or an installation token minted
+from it is stored, logged or sealed anywhere else; installation tokens live in the runner's memory only.
 
 ### 4.5 Device request and response **(new)**
 
@@ -1012,7 +1021,7 @@ needs a `write` release at `lh` (hub: also at receipt); a member that is also su
 | Notification records (recipient, kind, target IDs) | notifications |
 | Attention record of a task (category, reason code, ref ID, times, subagent counters), derived from the task, session and operation metadata above; the operation types `human.question` / `human.approval` (the question itself is sealed in `operation.params`) | situation view, notifications (ADR-076, KOR-39) |
 | Audit and read-log rows (actor, action, target IDs, result) | KONZEPT §6, §8 |
-| Credential metadata (owner, owner kind user/organization, kind, version, epoch, times, the primary mark of a user's GitHub record, so the number of GitHub records per owner); the default GitHub identity (record ID) of an organization or workgroup (ADR-078) | lifecycle, identity choice |
+| Credential metadata (owner, owner kind user/organization, kind, version, epoch, times, the primary mark of a user's GitHub record, so the number of GitHub records per owner); the default GitHub identity (record ID) of an organization or workgroup (ADR-078); for a GitHub App company record its public `app {app_id, slug}` (hub table `github_app`, ADR-681 – the App's public page is `github.com/apps/<slug>`; never the private key, a token or a person's login) | lifecycle, identity choice, naming the kind and slug of a company account |
 | The number of a user's Claude subscriptions and which one is primary; the time, device and quota windows of each subscription's newest reading, or that its token refuses the read (ADR-090); the plaintext mirror of a shared subscription's use (organizations, operator pool) that the owner's client sends; never a token, an address, a name or a note | overview of subscriptions (E-30, E-31), telling devices which subscriptions they may be asked to use |
 | Personal rules per workgroup (ADR-478 §3): the number of a user's `personal_rules` records, which one is the general record, and for every other one the workgroup it is for (`personal_rules_use`, the plaintext mirror the owner's client sends; audit `wg_id`) – which workgroups of a user have rules of their own, never their text; the rules of an organization and of a workgroup are events whose kind (`rules.org`, `rules.workgroup`) and header the hub sees like every event's | one record per user and workgroup, the device read of a workgroup's record |
 | User settings (model access preference, model choice, locale) | session start |

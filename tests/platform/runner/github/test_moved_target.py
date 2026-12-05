@@ -21,6 +21,7 @@ from agent_runner import registry
 from agent_runner.billing import pause as credit
 from agent_runner.crypto.ids import uuid7
 from agent_runner.github import keeper, moved_target, pulls, tasks
+from agent_runner.github.app import NotInstalled
 from agent_runner.github.client import GitHubError
 from agent_runner.guestlink.client import JournalRecord
 from agent_runner.guestlink.errors import GuestRefused, GuestUnreachable
@@ -816,6 +817,12 @@ def test_without_an_answer_from_github_the_check_is_repeated(
         assert await moved_target.check(deliverer, sid, items) == "unknown"
         monkeypatch.setattr(keeper, "_client_data", client_data)
         monkeypatch.setattr(pulls, "read_pull", refused)
+        assert await moved_target.check(deliverer, sid, items) == "unknown"
+
+        async def not_installed(*_args: Any) -> Any:  # a company account's App not installed there (ADR-681)
+            raise NotInstalled("octo-org/hello", "octo-agent")
+
+        monkeypatch.setattr(pulls, "read_pull", not_installed)
         assert await moved_target.check(deliverer, sid, items) == "unknown"
         monkeypatch.setattr(pulls, "read_pull", read_pull)
         assert await moved_target.check(deliverer, sid, items) == "found"

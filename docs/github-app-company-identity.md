@@ -1,0 +1,162 @@
+# GitHub App as company identity
+
+A team organization on agent.dfx.swiss acts at GitHub through its own GitHub App, not through the account of one of
+its people ([ADR-681](platform/adr/681-github-app-company-identity.md)). In the workgroups where an admin enables the
+App and makes it the default, every GitHub step of a task - reads, branches, commits, pushes, pull requests, comments,
+reviews - acts as the App's bot user `<slug>[bot]`. GitHub signs the App's commits, and the person who gave the
+instruction is named in a `Co-authored-by` trailer.
+
+This guide is for an admin of the organization on agent.dfx.swiss who is also an owner of the GitHub organization (or
+one of its GitHub App managers). The examples use placeholders: `example-org` for the GitHub organization,
+`example-agent` for the App's slug, `<org_id>`, `<wg_id>` and `<identity_id>` for IDs of the platform.
+
+A private organization on agent.dfx.swiss never uses a company identity: every GitHub step there acts with the own
+account of the person who gave the instruction ([ADR-113](platform/adr/113-github-account-private-org-and-company.md)
+section 1). The hub refuses the App there (`identity_forbidden`).
+
+## 1. Create the App at GitHub
+
+Create the App under the GitHub **organization**, not under a user account: GitHub organization → Settings →
+Developer settings → GitHub Apps → New GitHub App. The platform refuses an App owned by a user account.
+
+| Field | Value |
+|---|---|
+| GitHub App name | the name tasks appear under, for example `example-agent`; GitHub derives the slug from it and the bot user is `example-agent[bot]` |
+| Homepage URL | any page of the organization |
+| Callback URL, "Request user authorization (OAuth) during installation", device flow | leave empty and off: the App never acts for a user |
+| Webhook | switch **Active** off; the platform needs no webhook |
+| Where can this GitHub App be installed? | **Only on this account** |
+
+**Repository permissions** - only these:
+
+| Permission | Access | Why |
+|---|---|---|
+| Metadata | Read-only | mandatory for every App |
+| Contents | Read and write | checkouts, branches, commits, pushes, merge bases |
+| Pull requests | Read and write | pull requests, reviews, review comments |
+| Issues | Read and write | issues and comments on pull requests |
+| Checks | Read-only | `github.get_checks` reads the check runs of a commit |
+| Commit statuses | Read-only | `github.get_checks` reads the combined status of a commit; Read and write only if tasks post commit statuses |
+| Workflows | Read and write | when the repositories have workflow files that change on the base or in tasks (see below) |
+
+The runner narrows every token to the permissions the operation needs and the installation grants: an App without
+Checks and Commit statuses read cannot read the checks of a private repository.
+
+The runner asks for Workflows write for a commit that changes a file under `.github/workflows/`, and for every move of
+a branch by the App that brings such a change, compared between the branch's old and new tip: a push, a new branch,
+`github.merge`, the forced move of `github.rebase` and the platform's merge of the base into a pull request's branch.
+It never asks for it for any other operation. Grant Workflows read and write when the repositories have workflow files
+that change on the base or in tasks: otherwise GitHub refuses those commits, pushes, new branches, merges and rebases,
+and the platform leaves the merge of the base into a pull request's branch to the task.
+
+**Organization permissions** and **Account permissions**: none. Subscribe to no events.
+
+Create the App, then note its **App ID** (and, optionally, its **Client ID**) from the App's General page.
+
+## 2. Generate a private key
+
+On the App's General page, "Private keys" → **Generate a private key**. GitHub downloads a `.pem` file once. Keep it
+only until you registered it on the platform (section 4), then delete the file: the platform holds the key sealed for
+the organization's devices, and neither a browser nor a member can read it back.
+
+## 3. Install the App on selected repositories
+
+App page → **Install App** → the GitHub organization → **Only select repositories** → choose the repositories tasks
+may work on. Do not choose "All repositories" unless every repository of the organization is meant for tasks. The
+platform narrows each token to the one repository and the permissions of the operation anyway; the installation decides
+which repositories the App can reach at all.
+
+A repository the App is not installed on cannot be written as the company: such an operation is refused
+`repo_not_accessible`, and its next step is to install the App on that repository.
+
+The installation ID is the number at the end of the installation's settings URL
+(`https://github.com/organizations/example-org/settings/installations/<id>`). You may pass it at registration; without
+it the platform looks the installation up per repository.
+
+## 4. Register the App on the platform
+
+With the agent tool, as an admin of the organization:
+
+```sh
+agent-platform github connect --org <org_id> --app-id <app_id> --private-key ./example-agent.private-key.pem
+# optional: --client-id <client_id> (used as the JWT issuer), --installation <installation_id> (repeatable)
+```
+
+The tool reads the key file, asks GitHub with a short-lived JWT for the App (ID, slug, owner), its bot user and its
+installations, seals the record for the organization's devices and stores it as a company account. It prints the
+record ID (`<identity_id>`), the slug and the installations - never the key or a token. The hub learns only the App ID
+and the slug.
+
+The agent tool is the only way to register it: the web's company accounts screen shows the command and this guide but
+connects nothing, and a person's token is never a company account - `github connect --org` without `--app-id` stores
+only the operator's account and refuses any other token (`github_app_refused`, reason `token_company`).
+
+The organization's devices must run a runner version that knows GitHub Apps: while one active device of the
+organization has not announced the feature `github.app`, the hub refuses the record (`peer_outdated`). Update that
+device and run the command again.
+
+```sh
+agent-platform github accounts
+```
+
+lists the record as `company` with `kind: "github_app"`, its `slug`, `app_id` and the workgroups it is enabled for.
+The web shows the same on the organization's company accounts screen.
+
+## 5. Enable it and make it the default
+
+```sh
+agent-platform github enable --identity <identity_id> --wg <wg_id>          # the complete list of workgroups; --none: none
+agent-platform github default set --org <org_id> --identity <identity_id>   # or --wg <wg_id>; --none clears it
+```
+
+In an enabled workgroup whose default (its own, or the organization's) is the App, every `github.*` operation of a task
+acts as the App. A default that a device cannot open yet holds the operation; it never falls back to a person's account.
+Only an explicit choice of the task, session or operation acts otherwise.
+
+## 6. Check it
+
+1. In a task of an enabled workgroup, request `github.list_identities`: the App is listed, applies now, and its
+   `signing` is true.
+2. Let the task commit and push a test change to a branch of an installed repository: at GitHub the commit shows
+   **Verified**, author and committer are `example-agent[bot]`, and the trailer names the person who gave the
+   instruction (when that person has an own GitHub account connected on the platform).
+3. The pull request of the task is opened by `example-agent[bot]`.
+
+A repository that runs the A38 guard lists the bot login in `company_accounts` of its trusted `.github/pr-guard.json`
+on the default branch (for example `"company_accounts": ["example-agent[bot]"]`); the guard then requires a human
+`Co-Authored-By` trailer on every commit of the bot, and never counts a bot as that human
+([A38 guard](a38-guard.md#company-accounts-need-a-human-co-author)).
+
+## 7. Rotate the key
+
+1. At GitHub, App page → "Private keys" → **Generate a private key** (the old one keeps working meanwhile).
+2. Register the new key on the same record:
+
+   ```sh
+   agent-platform github connect --org <org_id> --app-id <app_id> --private-key ./new.private-key.pem --identity <identity_id>
+   ```
+
+3. At GitHub, delete the old key. Delete the new key file.
+
+Do the same at once when a device of the organization may have leaked its key: the old key stops working the moment it
+is deleted at GitHub.
+
+## 8. Remove it
+
+```sh
+agent-platform github remove --identity <identity_id>
+```
+
+removes the record, its enablement and every default that names it; tasks of those workgroups act with the person's own
+account again. At GitHub, uninstall the App (organization → Settings → GitHub Apps → Configure → Uninstall) or delete it
+(App page → Advanced → Delete GitHub App).
+
+## 9. Probe against the real service
+
+What only GitHub can show is checked by `scripts/probes/probe_github_app.py`, run by an admin after the merge, never in
+CI: with a **test App** installed on a **test repository** (not a production repository and not the organization's
+company App) it makes a REST commit with an installation token and no author, committer or signature and prints
+GitHub's verification (expected `verified`, reason `valid`, attributed to `<slug>[bot]`), the same commit with an
+author (expected `unsigned`), whether a `Co-authored-by` trailer is kept, that a token narrowed to the test repository is
+refused for another repository, that `GET /user` with an installation token is refused, and that a pull request opened
+with it is the bot's. Its usage and options are in the script's `--help`; it prints no key and no token.

@@ -58,7 +58,10 @@ keeps it so).
   user or record); `opened(context, operation, kind)`: its decrypted body for one use - `CredentialUnavailable
   ("no_actor")` without an acting user, so nothing is ever opened for an operation whose acting user is unknown, and
   `CredentialUnavailable("shared")` for a copy of the operator's GitHub token held by anybody but the operator's user
-  (`github.operator.foreign_copy`; stored while several users could be approved).
+  (`github.operator.foreign_copy`; stored while several users could be approved), and `CredentialUnavailable
+  ("app_form")` for a `github` body in the App form (ADR-681 section 1: a person's own record never holds a GitHub
+  App, such a record does not open for an operation). A body without `token` (the App form of a company record) is
+  never a foreign copy.
 
 GitHub identities (KOR-47, ADR-078): the acting user may hold several own `github` records beside the primary one,
 and a task may act with a company record of its organization (`github.identity` decides which one, with the acting
@@ -69,7 +72,8 @@ as well:
   use. A personal record (`owner_kind` `user`) opens only when its owner is the acting user (and is no foreign copy of
   the operator's token); a company record (`org`) is no personal connection - whether the acting user may use it is
   decided by `github.identity.usable` from the verified membership log - and opens for any operation with an acting
-  user. `CredentialUnavailable` (`no_actor`, `not_actor`, `shared` or the opening's own reason) otherwise.
+  user. `CredentialUnavailable` (`no_actor`, `not_actor`, `shared`, `app_form` for a personal record in the App form,
+  or the opening's own reason) otherwise.
 - `primary_record_id(conn, operation)`: the record ID of the acting user's cached primary record (None without one).
 - `attribution(context, user)`: `(GitHub account ID, login)` of a person's own primary `github` record, for naming
   that person as a co-author of a commit (`Co-authored-by`). This is **attribution, not use of the connection**: only
@@ -94,7 +98,7 @@ from psycopg import AsyncConnection
 
 from agent_runner.credentials import cache, identities
 from agent_runner.credentials.identities import Identity
-from agent_runner.github import operator
+from agent_runner.github import app, operator
 from agent_runner.orgs.book import book_for
 from agent_runner.sync.http import HubRefusal
 
@@ -297,6 +301,8 @@ async def opened(context: Any, operation: Acting, kind: str) -> AsyncIterator[di
     if operation.actor_id is None:
         raise cache.CredentialUnavailable("no_actor")
     async with cache.opened(context, operation.actor_id, kind) as body:
+        if kind == "github" and app.is_app(body):
+            raise cache.CredentialUnavailable("app_form")  # a person's own record never holds the App form (ADR-681)
         if operator.foreign_copy(context, operation.actor_id, body.get("token")):
             raise cache.CredentialUnavailable("shared")
         yield body
@@ -312,6 +318,8 @@ async def opened_identity(context: Any, operation: Acting, record: Identity) -> 
     if record.owner_kind == identities.USER and record.owner != operation.actor_id:
         raise cache.CredentialUnavailable("not_actor")
     async with identities.opened(context, record) as body:
+        if record.owner_kind == identities.USER and app.is_app(body):
+            raise cache.CredentialUnavailable("app_form")  # a person's own record never holds the App form (ADR-681)
         if record.owner_kind == identities.USER and operator.foreign_copy(context, record.owner, body.get("token")):
             raise cache.CredentialUnavailable("shared")
         yield body
