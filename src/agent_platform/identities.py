@@ -16,7 +16,8 @@ open).
   that does not open is `unverifiable` with its code; a company record is `company` with its organization and times
   (KM-35), and - when a revoked agent wrote its newest version (a new pairing superseded the admin's agent; the
   devices no longer use it, ADR-082 section 9.14) - with `code` `author_not_writer` and the reconnect into the same
-  record as `next` (`github connect --org --identity`), since only a device can open it.
+  record as `next`, since only a device can open it: `github connect --org --app-id --private-key --identity` for a
+  GitHub App (ADR-681), `github connect --org --identity` for any other company record (the operator's account).
 - `github primary --identity`: `PUT /v1/github-identities/{id}/primary`; `github remove --identity`:
   `DELETE /v1/github-identities/{id}` (`404` counts as done); for an own record the result says, as `github
   disconnect` does, whether the devices revoke the token at GitHub (a token the platform minted) or where to revoke it.
@@ -274,8 +275,9 @@ def account_of(body: dict[str, Any]) -> dict[str, Any]:
 def _company_author(account: Account, meta: Meta, revoked: Callable[[], frozenset[str]]) -> dict[str, Any]:
     """A company record whose newest version a revoked agent wrote (superseded by a new pairing or removed by its
     user, `revoked_agents` over the user's logs): no device uses it any more (the runner's reader rule), and nobody but
-    a device can open it to re-sign it, so the next step is to connect it again into the same record; nothing for any
-    other record or when the record cannot be read."""
+    a device can open it to re-sign it, so the next step is to connect it again into the same record - a GitHub App
+    with its App ID and key file (ADR-681), any other company record (only the operator's account can still be one)
+    through the device; nothing for any other record or when the record cannot be read."""
     try:
         answer = fetch_identity(account, meta.id)
     except PlatformError:
@@ -285,10 +287,10 @@ def _company_author(account: Account, meta: Meta, revoked: Callable[[], frozense
     author = header.get("author") if isinstance(header, dict) else None
     if not isinstance(author, str) or author not in revoked():
         return {}
-    return {
-        "code": "author_not_writer",
-        "next": f"agent-platform github connect --org {meta.owner_id} --identity {meta.id}",
-    }
+    connect = f"agent-platform github connect --org {meta.owner_id}"
+    if meta.app is not None:  # a person's token is no company account any more: the App with its key (ADR-681)
+        connect += f" --app-id {meta.app['app_id']} --private-key <file>"
+    return {"code": "author_not_writer", "next": f"{connect} --identity {meta.id}"}
 
 
 def _company_kind(meta: Meta, enablement: list[dict[str, Any]] | None) -> dict[str, Any]:

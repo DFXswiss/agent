@@ -652,7 +652,9 @@ def test_a_company_record_a_revoked_agent_wrote_names_the_reconnect(
 ) -> None:
     """ADR-082 section 9.14: the devices refuse a company record whose newest version a revoked agent (one a new
     pairing superseded) wrote, and only a device can open it - `github accounts` says so and names the reconnect into
-    the same record; a record of an author that is not revoked, or one that cannot be read, names nothing."""
+    the same record - a GitHub App with its App ID and key file (ADR-681), any other company record (the operator's
+    account) through the device; a record of an author that is not revoked, or one that cannot be read, names
+    nothing."""
     org, _wg, _device = assign_device(tool, hub, account)
     shared = company(hub, account, org)
     assert "code" not in entries(tool)[shared]
@@ -663,6 +665,14 @@ def test_a_company_record_a_revoked_agent_wrote_names_the_reconnect(
         "author_not_writer",
         f"agent-platform github connect --org {org} --identity {shared}",
     )
+    # a GitHub App: `--org` without `--app-id` refuses every body but the operator's account (ADR-681)
+    state_of(hub).records[shared]["app"] = {"app_id": 4242, "slug": "acme-agent"}
+    found = entries(tool)[shared]
+    assert (found["code"], found["next"]) == (
+        "author_not_writer",
+        f"agent-platform github connect --org {org} --app-id 4242 --private-key <file> --identity {shared}",
+    )
+    state_of(hub).records[shared]["app"] = None
     for status, error in ((403, "forbidden"), (404, "not_found")):
         hub.hooks[("GET", f"/v1/github-identities/{shared}")] = refusing(status, error)
         assert "code" not in entries(tool)[shared], error
