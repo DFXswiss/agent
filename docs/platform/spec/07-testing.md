@@ -414,21 +414,47 @@ heads without `log_rollback`/`log_fork`; a follow-up prompt works; `rebuild-proj
 ## 8. CI definitions
 
 All jobs run on GitHub-hosted runners (this repository is public: its tests run on GitHub Actions, never in a work VM,
-[ADR-552](../adr/552-tests-of-public-repositories-run-on-github-actions.md)); the execution of every run stays under
-ten minutes: a suite that takes longer runs as a matrix of shards (`scripts/pytest_shard.py`,
-`PYTEST_SHARD=<index>/<count>`, the tests of every test file on one shard), the jobs another job waits for have at
-most 7 minutes and that job at most 2, and a newer head of a pull request cancels the run of the older one. One head
-starts about 20 jobs at once; waiting for runners beyond the organization's concurrent-job limit of its GitHub plan is
-not bounded by these limits (ADR-552, Consequences).
+[ADR-552](../adr/552-tests-of-public-repositories-run-on-github-actions.md)); every job stays under ten minutes: a
+suite that takes longer runs as a matrix of shards (`scripts/pytest_shard.py`, `PYTEST_SHARD=<index>/<count>`, the
+tests of every test file on one shard, and with `PYTEST_SHARD_REPORT` the measured seconds per test file in the job
+summary), a shard and the other test jobs have at most 9 minutes (the legacy shards and `timing` of `test` at most 7)
+and the job after them at most 2 (the `scope` jobs before them at most 3), and a newer head of a pull request cancels
+the run of the older one in the same workflow; in every workflow (`test`, `platform-static`, `platform-runner` and
+`platform-web`) a newer push to the same branch, also to `develop` (and to `main` for `test`, the only one that runs
+there), cancels the older run, because only the newest state counts. The guard keeps at most one
+waiting run per pull request (`docs/a38-guard.md`).
+
+The organization shares 20 concurrent GitHub-hosted jobs (Free plan) with its other repositories, so a pull request
+starts only the jobs that decide something about it: `platform-static` and `platform-web` only for changes of their
+paths; `platform-runner` for every pull request, drafts included, because its `combine` is a required check of the
+pull-request lifecycle (`.github/pr-guard.json`) and the guard marks no pull request ready without it (the ready event
+the guard causes with the job token would start no run), but for a change of Markdown files alone only one job with
+the top-level tests of `tests/platform` and the test files (`test_*.py`) of `tests/platform` that name a changed file
+(on 4 December this held for 388 of the 462 Markdown files under `docs/platform`) instead of the twelve shards
+and the guest tests; when a product module (`src/`, `scripts/`, `deploy/monitoring/`), a test helper or a
+`conftest.py` of `tests/platform` names a changed file (the tests that reach it through them need not name it, for
+example `deploy/monitoring/agent_monitoring/patch.py` and `deploy/monitoring/textfile-dir.md`,
+`runner/github/comment_texts.py` and `examples/a38-review-comments.md`, or `guest/sessions/conftest.py` and
+`images/harness/RULES.md`), more
+than 15 test files name the changed files (a document many tests cite, such as a `README.md` or `03-api.md`), or any
+other file changed, also a JSON file under `docs/`, the whole suite runs;
+and the legacy suite of `test` only when a file outside the platform areas of ADR-001, `scripts/pytest_shard.py` or a
+workflow file changed (`tests/test_a38_policy_manifest.py` compares every workflow's jobs with `.github/a38.json`; its
+required check `pytest` passes without the suite otherwise). Both workflows read the pull request's file list, old
+names of renamed files included, and run everything when the list cannot be read, is empty or is shorter than the
+pull request's count of changed files (GitHub lists at most 3000). `develop` runs everything on
+every push. A fork's pull request runs `test` and `platform-runner` on GitHub-hosted runners with a read-only token
+and no secret; a run GitHub holds for approval (the repository's setting for outside contributors) is approved by the
+guard only after its review gate.
 
 | Workflow | Trigger | Jobs |
 |---|---|---|
-| `platform-static.yml` | PR to `develop`, push to it | `static`: ubuntu-latest, Python 3.12, `pip install -q -e ".[platform,platform-test,login]"`, `make PYTHON=python3 platform-lint platform-types`; the required A38 job `platform-static` of `.github/a38.json` runs the same commands |
-| `platform-runner.yml` | same | `runner`: twelve shards of `tests/platform` on ubuntu-latest, four xdist workers each, service `postgres:16` (port 55432, `AGENT_HUB_TEST_POSTGRES`) for the hub tests, ephemeral PG clusters for the runner tests, Node 24 with `npm ci --prefix contracts` for the contract harness, Chromium for the mailbox suites, `.coveragerc-platform`, uploads `.coverage.*`; `guest-linux` (the reusable `platform-guest-linux.yml`); `combine`: downloads all coverage artefacts, combines with path mapping, enforces 100 %. macOS is not needed: the macOS code paths run on Linux with injected tools |
+| `platform-static.yml` | PR to `develop` that changes `src/`, `scripts/`, `deploy/monitoring/`, `tests/platform/`, `pyproject.toml`, `Makefile` or the workflow; push to `develop` | `static`: ubuntu-latest, Python 3.12, `pip install -q -e ".[platform,platform-test,login]"`, `make PYTHON=python3 platform-lint platform-types`; the required A38 job `platform-static` of `.github/a38.json` runs the same commands |
+| `platform-runner.yml` | every PR to `develop`, drafts included; push to `develop` | `scope`: reads the file list of the pull request, finds the test files that name a changed Markdown file and decides whether the whole suite runs; `docs` (Markdown files alone, at most 15 such test files): the top-level tests of `tests/platform` and those test files, with the hub's `postgres:16`, without coverage, 9 minutes; `runner`: twelve shards (9 minutes each) of `tests/platform` on ubuntu-latest, four xdist workers each, service `postgres:16` (port 55432, `AGENT_HUB_TEST_POSTGRES`) for the hub tests, ephemeral PG clusters for the runner tests, Node 24 with `npm ci --prefix contracts` for the contract harness, Chromium for the mailbox suites, `.coveragerc-platform`, uploads `.coverage.*`; `guest-linux` (the reusable `platform-guest-linux.yml`); `combine` (the required check): for Markdown files alone passes when `docs` passed, otherwise downloads all coverage artefacts, combines with path mapping, enforces 100 %. macOS is not needed: the macOS code paths run on Linux with injected tools |
 | `platform-guest-linux.yml` | `workflow_call` from `platform-runner.yml`, manual | `guest-linux`: ubuntu-24.04, root via sudo, Landlock/systemd/nftables tests (marker `linux`), uploads `.coverage.linux.*` |
-| `platform-web.yml` | PR to `develop`, push to it | `web`: Node 24, `npm ci`, `npm run build:check`, `npm run lint`, `npm run typecheck`, `npm run test:coverage` (Vitest thresholds), `npm run build` |
+| `platform-web.yml` | PR to `develop` that changes `web/`, `contracts/` or the workflow; push to `develop` | `web`: Node 24, `npm ci`, `npm run build:check`, `npm run lint`, `npm run typecheck`, `npm run test:coverage` (Vitest thresholds), `npm run build` |
 | `platform-web-e2e.yml` | nightly on `develop`, manual on any branch | `e2e`: service `postgres:16` for the real hub, `npm run test:coverage`, `npx playwright install --with-deps chromium`, `npm run test:e2e` (merged monocart gate and volume gate in the global teardown); far longer than ten minutes, so never started by a pull request or a push |
-| `test.yml` | every PR, push to `develop` and `main` | `shard`: four shards of the legacy suite with coverage; `timing`: the tests marked `timing` without coverage; `pytest`: combines the coverage and checks `fail_under` (the check the pull-request lifecycle requires) |
+| `test.yml` | every PR, push to `develop` and `main` | `scope`: reads the file list of the pull request and decides whether the legacy suite runs; `shard`: four shards of the legacy suite with coverage (7 minutes each); `timing`: the tests marked `timing` without coverage (7 minutes); `pytest`: combines the coverage and checks `fail_under` (the check the pull-request lifecycle requires) |
 
 - E2E, ATK, PERF and LIVE are not in GitHub CI (they need macOS with Lima and nested virtualization); they run on
   the work devices and produce a local CI report (A38 style) attached to the PR.

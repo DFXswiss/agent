@@ -14,7 +14,7 @@ permissions:
 jobs:
   guest-linux:
     runs-on: ubuntu-24.04
-    # platform-runner.yml's combine waits for this job: 7 + 2 minutes stay under ten
+    # every job stays under ten minutes; platform-runner.yml's combine (2 minutes) waits for this one
     timeout-minutes: 7
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
