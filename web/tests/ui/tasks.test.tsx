@@ -1075,7 +1075,10 @@ describe('task page', () => {
     const row = taskRow(t, { state: 'idle', main_session_id: released }) as TaskRow;
     putTasks(t.store, [row]);
     // the end created no next session: the row names the released session and the stored target
-    t.client.on(`GET /v1/orgs/${t.org}/audit`, () => ({ rows: [moveRow(1, {}, MOVE_ACTION, released)], next_before: null }));
+    t.client.on(`GET /v1/orgs/${t.org}/audit`, () => ({
+      rows: [moveRow(1, {}, MOVE_ACTION, released)],
+      next_before: null,
+    }));
     const ended = { session_id: released, state: 'stopped', state_reason: 'device_short', device_id: FROM };
     putSession(t.store, sessionRow(t, ended) as never, [], 0);
     mount(t, [{ path: '/o/:org/t/:task', element: <TaskScreen /> }], `/o/${t.org}/t/${row.task_id}?tab=chat`);
