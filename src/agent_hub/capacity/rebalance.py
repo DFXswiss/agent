@@ -102,9 +102,7 @@ def _locked(connection: Connection, device: room.Device, pair: tuple[UUID, UUID]
     if task is None or session is None or task[4] == "closed" or str(session[1]) != device.device_id or session[2]:
         return None
     cools = session[4] is None and cooling(session[3], now)
-    if (session[0] in WAITING and cools) or marks.bound_to_device(
-        connection, task_id, session_id
-    ) is not None:
+    if (session[0] in WAITING and cools) or marks.bound_to_device(connection, task_id, session_id) is not None:
         return None
     return str(session[0])
 

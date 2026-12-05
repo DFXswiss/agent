@@ -529,8 +529,9 @@ def add_prompt(
         now = _prompt_time(connection, context, task_id)
         # ADR-631 section 4: the room of a task waiting on a short device, computed before the audit lock
         # and the room of a follow-up after the end of a released session (`_follow_up_placement`)
-        early, planned = rebalance.prepare(connection, context.config, task_id, now), prompts.task_move_plan(
-            connection, task_id, now
+        early, planned = (
+            rebalance.prepare(connection, context.config, task_id, now),
+            prompts.task_move_plan(connection, task_id, now),
         )
         stored = append_events(
             connection, [event], author or str(user), now=now, root_key=context.config.platform_root_key

@@ -33,7 +33,6 @@ from agent_hub.sessions import prompts
 from agent_hub.sessions.derive import FINAL
 from agent_hub.sessions.transitions import apply
 
-
 AFTER_TURN = "after_turn"
 MOVE = "move"
 

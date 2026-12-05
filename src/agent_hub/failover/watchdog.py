@@ -198,9 +198,7 @@ def handle(connection: Connection, task_id: UUID, session_id: UUID, now: datetim
             # a person waits for the answer to an undelivered prompt: the attempt starts at once
             waiting = found.state in WAITING
             recovery.start(connection, task, found.id, plan, now=now, effects=effects, wait=not waiting)
-        prompts.carry_over(
-            connection, task, found.id, now, effects, by_device=False, create=plan is None, plan=planned
-        )
+        prompts.carry_over(connection, task, found.id, now, effects, by_device=False, create=plan is None, plan=planned)
     effects.hint(found.device_id, RECONCILE_HINT, {})
     LOG.warning("session_stalled session_id=%s state=%s since=%s", found.id, found.state, found.since.isoformat())
     return True
