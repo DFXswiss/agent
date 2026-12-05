@@ -457,10 +457,12 @@ when the released session never delivered a prompt; it places it on the stored t
 else on the next device with room, else through the scheduler; its first transition carries the reason
 `device_short`, `triggered_by` is the author of the first carried prompt, it is created after the end and after the
 last carried prompt (so `resume_from` names the released session and the restore waits for its final checkpoint), and
-a placement on another device writes the audit row `task.moved {from_device, to_device, reason, cut}` and starts the
-cooldown. At most one next session per release; none on a closed task or after a person's "Stop". Without a carried
-prompt no session is created: the task shows `idle` and its next follow-up creates the new main session as after any
-end by the device (`resume_from`).
+a placement on another device writes the audit row `task.moved {from_device, to_device, reason, cut}` (its session:
+the released one) and starts the cooldown. At most one next session per release; none on a closed task or after a
+person's "Stop". Without a carried prompt no session is created: the end writes `task.moved` with the stored target
+already (when one is stored), the task shows `idle`, and its next follow-up creates the new main session as after any
+end by the device (`resume_from`), placed like the end would have placed it (the stored target first) and continuing
+the move; it writes `task.moved` only when it lands on another device than the row named.
 
 #### 4.6.4 Shared sessions: sender, triggered by, queue (KOR-46, ADR-083)
 

@@ -1,7 +1,8 @@
 // U-WEB-core-session-moves (ADR-631 section 9): the newest move of a task off a device that was short of room, from the
 // audit rows `task.moved`; rows of another action or with a detail outside the contract are left out.
 import { describe, expect, it } from 'vitest';
-import { loadTaskMove, MOVE_ACTION, taskMove } from '../../../src/core/sessions/moves';
+import { loadTaskMove, MOVE_ACTION, movedHere, previousMain, taskMove } from '../../../src/core/sessions/moves';
+import type { SessionEntry } from '../../../src/core/store/slices/tasks';
 import { SESSION, TASK } from '../credentials/switch-rows';
 import { credWorld } from '../credentials/world';
 import { FROM, moveRow, TO } from './move-rows';
@@ -30,6 +31,37 @@ describe('task moves', () => {
     ]) {
       expect(taskMove(broken)).toBeNull();
     }
+  });
+
+  it('finds the main session right before the current one', () => {
+    const entry = (id: string, created: string, fields: Record<string, unknown> = {}) =>
+      ({
+        row: { session_id: id, task_id: TASK, created_at: created, ...fields },
+        transitions: [],
+        estimatedAt: null,
+      }) as unknown as SessionEntry;
+    const sessions = {
+      a: entry('a', '2026-12-04T16:00:00.000Z'),
+      c: entry('c', '2026-12-04T16:30:00.000Z'),
+      b: entry('b', '2026-12-04T16:10:00.000Z'),
+      child: entry('child', '2026-12-04T16:20:00.000Z', { parent_session_id: 'b', depth: 1 }),
+      other: entry('other', '2026-12-04T16:25:00.000Z', { task_id: 'another task' }),
+    };
+    expect(previousMain(sessions, TASK, 'c')).toBe('b');
+    expect(previousMain(sessions, TASK, 'b')).toBe('a');
+    expect(previousMain(sessions, TASK, 'a')).toBeNull();
+    expect(previousMain(sessions, TASK, 'unknown')).toBeNull();
+    expect(previousMain(sessions, TASK, null)).toBeNull();
+  });
+
+  it('belongs to the current main session, the one before it or the one it continues after a cut', () => {
+    const move = taskMove(moveRow(1))!;
+    expect(movedHere(move, SESSION, null, null)).toBe(true);
+    expect(movedHere(move, 'next', SESSION, null)).toBe(true);
+    expect(movedHere(move, 'next', null, SESSION)).toBe(true);
+    expect(movedHere(move, 'later', 'next', null)).toBe(false);
+    expect(movedHere(move, null, SESSION, SESSION)).toBe(false);
+    expect(movedHere({ ...move, sessionId: null }, SESSION, null, null)).toBe(false);
   });
 
   it('loads the newest move of the task from the audit, or none', async () => {

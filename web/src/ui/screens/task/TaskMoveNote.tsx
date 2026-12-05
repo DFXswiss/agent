@@ -3,13 +3,14 @@
 // named as the page names devices (`useDeviceNames`, as the header's placement) – and, when a turn that waited for a
 // work VM was cut and is repeated there (`cut`, section 6), that it is repeated. Read from the audit row `task.moved`
 // (`core/sessions/moves.ts`) when the task opens, when the task or its main session changes state and after a
-// reconnect, as the model switch line reads its row; shown while the move's next session is the task's current main
-// session. A main session that repeats a cut turn (`failover_of` with `cut` on its row, `core/sessions/failover.ts`)
+// reconnect, as the model switch line reads its row. The row names the released session: the note shows right after
+// its end, also when the end created no next session (the session is still the task's current main session, the
+// target the stored one), and stays while the next main session runs (`movedHere`). A main session that repeats a cut turn (`failover_of` with `cut` on its row, `core/sessions/failover.ts`)
 // whose audit row cannot be read gets the same note without the device names; `DeviceFailureNotice` shows no device
 // failure for it. Nothing is shown without a move.
 import { useEffect, useState } from 'react';
 import { deviceFailure } from '../../../core/sessions/failover';
-import { loadTaskMove, type TaskMove } from '../../../core/sessions/moves';
+import { loadTaskMove, movedHere, previousMain, type TaskMove } from '../../../core/sessions/moves';
 import type { TaskRow } from '../../../core/store/slices/tasks';
 import { useLiveReload } from '../../hooks/useLiveReload';
 import { useStore } from '../../hooks/useStore';
@@ -25,6 +26,7 @@ export function TaskMoveNote({ row }: { readonly row: TaskRow }) {
   const main = row.main_session_id;
   const entry = useStore((state) => (main === null ? null : (state.tasks.sessions[main] ?? null)), app.store);
   const sessionState = entry?.row.state ?? null;
+  const previous = useStore((state) => previousMain(state.tasks.sessions, row.task_id, main), app.store);
   const [found, setFound] = useState<TaskMove | null>(null);
   const [round, setRound] = useState(0);
   useLiveReload(app.store, () => setRound((value) => value + 1));
@@ -38,7 +40,8 @@ export function TaskMoveNote({ row }: { readonly row: TaskRow }) {
       live = false;
     };
   }, [app, row.org_id, row.task_id, row.state_at, sessionState, round]);
-  const move = found !== null && main !== null && found.sessionId === main ? found : null;
+  const failure = deviceFailure(entry);
+  const move = found !== null && movedHere(found, main, previous, failure?.failoverOf ?? null) ? found : null;
   if (move !== null)
     return (
       <p
@@ -56,7 +59,6 @@ export function TaskMoveNote({ row }: { readonly row: TaskRow }) {
         })}
       </p>
     );
-  const failure = deviceFailure(entry);
   if (failure === null || !failure.cut) return null;
   return (
     <p

@@ -1,12 +1,16 @@
-// The move of a task off a device that was short of room (ADR-631 section 9): when the hub places the next main
-// session of a released task on another device, it writes the audit row `task.moved` with the source and the target
-// device, the reason (`device_short`) and whether a cut turn is repeated there (`cut`, section 6) – metadata only
-// (`contracts/audit/task.moved.json`). The task page shows the newest move as a note ("Moved to <device> because
-// <device> had no room") while the session it names is the task's current main session. The rows come from the
+// The move of a task off a device that was short of room (ADR-631 section 9): at the end of a main session a move
+// released, the hub writes the audit row `task.moved` with the source and the target device, the reason
+// (`device_short`) and whether a cut turn is repeated there (`cut`, section 6) – metadata only
+// (`contracts/audit/task.moved.json`); the row's session is the released one, also when its end created no next
+// session (the target is then the stored one). The task page shows the newest move as a note ("Moved to <device>
+// because <device> had no room") while that released session is the task's current main session or the one right
+// before it (`movedHere`). The rows come from the
 // organization's audit filtered by the action and the task (`GET /v1/orgs/{org}/audit`), as the model switch line reads
 // its rows (`core/credentials/switches.ts`); a row whose detail does not have the contract's form is left out.
 import { type AuditRow, auditTarget, isUuid, NO_FILTERS, parseAuditPage } from '../monitoring/audit';
 import type { RequestsContext } from '../requests/client';
+import type { TasksState } from '../store/slices/tasks';
+import { sessionTree } from './tree';
 
 export const MOVE_ACTION = 'task.moved';
 /** The reasons of a move (`common.json#/$defs/move_reason`). */
@@ -37,6 +41,27 @@ export function taskMove(row: AuditRow): TaskMove | null {
     reason: detail.reason as string,
     cut: detail.cut,
   };
+}
+
+/** The main session of `task` created right before `main` (`sessionTree` order), null when the store holds none. */
+export function previousMain(sessions: TasksState['sessions'], task: string, main: string | null): string | null {
+  if (main === null) return null;
+  const mains = sessionTree(sessions, task).map((node) => node.entry.row.session_id);
+  const at = mains.indexOf(main);
+  return at > 0 ? mains[at - 1]! : null;
+}
+
+/** Whether the move belongs to the task's current main session `main`: the row names the released session, which is
+ *  `main` itself while its end created no next session, else the main session right before it (`previous`) or the
+ *  session `main` continues after a cut (`failoverOf`). */
+export function movedHere(
+  move: TaskMove,
+  main: string | null,
+  previous: string | null,
+  failoverOf: string | null,
+): boolean {
+  const released = move.sessionId;
+  return released !== null && main !== null && [main, previous, failoverOf].includes(released);
 }
 
 /** The task's newest move, null when it has none. */

@@ -832,18 +832,22 @@ error code).
 No step before a move: the person is not asked. Afterwards `TaskMoveNote`, below the device failure notice, shows the
 newest audit row `task.moved {from_device, to_device, reason, cut}` of the task (`core/sessions/moves.ts`, read from
 `GET /v1/orgs/{org}/audit?action=task.moved&task=` like the model switch line, §5.1c: when the page opens, when the
-task or its main session changes state and after a reconnect; a row outside the contract is left out) while the
-session it names is the task's current main session, as a muted line (`role="status"`, `data-reason`, `data-cut`) with
+task or its main session changes state and after a reconnect; a row outside the contract is left out). The row names
+the released session; the note is shown while that session is the task's current main session (right after its end,
+also when the end created no next session), the main session right before the current one, or the session the
+current one continues after a cut (`failover_of`) - `movedHere` -, as a muted line (`role="status"`, `data-reason`, `data-cut`) with
 both devices named as the page names devices (`useDeviceNames`, the header's placement):
 
 | Row | Shown (en / de) |
 |---|---|
-| `cut: false` | "Moved to {to} because {from} had no room" / "Auf {to} verlegt, weil {from} keinen Platz hatte" |
-| `cut: true` | the same, followed by " – the turn that waited for a work VM is repeated there" / " – der Durchgang, der auf eine Arbeits-VM wartete, wird dort wiederholt" |
-| none readable, current main session with `failover_of` and `cut: true` | "Moved to a device with room because the previous device had no room – the turn that waited for a work VM is repeated there" / "Auf ein Gerät mit Platz verlegt, weil das vorige Gerät keinen Platz hatte – …" |
+| `cut: false` | "Moved to {to} because {from} had no room" / "Auf {to} verschoben, weil {from} keinen Platz hatte" |
+| `cut: true` | the same, followed by " – the turn that waited for a work VM is repeated there" / " – der Arbeitsschritt, der auf eine Arbeits-VM wartete, wird dort wiederholt" |
+| none readable, current main session with `failover_of` and `cut: true` | "Moved to a device with room because the previous device had no room – the turn that waited for a work VM is repeated there" / "Auf ein Gerät mit Platz verschoben, weil das vorige Gerät keinen Platz hatte – …" |
 
-Nothing is shown without a move. A move between turns without an undelivered prompt creates no session (03-api.md
-§4.6.3), so it shows only with the next session. The error catalog has `device_short` ("Moved to a device with room";
+Nothing is shown without a move. The hub writes `task.moved` at the end of every released session (03-api.md §4.6.3):
+when the end creates the next session, with the device it was placed on; when no prompt waited and the end creates
+none, with the stored target - so the note shows right after that end, while the ended session is still the task's
+main session, and stays when the next follow-up starts the new main session there. The error catalog has `device_short` ("Moved to a device with room";
 session end reason, operation error code).
 
 ### 5.1c Model switch line (task page, KOR-50, [ADR-081](../adr/081-model-access-fallback-and-dfx-access-on-own-hardware.md) §5)
