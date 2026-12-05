@@ -240,9 +240,7 @@ async def post_pr_link(context: Context, principal: ActiveDevice, body: PrLinkRe
     return {"replayed": replayed}
 
 
-@router.get(
-    "/v1/device/pr-links/{wg}/{epoch}/{tag}", auth="device", right="device:wg", read_resource="device.pr_link"
-)
+@router.get("/v1/device/pr-links/{wg}/{epoch}/{tag}", auth="device", right="device:wg", read_resource="device.pr_link")
 async def get_device_pr_link(
     context: Context, principal: ActiveDevice, wg: str, epoch: str, tag: str
 ) -> dict[str, Any]:
