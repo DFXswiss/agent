@@ -6,6 +6,7 @@ runner runs itself in a fresh work VM of scope `ci`, like a `test.run` (ADR-080)
 | Operation | Body | Answer |
 |---|---|---|
 | `pull` | `repo`, `number` | `owner`: task, workgroup, organization and creating session of the pull request |
+| `review` | `repo`, `sha` | `first`: the defect-free Review 1 comment of the head was posted (`full_suite.reviewed`) |
 | `capacity` | `size` | `fits`: a CI VM of the size would start now (`WorkVms.can_start`, kind `ci`) |
 | `check` | `owner`, `key`, `archive`, `check` (`name`, `command`, `cwd`, `size`, `timeout_seconds`) | `check_id` |
 | `result` | `check_id` | `state`; once final `exit_code`, `duration_ms`, `ready_ms`, `summary`, `log`, `reason`, VM |
@@ -59,7 +60,7 @@ from agent_runner.ci.link import LinkRefused
 from agent_runner.ci.repos import repo_name
 from agent_runner.operations.extensions import OperationFailed
 from agent_runner.sessions.records import LocalSession
-from agent_runner.workvm import jobs, records
+from agent_runner.workvm import full_suite, jobs, records
 from agent_runner.workvm.jobs import WorkVmError
 from agent_runner.workvm.manager import CI_SCOPE, SIZES, SYNC_TIMEOUT, WORKSPACE, CallFailed, Identity, WorkVms
 from agent_runner.workvm.records import WorkVm
@@ -72,6 +73,7 @@ NUMBER_MAX = 2**31 - 1
 UNPACK_SCRIPT = 'umask 022 && mkdir -p "$1" && exec tar -xz --no-same-owner --strip-components=1 -f - -C "$1"'
 ARCHIVE = re.compile(r"[A-Za-z0-9_-]{1,120}\.tar\.gz")
 CHECK_ID = re.compile(r"ck-[0-9a-f]{12}")
+SHA = re.compile(r"[0-9a-f]{40}|[0-9a-f]{64}")
 KEY = re.compile(r"[A-Za-z0-9._/#@-]{1,400}")
 """The controller's key of a check (repository, pull request, head, name): a second `check` with it joins."""
 UUID = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}")
@@ -226,6 +228,7 @@ class Area:
     async def handle(self, op: str, body: Mapping[str, Any]) -> Mapping[str, Any]:
         handlers: dict[str, Callable[[Mapping[str, Any]], Awaitable[Mapping[str, Any]]]] = {
             "pull": self.pull,
+            "review": self.review,
             "capacity": self.capacity,
             "check": self.check,
             "result": self.result,
@@ -259,6 +262,13 @@ class Area:
         if row is None:
             return {"owner": None}
         return {"owner": Owner(row["org_id"], row["wg_id"], row["task_id"], row["session_id"]).body()}
+
+    async def review(self, body: Mapping[str, Any]) -> Mapping[str, Any]:
+        repo, sha = repo_name(body.get("repo")), body.get("sha")
+        if repo is None or not isinstance(sha, str) or SHA.fullmatch(sha) is None:
+            raise LinkRefused("request_invalid")
+        async with self.db.connection() as conn:
+            return {"first": await full_suite.reviewed(conn, repo, sha)}
 
     async def capacity(self, body: Mapping[str, Any]) -> Mapping[str, Any]:
         size = body.get("size")

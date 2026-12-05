@@ -20,6 +20,10 @@ Every `poll_seconds` (`poll`), per repository of the configuration:
 
 Every `TICK_S` seconds (`advance`), for every check:
 
+- **held** (ADR-655): a check of a head starts only once the defect-free Review 1 comment of that head was posted
+  through the platform (the runner's `review`, asked once per tick while a check of the head is queued and the answer
+  was no). Until then its status says "waiting for the defect-free Review 1 comment of this head" and it stays queued
+  (`agent_ci_checks_held_total`); a runner that does not answer holds it as well. A new head needs its own Review 1.
 - **queued**: started only while a CI VM of its size would start now (`capacity`, the device's admission): the
   controller takes a check only for capacity it has (spec 16 section 6.6); otherwise it waits
   (`agent_ci_checks_deferred_total`). Started (`check`, with a key of repository, pull request, head and name, so a
@@ -35,7 +39,8 @@ are only ever written by the app on the commit of the head: the app has no other
 
 Metrics: `<textfile dir>/agent_ci.prom` every tick (`Metrics.render`), labels are closed codes only - no repository,
 branch or person names: `agent_ci_heads_accepted_total`, `agent_ci_heads_refused_total{reason}`,
-`agent_ci_definitions_invalid_total`, `agent_ci_checks_deferred_total`, `agent_ci_checks_ended_total{state}`,
+`agent_ci_definitions_invalid_total`, `agent_ci_checks_deferred_total`, `agent_ci_checks_held_total`,
+`agent_ci_checks_ended_total{state}`,
 `agent_ci_check_failures_total{stage}`, `agent_ci_github_errors_total{call}`, `agent_ci_checks_running`,
 `agent_ci_checks_waiting`, `agent_ci_oldest_waiting_seconds`, `agent_ci_poll_age_seconds`,
 `agent_ci_pickup_seconds_{sum,count}` (queued -> started) and `agent_ci_check_seconds_{sum,count}`.
@@ -72,6 +77,8 @@ ARCHIVE_KEEP_S = 6 * 3600.0
 METRICS_FILE = "agent_ci.prom"
 DEFINITION_CONTEXT = "agent/ci"
 EVENT = "pull_request"
+HELD = "waiting for the defect-free Review 1 comment of this head"
+"""The pending status of a check held until its head's Review 1 comment exists (ADR-655)."""
 STATUS_OF = {"passed": "success", "failed": "failure", "timed_out": "failure", "cancelled": "error", "error": "error"}
 FINAL = frozenset(STATUS_OF)
 
@@ -127,6 +134,8 @@ class Head:
     archive: Path | None = None
     extra: list[tuple[str, str, str]] = field(default_factory=list)
     """Statuses of other contexts still to post: `(context, state, description)`."""
+    reviewed: bool = False
+    """The defect-free Review 1 comment of this head was posted (`Controller._reviewed`); its checks start only then."""
 
     @property
     def done(self) -> bool:
@@ -138,6 +147,7 @@ class Metrics:
     accepted: int = 0
     invalid: int = 0
     deferred: int = 0
+    held: int = 0
     refused: Counter[str] = field(default_factory=Counter)
     ended: Counter[str] = field(default_factory=Counter)
     failures: Counter[str] = field(default_factory=Counter)
@@ -175,6 +185,9 @@ class Metrics:
             counter("agent_ci_heads_refused_total", "Heads not checked, by reason.", "reason", self.refused),
             counter("agent_ci_definitions_invalid_total", f"Heads with an invalid {PATH}.", None, self.invalid),
             counter("agent_ci_checks_deferred_total", "Ticks a queued check waited for capacity.", None, self.deferred),
+            counter(
+                "agent_ci_checks_held_total", "Ticks a queued check waited for the Review 1 comment.", None, self.held
+            ),
             counter("agent_ci_checks_ended_total", "Checks that ended, by state.", "state", self.ended),
             counter("agent_ci_check_failures_total", "Checks not started, by stage.", "stage", self.failures),
             counter("agent_ci_github_errors_total", "Calls at GitHub that failed, by call.", "call", self.github),
@@ -409,17 +422,38 @@ class Controller:
     # -- checks ----------------------------------------------------------------------------------------------------
 
     async def advance(self) -> None:
-        """Start queued checks while there is capacity, read the running ones, post the statuses."""
+        """Start queued checks while there is capacity and their head has its Review 1 comment, read the running ones,
+        post the statuses."""
         fits: dict[str, bool] = {}
         for head in list(self.heads.values()):
+            if not head.reviewed and any(run.state == "queued" for run in head.runs):
+                head.reviewed = await self._reviewed(head)
             for run in head.runs:
-                if run.state == "queued":
+                if run.state == "queued" and not head.reviewed:
+                    run.want = ("pending", HELD)
+                    self.metrics.held += 1
+                elif run.state == "queued":
+                    if run.want == ("pending", HELD):
+                        run.want = ("pending", "queued")  # Review 1 is there: the check waits for capacity only
                     await self._start(head, run, fits)
                 elif run.state == "running":
                     await self._follow(head, run)
             await self._post(head)
             if head.done:
                 self._drop_archive(head)
+
+    async def _reviewed(self, head: Head) -> bool:
+        """Whether the defect-free Review 1 comment of the head was posted (the runner's `review`, ADR-655); a runner
+        that does not answer holds the checks until the next tick."""
+        try:
+            answer = await self.link.call("review", repo=head.repository.repo, sha=head.sha)
+        except (LinkDown, LinkRefused) as error:
+            self.log(f"ci.review_unknown number={head.number} error={type(error).__name__}")
+            return False
+        if answer.get("first") is True:
+            self.log(f"ci.review_found number={head.number}")
+            return True
+        return False
 
     async def _start(self, head: Head, run: Run, fits: dict[str, bool]) -> None:
         size = run.check.size
