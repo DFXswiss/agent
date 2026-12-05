@@ -547,6 +547,9 @@ class PullRequest:
     repo: str
     number: int
     attempts: int
+    adopted: bool = False
+    """The operation found the pull request open already (`result.existing`): its link is sealed as adopted, so no
+    reader takes the session for its creator (CI-02, spec 16 section 18.6)."""
 
 
 async def pr_link_work(conn: AsyncConnection[Any], at: datetime, limit: int = 16) -> list[PullRequest]:
@@ -555,7 +558,8 @@ async def pr_link_work(conn: AsyncConnection[Any], at: datetime, limit: int = 16
     await cursor.execute(
         "SELECT o.id::text AS operation_id, o.session_id::text AS session_id, o.task_id::text AS task_id,"
         " o.wg_id::text AS wg_id, o.org_id::text AS org_id, o.params->>'repo' AS repo,"
-        " (o.result->>'number')::bigint AS number, COALESCE(l.attempts, 0) AS attempts"
+        " (o.result->>'number')::bigint AS number, COALESCE(l.attempts, 0) AS attempts,"
+        " (o.result->'existing') IS NOT DISTINCT FROM 'true'::jsonb AS adopted"
         " FROM runner.operation o LEFT JOIN runner.context_pr_link l ON l.operation_id = o.id"
         " WHERE o.type = 'github.create_pull_request' AND o.state = 'succeeded' AND o.org_id IS NOT NULL"
         " AND jsonb_typeof(o.result->'number') = 'number' AND jsonb_typeof(o.params->'repo') = 'string'"

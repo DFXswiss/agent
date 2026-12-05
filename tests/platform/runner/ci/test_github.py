@@ -7,6 +7,7 @@ import asyncio
 import base64
 import json
 import stat
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
@@ -58,8 +59,8 @@ def _github(**permissions: str) -> CiGitHub:
     double = CiGitHub("Iv23-test", expires_at="2027-01-15T09:00:00Z")
     double.installations[11] = Installation({REPO}, permissions or dict(PERMISSIONS))
     double.pulls[REPO] = [
-        pull_item(7),
-        pull_item(8, sha="b" * 40, base="main", draft=True),
+        pull_item(7, created_at="2026-12-05T12:00:00Z"),
+        pull_item(8, sha="b" * 40, base="main", draft=True, created_at="not a time"),
         {"number": "x"},  # items of the wrong shape are skipped
         {"number": 9, "head": {"sha": "short"}, "base": {"ref": "develop"}},
         {"number": 10, "head": {"sha": SHA}, "base": {"ref": "bad ref!"}},
@@ -93,7 +94,12 @@ def test_the_open_pull_requests_are_listed() -> None:
     double = _github()
     app = _app(double)
     found = asyncio.run(app.open_pulls(config().repositories[0]))
-    assert found == [Pull(7, SHA, "develop"), Pull(8, "b" * 40, "main", draft=True)]
+    double.pulls[REPO].append(pull_item(12, base="main"))  # no `created_at` at all
+    found += asyncio.run(app.open_pulls(config().repositories[0]))[2:]
+    assert found[2] == Pull(12, SHA, "main")
+    found = found[:2]
+    opened = datetime(2026, 12, 5, 12, tzinfo=UTC).timestamp()
+    assert found == [Pull(7, SHA, "develop", created_at=opened), Pull(8, "b" * 40, "main", draft=True)]
     assert [path for method, path in double.journal if method == "POST"] == ["/app/installations/11/access_tokens"]
 
 

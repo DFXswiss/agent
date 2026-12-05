@@ -47,8 +47,8 @@ def test_work_vm_sample_rights(outbox: Outbox) -> None:
         sample("workvm", "wvm-00000003", ts, session_id=unplaced),  # no device, a workgroup not assigned here
         sample("workvm", "wvm-00000002", ts, session_id=new_id()),  # an unknown session
         sample("workvm", WVM, outbox.now(1), session_id=second),  # the work VM belongs to another session
-        # a CI VM under the session another device runs in an assigned workgroup (spec 16 section 18.6)
-        sample("workvm", "wvm-00000004", ts, session_id=foreign),
+        # another device's session in an assigned workgroup, but it registered no pull request
+        sample("workvm", "wvm-00000005", ts, session_id=foreign),
     ]
     statuses = outbox.statuses(*[item(seq, "metrics", {"samples": [bad]}) for seq, bad in enumerate(cases, 2)])
     # a work VM of another session is dropped; the rest of the item is stored
@@ -57,8 +57,18 @@ def test_work_vm_sample_rights(outbox: Outbox) -> None:
         (3, "rejected", "forbidden"),
         (4, "rejected", "not_found"),
         (5, "ok", None),
-        (6, "ok", None),
+        (6, "rejected", "forbidden"),
     ]
+    # a CI VM under the session another device runs in an assigned workgroup and that registered its pull request
+    # (spec 16 section 18.6)
+    outbox.desk.execute(
+        "INSERT INTO hub.pr_link (wg_id, epoch, tag, task_id, session_id, created_at)"
+        " SELECT wg_id, 1, %s, task_id, id, now() FROM hub.session WHERE id = %s",
+        "A" * 43,
+        foreign,
+    )
+    ci = item(7, "metrics", {"samples": [sample("workvm", "wvm-00000004", ts, session_id=foreign)]})
+    assert outbox.statuses(ci) == [(7, "ok", None)]
     assert outbox.desk.rows(
         "SELECT device_id::text, session_id::text FROM hub.metric_sample WHERE entity_id = 'wvm-00000004'"
     ) == [(outbox.device.id, foreign)]

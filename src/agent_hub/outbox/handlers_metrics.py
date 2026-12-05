@@ -3,8 +3,9 @@
 Every sample must describe the device itself, one of its VMs (`vm` row of the device) or a session running on it
 (`device:session`); a foreign entity is `403 forbidden`, an unknown VM or session `404 not_found`, and one bad sample
 refuses the whole item. A work VM sample (KOR-29) names the session the work VM belongs to (`session_id`), which must
-run on the device (`device:session`) or lie in a workgroup the device is assigned to (`session_of_workvm`: a CI VM
-of a pull request another device's session created, spec 16 section 18.6); a sample of a work VM ID whose newest
+run on the device (`device:session`) or lie in a workgroup the device is assigned to and have registered a
+pull-request link (`session_of_workvm`: a CI VM of a pull request another device's session created, spec 16
+section 18.6); a sample of a work VM ID whose newest
 sample has another device or session is dropped (a device cannot write into the series of a foreign work VM, and an
 ID that two devices happen to draw - 32 random bits per device - costs only the samples of that work VM, never the
 whole item).
@@ -56,12 +57,17 @@ QUEUE = (
 
 def session_of_workvm(item: ItemContext, session_id: str) -> None:
     """The session a work VM sample names: one that runs on the pushing device, or one of a workgroup the device is
-    assigned to (a CI VM runs on the controller's device under the session that created the pull request, wherever
-    that session runs; spec 16 section 18.6). An unknown session is `404 not_found`, any other `403 forbidden`."""
-    row = item.connection.execute("SELECT wg_id, device_id FROM hub.session WHERE id = %s", (session_id,)).fetchone()
+    assigned to that registered a pull-request link (a CI VM runs on the controller's device under the session that
+    created the pull request, wherever that session runs; spec 16 section 18.6). An unknown session is
+    `404 not_found`, any other `403 forbidden`."""
+    row = item.connection.execute(
+        "SELECT wg_id, device_id, EXISTS (SELECT 1 FROM hub.pr_link l WHERE l.session_id = s.id)"
+        " FROM hub.session s WHERE s.id = %s",
+        (session_id,),
+    ).fetchone()
     if row is None:
         raise HubError("not_found")
-    if row[1] != item.device and not item.view().reads_wg(row[0]):
+    if row[1] != item.device and not (item.view().reads_wg(row[0]) and row[2]):
         raise HubError("forbidden")
 
 

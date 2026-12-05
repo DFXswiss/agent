@@ -100,7 +100,9 @@ async def _ended(area: Area, check_id: str) -> dict[str, Any]:
     return dict(await area.handle("result", {"check_id": check_id}))
 
 
-async def _pull_operation(area: Area, repo: str, number: Any, *, state: str = "succeeded", n: int = 1) -> None:
+async def _pull_operation(
+    area: Area, repo: str, number: Any, *, state: str = "succeeded", n: int = 1, existing: bool = False
+) -> None:
     async with area.db.connection() as conn:
         await conn.execute(
             "INSERT INTO runner.operation (id, session_id, task_id, wg_id, org_id, type, state, params, result)"
@@ -113,7 +115,10 @@ async def _pull_operation(area: Area, repo: str, number: Any, *, state: str = "s
                 ORG,
                 state,
                 Jsonb({"repo": repo, "head": "feature", "base": "develop", "title": "t"}),
-                Jsonb({"number": number, "url": "https://github.test/pr", "id": 1, "draft": True}),
+                Jsonb(
+                    {"number": number, "url": "https://github.test/pr", "id": 1, "draft": True}
+                    | ({"existing": True} if existing else {})
+                ),
             ),
         )
 
@@ -144,25 +149,31 @@ def test_a_pull_request_counts_only_when_a_session_of_the_device_created_it(worl
 def test_a_pull_request_another_devices_session_created_comes_from_the_hub(world: World) -> None:
     """Spec 16 section 18.6: the device's own record first, else the hub's link (`ci.links.HubPulls`)."""
     other = {"org_id": ORG, "wg_id": WG, "task_id": PR_TASK, "session_id": "0193000c-0000-7000-8000-0000000000e4"}
-    asked: list[tuple[str, int]] = []
+    asked: list[tuple[str, int, str | None]] = []
 
     class Pulls:
-        async def find(self, repo: str, number: int) -> Any:
-            asked.append((repo, number))
+        async def find(self, repo: str, number: int, org_id: str | None = None) -> Any:
+            asked.append((repo, number, org_id))
             if number == 9:
                 raise LinkRefused("hub_unavailable")
             return owner_of(other) if number == 8 else None
 
     async def body(area: Area, _audits: list[Mapping[str, Any]]) -> None:
         await _pull_operation(area, REPO, 7)
+        await _pull_operation(area, REPO, 12, n=2, existing=True)  # adopted: open already, no creation (D-12)
         assert (await area.handle("pull", {"repo": REPO, "number": 7}))["owner"] == OWNER
-        assert (await area.handle("pull", {"repo": REPO, "number": 8}))["owner"] == other
+        assert (await area.handle("pull", {"repo": REPO, "number": 8, "org_id": ORG}))["owner"] == other
         assert (await area.handle("pull", {"repo": REPO, "number": 10}))["owner"] is None
+        assert (await area.handle("pull", {"repo": REPO, "number": 12}))["owner"] is None
         with pytest.raises(LinkRefused, match="hub_unavailable"):
             await area.handle("pull", {"repo": REPO, "number": 9})
+        for bad in ("not-a-uuid", 5):
+            with pytest.raises(LinkRefused, match="request_invalid"):
+                await area.handle("pull", {"repo": REPO, "number": 8, "org_id": bad})
 
     _run(world, body, pulls=Pulls())
-    assert asked == [(REPO, 8), (REPO, 10), (REPO, 9)]  # the device's own record needs no hub
+    # the device's own record needs no hub; an adopted pull request is asked at the hub like any other
+    assert asked == [(REPO, 8, ORG), (REPO, 10, None), (REPO, 12, None), (REPO, 9, None)]
 
 
 async def _review_comment(

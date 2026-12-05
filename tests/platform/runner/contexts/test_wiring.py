@@ -146,8 +146,10 @@ def test_the_task_runs_rounds_until_stopped_and_survives_a_failing_round(rig: Ri
     run(rig, body)
 
 
-async def succeeded_pull(env: Any, n: int = 1, *, repo: str = "Owner/Repo", number: object = 7) -> str:
-    """A succeeded `github.create_pull_request` operation of session 1."""
+async def succeeded_pull(
+    env: Any, n: int = 1, *, repo: str = "Owner/Repo", number: object = 7, existing: bool = False
+) -> str:
+    """A succeeded `github.create_pull_request` operation of session 1 (`existing`: it adopted an open one)."""
     op_id = f"01930007-0000-7000-8000-{n:012d}"
     from psycopg.types.json import Jsonb  # noqa: PLC0415
 
@@ -164,10 +166,42 @@ async def succeeded_pull(env: Any, n: int = 1, *, repo: str = "Owner/Repo", numb
                 WG,
                 ORG,
                 Jsonb({"repo": repo, "head": "a", "base": "b", "title": "t"}),
-                Jsonb({"number": number, "url": "https://example.com/pr", "id": 1, "draft": True}),
+                Jsonb(
+                    {"number": number, "url": "https://example.com/pr", "id": 1, "draft": True}
+                    | ({"existing": True} if existing else {})
+                ),
             ),
         )
     return op_id
+
+
+def test_an_adopted_pull_request_is_registered_as_adopted(rig: Rig) -> None:
+    """CI-02: the task still learns the link of a pull request its session found open already, but the sealed body
+    says adopted, so no reader takes the session for its creator (D-12)."""
+
+    async def body(env: Any) -> None:
+        ck = await ckit(env)
+        await succeeded_pull(env, existing=True)
+        await succeeded_pull(env, 2, number=8)
+        assert await prlinks.round(ck.contexts) == 2
+        wk = scope_key("wg", WG, 1)
+        opened = []
+        for link in ck.store.links:
+            binding = {
+                "wg_id": WG,
+                "epoch": 1,
+                "tag": link["tag"],
+                "task_id": TASK,
+                "origin": f"device:{session_id(1)}",
+            }
+            opened.append(
+                crypto.open_pr_link_body(
+                    crypto.pr_link_body_key(wk), crypto.pr_link_key(wk), **binding, sealed=link["sealed"]
+                )
+            )
+        assert sorted(opened) == [("Owner/Repo", 7, True), ("Owner/Repo", 8, False)]
+
+    run(rig, body)
 
 
 def test_pull_requests_are_registered_once_as_opaque_tags(rig: Rig) -> None:

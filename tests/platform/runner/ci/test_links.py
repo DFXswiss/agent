@@ -64,6 +64,7 @@ class FakeHub:
         origin: str | None = None,
         sealed_number: int | None = None,
         sealed: bool = True,
+        adopted: bool = False,
         **row: object,
     ) -> str:
         """Store the row of pull request `number` as the hub keeps it; the target it answers under."""
@@ -77,6 +78,7 @@ class FakeHub:
             origin=origin or (f"device:{session}" if session is not None else f"user:{PERSON}"),
             repo="Example-Org/Example-Repo",
             number=sealed_number or number,
+            adopted=adopted,
         )
         target = TARGET.format(wg=wg, epoch=epoch, tag=tag)
         self.rows[target] = {
@@ -161,6 +163,29 @@ def test_only_a_sealed_link_a_session_registered_counts(world: World) -> None:
         assert pulls.found == {}
 
     _run(world, body, (ORG, WG))
+
+
+def test_an_adopted_pull_request_names_no_creator(world: World) -> None:
+    """D-12: a link whose body is sealed as adopted (the session found the pull request open already) never counts."""
+
+    async def body(pulls: HubPulls, hub: FakeHub, logs: list[str]) -> None:
+        hub.link(NEW_KEY, WG, 2, adopted=True)
+        assert await pulls.find(REPO, 7) is None
+        assert logs == [f"runner.ci pull_link_adopted wg_id={WG} epoch=2"]
+        assert pulls.found == {}
+
+    _run(world, body, (ORG, WG))
+
+
+def test_only_the_named_organization_is_asked(world: World) -> None:
+    async def body(pulls: HubPulls, hub: FakeHub, _logs: list[str]) -> None:
+        other = hub.link(OTHER_KEY, OTHER_WG, 1)
+        assert await pulls.find(REPO, 7, ORG) is None  # the link lies in another organization
+        assert all(call.startswith(f"/v1/device/pr-links/{WG}/") for call in hub.calls)
+        assert await pulls.find(REPO, 7, OTHER_ORG) == Owner(OTHER_ORG, OTHER_WG, PR_TASK, PR_SESSION)
+        assert hub.calls[-1] == other
+
+    _run(world, body)
 
 
 def test_a_hub_that_cannot_answer_ends_the_lookup(world: World) -> None:

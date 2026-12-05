@@ -1489,15 +1489,25 @@ created it and posted its Review 1 comment. Before, both lookups of the controll
 | (c) | One controller per device sharing one app | not chosen: the app key on three devices, three controllers polling and writing the same statuses |
 | (d) | Attribution from GitHub alone (the pull request's author) | not chosen: no creating session, so D-12 and D-13 break |
 
-**Attribution** (`ci/links.py`, `Area.pull`): the runner's own record first; else, for every workgroup the device is
-assigned to and every epoch of it whose key the device holds (newest first), the tag of `(repo, number)` and
-`GET /v1/device/pr-links/{wg}/{epoch}/{tag}` (`device:wg`, read audit `read.device.pr_link`; another workgroup names
-nothing). A link counts only when a session registered it (`session_id` set, no `linked_by`), it carries a sealed body
-(a link of an older runner without one authenticates no task) and the body opens with that epoch's key under the
-origin `device:<session_id>` and the row's task and names exactly this repository and number. The owner is the
-workgroup's organization (verified logs), the workgroup, the task and the session. A found owner is kept for the life
-of the runner (a link never moves); the controller asks once per head, so nothing negative is kept. A hub that does not
-answer is `hub_unavailable`: the controller asks again on its next poll and refuses nothing.
+**Attribution** (`ci/links.py`, `Area.pull`): the runner's own record first - a succeeded `github.create_pull_request`
+that did not adopt a pull request open already (`result.existing`); else, for every workgroup of the repository's
+organization (named by the controller from its configuration) that the device is assigned to and every epoch of it
+whose key the device holds (newest first), the tag of `(repo, number)` and `GET /v1/device/pr-links/{wg}/{epoch}/{tag}`
+(`device:wg`, read audit `read.device.pr_link`; another workgroup names nothing). A link counts only when a session
+registered it (`session_id` set, no `linked_by`), it carries a sealed body (a link of an older runner without one
+authenticates no task), the body opens with that epoch's key under the origin `device:<session_id>` and the row's task,
+names exactly this repository and number, and is not sealed as adopted (04-crypto.md §4.11a: the registering runner
+seals a pull request its session adopted as such, so a person's pull request a session adopted is never checked or
+billed to that session, D-12). The owner is the workgroup's organization (verified logs), the workgroup, the task and
+the session. A found owner is kept for the life of the runner (a link never moves). A hub that does not answer is
+`hub_unavailable`: the controller asks again on its next poll and refuses nothing.
+
+**Late links:** the creating device registers its link a few seconds after the operation, after a hub outage with a
+backoff of 5 s doubling. A pull request without an owner is therefore asked again on every poll for
+`controller.LINK_WAIT_S` (30 minutes) after GitHub's `created_at`, logged once as `ci.head_unattributed`, and refused
+and audited (`pull_request_not_from_agent`) only after that; a pull request without a readable `created_at` is refused
+at once. The bound covers a hub outage of about 20 minutes during the registration; a link that arrives later is taken
+for the pull request's next head.
 
 **D-12 and D-13** are unchanged in substance: only a pull request a session created through `github.create_pull_request`
 is checked (a person's link is not), and its CI VMs are billed to that session, whose task and workgroup the hub books.
@@ -1547,10 +1557,18 @@ a session and is not checked (§18.2 assumes the fixed task opens it).
 - **Service** `/Library/LaunchDaemons/swiss.dfx.agent-ci.plist`: `agent-ci --config <file> --textfile-dir <dir>` as
   the controller's account, `RunAtLoad`, `KeepAlive`, log `<base>/log/agent-ci.log`; loaded only with `--start`
   (after the setup of §17.9, since the controller serves only when the app is set up).
-- Every step is idempotent; `--dry-run` prints every step and changes nothing. What install created is recorded in
-  `<base>/install.json` (root, 0600); `agent-ci uninstall` removes exactly that (the service, the plist, the
-  configuration, the membership, account and group it created, the record and its directories when empty) and puts
-  back the three keys of `area.json` it changed; `--purge` also removes the app key and the setup state.
+- Every step is idempotent; `--dry-run` prints every step and changes nothing. What install creates is recorded in
+  `/var/db/agent-ci/install.json` (root's own directory, 0700, outside the base the controller's account owns),
+  written **before** each step that creates something, so an install that fails half-way leaves a record of what it
+  may have created and a second run goes on from there. `agent-ci uninstall` removes exactly that (the service, the
+  plist, the configuration, the membership, account and group it created, the record and its directories when empty)
+  and puts back the three keys of `area.json` it changed; it takes only paths where install puts them (the
+  configuration given, below the base, the record directory, a recorded textfile directory, the runner's `ci/`
+  directory; `record_invalid` otherwise). `--purge` also removes the app key and the setup state.
+- Root writes into directories less privileged accounts own (the runner's home, the controller's base): every file
+  operation walks its path with directory descriptors and refuses a symbolic link that is not root's own in a
+  directory of root (`MacHost`), and sets modes and owners on the opened descriptor; a link planted as
+  `<runner home>/ci` or `area.json` stops the install instead of changing a file elsewhere.
 
 Tests: `tests/platform/runner/ci/test_install.py` against a double of the system calls (`dscl`, `launchctl`, files as
 root); `test_links.py` (the hub's link, real PostgreSQL store), `test_controller.py` and `test_github.py` (Review 1

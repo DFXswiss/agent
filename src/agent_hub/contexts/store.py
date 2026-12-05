@@ -41,9 +41,10 @@ of a long work VM job of a session (a subagent's too), sealed like a checkpoint.
 never chosen as the `context` of the device state, and pruned on its own: complete logs of the task beyond the newest
 `AGENT_HUB_LOG_KEEP` (by creation time, then ID) go at the commit. A later chunk of another kind than the object's is
 `409 id_conflict`. Members with `task:read` read a complete log of the task (`task_log`, `task_log_chunk`); the hub
-holds no key. A log may name a session of an assigned workgroup that runs on another device: a CI check runs on the
-controller's device under the session that created its pull request, wherever that session runs (spec 16 section
-18.6); the object still belongs to the uploading device, which signs its manifest as author.
+holds no key. A log may name a session of an assigned workgroup that runs on another device when that session
+registered a pull-request link: a CI check runs on the controller's device under the session that created its pull
+request, wherever that session runs (spec 16 section 18.6); the object still belongs to the uploading device, which
+signs its manifest as author.
 
 **Pull-request links** (`POST /v1/device/pr-links` `{session_id, epoch, tag, sealed?}`, `device:session` as above,
 but also from a subagent session - the runner registers every pull request with the session that opened it, and before
@@ -174,14 +175,17 @@ def own_session(
     elsewhere: bool = False,
 ) -> SessionRow:
     """The session `session_id` of the calling device in an assigned workgroup, a main session unless `main` is False
-    (a log may belong to a subagent; module docstring). With `elsewhere` the session may run on another device (the log
-    of a CI check whose pull request a session of another device created, spec 16 section 18.6)."""
+    (a log may belong to a subagent; module docstring). With `elsewhere` the session may run on another device when it
+    registered a pull-request link (the log of a CI check whose pull request a session of another device created, spec
+    16 section 18.6)."""
     row = connection.execute(
-        "SELECT org_id, wg_id, task_id, id, device_id, depth FROM hub.session WHERE id = %s", (session_id,)
+        "SELECT org_id, wg_id, task_id, id, device_id, depth,"
+        " EXISTS (SELECT 1 FROM hub.pr_link l WHERE l.session_id = s.id) FROM hub.session s WHERE s.id = %s",
+        (session_id,),
     ).fetchone()
     if row is None:
         raise HubError("not_found")
-    if (row[4] != device and not elsewhere) or not view.reads_wg(row[1]):
+    if (row[4] != device and not (elsewhere and row[6])) or not view.reads_wg(row[1]):
         raise HubError("forbidden")
     if main and row[5] != 0:
         raise _invalid("/session_id")

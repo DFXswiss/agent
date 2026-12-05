@@ -5,8 +5,10 @@ request -> task: `POST /v1/device/pr-links {session_id, epoch, tag, sealed}` (th
 workgroup) with `tag = crypto.context.pr_link_tag(WK_e, repo, number)` under the workgroup's current epoch and the
 sealed body `crypto.context.seal_pr_link` under the same `WK_e`, bound to the workgroup, epoch, tag, the session's
 task and the origin `device:<session_id>` (04-crypto.md section 4.11a). Repository and number never leave the device
-in clear. An older hub refuses the unknown field (`request_invalid` whose pointers name `/sealed`); the registration
-is then sent once more without it, so the link exists ("details unavailable") instead of failing.
+in clear. A pull request the operation found open already (`result.existing`, adopted instead of created) is sealed
+with `adopted` true: the task still learns its link, but no reader takes the session for its creator (CI-02). An
+older hub refuses the unknown field (`request_invalid` whose pointers name `/sealed`); the registration is then sent
+once more without it, so the link exists ("details unavailable") instead of failing.
 
 The operations are read from `runner.operation` (`store.pr_link_work`), not from the single `op_finished` notifier of
 RUN-14 (which pings sessions and is only called for answers that came after the MCP call returned `pending`): every
@@ -49,6 +51,7 @@ async def register(env: ContextEnv, pull: PullRequest) -> str:
             origin=f"device:{pull.session_id}",
             repo=pull.repo,
             number=pull.number,
+            adopted=pull.adopted,
         )
     except CryptoError:
         return await _state(env, pull, "refused", "pr_link_refused code=params_invalid")

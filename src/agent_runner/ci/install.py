@@ -2,8 +2,16 @@
 
 The operator runs `sudo <venv>/bin/agent-ci --config <file> install ...` once per pool device (passwordless `sudo`);
 every step is idempotent, so a second run changes only what differs. `--dry-run` prints every step and changes nothing
-(it reads the directory service only). What install creates is recorded in `<base>/install.json` (root, 0600), and
-`uninstall` removes exactly that and nothing else.
+(it reads the directory service only). What install creates is recorded in `/var/db/agent-ci/install.json` (root's
+own directory, 0700, outside the base the controller's account owns, so that account cannot rewrite what root removes
+later), written **before** each step that creates something: a run that fails half-way leaves a record of everything
+it may have created, a second run goes on from there, and `uninstall` removes exactly what the record names and
+nothing else - and only paths where install puts them (the configuration given, below the base, the record directory,
+a recorded textfile directory or the runner's `ci/` directory; `record_invalid` otherwise).
+
+Root writes into directories less privileged accounts own (the runner's home, the controller's base); `MacHost` walks
+every path with directory descriptors and refuses a symbolic link such an account could have planted (class
+docstring), so install never changes, reads or creates a file through one.
 
 Install, in this order:
 
@@ -32,7 +40,8 @@ Install, in this order:
 Uninstall (`--purge` also removes the app key and the setup state of `agent-ci setup`) unloads the service, removes the
 plist if install wrote it, restores the three keys of `area.json` it changed (or removes the file it created),
 removes the configuration it created, the membership it added, the account and group it created, the record, and the
-directories it created when they are empty (a directory that still holds files is kept and named).
+directories it created (the record directory last) when they are empty (a directory that still holds files, or a link
+in its place, is kept and named).
 
 The system calls go through `Host` (`MacHost` on the device); the tests use a double of it.
 """
@@ -40,12 +49,14 @@ The system calls go through `Host` (`MacHost` on the device); the tests use a do
 from __future__ import annotations
 
 import contextlib
+import errno
 import json
 import os
 import plistlib
 import re
+import secrets
+import stat
 import subprocess
-import tempfile
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -62,6 +73,8 @@ ACCOUNT = "agentci"
 RUNNER_ACCOUNT = "agentrunner"
 BASE = Path("/var/agent-ci")
 RECORD = "install.json"
+RECORD_DIR = Path("/var/db/agent-ci")
+"""Root's own directory (root, 0700) of the record: outside the controller's base, which its account owns."""
 RUNNER_HOME = Path(".local/share/agent-runner")
 AREA = Path("ci") / "area.json"
 FIRST_ID = 600
@@ -101,12 +114,26 @@ class Host(Protocol):
     def euid(self) -> int: ...
 
 
+DIRECTORY = os.O_RDONLY | os.O_DIRECTORY
+NOFOLLOW = DIRECTORY | os.O_NOFOLLOW
+
+
 @dataclass
 class MacHost:
-    """`Host` on the device: `dscl`, `launchctl` and the file system as root."""
+    """`Host` on the device: `dscl`, `launchctl` and the file system as root.
+
+    Root writes into directories that less privileged accounts own (the runner's home, the controller's base), where
+    such an account could plant a symbolic link to make root change or read a file elsewhere. Every file operation
+    therefore walks the path from `/` with one descriptor per directory (`_parent`): a symbolic link is followed only
+    when root (`trusted_uid`) owns it and the directory holding it (the system's own links such as `/var` ->
+    `/private/var`); any other link, and a component that is no directory, is refused (`ELOOP`/`ENOTDIR`). The last
+    component is then opened, created, renamed or removed relative to that descriptor with `O_NOFOLLOW`, and modes and
+    owners are set on the opened descriptor (`fchmod`, `fchown`), never through a path."""
 
     timeout: float = 30.0
     runner: Callable[..., subprocess.CompletedProcess[str]] = subprocess.run
+    trusted_uid: int | None = 0
+    """The owner whose symbolic links are followed (root); None follows none (tests)."""
 
     def run(self, argv: Sequence[str]) -> tuple[int, str]:
         try:
@@ -115,43 +142,100 @@ class MacHost:
             return 127, type(error).__name__
         return done.returncode, done.stdout + done.stderr
 
-    def read(self, path: Path) -> bytes | None:
+    def _step(self, directory: int, name: str) -> int:
+        """The descriptor of directory `name` below `directory` (class docstring)."""
+        found = os.lstat(name, dir_fd=directory)
+        if stat.S_ISLNK(found.st_mode):
+            holder = os.fstat(directory)
+            if self.trusted_uid is None or found.st_uid != self.trusted_uid or holder.st_uid != self.trusted_uid:
+                raise OSError(errno.ELOOP, "symbolic link refused", name)
+            return os.open(name, DIRECTORY, dir_fd=directory)
+        return os.open(name, NOFOLLOW, dir_fd=directory)
+
+    def _parent(self, path: Path) -> int:
+        """A descriptor of the directory holding `path`, walked from `/` (class docstring); the caller closes it."""
+        if not path.is_absolute() or ".." in path.parts:
+            raise OSError(errno.EINVAL, "absolute path without .. required", str(path))
+        current = os.open("/", DIRECTORY)
         try:
-            return path.read_bytes()
+            for name in path.parts[1:-1]:
+                following = self._step(current, name)
+                os.close(current)
+                current = following
+        except OSError:
+            os.close(current)
+            raise
+        return current
+
+    def read(self, path: Path) -> bytes | None:
+        parent = self._parent(path)
+        try:
+            descriptor = os.open(path.name, os.O_RDONLY | os.O_NOFOLLOW, dir_fd=parent)
         except FileNotFoundError:
             return None
+        finally:
+            os.close(parent)
+        with os.fdopen(descriptor, "rb") as handle:
+            return handle.read()
 
     def write(self, path: Path, data: bytes, *, mode: int, uid: int, gid: int) -> None:
-        descriptor, temporary = tempfile.mkstemp(prefix=f".{path.name}.", dir=path.parent)
+        parent = self._parent(path)
+        temporary = f".{path.name}.{secrets.token_hex(6)}"
         try:
-            os.fchmod(descriptor, mode)
-            os.fchown(descriptor, uid, gid)
-            with os.fdopen(descriptor, "wb") as handle:
-                handle.write(data)
-            os.replace(temporary, path)
-        except OSError:
-            Path(temporary).unlink(missing_ok=True)
-            raise
+            descriptor = os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600, dir_fd=parent)
+            try:
+                with os.fdopen(descriptor, "wb") as handle:
+                    os.fchmod(handle.fileno(), mode)
+                    os.fchown(handle.fileno(), uid, gid)
+                    handle.write(data)
+                os.replace(temporary, path.name, src_dir_fd=parent, dst_dir_fd=parent)
+            except OSError:
+                with contextlib.suppress(OSError):
+                    os.unlink(temporary, dir_fd=parent)
+                raise
+        finally:
+            os.close(parent)
 
     def mkdir(self, path: Path, *, mode: int, uid: int, gid: int) -> None:
-        with contextlib.suppress(FileExistsError):
-            path.mkdir(mode=mode)
-        os.chown(path, uid, gid, follow_symlinks=False)
-        os.chmod(path, mode)
+        parent = self._parent(path)
+        try:
+            with contextlib.suppress(FileExistsError):
+                os.mkdir(path.name, mode, dir_fd=parent)
+            descriptor = os.open(path.name, NOFOLLOW, dir_fd=parent)  # a link or a file in its place is refused
+        finally:
+            os.close(parent)
+        try:
+            os.fchown(descriptor, uid, gid)
+            os.fchmod(descriptor, mode)
+        finally:
+            os.close(descriptor)
 
     def exists(self, path: Path) -> bool:
         return os.path.lexists(path)
 
     def remove(self, path: Path) -> None:
-        path.unlink(missing_ok=True)
+        parent = self._parent(path)
+        try:
+            with contextlib.suppress(FileNotFoundError):
+                os.unlink(path.name, dir_fd=parent)
+        finally:
+            os.close(parent)
 
     def rmdir(self, path: Path) -> bool:
         try:
-            path.rmdir()
+            parent = self._parent(path)
         except FileNotFoundError:
             return True
         except OSError:
-            return False
+            return False  # a link on the way: kept
+        try:
+            os.rmdir(path.name, dir_fd=parent)
+        except FileNotFoundError:
+            return True
+        except OSError:
+            return False  # not empty, or a link or file in its place: kept
+        finally:
+            os.close(parent)
         return True
 
     def euid(self) -> int:
@@ -174,6 +258,7 @@ class Options:
     textfile_dir: Path | None = None
     start: bool = False
     dry_run: bool = False
+    record_dir: Path = RECORD_DIR
 
 
 def repository_option(text: str) -> dict[str, str]:
@@ -201,6 +286,8 @@ def repository_option(text: str) -> dict[str, str]:
 class Step:
     text: str
     apply: Callable[[], None]
+    mark: Callable[[], None] | None = None
+    """Notes in the record what the step is about to create; the record is written before the step runs."""
 
 
 @dataclass
@@ -209,16 +296,27 @@ class Plan:
 
     host: Host
     record: dict[str, Any]
+    record_path: Path | None = None
     steps: list[Step] = field(default_factory=list)
 
-    def add(self, text: str, apply: Callable[[], None]) -> None:
-        self.steps.append(Step(text, apply))
+    def add(self, text: str, apply: Callable[[], None], mark: Callable[[], None] | None = None) -> None:
+        self.steps.append(Step(text, apply, mark))
+
+    def save(self) -> None:
+        assert self.record_path is not None  # only an install plan marks steps
+        self.host.write(self.record_path, _text(self.record), mode=0o600, uid=0, gid=0)
 
     def execute(self, line: Callable[[str], None], *, dry_run: bool) -> None:
+        """Run the steps; before a step that creates something, its mark goes into the record on disk, so a run that
+        fails half-way leaves a record of everything it may have created (module docstring)."""
         for step in self.steps:
             line(("would " if dry_run else "+ ") + step.text)
-            if not dry_run:
-                step.apply()
+            if dry_run:
+                continue
+            if step.mark is not None:
+                step.mark()
+                self.save()
+            step.apply()
 
 
 # -- the directory service --------------------------------------------------------------------------------------------
@@ -284,8 +382,8 @@ def _commands(host: Host, commands: Sequence[Sequence[str]]) -> Callable[[], Non
 # -- install -----------------------------------------------------------------------------------------------------------
 
 
-def _load_record(host: Host, base: Path) -> dict[str, Any]:
-    return _json_file(host, base / RECORD, "record_invalid") or {}
+def _load_record(host: Host, record_dir: Path) -> dict[str, Any]:
+    return _json_file(host, record_dir / RECORD, "record_invalid") or {}
 
 
 def _json_file(host: Host, path: Path, code: str) -> dict[str, Any] | None:
@@ -357,6 +455,13 @@ def service_plist(options: Options, textfile_dir: Path) -> dict[str, Any]:
     }
 
 
+def _marker(created: dict[str, Any], what: str) -> Callable[[], None]:
+    def mark() -> None:
+        created[what] = True
+
+    return mark
+
+
 def _account_steps(plan: Plan, options: Options) -> tuple[int, int]:
     """Module docstring step 1: `(uid, gid)` of the controller's account."""
     host, record, account = plan.host, plan.record, options.account
@@ -379,8 +484,8 @@ def _account_steps(plan: Plan, options: Options) -> tuple[int, int]:
                     [DSCL, ".", "-create", group, "Password", "*"],
                 ],
             ),
+            _marker(created, "group"),
         )
-        created["group"] = True
     if uid_text is None:
         uid = gid if gid not in used else _free_id(used | {gid})
         user = f"/Users/{account}"
@@ -399,33 +504,56 @@ def _account_steps(plan: Plan, options: Options) -> tuple[int, int]:
                     [DSCL, ".", "-create", user, "Password", "*"],
                 ],
             ),
+            _marker(created, "user"),
         )
-        created["user"] = True
     else:
         uid = _ident(uid_text, f"account {account}")
     if options.runner_account not in _members(host, account):
         plan.add(
             f"add {options.runner_account} to group {account}",
             _commands(host, [[DSCL, ".", "-append", f"/Groups/{account}", "GroupMembership", options.runner_account]]),
+            _marker(created, "membership"),
         )
-        created["membership"] = True
     return uid, gid
 
 
 def _dir(plan: Plan, path: Path, mode: int, owner: tuple[int, int], name: str) -> None:
     created: list[str] = plan.record.setdefault("dirs", [])
-    if not plan.host.exists(path) and str(path) not in created:
+    new = not plan.host.exists(path) and str(path) not in created
+
+    def mark() -> None:
         created.append(str(path))
+
     plan.add(
         f"directory {path} ({name}, {mode:04o})",
         lambda: plan.host.mkdir(path, mode=mode, uid=owner[0], gid=owner[1]),
+        mark if new else None,
     )
 
 
-def _write(plan: Plan, path: Path, data: bytes, owner: tuple[int, int, int], name: str) -> None:
+def _write(
+    plan: Plan,
+    path: Path,
+    data: bytes,
+    owner: tuple[int, int, int],
+    name: str,
+    *,
+    mark: Callable[[], None] | None = None,
+) -> None:
     """A file of `data` with `owner` = `(mode, uid, gid)`."""
     mode, uid, gid = owner
-    plan.add(f"write {path} ({name}, {mode:04o})", lambda: plan.host.write(path, data, mode=mode, uid=uid, gid=gid))
+    plan.add(
+        f"write {path} ({name}, {mode:04o})",
+        lambda: plan.host.write(path, data, mode=mode, uid=uid, gid=gid),
+        mark,
+    )
+
+
+def _setter(record: dict[str, Any], key: str, value: object) -> Callable[[], None]:
+    def mark() -> None:
+        record[key] = value
+
+    return mark
 
 
 def plan_install(host: Host, options: Options) -> Plan:
@@ -433,8 +561,15 @@ def plan_install(host: Host, options: Options) -> Plan:
     for name in (options.account, options.runner_account):
         if NAME.fullmatch(name) is None:
             raise InstallFailed("account_invalid", name)
-    plan = Plan(host, _load_record(host, options.base))
+    plan = Plan(host, _load_record(host, options.record_dir), options.record_dir / RECORD)
     plan.record["account"], plan.record["runner_account"] = options.account, options.runner_account
+    plan.record.setdefault("base", str(options.base))
+    if not host.exists(options.record_dir):
+        plan.record["record_dir"] = str(options.record_dir)
+    plan.add(
+        f"directory {options.record_dir} (root, 0700)",
+        lambda: host.mkdir(options.record_dir, mode=0o700, uid=0, gid=0),
+    )
     runner_uid = _ident(_read_attribute(host, f"/Users/{options.runner_account}", "UniqueID"), options.runner_account)
     runner_gid = _ident(
         _read_attribute(host, f"/Users/{options.runner_account}", "PrimaryGroupID"), options.runner_account
@@ -448,6 +583,9 @@ def plan_install(host: Host, options: Options) -> Plan:
     uid, gid = _account_steps(plan, options)
     controller, runner = (uid, gid), (runner_uid, runner_gid)
     textfile_dir = options.textfile_dir or options.base / "metrics"
+    textfile_dirs: list[str] = plan.record.setdefault("textfile_dirs", [])
+    if str(textfile_dir) not in textfile_dirs:
+        textfile_dirs.append(str(textfile_dir))
     _dir(plan, options.base, 0o750, controller, "controller")
     for name, path, mode, owner in (
         ("controller", options.base / "log", 0o750, controller),
@@ -458,32 +596,28 @@ def plan_install(host: Host, options: Options) -> Plan:
     ):
         _dir(plan, path, mode, owner, name)
     existing = _json_file(host, options.config, "config_invalid")
-    if existing is None:
-        plan.record.setdefault("config", str(options.config))
-    _write(plan, options.config, _text(configuration(existing, options)), (0o600, *controller), "controller")
+    config_mark = _setter(plan.record, "config", str(options.config)) if existing is None else None
+    text = _text(configuration(existing, options))
+    _write(plan, options.config, text, (0o600, *controller), "controller", mark=config_mark)
     area_path = runner_home / AREA
     area = _json_file(host, area_path, "area_invalid")
+    area_mark = None
     if "area" not in plan.record:
         previous = None if area is None else {key: area[key] for key in ("socket", "gid", "spool") if key in area}
-        plan.record["area"] = {"path": str(area_path), "previous": previous, "owner": list(runner)}
+        area_mark = _setter(plan.record, "area", {"path": str(area_path), "previous": previous, "owner": list(runner)})
     settings = {
         **(area or {}),
         "socket": str(options.base / "run" / SOCKET),
         "gid": gid,
         "spool": str(options.base / "spool"),
     }
-    _write(plan, area_path, _text(settings), (0o640, *runner), "runner")
-    if not host.exists(PLIST):
-        plan.record["plist"] = True
+    _write(plan, area_path, _text(settings), (0o640, *runner), "runner", mark=area_mark)
+    plist_mark = None if host.exists(PLIST) else _setter(plan.record, "plist", True)
     plist = plistlib.dumps(service_plist(options, textfile_dir), sort_keys=True)
-    _write(plan, PLIST, plist, (0o644, 0, 0), "root")
+    _write(plan, PLIST, plist, (0o644, 0, 0), "root", mark=plist_mark)
     if options.start:
         plan.add(f"load the service {LABEL}", lambda: _bootstrap(host))
-    record_path, record = options.base / RECORD, plan.record
-    plan.add(
-        f"write {record_path} (root, 0600)",
-        lambda: host.write(record_path, _text(record), mode=0o600, uid=0, gid=0),
-    )
+    plan.add(f"write {plan.record_path} (root, 0600)", plan.save)
     return plan
 
 
@@ -544,24 +678,48 @@ def _remover(host: Host, path: Path) -> Callable[[], None]:
     return lambda: host.remove(path)
 
 
-def plan_uninstall(host: Host, base: Path, config: Path, *, purge: bool) -> Plan:
+def _inside(path: Path, roots: Sequence[Path]) -> bool:
+    """`path` is absolute, has no `..` and is one of `roots` or below one of them."""
+    return path.is_absolute() and ".." not in path.parts and any(path == root or root in path.parents for root in roots)
+
+
+def _checked(record: Mapping[str, Any], base: Path, config: Path, record_dir: Path) -> None:
+    """Every path the record names lies where install puts it (module docstring); `record_invalid` otherwise."""
+    area = record.get("area")
+    area_path = Path(area["path"]) if isinstance(area, dict) and isinstance(area.get("path"), str) else None
+    if area_path is not None and (not _inside(area_path, [area_path.parent]) or area_path.parts[-2:] != AREA.parts):
+        raise InstallFailed("record_invalid", "area")
+    if isinstance(record.get("config"), str) and Path(record["config"]) != config:
+        raise InstallFailed("record_invalid", "config")
+    textfiles = [Path(text) for text in record.get("textfile_dirs") or [] if isinstance(text, str)]
+    roots = [base, record_dir, *textfiles, *([] if area_path is None else [area_path.parent])]
+    for text in record.get("dirs") or []:
+        if not isinstance(text, str) or not _inside(Path(text), roots):
+            raise InstallFailed("record_invalid", "dirs")
+
+
+def plan_uninstall(host: Host, base: Path, config: Path, *, purge: bool, record_dir: Path = RECORD_DIR) -> Plan:
     """Every step of `uninstall` (module docstring), nothing applied yet."""
-    record = _load_record(host, base)
+    record = _load_record(host, record_dir)
     if not record:
-        raise InstallFailed("nothing_installed", str(base / RECORD))
+        raise InstallFailed("nothing_installed", str(record_dir / RECORD))
+    _checked(record, base, config, record_dir)
     plan = Plan(host, record)
     plan.add(f"unload the service {LABEL}", lambda: _bootout(host))
     removed: list[Path] = [PLIST] if record.get("plist") else []
     for path in removed:
         plan.add(f"remove {path}", _remover(host, path))
     _area_steps(plan, record.get("area"))
-    removed = [Path(record["config"])] if isinstance(record.get("config"), str) else []
+    removed = [config] if isinstance(record.get("config"), str) else []
     removed += [base / KEY_FILE, state_path(config)] if purge else []
     for path in removed:
         plan.add(f"remove {path}", _remover(host, path))
     _directory_steps(plan, record)
-    plan.add(f"remove {base / RECORD}", _remover(host, base / RECORD))
-    for text in reversed(record.get("dirs") or []):
+    plan.add(f"remove {record_dir / RECORD}", _remover(host, record_dir / RECORD))
+    dirs = list(record.get("dirs") or [])
+    if isinstance(record.get("record_dir"), str):
+        dirs.insert(0, str(record_dir))  # created first, removed last
+    for text in reversed(dirs):
         directory = Path(text)
 
         def remove_dir(directory: Path = directory) -> None:
@@ -614,7 +772,14 @@ def install(options: Options, line: Callable[[str], None], host: Host | None = N
 
 
 def uninstall(
-    base: Path, config: Path, line: Callable[[str], None], *, purge: bool, dry_run: bool, host: Host | None = None
+    base: Path,
+    config: Path,
+    line: Callable[[str], None],
+    *,
+    purge: bool,
+    dry_run: bool,
+    host: Host | None = None,
+    record_dir: Path = RECORD_DIR,
 ) -> int:
     """`agent-ci uninstall` (module docstring)."""
     system = host or MacHost()
@@ -622,7 +787,8 @@ def uninstall(
         line("agent-ci uninstall: run it as root (sudo)")
         return 1
     try:
-        run_uninstall(plan_uninstall(system, base, config, purge=purge), line, dry_run=dry_run)
+        plan = plan_uninstall(system, base, config, purge=purge, record_dir=record_dir)
+        run_uninstall(plan, line, dry_run=dry_run)
     except (InstallFailed, OSError) as error:
         line(f"agent-ci uninstall failed: {_reason(error)}")
         return 1

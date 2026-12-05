@@ -35,6 +35,8 @@ from agent_runner.ci.repos import parse
 from .kit import FIXED_SESSION, FIXED_TASK, ORG, REPO, WG
 
 BASE = Path("/var/agent-ci")
+RECORD_DIR = Path("/var/db/agent-ci")
+RECORD = RECORD_DIR / "install.json"
 CONFIG = BASE / "config.json"
 PROGRAM = Path("/opt/venv/bin/agent-ci")
 HOME = "/var/agentrunner"
@@ -56,7 +58,7 @@ class FakeHost:
         }
         self.groups: dict[str, dict[str, Any]] = {"staff": {"PrimaryGroupID": "20", "GroupMembership": []}}
         self.dirs: dict[Path, tuple[int, int, int]] = {
-            Path(p): (0o755, 0, 0) for p in ("/", "/var", "/Library", "/Library/LaunchDaemons")
+            Path(p): (0o755, 0, 0) for p in ("/", "/var", "/var/db", "/Library", "/Library/LaunchDaemons")
         }
         for path in (HOME, f"{HOME}/.local", f"{HOME}/.local/share", str(RUNNER_HOME)):
             self.dirs[Path(path)] = (0o700, 600, 20)
@@ -221,12 +223,14 @@ def test_install_creates_the_controller_and_switches_the_runner_area_on() -> Non
     assert (service["UserName"], service["GroupName"], service["KeepAlive"]) == ("agentci", "agentci", True)
     assert host.files[PLIST][1:] == (0o644, 0, 0)
     assert not host.loaded  # loaded with --start, after the setup
-    record = host.json(BASE / "install.json")
+    record = host.json(RECORD)
     assert record["created"] == {"group": True, "user": True, "membership": True}
     assert record["config"] == str(CONFIG)
     assert record["area"] == {"path": str(AREA), "previous": None, "owner": [600, 20]}
     assert record["plist"] is True
-    assert host.files[BASE / "install.json"][1:] == (0o600, 0, 0)
+    assert host.files[RECORD][1:] == (0o600, 0, 0)
+    assert host.dirs[RECORD_DIR] == (0o700, 0, 0)  # root's own directory, outside the controller's base
+    assert not any(path.parent == BASE and path.name == "install.json" for path in host.files)
 
 
 def test_a_second_install_keeps_what_setup_wrote_and_starts_the_service() -> None:
@@ -256,7 +260,7 @@ def test_a_second_install_keeps_what_setup_wrote_and_starts_the_service() -> Non
     assert again["task_url"] == "https://agent.example/o/x/t/{task_id}"
     assert host.json(AREA)["merge_gate"] == [REPO]  # never written by install
     assert host.json(AREA)["socket"] == str(BASE / "run" / "ci.sock")
-    record = host.json(BASE / "install.json")
+    record = host.json(RECORD)
     assert record["area"]["previous"] == {"socket": "/old.sock", "gid": 5}  # the first run's view stays
     assert record["created"] == {"group": True, "user": True, "membership": True}
     assert host.loaded
@@ -274,7 +278,7 @@ def test_uninstall_removes_exactly_what_install_created() -> None:
     host.files[BASE / "spool" / "x.tar.gz"] = (b"x", 0o640, 601, 601)
     code, lines = _uninstall(host, dry_run=True)
     assert code == 0
-    assert "would remove /var/agent-ci/install.json" in lines
+    assert "would remove /var/db/agent-ci/install.json" in lines
     assert host.service_loaded()
     code, lines = _uninstall(host)
     assert (code, lines[-1]) == (0, "agent-ci uninstall: done")
@@ -285,13 +289,14 @@ def test_uninstall_removes_exactly_what_install_created() -> None:
     assert CONFIG not in host.files
     assert "agentci" not in host.users
     assert "agentci" not in host.groups
-    assert BASE / "install.json" not in host.files
+    assert RECORD not in host.files
     assert f"kept {BASE / 'spool'} (not empty)" in lines
     assert f"kept {BASE} (not empty)" in lines  # the app key stays without --purge
     assert BASE / "app.pem" in host.files
     assert RUNNER_HOME / "ci" in host.dirs  # it holds the restored area.json
     assert BASE / "metrics" not in host.dirs
-    assert _uninstall(host) == (1, [f"agent-ci uninstall failed: nothing_installed {BASE / 'install.json'}"])
+    assert RECORD_DIR not in host.dirs
+    assert _uninstall(host) == (1, [f"agent-ci uninstall failed: nothing_installed {RECORD}"])
 
 
 def test_uninstall_with_purge_and_a_created_area_file() -> None:
@@ -299,7 +304,7 @@ def test_uninstall_with_purge_and_a_created_area_file() -> None:
     host.users["agentci"] = {"UniqueID": "650", "PrimaryGroupID": "650"}  # an existing account is taken as it is
     host.groups["agentci"] = {"PrimaryGroupID": "650", "GroupMembership": ["agentrunner"]}
     assert _install(host)[0] == 0
-    assert host.json(BASE / "install.json")["created"] == {"group": False, "user": False, "membership": False}
+    assert host.json(RECORD)["created"] == {"group": False, "user": False, "membership": False}
     host.files[BASE / "app.pem"] = (b"key", 0o600, 650, 650)
     host.files[CONFIG.with_name("config.json.setup.json")] = (b"{}", 0o600, 650, 650)
     code, lines = _uninstall(host, purge=True)
@@ -348,9 +353,9 @@ def test_install_refusals() -> None:
     host.files[AREA] = (b"[1]", 0o640, 600, 20)
     assert _install(host)[1] == [f"agent-ci install failed: area_invalid {AREA}"]
     del host.files[AREA]
-    host.files[BASE / "install.json"] = (b"{", 0o600, 0, 0)
-    assert _install(host)[1] == [f"agent-ci install failed: record_invalid {BASE / 'install.json'}"]
-    del host.files[BASE / "install.json"]
+    host.files[RECORD] = (b"{", 0o600, 0, 0)
+    assert _install(host)[1] == [f"agent-ci install failed: record_invalid {RECORD}"]
+    del host.files[RECORD]
     host.dirs.pop(RUNNER_HOME)  # the runner was never started: its home is missing
     code, lines = _install(host)
     assert (code, lines[-1]) == (1, "agent-ci install failed: FileNotFoundError")
@@ -372,8 +377,95 @@ def test_an_uninstall_that_fails_keeps_its_record() -> None:
     code, lines = _uninstall(host)
     assert code == 1
     assert lines[-1].startswith(f"agent-ci uninstall failed: command_failed /usr/bin/dscl . -delete {USERS}/agentci")
-    assert BASE / "install.json" in host.files
+    assert RECORD in host.files
     assert _uninstall(host)[0] == 0  # a second run finishes, the steps done before are skipped or harmless
+
+
+def test_an_install_that_fails_half_way_is_recorded_and_uninstalled() -> None:
+    """The record is written before each step that creates something: an install that fails after creating the
+    account leaves a record of it, a second install goes on, and uninstall removes exactly what was created."""
+    host = FakeHost()
+    host.fail["-append /Groups/agentci GroupMembership"] = (1, "eDSPermissionError")
+    code, lines = _install(host)
+    assert code == 1
+    assert lines[-1].startswith("agent-ci install failed: command_failed /usr/bin/dscl . -append /Groups/agentci")
+    assert "agentci" in host.users
+    record = host.json(RECORD)
+    assert record["created"] == {"group": True, "user": True, "membership": True}
+    assert "dirs" not in record or record["dirs"] == []  # nothing below the base was created yet
+    assert CONFIG not in host.files
+    assert _install(host)[0] == 0
+    assert host.json(RECORD)["created"] == {"group": True, "user": True, "membership": True}
+    code, lines = _uninstall(host)
+    assert code == 0, lines
+    assert "agentci" not in host.users
+    assert "agentci" not in host.groups
+    assert host.files == {}
+    assert BASE not in host.dirs
+    assert RECORD_DIR not in host.dirs
+
+
+def test_uninstall_takes_only_a_record_of_root_that_names_install_s_paths() -> None:
+    """A record in the controller's base is no record; a record naming a path install never uses is refused."""
+    host = FakeHost()
+    host.dirs[BASE] = (0o750, 601, 601)
+    host.files[BASE / "install.json"] = (json.dumps({"config": "/etc/passwd"}).encode(), 0o600, 601, 601)
+    assert _uninstall(host) == (1, [f"agent-ci uninstall failed: nothing_installed {RECORD}"])
+    assert _install(host)[0] == 0
+    good = host.json(RECORD)
+    for changes, code in (
+        ({"dirs": ["/etc"]}, "record_invalid dirs"),
+        ({"dirs": [f"{BASE}/../etc"]}, "record_invalid dirs"),
+        ({"dirs": [5]}, "record_invalid dirs"),
+        ({"config": "/etc/passwd"}, "record_invalid config"),
+        ({"area": {"path": "/etc/passwd", "previous": None}}, "record_invalid area"),
+        ({"area": {"path": "relative/ci/area.json", "previous": None}}, "record_invalid area"),
+    ):
+        host.files[RECORD] = (json.dumps({**good, **changes}).encode(), 0o600, 0, 0)
+        assert _uninstall(host) == (1, [f"agent-ci uninstall failed: {code}"])
+    host.files[RECORD] = (json.dumps({**good, "textfile_dirs": [5, str(BASE / "metrics")]}).encode(), 0o600, 0, 0)
+    assert _uninstall(host)[0] == 0
+
+
+def test_the_mac_host_refuses_links_below_a_less_privileged_home(tmp_path: Path) -> None:
+    """A link the runner's account planted in its home (`ci` -> elsewhere) never makes root change, create or read a
+    file there; a link root owns in a directory root owns is followed (the system's own links)."""
+    uid, gid = os.getuid(), os.getgid()
+    host = MacHost(trusted_uid=None)
+    home, outside = tmp_path / "home", tmp_path / "outside"
+    home.mkdir()
+    outside.mkdir(mode=0o755)
+    os.chmod(outside, 0o755)
+    (home / "ci").symlink_to(outside)
+    with pytest.raises(OSError, match=r"."):
+        host.mkdir(home / "ci", mode=0o700, uid=uid, gid=gid)
+    assert stat.S_IMODE(outside.stat().st_mode) == 0o755
+    with pytest.raises(OSError, match=r"."):
+        host.write(home / "ci" / "area.json", b"{}", mode=0o640, uid=uid, gid=gid)
+    assert list(outside.iterdir()) == []
+    (outside / "secret").write_text("x", encoding="utf-8")
+    with pytest.raises(OSError, match=r"."):
+        host.read(home / "ci" / "secret")
+    (home / "file").symlink_to(outside / "secret")
+    with pytest.raises(OSError, match=r"."):
+        host.read(home / "file")
+    (home / "plain").write_text("y", encoding="utf-8")
+    with pytest.raises(OSError, match=r"."):
+        host.mkdir(home / "plain", mode=0o700, uid=uid, gid=gid)  # a file in place of the directory
+    assert host.rmdir(home / "ci") is False  # a link in place of a directory is kept
+    assert host.rmdir(home / "ci" / "sub") is False  # a link on the way
+    assert host.rmdir(home / "missing" / "sub") is True
+    host.remove(home / "ci")  # the link itself goes, not what it points to
+    assert outside.is_dir()
+    assert not os.path.lexists(home / "ci")
+    with pytest.raises(OSError, match=r"."):
+        host.read(Path("relative/file"))
+    with pytest.raises(OSError, match=r"."):
+        host.read(home / ".." / "outside" / "secret")
+    (home / "mine").symlink_to(outside)
+    trusting = MacHost(trusted_uid=os.getuid())  # a link of the trusted owner in its own directory is followed
+    trusting.write(home / "mine" / "ok.json", b"{}", mode=0o600, uid=uid, gid=gid)
+    assert (outside / "ok.json").read_bytes() == b"{}"
 
 
 def test_repository_options() -> None:
@@ -399,9 +491,9 @@ def test_the_configuration_keeps_unknown_shapes_out() -> None:
     with pytest.raises(InstallFailed, match="nothing_installed"):
         plan_uninstall(FakeHost(), BASE, CONFIG, purge=False)
     record_host = FakeHost()
-    record_host.files[BASE / "install.json"] = (json.dumps({"area": "x"}).encode(), 0o600, 0, 0)
+    record_host.files[RECORD] = (json.dumps({"area": "x"}).encode(), 0o600, 0, 0)
     texts = [step.text for step in plan_uninstall(record_host, BASE, CONFIG, purge=False).steps]
-    assert texts == ["unload the service swiss.dfx.agent-ci", f"remove {BASE / 'install.json'}"]
+    assert texts == ["unload the service swiss.dfx.agent-ci", f"remove {RECORD}"]
 
 
 def test_the_command_line(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
@@ -444,7 +536,7 @@ def test_the_mac_host_on_the_file_system(tmp_path: Path, monkeypatch: pytest.Mon
     assert stat.S_IMODE(target.stat().st_mode) == 0o600
     assert host.exists(target)
 
-    def refuse(_source: Any, _target: Any) -> None:
+    def refuse(_source: Any, _target: Any, **_kwargs: Any) -> None:
         raise OSError("read-only")
 
     with monkeypatch.context() as patched:

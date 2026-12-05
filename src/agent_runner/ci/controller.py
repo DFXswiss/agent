@@ -82,6 +82,11 @@ ARCHIVE_KEEP_S = 6 * 3600.0
 METRICS_FILE = "agent_ci.prom"
 DEFINITION_CONTEXT = "agent/ci"
 EVENT = "pull_request"
+LINK_WAIT_S = 1800.0
+"""How long after a pull request was opened a missing owner is asked again on every poll before the head is refused:
+the creating device registers its hub link within seconds, after a hub outage with a backoff of 5 s doubling
+(`contexts.checkpoint.retry_delay`), which reaches a registration after an outage of up to about 20 minutes within
+this bound (spec 16 section 18.6)."""
 HELD = "waiting for the defect-free Review 1 comment of this head"
 """The pending status of a check held until its head's Review 1 comment exists (ADR-655)."""
 STATUS_OF = {"passed": "success", "failed": "failure", "timed_out": "failure", "cancelled": "error", "error": "error"}
@@ -244,12 +249,16 @@ def describe(state: str, reason: str | None, duration_ms: int, summary: object) 
 
 @dataclass
 class RunnerPulls:
-    """The `Pulls` port over the runner's `pull` (only pull requests a session of the device created)."""
+    """The `Pulls` port over the runner's `pull` (pull requests a session of the platform created), naming the
+    repository's organization so the runner asks the hub only in that organization's workgroups."""
 
     link: Link
+    config: CiConfig
 
     async def find(self, repo: str, number: int) -> Owner | None:
-        answer = await self.link.call("pull", repo=repo, number=number)
+        repository = self.config.repository(repo)
+        org = {} if repository is None else {"org_id": repository.org_id}
+        answer = await self.link.call("pull", repo=repo, number=number, **org)
         value = answer.get("owner")
         if not isinstance(value, dict):
             return None
@@ -269,13 +278,15 @@ class Controller:
     heads: dict[tuple[str, int], Head] = field(default_factory=dict)
     refused: dict[tuple[str, int], str] = field(default_factory=dict)
     """Heads not checked: `(repository key, number)` -> head SHA (audited once per head)."""
+    unattributed: set[tuple[str, int]] = field(default_factory=set)
+    """Pull requests without an owner yet that are asked again until `LINK_WAIT_S` (logged once)."""
     metrics: Metrics = field(default_factory=Metrics)
     migrations: MigrationGate | None = None
     """Step 5 of the module docstring (None: not checked)."""
 
     @property
     def pulls(self) -> Pulls:
-        return RunnerPulls(self.link)
+        return RunnerPulls(self.link, self.config)
 
     # -- audit -----------------------------------------------------------------------------------------------------
 
@@ -338,6 +349,9 @@ class Controller:
                 del self.heads[key]
         for key in [key for key in self.refused if key[0] == repository.key and key[1] not in open_numbers]:
             del self.refused[key]
+        self.unattributed -= {
+            key for key in self.unattributed if key[0] == repository.key and key[1] not in open_numbers
+        }
 
     async def _end_head(self, head: Head, reason: str) -> None:
         """Cancel the checks of a head that is no longer the head of an open pull request."""
@@ -377,6 +391,12 @@ class Controller:
         except (LinkDown, LinkRefused) as error:
             self.log(f"ci.attribution_failed number={pull.number} error={type(error).__name__}")
             return  # asked again on the next poll
+        if isinstance(decision, Refusal) and self._link_may_come(pull, decision):
+            if key not in self.unattributed:
+                self.unattributed.add(key)
+                self.log(f"ci.head_unattributed number={pull.number} wait_s={int(LINK_WAIT_S)}")
+            return  # asked again on the next poll: the creating device may not have registered its link yet
+        self.unattributed.discard(key)
         if isinstance(decision, Refusal):
             self.refused[key] = pull.head_sha
             self.metrics.refused[decision.reason] += 1
@@ -390,6 +410,13 @@ class Controller:
             )
             return
         await self._accept(repository, pull, decision)
+
+    def _link_may_come(self, pull: Pull, refusal: Refusal) -> bool:
+        """A pull request without an owner yet that is younger than `LINK_WAIT_S`: the device that created it registers
+        its hub link asynchronously (`contexts.prlinks`, retried with backoff), so "no link" is not final yet."""
+        if refusal.reason != "pull_request_not_from_agent" or pull.created_at is None:
+            return False
+        return self.wall() - pull.created_at < LINK_WAIT_S
 
     async def _accept(self, repository: Repository, pull: Pull, attribution: Attribution) -> None:
         try:

@@ -81,6 +81,8 @@ class Pull:
     head_sha: str
     base_ref: str
     draft: bool = False
+    created_at: float | None = None
+    """When the pull request was opened (Unix seconds), None when GitHub's answer has no readable time."""
 
 
 def _b64(data: bytes) -> str:
@@ -155,7 +157,17 @@ def _pull(item: object) -> Pull | None:
         or REF.fullmatch(ref) is None
     ):
         return None
-    return Pull(number, sha, ref, item.get("draft") is True)
+    return Pull(number, sha, ref, item.get("draft") is True, _time(item.get("created_at")))
+
+
+def _time(value: object) -> float | None:
+    """Unix seconds of a GitHub time (`2026-12-05T12:00:00Z`), None when it is not one."""
+    if not isinstance(value, str):
+        return None
+    try:
+        return datetime.fromisoformat(value.replace("Z", "+00:00")).timestamp()
+    except ValueError:
+        return None
 
 
 @dataclass

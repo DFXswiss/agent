@@ -84,6 +84,8 @@ Without `--repository` the repositories of the configuration stay; `--start` loa
 - `sudo launchctl print system/swiss.dfx.agent-ci` shows `state = running`.
 - `/var/agent-ci/metrics/agent_ci.prom` is rewritten every 10 s; `agent_ci_poll_age_seconds` stays below the poll
   interval and `agent_ci_github_errors_total` does not grow.
+- For a pull request a platform session opened on another pool device, the first polls may show
+  `ci.head_unattributed number=<n> wait_s=1800` until that device registered the pull request at the hub.
 - For a pull request a platform session opened (on any pool device), `/var/agent-ci/log/agent-ci.log` shows, in this
   order: `ci.head_accepted number=<n> checks=<k> task_id=<task of the pull request>`, then - while Review 1 is
   missing - nothing more for it (the statuses read "waiting for the defect-free Review 1 comment of this head"), then
@@ -106,6 +108,7 @@ sudo <venv>/bin/agent-ci --config /var/agent-ci/config.json uninstall
 sudo launchctl kickstart -k system/swiss.dfx.agent-runner
 ```
 
-It removes exactly what install created and names every directory it kept because it still holds files (the app key
+It removes exactly what install recorded in `/var/db/agent-ci/install.json` (also after an install that failed
+half-way: run `install` again or `uninstall` directly) and names every directory it kept because it still holds files (the app key
 stays unless `--purge` is given). The GitHub App itself is uninstalled or deleted by an owner in the organisation's
 settings.

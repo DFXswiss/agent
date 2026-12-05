@@ -4,21 +4,27 @@ Every runner registers each pull request its sessions create at the hub (`contex
 `HMAC(pk_e, {number, repo})` and a sealed body under the workgroup key `WK_e` whose additional data binds the
 workgroup, epoch, tag, the task and the origin `device:<session_id>` (04-crypto.md section 4.11a). The hub sets the
 task and session of such a link itself from the registering device's own session and can neither compute a tag nor
-move a link. `HubPulls.find(repo, number)` reads that link back on any device of the workgroup:
+move a link. `HubPulls.find(repo, number, org_id)` reads that link back on any device of the workgroup:
 
-1. for every workgroup the device is assigned to (`OrgBook.assignments`) and every epoch of it whose key the device
-   holds (`runner.scope_key`, newest first) it computes the tag and asks `GET /v1/device/pr-links/{wg}/{epoch}/{tag}`;
+1. for every workgroup the device is assigned to (`OrgBook.assignments`) - only those of the repository's
+   organization when the controller names it, so other organizations see no read rows - and every epoch of it whose
+   key the device holds (`runner.scope_key`, newest first) it computes the tag and asks
+   `GET /v1/device/pr-links/{wg}/{epoch}/{tag}`;
 2. a link counts only when a session registered it (`session_id` set, `linked_by` empty: a person's link is no
    creation by the platform, D-12) and its sealed body opens with that epoch's key under the origin
-   `device:<session_id>` and the row's task, and names exactly this repository and number (`open_pr_link` recomputes
-   the tag). A link without a body (registered by an older runner) authenticates no task and does not count;
+   `device:<session_id>` and the row's task, names exactly this repository and number (`open_pr_link_body` recomputes
+   the tag) and is not sealed as adopted (the session's `github.create_pull_request` found the pull request open
+   already, `contexts.prlinks`). A link without a body (registered by an older runner) authenticates no task and does
+   not count;
 3. the owner is the workgroup's organization (from the verified logs of `OrgBook.assignments`), the workgroup, the
    task and the session: the session bears the runtime of the checks (D-13), wherever it runs.
 
 `404 not_found` of the hub is "no link under this tag"; any other refusal or a transport failure ends the lookup with
 `LinkRefused("hub_unavailable")`, so the controller asks again on its next poll instead of refusing the pull request.
-A found owner is kept per repository and number (a link never moves); nothing negative is kept here, the controller
-asks once per head. Log lines carry IDs and codes only, never the repository.
+The creating device registers its link a few seconds after the operation, later after a hub outage (with backoff), so
+"no link" is not final at once: the controller asks again on every poll for `controller.LINK_WAIT_S` after the pull
+request was opened and refuses only then (spec 16 section 18.6). A found owner is kept per repository and number (a
+link never moves); nothing negative is kept here. Log lines carry IDs and codes only, never the repository.
 """
 
 from __future__ import annotations
@@ -84,7 +90,7 @@ class HubPulls:
         if not isinstance(task, str) or not isinstance(session, str) or row.get("linked_by") is not None:
             return None  # a person's link (D-12) or a row that does not fit
         try:
-            crypto.open_pr_link(
+            _repo, _number, adopted = crypto.open_pr_link_body(
                 crypto.pr_link_body_key(key),
                 crypto.pr_link_key(key),
                 wg_id=wg,
@@ -97,14 +103,20 @@ class HubPulls:
         except CryptoError as refused:
             self.log(f"runner.ci pull_link_refused wg_id={wg} epoch={epoch} code={refused.code}")
             return None
+        if adopted:  # the session found the pull request open already: it did not create it (D-12)
+            self.log(f"runner.ci pull_link_adopted wg_id={wg} epoch={epoch}")
+            return None
         return Owner(org, wg, task, session)
 
-    async def find(self, repo: str, number: int) -> Owner | None:
-        """The owner of pull request `number` of `repo` that a session of the workgroup created (module docstring)."""
+    async def find(self, repo: str, number: int, org_id: str | None = None) -> Owner | None:
+        """The owner of pull request `number` of `repo` that a session of the workgroup created (module docstring);
+        with `org_id` only the workgroups of that organization are asked."""
         pull = (repo.lower(), number)
         if pull in self.found:
             return self.found[pull]
         for org, wg in self.book.assignments():
+            if org_id is not None and org != org_id:
+                continue
             for epoch, key in await self._keys(wg):
                 tag = crypto.pr_link_tag(crypto.pr_link_key(key), *pull)
                 row = await self._row(wg, epoch, tag)

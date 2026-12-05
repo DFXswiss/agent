@@ -19,6 +19,7 @@ from cryptography.hazmat.primitives.asymmetric import rsa
 from agent_runner.ci.controller import (
     ARCHIVE_KEEP_S,
     HELD,
+    LINK_WAIT_S,
     Controller,
     Head,
     Metrics,
@@ -34,7 +35,7 @@ from agent_runner.ci.github import GitHubUnavailable, Pull
 from agent_runner.ci.link import LinkDown, LinkRefused
 from agent_runner.ci.repos import Repository
 
-from .kit import FIXED_TASK, OTHER_OWNER, PR_OWNER, PR_TASK, REPO, SHA, config, write_config
+from .kit import FIXED_TASK, ORG, OTHER_OWNER, PR_OWNER, PR_TASK, REPO, SHA, config, write_config
 
 NEW = "b" * 40
 DEFINITION = json.dumps(
@@ -174,7 +175,7 @@ def _statuses(github: FakeGitHub, context: str) -> list[tuple[str, str]]:
 def test_an_agent_pull_request_is_checked_and_its_statuses_follow_the_checks(tmp_path: Path) -> None:
     control, link, github, clock, logs = _controller(tmp_path)
     asyncio.run(control.poll())
-    assert link.ops("pull") == [{"repo": REPO, "number": 7}]
+    assert link.ops("pull") == [{"repo": REPO, "number": 7, "org_id": ORG}]  # the hub is asked in this org only
     assert _statuses(github, "agent/unit") == [("pending", "queued")]
     assert github.statuses[0][4] == f"https://agent.test/tasks/{PR_TASK}"
     archive = github.archives[0]
@@ -243,6 +244,38 @@ def test_a_pull_request_a_person_opened_is_refused_once_under_the_fixed_task(tmp
     assert control.refused == {}
     assert control.metrics.refused == {"pull_request_not_from_agent": 2}
     assert "ci.head_refused number=9 reason=pull_request_not_from_agent" in logs
+
+
+def test_a_young_pull_request_waits_for_the_link_of_its_creating_device(tmp_path: Path) -> None:
+    """Spec 16 section 18.6: the creating device registers its hub link asynchronously, so a pull request without an
+    owner is asked again on every poll for `LINK_WAIT_S` after it was opened, and refused and audited only then."""
+    control, link, github, _clock, logs = _controller(tmp_path)
+    opened = 1_000_000.0 - 60.0  # the controller's wall clock is 1_000_000
+    github.open = [Pull(9, SHA, "develop", created_at=opened)]
+    _tick(control)
+    _tick(control)
+    assert link.audits == []
+    assert control.refused == {}
+    assert logs.count(f"ci.head_unattributed number=9 wait_s={int(LINK_WAIT_S)}") == 1
+    assert len(link.ops("pull")) == 2  # asked on every poll
+    link.pulls[9] = OTHER_OWNER  # the other device's link arrived
+    _tick(control)
+    assert (REPO, 9) in control.heads
+    assert control.unattributed == set()
+    assert [audit["detail"]["stage"] for audit in link.audits] == ["accepted"]
+    # past the bound the head is refused once, under the fixed task
+    stale = 1_000_000.0 - LINK_WAIT_S - 1
+    github.open = [Pull(10, SHA, "develop", created_at=stale)]
+    _tick(control)
+    assert control.refused == {(REPO, 10): SHA}
+    assert link.audits[-1]["detail"]["reason"] == "pull_request_not_from_agent"
+    # a pull request that closes while it waits is forgotten
+    github.open = [Pull(11, SHA, "develop", created_at=opened)]
+    _tick(control)
+    assert control.unattributed == {(REPO, 11)}
+    github.open = []
+    _tick(control)
+    assert control.unattributed == set()
 
 
 def test_a_head_without_checks_gets_no_status(tmp_path: Path) -> None:
@@ -437,6 +470,18 @@ def test_the_runner_without_an_owner_answer_is_no_owner(tmp_path: Path) -> None:
         link.call = call  # type: ignore[method-assign,assignment]
         return await control.pulls.find(REPO, 7)
 
+    seen: list[dict[str, Any]] = []
+
+    async def unconfigured() -> Any:
+        async def call(_op: str, **body: Any) -> Any:
+            seen.append(body)
+            return {"owner": None}
+
+        link.call = call  # type: ignore[method-assign,assignment]
+        return await control.pulls.find("other-org/other", 7)
+
+    assert asyncio.run(unconfigured()) is None
+    assert seen == [{"repo": "other-org/other", "number": 7}]  # no organization to name
     assert asyncio.run(find({"owner": "x"})) is None
     assert asyncio.run(find({"owner": {"org_id": 5}})) is None
     assert asyncio.run(find({"owner": PR_OWNER.body()})) == PR_OWNER
