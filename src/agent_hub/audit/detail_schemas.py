@@ -269,6 +269,24 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
         },
         "required": ["price_id", "resource", "unit", "price_usd", "read_on", "valid_from"],
     },
+    "ci.handover": {
+        "properties": {
+            "target_id": [
+                {"type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"},
+                {"type": "null"},
+            ],
+            "memory_mib": [{"type": "integer", "minimum": 1, "maximum": 1048576}],
+        },
+        "required": ["target_id", "memory_mib"],
+    },
+    "ci.handover_cancelled": {
+        "properties": {"reason": [{"type": "string", "enum": ["superseded", "closed", "stopped"]}]},
+        "required": ["reason"],
+    },
+    "ci.handover_reported": {
+        "properties": {"state": [{"type": "string", "enum": ["running", "ended", "gone"]}]},
+        "required": ["state"],
+    },
     "ci.job": {
         "properties": {
             "stage": [{"type": "string", "enum": ["accepted", "refused", "ended"]}],
@@ -829,6 +847,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "repo_read_only",
                         "mode_not_instructed",
                         "mode_needs",
+                        "device_short",
                     ],
                 },
                 {"type": "null"},
@@ -891,6 +910,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "repo_read_only",
                         "mode_not_instructed",
                         "mode_needs",
+                        "device_short",
                     ],
                 },
                 {"type": "null"},
@@ -953,6 +973,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "repo_read_only",
                         "mode_not_instructed",
                         "mode_needs",
+                        "device_short",
                     ],
                 },
                 {"type": "null"},
@@ -1015,6 +1036,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "repo_read_only",
                         "mode_not_instructed",
                         "mode_needs",
+                        "device_short",
                     ],
                 },
                 {"type": "null"},
@@ -1077,6 +1099,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "repo_read_only",
                         "mode_not_instructed",
                         "mode_needs",
+                        "device_short",
                     ],
                 },
                 {"type": "null"},
@@ -1139,6 +1162,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "repo_read_only",
                         "mode_not_instructed",
                         "mode_needs",
+                        "device_short",
                     ],
                 },
                 {"type": "null"},
@@ -1201,6 +1225,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "repo_read_only",
                         "mode_not_instructed",
                         "mode_needs",
+                        "device_short",
                     ],
                 },
                 {"type": "null"},
@@ -1263,6 +1288,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "repo_read_only",
                         "mode_not_instructed",
                         "mode_needs",
+                        "device_short",
                     ],
                 },
                 {"type": "null"},
@@ -1325,6 +1351,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "repo_read_only",
                         "mode_not_instructed",
                         "mode_needs",
+                        "device_short",
                     ],
                 },
                 {"type": "null"},
@@ -1367,6 +1394,8 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "dfx_key_issued",
                         "dfx_key_usage",
                         "session_wait",
+                        "session_release",
+                        "child_prompt",
                     ],
                 }
             ],
@@ -2036,6 +2065,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "stalled",
                         "local_unreachable",
                         "local_session_removed",
+                        "device_short",
                     ],
                 }
             ],
@@ -2152,6 +2182,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "stalled",
                         "local_unreachable",
                         "local_session_removed",
+                        "device_short",
                     ],
                 }
             ],
@@ -2198,6 +2229,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "stalled",
                         "local_unreachable",
                         "local_session_removed",
+                        "device_short",
                     ],
                 }
             ],
@@ -2457,6 +2489,19 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
         "required": ["mode", "version", "way", "chosen_by", "operation_id", "origin_task"],
     },
     "task.model_consent": {"properties": {"changed": [{"type": "boolean"}]}, "required": ["changed"]},
+    "task.moved": {
+        "properties": {
+            "from_device": [
+                {"type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"}
+            ],
+            "to_device": [
+                {"type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"}
+            ],
+            "reason": [{"type": "string", "enum": ["device_short"]}],
+            "cut": [{"type": "boolean"}],
+        },
+        "required": ["from_device", "to_device", "reason", "cut"],
+    },
     "task.placement": {
         "properties": {
             "device_id": [

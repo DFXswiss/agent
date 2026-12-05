@@ -1,0 +1,28 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/audit/task.moved.json",
+  "title": "audit detail task.moved",
+  "description": "detail of audit rows with action task.moved: the hub moved a task off its device while that device worked (ADR-631 section 9), written by the hub when the next main session is placed: from_device - the device the released session ran on, to_device - the device of the next main session, reason - why it moved, cut - a turn was cut and is repeated on to_device (section 6). Metadata only (02-data-model.md section 2.9); every value is flat (string of printable ASCII up to 256 characters, integer, boolean or null) like the generic detail of api/org-audit.response.json.",
+  "type": "object",
+  "properties": {
+    "from_device": {
+      "$ref": "../common.json#/$defs/uuid"
+    },
+    "to_device": {
+      "$ref": "../common.json#/$defs/uuid"
+    },
+    "reason": {
+      "$ref": "../common.json#/$defs/move_reason"
+    },
+    "cut": {
+      "type": "boolean"
+    }
+  },
+  "required": [
+    "from_device",
+    "to_device",
+    "reason",
+    "cut"
+  ],
+  "additionalProperties": false
+}

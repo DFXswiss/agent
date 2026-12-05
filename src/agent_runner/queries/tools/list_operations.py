@@ -55,6 +55,7 @@ ERROR_CODES = frozenset(
         "repo_read_only",
         "mode_not_instructed",
         "mode_needs",
+        "device_short",
     }
 )
 """`contracts/enums/operation-error-codes.json` (a test compares them)."""
