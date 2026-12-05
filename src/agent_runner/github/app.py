@@ -23,8 +23,12 @@ never written, logged or passed on):
   narrowed to what the installation grants (`narrowed`: a level the installation lacks is left out, so GitHub's own
   `403 Resource not accessible by integration` names the missing right instead of a refused minting). It is renewed
   `TOKEN_MARGIN_S` (5 minutes) before its `expires_at`; a `401` of a request drops it (`AppTokens.drop`).
-- a use without a repository (`github.list_repositories`) takes the first installation of the record, else the first
-  of `GET /app/installations`, with the read permissions and no repository narrowing.
+- a use without a repository takes the first installation of the record, else the first of `GET /app/installations`,
+  with the read permissions and no repository narrowing; `github.list_repositories` reads every installation
+  (`AppTokens.every`: the record's `installations` and `GET /app/installations`, once each) with such a token of each
+  (`ops.app_installation_lists`).
+- uses of one token key wait for each other while it is minted (`AppTokens.locks`, one lock per key); no other use
+  waits, so a mint for one repository never holds up another.
 
 **The operation's scope.** Which repository and which permissions a client of an App record needs comes from the
 operation it is opened for (`scope_of`: the operation's type and the `repo` of its parameters): every client of an
@@ -296,16 +300,19 @@ class Grant:
     expires: float
 
 
+TokenKey = tuple[int, int, str | None, tuple[tuple[str, str], ...]]
+"""App, installation, repository name (None: not narrowed) and permissions of an installation token."""
+
+
 @dataclass
 class AppTokens:
     """The installation tokens and installations of every App record of the daemon (module docstring)."""
 
-    tokens: dict[tuple[int, int, str | None, tuple[tuple[str, str], ...]], tuple[str, float]] = field(
-        default_factory=dict
-    )
+    tokens: dict[TokenKey, tuple[str, float]] = field(default_factory=dict)
     repos: dict[tuple[int, str], tuple[int, dict[str, Any], float]] = field(default_factory=dict)
     granted: dict[tuple[int, int], tuple[dict[str, Any], float]] = field(default_factory=dict)
-    lock: asyncio.Lock = field(default_factory=asyncio.Lock)
+    locks: dict[TokenKey, asyncio.Lock] = field(default_factory=dict)
+    """One lock per token key: two uses of one key mint once, a mint for one repository never waits for another."""
 
     def drop(self, token: str) -> None:
         """Forget a token GitHub refused (`401`)."""
@@ -359,18 +366,34 @@ class AppTokens:
             raise GitHubError("invalid_response", status=answer.status)
         return number
 
-    async def grant(self, jwt: GitHubClient, app: App, scope: Scope, now: float) -> Grant:
-        """An installation token for the scope (module docstring); the JWT client is only used when one must be
-        minted or an installation looked up."""
-        async with self.lock:
-            if scope.repo is None:
-                number, permissions, repositories = await self.first(jwt, app), dict(READ), None
-            else:
-                number, granted = await self.installation(jwt, app, scope.repo, now)
-                permissions = narrowed(wanted(scope.type, scope.extra), granted)
-                repositories = [scope.repo.split("/", 1)[1]]
-            name = None if repositories is None else repositories[0].lower()
-            key = (app.app_id, number, name, tuple(sorted(permissions.items())))
+    async def every(self, jwt: GitHubClient, app: App) -> list[int]:
+        """Every installation of the App, once: the record's `installations` first, then `GET /app/installations`
+        (paginated) with the JWT (module docstring, `github.list_repositories`)."""
+        found = [number for number, _account in app.installations]
+        for item in await jwt.items("/app/installations"):
+            number = item.get("id") if isinstance(item, dict) else None
+            if not isinstance(number, int) or not _positive(number):
+                raise GitHubError("invalid_response")
+            if number not in found:
+                found.append(number)
+        return found
+
+    async def grant(
+        self, jwt: GitHubClient, app: App, scope: Scope, now: float, *, installation: int | None = None
+    ) -> Grant:
+        """An installation token for the scope (module docstring); a scope without repository reads with the token of
+        `installation` (default: the first one, `first`). The JWT client is only used when one must be minted or an
+        installation looked up; uses of one token key wait for each other (`locks`), no other use does."""
+        if scope.repo is None:
+            number = installation if installation is not None else await self.first(jwt, app)
+            permissions, repositories = dict(READ), None
+        else:
+            number, granted = await self.installation(jwt, app, scope.repo, now)
+            permissions = narrowed(wanted(scope.type, scope.extra), granted)
+            repositories = [scope.repo.split("/", 1)[1]]
+        name = None if repositories is None else repositories[0].lower()
+        key = (app.app_id, number, name, tuple(sorted(permissions.items())))
+        async with self.locks.setdefault(key, asyncio.Lock()):
             cached = self.tokens.get(key)
             if cached is not None and cached[1] - TOKEN_MARGIN_S > now:
                 return Grant(number, cached[0], cached[1])

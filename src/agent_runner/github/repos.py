@@ -14,8 +14,9 @@ and result limits): every repository the account reaches, logged as
 only an `allowed` repository passes the pre-checks of the other operations.
 
 A company account's GitHub App (ADR-681; its client names `company_app`) lists `GET /installation/repositories`
-(paginated) with the installation token of its first installation (`app.AppTokens.first`): the repositories that
-installation reaches.
+(paginated) of every installation of the App - the record's `installations` and `GET /app/installations` with the JWT,
+each once - with a read token of each (`ops.app_installation_lists`); a repository two installations reach is listed
+once.
 """
 
 from __future__ import annotations
@@ -50,8 +51,10 @@ def _entry(item: object, allowed: frozenset[str] | None) -> dict[str, Any] | Non
 async def _lists(ctx: OperationContext, client: GitHubClient) -> list[list[Any]]:
     """The repository lists of the token: one per installation, or the account's list when the App endpoints refuse
     the token (`APP_REFUSALS`); for a company account's App the repositories of its installation."""
-    if client.company_app is not None:
-        return [await client.items("/installation/repositories", key="repositories")]
+    if client.company_app is not None:  # every installation of the App, one token each (ADR-681)
+        return await ops.app_installation_lists(
+            ctx.context, ctx.operation, ctx.data, "/installation/repositories", "repositories"
+        )
     try:
         installations = await client.items("/user/installations", key="installations")
     except GitHubError as error:

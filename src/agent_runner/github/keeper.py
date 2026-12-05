@@ -58,7 +58,9 @@ then the round does nothing for the candidate (`skipped reason=prompt_waiting`) 
    `github.merge_base`): the keeper merges itself - the new contents as blobs, `POST /git/trees` on the head's tree
    (GitHub's tree must equal the computed one), `POST /git/commits` with the parents `[head, base tip]`, the message
    `MESSAGE` and the SSH signature of the resolved identity's key over exactly that commit object (`signer_of`,
-   `signing.commit_text`, as `github.commit` signs; CONTRIBUTING: commits are signed). In the switch the row is
+   `signing.commit_text`, as `github.commit` signs; CONTRIBUTING: commits are signed) - for a company account's GitHub
+   App (ADR-681 section 4) without author, committer and signature, so GitHub signs it as the bot; the round's client
+   is opened for the candidate's repository (`Stand.on`), the scope of the App's token. In the switch the row is
    written `merging` with the merge commit's SHA first, then `PATCH /git/refs/heads/<branch> {force: false}` (a branch
    that moved meanwhile refuses it: the row goes, the next round tries again; after a failure the branch is read
    again - holding the merge it goes on as moved, and when GitHub cannot say the row stays for `_open`), then the
@@ -127,7 +129,7 @@ import contextlib
 import hashlib
 import json
 from collections.abc import Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, cast
@@ -312,6 +314,13 @@ class Stand:
     actor_id: str
     type: str = STAND_IN_TYPE
     id: str = pull_status.NIL
+    params: Mapping[str, Any] = field(default_factory=dict)
+    """`repo` of the candidate a round's client is opened for: the scope of a company account's App token (ADR-681,
+    `app.scope_of`; a push's permissions on that repository)."""
+
+    def on(self, repo: str) -> Stand:
+        """The stand-in for one candidate's repository."""
+        return Stand(self.actor_id, self.type, self.id, {"repo": repo})
 
 
 class Skip(Exception):
@@ -472,19 +481,22 @@ def tree_entries(found: Computed) -> list[dict[str, Any]]:
 
 @dataclass(frozen=True)
 class Signer:
-    """The resolved identity as author and committer of the keeper's merge commit, with its signing seed."""
+    """The resolved identity as author and committer of the keeper's merge commit, with its signing seed; `seed` None:
+    a company account's GitHub App, whose commits GitHub signs (ADR-681 section 4)."""
 
     name: str
     email: str
-    seed: bytes
+    seed: bytes | None
 
 
 async def signer_of(env: SessionEnv, operation: Any, data: Mapping[str, Any]) -> Signer | None:
-    """The resolved identity's login, noreply address and signing seed; None when it holds no usable key (the keeper
-    then never merges itself: `behind`)."""
+    """The resolved identity's login, noreply address and signing seed (no seed for a company record's App: GitHub
+    signs); None when it holds no usable key (the keeper then never merges itself: `behind`)."""
     try:
         async with ops.identity_body(env.context, operation, data) as body:
             named, key = people.login_of(body), body.get("signing_key")
+            if named is not None and identity.company_app(body, str(data.get("identity_kind"))):
+                return Signer(named[1], signing.noreply(*named), None)
             if named is None or not isinstance(key, dict):
                 return None
             seed = b64u_decode(key.get("seed"), signing.SEED_BYTES)
@@ -514,17 +526,13 @@ async def merge_commit(
     if ops.obj(answer.data).get("sha") != expected:
         raise Skip("tree_mismatch")
     message = MESSAGE.format(base=pull.base_ref, branch=pull.branch) + (f"\n\n{migrations}" if migrations else "")
-    person = signing.Person(signer.name, signer.email, int(client.wall()))
     parents = [pull.head_sha, pull.base_sha]
-    text = signing.commit_text(expected, parents, person, person, message)
-    created = {
-        "message": message,
-        "tree": expected,
-        "parents": parents,
-        "author": person.api(),
-        "committer": person.api(),
-        "signature": signing.sign(signer.seed, text),
-    }
+    created: dict[str, Any] = {"message": message, "tree": expected, "parents": parents}
+    if signer.seed is not None:
+        person = signing.Person(signer.name, signer.email, int(client.wall()))
+        text = signing.commit_text(expected, parents, person, person, message)
+        created |= {"author": person.api(), "committer": person.api(), "signature": signing.sign(signer.seed, text)}
+    # else a company account's App: no author, committer or signature, so GitHub signs it as the bot (ADR-681)
     answer = await client.request("POST", f"/repos/{repo}/git/commits", body=created)
     return ops.text(ops.obj(answer.data).get("sha"), ops.SHA_RE)
 
@@ -989,7 +997,7 @@ async def keep(deliverer: Any, item: Candidate) -> str | None:
         raise Skip("repo_not_allowed")
     caller = quota.CALLER.set(("keeper", item.session_id))
     try:
-        async with ops.identity_client(env.context, operation, data) as client:
+        async with ops.identity_client(env.context, operation.on(item.repo), data) as client:
             if item.fork:
                 return await watch(deliverer, session, item, client)
             signer = await signer_of(env, operation, data)

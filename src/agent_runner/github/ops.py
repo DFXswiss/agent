@@ -131,6 +131,27 @@ async def app_client(context: Any, found: app.App, scope: app.Scope) -> AsyncIte
             raise
 
 
+async def app_installation_lists(
+    context: Any, operation: Any, data: Mapping[str, Any], path: str, key: str
+) -> list[list[Any]]:
+    """The paginated list `path` (its array under `key`) read with a read token of every installation of the resolved
+    identity's App (`app.AppTokens.every`, ADR-681): one list per installation. `NotConnected` when the identity is no
+    App or its key is unusable."""
+    async with identity_body(context, operation, data) as body:
+        found = app.app_of(body) if data.get("identity_kind") == "org" else None
+        if found is None:
+            raise NotConnected
+        settings = settings_for(context)
+        tokens = app.tokens_for(settings)
+        lists: list[list[Any]] = []
+        async with jwt_client(context, found) as signer:
+            for number in await tokens.every(signer, found):
+                grant = await tokens.grant(signer, found, app.Scope(None, None), settings.wall(), installation=number)
+                async with settings.client(grant.token, f"installation:{number}") as client:
+                    lists.append(await client.items(path, key=key))
+    return lists
+
+
 @asynccontextmanager
 async def actor_client(context: Any, operation: Operation) -> AsyncIterator[GitHubClient]:
     try:

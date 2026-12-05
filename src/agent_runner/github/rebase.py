@@ -32,7 +32,9 @@ Executor:
    /git/commits`: the original message and author with its time, the committer identity at the time the pre-check
    fixed (`when`), signed like `github.commit` - so every attempt writes the same commits; a company account's GitHub
    App (`signing:"github"`, ADR-681 section 4) sends the message, tree and parent only, GitHub makes the bot author
-   and committer, signs and times the commit, so a repeated attempt writes other commits and meets the lease);
+   and committer, signs and times the commit; since GitHub's time makes every new commit another one, an attempt first
+   reads the commits an earlier attempt wrote and moved the branch to (`written_before`: the branch's line back to the
+   tip, by parent, tree and message) and takes those again, so a repeated attempt ends at the same head);
 3. no commit written (every change on the upstream already, or no commit of its own): the branch is **not** moved,
    the result names the old head (`up_to_date`), never the upstream tip; otherwise the lease: the branch is read again;
    at the new head already means an earlier attempt moved it and its answer was lost (success); it must else still be
@@ -238,10 +240,52 @@ def _author(found: Mapping[str, Any]) -> signing.Person:
     return author
 
 
+Written = Mapping[tuple[str, str, str], str]
+"""Commits an earlier attempt of a company account's App wrote onto the branch: `(parent, tree, message)` -> SHA."""
+
+
+async def written_before(
+    github: GitHubClient, repo: str, branch: str, head: str, tip: str
+) -> dict[tuple[str, str, str], str]:
+    """The commits an earlier attempt of this rebase wrote and moved the branch to, when its answer was lost (module
+    docstring, step 2): the branch's first-parent line from its head back to `tip`, at most `MAX_COMMITS`, keyed by
+    parent, tree and message. Empty while the branch is still at `head` (or gone); a line of merge commits or a commit
+    GitHub cannot read ends it."""
+    found: dict[tuple[str, str, str], str] = {}
+    current = await push.head(github, repo, branch)
+    if current is None or current == head:
+        return found
+    for _ in range(MAX_COMMITS):
+        try:
+            data = ops.obj((await github.request("GET", f"/repos/{repo}/git/commits/{current}")).data)
+        except GitHubError as error:
+            if error.kind != "not_found":
+                raise
+            break
+        parents, message = data.get("parents"), data.get("message")
+        if not isinstance(parents, list) or len(parents) != 1 or not isinstance(message, str):
+            break
+        parent = ops.text(ops.obj(parents[0]).get("sha"), ops.SHA_RE)
+        tree = ops.text(ops.obj(data.get("tree")).get("sha"), ops.SHA_RE)
+        found[(parent, tree, message)] = current
+        if parent == tip:
+            break
+        current = parent
+    return found
+
+
 async def _replay(
-    ctx: OperationContext, github: GitHubClient, item: Mapping[str, Any], *, parent: str, tree: str, entries: list[Any]
+    ctx: OperationContext,
+    github: GitHubClient,
+    item: Mapping[str, Any],
+    *,
+    parent: str,
+    tree: str,
+    entries: list[Any],
+    before: Written | None = None,
 ) -> tuple[str, str]:
-    """The tree and the signed commit of one replayed commit: `(commit_sha, tree_sha)`."""
+    """The tree and the signed commit of one replayed commit: `(commit_sha, tree_sha)`; a company account's App takes
+    the commit an earlier attempt wrote with the same parent, tree and message (`before`) instead of a new one."""
     repo = str(ctx.params["repo"])
     answer = await github.request("POST", f"/repos/{repo}/git/trees", body={"base_tree": tree, "tree": entries})
     tree = ops.text(ops.obj(answer.data).get("sha"), ops.SHA_RE)
@@ -250,6 +294,9 @@ async def _replay(
     if not isinstance(message, str):
         raise ops.invalid()
     if found["signing"] == commit.GITHUB_SIGNS:  # an App: GitHub makes the bot author and committer and signs
+        again = (before or {}).get((parent, tree, message))
+        if again is not None:  # GitHub's time makes every new commit another one: an earlier attempt's is reused
+            return again, tree
         body: dict[str, Any] = {"message": message, "tree": tree, "parents": [parent]}
         answer = await github.request("POST", f"/repos/{repo}/git/commits", body=body)
         return ops.text(ops.obj(answer.data).get("sha"), ops.SHA_RE), tree
@@ -296,6 +343,8 @@ async def rebase(ctx: OperationContext, github: GitHubClient) -> dict[str, Any]:
     current, tree = tip, await _commit_tree(github, repo, tip)
     fmt = gitobj.object_format(head)  # the repository's format: every commit read below must have it
     files = await merge_base.tree_files(github, repo, tip, fmt)
+    app_signs = data["commit"]["signing"] == commit.GITHUB_SIGNS
+    before = await written_before(github, repo, branch, head, tip) if app_signs else {}
     written: list[str] = []
     for item in line:
         ancestor = await merge_base.tree_files(github, repo, item["parent"], fmt)
@@ -307,7 +356,7 @@ async def rebase(ctx: OperationContext, github: GitHubClient) -> dict[str, Any]:
         if not entries:
             continue  # its change is on the new base already (as git rebase drops it)
         expected = gitobj.build_tree(merged, fmt)
-        current, tree = await _replay(ctx, github, item, parent=current, tree=tree, entries=entries)
+        current, tree = await _replay(ctx, github, item, parent=current, tree=tree, entries=entries, before=before)
         if tree != expected:
             raise OperationFailed("tree_mismatch", message="GitHub built another tree than the rebase.")
         files = merged
