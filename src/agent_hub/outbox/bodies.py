@@ -41,6 +41,7 @@ ITEM_KINDS = (
     "dfx_key_usage",
     "session_wait",
     "session_release",
+    "child_prompt",
 )
 """A copy of `contracts/enums/outbox-item-kinds.json` (a test compares them)."""
 OUTBOX_AUDIT_ACTIONS = (
@@ -115,6 +116,7 @@ OPERATION_ERROR_CODES = (
     "repo_read_only",
     "mode_not_instructed",
     "mode_needs",
+    "device_short",
 )
 """A copy of `contracts/enums/operation-error-codes.json` (a test compares them)."""
 
@@ -135,6 +137,7 @@ ItemKind = Literal[
     "dfx_key_usage",
     "session_wait",
     "session_release",
+    "child_prompt",
 ]
 Time = Annotated[
     str,
@@ -190,6 +193,7 @@ OperationErrorCode = Literal[
     "repo_read_only",
     "mode_not_instructed",
     "mode_needs",
+    "device_short",
 ]
 
 
@@ -569,6 +573,25 @@ class SessionReleaseBody(Strict):
     session_id: Uuid7
     outcome: Literal["releasing", "cutting", "busy"]
     at: Time
+    prompt_event_id: Uuid7 | None = None
+    """With `cutting` and only then: the queue prompt that started the cut turn (ADR-631 section 6 step 3)."""
+
+    @model_validator(mode="after")
+    def _cut_prompt(self) -> SessionReleaseBody:
+        _absent_not_null(self, ("prompt_event_id",))
+        if (self.outcome == "cutting") != (self.prompt_event_id is not None):
+            raise ValueError("a cut names its prompt, and only a cut")
+        return self
+
+
+class ChildPromptBody(Strict):
+    """`child_prompt` (ADR-631 section 7): an instruction of a child on another device than its parent, routed by the
+    parent's device or accepted by the child's device (`agent_hub.operations.remote`)."""
+
+    operation_id: Uuid7
+    session_id: Uuid7
+    step: Literal["routed", "accepted"]
+    at: Time
 
 
 class VmQueueCounts(Strict):
@@ -923,6 +946,7 @@ BODIES: dict[str, type[Strict]] = {
     "dfx_key_usage": DfxKeyUsageBody,
     "session_wait": SessionWaitBody,
     "session_release": SessionReleaseBody,
+    "child_prompt": ChildPromptBody,
 }
 
 

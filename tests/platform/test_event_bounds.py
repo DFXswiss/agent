@@ -51,6 +51,8 @@ ITEM_BOUNDS = {
     "dfx_key_state": "one per change of the device's issuer role (management key present or not)",
     "dfx_key_issued": "one per DFX key the issuer answers (one per org device request)",
     "dfx_key_usage": "one per issued key and spend report round of the issuer",
+    "session_release": "one per release request of a main session (ADR-631), keyed on its requested_at",
+    "child_prompt": "at most two per instruction of a child on another device: routed and accepted (ADR-631)",
 }
 
 
