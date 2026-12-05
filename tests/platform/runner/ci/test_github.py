@@ -175,6 +175,72 @@ def test_the_review_1_comment_of_the_head_is_judged_by_the_guard_s_own_check(mon
     assert ("GET", f"/repos/{REPO}/issues/7/comments") in double.journal
 
 
+def _review(head: str, *, second: bool = False) -> str:
+    """A review comment in the shape the A38 guard counts (no `REVIEW.md` at the base): the first or second run."""
+    from agent_cli.a38_review import REVIEW_BEGIN, REVIEW_END, render_review_record  # noqa: PLC0415
+
+    ids = ("conformity-b", "logic-b") if second else ("conformity-a", "logic-a")
+    lanes = [{"id": lane, "result": "pass", "status": "complete"} for lane in ids]
+    payload: dict[str, Any] = {"schema": "a38-review/v1", "head": head, "passes": 2, "defects": 0, "lanes": lanes}
+    shown = {
+        **payload,
+        "lanes": [
+            {
+                **lane,
+                "provider": "Acme",
+                "model": "Acme model",
+                "model_number": "acme-1",
+                "prompt": "Review this in full.",
+            }
+            for lane in lanes
+        ],
+    }
+    visible = (
+        "EN:\nSecond review with Acme model\nNo defects.\n\nDE:\nZweiter Review mit Acme model\nKeine Mängel.\n\n"
+        if second
+        else "EN:\nFirst review with Acme model\nReady after 2 review passes.\nThe change is covered.\n\n"
+        "DE:\nErster Review mit Acme model\nBereit nach 2 Review-Durchläufen.\nDie Änderung ist abgedeckt.\n\n"
+    )
+    return (
+        visible
+        + "<details>\n<summary>Details</summary>\n\n"
+        + render_review_record(shown, rules_bound=False)
+        + f"{REVIEW_BEGIN}\n```json\n{json.dumps(payload)}\n```\n{REVIEW_END}\n"
+    )
+
+
+def test_the_guard_s_own_check_reads_the_pull_request_through_the_app() -> None:
+    """The real `check_comment` against the double: the defect-free first run on the head, posted by the pull request's
+    author after the head commit, counts; another author, an earlier time or a second run does not."""
+    double = _github()
+    base = "e" * 40
+    double.pull_details[(REPO, 7)] = {"head": {"sha": SHA}, "base": {"sha": base}, "user": {"id": 10}}
+    double.commits[(REPO, SHA)] = "2026-09-01T00:00:00Z"
+    double.commits[(REPO, base)] = "2026-07-01T00:00:00Z"
+    double.pull_files[(REPO, 7)] = [{"status": "modified", "filename": "src/app.py"}]
+    app = _app(double)
+    repository = config().repositories[0]
+
+    def comment(body: str, author: int = 10, at: str = "2026-09-02T00:00:00Z") -> dict[str, Any]:
+        return {"body": body, "user": {"id": author}, "created_at": at}
+
+    for refused in (
+        comment(_review(SHA), author=11),  # not the pull request's author
+        comment(_review(SHA), at="2026-08-01T00:00:00Z"),  # before the head commit
+        comment(_review(SHA, second=True)),  # the second run
+    ):
+        double.comments[(REPO, 7)] = [refused]
+        assert asyncio.run(app.first_review(repository, 7, SHA)) is False
+    double.comments[(REPO, 7)] = [comment(_review(SHA))]
+    assert asyncio.run(app.first_review(repository, 7, SHA)) is True
+    assert ("GET", f"/repos/{REPO}/pulls/7") in double.journal
+    assert ("GET", f"/repos/{REPO}/commits/{SHA}") in double.journal
+    assert ("GET", f"/repos/{REPO}/contents/REVIEW.md") in double.journal
+    for route, status in ((f"/repos/{REPO}/pulls/8", 404), (f"/repos/{REPO}/commits/{'f' * 40}", 404)):
+        token = next(iter(double.tokens))
+        assert double.handle("GET", route, {"Authorization": f"Bearer {token}"})[0] == status
+
+
 def test_a_status_is_written_on_the_head() -> None:
     double = _github()
     app = _app(double)

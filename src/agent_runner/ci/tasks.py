@@ -1,18 +1,22 @@
 """Daemon task `ci` (spec 16 section 18.1): the CI area's socket for the CI controller, and the merge gate per
 repository (section 18.5).
 
-The area is switched on per device by the file `<HOME>/ci/area.json` (`agent-ci install` of the operator writes it):
+The area is switched on per device by the file `<HOME>/ci/area.json` (`agent-ci install` of the operator writes
+`socket`, `gid` and `spool`, spec 16 section 18.7):
 
 ```json
-{"socket": "/var/run/agent-ci/ci.sock", "gid": 600, "spool": "/var/agent-ci/spool",
+{"socket": "/var/agent-ci/run/ci.sock", "gid": 601, "spool": "/var/agent-ci/spool",
  "merge_gate": ["example-org/example-repo"]}
 ```
 
 - `socket`, `gid`: the socket the controller reaches and the group of the controller's account;
 - `spool`: the directory of the controller's head archives (optional; without it the area runs no checks);
 - `merge_gate`: the repositories whose `github.merge` needs green checks (`gated`, optional, default none). The gate
-  is switched on per repository by the operator only once the checks carry it (stage R3); until then one review is
-  enough and green checks are not required (rule of the owner).
+  is switched on per repository by the operator by hand (install never writes it) only once the checks carry it
+  (stage R3); until then one review is enough and green checks are not required (rule of the owner).
+
+On an enrolled device the area also reads the hub's pull-request links of its workgroups (`pulls_for`, `ci.links`), so
+pull requests other devices' sessions created are attributed too (spec 16 section 18.6).
 
 Without the file, on a device without work VMs or before enrollment the task ends at once; a file that does not fit is
 a log line and the task ends too. The socket lives while the daemon runs; at shutdown the server closes and the area

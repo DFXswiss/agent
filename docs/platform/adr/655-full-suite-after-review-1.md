@@ -4,7 +4,7 @@ Status: Accepted (2026-12-04)
 
 - [KONZEPT](../KONZEPT.md): [E-57](../KONZEPT.md#e-57)
 - Deviates from DESIGN.md: no
-- Summary: The full test suite of a pull request runs only after the Review 1 comment of the same head is posted and reports no defect; a new head needs a new Review 1 comment before its next full run, and targeted tests of the changed files stay allowed. The A38 guard refuses a local CI report whose run started before that comment; the runner holds `agent a38 run` and `agent a38 job` in `workvm_exec` and `test.run`, and the CI controller holds the checks of a pull request head, until the platform posted that comment. The rule text is `docs/a38.md`, "Full suite after Review 1".
+- Summary: The full test suite of a pull request runs only after the Review 1 comment of the same head is posted and reports no defect; a new head needs a new Review 1 comment before its next full run, and targeted tests of the changed files stay allowed. The A38 guard refuses a local CI report whose run started before that comment; the runner holds `agent a38 run` and `agent a38 job` in `workvm_exec` and `test.run` until the platform posted that comment, and the CI controller holds the checks of a pull request head until that comment exists (posted through the platform on its own device, or a comment the guard's own check counts, whichever device posted it; spec 16 section 18.6). The rule text is `docs/a38.md`, "Full suite after Review 1".
 
 The owner, 2026-12-04: "Ich bin der Meinung, muss so sein. Also nur wenn der Review 1 Comment fertig ist und das Ding
 mängelfrei ist, erst dann laufen die Tests, vorher nicht." Confirmed: "Ja, zwingend so umsetzen. Zwingend."
@@ -90,10 +90,15 @@ local CI report, and the guard refuses one that started before Review 1.
 The controller (`agent_runner.ci.controller`, spec 16 section 18.1) runs the checks of `.agent/ci.json` on every new
 head of a pull request a platform session opened. A queued check of a head starts only once the runner's new link
 operation `review` (`ci.area.Area.review`, the same `full_suite.reviewed`) answers `first: true` for that repository
-and head; it is asked once per tick while a check of the head is queued and the answer was no. Until then the check's
-status is `pending` "waiting for the defect-free Review 1 comment of this head" and the metric
-`agent_ci_checks_held_total` counts the ticks; a runner that does not answer holds it as well. A new head is a new
-`Head` and needs its own answer.
+and head; it is asked once per tick while a check of the head is queued and the answer was no. Since 2026-12-05 (spec
+16 section 18.6) the controller also reads the pull request's comments at GitHub, at most once per poll interval while
+the runner says no: a comment whose machine block names exactly the head counts when the guard's own check
+(`agent_cli.a38_review.check_comment`, the check `github.comment` runs before it posts) counts it as the first run on
+that head - so a Review 1 comment a session of another pool device posted releases the checks as well. Until then the
+check's status is `pending` "waiting for the defect-free Review 1 comment of this head" and the metric
+`agent_ci_checks_held_total` counts the ticks; a runner or GitHub that does not answer holds it as well. A new head is
+a new `Head` and needs its own answer. The holds of `workvm_exec` and `test.run` (section 3) still read the records of
+the session's own device.
 
 ### 5. The session rules and the guide
 
@@ -103,7 +108,8 @@ status is `pending` "waiting for the defect-free Review 1 comment of this head" 
 ## Consequences
 
 - A session that posts its Review 1 comment outside the platform cannot start a full suite through the platform; the
-  message says to post it with `github.comment` and `a38_review`.
+  message says to post it with `github.comment` and `a38_review`. The CI checks of its pull request are released by
+  such a comment when the guard counts it (section 4), as the guard counts it for the merge.
 - GitHub Actions that a repository starts on every push are no run of the author and are not held by this rule.
 - The script-owned issue coordinator (`agent_cli`, `docs/issue-coordinator.md`) still runs its suite (phase `tests`)
   before the first review pair and comment. Reordering it touches every phase transition of the coordinator and is a

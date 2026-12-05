@@ -37,7 +37,11 @@ from .kit import FIXED_SESSION, FIXED_TASK, ORG, REPO, WG
 BASE = Path("/var/agent-ci")
 CONFIG = BASE / "config.json"
 PROGRAM = Path("/opt/venv/bin/agent-ci")
-RUNNER_HOME = Path("/Users/agentrunner/.local/share/agent-runner")
+HOME = "/var/agentrunner"
+"""The runner account's home (a service account's home outside the users' directory)."""
+RUNNER_HOME = Path(HOME) / ".local/share/agent-runner"
+USERS = "/Users"
+"""The directory service's record path of the accounts (`dscl . -read <USERS>/<name>`)."""
 AREA = RUNNER_HOME / "ci" / "area.json"
 REPOSITORY = f"repo={REPO},org={ORG},wg={WG},task={FIXED_TASK},session={FIXED_SESSION}"
 
@@ -48,18 +52,13 @@ class FakeHost:
     def __init__(self) -> None:
         self.users: dict[str, dict[str, str]] = {
             "root": {"UniqueID": "0", "PrimaryGroupID": "0", "NFSHomeDirectory": "/var/root"},
-            "agentrunner": {"UniqueID": "600", "PrimaryGroupID": "20", "NFSHomeDirectory": "/Users/agentrunner"},
+            "agentrunner": {"UniqueID": "600", "PrimaryGroupID": "20", "NFSHomeDirectory": HOME},
         }
         self.groups: dict[str, dict[str, Any]] = {"staff": {"PrimaryGroupID": "20", "GroupMembership": []}}
         self.dirs: dict[Path, tuple[int, int, int]] = {
-            Path(p): (0o755, 0, 0) for p in ("/", "/var", "/Users", "/Library", "/Library/LaunchDaemons")
+            Path(p): (0o755, 0, 0) for p in ("/", "/var", "/Library", "/Library/LaunchDaemons")
         }
-        for path in (
-            "/Users/agentrunner",
-            "/Users/agentrunner/.local",
-            "/Users/agentrunner/.local/share",
-            str(RUNNER_HOME),
-        ):
+        for path in (HOME, f"{HOME}/.local", f"{HOME}/.local/share", str(RUNNER_HOME)):
             self.dirs[Path(path)] = (0o700, 600, 20)
         self.files: dict[Path, tuple[bytes, int, int, int]] = {}
         self.calls: list[list[str]] = []
@@ -333,7 +332,7 @@ def test_install_refusals() -> None:
     assert _install(host, runner_account="nobody")[1] == ["agent-ci install failed: directory_unreadable nobody"]
     host.users["agentrunner"]["NFSHomeDirectory"] = "relative"
     assert _install(host)[1] == ["agent-ci install failed: runner_home_unknown agentrunner"]
-    host.users["agentrunner"]["NFSHomeDirectory"] = "/Users/agentrunner"
+    host.users["agentrunner"]["NFSHomeDirectory"] = HOME
     host.fail["-list /Users"] = (1, "refused")
     assert _install(host)[1] == ["agent-ci install failed: directory_unreadable /Users"]
     host.fail["-create /Groups/agentci PrimaryGroupID"] = (1, "eDSPermissionError")
@@ -369,10 +368,10 @@ def test_install_refusals() -> None:
 def test_an_uninstall_that_fails_keeps_its_record() -> None:
     host = FakeHost()
     assert _install(host)[0] == 0
-    host.fail["-delete /Users/agentci"] = (1, "refused")
+    host.fail[f"-delete {USERS}/agentci"] = (1, "refused")
     code, lines = _uninstall(host)
     assert code == 1
-    assert lines[-1].startswith("agent-ci uninstall failed: command_failed /usr/bin/dscl . -delete /Users/agentci")
+    assert lines[-1].startswith(f"agent-ci uninstall failed: command_failed /usr/bin/dscl . -delete {USERS}/agentci")
     assert BASE / "install.json" in host.files
     assert _uninstall(host)[0] == 0  # a second run finishes, the steps done before are skipped or harmless
 
