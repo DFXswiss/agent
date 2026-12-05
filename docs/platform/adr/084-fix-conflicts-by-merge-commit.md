@@ -237,6 +237,12 @@ type and code; parameters and results stay sealed.
 - The client reading pull-request results from all task events: does not cover linked foreign pull requests and
   scales with the history instead of the number of links.
 
+## Addendum (ADR-650, 2026-12-04)
+A link (section 1) stays the one task a pull request belongs to. Beside it,
+[ADR-650](650-from-a-pull-request-to-every-involved-task-and-session.md) records every task and session that touched
+the pull request (`hub.pr_involvement`, same tag and sealed body) and shows them from the pull request; "Fix conflicts"
+and `pr fix-conflicts` record the person's request there as `asked`.
+
 ## Deviation from DESIGN.md
 None (DESIGN §24.5 "pull requests are read, not owned" stays: the platform updates a branch, it does not own the
 pull request).

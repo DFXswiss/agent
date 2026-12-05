@@ -1632,6 +1632,16 @@ the pool whose binding ended, and for any other access. Deltas of different subs
   of a work VM logs its phases (`runner.workvm start_phases`) and adds them to the counters of 08-monitoring.md §3.
 - Pull requests: every succeeded `github.create_pull_request` of the device is registered once as an opaque tag
   (`POST /v1/device/pr-links`, ADR-072 §8); the accepted epoch and tag are kept (`runner.context_pr_link`, HOT-53).
+- Who took part in them (`contexts.involvement`, ADR-650, runner migration `0070_pr_involvement`): every succeeded
+  operation of the device that touched a pull request (opened, pushed, rebased, resolved conflicts, commented, reviewed,
+  changed, merged or read it) is registered once with its role (`POST /v1/device/pr-involvement`), oldest first and at
+  most 50 per round of a loop of its own (every 15 s, beside the exports, so the back-fill never delays a checkpoint) -
+  after the update also every older one of the store (the back-fill). A push or rebase finds its pull request through
+  an operation of the same task that names that head and waits up to two days for one; only then another task's
+  operation counts, the one nearest in time to the push. A failing
+  hub (an outage, a missing key, a hub without the route) is retried as long as it fails, like the links, at most every
+  hour; the waits and the failed attempts are counted apart, each pacing its own backoff
+  (`runner.context_pr_involvement` keeps the state of each operation).
 - What became of them (`contexts.outcomes`, HOT-53, runner migration `0054_pull_outcomes`): every 300 s the device
   reads the state of the pull requests whose task is not completed - a merged or closed one never again, an open one at
   most every 15 minutes and 20 per round, never while a session of its task works - with the identity the task's

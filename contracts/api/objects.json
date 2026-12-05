@@ -3171,6 +3171,214 @@
       ],
       "additionalProperties": false,
       "description": "metadata of a personal_rules record (ADR-478 section 3): the general record is primary with wg null, a record of one workgroup names it in wg (the plaintext mirror of the sealed one); never the text"
+    },
+    "pr_involvement_role": {
+      "type": "string",
+      "description": "the role of a task or session in a pull request (ADR-650): created, pushed, rebased, resolved_conflicts, commented, reviewed, updated, merged and read come from a succeeded operation of the session (the hub checks that the operation's type allows the role); asked is a person who asked the task to work on it",
+      "enum": [
+        "created",
+        "pushed",
+        "rebased",
+        "resolved_conflicts",
+        "commented",
+        "reviewed",
+        "updated",
+        "merged",
+        "read",
+        "asked"
+      ]
+    },
+    "pr_involvement_row": {
+      "description": "one involvement of a task in a pull request (ADR-650): exactly one of the session whose succeeded operation touched the pull request and the person who asked the task to work on it; sealed binds the row to the workgroup, epoch, tag, task and origin (04-crypto.md section 4.11a); at is the hub's time of the operation's end or of the person's request; nothing about the pull request is in clear",
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "id": {
+              "$ref": "../common.json#/$defs/uuid",
+              "description": "the operation (a device's row) or the ID the person's client chose"
+            },
+            "task_id": {
+              "$ref": "../common.json#/$defs/uuid"
+            },
+            "session_id": {
+              "$ref": "../common.json#/$defs/uuid"
+            },
+            "user_id": {
+              "type": "null"
+            },
+            "role": {
+              "type": "string",
+              "enum": [
+                "created",
+                "pushed",
+                "rebased",
+                "resolved_conflicts",
+                "commented",
+                "reviewed",
+                "updated",
+                "merged",
+                "read"
+              ]
+            },
+            "sealed": {
+              "$ref": "#/$defs/pr_link_sealed"
+            },
+            "at": {
+              "$ref": "../common.json#/$defs/time"
+            }
+          },
+          "required": [
+            "id",
+            "task_id",
+            "session_id",
+            "user_id",
+            "role",
+            "sealed",
+            "at"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "id": {
+              "$ref": "../common.json#/$defs/uuid",
+              "description": "the operation (a device's row) or the ID the person's client chose"
+            },
+            "task_id": {
+              "$ref": "../common.json#/$defs/uuid"
+            },
+            "session_id": {
+              "type": "null"
+            },
+            "user_id": {
+              "$ref": "../common.json#/$defs/uuid"
+            },
+            "role": {
+              "const": "asked"
+            },
+            "sealed": {
+              "$ref": "#/$defs/pr_link_sealed"
+            },
+            "at": {
+              "$ref": "../common.json#/$defs/time"
+            }
+          },
+          "required": [
+            "id",
+            "task_id",
+            "session_id",
+            "user_id",
+            "role",
+            "sealed",
+            "at"
+          ],
+          "additionalProperties": false
+        }
+      ]
+    },
+    "pr_involvement_session": {
+      "type": "object",
+      "description": "a session of an involved task: a main session (depth 0, no parent) or a subagent under its parent",
+      "properties": {
+        "session_id": {
+          "$ref": "../common.json#/$defs/uuid"
+        },
+        "parent_session_id": {
+          "anyOf": [
+            {
+              "$ref": "../common.json#/$defs/uuid"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "depth": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "state": {
+          "type": "string",
+          "pattern": "^[a-z_]{1,32}$"
+        },
+        "model_id": {
+          "anyOf": [
+            {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9._:/@+-]{0,127}$"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "created_at": {
+          "$ref": "../common.json#/$defs/time"
+        },
+        "ended_at": {
+          "anyOf": [
+            {
+              "$ref": "../common.json#/$defs/time"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "session_id",
+        "parent_session_id",
+        "depth",
+        "state",
+        "model_id",
+        "created_at",
+        "ended_at"
+      ],
+      "additionalProperties": false
+    },
+    "pr_involvement_task": {
+      "type": "object",
+      "description": "an involved task with its sessions, oldest first (at most 200; sessions_truncated when there are more)",
+      "properties": {
+        "task_id": {
+          "$ref": "../common.json#/$defs/uuid"
+        },
+        "state": {
+          "type": "string",
+          "enum": [
+            "scheduling",
+            "starting",
+            "working",
+            "idle",
+            "failed",
+            "closed"
+          ]
+        },
+        "created_at": {
+          "$ref": "../common.json#/$defs/time"
+        },
+        "sessions": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/pr_involvement_session"
+          },
+          "maxItems": 200
+        },
+        "sessions_truncated": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "task_id",
+        "state",
+        "created_at",
+        "sessions",
+        "sessions_truncated"
+      ],
+      "additionalProperties": false
     }
   }
 }

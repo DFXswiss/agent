@@ -1,0 +1,188 @@
+"""Who took part in a pull request, as this device saw it (ADR-650; 03-api.md section 6.1 `POST
+/v1/device/pr-involvement`, 04-crypto.md section 4.11a).
+
+Every succeeded operation of this device that touched a pull request is registered at the hub once - those stored
+before ADR-650 too (the back-fill: an operation without a row in `runner.context_pr_involvement` is due), oldest
+first: `{session_id, operation_id, epoch, tag, role, sealed}` with the tag and the sealed body of a link
+(`crypto.context.pr_link_tag`/`seal_pr_link` under the workgroup's current key, origin `device:<session>`), so the hub
+learns the role and the time but never the repository or the number.
+
+| Operation | Pull request | Role |
+|---|---|---|
+| `github.create_pull_request` | `params.repo`, `result.number` | `created` |
+| `github.push` | `params.repo` and the pull request of `params.branch` | `pushed` |
+| `github.rebase` | `result.upstream` and the pull request of `params.branch`; not when up to date | `rebased` |
+| `github.merge_base` | `params.repo`, `params.number`; not when `result.up_to_date` | `resolved_conflicts` |
+| `github.comment` | `params.repo`, `params.number` | `reviewed` with `a38_review`, else `commented` |
+| `review.verdict` | `params.repo`, `params.number` | `reviewed` |
+| `github.update_pull_request` | `params.repo`, `params.number` | `updated` |
+| `github.merge` | `params.repo`, `params.number` | `merged` |
+| `github.get_pull_request`, `github.list_commits`, `github.list_reviews` | `params.repo`, `params.number` | `read` |
+
+A read counts once per session and pull request (the first one).
+
+A push or rebase names a branch, not a pull request: the pull request is the one an operation of the same task on
+this device names with that head (`store.pull_of_branch`: opened, read or merged into). While none does, the operation
+waits (a push usually comes before the pull request is opened) - at most `RESOLVE_WINDOW` after it was made. Only then
+an operation of another task counts, the one nearest in time to the push (a branch name used again for another pull
+request never takes a new task's push); without one it is `skipped`. A back-filled push older than the window is
+resolved the same way at once; the waits are counted apart from the failed attempts (`waits`, `attempts`), each
+paces its own backoff. An operation that names no pull request (a malformed parameter, a merge preparation or
+rebase that found the branch up to date, a second read) is `skipped` at once.
+
+Answers: accepted -> `done`; a transport failure, `not_found` (the hub has not seen the operation's end yet, or an
+older hub without the endpoint), `unavailable` or `rate_limited` -> retried with backoff (5 s doubling, at most an
+hour), as long as it takes - never given up for a state of the hub, like `prlinks`; a workgroup without a key ->
+retried the same way; any other refusal (the item's own) -> `refused` (log line).
+"""
+
+from __future__ import annotations
+
+from datetime import timedelta
+from typing import Any
+
+from agent_runner.contexts import store
+from agent_runner.contexts.checkpoint import RETRY_CODES, current_key, retry_delay
+from agent_runner.contexts.env import ContextEnv
+from agent_runner.contexts.store import Touch
+from agent_runner.crypto import context as crypto
+from agent_runner.crypto.errors import CryptoError
+from agent_runner.sync.http import HubRefusal, HubTransportError
+
+TARGET = "/v1/device/pr-involvement"
+RESOLVE_WINDOW = timedelta(days=2)
+NUMBERED = {
+    "github.merge_base": "resolved_conflicts",
+    "review.verdict": "reviewed",
+    "github.update_pull_request": "updated",
+    "github.merge": "merged",
+    "github.get_pull_request": "read",
+    "github.list_commits": "read",
+    "github.list_reviews": "read",
+}
+"""Types whose parameters name the pull request (`repo`, `number`) and their role; `github.comment` decides its own."""
+BRANCHED = {"github.push": "pushed", "github.rebase": "rebased"}
+UNMOVED = frozenset({"github.merge_base", "github.rebase"})
+"""Types whose `result.up_to_date` means they changed nothing: no involvement."""
+
+
+def _text(value: object) -> str | None:
+    return value if isinstance(value, str) and value else None
+
+
+def _number(value: object) -> int | None:
+    return value if isinstance(value, int) and not isinstance(value, bool) and value >= 1 else None
+
+
+async def target(env: ContextEnv, touch: Touch) -> tuple[str, int | None, str] | str:
+    """`(repo, number, role)` of the operation (`number` None while a branch names no pull request yet), or the reason
+    it names none."""
+    params, result = touch.params, touch.result
+    if touch.type == "github.create_pull_request":
+        repo, number, role = _text(params.get("repo")), _number(result.get("number")), "created"
+    elif touch.type in BRANCHED:
+        repo = _text(result.get("upstream")) if touch.type == "github.rebase" else _text(params.get("repo"))
+        branch, role = _text(params.get("branch")), BRANCHED[touch.type]
+        if repo is None or branch is None:
+            return "params"
+        # the task's own pull request first; another task's only once the wait is over, the one nearest the push
+        others = env.now() - touch.created_at > RESOLVE_WINDOW
+        async with env.sessions.transaction() as conn:
+            number = await store.pull_of_branch(conn, touch.task_id, repo, branch, at=touch.created_at, others=False)
+            if number is None and others:
+                number = await store.pull_of_branch(conn, touch.task_id, repo, branch, at=touch.created_at, others=True)
+        return repo, number, role
+    else:
+        repo, number = _text(params.get("repo")), _number(params.get("number"))
+        if touch.type == "github.comment":
+            role = "reviewed" if params.get("a38_review") is True else "commented"
+        else:
+            role = NUMBERED[touch.type]
+    if repo is None or number is None:
+        return "params"
+    if role == "read":
+        async with env.sessions.transaction() as conn:
+            if await store.read_before(conn, touch, repo, number):
+                return "read_before"
+    return repo, number, role
+
+
+async def register(env: ContextEnv, touch: Touch) -> str:
+    """`done`, `retry`, `skipped` or `refused`."""
+    if touch.type in UNMOVED and touch.result.get("up_to_date") is True:
+        return await _state(env, touch, "skipped", "pr_involvement_skipped reason=up_to_date")
+    found = await target(env, touch)
+    if isinstance(found, str):
+        return await _state(env, touch, "skipped", f"pr_involvement_skipped reason={found}")
+    repo, number, role = found
+    if number is None:
+        if env.now() - touch.created_at > RESOLVE_WINDOW:
+            return await _state(env, touch, "skipped", "pr_involvement_skipped reason=no_pull_request")
+        return await _retry(env, touch, "no_pull_request", waiting=True)
+    return await _post(env, touch, (repo, number), role)
+
+
+async def _post(env: ContextEnv, touch: Touch, pull: tuple[str, int], role: str) -> str:
+    """Seal and send the row of a known pull request (module docstring)."""
+    repo, number = pull
+    async with env.sessions.transaction() as conn:
+        key = await current_key(conn, env.sessions.storage_key, touch.wg_id)
+    if key is None:
+        return await _retry(env, touch, "key_missing")
+    epoch, workgroup_key = key
+    try:
+        tag = crypto.pr_link_tag(crypto.pr_link_key(workgroup_key), repo, number)
+        sealed = crypto.seal_pr_link(
+            crypto.pr_link_body_key(workgroup_key),
+            wg_id=touch.wg_id,
+            epoch=epoch,
+            tag=tag,
+            task_id=touch.task_id,
+            origin=f"device:{touch.session_id}",
+            repo=repo,
+            number=number,
+        )
+    except CryptoError:
+        return await _state(env, touch, "skipped", "pr_involvement_skipped reason=params")
+    body: dict[str, Any] = {
+        "session_id": touch.session_id,
+        "operation_id": touch.operation_id,
+        "epoch": epoch,
+        "tag": tag,
+        "role": role,
+        "sealed": sealed,
+    }
+    try:
+        await env.hub.request("POST", TARGET, body)
+    except HubTransportError as failed:
+        return await _retry(env, touch, failed.describe())
+    except HubRefusal as refused:
+        if refused.code in RETRY_CODES:
+            return await _retry(env, touch, f"code={refused.code}")
+        return await _state(env, touch, "refused", f"pr_involvement_refused code={refused.code}")
+    return await _state(env, touch, "done", f"pr_involvement_registered role={role}")
+
+
+async def _state(env: ContextEnv, touch: Touch, state: str, line: str) -> str:
+    async with env.sessions.transaction() as conn:
+        await store.involvement_state(conn, touch.operation_id, state)
+    env.line(f"{line} operation_id={touch.operation_id}")
+    return state
+
+
+async def _retry(env: ContextEnv, touch: Touch, why: str, *, waiting: bool = False) -> str:
+    """Due again after the backoff: a failure of the hub as long as it lasts, the wait for a pull request (`waiting`)
+    until `RESOLVE_WINDOW` ends (`register`). Each keeps its own count, which paces its own backoff."""
+    next_at = env.now() + timedelta(seconds=retry_delay(touch.waits if waiting else touch.attempts))
+    async with env.sessions.transaction() as conn:
+        await store.involvement_state(conn, touch.operation_id, "pending", next_at=next_at, waited=waiting)
+    env.line(f"pr_involvement_retry operation_id={touch.operation_id} {why}")
+    return "retry"
+
+
+async def round(env: ContextEnv) -> int:
+    async with env.sessions.transaction() as conn:
+        work = await store.involvement_work(conn, env.now())
+    for touch in work:
+        await register(env, touch)
+    return len(work)

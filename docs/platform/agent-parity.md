@@ -202,6 +202,7 @@ main orchestrator needs the fresh proof of a sign-in method of the account for e
 | operations | screens/task (tabs) | `task operations --task --operation --before` | done |
 | operations-identity | screens/task (Operations tab: the GitHub identity an operation acted with and the human who triggered it, ADR-078 section 6) | `task operations --task --operation` | done |
 | pr-view | screens/pulls, screens/task (tab "Pull requests"), screens/home (the pull-request line of a situation-view entry; KOR-48, ADR-084: the sealed index opened on the client, the state read fresh by a device) | `pr list --wg\|--task\|--org --no-status --wait`, `pr show --wg --no-status --wait` | done |
+| pr-involved | screens/pulls, screens/task ("Who worked on it" of a row and "Who worked on a pull request?" of the workgroup view: every task and session that took part in a pull request with its roles and times, ADR-650) | `pr show --wg --no-status` (its field involved) | done |
 | pr-link-address | screens/pulls, screens/task (paste a pull-request address: link it to a task; an existing link is shown with its task, never moved) | `pr link --task` | done |
 | pr-unlink | screens/pulls, screens/task (remove a link a person made; a device's link stays) | `pr unlink --wg` | done |
 | pr-fix-conflicts | screens/pulls, screens/task, screens/home ("Fix conflicts": the fixed platform instruction as a prompt to the linked task, ADR-084 section 3) | `pr fix-conflicts --task --wg --anyway --wait` | done |
@@ -395,6 +396,8 @@ main orchestrator needs the fresh proof of a sign-in method of the account for e
 | `POST /v1/workgroups/{wg}/pr-links` | pr-link-address |
 | `GET /v1/workgroups/{wg}/pr-links/{epoch}/{tag}` | pr-view, pr-link-address, pr-unlink, pr-fix-conflicts |
 | `DELETE /v1/workgroups/{wg}/pr-links/{epoch}/{tag}` | pr-unlink |
+| `GET /v1/workgroups/{wg}/pr-involvement/{epoch}/{tag}` | pr-involved |
+| `POST /v1/workgroups/{wg}/pr-involvement` | pr-fix-conflicts |
 | `GET /v1/support/releases` | support-area, support-read-write |
 | `GET /v1/wraps` | task-view, credential-list, key-catch-up |
 | `POST /v1/wraps` | devices-assign, key-catch-up, org-join |

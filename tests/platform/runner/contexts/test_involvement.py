@@ -1,0 +1,315 @@
+"""U-RUN-contexts (ADR-650): every succeeded operation of this device that touched a pull request is registered at
+the hub once, with its role - those stored before (the back-fill) too; a push finds its pull request by its branch;
+the failures and their retries."""
+
+from __future__ import annotations
+
+from datetime import timedelta
+from typing import Any
+
+from psycopg.types.json import Jsonb
+
+from agent_runner.contexts import involvement
+from agent_runner.crypto import context as crypto
+from agent_runner.sync.http import HubRefusal
+
+from ..prompts.kit import run
+from ..reconcile.rig import Rig, scope_key
+from ..sessions.kit import ORG, TASK, WG, session_id
+from .kit import CKit, ckit, transport_error
+
+REPO = "Owner/Repo"
+OTHER_TASK = "01930004-0000-7000-8000-000000000002"
+BRANCH = "feature/x"
+COUNTER = iter(range(1, 10_000))
+
+
+async def op(
+    ck: CKit,
+    op_type: str,
+    params: dict[str, Any],
+    result: dict[str, Any] | None = None,
+    *,
+    session: int = 1,
+    task: str = TASK,
+    state: str = "succeeded",
+    age: timedelta = timedelta(minutes=1),
+) -> str:
+    """An operation of this device, made `age` before the clock of the contexts (later calls are newer)."""
+    n = next(COUNTER)
+    op_id = f"01930007-0000-7000-8000-{n:012d}"
+    at = ck.contexts.now() - age + timedelta(milliseconds=n)
+    async with ck.contexts.sessions.transaction() as conn:
+        await conn.execute(
+            "INSERT INTO runner.operation (id, session_id, task_id, wg_id, org_id, type, state, params, result,"
+            " created_at) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s)",
+            (op_id, session_id(session), task, WG, ORG, op_type, state, Jsonb(params), Jsonb(result), at),
+        )
+    return op_id
+
+
+def pull(number: int = 544, **extra: Any) -> dict[str, Any]:
+    return {"repo": REPO, "number": number, **extra}
+
+
+def tag(number: int = 544) -> str:
+    return crypto.pr_link_tag(crypto.pr_link_key(scope_key("wg", WG, 1)), REPO.lower(), number)
+
+
+def roles(ck: CKit) -> dict[str, tuple[str, str, str]]:
+    return {key: (body["session_id"], body["tag"], body["role"]) for key, body in ck.store.involved.items()}
+
+
+async def states(ck: CKit) -> dict[str, str]:
+    async with ck.contexts.sessions.transaction() as conn:
+        cur = await conn.execute("SELECT operation_id::text, state FROM runner.context_pr_involvement")
+        return {row[0]: row[1] for row in await cur.fetchall()}
+
+
+def test_every_operation_that_touched_a_pull_request_is_registered_once(rig: Rig) -> None:
+    async def body(env: Any) -> None:
+        ck = await ckit(env)
+        # task A: the initial push comes before the pull request; its subagents review it
+        push = await op(ck, "github.push", {"repo": REPO, "branch": BRANCH, "commit_sha": "a" * 40}, {"commits": []})
+        created = await op(
+            ck, "github.create_pull_request", {"repo": REPO, "head": BRANCH, "base": "develop"}, {"number": 544}
+        )
+        verdict = await op(ck, "review.verdict", pull(head_sha="b" * 40, outcome="passed", summary="ok"), session=2)
+        a38 = await op(ck, "github.comment", pull(body="x", a38_review=True), session=3)
+        # task B continues it on this device
+        read = await op(
+            ck,
+            "github.get_pull_request",
+            pull(),
+            {"head": {"ref": BRANCH, "sha": "c" * 40}},
+            session=4,
+            task=OTHER_TASK,
+        )
+        again = await op(ck, "github.list_commits", pull(), session=4, task=OTHER_TASK)
+        merged_base = await op(
+            ck, "github.merge_base", pull(), {"branch": BRANCH, "up_to_date": False}, session=4, task=OTHER_TASK
+        )
+        fresh = await op(
+            ck, "github.merge_base", pull(), {"branch": BRANCH, "up_to_date": True}, session=4, task=OTHER_TASK
+        )
+        fixed = await op(
+            ck, "github.push", {"repo": REPO, "branch": BRANCH, "commit_sha": "d" * 40}, session=4, task=OTHER_TASK
+        )
+        rebased = await op(
+            ck,
+            "github.rebase",
+            {"repo": "fork/repo", "branch": BRANCH, "onto": "develop"},
+            {"upstream": REPO},
+            session=4,
+            task=OTHER_TASK,
+        )
+        comment = await op(ck, "github.comment", pull(body="done"), session=4, task=OTHER_TASK)
+        updated = await op(ck, "github.update_pull_request", pull(draft=False), session=4, task=OTHER_TASK)
+        merge = await op(ck, "github.merge", pull(head_sha="e" * 40), session=5, task=OTHER_TASK)
+        reviews = await op(ck, "github.list_reviews", pull(), session=5, task=OTHER_TASK)
+        # what is no involvement: another type, a failed operation
+        await op(ck, "github.checkout", {"repo": REPO})
+        await op(ck, "github.comment", pull(body="x"), state="failed")
+        assert await involvement.round(ck.contexts) == 14
+        expected = {
+            push: (1, "pushed"),
+            created: (1, "created"),
+            verdict: (2, "reviewed"),
+            a38: (3, "reviewed"),
+            read: (4, "read"),
+            merged_base: (4, "resolved_conflicts"),
+            fixed: (4, "pushed"),
+            rebased: (4, "rebased"),
+            comment: (4, "commented"),
+            updated: (4, "updated"),
+            merge: (5, "merged"),
+            reviews: (5, "read"),
+        }
+        assert roles(ck) == {key: (session_id(n), tag(), role) for key, (n, role) in expected.items()}
+        found = await states(ck)
+        assert {found[again], found[fresh]} == {"skipped"}
+        assert all(found[key] == "done" for key in expected)
+        # the sealed body names the pull request for a reader with WK, bound to the task and the session
+        wk = scope_key("wg", WG, 1)
+        sealed = ck.store.involved[fixed]["sealed"]
+        binding: dict[str, Any] = {
+            "wg_id": WG,
+            "epoch": 1,
+            "tag": tag(),
+            "task_id": OTHER_TASK,
+            "origin": f"device:{session_id(4)}",
+        }
+        opened = crypto.open_pr_link(crypto.pr_link_body_key(wk), crypto.pr_link_key(wk), **binding, sealed=sealed)
+        assert opened == (REPO, 544)
+        assert any(f"pr_involvement_registered role=pushed operation_id={push}" in line for line in ck.lines)
+        assert any(f"pr_involvement_skipped reason=read_before operation_id={again}" in line for line in ck.lines)
+        assert any(f"pr_involvement_skipped reason=up_to_date operation_id={fresh}" in line for line in ck.lines)
+        assert await involvement.round(ck.contexts) == 0  # once: never again
+
+    run(rig, body)
+
+
+def test_a_push_waits_for_its_pull_request(rig: Rig) -> None:
+    async def body(env: Any) -> None:
+        ck = await ckit(env)
+        push = await op(ck, "github.push", {"repo": REPO, "branch": "later", "commit_sha": "a" * 40})
+        old = await op(
+            ck, "github.push", {"repo": REPO, "branch": "gone", "commit_sha": "a" * 40}, age=timedelta(days=3)
+        )
+        assert await involvement.round(ck.contexts) == 2
+        assert await states(ck) == {push: "pending", old: "skipped"}
+        assert any(f"pr_involvement_retry operation_id={push} no_pull_request" in line for line in ck.lines)
+        # the wait is no failure: it counts waits, never attempts, however long it lasts
+        async with ck.contexts.sessions.transaction() as conn:
+            await conn.execute("UPDATE runner.context_pr_involvement SET next_at = NULL, waits = %s", (30,))
+        assert await involvement.round(ck.contexts) == 1
+        async with ck.contexts.sessions.transaction() as conn:
+            cur = await conn.execute(
+                "SELECT state, attempts, waits FROM runner.context_pr_involvement WHERE operation_id = %s", (push,)
+            )
+            assert await cur.fetchone() == ("pending", 0, 31)
+        # a pull request of the branch another task of this device opened: not this task's, so the push still waits
+        await op(
+            ck,
+            "github.create_pull_request",
+            {"repo": "owner/REPO", "head": "later", "base": "develop"},
+            {"number": 7},
+            task=OTHER_TASK,
+        )
+        async with ck.contexts.sessions.transaction() as conn:
+            await conn.execute("UPDATE runner.context_pr_involvement SET next_at = NULL")
+        assert await involvement.round(ck.contexts) == 2
+        assert (await states(ck))[push] == "pending"
+        # once the window is over another task's pull request counts; one failure of the hub is retried
+        async with ck.contexts.sessions.transaction() as conn:
+            await conn.execute(
+                "UPDATE runner.operation SET created_at = created_at - interval '3 days' WHERE id = %s", (push,)
+            )
+            await conn.execute("UPDATE runner.context_pr_involvement SET next_at = NULL")
+        ck.hub.errors = [transport_error()]
+        assert await involvement.round(ck.contexts) == 1
+        assert (await states(ck))[push] == "pending"
+        async with ck.contexts.sessions.transaction() as conn:
+            await conn.execute("UPDATE runner.context_pr_involvement SET next_at = NULL")
+        assert await involvement.round(ck.contexts) == 1
+        assert roles(ck)[push] == (session_id(1), tag(7), "pushed")
+        # a rebase that found the branch up to date moved nothing
+        still = await op(
+            ck,
+            "github.rebase",
+            {"repo": REPO, "branch": "later", "onto": "develop"},
+            {"upstream": REPO, "up_to_date": True},
+        )
+        assert await involvement.round(ck.contexts) == 1
+        assert (await states(ck))[still] == "skipped"
+
+    run(rig, body)
+
+
+def test_a_branch_name_used_again_never_takes_a_new_tasks_push(rig: Rig) -> None:
+    async def body(env: Any) -> None:
+        ck = await ckit(env)
+        # another task opened PR 10 from feature/x a month ago; a new task pushes feature/x, then opens PR 20
+        await op(
+            ck,
+            "github.create_pull_request",
+            {"repo": REPO, "head": BRANCH, "base": "develop"},
+            {"number": 10},
+            task=OTHER_TASK,
+            age=timedelta(days=30),
+        )
+        push = await op(ck, "github.push", {"repo": REPO, "branch": BRANCH, "commit_sha": "a" * 40})
+        assert await involvement.round(ck.contexts) == 2
+        assert (await states(ck))[push] == "pending"
+        await op(ck, "github.create_pull_request", {"repo": REPO, "head": BRANCH, "base": "develop"}, {"number": 20})
+        async with ck.contexts.sessions.transaction() as conn:
+            await conn.execute("UPDATE runner.context_pr_involvement SET next_at = NULL")
+        assert await involvement.round(ck.contexts) == 2
+        assert roles(ck)[push] == (session_id(1), tag(20), "pushed")
+        # an old push of a third task, back-filled: the pull request nearest in time to it, not the newest
+        third = "01930004-0000-7000-8000-000000000003"
+        old = await op(
+            ck,
+            "github.push",
+            {"repo": REPO, "branch": BRANCH, "commit_sha": "b" * 40},
+            task=third,
+            age=timedelta(days=29),
+        )
+        assert await involvement.round(ck.contexts) == 1
+        assert roles(ck)[old] == (session_id(1), tag(10), "pushed")
+
+    run(rig, body)
+
+
+def test_an_operation_that_names_no_pull_request_is_skipped(rig: Rig) -> None:
+    async def body(env: Any) -> None:
+        ck = await ckit(env)
+        skipped = [
+            await op(ck, "github.comment", {"repo": REPO, "body": "x"}),
+            await op(ck, "github.comment", {"repo": REPO, "number": True, "body": "x"}),
+            await op(ck, "github.merge", {"number": 3}),
+            await op(ck, "github.push", {"repo": REPO, "commit_sha": "a" * 40}),
+            await op(ck, "github.rebase", {"repo": REPO, "branch": BRANCH, "onto": "develop"}),
+            await op(ck, "github.create_pull_request", {"repo": REPO, "head": "h", "base": "b"}, {"number": 0}),
+            await op(ck, "github.comment", {"repo": "no-slash", "number": 3, "body": "x"}),
+        ]
+        assert await involvement.round(ck.contexts) == len(skipped)
+        assert await states(ck) == dict.fromkeys(skipped, "skipped")
+        assert ck.store.involved == {}
+
+    run(rig, body)
+
+
+def test_registration_failures_are_retried_or_refused(rig: Rig) -> None:
+    async def body(env: Any) -> None:
+        ck = await ckit(env)
+        first = await op(ck, "github.comment", pull(body="x"))
+
+        async def again() -> int:
+            async with ck.contexts.sessions.transaction() as conn:
+                await conn.execute("UPDATE runner.context_pr_involvement SET next_at = NULL")
+            return await involvement.round(ck.contexts)
+
+        ck.hub.errors = [transport_error()]
+        assert await involvement.round(ck.contexts) == 1
+        assert await involvement.round(ck.contexts) == 0  # waits for its backoff
+        ck.hub.errors = [HubRefusal(404, "not_found")]  # the hub has not seen the operation's end yet
+        assert await again() == 1
+        async with ck.contexts.sessions.transaction() as conn:
+            cur = await conn.execute("SELECT attempts, state FROM runner.context_pr_involvement")
+            assert await cur.fetchone() == (2, "pending")
+        ck.store.refuse["involve"] = (403, "forbidden")
+        assert await again() == 1
+        assert any(f"pr_involvement_refused code=forbidden operation_id={first}" in line for line in ck.lines)
+        del ck.store.refuse["involve"]
+        # a hub that fails for a long time (an outage, an older hub without the route): never given up
+        second = await op(ck, "github.comment", pull(body="y"))
+        async with ck.contexts.sessions.transaction() as conn:
+            await conn.execute(
+                "INSERT INTO runner.context_pr_involvement (operation_id, state, attempts) VALUES (%s, 'pending', 500)",
+                (second,),
+            )
+        ck.hub.errors = [HubRefusal(503, "unavailable")]
+        assert await again() == 1
+        assert (await states(ck))[second] == "pending"
+        assert await again() == 1
+        assert (await states(ck))[second] == "done"
+        # a workgroup without key waits for it
+        async with ck.contexts.sessions.transaction() as conn:
+            await conn.execute("DELETE FROM runner.scope_key WHERE scope = 'wg'")
+        third = await op(ck, "github.comment", pull(body="z"))
+        assert await involvement.round(ck.contexts) == 1
+        assert any(f"pr_involvement_retry operation_id={third} key_missing" in line for line in ck.lines)
+
+    run(rig, body)
+
+
+def test_a_replayed_registration_is_done(rig: Rig) -> None:
+    async def body(env: Any) -> None:
+        ck = await ckit(env)
+        first = await op(ck, "github.comment", pull(body="x"))
+        ck.hub.answers["/v1/device/pr-involvement"] = [{"replayed": True}]
+        assert await involvement.round(ck.contexts) == 1
+        assert await states(ck) == {first: "done"}
+
+    run(rig, body)
