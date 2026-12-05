@@ -163,8 +163,8 @@ USE_SIGNER = (
 )
 KEEP_SIGNED = ' Next step: commit without signing "none": the commits of {login} are signed.'
 NO_SIGNER = (
-    " Next step: the person who gave the instruction connects a GitHub account with a signing key, or an admin of the"
-    " organization enables a company account with a signing key for this workgroup."
+    " Next step: the task owner connects a GitHub account with a signing key (and releases it to this workgroup), or"
+    " an admin of the organization enables a company account with a signing key for this workgroup."
 )
 MERGE_PENDING = (
     "A merge of this repository was prepared in this session and is not pushed yet: commit it with merge: true and push"
@@ -448,8 +448,8 @@ async def _keyed(request: PrecheckRequest, data: Mapping[str, Any], account: int
 async def account_signer(
     request: PrecheckRequest, book: OrgBook, resolved: identity.Resolved, account: int
 ) -> dict[str, Any] | None:
-    """Another record of the same GitHub account that the acting user may use and that holds a signing key (FIX-02):
-    the acting user's primary record, then the records of the user, the task organization and the operator
+    """Another record of the same GitHub account that the task owner may use and that holds a signing key (FIX-02):
+    the owner's primary record, then the records of the owner, the task organization and the operator
     organization - the cached ones first (listed at the hub when none of an owner is cached), and only when none of
     them holds a key the owners' lists read again at the hub (a key added since the last listing). Its key is
     registered at that account, so GitHub verifies the commit as that account's. None when there is none."""

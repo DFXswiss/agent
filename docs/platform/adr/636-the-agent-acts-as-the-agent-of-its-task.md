@@ -72,7 +72,9 @@ Decision for [E-58](../KONZEPT.md#e-58). (Numbered after its pull request, `adr/
    never publishes that guess: the operation is stamped as coming from a typed turn at its receipt
    (`runner.operation.actor_typed`, runner migration `0071_operation_actor_typed`), and `github.commit` names its
    writer neither as the automatic first `Co-authored-by` nor accepts them in `co_authors` without a delivered prompt
-   (`github.commit._turn_person`). That person is named as
+   (`github.commit._turn_person`). The guess is not passed on either: a pause of a typed turn records nobody for its
+   continuation (`acting.TURN_ACTOR`), and a child's instruction from a typed turn carries nobody
+   (`subagents.turns._passed_on`). That person is named as
    `triggered_by` of every operation of the turn and so as `on_behalf_of` of the hub's audit row `operation.<state>`
    (ADR-095 section 4), next to `terminal.connect {session_id, access}` of the connection itself. The name is
    attribution only: what the turn may do follows from the task (points 1-4). One thing needs a person's verified

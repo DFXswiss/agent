@@ -4,7 +4,7 @@ A repository-level pre-check (`precheck.repo_access`, `access.repository`) that 
 token does not see the repository), a `403` naming an organisation's restriction of OAuth Apps or of classic personal
 access tokens, or a `403` for SAML single sign-on - is not a dead end any more: `refusal(client, repo, error)` turns it
 into `CheckFailed("repo_not_accessible", message, next=...)`, and the pipeline holds the operation (`github_access`,
-`operations.pipeline` step 1a) and shows the person who gave the instruction the step in the task's chat. The step
+`operations.pipeline` step 1a) and shows the task owner the step in the task's chat. The step
 depends on what refused and on the kind of token (`client.token_kind`, from GitHub's token prefixes):
 
 - `403` with `X-GitHub-SSO: required` (any token): `authorize_sso` with GitHub's authorisation URL from the header

@@ -54,7 +54,8 @@ only for the audit (`triggered_by` of the registration, `stamp`), so every opera
   (`billing.pause` after a credit, `model.fallback` after a move to another model access or the end of a model
   wait; both survive a restart of the daemon in their pause rows) is no new instruction of a person, but it continues
   the turn of one. The pause records the acting user of the interrupted turn (`TURN_ACTOR`: the session's
-  `turn_actor` when the pause is recorded, NULL when that turn had none); before the prompt is handed to the guest,
+  `turn_actor` when the pause is recorded, NULL when that turn had none or was typed - the writer of a typed turn is a
+  guess for the audit and is not passed on, ADR-636 point 5); before the prompt is handed to the guest,
   `continuation` stores that person with the prompt (`runner.platform_prompt`). Its `prompt_accepted` then makes
   that person the acting user, exactly like the prompt of the turn it continues - once (`accepted_at`), only for the
   session it was written for; the sender line stays the platform's (`prompts.speaker`). `continued(...)` is its
@@ -138,7 +139,7 @@ OWNER_UNKNOWN = (
     "The owner of this task is not known on this device, so none of the owner's records may be used (a GitHub"
     " connection, the DFX debug sign-in). Nothing was sent."
 )
-TURN_ACTOR = "(SELECT s.turn_actor FROM runner.session s WHERE s.id = %s)"
+TURN_ACTOR = "(SELECT CASE WHEN s.turn_typed THEN NULL ELSE s.turn_actor END FROM runner.session s WHERE s.id = %s)"
 """SQL of the acting user of a session's turn (parameter: the session ID), recorded with a pause."""
 CONTINUED = "session.continued"
 CAUSES = frozenset({"credit", "model", "retry", "branch", "mode"})

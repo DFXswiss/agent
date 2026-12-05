@@ -152,7 +152,7 @@ async def identity_client(context: Any, operation: Operation, data: Mapping[str,
 def data_client(
     context: Any, operation: Operation, data: Mapping[str, Any]
 ) -> AbstractAsyncContextManager[GitHubClient]:
-    """The resolved identity's client when the pre-check data names one, else the acting user's primary record."""
+    """The resolved identity's client when the pre-check data names one, else the task owner's primary record."""
     return identity_client(context, operation, data) if "github_identity" in data else actor_client(context, operation)
 
 

@@ -1,10 +1,10 @@
 """Held operations in the task's chat (11-agent-access.md section 8.4, KOR-25, ADR-066; twin of
 `web/src/core/github/waiting.ts` and `ui/chat-items/waiting/WaitingCard.tsx`).
 
-The runner holds a `github.*` operation of a session instead of refusing it when the person who gave the instruction
-(`for_user`, HOT-14; the task owner for a body without it) has no usable GitHub connection (`github_connection`) or
-when that connection does not reach the repository (`github_access`, KOR-65, with the one next step `next`) and writes
-one `session.status` event `{state:"waiting", waiting_for, operation_id, operation_type, repo?, for_user?, next?,
+The runner holds a `github.*` operation of a session instead of refusing it when the task owner (`for_user`, since
+ADR-636 the owner; the task owner for a body without it as well) has no usable GitHub connection (`github_connection`)
+or when that connection does not reach the repository (`github_access`, KOR-65, with the one next step `next`) and
+writes one `session.status` event `{state:"waiting", waiting_for, operation_id, operation_type, repo?, for_user?, next?,
 until}`. `task show` and `task follow` fold them as the chat does:
 
 - `parse_waiting`: the body exactly as the contract allows it (no further key, a known reason, a UUIDv7, a dotted

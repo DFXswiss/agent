@@ -25,6 +25,7 @@ from agent_runner.registry import ROOT_PACKAGE
 from agent_runner.sessions.consume import VmJournal
 from agent_runner.sessions.extensions import state_observers
 from agent_runner.sessions.journal import HANDLERS as SESSION_HANDLERS
+from agent_runner.subagents import turns as subagent_turns
 from agent_runner.terminal import attached
 
 from ..credentials.kit import ALICE, BOB
@@ -286,6 +287,31 @@ def test_a_typed_turn_names_the_one_writer_attached_to_its_pane(rig: Rig) -> Non
             assert await typed() == (BOB, True)  # bob left a moment ago: still the one who typed (GRACE_SECONDS)
         finally:
             attached.CLOCK = clock
+
+    run(rig, body)
+
+
+def test_the_guessed_writer_of_a_typed_turn_is_not_passed_on(rig: Rig) -> None:
+    """ADR-636 point 5: the writer of a typed turn is a guess for the audit. A pause of that turn (the person a later
+    continuation takes over, `acting.TURN_ACTOR`) and a child's instruction (`subagents.turns._passed_on`) carry
+    nobody, so neither a continuation nor a subagent names that person, e.g. as a co-author."""
+
+    async def body(env: Any) -> None:
+        kit = await setup(env)
+        turns = Turns(kit, await kit.session(actor=None))
+        async with env.pool.connection() as conn:
+            await conn.execute("UPDATE runner.session SET turn_open = false")
+        with attached.writing(turns.sid, BOB):
+            await turns.accepted(uuid7())
+            assert await turns.request() == BOB  # the turn's own operations still name bob
+            async with env.pool.connection() as conn:
+                assert await acting.turn_actor(conn, turns.sid) is None
+            await turns.idle()
+            await turns.accepted(await turns.prompt(ALICE))
+            async with env.pool.connection() as conn:
+                assert await acting.turn_actor(conn, turns.sid) == ALICE  # a delivered prompt's author is passed on
+        assert subagent_turns._passed_on(SimpleNamespace(actor_id=BOB, actor_typed=True)) is None
+        assert subagent_turns._passed_on(SimpleNamespace(actor_id=BOB, actor_typed=False)) == BOB
 
     run(rig, body)
 

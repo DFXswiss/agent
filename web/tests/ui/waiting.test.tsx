@@ -202,7 +202,7 @@ describe('waiting card', () => {
     expect(screen.getByTestId('waiting.other')).toHaveTextContent('Waiting for Ada to connect GitHub.');
   });
 
-  it('asks only the person who gave the instruction, never the owner for someone else (HOT-14)', async () => {
+  it('asks only its addressee, the task owner since ADR-636; others see whom it waits for', async () => {
     const t = await page({ member: true, owner: 'me' });
     // my task, but Ada asked for the operation: the card asks Ada, I only see whom it waits for
     put(t, entry(t, 'session.status', waiting({ for_user: t.ada.id })));
@@ -210,7 +210,7 @@ describe('waiting card', () => {
     expect(card).toHaveAttribute('data-owner', 'false');
     expect(within(card).queryByTestId('github.ways')).toBeNull();
     expect(within(card).getByTestId('waiting.other')).toHaveTextContent(
-      'Waiting for the person who gave the instruction to connect GitHub.',
+      'Waiting for the task owner to connect GitHub.',
     );
     // my own connection does not end it: the operation will run with Ada's, not mine
     connected(t, ago(0));
