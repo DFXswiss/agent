@@ -250,6 +250,11 @@
                 },
                 "minItems": 1,
                 "maxItems": 100
+              },
+              "jobs": {
+                "type": "boolean",
+                "const": true,
+                "description": "ADR-631 section 5, only with parent_elsewhere: the hub keeps a job of this child reported running (jobs of its session_transition); the device reports again while this differs from its own work VM jobs. Absent: none reported"
               }
             },
             "required": [
@@ -1042,6 +1047,28 @@
                 "description": "the subagent.instruct operations of the parent that the child's device accepted and that the parent's device has not completed yet (absent: none)",
                 "items": {
                   "$ref": "../common.json#/$defs/uuid"
+                },
+                "minItems": 1,
+                "maxItems": 100
+              },
+              "refused": {
+                "type": "array",
+                "description": "the subagent.instruct operations of the parent that the child's device refused for good and the parent's device has not completed yet, with the code (absent: none)",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "operation_id": {
+                      "$ref": "../common.json#/$defs/uuid"
+                    },
+                    "code": {
+                      "$ref": "../common.json#/$defs/operation_error_code"
+                    }
+                  },
+                  "required": [
+                    "operation_id",
+                    "code"
+                  ],
+                  "additionalProperties": false
                 },
                 "minItems": 1,
                 "maxItems": 100

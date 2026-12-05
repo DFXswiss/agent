@@ -390,15 +390,6 @@
         }
       ]
     },
-    "release_outcome": {
-      "type": "string",
-      "description": "the device's answer to a release request (ADR-631 section 3 step 2 and section 6 step 3): releasing - it ends the session between turns, cutting - it cuts the waiting turn and ends the session, busy - it keeps the session (the request is over)",
-      "enum": [
-        "releasing",
-        "cutting",
-        "busy"
-      ]
-    },
     "handed_run": {
       "type": "object",
       "description": "a test.run the hub handed from the session's device to another device with room (ADR-631 section 8): the operation, its session, task and workgroup, the object that holds the encrypted copy of the workspace the run uses, decided_at - the hub time of the operation's acceptance (the hub expires it 30 minutes later while it has not started; absent from a hub before this field), and cancel - the run must end: task_closed (its task closed) or session_ended (the session it runs for ended); absent: it may run",
@@ -4687,9 +4678,10 @@
       "type": "string",
       "enum": [
         "routed",
-        "accepted"
+        "accepted",
+        "refused"
       ],
-      "description": "the step of the outbox item child_prompt (ADR-631 section 7): routed - the parent's device asks the hub to route its subagent.instruct or subagent.stop to the child on another device; accepted - the child's device handed the instruction over (or started the child with its subagent.request)"
+      "description": "the step of the outbox item child_prompt (ADR-631 section 7): routed - the parent's device asks the hub to route its subagent.instruct or subagent.stop to the child on another device; accepted - the child's device handed the instruction over (or started the child with its subagent.request); refused - the child's device cannot hand the instruction over for good (code: why); the parent's device fails the operation with that code"
     },
     "handed_run_out": {
       "type": "object",
