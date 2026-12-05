@@ -51,6 +51,7 @@ from agent_hub.scheduler.core import Placement, choose
 from agent_hub.sessions import failover, prompts, rows
 from agent_hub.sessions.derive import DEVICE_FAILED, INTERRUPTED_SQL, RESUMING, STARTUP, STOPPED, STOPPING, WORKING
 from agent_hub.sessions.effects import Effects
+from agent_hub.sessions.lifecycle import task_agent_feature
 from agent_hub.sessions.taskstate import HUB, TaskRow, audit, refresh_task
 from agent_hub.sessions.transitions import SessionRow, record
 
@@ -208,12 +209,16 @@ def target(
     connection: Connection, task: TaskRow, failed: Failed, now: datetime, online_seconds: int
 ) -> Placement | None:
     """The device the task moves to, None while there is none (ADR-087 section 3, points 1-2): the scheduler's
-    candidates for the task without the failed device, only devices of the same organization when the failed one is
-    an organization's own (`load.elsewhere`), decided by `choose`."""
+    candidates for the task (for a Codex task only devices that announce `agent.codex-app-server`), without the failed
+    device, only devices of the same organization when the failed one is an organization's own (`load.elsewhere`),
+    decided by `choose`."""
     source = load.Source(failed.device_id, failed.kind, failed.owner_org)
     found = load.elsewhere(
         connection, task.wg_id, source, now, task_id=task.id, owner=task.owner_id, online_seconds=online_seconds
     )
+    required = task_agent_feature(connection, task.id)
+    if required is not None:
+        found = load.Inputs([item for item in found.candidates if required in item.features], found.pinned)
     if not found.candidates:
         return None
     decision = choose(found.candidates, now=now, pinned=found.pinned)

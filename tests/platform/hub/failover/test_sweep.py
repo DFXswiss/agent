@@ -17,12 +17,14 @@ from agent_hub.config import DEFAULT_DEVICE_FAILOVER_SECONDS
 from agent_hub.crypto.encoding import format_time
 from agent_hub.crypto.ids import uuid7
 from agent_hub.db.pool import transaction
+from agent_hub.device.features import CODEX_APP_SERVER
 from agent_hub.errors import HubError
 from agent_hub.events import store
 from agent_hub.failover import jobs as failover_jobs
 from agent_hub.failover import sweep as failover
 from agent_hub.sessions import prompts
 from agent_hub.sessions.effects import Effects
+from agent_hub.sessions.lifecycle import CODEX_AGENT_KIND
 from agent_hub.stream import presence
 from agent_hub.stream.publish import MemoryPublisher
 from tests.platform.hub.device.support import Fleet, org_device_scene
@@ -268,6 +270,27 @@ def test_a_session_of_a_dfx_device_moves_to_any_candidate(two: Desk) -> None:
     fail(two, two.scene.device)
     assert sweep(two) == 1
     assert mains(two, task)[1][3] == two.scene.other_device.id
+
+
+def test_a_codex_task_waits_while_no_other_device_announces_the_codex_runtime(two: Desk) -> None:
+    task, lost = working(two)
+    two.execute("UPDATE hub.session SET agent_kind = %s WHERE id = %s", CODEX_AGENT_KIND, lost)
+    two.execute("UPDATE hub.device SET features = %s WHERE id = %s", [CODEX_APP_SERVER], two.scene.device.id)
+    fail(two, two.scene.device)
+    assert sweep(two) == 0
+    assert two.task(task)["state_reason"] == "device_failed"
+
+
+def test_a_codex_task_moves_to_a_device_that_announces_the_codex_runtime(two: Desk) -> None:
+    task, lost = working(two)
+    two.execute("UPDATE hub.session SET agent_kind = %s WHERE id = %s", CODEX_AGENT_KIND, lost)
+    two.execute("UPDATE hub.device SET features = %s WHERE id = %s", [CODEX_APP_SERVER], two.scene.device.id)
+    two.execute("UPDATE hub.device SET features = %s WHERE id = %s", [CODEX_APP_SERVER], two.scene.other_device.id)
+    fail(two, two.scene.device)
+    assert sweep(two) == 1
+    successor = mains(two, task)[1][0]
+    assert mains(two, task)[1][3] == two.scene.other_device.id
+    assert two.session(successor)["agent_kind"] == CODEX_AGENT_KIND
 
 
 def test_an_own_device_without_another_own_device_waits(two: Desk) -> None:
