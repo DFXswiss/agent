@@ -36,6 +36,11 @@ const BUTTON = 'min-h-11 rounded border border-gray-400 px-3 text-sm';
 /** The setup guide of a GitHub App as company account (ADR-681), on GitHub. */
 export const SETUP_GUIDE = 'https://github.com/DFXswiss/agent/blob/develop/docs/github-app-company-identity.md';
 
+/** The agent-tool command that gives the App of the company record `id` a new key (`file`: the key file's placeholder
+ *  in the active language). */
+export const appKeyCommand = (org: string, appId: number, id: string, file: string): string =>
+  `agent-platform github connect --org ${org} --app-id ${appId} --private-key ${file} --identity ${id}`;
+
 type Open =
   | { readonly kind: 'remove'; readonly identity: CompanyIdentity }
   | { readonly kind: 'workgroups'; readonly id: string; readonly chosen: readonly string[] }
@@ -203,9 +208,13 @@ export function CompanyAccountsScreen() {
                 )}
                 {/* a GitHub App gets a new key through the agent tool, never through a browser (ADR-681) */}
                 {admin && identity.app !== null && (
-                  <p className="break-all text-sm text-gray-700" data-testid="company-github.app-key">
-                    {t('identities.company.app.key', { org, appId: identity.app.appId, id: identity.id })}
-                  </p>
+                  <div className="flex flex-col gap-1 text-sm text-gray-700" data-testid="company-github.app-key">
+                    <p>{t('identities.company.app.key')}</p>
+                    {/* the command names the IDs the agent tool needs; it is no message of the catalog (rule E-19) */}
+                    <code className="break-all rounded bg-gray-100 p-2" data-testid="company-github.app-key.command">
+                      {appKeyCommand(org, identity.app.appId, identity.id, t('identities.company.app.key.file'))}
+                    </code>
+                  </div>
                 )}
                 {open?.kind === 'workgroups' && open.id === identity.id && (
                   <fieldset className="flex flex-col gap-1" data-testid="company-github.workgroups.form">

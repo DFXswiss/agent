@@ -312,7 +312,9 @@ describe('company accounts', () => {
     expect(within(app!).getByTestId('company-github.label')).toHaveTextContent(
       'GitHub App acme-agent[bot] of the organization · connected',
     );
-    expect(within(app!).getByTestId('company-github.app-key')).toHaveTextContent(
+    expect(within(app!).getByTestId('company-github.app-key')).toHaveTextContent('a new key with the agent tool:');
+    // the command with the IDs is its own element, no message of the catalog (rule E-19)
+    expect(within(app!).getByTestId('company-github.app-key.command')).toHaveTextContent(
       `agent-platform github connect --org ${t.org} --app-id 4242 --private-key <file> --identity ${COMPANY}`,
     );
     expect(within(app!).getByTestId('company-github.make-default')).toBeVisible();
