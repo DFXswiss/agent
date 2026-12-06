@@ -667,6 +667,9 @@ def test_install_and_uninstall_on_a_fresh_tree_with_the_real_host(
 
 def test_repository_options() -> None:
     assert repository_option(REPOSITORY + ",size=xlarge")["size"] == "xlarge"
+    assert "releases" not in repository_option(REPOSITORY)
+    releases = repository_option(REPOSITORY + ",release=develop>main,release=release/2026.12>main")["releases"]
+    assert releases == [{"head": "develop", "base": "main"}, {"head": "release/2026.12", "base": "main"}]
     for bad in (
         "repo=example-org/x",
         REPOSITORY + ",color=red",
@@ -674,9 +677,33 @@ def test_repository_options() -> None:
         REPOSITORY.replace(REPO, "no-slash"),
         REPOSITORY + ",size=huge",
         REPOSITORY.replace(ORG, "not-a-uuid"),
+        REPOSITORY + ",release=develop",
+        REPOSITORY + ",release=develop>main>x",
+        REPOSITORY + ",release=main>main",
+        REPOSITORY + ",release=dev elop>main",
+        REPOSITORY + ",release=develop>main,release=develop>main",
     ):
         with pytest.raises(InstallFailed, match="repository_invalid"):
             repository_option(bad)
+
+
+def test_install_writes_and_changes_the_release_rules() -> None:
+    """`--repository ...,release=develop>main` goes into the configuration; a later install without it keeps the
+    repository's `installation_id` and drops the rule, as every other key of `--repository` (the option is the
+    repository's whole entry)."""
+    host = FakeHost()
+    rule = repository_option(REPOSITORY + ",release=develop>main")
+    assert _install(host, repositories=(rule,))[0] == 0
+    assert host.json(CONFIG)["repositories"][0]["releases"] == [{"head": "develop", "base": "main"}]
+    assert parse(host.json(CONFIG)).repositories[0].releases == (("develop", "main"),)
+    data = host.json(CONFIG)
+    data["repositories"][0]["installation_id"] = 77
+    host.files[CONFIG] = (json.dumps(data).encode(), 0o600, 601, 601)
+    assert _install(host, repositories=())[0] == 0  # without --repository the repositories and their rules stay
+    assert host.json(CONFIG)["repositories"][0]["releases"] == [{"head": "develop", "base": "main"}]
+    assert _install(host)[0] == 0
+    assert "releases" not in host.json(CONFIG)["repositories"][0]
+    assert host.json(CONFIG)["repositories"][0]["installation_id"] == 77
 
 
 def test_the_configuration_keeps_unknown_shapes_out() -> None:

@@ -996,6 +996,14 @@ GitHub-hosted. GitHub is only the place of the code and of the pull requests. Co
 - The workflows under `.github/workflows/` become superfluous; they are removed in an own pull request under the rule
   for legacy files (R-P.2).
 
+**Extended by the client on 2026-12-06** (owner's order, in translation: "I want CI to run there again", about a
+release pull request `develop` → `main` of a configured repository that a person opened on GitHub, which the
+controller refused as `pull_request_not_from_agent` and would have held for a Review 1 comment): **D-12 (extended)**:
+a repository may name release rules (§18.2); a pull request from the repository's own branch (equal repository IDs,
+no fork) with exactly a rule's head and base branch is checked whoever opened it, belongs to the repository's fixed
+task (D-13 books it there) and is not held for Review 1. Every other pull request keeps D-12 as decided. The security
+review of the rule is in §18.2.
+
 The sections of this document that describe GitHub Actions runners (§3, §5 to §8 as far as they concern runner
 registration, §11.5, §12, §17.1 to §17.5, §17.9 permissions) describe the replaced trigger; their re-alignment follows
 the stages of §18.
@@ -1019,7 +1027,7 @@ read rights (configuration `push_attribution`) is a decision of the client.
 | D-9 | GitHub plan | (a) Team for runner groups; (b) Free with repository runners – cannot meet §5 within one repository: then a repository may carry only one class, otherwise (b) is not viable; (c) Enterprise; in each case: does the plan offer environments bound to protected branches for the repositories with U jobs (§9.6)? | **Decided 2026-11-27: (b) Free stays, repository runners.** With D-12 no foreign PR code runs, so one class per repository suffices (§4.2) |
 | D-10 | CPU and runtime invariant | (a) no overcommit; (b) measured quota per class; does the 20 % invariant apply to VM pools? Which CPU ratio holds for agent VMs on the same device? | open, after M-5/M-9/M-19 |
 | D-11 | Heavy jobs | (a) larger profile; (b) split jobs; (c) keep the current large host – excluded as a machine outside the platform (E-35), and as an own CI device inside it (E-36) | open between (a) and (b) |
-| D-12 | Model in KONZEPT | (a) infrastructure workload without task; (b) technical organisation/workgroup; (c) own product next to the platform – **excluded by [E-35](../KONZEPT.md#e-35)**; plus the CI-guest clarification of §7.3 and the job audit of §6.4 | **Decided 2026-11-27: none of (a)–(c); a CI job runs only when its pull request was started through agent.dfx.swiss, and belongs to that pull request's task** (wording and confirmations in §6.4): push after the merge → the merged pull request's task; scheduled runs and deploys → a fixed task per repository in its workgroup; a pull request a person opens on GitHub does not run |
+| D-12 | Model in KONZEPT | (a) infrastructure workload without task; (b) technical organisation/workgroup; (c) own product next to the platform – **excluded by [E-35](../KONZEPT.md#e-35)**; plus the CI-guest clarification of §7.3 and the job audit of §6.4 | **Decided 2026-11-27: none of (a)–(c); a CI job runs only when its pull request was started through agent.dfx.swiss, and belongs to that pull request's task** (wording and confirmations in §6.4): push after the merge → the merged pull request's task; scheduled runs and deploys → a fixed task per repository in its workgroup; a pull request a person opens on GitHub does not run. **Extended 2026-12-06:** a release rule of the repository (§18.2) serves the release pull request from the repository's own branch, whoever opened it, under the fixed task and without the Review 1 hold |
 | D-13 | Billing | (a) internal exemption; (b) internal cost centre | **Decided 2026-11-27: neither; billing follows CI job → its pull request → its task → the workgroup the task is in** (wording in §4.3; §17.6) |
 | D-14 | Upgrade | (a) drain; (b) VM takeover | open |
 | D-15 | Trust in the golden image | (a) digest + SBOM; (b) also signed; (c) reproducible build | open |
@@ -1359,7 +1367,10 @@ of `agent-runner` behind the local socket. No GitHub Actions, no GitHub runner, 
    request (`github.create_pull_request` succeeded: the runner's own `runner.operation`, else the link the creating
    device registered at the hub, read and opened with the workgroup key, §18.6). Every other
    pull request is not checked, gets no status and is audited once per head (`ci.job` `refused` under the
-   repository's fixed task, reason `pull_request_not_from_agent` or `repository_not_served`).
+   repository's fixed task, reason `pull_request_not_from_agent` or `repository_not_served`). Before that the
+   repository's **release rules** apply (§18.2): a pull request from the repository's own branch with exactly a rule's
+   head and base branch is served whoever opened it and attributed to the fixed task (`ci.job` `accepted` with basis
+   `repository_task` and reason `release_rule`).
 3. **Definition** (`definition.py`): `.agent/ci.json` at the head, read through the app (contents API):
 
    ```json
@@ -1384,7 +1395,8 @@ of `agent-runner` behind the local socket. No GitHub Actions, no GitHub runner, 
    counts only when its author's numeric user ID is the pull request author's, its machine block is well-formed, names
    exactly the head and reports 0 defects, and the A38 guard's own check counts it as the first run on that head
    (§18.6); until then the status is `pending` "waiting for the defect-free Review 1 comment of this head" and
-   `agent_ci_checks_held_total` counts the ticks. It then starts only while a CI VM of its size would start now
+   `agent_ci_checks_held_total` counts the ticks. The head of a release rule's pull request (§18.2) is not held: its
+   commits were each reviewed in their own pull request. It then starts only while a CI VM of its size would start now
    (`capacity`, the device's admission, kind `ci`, §6.6); otherwise it waits in the controller. The area then obtains a fresh work VM of
    scope `ci` whose row names the pull request's task and creating session (D-13), unpacks the head archive into
    `/workspace` (`sudo -n /bin/sh -c 'tar -xz --strip-components=1 …'`), runs the command as a job of the VM's job
@@ -1444,6 +1456,34 @@ operation pipeline (`tests/platform/runner/github/test_merge.py`).
 ### 18.2 Release `develop` → `main`
 - The fixed task of each repository opens the release pull request `develop` → `main` with its own session (so D-12
   holds for it) and keeps it current; its checks run as in 18.1.
+- **Release rule** (extension of D-12, decided 2026-12-06 by the owner's order, in translation: "I want CI to run
+  there again", about a release pull request `develop` → `main` of a configured repository that a person opened on
+  GitHub). Each repository of the controller's configuration may name release rules (`releases`:
+  `[{"head": "develop", "base": "main"}]`, several allowed; `agent-ci install --repository ...,release=develop>main`,
+  §18.7). Branch names are strict (`repos.branch_name`: segments of letters, digits, `.`, `_`, `-` that start with a
+  letter or digit, at most 100 characters, no `..`, not ending in `.` or `.lock`); head and base differ, each rule
+  once. An open pull request whose head repository is the base repository - GitHub's numeric repository IDs of `head`
+  and `base` are equal, never the names; a fork never matches - with exactly that head branch and base branch is
+  served **whoever opened it**: attributed to the repository's fixed task and its session (`attribution.
+  release_attribution`; billing, logs and audit as the fixed task's other rows, the audit row `accepted` with basis
+  `repository_task` and reason `release_rule`, the log line `ci.head_accepted ... rule=release_rule`), and its checks
+  are **not held** for a Review 1 comment (§18.1 step 5), since each of its commits was reviewed in its own pull
+  request. Everything else is unchanged: a fork, another pair of branches or a head branch GitHub does not name follows
+  §18.1 (D-12, the Review 1 hold); a new head supersedes the old one; `.agent/ci.json` is read at the head.
+- **Security review of the release rule.** Whoever can push to the head branch (`develop`) decides what runs in the
+  CI VM of a release pull request, without a review comment of the platform. Bounds:
+  - the CI VM is a fresh work VM of scope `ci` (§18.1 step 5): it holds no secret - no app key, no installation token,
+    no credential of the platform or of a person, no workgroup key; it gets the head's archive only, its output stays
+    in the encrypted log of the fixed task, and it is deleted after the check;
+  - the statuses are informational: the merge gate (§18.1 step 7) is off, and it only ever reads `success` of the
+    head; a status grants no right on GitHub or on the platform;
+  - the app's token stays in the controller; what the VM could change is its own state, which goes with it.
+  What an attacker with push rights to that branch can do: spend CI minutes billed to the repository's fixed task
+  (bounded by the device's admission of kind `ci`, the timeouts of `.agent/ci.json` and the organization's credit) and
+  run code of their choice in an isolated VM (the network boundary of §9 as for every CI VM). Accepted, because push
+  rights to `develop` already imply far more: that code reaches `main` and every deployment through the release, and
+  every pull request a session opens into `develop` already runs its code in the same kind of VM. A fork cannot use the rule (the
+  repository IDs differ), so a person without push rights to the repository gains nothing.
 - After the merge into `main` the platform builds and signs the release artifact in a run VM; each target server
   fetches and verifies it itself (signed pull deployment, D-1 (c)); no runner on the server, no push to it. The client
   creates `main` at the live state.
@@ -1579,8 +1619,9 @@ pull request's author posted outside the platform now releases the checks too - 
 for the merge, so no new party can release them.
 
 Follow-ups, not built here: the holds of `workvm_exec` and `test.run` (ADR-655 §3) still read only the records of the
-session's own device; the release pull request `develop` -> `main` opened by `github-actions[bot]` is no creation of
-a session and is not checked (§18.2 assumes the fixed task opens it).
+session's own device. A release pull request `develop` -> `main` that no session created (opened by a person or a
+bot) is served since 2026-12-06 by the repository's release rule (§18.2) - attributed to the fixed task and not held
+for Review 1; without a rule it is still not checked.
 
 **`.agent/ci.json`** is read at the head of the pull request (§18.1 step 3), unchanged by this section.
 
@@ -1598,9 +1639,13 @@ a session and is not checked (§18.2 assumes the fixed task opens it).
   (controller, 0750; the archives 0640, group-readable by the runner), `run/` (the socket directory: runner, group of
   the controller, 0750; not `/var/run`, which macOS empties at boot) and the textfile directory (`--textfile-dir`,
   default `<base>/metrics`, 0755).
-- **Configuration** (`--config`, controller, 0600): repositories (`--repository repo=,org=,wg=,task=,session=[,size=]`,
-  the fixed task of each, D-12), `task_url`, `poll_seconds`, `socket`, `spool`, `app.key_file` (`<base>/app.pem`).
-  An existing `client_id`, `app_id`, `slug`, `key_file` and every repository's `installation_id` stay.
+- **Configuration** (`--config`, controller, 0600): repositories (`--repository
+  repo=,org=,wg=,task=,session=[,size=][,release=<head>><base>]...`, the fixed task of each, D-12; `release=`
+  repeatable, the release rules of §18.2, e.g. `release=develop>main`, `repository_invalid` for a branch name or pair
+  that does not fit), `task_url`, `poll_seconds`, `socket`, `spool`, `app.key_file` (`<base>/app.pem`). An existing
+  `client_id`, `app_id`, `slug`, `key_file` and every repository's `installation_id` stay; `--repository` describes the
+  whole entry of its repository, so a later install with `--repository` and without `release=` drops the rule, and
+  one without `--repository` keeps the repositories and their rules.
 - **The runner's switch** `<runner home>/ci/area.json` (runner, 0640): `socket`, `gid`, `spool`; every other key, above
   all `merge_gate`, stays and is never written by install. The runner reads it at its next start.
 - **Program** (decided 2026-12-06, after the first installs on pool devices): install no longer assumes that the

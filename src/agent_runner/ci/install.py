@@ -30,8 +30,9 @@ Install, in this order:
    the runner's account, group the controller's, 0750; not under `/var/run`, which macOS empties at boot) and the
    textfile directory of the metrics (`--textfile-dir`, default `<base>/metrics`, controller, 0755).
 3. **Configuration** (`--config`, controller, 0600; `repos.py`): the repositories (`--repository
-   repo=<owner/name>,org=<uuid>,wg=<uuid>,task=<uuid>,session=<uuid>[,size=<size>]`, repeatable; the fixed task of each
-   repository, D-12), `task_url`, `poll_seconds`, `socket` (`<base>/run/ci.sock`), `spool` and `app.key_file`
+   repo=<owner/name>,org=<uuid>,wg=<uuid>,task=<uuid>,session=<uuid>[,size=<size>][,release=<head>><base>]...`,
+   repeatable; the fixed task of each repository, D-12; `release=` repeatable, the release rules of `repos.py`, e.g.
+   `release=develop>main`), `task_url`, `poll_seconds`, `socket` (`<base>/run/ci.sock`), `spool` and `app.key_file`
    (`<base>/app.pem`). An existing configuration keeps its `app` entries (`client_id`, `app_id`, `slug`, `key_file`) and
    the `installation_id` of every repository it names: install never overwrites what `agent-ci setup` wrote. Without
    `--repository` the existing repositories stay.
@@ -92,7 +93,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Protocol
 
-from agent_runner.ci.repos import SIZES, UUID, ConfigError, parse, repo_name
+from agent_runner.ci.repos import SIZES, UUID, ConfigError, parse, releases_of, repo_name
 from agent_runner.ci.setup import state_path
 from agent_runner.install.release import COMMIT_RE
 
@@ -403,7 +404,7 @@ class Options:
     """`--source <commit|path>`: build the controller's own program environment (module docstring step 5)."""
     python: Path | None = None
     program_dir: Path = PROGRAM_DIR
-    repositories: tuple[dict[str, str], ...] = ()
+    repositories: tuple[dict[str, Any], ...] = ()
     task_url: str | None = None
     poll_seconds: int | None = None
     account: str = ACCOUNT
@@ -416,17 +417,28 @@ class Options:
     record_dir: Path = RECORD_DIR
 
 
-def repository_option(text: str) -> dict[str, str]:
-    """`repo=<owner/name>,org=<uuid>,wg=<uuid>,task=<uuid>,session=<uuid>[,size=<size>]` as a configuration entry."""
+def repository_option(text: str) -> dict[str, Any]:
+    """`repo=<owner/name>,org=<uuid>,wg=<uuid>,task=<uuid>,session=<uuid>[,size=<size>][,release=<head>><base>]...`
+    as a configuration entry; `release=` may repeat (the release rules of `repos.py`, e.g. `release=develop>main`)."""
     pairs = [part.partition("=") for part in text.split(",")]
-    found = {key.strip(): value.strip() for key, sep, value in pairs if sep}
-    if len(found) != len(pairs) or not REQUIRED <= set(found) <= REPOSITORY_KEYS:
-        raise InstallFailed("repository_invalid", "repo=,org=,wg=,task=,session= are required, size= is optional")
+    rules = [value.strip() for key, sep, value in pairs if sep and key.strip() == "release"]
+    found = {key.strip(): value.strip() for key, sep, value in pairs if sep and key.strip() != "release"}
+    if len(found) + len(rules) != len(pairs) or not REQUIRED <= set(found) <= REPOSITORY_KEYS:
+        raise InstallFailed(
+            "repository_invalid", "repo=,org=,wg=,task=,session= are required, size= and release= are optional"
+        )
     if repo_name(found["repo"]) is None or found.get("size", "standard") not in SIZES:
         raise InstallFailed("repository_invalid", "repo or size")
     if not all(UUID.fullmatch(found[key]) for key in ("org", "wg", "task", "session")):
         raise InstallFailed("repository_invalid", "the IDs are UUIDv7")
-    entry = {
+    releases = [dict(zip(("head", "base"), rule.partition(">")[::2], strict=True)) for rule in rules]
+    try:
+        if any(rule.count(">") != 1 for rule in rules):
+            raise ConfigError("release")
+        releases_of(releases, "release")
+    except ConfigError:
+        raise InstallFailed("repository_invalid", "release=<head branch>><base branch>, each once") from None
+    entry: dict[str, Any] = {
         "repo": found["repo"],
         "org_id": found["org"],
         "wg_id": found["wg"],
@@ -434,6 +446,8 @@ def repository_option(text: str) -> dict[str, str]:
         "session_id": found["session"],
         "size": found.get("size", "standard"),
     }
+    if releases:
+        entry["releases"] = releases
     return entry
 
 

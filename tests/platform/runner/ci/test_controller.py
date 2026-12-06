@@ -35,7 +35,7 @@ from agent_runner.ci.github import GitHubUnavailable, Pull
 from agent_runner.ci.link import LinkDown, LinkRefused
 from agent_runner.ci.repos import Repository
 
-from .kit import FIXED_TASK, ORG, OTHER_OWNER, PR_OWNER, PR_TASK, REPO, SHA, config, write_config
+from .kit import FIXED, FIXED_TASK, ORG, OTHER_OWNER, PR_OWNER, PR_TASK, REPO, SHA, config, config_data, write_config
 
 NEW = "b" * 40
 DEFINITION = json.dumps(
@@ -244,6 +244,77 @@ def test_a_pull_request_a_person_opened_is_refused_once_under_the_fixed_task(tmp
     assert control.refused == {}
     assert control.metrics.refused == {"pull_request_not_from_agent": 2}
     assert "ci.head_refused number=9 reason=pull_request_not_from_agent" in logs
+
+
+def _release_controller(tmp_path: Path) -> tuple[Controller, FakeLink, FakeGitHub, list[float], list[str]]:
+    """A controller whose repository has the release rule `develop` -> `main` (spec 16 section 18.2)."""
+    repository = {**config_data()["repositories"][0], "releases": [{"head": "develop", "base": "main"}]}
+    return _controller(tmp_path, repositories=[repository])
+
+
+def test_the_release_pull_request_runs_under_the_fixed_task_without_review_hold(tmp_path: Path) -> None:
+    """Extension of D-12 (2026-12-06): the release pull request `develop` -> `main` from the repository itself is served
+    whoever opened it, attributed to the fixed task, never held for a Review 1 comment; a new head supersedes it."""
+    control, link, github, _clock, logs = _release_controller(tmp_path)
+    link.first = {SHA: False, NEW: False}  # no Review 1 comment anywhere: a release pull request does not need one
+    github.open = [Pull(9, SHA, "main", head_ref="develop", same_repository=True)]  # opened by a person
+    _tick(control)
+    assert link.ops("pull") == []  # no session created it, and none is looked for
+    assert [body["owner"] for body in link.ops("check")] == [FIXED.body(), FIXED.body()]
+    assert link.ops("review") == []
+    assert github.reviews == []
+    assert not any(description == HELD for _sha, _context, _state, description, _url in github.statuses)
+    assert _statuses(github, "agent/unit") == [("pending", "queued"), ("pending", "running")]
+    assert github.statuses[0][4] == f"https://agent.test/tasks/{FIXED_TASK}"
+    accepted = link.audits[0]
+    assert (accepted["task_id"], accepted["target_id"]) == (FIXED_TASK, f"pull:9:{SHA[:12]}")
+    assert accepted["detail"]["stage"] == "accepted"
+    assert (accepted["detail"]["basis"], accepted["detail"]["reason"]) == ("repository_task", "release_rule")
+    assert f"ci.head_accepted number=9 checks=2 task_id={FIXED_TASK} rule=release_rule" in logs
+    assert control.metrics.held == 0
+    # a new head supersedes the old one and is served by the rule again
+    github.open = [Pull(9, NEW, "main", head_ref="develop", same_repository=True)]
+    _tick(control)
+    assert (SHA, "agent/unit", "error", "superseded by a newer head", None) in github.statuses
+    assert control.heads[(REPO, 9)].sha == NEW
+    assert control.heads[(REPO, 9)].reviewed
+    ended = [audit for audit in link.audits if audit["detail"]["stage"] == "ended"]
+    assert [audit["detail"]["reason"] for audit in ended] == ["superseded", "superseded"]
+    assert {audit["detail"]["basis"] for audit in ended} == {"repository_task"}
+    assert {audit["task_id"] for audit in link.audits} == {FIXED_TASK}
+    assert [body["owner"] for body in link.ops("check")][2:] == [FIXED.body(), FIXED.body()]
+    assert link.ops("review") == []
+
+
+def test_a_fork_or_other_branches_follow_the_rules_without_the_release_rule(tmp_path: Path) -> None:
+    """The release rule names one pair of branches of the repository itself: a fork with the same branch names, another
+    pair of branches and an unreadable head branch follow D-12 (refused unless a session created them) and ADR-655
+    (held for Review 1)."""
+    control, link, github, _clock, logs = _release_controller(tmp_path)
+    link.first = {SHA: False}
+    github.open = [
+        Pull(10, SHA, "main", head_ref="develop", same_repository=False),  # a fork's `develop`
+        Pull(11, SHA, "main", head_ref="feature", same_repository=True),  # another branch, opened by a person
+        Pull(12, SHA, "develop", head_ref="main", same_repository=True),  # the pair the other way round
+        Pull(13, SHA, "main", head_ref=None, same_repository=True),  # no readable head branch
+        Pull(7, SHA, "main", head_ref="hotfix", same_repository=True),  # a session created it: held for Review 1
+    ]
+    _tick(control)
+    refused = sorted(number for (_repo, number) in control.refused)
+    assert refused == [10, 11, 12, 13]
+    assert {audit["detail"]["reason"] for audit in link.audits if audit["detail"]["stage"] == "refused"} == {
+        "pull_request_not_from_agent"
+    }
+    assert sorted(body["number"] for body in link.ops("pull")) == [7, 10, 11, 12, 13]
+    head = control.heads[(REPO, 7)]
+    assert head.attribution is not None
+    assert head.attribution.owner == PR_OWNER
+    assert not head.reviewed
+    assert ("pending", HELD) in _statuses(github, "agent/unit")
+    assert link.ops("check") == []
+    accepted = next(audit for audit in link.audits if audit["detail"]["stage"] == "accepted")
+    assert (accepted["detail"]["basis"], accepted["detail"]["reason"]) == ("pull_request", None)
+    assert not any("rule=" in line for line in logs)
 
 
 def test_a_young_pull_request_waits_for_the_link_of_its_creating_device(tmp_path: Path) -> None:

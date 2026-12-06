@@ -6,7 +6,9 @@ skew, `exp` 9 minutes ahead, `iss` the app's client ID) and `AppGitHub` exchange
 repository's installation (`POST /app/installations/{id}/access_tokens`), kept until 5 minutes before it expires. The
 JWT and the tokens are never written anywhere and never leave the controller.
 
-- `open_pulls`: `GET /repos/{repo}/pulls?state=open` -> `Pull(number, head_sha, base_ref, draft)`;
+- `open_pulls`: `GET /repos/{repo}/pulls?state=open` -> `Pull(number, head_sha, base_ref, draft, created_at, head_ref,
+  same_repository)`; `same_repository` compares GitHub's numeric repository IDs of head and base (a release rule
+  serves no fork, `repos.Repository.release`);
 - `definition`: `GET /repos/{repo}/contents/.agent/ci.json?ref=<sha>` -> the file's bytes, None when it is missing;
 - `archive`: `GET /repos/{repo}/tarball/<sha>` (one redirect to codeload, without the token) into a file of the spool
   (mode 0640), at most `ARCHIVE_MAX` bytes;
@@ -83,6 +85,10 @@ class Pull:
     draft: bool = False
     created_at: float | None = None
     """When the pull request was opened (Unix seconds), None when GitHub's answer has no readable time."""
+    head_ref: str | None = None
+    """The head branch, None when GitHub's answer has no readable one."""
+    same_repository: bool = False
+    """GitHub's repository ID of the head equals that of the base (no fork; a deleted fork's head has none)."""
 
 
 def _b64(data: bytes) -> str:
@@ -102,7 +108,7 @@ def app_jwt(client_id: str, key_pem: bytes, now: float) -> str:
 
 
 def _user_id(value: object) -> int | None:
-    """The numeric GitHub user ID of a `user` object, None when it has none (a boolean is no ID)."""
+    """The numeric GitHub ID of a `user` (or `repo`) object, None when it has none (a boolean is no ID)."""
     ident = value.get("id") if isinstance(value, dict) else None
     return ident if isinstance(ident, int) and not isinstance(ident, bool) else None
 
@@ -157,7 +163,22 @@ def _pull(item: object) -> Pull | None:
         or REF.fullmatch(ref) is None
     ):
         return None
-    return Pull(number, sha, ref, item.get("draft") is True, _time(item.get("created_at")))
+    head_ref = head.get("ref") if isinstance(head, dict) else None
+    return Pull(
+        number,
+        sha,
+        ref,
+        item.get("draft") is True,
+        _time(item.get("created_at")),
+        head_ref if isinstance(head_ref, str) and REF.fullmatch(head_ref) else None,
+        _same_repository(head, base),
+    )
+
+
+def _same_repository(head: object, base: object) -> bool:
+    """GitHub's numeric repository IDs of head and base are equal (never the names: a fork can have the same name)."""
+    ids = [_user_id(part.get("repo")) if isinstance(part, dict) else None for part in (head, base)]
+    return ids[0] is not None and ids[0] == ids[1]
 
 
 def _time(value: object) -> float | None:

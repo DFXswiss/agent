@@ -104,6 +104,12 @@ check's status is `pending` "waiting for the defect-free Review 1 comment of thi
 a new `Head` and needs its own answer. The holds of `workvm_exec` and `test.run` (section 3) still read the records of
 the session's own device.
 
+**Exception since 2026-12-06** (extension of D-12, owner's order, in translation: "I want CI to run there again"; spec
+16 section 18.2): the release pull request of a repository's release rule (for example `develop` -> `main` from the
+repository's own branch, equal repository IDs, never a fork) is not held. Its commits were each reviewed in their own
+pull request, so a Review 1 comment on the release pull request would review nothing new. Every other pull request -
+another pair of branches, or a fork with the same branch names - is held as above.
+
 ### 5. The session rules and the guide
 
 `images/harness/RULES.md` gets the section "The full test suite runs only after Review 1"; the guide

@@ -10,7 +10,11 @@ Every `poll_seconds` (`poll`), per repository of the configuration:
 2. **A new head** is attributed (`attribution.attribute`, the runner's records of this device, else the hub's link of
    a pull request another device's session created; spec 16 section 18.6): a pull request that no session of the
    platform created is refused - audited once per head (`ci.job` `refused` under the repository's fixed task, result
-   `denied`), counted, and nothing runs, no status is written.
+   `denied`), counted, and nothing runs, no status is written. First, though, a release rule of the repository
+   (`releases`, `attribution.release_attribution`; extension of D-12 of 2026-12-06): a pull request from the
+   repository's own branch (equal repository IDs, no fork) with exactly a rule's head and base branch is served
+   whoever opened it, attributed to the fixed task (audited `accepted` with basis `repository_task` and reason
+   `release_rule`; the log line `ci.head_accepted` ends with `rule=release_rule`), and is never held for Review 1.
 3. **Definition**: `.agent/ci.json` at the head (`definition.parse`). Without the file nothing runs. A file that does
    not fit gets the status `error` on the context `agent/ci` with the JSON pointer of the problem.
 4. **Archive**: the head's tarball into the spool (`<spool>/<random>.tar.gz`, `AppGitHub.archive`), deleted when every
@@ -27,7 +31,8 @@ Every `TICK_S` seconds (`advance`), for every check:
   that the A38 guard's own check counts as the first run on that head (`AppGitHub.first_review`, at most once per
   `poll_seconds`; spec 16 section 18.6). Until then its status says "waiting for the defect-free Review 1 comment of
   this head" and it stays queued (`agent_ci_checks_held_total`); a runner or GitHub that does not answer holds it as
-  well. A new head needs its own Review 1.
+  well. A new head needs its own Review 1. The head of a release rule's pull request is not held (step 2): its
+  commits were each reviewed in their own pull request.
 - **queued**: started only while a CI VM of its size would start now (`capacity`, the device's admission): the
   controller takes a check only for capacity it has (spec 16 section 6.6); otherwise it waits
   (`agent_ci_checks_deferred_total`). Started (`check`, with a key of repository, pull request, head and name, so a
@@ -69,7 +74,7 @@ from pathlib import Path
 from typing import Any, Protocol
 
 from agent_runner.ci.area import Owner
-from agent_runner.ci.attribution import Attribution, Pulls, Refusal, attribute
+from agent_runner.ci.attribution import RELEASE_RULE, Attribution, Pulls, Refusal, attribute, release_attribution
 from agent_runner.ci.bounds import LINK_WAIT_S
 from agent_runner.ci.definition import PATH, Check, DefinitionError, parse
 from agent_runner.ci.github import GitHubUnavailable, Pull
@@ -298,11 +303,12 @@ class Controller:
         size: str | None = None,
         duration_ms: int | None = None,
         workvm_id: str | None = None,
+        basis: str = "pull_request",
     ) -> bool:
         detail = {
             "stage": stage,
             "event": EVENT,
-            "basis": None if stage == "refused" else "pull_request",
+            "basis": None if stage == "refused" else basis,
             "reason": reason,
             "result": state,
             "size": size,
@@ -382,6 +388,10 @@ class Controller:
             del self.heads[key]
         if self.refused.get(key) == pull.head_sha:
             return
+        release = release_attribution(repository, pull.number, pull.head_ref, pull.base_ref, pull.same_repository)
+        if release is not None:
+            await self._accept(repository, pull, release)
+            return
         try:
             decision = await attribute(repository.repo, pull.number, self.config, self.pulls)
         except (LinkDown, LinkRefused) as error:
@@ -421,7 +431,8 @@ class Controller:
             self.metrics.github["definition"] += 1
             self.log(f"ci.github_failed call=definition error={error.kind}")
             return
-        head = Head(repository, pull.number, pull.head_sha, attribution)
+        # a release rule's head is not held for a Review 1 comment (`attribution.release_attribution`)
+        head = Head(repository, pull.number, pull.head_sha, attribution, reviewed=attribution.release)
         if raw is None:
             self.heads[(repository.key, pull.number)] = head  # nothing to check
             self.log(f"ci.head_without_checks number={pull.number}")
@@ -447,8 +458,17 @@ class Controller:
         head.runs = [Run(check, now, want=("pending", "queued")) for check in checks]
         self.heads[(repository.key, pull.number)] = head
         self.metrics.accepted += 1
-        self.log(f"ci.head_accepted number={pull.number} checks={len(checks)} task_id={attribution.owner.task_id}")
-        await self._audit(attribution.owner.task_id, target_of(pull.number, pull.head_sha), "accepted")
+        rule = f" rule={RELEASE_RULE}" if attribution.release else ""
+        self.log(
+            f"ci.head_accepted number={pull.number} checks={len(checks)} task_id={attribution.owner.task_id}{rule}"
+        )
+        await self._audit(
+            attribution.owner.task_id,
+            target_of(pull.number, pull.head_sha),
+            "accepted",
+            basis=attribution.basis,
+            reason=RELEASE_RULE if attribution.release else None,
+        )
         await self._post(head)
 
     # -- checks ----------------------------------------------------------------------------------------------------
@@ -578,6 +598,7 @@ class Controller:
             size=run.check.size,
             duration_ms=duration_ms,
             workvm_id=workvm_id,
+            basis=head.attribution.basis,
         )
 
     async def _post(self, head: Head) -> None:

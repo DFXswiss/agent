@@ -73,6 +73,28 @@ before anything changes; to change an account, uninstall first (step 8), then in
 another runner home as `runner_home_changed`, with another program directory as `program_dir_changed`; to move one,
 uninstall first, then install.
 
+### Release rule (CI of the release pull request)
+
+A release pull request `develop` → `main` that a person opened on GitHub is not checked by default (it was created by
+no session: `pull_request_not_from_agent`). To have its checks run, give the repository a release rule in its
+`--repository` option (spec 16 §18.2):
+
+```sh
+sudo <program> --config /var/agent-ci/config.json install \
+  --repository 'repo=<owner>/<name>,org=<org id>,wg=<workgroup id>,task=<fixed task id>,session=<its main session id>,size=standard,release=develop>main'
+```
+
+`release=<head>><base>` may repeat (for example `release=develop>main,release=hotfix>main`); a branch name or pair that
+does not fit is refused as `repository_invalid`. `--repository` is the repository's whole entry: a later install with
+`--repository` repeats `release=...` to keep the rule (without `--repository` the repositories and their rules stay).
+The controller reads its configuration at its start, so restart it afterwards (`install --start`, step 6).
+
+From then on a pull request from the repository's own `develop` (never a fork, whatever its branch is called) into
+`main` is checked whoever opened it, under the fixed task, and its checks are not held for a Review 1 comment. The log
+shows `ci.head_accepted number=<n> checks=<k> task_id=<fixed task id> rule=release_rule`, the audit an `accepted`
+row with basis `repository_task` and reason `release_rule`. Whoever can push to `develop` decides what runs in the CI
+VM; the VM holds no secret and the statuses are informational (security review in spec 16 §18.2).
+
 ## 3. Create the app (controller account)
 
 ```sh
@@ -166,7 +188,8 @@ account owns.
   another device, `runner.ci check_started`, `runner.ci vm_ready` and `runner.ci check_ended`.
 - The audit of the workgroup on agent.dfx.swiss shows `ci.job` rows under the pull request's task with the target
   `pull:<n>:<head 12>`: `accepted`, then one `ended` per check (`pull:<n>:<head 12>:<name>`); a pull request no session
-  created gives one `refused` row under the fixed task (`pull_request_not_from_agent`). A lookup of another device's
+  created gives one `refused` row under the fixed task (`pull_request_not_from_agent`), unless a release rule serves it
+  (an `accepted` row under the fixed task with reason `release_rule`). A lookup of another device's
   pull request leaves a read row `read.device.pr_link` of this device.
 - On GitHub the head commit carries the statuses `agent/<name>` (and `agent/ci` for a definition that does not fit),
   each linked to the task.
