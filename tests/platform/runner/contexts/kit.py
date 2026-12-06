@@ -167,7 +167,8 @@ class HubContexts:
         self.links.append(body)
         key = (body["epoch"], body["tag"])
         replayed = key in self.stored
-        if not (replayed and self.before_ci_02):  # since CI-02 the registering session replaces the body
+        same = replayed and self.stored[key]["session_id"] == body["session_id"]
+        if not replayed or (same and not self.before_ci_02):  # since CI-02 the registering session replaces the body
             self.stored[key] = dict(body)
         return 200, {"replayed": replayed}
 

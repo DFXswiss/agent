@@ -324,6 +324,42 @@ def test_an_adopted_registration_is_done_only_once_the_hub_keeps_it_adopted(rig:
     run(rig, body)
 
 
+def test_an_adopted_registration_of_a_link_another_session_holds_is_settled(rig: Rig) -> None:
+    """Session A of the task created the pull request (its link is sealed as created); session B of the same task
+    adopts it later. The hub keeps A's body (only the registering session reseals), so B's registration is done with
+    the epoch and tag at once - not retried - and A's body stays."""
+
+    async def body(env: Any) -> None:
+        ck = await ckit(env)
+        wk = scope_key("wg", WG, 1)
+        tag = crypto.pr_link_tag(crypto.pr_link_key(wk), "owner/repo", 7)
+        creator = session_id(2)
+        created = crypto.seal_pr_link(
+            crypto.pr_link_body_key(wk),
+            wg_id=WG,
+            epoch=1,
+            tag=tag,
+            task_id=TASK,
+            origin=f"device:{creator}",
+            repo="Owner/Repo",
+            number=7,
+        )
+        ck.store.stored[(1, tag)] = {"session_id": creator, "epoch": 1, "tag": tag, "sealed": created}
+        op_id = await succeeded_pull(env, existing=True)  # session 1 adopts it
+        assert await prlinks.round(ck.contexts) == 1
+        assert ck.store.stored[(1, tag)] == {"session_id": creator, "epoch": 1, "tag": tag, "sealed": created}
+        assert any(f"pr_link_registered operation_id={op_id}" in line for line in ck.lines)
+        assert not any("adopted_unconfirmed" in line for line in ck.lines)
+        async with env.pool.connection() as conn:
+            cur = await conn.execute(
+                "SELECT state, epoch, tag FROM runner.context_pr_link WHERE operation_id = %s", (op_id,)
+            )
+            assert await cur.fetchone() == ("done", 1, tag)
+        assert await prlinks.round(ck.contexts) == 0
+
+    run(rig, body)
+
+
 def test_an_older_hub_gets_the_registration_without_the_sealed_body(rig: Rig) -> None:
     async def body(env: Any) -> None:
         ck = await ckit(env)

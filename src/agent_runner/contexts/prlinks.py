@@ -8,10 +8,11 @@ task and the origin `device:<session_id>` (04-crypto.md section 4.11a). Reposito
 in clear. A pull request the operation found open already (`result.existing`, adopted instead of created) is sealed
 with `adopted` true: the task still learns its link, but no reader takes the session for its creator (CI-02). Such a
 registration is `done` only once the hub's device read (`GET /v1/device/pr-links/{wg}/{epoch}/{tag}`) answers the body
-sealed as adopted; a hub from before CI-02 has no such route and keeps an older body on a replay, so the registration
-stays due with backoff (`adopted_unconfirmed`) until the hub is updated. An
-older hub refuses the unknown field (`request_invalid` whose pointers name `/sealed`); the registration is then sent
-once more without it, so the link exists ("details unavailable") instead of failing.
+sealed as adopted, or a link another session of the task (or a person) holds - the task has the link, and that body
+is not this session's to seal; a hub from before CI-02 has no such route and keeps an older body on a replay, so the
+registration stays due with backoff (`adopted_unconfirmed`) until the hub is updated. An older hub refuses the
+unknown field (`request_invalid` whose pointers name `/sealed`); the registration is then sent once more without it,
+so the link exists ("details unavailable") instead of failing.
 
 The operations are read from `runner.operation` (`store.pr_link_work`), not from the single `op_finished` notifier of
 RUN-14 (which pings sessions and is only called for answers that came after the MCP call returned `pending`): every
@@ -76,12 +77,16 @@ async def register(env: ContextEnv, pull: PullRequest) -> str:
 
 
 async def _stored_adopted(env: ContextEnv, pull: PullRequest, epoch: int, tag: str, workgroup_key: bytes) -> bool:
-    """Whether the hub keeps the link sealed as adopted (`GET /v1/device/pr-links/{wg}/{epoch}/{tag}`, CI-02): a hub
-    from before CI-02 has no such route (404) and keeps an older body on a replay, so the registration stays due."""
+    """Whether the hub's link is settled for an adopted pull request (`GET /v1/device/pr-links/{wg}/{epoch}/{tag}`,
+    CI-02): a link another session of the task (or a person) holds is settled - the task has the link and the body is
+    not this session's to seal; a link of this session is settled once its body opens as adopted. A hub from before
+    CI-02 has no such route (404) and keeps an older body on a replay, so the registration stays due."""
     try:
         row = await env.hub.request("GET", f"{TARGET}/{pull.wg_id}/{epoch}/{tag}")
     except (HubRefusal, HubTransportError):
         return False
+    if row.get("session_id") != pull.session_id:
+        return True
     try:
         _repo, _number, adopted = crypto.open_pr_link_body(
             crypto.pr_link_body_key(workgroup_key),
