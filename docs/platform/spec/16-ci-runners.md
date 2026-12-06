@@ -1433,7 +1433,8 @@ of `agent-runner` behind the local socket. No GitHub Actions, no GitHub runner, 
    aggregate does not know counts as not passed); `error` "superseded by a newer head" when a new head supersedes it
    while a check was open; a superseded head whose checks had all ended gets its final aggregate when GitHub had not
    taken it yet. The last word of a superseded head is posted again every tick until GitHub takes it (dropped when
-   that head comes back and is checked anew), so it never stays `pending`. Its link is the task's. A check may not be named `ci` (`definition.RESERVED`). The
+   that head comes back and is checked anew, when GitHub refuses it for good - `not_found`, `unprocessable`, `gone` -,
+   after 1 h, and the oldest beyond 200 waiting), so it does not stay `pending`. Its link is the task's. A check may not be named `ci` (`definition.RESERVED`). The
    repository's setting `statuses` of the controller's configuration (`repos.py`) chooses `checks` (per check only),
    `both` (default: the aggregate and per check, so a branch rule that requires `agent/<name>` keeps working) or
    `aggregate` (only `agent/ci`); the runbook ci-controller.md §9 names the switch.

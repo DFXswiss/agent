@@ -59,8 +59,10 @@ statuses per check above on `agent/<name>` (`checks`), the aggregate of all chec
 Review 1, is queued or runs, `failure`/`error` as soon as one check ended other than `passed` (naming it), `success`
 only when every check passed, and `error` "superseded by a newer head" when its head is superseded while a check was
 open (a superseded head whose checks had ended gets its final aggregate if GitHub had not taken it). That last word of
-a superseded head is posted again every tick until GitHub takes it (`leftovers`), so it never stays `pending`. Its
-link is the task's, as for every status.
+a superseded head is posted again every tick until GitHub takes it (`leftovers`), so it does not stay `pending`: at
+most `LEFTOVER_KEEP_S` (1 h) and `LEFTOVER_MAX` (200) of them, and one GitHub refuses for good (`PERMANENT`: the
+commit is gone) is dropped (`ci.leftover_dropped reason=<expired|full|kind>`). Its link is the task's, as for every
+status.
 
 A status that GitHub did not take is posted again on the next tick (the migration status on the next poll). The app
 writes only statuses on the commit of a head and the release pull requests of step 6.
@@ -212,6 +214,14 @@ class Head:
         return aggregate.aggregate([(run.check.name, run.state) for run in self.runs], held=not self.reviewed)
 
 
+LEFTOVER_KEEP_S = 3600.0
+"""How long the last aggregate of a superseded head is posted again at most (`Controller._flush`)."""
+LEFTOVER_MAX = 200
+"""At most this many leftovers wait; a new one drops the oldest."""
+PERMANENT = frozenset({"not_found", "unprocessable", "gone"})
+"""Refusals of GitHub that a later post does not change (the commit is gone or the status is refused for good)."""
+
+
 @dataclass(frozen=True)
 class Leftover:
     """A status of a head the controller no longer follows that GitHub has not taken yet (`Controller._flush`)."""
@@ -222,6 +232,8 @@ class Leftover:
     state: str
     description: str
     link: str | None
+    since: float
+    """When the head was superseded (the controller's clock)."""
 
 
 @dataclass
@@ -498,8 +510,11 @@ class Controller:
             # the last aggregate GitHub took may still be pending (its final post was refused): post the head's
             # last word, again on later ticks until GitHub takes it (`_flush`)
             link = None if head.attribution is None else self.config.link(head.attribution.owner.task_id)
-            self.leftovers.append(Leftover(repository, head.sha, aggregate.CONTEXT, *last, link))
-            await self._flush()
+            item = Leftover(repository, head.sha, aggregate.CONTEXT, *last, link, self.clock())
+            self.leftovers.append(item)
+            if len(self.leftovers) > LEFTOVER_MAX:
+                self._drop(self.leftovers[0], "full")
+            await self._flush(item)
         self._drop_archive(head)
         self.log(f"ci.head_ended number={head.number} reason={reason}")
 
@@ -749,9 +764,18 @@ class Controller:
             if summary != head.summary_posted and await self._status(head, aggregate.CONTEXT, *summary, link):
                 head.summary_posted = summary
 
-    async def _flush(self) -> None:
-        """Post the leftovers (`Leftover`) again; each stays until GitHub takes it."""
-        for item in list(self.leftovers):
+    def _drop(self, item: Leftover, reason: str) -> None:
+        self.leftovers.remove(item)
+        self.log(f"ci.leftover_dropped reason={reason}")
+
+    async def _flush(self, only: Leftover | None = None) -> None:
+        """Post the leftovers (`Leftover`), or `only` that one, again; each stays until GitHub takes it, refuses it for
+        good (`PERMANENT`) or `LEFTOVER_KEEP_S` passed."""
+        now = self.clock()
+        for item in list(self.leftovers) if only is None else [only]:
+            if now - item.since >= LEFTOVER_KEEP_S:
+                self._drop(item, "expired")
+                continue
             try:
                 await self.github.status(
                     item.repository,
@@ -764,6 +788,8 @@ class Controller:
             except GitHubUnavailable as error:
                 self.metrics.github["status"] += 1
                 self.log(f"ci.github_failed call=status error={error.kind}")
+                if error.kind in PERMANENT:
+                    self._drop(item, error.kind)
                 continue
             self.leftovers.remove(item)
 

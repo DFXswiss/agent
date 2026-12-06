@@ -20,8 +20,11 @@ from agent_runner.ci.bounds import LINK_WAIT_S
 from agent_runner.ci.controller import (
     ARCHIVE_KEEP_S,
     HELD,
+    LEFTOVER_KEEP_S,
+    LEFTOVER_MAX,
     Controller,
     Head,
+    Leftover,
     Metrics,
     Run,
     describe,
@@ -660,7 +663,7 @@ def test_a_head_that_comes_back_drops_the_last_word_of_its_earlier_turn(tmp_path
     asyncio.run(control.poll())
     assert [item.sha for item in control.leftovers] == [SHA]
     github.open = [Pull(7, SHA, "develop")]  # back to the first head before GitHub took its superseded status
-    github.fail["status"] = ["server_error"] * 3  # both leftovers and the first head's new aggregate are refused
+    github.fail["status"] = ["server_error"] * 2  # the new leftover and the first head's new aggregate are refused
     asyncio.run(control.poll())
     assert [item.sha for item in control.leftovers] == [NEW]
     _tick(control, poll=False)
@@ -668,6 +671,42 @@ def test_a_head_that_comes_back_drops_the_last_word_of_its_earlier_turn(tmp_path
     assert (SHA, "agent/ci", "error", "superseded by a newer head", f"https://agent.test/tasks/{PR_TASK}") not in (
         github.statuses
     )
+
+
+def test_the_leftovers_are_bounded(tmp_path: Path) -> None:
+    """A leftover GitHub refuses for good, one older than `LEFTOVER_KEEP_S` and the oldest beyond `LEFTOVER_MAX` are
+    dropped; a passing refusal keeps it; a newly superseded head posts only its own leftover at once."""
+    control, _link, github, _clock, logs = _mode_controller(tmp_path, "aggregate")
+    repository = control.config.repositories[0]
+    gone = Leftover(repository, SHA, "agent/ci", "error", "superseded by a newer head", None, 100.0)
+    old = Leftover(repository, NEW, "agent/ci", "error", "superseded by a newer head", None, 100.0 - LEFTOVER_KEEP_S)
+    control.leftovers = [gone, old]
+    github.fail["status"] = ["not_found"]
+    asyncio.run(control._flush())
+    assert control.leftovers == []
+    assert github.statuses == []
+    assert "ci.leftover_dropped reason=not_found" in logs
+    assert "ci.leftover_dropped reason=expired" in logs
+    control.leftovers = [gone]
+    github.fail["status"] = ["server_error"]
+    asyncio.run(control._flush())
+    assert control.leftovers == [gone]  # a passing refusal: posted again on the next tick
+    other = "c" * 40
+    waiting = [
+        Leftover(repository, other, "agent/ci", "error", f"waiting {index}", None, 100.0)
+        for index in range(LEFTOVER_MAX)
+    ]
+    control.leftovers = []
+    _tick(control)
+    control.leftovers = list(waiting)
+    github.open = [Pull(7, NEW, "develop")]
+    asyncio.run(control.poll())
+    assert "ci.leftover_dropped reason=full" in logs
+    assert control.leftovers == waiting[1:]  # the oldest went; the new one was taken at once
+    assert (SHA, "agent/ci", "error", "superseded by a newer head", f"https://agent.test/tasks/{PR_TASK}") in (
+        github.statuses
+    )
+    assert not [status for status in github.statuses if status[0] == other]  # the others wait for the next tick
 
 
 def test_an_aggregate_github_did_not_take_is_posted_again(tmp_path: Path) -> None:
