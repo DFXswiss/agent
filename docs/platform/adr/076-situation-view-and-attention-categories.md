@@ -1,6 +1,7 @@
 # ADR-076: The situation view – every task in one attention category the hub derives from metadata
 
 Status: Accepted (2026-11-24)
+Changed 2026-12-02 by [ADR-484](484-cloud-task-window.md): the local session of E-47 is removed, and with it the attention rule for a local main session (rule 4).
 
 - [KONZEPT](../KONZEPT.md): [§6](../KONZEPT.md#k-6), [§12](../KONZEPT.md#k-12), [Idee 31](../KONZEPT.md#k-idee-31), [Idee 32](../KONZEPT.md#k-idee-32)
 - Deviates from DESIGN.md: no
@@ -75,9 +76,9 @@ session created after the end of its previous turn and decided after the last hu
    `needs_decision/device_missing`; `device_offline`, `placement_offline` → `blocked/device_unreachable`;
    `credit_exhausted` → `needs_decision/credit_empty`; `capacity_exhausted`, `wg_vm_limit`, `placement_full`,
    `keys_pending` (a key of an organization device is still on its way) → `working/queued`; without a known reason:
-   no active device assigned to the workgroup → `needs_decision/device_missing`, otherwise `working/queued`. Before
-   all of these: a local main session (ADR-308 second revision; it runs on its starter's own computer, which is no
-   device) → `working/starting`.
+   no active device assigned to the workgroup → `needs_decision/device_missing`, otherwise `working/queued`. (The
+   rule for a local main session of ADR-308, `working/starting` before all of these, is gone with the local session,
+   [ADR-484](484-cloud-task-window.md).)
 5. Task `starting` → `working/starting`. Task `working` → an operation of the task `accepted` or `executing` →
    `working/operation`; no session of depth 0 `working` but a subagent `working` → `working/subagents`; else
    `working/working`.

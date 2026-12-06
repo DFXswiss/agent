@@ -7,7 +7,8 @@
   whose clock the browser shares), from the sample with the shortest round trip, read at its end (`date` runs after
   the connection and the process start); its error is the way back, below `rtt_ms` (SCN-08).
 - `POST /sessions/{session}/type` (`{"text": "…", "enter": true}`): types `text` straight into the session's tmux pane
-  (`send-keys -l`), then `Enter`: the "typed into the pane" input that the prompt-origin hook must refuse (E2E-35).
+  (`send-keys -l`), then `Enter`: the "typed into the pane" input, which the prompt-origin hook accepts as a turn
+  without author since KONZEPT E-52 (E2E-35).
   Answers `{vm}`.
 - `POST /sessions/{session}/os-read` (`{"path": "…"}`): reads `path` with the session user's identity, once inside
   the mount namespace of the session's unit (what the sandbox sees) and once in the VM's root namespace (UID and

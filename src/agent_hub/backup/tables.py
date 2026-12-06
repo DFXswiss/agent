@@ -144,6 +144,8 @@ RULES: tuple[TableRule, ...] = (
     TableRule("github_default", "(scope = 'org' AND scope_id = %(org)s) OR (scope = 'wg' AND scope_id = ANY(%(wgs)s))"),
     # the workgroups the org's company records are enabled for (ADR-113)
     TableRule("github_enablement", "wg_id = ANY(%(wgs)s)"),
+    # the App ID and slug of the org's company records that hold a GitHub App (ADR-681)
+    TableRule("github_app", "identity_id IN (SELECT id FROM hub.credential WHERE owner_id = %(org)s)"),
     # the own rights profiles of the org and its workgroups (ADR-094)
     TableRule("agent_profile", "org_id = %(org)s"),
     TableRule("credential_notice", "owner_id = ANY(%(users)s) OR owner_id = %(org)s"),
@@ -172,6 +174,7 @@ RULES: tuple[TableRule, ...] = (
     # the tokens per person on each subscription of the org's users (ADR-103)
     TableRule("subscription_usage", "owner_id = ANY(%(users)s)"),
     TableRule("mailbox_use", "owner_id = ANY(%(users)s)"),  # KOR-74, ADR-099 section 3
+    TableRule("personal_rules_use", "owner_id = ANY(%(users)s)"),  # ADR-478 section 3
     # the browsers of the org's users that get push notifications (ADR-456)
     TableRule("push_subscription", USER_ROWS),
     # model access with fallback (KOR-50, ADR-081): the limit of an owner, the snapshots and issuers of the devices,

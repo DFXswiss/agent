@@ -10,6 +10,7 @@ from pathlib import Path
 
 from .coordinator_common import CoordinatorError, Runner, redact
 from .runtime import Completed
+from . import object_ids
 
 
 _CONFLICT_MARKER = re.compile(r"^(?:<{7,}|={7,}|>{7,}|\|{7,})(?=\s|$)")
@@ -320,7 +321,7 @@ def checkout_head(runner: Runner, worktree: str, *, branch: str) -> None:
 def rev_parse(runner: Runner, worktree: str, ref: str) -> str:
     completed = require_ok(runner, worktree, "rev-parse", "rev-parse", ref)
     value = (completed.stdout or "").strip().lower()
-    if not re.fullmatch(r"[0-9a-f]{40}", value):
+    if not object_ids.FULL_RE.fullmatch(value):
         raise CoordinatorError(f"cannot read {ref}")
     return value
 
@@ -563,7 +564,7 @@ def range_commits(runner: Runner, worktree: str, *, base: str) -> list[str]:
         f"origin/{base}..HEAD",
     )
     shas = [line.strip().lower() for line in _output_lines(completed.stdout or "") if line.strip()]
-    if any(not re.fullmatch(r"[0-9a-f]{40}", sha) for sha in shas):
+    if any(not object_ids.FULL_RE.fullmatch(sha) for sha in shas):
         raise CoordinatorError("cannot read replayed commit list")
     return shas
 
@@ -631,8 +632,8 @@ def push_with_lease(
         or ref in {"develop", "main", "master"}
     ):
         raise CoordinatorError(f"refusing push to protected or invalid head ref {ref}")
-    if re.fullmatch(r"[0-9a-fA-F]{40}", verified_sha) is None:
-        raise CoordinatorError("verified sha must be 40 hexadecimal characters")
+    if object_ids.FULL_ANY_CASE_RE.fullmatch(verified_sha) is None:
+        raise CoordinatorError("verified sha must be 40 or 64 hexadecimal characters")
     return runner(_transfer_argv(
         worktree,
         "push",

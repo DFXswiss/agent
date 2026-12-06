@@ -36,7 +36,8 @@ CATEGORIES: dict[str, str] = {
     "the task, session and operation metadata (ADR-076)",
     "audit": "Audit and read-log rows (actor, action, target IDs, result)",
     "credentials": "Credential metadata (owner, owner kind user/org, kind, version, epoch, times, primary mark); "
-    "default GitHub identities (record ID) of organizations and workgroups; the use mirror of a shared Claude "
+    "default GitHub identities (record ID) of organizations and workgroups; the App ID and slug of a company record "
+    "that holds a GitHub App (ADR-681); the use mirror of a shared Claude "
     "subscription (organizations, operator pool; ADR-090)",
     "settings": "User settings (model access preference, model choice, locale, fallback of the model access)",
     "community": "Community metadata (14-community.md section 2.3, ADR-069): message IDs, authors, sequence numbers, "
@@ -146,6 +147,7 @@ agent_profile: profiles | scope:code scope_id:uuid org_id:uuid name:code operati
   updated_at:time
 github_default: credentials | scope:code scope_id:uuid identity_id:uuid set_by:uuid set_at:time
 github_enablement: credentials | identity_id:uuid wg_id:uuid set_by:uuid set_at:time
+github_app: credentials | identity_id:uuid app_id:number slug:code set_by:uuid set_at:time
 hosted_orchestrator: agents | user_id:uuid task_id:uuid created_at:time
 identity_bundle: ciphertext | user_id:uuid@ids slot:code@auth ct:bytes updated_at:time@auth
 invite: logs | id:code scope:code kind:code org_id:uuid log_seq:number created_by:uuid created_at:time
@@ -215,6 +217,7 @@ subscription_account: credentials | credential_id:uuid owner_id:uuid account_ref
 subscription_need: metrics | credential_id:uuid owner_id:uuid cause:code blocker:code since:time fetched_at:time
   device_id:uuid
 mailbox_use: credentials | credential_id:uuid owner_id:uuid wgs:json set_at:time
+personal_rules_use: credentials | credential_id:uuid owner_id:uuid wg_id:uuid set_at:time
 quota_unreadable: metrics | owner_id:uuid since:time device_id:uuid
 quota_limit: metrics | owner_id:uuid at:time until:time readable:flag device_id:uuid fetched_at:time
 operator_quota: metrics | device_id:uuid at:time snapshot:json received_at:time

@@ -134,6 +134,9 @@ def test_a_write_release_lets_a_person_prompt_and_write_the_whiteboard(desk: Des
     assert board.status_code == 200, board.text
     settings = scene.post(person, scene.wg_event(person, "settings.workgroup"))
     assert settings.json()["error"] == "kind_not_allowed"
+    # a support release changes no level of rules (ADR-478 section 1)
+    rules = scene.post(person, scene.wg_event(person, "rules.workgroup", task="", session="", ref=""))
+    assert rules.json()["error"] == "kind_not_allowed"
     created = desk.create(person)
     assert created.status_code == 403, created.text
 

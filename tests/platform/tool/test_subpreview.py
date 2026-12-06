@@ -41,7 +41,8 @@ def foreseen(tool: Tool, *options: str) -> Json:
     """The preview of `subscriptions history --preview`."""
     code, found = tool.run("subscriptions", "history", "--preview", *options)
     assert code == 0, found
-    return found["preview"]
+    preview: Json = found["preview"]
+    return preview
 
 
 def lines(found: Json, category: str = "workspace") -> tuple[dict[str, Any], dict[int, str | None]]:
@@ -192,11 +193,12 @@ def test_an_exhausted_subscription_without_a_counted_window_stays_at_zero() -> N
 def test_a_category_without_a_figure_has_points_but_no_milestones(tool: Tool, hub: HubFake, account: User) -> None:
     primary, team, _look = seed(hub, account)
     # unreadable: counted in no total, now or later; a record without a sample and a malformed item count nowhere
+    noise: Any = "noise"
     state_of(hub).history = answer(
         [
             {"id": primary, "samples": [sample(at(1), win("five_hour", 5, at(60)), unreadable=True)]},
             {"id": team, "samples": []},
-            "noise",
+            noise,
         ]
     )
     shown, marks = lines(foreseen(tool))

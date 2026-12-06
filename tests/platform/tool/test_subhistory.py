@@ -114,7 +114,8 @@ def test_the_course_is_the_mean_of_the_figures_per_step(tool: Tool, hub: HubFake
     )
     code, found = tool.run("subscriptions", "history")
     assert code == 0, found
-    assert state_of(hub).history_queries[-1] == {"since": text(SINCE), "until": text(at(10)), "step": "300"}
+    span = {"since": text(SINCE), "until": text(at(10)), "step": "300"}
+    assert state_of(hub).history_queries[-1] == {**span, "cursor": "start"}
     assert (found["range"], found["since"], found["until"], found["step"], found["fable"]) == (
         "24h",
         text(SINCE),
@@ -204,6 +205,21 @@ def test_a_release_that_passed_and_the_step_that_holds_now(tool: Tool, hub: HubF
     assert (week["11:30"], week["12:00"]) == (pytest.approx(75.0), pytest.approx(75.0))
 
 
+def test_a_subscription_that_does_not_verify_counts_in_no_total(tool: Tool, hub: HubFake, account: User) -> None:
+    """ADR-082 section 9.14, ADR-091 section 1: whatever the hub measured of a record that does not verify - as in the
+    incident of 2026-12-02, 90 % free and usable in the hub's mirror - it counts in no total, as on the page's chart."""
+    primary, _team, _look = seed(hub, account)
+    stale = add(hub, account.id, sealed(hub, account, body(name="Old", use={"pool": True, "orgs": []}), epoch=7))
+    later = at(300)
+    state_of(hub).history = answer(
+        [
+            {"id": primary, "samples": [sample(at(1), win("five_hour", 80, later))]},
+            {"id": stale, "samples": [sample(at(1), win("five_hour", 10, later))]},
+        ]
+    )
+    assert points(tool.run("subscriptions", "history")[1])["12:00"] == pytest.approx(20.0)
+
+
 def test_token_files_count_for_the_operator_of_a_granted_organization(tool: Tool, hub: HubFake, account: User) -> None:
     _primary, team, _look = seed(hub, account)
     # a record that does not open (another epoch): no name, so no token file is matched to it
@@ -273,6 +289,53 @@ def test_a_token_file_counts_with_its_entry_after_a_later_reset(tool: Tool, hub:
             [], [{"org_id": ORG, "subscriptions": [{"label": "seat-a", "samples": [{**sample, "later": broken}]}]}]
         )
         assert tool.run("subscriptions", "history")[1]["reason"] == "response_invalid", broken
+
+
+def test_the_history_is_read_in_pages_and_whole_from_a_hub_from_before(
+    tool: Tool, hub: HubFake, account: User, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """2026-12-04: a user with up to 200 subscriptions - one answer would exceed what the signed client accepts, so the
+    history is read page by page (`cursor`): every page's records count, the token files of the first page. A hub from
+    before (no `cursor`: `request_invalid`) is read in one answer; cursors that do not grow, or more pages than
+    `MAX_PAGES`, are `response_invalid`; another refusal stays the refusal."""
+    primary, team, look = seed(hub, account)
+    later = at(300)
+    state_of(hub).history = answer(
+        [
+            {"id": primary, "samples": [sample(at(1), win("five_hour", 40, later))]},
+            {"id": team, "samples": [sample(at(1), win("five_hour", 80, later))]},
+            {"id": look, "samples": [sample(at(1), win("five_hour", 0, later))]},
+        ]
+    )
+    whole = points(tool.run("subscriptions", "history")[1])
+    state = state_of(hub)
+    state.history_page = 1
+    reads = len(state.history_queries)
+    paged = tool.run("subscriptions", "history")[1]
+    ids = sorted([primary, team, look])
+    assert [query["cursor"] for query in state.history_queries[reads:]] == ["start", *ids[:2]]
+    assert points(paged) == whole
+    assert points(paged)["12:00"] == pytest.approx(40.0)  # the primary record 60 %, "Team" 20 %
+    assert points(paged, "view")["12:00"] == pytest.approx(100.0)
+    # a hub from before: one answer without `cursor`
+    state.history_legacy = True
+    reads = len(state.history_queries)
+    assert points(tool.run("subscriptions", "history")[1]) == whole
+    assert ["cursor" in query for query in state.history_queries[reads:]] == [True, False]
+    state.history = {"operator": []}
+    assert tool.run("subscriptions", "history")[1]["reason"] == "response_invalid"
+    state.history_legacy = False
+    state.history = answer([{"id": team, "samples": []}, {"id": look, "samples": []}])
+    # cursors that do not grow, a cursor that is no text, more pages than the bound
+    for cursor in (ids[0], 7):
+        state.history_next = cursor
+        assert tool.run("subscriptions", "history")[1]["reason"] == "response_invalid", cursor
+    state.history_next = None
+    monkeypatch.setattr(subhistory, "MAX_PAGES", 1)
+    assert tool.run("subscriptions", "history")[1]["reason"] == "response_invalid"
+    state.history_refused = "forbidden"
+    refused = tool.run("subscriptions", "history")[1]
+    assert (refused["error"], refused["hub_error"]) == ("hub_refused", "forbidden")
 
 
 def test_nothing_measured_and_malformed_answers(tool: Tool, hub: HubFake, account: User) -> None:

@@ -140,6 +140,19 @@ def test_a_recording_is_refused_and_never_stored(scene: Scene, published: Memory
     assert published.items() == []
 
 
+def test_a_text_message_of_a_local_session_is_no_longer_taken(scene: Scene, published: MemoryPublisher) -> None:
+    """ADR-484: the local session is removed, so no route takes `session.input` any more; `POST /v1/events` refuses it
+    with the pointer of its kind, and nothing is stored or announced."""
+    _task, session = scene.start_session()
+    event = scene.session_event(scene.writer, session, "session.input")
+    response = scene.post(scene.writer, event, extensions={"contract": False})
+    assert response.status_code == 400
+    assert response.json()["error"] == "request_invalid"
+    assert response.json()["detail"]["pointers"] == ["/events/0/event/header/kind"]
+    assert scene.rows("SELECT count(*) FROM hub.event WHERE kind = 'session.input'") == [(0,)]
+    assert published.items() == []
+
+
 def test_notify_only_on_whiteboard_entries(scene: Scene) -> None:
     settings = scene.wg_event(scene.writer)
     assert _error(scene.post(scene.writer, settings, notify=[True])) == (400, {"error": "request_invalid"})

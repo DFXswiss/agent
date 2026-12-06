@@ -18,19 +18,22 @@
   in the merge gate of agent CI on this device (`ci.tasks.gated`, off by default, spec 16 section 18.5) also needs
   the checks of `head_sha` `success` (`rights_denied` otherwise), whatever the workgroup's criteria say. GitHub's
   refusals are passed on: `405` (not mergeable by GitHub's own rules - protection, required reviews or checks,
-  conflicts) is `rights_denied` with GitHub's message, `409` (the head moved) `merge_outdated`.
+  conflicts) is `rights_denied` with GitHub's message, `409` (the head moved) `merge_outdated`. A company account's
+  GitHub App merges a pull request whose changes reach below `.github/workflows/` with a token that holds
+  `workflows: write` (`_app_widens`, `ops.widened_client`, ADR-681 section 2).
 - `github.push` (`guarded_push`): with any merge rule of the workgroup a push onto the repository's default branch is
   refused (`branch_protected`): the default branch changes only through `github.merge`, so the rules cannot be bypassed.
 """
 
 from __future__ import annotations
 
+import contextlib
 import re
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
-from agent_runner.github import access, ops, push
+from agent_runner.github import access, app, ops, push
 from agent_runner.github.client import GitHubClient, GitHubError
 from agent_runner.operations import settings as workgroup_settings
 from agent_runner.operations.extensions import (
@@ -266,41 +269,80 @@ async def guarded_push(request: PrecheckRequest) -> PrecheckResult:
     return found
 
 
+def gate_reads(settings: WorkgroupSettings, gate: bool) -> frozenset[str]:
+    """What `_decide` reads beyond the pull request for a company account's App (ADR-681 section 2): the commits and
+    reviews of the pull request (`pull_requests`) for separate duties, verdicts and GitHub approvals; the check runs
+    and the status (`checks`, `statuses`) for green checks and agent CI's gate."""
+    wanted = settings.merge_criteria
+    found: set[str] = set()
+    if settings.separate_duties or wanted.passed_verdicts > 0 or wanted.github_approvals > 0:
+        found.add("pull_requests")
+    if wanted.checks_green or gate:
+        found.update(("checks", "statuses"))
+    return frozenset(found)
+
+
 async def merge_check(request: PrecheckRequest) -> PrecheckResult:
-    async with access.client(request) as github:
-        try:
-            await _decide(
-                github,
-                pool=request.context.pool,
-                session=request.session,
-                settings=request.settings,
-                params=request.params,
-                failure=CheckFailed,
-                gate=gate_of(request.context, str(request.params["repo"])),
-            )
-        except GitHubError as error:
-            if error.kind == "not_found":
-                raise CheckFailed("not_found", message="The pull request does not exist.") from None
-            raise CheckFailed("upstream_error", message="GitHub could not be read for the merge.") from None
+    gate = gate_of(request.context, str(request.params["repo"]))
+    with app.reading(*gate_reads(request.settings, gate)):
+        async with access.client(request) as github:
+            try:
+                await _decide(
+                    github,
+                    pool=request.context.pool,
+                    session=request.session,
+                    settings=request.settings,
+                    params=request.params,
+                    failure=CheckFailed,
+                    gate=gate,
+                )
+            except GitHubError as error:
+                if error.kind == "not_found":
+                    raise CheckFailed("not_found", message="The pull request does not exist.") from None
+                raise CheckFailed("upstream_error", message="GitHub could not be read for the merge.") from None
     return PrecheckResult()
 
 
+async def _app_widens(github: GitHubClient, repo: str, number: int, head_sha: str) -> bool:
+    """Whether a company account's App merges a pull request whose changes reach below `.github/workflows/` (GitHub
+    refuses that merge without `workflows: write`, ADR-681 section 2): its base ref (`GET /repos/{r}/pulls/{n}`) to
+    the head (`push.workflows_between`). No request for any other client."""
+    if github.company_app is None:
+        return False
+    base = ops.obj(ops.obj((await github.request("GET", f"/repos/{repo}/pulls/{number}")).data).get("base")).get("ref")
+    return await push.workflows_between(github, repo, base if isinstance(base, str) and base else None, head_sha)
+
+
 async def merge(ctx: OperationContext, github: GitHubClient) -> dict[str, Any]:
+    """The executor: the gates (`_decide`) read with a client that also reads what they need (`gate_reads`; the
+    operation's own client otherwise), the merge itself goes with the operation's client (`contents: write`)."""
     async with store_session(ctx.context.pool) as conn:
         current = await workgroup_settings.load(conn, ctx.env.storage_key, ctx.operation.wg_id)
-    await _decide(
-        github,
-        pool=ctx.context.pool,
-        session=ctx.session,
-        settings=current,
-        params=ctx.params,
-        failure=OperationFailed,
-        gate=gate_of(ctx.context, str(ctx.params["repo"])),
-    )
+    gate = gate_of(ctx.context, str(ctx.params["repo"]))
+    reads = gate_reads(current, gate)
+    async with contextlib.AsyncExitStack() as stack:
+        reader = github
+        if reads:
+            stack.enter_context(app.reading(*reads))
+            reader = await stack.enter_async_context(ops.data_client(ctx.context, ctx.operation, ctx.data))
+        await _decide(
+            reader,
+            pool=ctx.context.pool,
+            session=ctx.session,
+            settings=current,
+            params=ctx.params,
+            failure=OperationFailed,
+            gate=gate,
+        )
     repo, number = str(ctx.params["repo"]), int(ctx.params["number"])
     body = {"sha": str(ctx.params["head_sha"]).lower(), "merge_method": str(ctx.params.get("method", "merge"))}
+    path = f"/repos/{repo}/pulls/{number}/merge"
     try:
-        answer = await github.request("PUT", f"/repos/{repo}/pulls/{number}/merge", body=body)
+        if await _app_widens(github, repo, number, body["sha"]):  # a company account's App: `workflows` (ADR-681)
+            async with ops.widened_client(ctx.context, ctx.operation, ctx.data, "workflows") as wide:
+                answer = await wide.request("PUT", path, body=body)
+        else:
+            answer = await github.request("PUT", path, body=body)
     except GitHubError as error:
         if error.status == 405:
             raise OperationFailed("rights_denied", message=REFUSED) from None

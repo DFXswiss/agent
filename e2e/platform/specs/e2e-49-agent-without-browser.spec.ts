@@ -184,7 +184,7 @@ test('@E2E-49 @needs-vm the agent sets up a team, runs a task and removes a memb
   await expect(bob.page.locator(`[data-testid="org-switcher.item"][data-org="${uuid(org)}"]`)).toBeVisible();
   await bob.page.keyboard.press('Escape');
   await navigate(bob.page, `/o/${org}/t/${taskId}`);
-  await openChat(bob.page); // the chat is the second tab (KONZEPT E-43)
+  await openChat(bob.page); // the chat is the third tab (ADR-105)
   await expectAnswerInChat(bob.page, ANSWER);
   await expect(
     bob.page.locator('[data-testid="chat.item"][data-kind="prompt"]').filter({ hasText: 'kz46-prompt-q1w3e5' }),

@@ -28,8 +28,17 @@ type Open =
   | null;
 
 function Details({ identity }: { readonly identity: GithubIdentity }) {
-  const { t } = useI18n();
+  const { t, error } = useI18n();
   const date = useDate();
+  if (identity.status === 'unverifiable') {
+    // never used by a session (ADR-082 section 9.14): why, from the error catalog's text of its code
+    const reason = error(identity.code);
+    return (
+      <p className="text-sm text-gray-700" data-testid="github.accounts.unverifiable" data-code={identity.code}>
+        {reason.body} {reason.action}
+      </p>
+    );
+  }
   if (identity.status !== 'verified') return null;
   const { account } = identity;
   return (
@@ -55,7 +64,7 @@ export function GithubAccounts({ primaryConnected }: { readonly primaryConnected
   const { t } = useI18n();
   const reason = useReason();
   const { state, error, reload } = useIdentities();
-  const text = useIdentityText(state.knownLogins, null);
+  const text = useIdentityText(null);
   const [open, setOpen] = useState<Open>(null);
   const [busy, setBusy] = useState(false);
   const [failed, setFailed] = useState<string | null>(null);

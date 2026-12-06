@@ -20,7 +20,7 @@ from agent_guest.schema import SchemaSet
 from agent_runner.crypto.errors import CryptoError
 from agent_runner.github import moved_target
 from agent_runner.github import operator as operator_github
-from agent_runner.metrics import counters, memory, outbox, textfile
+from agent_runner.metrics import counters, memory, outbox, textfile, vmdisk
 from agent_runner.metrics.device import DeviceValues
 from agent_runner.metrics.session import SessionEntry
 from agent_runner.metrics.snapshot import DeviceEntry, Snapshot, VmEntry
@@ -122,12 +122,13 @@ def snapshot(**overrides: Any) -> Snapshot:
         net_rx_bytes=1000,
         net_tx_bytes=2000,
         sessions={"working": 1, "stopped": 1},
+        disk=vmdisk.Judged(free_bytes=3 * 1024**3, total_bytes=20 * 1024**3, min_bytes=4 * 1024**3),
     )
     pool = replace(running, vm_id="vm-0000beef", wg_id=None, state="pool", probe_ok=False, cpu_ratio=None,
-                   memory_bytes=None, sessions={})  # fmt: skip
+                   memory_bytes=None, sessions={}, disk=None)  # fmt: skip
     stopped = replace(running, vm_id="vm-0000dead", state="stopped", probe_ok=None, sessions={}, cpu_ratio=None,
                       memory_bytes=None, disk_used_bytes=None, uptime_seconds=None, net_rx_bytes=None,
-                      net_tx_bytes=None, cordoned=True)  # fmt: skip
+                      net_tx_bytes=None, cordoned=True, disk=None)  # fmt: skip
     working = SessionEntry(S1, "vm-0a1b2c3d", "working", 300, 0.5, FULL, True, False)
     ended = SessionEntry(S2, "vm-0a1b2c3d", "stopped", 60, None, {**FULL, "egress_denied": None}, False, True)
     base = Snapshot(wall=1795600000.25, at=AT, device=device, vms=(running, pool, stopped), sessions=(working, ended))
@@ -141,7 +142,8 @@ def test_rendered_textfile_matches_the_promtool_checked_sample() -> None:
     """`fixtures/agent_runner.prom` is the sample `promtool check metrics` (Prometheus 3.11.0) passed on
     (board report RUN-15; the two gauges of the outbox scope queues were added by KOR-10 in the same form, checked by
     reading; the work VM start counters were added with their sample and passed `promtool check metrics` 3.11.0
-    again, and so did the gauge `agent_runner_vm_cordoned` with the room check result `cordoned`); the renderer must
+    again, and so did the gauge `agent_runner_vm_cordoned` with the room check result `cordoned`, and the three gauges
+    of the free disk inside a VM with the room check result `disk`, ADR-539, with promtool 3.11.0); the renderer must
     keep producing exactly it."""
     text = textfile.render(textfile.metrics_of(snapshot()))
     assert text == (FIXTURES / "agent_runner.prom").read_text(encoding="utf-8")
@@ -200,7 +202,8 @@ def test_every_metric_has_help_and_type_and_labels_are_ids() -> None:
         "agent_runner_device_model_spend_usd", "agent_runner_vm_probe_ok", "agent_runner_vm_state",
         "agent_runner_vm_cpu_ratio", "agent_runner_vm_memory_bytes", "agent_runner_vm_memory_limit_bytes",
         "agent_runner_vm_disk_used_bytes", "agent_runner_vm_disk_limit_bytes", "agent_runner_vm_uptime_seconds",
-        "agent_runner_vm_cordoned",
+        "agent_runner_vm_cordoned", "agent_runner_vm_guest_disk_free_bytes",
+        "agent_runner_vm_guest_disk_min_free_bytes", "agent_runner_vm_disk_low",
         "agent_runner_vm_network_receive_bytes_total", "agent_runner_vm_network_transmit_bytes_total",
         "agent_runner_vm_sessions", "agent_runner_session_cpu_ratio", "agent_runner_session_memory_bytes",
         "agent_runner_session_memory_limit_bytes", "agent_runner_session_workspace_bytes",
@@ -559,7 +562,7 @@ def placement_values(placed: dict[str, int], checks: dict[str, int]) -> dict[str
 
 
 PLACEMENTS = ("preferred", "room", "restart", "replaced", "new_vm", "refused")
-ROOM_RESULTS = ("room", "full", "unmeasured", "size", "golden", "cordoned")
+ROOM_RESULTS = ("room", "full", "disk", "unmeasured", "size", "golden", "cordoned")
 
 
 def test_device_counters_read_their_sources() -> None:

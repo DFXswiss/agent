@@ -5,8 +5,9 @@
 `valid_response` is the tool's check of a device's `done` answer (`devicereq.response_body`): exactly the keys of the
 contract, 1 to 50 pull requests, each either found (`title`, `state` `open`/`closed`, `draft`, `merged`, `mergeable`
 true, false or null, `mergeable_state`, `head_ref`, `head_sha`, `head_repo` or null, `base_ref`, the `url`,
-`updated_at`; the limits of `web/src/core/requests/bodies.ts`; optionally `migrations`, the migration check of HOT-54,
-`valid_migrations`) or not found with one of `NOT_FOUND_CODES`. Anything else is not shown as content.
+`updated_at`; the limits of `web/src/core/requests/bodies.ts`; optionally `migrations`, the migration check of HOT-54
+and ADR-504 section 6, `valid_migrations`) or not found with one of `NOT_FOUND_CODES`. Anything else is not shown as
+content.
 
 `merge_state` is what a person reads off the state: `merged`, `closed`, `checking` while GitHub has not computed
 `mergeable` yet (null: never "no conflict"), `conflict` for `mergeable: false` alone (`mergeable_state` is display
@@ -23,7 +24,8 @@ from typing import Any
 PULLS_MAX = 50
 REPO_RE = re.compile(r"[A-Za-z0-9-]{1,39}/[A-Za-z0-9._-]{1,100}")
 """`owner/name` as GitHub spells it (03-api.md section 9)."""
-SHA_RE = re.compile(r"[0-9a-f]{40}")
+SHA_RE = re.compile(r"[0-9a-f]{40}|[0-9a-f]{64}")
+"""A full object ID: 40 hex digits (SHA-1 repository) or 64 (SHA-256; `contracts/ops/objects.json#/$defs/sha`)."""
 REF_RE = re.compile(r"[!-~]{1,255}")
 MERGEABLE_STATE_RE = re.compile(r"[a-z_]{1,32}")
 URL_RE = re.compile(r"https://[!-~]{1,2040}|http://(127\.0\.0\.1|localhost)(:[0-9]{1,5})?(/[!-~]{0,2000})?")
@@ -52,12 +54,14 @@ FOUND_KEYS = frozenset(
 )
 MISSING_KEYS = frozenset({"repo", "number", "found", "code"})
 MERGE_STATES = ("merged", "closed", "checking", "conflict", "clean")
-MIGRATION_CODES = ("changed", "name", "taken", "duplicate", "gap")
+MIGRATION_CODES = ("changed", "name", "taken", "duplicate", "gap", "requires")
 MIGRATION_KEYS = frozenset({"blocked", "findings", "added", "overlaps"})
 MIGRATION_LIST_MAX = 20
 SERIES_RE = re.compile(r"[a-z][a-z0-9_-]{0,31}")
 FILE_MAX = 255
-VERSION_MAX = 9999
+VERSION_MAX = 99_999_999_999_999
+"""The largest version: an ID of 14 digits (ADR-504 section 1); every number of four digits is below it."""
+FIRST_ID = 10_000_000_000_000
 
 
 def _number(value: object) -> bool:
@@ -86,11 +90,16 @@ def _finding(item: object) -> bool:
 
 
 def _added(item: object) -> bool:
+    """A new migration; `late` (optional) is the ID of its series on the base it applies after."""
+    if not isinstance(item, dict) or set(item) - {"late"} != {"series", "version"}:
+        return False
+    late = item.get("late", FIRST_ID)
     return (
-        isinstance(item, dict)
-        and set(item) == {"series", "version"}
-        and _match(item["series"], SERIES_RE)
+        _match(item["series"], SERIES_RE)
         and _version(item["version"])
+        and isinstance(late, int)
+        and not isinstance(late, bool)
+        and FIRST_ID <= late <= VERSION_MAX
     )
 
 

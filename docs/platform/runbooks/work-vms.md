@@ -53,8 +53,9 @@ sudo AGENT_RUNNER=<path>/agent-runner images/workvm/host-rehearsal.sh \
 2. The same command without `--plan`. It creates:
    - the APFS volume of the slot homes (quota `q`) and its `/etc/fstab` entry by volume UUID, so it hangs at
      `/var/agent-workvm` after every restart (a volume that hangs elsewhere is mounted back, never added twice);
-   - the slot accounts `<prefix>wvm00 …` and their group: as many as the RAM above `MEMORY_RESERVE_MIB` could hold
-     standard work VMs (ADR-059 addendum 4);
+   - the slot accounts `<prefix>wvm00 …` and their group: as many standard work VMs as the device's admission could
+     admit - the RAM above `MEMORY_RESERVE_MIB` times the overcommit, at most 250 (ADR-059 addendum 4, amended
+     2026-12-03);
    - the `limactl` wrapper and the sudoers rule;
    - the anchor `com.apple/000.agent.workvm`, its template and the watcher's LaunchDaemon
      `swiss.dfx.agent-runner.pf`.
@@ -130,6 +131,15 @@ for the disk the device can give work VMs (about 100 GiB each, stopped ones incl
   Every run is a `workvm.run` event of the session (command, exit code, duration, output tail).
 - Monitoring: device → VM → session → work VM (CPU, RAM, disk, network, runtime). With slot accounts, the host
   values may be empty without root (decision MON-3); size, state and runtime are always there.
+- **Operational check of every release** (owner, 2026-12-03: no session waits minutes for a work VM): on every
+  device, 2, 5 and 15 minutes after the restart of the runner, `agent-runner doctor` must show
+  `workvm_queue ok` (`empty` or `moving`); `fail stuck` means a work VM request has waited longer than 60 s. Besides,
+  the audit holds no `runner.alert` `workvm_start_wait` for the device since the restart (the runner log line
+  `runner.alert workvm_start_wait workvm_id=… queue_s=… held_back=… outcome=…` names what held the start back:
+  `slot`, `cpu`, `memory`, `disk` or `turn`, and whether it got its VM). Every start logs the same reason in `runner.workvm start_phases … held_back=`.
+- The slot accounts follow what the admission admits (the RAM above the reserve times the overcommit, at most 250):
+  a release that raises their number needs `workvm install` again as root; until then the daemon logs
+  `runner.workvm slots_short installed=… possible=…` and uses the accounts it has.
 
 ## 5. Faults
 | Symptom | Meaning | Action |
