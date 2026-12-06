@@ -94,7 +94,8 @@ def _flow(tmp_path: Path, double: CiGitHub, web: GitHubWeb, **changes: Any) -> t
 def test_the_manifest_asks_only_for_pull_requests_contents_and_statuses() -> None:
     document = manifest("example-org", public=True)
     assert document["default_permissions"] == PERMISSIONS
-    assert PERMISSIONS == {"pull_requests": "read", "contents": "read", "statuses": "write"}
+    # Pull requests: write since stage R4: the controller opens the release pull requests (spec 16 section 18.2)
+    assert PERMISSIONS == {"pull_requests": "write", "contents": "read", "statuses": "write"}
     assert not any(name.startswith(("organization_", "actions")) for name in PERMISSIONS)  # no GitHub Actions
     assert document["default_events"] == []
     assert document["hook_attributes"]["active"] is False

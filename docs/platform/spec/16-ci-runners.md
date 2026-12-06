@@ -994,10 +994,12 @@ GitHub-hosted. GitHub is only the place of the code and of the pull requests. Co
   operations in fresh work VMs ([ADR-080](../adr/080-test-runs-as-operations.md)) and reports each as a commit status
   or check at the head through the GitHub API.
 - **D-4 (changed):** the app "agent CI" registers no runners; it reads pull requests and code and writes the statuses
-  or checks of its runs. Its key stays only with the controller on the devices, never in a VM, never at the hub.
-- **D-1 (c) (extended):** the release `develop` → `main` also runs through agent: a fixed task per repository opens the
-  release pull request and keeps it current, the check runs run on it as on every pull request, and after the merge
-  into `main` the platform deploys by signed pull deployment. The client creates `main` at the live state.
+  or checks of its runs, and since 2026-12-06 it opens the release pull requests of the release rules (§18.2). Its key
+  stays only with the controller on the devices, never in a VM, never at the hub.
+- **D-1 (c) (extended):** the release `develop` → `main` also runs through agent: the controller opens the release
+  pull request of each release rule of a repository under the repository's fixed task (§18.2), the check runs run on it
+  as on every pull request, and after the merge into `main` the platform deploys by signed pull deployment. The client
+  creates `main` at the live state.
 - **D-12, D-13, D-9 stay:** only pull requests started through agent.dfx.swiss are checked (extended on 2026-12-06
   by the release rules of §18.2, see below); billing follows check
   run → pull request → task → workgroup; the Free plan stays.
@@ -1027,7 +1029,7 @@ read rights (configuration `push_attribution`) is a decision of the client.
 | D-1 | Scope, and host-bound jobs (§1.3; not covered by [A20](../KONZEPT.md#a-20)) | (a) Linux, not host-bound only; (b) plus macOS VMs. Host-bound jobs: (c) signed pull deployment without an Actions runner; (d) minimal deploy runner per device outside the platform as an exception to [E-34](../KONZEPT.md#e-34) and [E-35](../KONZEPT.md#e-35), class H (§5); (e) another way the client names | **Decided 2026-11-27: (a) first, (b) after the spike (§8, §12.4); host-bound jobs (c), signed pull deployment – the target server fetches its update itself, no runner on it.** The deviation stays open in [KONZEPT part D](../KONZEPT.md#d-offen) until the pull deployment is built |
 | D-2 | Trigger | (a) `actions/scaleset`; (b) webhook + JIT; (c) polling + JIT; (d) fixed JIT stock; (e) no GitHub Actions: the platform starts `test.run` itself on a new pull request head and reports status/checks | ~~Decided 2026-11-27: (a)~~ **Changed 2026-11-30: (e)** – „Actions müssen vollständig über agent laufen, zwingend! kein Github!!!“; trigger by polling, webhook of the app optional (§18) |
 | D-3 | Location of the controller | (a) inside `agent-runner`; (b) sidecar with its own account; (c) separate host (not as a machine outside the platform (E-35), nor as an own CI device inside it (E-36)); (d) hub with KONZEPT change | **Decided 2026-11-27: (b)**, an own service with its own account next to `agent-runner` on the pool devices (§17.1) |
-| D-4 | Owner of the CI app and of the key that creates JIT runners, and where that key lies | operator; separate service account; external signer | **Decided 2026-11-27: an own GitHub App "agent CI" of DFX, only with the right to register runners, separate from the user app ([ADR-015](../adr/015-github-app-device-flow-rest-only.md)); its key lies only with the controller on the devices, never in a VM, never at the hub.** Created by agent.dfx.swiss itself through the app-manifest flow (§17.9). **Changed 2026-11-30** („Actions müssen vollständig über agent laufen, zwingend! kein Github!!!“): no runner registration; the app reads pull requests and code and writes the statuses or checks of the platform's own check runs (permissions in §18) |
+| D-4 | Owner of the CI app and of the key that creates JIT runners, and where that key lies | operator; separate service account; external signer | **Decided 2026-11-27: an own GitHub App "agent CI" of DFX, only with the right to register runners, separate from the user app ([ADR-015](../adr/015-github-app-device-flow-rest-only.md)); its key lies only with the controller on the devices, never in a VM, never at the hub.** Created by agent.dfx.swiss itself through the app-manifest flow (§17.9). **Changed 2026-11-30** („Actions müssen vollständig über agent laufen, zwingend! kein Github!!!“): no runner registration; the app reads pull requests and code and writes the statuses or checks of the platform's own check runs (permissions in §18). **Extended 2026-12-06** (owner's order, in translation: "The release PR has to be created by itself; there is a dedicated workflow for it; that has to be activated again via agent.dfx.swiss" - "It does not matter how we do it. It simply has to work."): the app also opens the release pull request of each release rule (Pull requests: write, §18.2, §18.4) |
 | D-5 | Hardware | Were: (a) share the productive runner device; (b) idle runner device as own CI host; (c) repurpose the current macOS CI hosts; (d) mixed | **Decided by [E-35](../KONZEPT.md#e-35) (2026-11-25) and [E-36](../KONZEPT.md#e-36) (2026-11-26): one shared pool; CI jobs, also with foreign PR code, run on the same devices as the work VMs.** The research's tendency to an own CI host (separation from workgroup plaintext) is rejected, also as an own CI device inside the platform; reason: E-35 and E-36. What follows for class U is open (D-7, D-20; recommendation: gate U, §9.3). Shares: D-22 |
 | D-6 | Public fork PRs (Linux and macOS) and who approves | (a) not self-hosted; (b) only after A38 approval in U; (c) all in U | open; the service never approves itself |
 | D-7 | pf residual risk | (a) accept for CI, per class (U, B, T, P); (b) `hostLoopback: false` + interface/VLAN boundary before start; (c) own physical network in addition. Includes: how the interface boundary is built | (b); for class U recommended as gate U (§9.3) |
@@ -1454,7 +1456,7 @@ Billing, audit and monitoring as in §17.6 with these changes: the audit target 
 the check's state); metrics `agent_ci_heads_accepted_total`, `agent_ci_heads_refused_total{reason}`,
 `agent_ci_definitions_invalid_total`, `agent_ci_checks_deferred_total`, `agent_ci_checks_held_total`,
 `agent_ci_checks_ended_total{state}`, `agent_ci_check_failures_total{stage}`, `agent_ci_github_errors_total{call}`,
-`agent_ci_checks_running`, `agent_ci_checks_waiting`, `agent_ci_oldest_waiting_seconds`, `agent_ci_poll_age_seconds`,
+`agent_ci_release_pulls_total{outcome}` (§18.2), `agent_ci_checks_running`, `agent_ci_checks_waiting`, `agent_ci_oldest_waiting_seconds`, `agent_ci_poll_age_seconds`,
 pickup and check duration sums. Labels are closed codes only.
 
 Tests: `tests/platform/runner/ci/` against the GitHub double `agent_doubles.ci.github` (installation tokens, open pull
@@ -1463,8 +1465,40 @@ with the real PostgreSQL store and the fake Lima and job helper of the work VM t
 operation pipeline (`tests/platform/runner/github/test_merge.py`).
 
 ### 18.2 Release `develop` → `main`
-- The fixed task of each repository opens the release pull request `develop` → `main` with its own session (so D-12
-  holds for it) and keeps it current; its checks run as in 18.1.
+- **The release pull request opens by itself** (stage R4, decided 2026-12-06 by the owner's order, in translation:
+  "The release PR has to be created by itself; there is a dedicated workflow for it; that has to be activated again
+  via agent.dfx.swiss" - asked which way: "It does not matter how we do it. It simply has to work."). It replaces the
+  release workflows the repositories ran on GitHub Actions before D-2 (e). On every poll (§18.1 step 1, controller
+  step 6 of `ci/controller.py`), for each release rule `(head, base)` of a configured repository (below): when the
+  complete list of the repository's open pull requests holds none of exactly that pair from the repository's own branch
+  (equal repository IDs; one a person opened counts, a fork's does not), the controller compares the two branches
+  through the app (`GET /repos/{repo}/compare/{base}...{head}`, `ahead_by`) and, when the head branch has commits the
+  base branch lacks, opens the pull request itself (`POST /repos/{repo}/pulls`, title `Release: <head> -> <base>`, a
+  body with the commit count and the checklist of the old workflows: review all changes, verify CI passes, approve and
+  merge when ready for the base - "production" for `main`). The next poll serves it by its release rule: attributed to
+  the fixed task and its session, billed there (D-13), not held for Review 1, its checks as in 18.1. The controller
+  never merges, never pushes, never updates a branch and never touches a fork; while a branch of the pair is missing it
+  opens nothing (`ci.release_branch_missing rule=<index>`, logged once until it changes,
+  `agent_ci_release_pulls_total{outcome="branch_missing"}` per poll). "Keeps it current" needs no write: a pull
+  request follows its head branch, and a new head supersedes the old one's checks (18.1 step 1). No duplicate: GitHub
+  keeps at most one open pull request per head and base (`422` "A pull request already exists"), so a restart (the
+  controller reads GitHub's open pull requests first), a list read just before another controller opened it, or a
+  second controller opens no second one; that refusal is counted and logged like every failed call. Failures are
+  `agent_ci_github_errors_total{call="release_compare"|"release_open"}` with the log line `ci.github_failed
+  call=<call> error=<kind>` (`forbidden` while the app holds Pull requests: read only); an opened pull request is
+  `ci.release_opened number=<n> commits=<k> task_id=<fixed task>` and `agent_ci_release_pulls_total{outcome="opened"}`.
+  **Author: the app "agent CI"** (its bot account), not the fixed task's session through `github.create_pull_request`:
+  (1) the session would act with a person's or a company identity of the task owner (ADR-078), which put a human's
+  name on an automated pull request and ties it to that account's rights - the old workflows used the Actions bot on
+  purpose; (2) where that identity may only read the repository, `github.create_pull_request` opens the pull request
+  from the identity's fork (ADR-078), whose head is never a release rule's own branch, and the fork's branch would lag
+  the repository's; (3) attribution and billing hold without it, because the release rule attributes the pull request
+  to the fixed task whoever opened it (D-12 as extended below, D-13); (4) it needs no new path from the controller into
+  the operation pipeline of a session on another device. Cost: the app needs **Pull requests: write** instead of read
+  (§18.4); an owner of the organisation approves it once (runbook ci-controller.md). Bounds of that right: it lets the
+  app open, edit, close and comment on pull requests and submit reviews, never merge (that needs Contents: write, which
+  the app does not hold) or push; the controller uses only the `POST /repos/{repo}/pulls` above, and the key stays on
+  the device (D-4).
 - **Release rule** (extension of D-12, decided 2026-12-06 by the owner's order, in translation: "I want CI to run
   there again", about a release pull request `develop` → `main` of a configured repository that a person opened on
   GitHub). Each repository of the controller's configuration may name release rules (`releases`:
@@ -1513,10 +1547,13 @@ operation pipeline (`tests/platform/runner/github/test_merge.py`).
 | Double `agent_doubles.ci.listener`, scale-set parts of `agent_doubles.ci.github` | removed; the double serves pulls, contents, tarball, codeload and statuses |
 
 ### 18.4 Permissions of the app "agent CI"
-Repository permissions: Pull requests: read (also the files and the comments of a pull request, §18.6); Contents:
-read (head tarball, the commits and `REVIEW.md` the A38 guard's check reads,
-`.agent/ci.json`, the base's `.agent/migrations.json` and migration directories); Commit statuses: write
-(`setup.PERMISSIONS`). Metadata: read is granted to every app. No organisation permission, no Actions permission, no
+Repository permissions: Pull requests: write (reading the open pull requests, their files and comments, §18.6, and,
+since 2026-12-06, opening the release pull requests of §18.2); Contents: read (head tarball, the commits and
+`REVIEW.md` the A38 guard's check reads, `.agent/ci.json`, the base's `.agent/migrations.json` and migration
+directories, the comparison of a release rule's branches); Commit statuses: write (`setup.PERMISSIONS`). An app created
+before 2026-12-06 holds Pull requests: read: an owner of the organisation raises it to write in the app's settings and
+approves the changed permissions of each installation (runbook ci-controller.md); until then the controller checks as
+before and only the opening fails (`forbidden`, §18.2). Metadata: read is granted to every app. No organisation permission, no Actions permission, no
 events, webhook off.
 
 Name: "agent CI" is the default name of the manifest; app names are unique on GitHub, so where it is taken,
@@ -1531,7 +1568,7 @@ statuses keep their context `agent/<name>` of the check, whatever the app is cal
 | R1 | Decisions recorded (§13), this plan | – |
 | R2 | PR #285 re-cut as in 18.1 and 18.3: controller polls pull requests, reads `.agent/ci.json`, runs each check in a fresh CI VM with the head archive under the bearing session, reports commit statuses; manifest permissions of 18.4; merge gate per repository, off; doubles and tests | app uninstalled |
 | R3 | One test repository: checks of agent pull requests of any pool device (§18.6), side by side with its existing workflows, the controller installed on one pool device (§18.7); then its merge gate on | configuration entry removed, gate off |
-| R4 | Release pull request by the fixed task; build and signing of the release in a run VM | – |
+| R4 | Release pull request opened by the controller through the app under the repository's fixed task, per release rule (§18.2, built 2026-12-06); build and signing of the release in a run VM (open) | release rule removed from the configuration (nothing is opened any more) |
 | R5 | Signed pull deployment on the target servers (D-1 (c)); `main` as the only deploy source | old deploy path kept until R5 holds |
 | R6 | Own pull request, only after R3 to R5 hold: remove `.github/workflows/` (legacy files, R-P.2: an exception with its own review) and switch Actions off per repository | Actions on again |
 

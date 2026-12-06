@@ -22,6 +22,16 @@ Every `poll_seconds` (`poll`), per repository of the configuration:
 5. **Migration numbers** (HOT-54, `migrations.MigrationGate`): every open pull request of a base that declares
    `.agent/migrations.json` gets the status `agent/migrations` - also one refused in step 2, since this reads names
    and runs nothing.
+6. **Release pull requests** (`_releases`, spec 16 section 18.2, stage R4): for each release rule `(head, base)` of
+   the repository, when the complete list of step 1 holds no open pull request of exactly that pair from the
+   repository's own branch (equal repository IDs; a fork's pull request does not count, one a person opened does),
+   the controller asks GitHub how many commits the head branch has that the base branch lacks
+   (`AppGitHub.ahead`) and, when there are any, opens the pull request itself through the app
+   (`AppGitHub.open_release`, title `Release: <head> -> <base>`, `release_body`). It never merges, pushes or touches a
+   fork; a missing branch opens nothing (`ci.release_branch_missing rule=<index>`, logged once until it changes). The
+   next poll serves the new pull request by its release rule (step 2), under the fixed task. GitHub keeps at most one
+   open pull request per head and base, so a restart or a second controller opens no duplicate; GitHub's refusal is
+   counted and logged like every failed call (`call=release_compare`, `call=release_open`).
 
 Every `TICK_S` seconds (`advance`), for every check:
 
@@ -43,13 +53,13 @@ Every `TICK_S` seconds (`advance`), for every check:
   The output stays in the encrypted log of the task; GitHub gets no line of it. A check the runner no longer knows
   (`not_found`: the runner restarted) ends `error` (`runner_restarted`) and is never repeated silently.
 
-A status that GitHub did not take is posted again on the next tick (the migration status on the next poll). Statuses
-are only ever written by the app on the commit of the head: the app has no other write right.
+A status that GitHub did not take is posted again on the next tick (the migration status on the next poll). The app
+writes only statuses on the commit of a head and the release pull requests of step 6.
 
 Metrics: `<textfile dir>/agent_ci.prom` every tick (`Metrics.render`), labels are closed codes only - no repository,
 branch or person names: `agent_ci_heads_accepted_total`, `agent_ci_heads_refused_total{reason}`,
 `agent_ci_definitions_invalid_total`, `agent_ci_checks_deferred_total`, `agent_ci_checks_held_total`,
-`agent_ci_checks_ended_total{state}`,
+`agent_ci_checks_ended_total{state}`, `agent_ci_release_pulls_total{outcome}` (`opened`, `branch_missing`),
 `agent_ci_check_failures_total{stage}`, `agent_ci_github_errors_total{call}`, `agent_ci_checks_running`,
 `agent_ci_checks_waiting`, `agent_ci_oldest_waiting_seconds`, `agent_ci_poll_age_seconds`,
 `agent_ci_pickup_seconds_{sum,count}` (queued -> started) and `agent_ci_check_seconds_{sum,count}`.
@@ -118,6 +128,35 @@ class GitHub(Protocol):
         target_url: str | None = None,
     ) -> None: ...
 
+    async def ahead(self, repository: Repository, base: str, head: str) -> int | None: ...
+
+    async def open_release(self, repository: Repository, head: str, base: str, *, title: str, body: str) -> int: ...
+
+
+def release_title(head: str, base: str) -> str:
+    """The title of a release pull request the controller opens (module docstring step 6)."""
+    return f"Release: {head} -> {base}"
+
+
+def release_body(head: str, base: str, commits: int) -> str:
+    """The text of a release pull request the controller opens: the commit count and the checklist of the release
+    workflows it replaces (no personal names)."""
+    target = "production" if base == "main" else base
+    return "\n".join(
+        [
+            "## Automatic Release PR",
+            "",
+            f"This PR was opened by agent.dfx.swiss because {head} has commits that {base} lacks.",
+            "",
+            f"**Commits:** {commits} new commit(s)",
+            "",
+            "### Checklist",
+            "- [ ] Review all changes",
+            "- [ ] Verify CI passes",
+            f"- [ ] Approve and merge when ready for {target}",
+        ]
+    )
+
 
 @dataclass
 class Run:
@@ -165,6 +204,7 @@ class Metrics:
     held: int = 0
     refused: Counter[str] = field(default_factory=Counter)
     ended: Counter[str] = field(default_factory=Counter)
+    releases: Counter[str] = field(default_factory=Counter)
     failures: Counter[str] = field(default_factory=Counter)
     github: Counter[str] = field(default_factory=Counter)
     pickup: list[float] = field(default_factory=lambda: [0.0, 0.0])
@@ -204,6 +244,12 @@ class Metrics:
                 "agent_ci_checks_held_total", "Ticks a queued check waited for the Review 1 comment.", None, self.held
             ),
             counter("agent_ci_checks_ended_total", "Checks that ended, by state.", "state", self.ended),
+            counter(
+                "agent_ci_release_pulls_total",
+                "Release pull requests opened, and polls a release rule found a branch missing.",
+                "outcome",
+                self.releases,
+            ),
             counter("agent_ci_check_failures_total", "Checks not started, by stage.", "stage", self.failures),
             counter("agent_ci_github_errors_total", "Calls at GitHub that failed, by call.", "call", self.github),
             gauge("agent_ci_checks_running", "Checks running in a CI VM.", sum(run.state == "running" for run in runs)),
@@ -281,6 +327,8 @@ class Controller:
     """Heads not checked: `(repository key, number)` -> head SHA (audited once per head)."""
     unattributed: set[tuple[str, int]] = field(default_factory=set)
     """Pull requests without an owner yet that are asked again until `LINK_WAIT_S` (logged once)."""
+    missing: set[tuple[str, str, str]] = field(default_factory=set)
+    """Release rules `(repository key, head, base)` whose branch was missing at the last look (logged once)."""
     metrics: Metrics = field(default_factory=Metrics)
     migrations: MigrationGate | None = None
     """Step 5 of the module docstring (None: not checked)."""
@@ -325,7 +373,7 @@ class Controller:
     # -- polling ---------------------------------------------------------------------------------------------------
 
     async def poll(self) -> None:
-        """Module docstring steps 1-4 for every repository."""
+        """Module docstring steps 1-6 for every repository."""
         complete = True
         for repository in self.config.repositories:
             try:
@@ -340,9 +388,49 @@ class Controller:
                 await self._pull(repository, pull)
             if self.migrations is not None:
                 await self.migrations.poll(repository, pulls)
+            await self._releases(repository, pulls)
         if complete:
             self.metrics.polled_at = self.clock()
         self.sweep_spool()
+
+    async def _releases(self, repository: Repository, pulls: Sequence[Pull]) -> None:
+        """Module docstring step 6: open the release pull request of each rule that has none open and whose head
+        branch has commits the base branch lacks. `pulls` is the complete list of the open pull requests (`open_pulls`
+        fails rather than answer part of it)."""
+        for index, (head_ref, base_ref) in enumerate(repository.releases):
+            rule = (repository.key, head_ref, base_ref)
+            if any(pull.same_repository and pull.head_ref == head_ref and pull.base_ref == base_ref for pull in pulls):
+                self.missing.discard(rule)
+                continue
+            try:
+                ahead = await self.github.ahead(repository, base_ref, head_ref)
+            except GitHubUnavailable as error:
+                self.metrics.github["release_compare"] += 1
+                self.log(f"ci.github_failed call=release_compare error={error.kind}")
+                continue
+            if ahead is None:
+                self.metrics.releases["branch_missing"] += 1
+                if rule not in self.missing:
+                    self.missing.add(rule)
+                    self.log(f"ci.release_branch_missing rule={index}")
+                continue
+            self.missing.discard(rule)
+            if ahead == 0:
+                continue
+            try:
+                number = await self.github.open_release(
+                    repository,
+                    head_ref,
+                    base_ref,
+                    title=release_title(head_ref, base_ref),
+                    body=release_body(head_ref, base_ref, ahead),
+                )
+            except GitHubUnavailable as error:
+                self.metrics.github["release_open"] += 1
+                self.log(f"ci.github_failed call=release_open error={error.kind}")
+                continue
+            self.metrics.releases["opened"] += 1
+            self.log(f"ci.release_opened number={number} commits={ahead} task_id={repository.task_id}")
 
     async def _close_gone(self, repository: Repository, open_numbers: set[int]) -> None:
         for key, head in list(self.heads.items()):
