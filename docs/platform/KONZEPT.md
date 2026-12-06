@@ -1679,9 +1679,9 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
 - **Umsetzung:** nicht beauftragt – Konzept [ADR-640](adr/640-business-agent.md) mit Schritten (§9) und den
   Entscheiden des Owners (§10).
 
-<a id="e-57"></a>
+<a id="e-58"></a>
 
-### E-57 – Die ganze Testsuite eines Pull Requests läuft erst nach dem mängelfreien Review 1
+### E-58 – Die ganze Testsuite eines Pull Requests läuft erst nach dem mängelfreien Review 1
 
 - **Datum:** 2026-12-04
 - **Regel:** Die ganze Testsuite eines Pull Requests (der lokale A38-Lauf, ein Job des A38-Manifests, ein CI-Skript
@@ -1704,6 +1704,35 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   [spec 16 §18.2](spec/16-ci-runners.md#182-release-develop--main)): die CI-Prüfungen des Release-Pull-Requests einer
   Release-Regel des Repositories (zum Beispiel `develop` → `main` aus dem eigenen Branch des Repositories, nie ein
   Fork) werden nicht bis zum Review 1 angehalten; jeder seiner Commits wurde in seinem eigenen Pull Request geprüft.
+
+<a id="e-59"></a>
+
+### E-59 – Pull Requests mit Auto-Merge merged die Plattform selbst; Menschen mergen nur noch die Releases
+
+- **Datum:** 2026-12-05
+- **Regel (vorgeschlagen):** Auto-Merge lässt sich für einen Task und für einen einzelnen Pull Request einstellen. Ein
+  Pull Request mit Auto-Merge wird von der Plattform selbst gemerged, sobald auf genau seinem aktuellen Head alle
+  Bedingungen erfüllt sind ([ADR-695](adr/695-auto-merge-per-task-and-pull-request.md) §3). Es merged ein Treiber der
+  Plattform, der formal prüft, kein Modell, das entscheidet. Gemerged wird nur in eine erlaubte Basis wie `develop`, nie
+  in einen Release-Branch (`staging`, `main`): Menschen überwachen die Releases und mergen die Release-Pull-Requests von
+  Hand. Ein Pull Request, der die Merge-Regeln selbst ändert (Workflows, `.github/pr-guard.json`, den Guard, den Treiber),
+  wird nie automatisch gemerged. Auto-Merge ist nie von selbst an.
+- **Einstellung:** pro Task als Arbeitsweise `auto_merge` ([E-32](#e-32)), gilt für jeden Pull Request des Tasks; pro
+  Pull Request „an“, „aus“ oder „wie der Task“, die Einstellung des Pull Requests geht vor. Einschalten kann nur eine
+  Person (im Web, mit dem Agentenwerkzeug oder mit den Worten ihrer Anweisung); eine Session darf nur ausschalten.
+- **Wortlaut:** „ich will das konzept ändern, in agent soll mann bei einem task bzw bei einem pr definieren können dass
+  er automatisch gemerged wird wenn bestimmte bedingungen erfüllt sind. menschen überwachen dann nur noch die releases
+  und mergen nur noch releases nach main manuell.“ Auf die Rückfrage, wo es eingestellt wird: „auto merge pro task und
+  pro pr einstellbar“.
+- **Bezug:** ändert für Pull Requests mit Auto-Merge „Completion still requires human merge“ in
+  `docs/pull-request-lifecycle.md` und „Merge stays human“ der Arbeitsweise `a38`
+  ([ADR-098](adr/098-working-modes.md) §2); nutzt die Merge-Kriterien und die Trennung der Aufgaben von
+  [ADR-094](adr/094-rights-profiles-and-agent-roles.md) §5–§6 und die Reihenfolge von [E-58](#e-58); Konflikte behebt
+  weiter „Konflikte beheben“ mit einem Merge-Commit ([A2](#a-2)). Release-Branches nach der Branch-Regel des Owners vom
+  2026-12-05: Pull Requests gehen nach `develop`, Releases gehen per Release-Pull-Request `develop` → `staging` →
+  `main`, und diese mergen Menschen.
+- **Umsetzung:** nicht beauftragt – Konzept [ADR-695](adr/695-auto-merge-per-task-and-pull-request.md) mit den
+  Entscheiden des Owners (§9).
 
 ## Teil C – Auslegungen, bis der Auftraggeber anders entscheidet
 
