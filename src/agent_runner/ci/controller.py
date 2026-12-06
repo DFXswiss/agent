@@ -58,7 +58,9 @@ statuses per check above on `agent/<name>` (`checks`), the aggregate of all chec
 (`aggregate`), or both (`both`, the default of the transition). The aggregate is `pending` while a check waits for
 Review 1, is queued or runs, `failure`/`error` as soon as one check ended other than `passed` (naming it), `success`
 only when every check passed, and `error` "superseded by a newer head" when its head is superseded while a check was
-open. Its link is the task's, as for every status.
+open (a superseded head whose checks had ended gets its final aggregate if GitHub had not taken it). That last word of
+a superseded head is posted again every tick until GitHub takes it (`leftovers`), so it never stays `pending`. Its
+link is the task's, as for every status.
 
 A status that GitHub did not take is posted again on the next tick (the migration status on the next poll). The app
 writes only statuses on the commit of a head and the release pull requests of step 6.
@@ -210,6 +212,18 @@ class Head:
         return aggregate.aggregate([(run.check.name, run.state) for run in self.runs], held=not self.reviewed)
 
 
+@dataclass(frozen=True)
+class Leftover:
+    """A status of a head the controller no longer follows that GitHub has not taken yet (`Controller._flush`)."""
+
+    repository: Repository
+    sha: str
+    context: str
+    state: str
+    description: str
+    link: str | None
+
+
 @dataclass
 class Metrics:
     accepted: int = 0
@@ -346,6 +360,8 @@ class Controller:
     metrics: Metrics = field(default_factory=Metrics)
     migrations: MigrationGate | None = None
     """Step 5 of the module docstring (None: not checked)."""
+    leftovers: list[Leftover] = field(default_factory=list)
+    """The last aggregate of superseded heads that GitHub has not taken yet, posted again every tick (`_flush`)."""
 
     @property
     def pulls(self) -> Pulls:
@@ -459,9 +475,11 @@ class Controller:
 
     async def _end_head(self, head: Head, reason: str) -> None:
         """Cancel the checks of a head that is no longer the head of an open pull request; a superseded head's open
-        checks, and its aggregate while one was open, become `error` "superseded by a newer head"."""
+        checks, and its aggregate while one was open, become `error` "superseded by a newer head". A superseded head
+        whose checks had all ended gets its final aggregate when GitHub had not taken it yet."""
         repository = head.repository
         superseded = reason == "superseded" and not head.done
+        last = ("error", aggregate.SUPERSEDED) if superseded else head.summary()
         for run in head.runs:
             if run.state in FINAL:
                 continue
@@ -476,11 +494,12 @@ class Controller:
                         repository, head.sha, state="error", context=run.check.context, description=aggregate.SUPERSEDED
                     )
             await self._audit_end(head, run, duration_ms=None, workvm_id=None)
-        if superseded and repository.aggregated:
-            with contextlib.suppress(GitHubUnavailable):
-                await self.github.status(
-                    repository, head.sha, state="error", context=aggregate.CONTEXT, description=aggregate.SUPERSEDED
-                )
+        if reason == "superseded" and repository.aggregated and head.runs and last != head.summary_posted:
+            # the last aggregate GitHub took may still be pending (its final post was refused): post the head's
+            # last word, again on later ticks until GitHub takes it (`_flush`)
+            link = None if head.attribution is None else self.config.link(head.attribution.owner.task_id)
+            self.leftovers.append(Leftover(repository, head.sha, aggregate.CONTEXT, *last, link))
+            await self._flush()
         self._drop_archive(head)
         self.log(f"ci.head_ended number={head.number} reason={reason}")
 
@@ -531,6 +550,10 @@ class Controller:
         return self.wall() - pull.created_at < LINK_WAIT_S
 
     async def _accept(self, repository: Repository, pull: Pull, attribution: Attribution) -> None:
+        # a head that comes back is checked anew: the last word of its earlier turn no longer applies
+        self.leftovers = [
+            item for item in self.leftovers if (item.repository.key, item.sha) != (repository.key, pull.head_sha)
+        ]
         try:
             raw = await self.github.definition(repository, pull.head_sha)
         except GitHubUnavailable as error:
@@ -582,6 +605,7 @@ class Controller:
     async def advance(self) -> None:
         """Start queued checks while there is capacity and their head has its Review 1 comment, read the running ones,
         post the statuses."""
+        await self._flush()
         fits: dict[str, bool] = {}
         for head in list(self.heads.values()):
             if not head.reviewed and any(run.state == "queued" for run in head.runs):
@@ -724,6 +748,24 @@ class Controller:
             summary = head.summary()
             if summary != head.summary_posted and await self._status(head, aggregate.CONTEXT, *summary, link):
                 head.summary_posted = summary
+
+    async def _flush(self) -> None:
+        """Post the leftovers (`Leftover`) again; each stays until GitHub takes it."""
+        for item in list(self.leftovers):
+            try:
+                await self.github.status(
+                    item.repository,
+                    item.sha,
+                    state=item.state,
+                    context=item.context,
+                    description=item.description,
+                    target_url=item.link,
+                )
+            except GitHubUnavailable as error:
+                self.metrics.github["status"] += 1
+                self.log(f"ci.github_failed call=status error={error.kind}")
+                continue
+            self.leftovers.remove(item)
 
     async def _status(self, head: Head, context: str, state: str, description: str, link: str | None) -> bool:
         try:

@@ -603,7 +603,8 @@ def test_a_superseded_head_ends_its_open_aggregate_and_a_decided_one_stays(tmp_p
     _tick(control)
     github.open = [Pull(7, NEW, "develop")]
     _tick(control)
-    assert (SHA, "agent/ci", "error", "superseded by a newer head", None) in github.statuses
+    task = f"https://agent.test/tasks/{PR_TASK}"
+    assert (SHA, "agent/ci", "error", "superseded by a newer head", task) in github.statuses
     assert _contexts(github) == {"agent/ci"}
     link.finish("ck-000000000003")
     link.finish("ck-000000000004")
@@ -611,7 +612,62 @@ def test_a_superseded_head_ends_its_open_aggregate_and_a_decided_one_stays(tmp_p
     assert github.statuses[-1][:4] == (NEW, "agent/ci", "success", "2 of 2 passed")
     github.open = [Pull(7, SHA, "develop")]
     _tick(control)  # the new head had ended: its aggregate stays as it was
-    assert (NEW, "agent/ci", "error", "superseded by a newer head", None) not in github.statuses
+    assert not [status for status in github.statuses if status[0] == NEW and status[3] == "superseded by a newer head"]
+
+
+def test_a_superseded_head_whose_final_aggregate_github_refused_gets_it_later(tmp_path: Path) -> None:
+    """The last aggregate GitHub took was pending and the head is superseded before the retry: its final aggregate is
+    posted again on later ticks until GitHub takes it, so the old head never stays pending."""
+    control, link, github, _clock, logs = _mode_controller(tmp_path, "aggregate")
+    _tick(control)
+    link.finish("ck-000000000001")
+    link.finish("ck-000000000002")
+    github.fail["status"] = ["server_error"]
+    _tick(control, poll=False)  # both passed, but GitHub refused the success
+    assert _statuses(github, "agent/ci")[-1] == ("pending", "2 of 2 running")
+    github.open = [Pull(7, NEW, "develop")]
+    github.fail["status"] = ["server_error"]
+    _tick(control)  # superseded now: the success is refused once more and kept
+    assert [item.sha for item in control.leftovers] == []  # the advance of the same tick posted it
+    assert (SHA, "agent/ci", "success", "2 of 2 passed", f"https://agent.test/tasks/{PR_TASK}") in github.statuses
+    assert control.metrics.github == {"status": 2}
+    assert "ci.github_failed call=status error=server_error" in logs
+
+
+def test_a_refused_superseded_aggregate_is_posted_again_until_github_takes_it(tmp_path: Path) -> None:
+    control, _link, github, _clock, _logs = _mode_controller(tmp_path, "aggregate")
+    _tick(control)
+    github.open = [Pull(7, NEW, "develop")]
+    github.fail["status"] = ["server_error", "server_error", "server_error"]
+    asyncio.run(control.poll())  # the superseded aggregate and the new head's first one are refused
+    assert [(item.sha, item.state, item.description) for item in control.leftovers] == [
+        (SHA, "error", "superseded by a newer head")
+    ]
+    _tick(control, poll=False)  # refused once more, then taken on the next tick
+    assert len(control.leftovers) == 1
+    _tick(control, poll=False)
+    assert control.leftovers == []
+    assert (SHA, "agent/ci", "error", "superseded by a newer head", f"https://agent.test/tasks/{PR_TASK}") in (
+        github.statuses
+    )
+
+
+def test_a_head_that_comes_back_drops_the_last_word_of_its_earlier_turn(tmp_path: Path) -> None:
+    control, _link, github, _clock, _logs = _mode_controller(tmp_path, "aggregate")
+    _tick(control)
+    github.open = [Pull(7, NEW, "develop")]
+    github.fail["status"] = ["server_error"]
+    asyncio.run(control.poll())
+    assert [item.sha for item in control.leftovers] == [SHA]
+    github.open = [Pull(7, SHA, "develop")]  # back to the first head before GitHub took its superseded status
+    github.fail["status"] = ["server_error"] * 3  # both leftovers and the first head's new aggregate are refused
+    asyncio.run(control.poll())
+    assert [item.sha for item in control.leftovers] == [NEW]
+    _tick(control, poll=False)
+    assert control.leftovers == []
+    assert (SHA, "agent/ci", "error", "superseded by a newer head", f"https://agent.test/tasks/{PR_TASK}") not in (
+        github.statuses
+    )
 
 
 def test_an_aggregate_github_did_not_take_is_posted_again(tmp_path: Path) -> None:

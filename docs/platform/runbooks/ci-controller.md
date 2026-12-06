@@ -2,7 +2,7 @@
 
 Scope: installing the CI controller next to `agent-runner` on one macOS pool device, creating the GitHub App "agent
 CI" without the platform browser, starting it and checking that the pull requests of a configured repository get their
-`agent/<name>` statuses, whichever pool device created them, and that its release pull requests open by themselves ([16 §18](../spec/16-ci-runners.md) with §17.9, §18.6 and
+commit statuses (`agent/ci` and/or `agent/<name>`, §9), whichever pool device created them, and that its release pull requests open by themselves ([16 §18](../spec/16-ci-runners.md) with §17.9, §18.6 and
 §18.7). Placeholders in angle brackets; nothing here names a device.
 
 ## 1. Prerequisites

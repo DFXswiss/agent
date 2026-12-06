@@ -1389,7 +1389,8 @@ of `agent-runner` behind the local socket. No GitHub Actions, no GitHub runner, 
                 "timeout_seconds": 3600, "cwd": "."}]}
    ```
 
-   At most 20 checks; `name` `[a-z0-9][a-z0-9_-]{0,39}` (status context `agent/<name>`), `command` up to 4096
+   At most 20 checks; `name` `[a-z0-9][a-z0-9_-]{0,39}`, not `ci` (reserved for the aggregate `agent/ci`, step 6;
+   status context `agent/<name>`), `command` up to 4096
    characters, `size` `standard`/`large`/`xlarge` (default: the repository's size), `timeout_seconds` 60–21600 (default
    3600), `cwd` a relative path without `..`. JSON, not YAML: the runner has no YAML parser and needs none. Without the
    file nothing runs and no status is written; a file that does not fit gets the status `error` on `agent/ci` with the
@@ -1430,7 +1431,9 @@ of `agent-runner` behind the local socket. No GitHub Actions, no GitHub runner, 
    `timed_out`) or `error` (else) as soon as one check ended other than `passed`, naming those checks, also while
    others still run; `success` only when the head has checks and every one `passed` (fail-closed: a state the
    aggregate does not know counts as not passed); `error` "superseded by a newer head" when a new head supersedes it
-   while a check was open. Its link is the task's. A check may not be named `ci` (`definition.RESERVED`). The
+   while a check was open; a superseded head whose checks had all ended gets its final aggregate when GitHub had not
+   taken it yet. The last word of a superseded head is posted again every tick until GitHub takes it (dropped when
+   that head comes back and is checked anew), so it never stays `pending`. Its link is the task's. A check may not be named `ci` (`definition.RESERVED`). The
    repository's setting `statuses` of the controller's configuration (`repos.py`) chooses `checks` (per check only),
    `both` (default: the aggregate and per check, so a branch rule that requires `agent/<name>` keeps working) or
    `aggregate` (only `agent/ci`); the runbook ci-controller.md §9 names the switch.
