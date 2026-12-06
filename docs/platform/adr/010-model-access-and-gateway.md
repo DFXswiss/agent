@@ -1,7 +1,7 @@
 # ADR-010: Model access and model gateway (KONZEPT §4, §14.4)
 
 Status: Accepted (2026-11-21)
-Superseded in part by [ADR-538](538-a-runner-is-only-hardware.md) (2026-12-03, rule E-55): the gateway in the VM forwards to the central model relay, which injects the provider credential (§3).
+Superseded in part by [ADR-538](538-a-runner-is-only-hardware.md) (2026-12-03, rule E-58): the gateway in the VM forwards to the central model relay, which injects the provider credential (§3).
 
 - [KONZEPT](../KONZEPT.md): §4, §6, §14.4
 - Deviates from DESIGN.md: no

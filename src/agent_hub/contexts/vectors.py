@@ -82,26 +82,29 @@ def _bodies(wk: bytes) -> tuple[Json, list[Json]]:
     """The sealed link bodies (positive) and their negative vectors."""
     body_key, link_key = context.pr_link_body_key(wk), context.pr_link_key(wk)
     cases = (
-        ("Example-Org/Example-Repo", 17, f"device:{IDS['session']}", "context/nonce/pr-body/0"),
-        ("a/b.c", 1, f"user:{fixed_id('context/user')}", "context/nonce/pr-body/1"),
+        ("Example-Org/Example-Repo", 17, f"device:{IDS['session']}", "context/nonce/pr-body/0", False),
+        ("a/b.c", 1, f"user:{fixed_id('context/user')}", "context/nonce/pr-body/1", False),
+        ("Example-Org/Example-Repo", 18, f"device:{IDS['session']}", "context/nonce/pr-body/2", True),
     )
     bodies: list[Json] = []
-    for repo, number, origin, label in cases:
+    for repo, number, origin, label, adopted in cases:
         tag = context.pr_link_tag(link_key, repo, number)
         binding: Json = {"wg_id": IDS["wg"], "epoch": 2, "tag": tag, "task_id": IDS["task"], "origin": origin}
         nonce = fixed(label, 12)
+        sealed = context.seal_pr_link(body_key, **binding, repo=repo, number=number, adopted=adopted, nonce=nonce)
         bodies.append(
             {
                 **binding,
                 "repo": repo,
                 "number": number,
+                **({"adopted": True} if adopted else {}),
                 "nonce": b64u_encode(nonce),
                 "aad": context.pr_link_body_aad(**binding).decode("ascii"),
-                "plaintext": context.pr_link_body_text(repo, number).decode("ascii"),
-                "sealed": context.seal_pr_link(body_key, **binding, repo=repo, number=number, nonce=nonce),
+                "plaintext": context.pr_link_body_text(repo, number, adopted).decode("ascii"),
+                "sealed": sealed,
             }
         )
-    device, person = bodies
+    device, person, adopted_body = bodies
     binding = {key: device[key] for key in ("wg_id", "epoch", "tag", "task_id", "origin")}
     base = {"workgroup_key": b64u_encode(wk), **binding, "sealed": device["sealed"]}
     aad = context.pr_link_body_aad(**binding)
@@ -111,6 +114,8 @@ def _bodies(wk: bytes) -> tuple[Json, list[Json]]:
         return b64u_encode(aead.seal_blob(body_key, plaintext, aad, fixed("context/nonce/pr-body/raw", 12)))
 
     unsorted = b'{"repo":"' + device["repo"].encode("ascii") + b'","number":17}'
+    not_adopted = b'{"adopted":false,"number":17,"repo":"' + device["repo"].encode("ascii") + b'"}'
+    adopted_binding = {key: adopted_body[key] for key in ("wg_id", "epoch", "tag", "task_id", "origin")}
     other = context.seal_pr_link(
         body_key, **binding, repo="a/b.c", number=1, nonce=fixed("context/nonce/pr-body/other", 12)
     )
@@ -145,6 +150,18 @@ def _bodies(wk: bytes) -> tuple[Json, list[Json]]:
             "open_pr_link",
             {**base, "sealed": raw(unsorted + bytes(context.PR_LINK_BODY_BYTES - len(unsorted)))},
             "header_invalid",
+        ),
+        negative(
+            "pr_body_adopted_false",
+            "open_pr_link",
+            {**base, "sealed": raw(not_adopted + bytes(context.PR_LINK_BODY_BYTES - len(not_adopted)))},
+            "header_invalid",
+        ),
+        negative(
+            "pr_body_adopted_other_task",
+            "open_pr_link",
+            {**base, **adopted_binding, "task_id": IDS["object"], "sealed": adopted_body["sealed"]},
+            "decrypt_failed",
         ),
     ]
     return {"body_key": b64u_encode(body_key), "bodies": bodies}, invalid

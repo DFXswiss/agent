@@ -8,6 +8,7 @@ resume run in the Linux suite (``guest_linux/test_contexts_linux.py``).
 
 from __future__ import annotations
 
+import errno
 import io
 import json
 import os
@@ -15,6 +16,7 @@ import shutil
 import stat
 import tarfile
 import time
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
@@ -415,6 +417,54 @@ def test_export_refusals(
     assert export(control_client).json() == {"error": "not_found"}
 
 
+@pytest.mark.parametrize(
+    ("failure", "cause"),
+    [
+        (FilesError("unavailable", cause="file_changed"), "file_changed"),
+        (OSError(errno.ENOSPC, "No space left on device"), "enospc"),
+        (OSError("no number"), "oserror"),
+        (MemoryError(), "out_of_memory"),
+    ],
+)
+def test_a_failed_export_names_its_cause(
+    manager: sessions.SessionManager,
+    context: ControlContext,
+    control_client: ControlClient,
+    *,
+    monkeypatch: pytest.MonkeyPatch,
+    failure: BaseException,
+    cause: str,
+) -> None:
+    """2026-12-03: eight exports answered a bare `unavailable` and nothing told why (`detail.cause`)."""
+    build_session(manager, context)
+
+    def broken(*_args: object, **_kwargs: object) -> None:
+        raise failure
+
+    monkeypatch.setattr(contexts, "export_context", broken)
+    reply = export(control_client)
+    assert (reply.status, reply.json()) == (503, {"error": "unavailable", "detail": {"cause": cause}})
+
+
+def test_waits_for_input(manager: sessions.SessionManager, context: ControlContext) -> None:
+    """A conversation that ends with a final answer and was quiet long enough (`control.end_turn`)."""
+    base = build_session(manager, context)
+    session = context.state.session(OLD)
+    assert session is not None
+    conversation = base / "home" / ".claude" / "projects" / cwd_key(str(base / "work")) / f"{CID}.jsonl"
+    written = conversation.stat().st_mtime
+    assert contexts.waits_for_input(session, 60, wall=lambda: written + 61)
+    assert not contexts.waits_for_input(session, 60, wall=lambda: written + 10)  # written to just now
+    call = b'{"type":"assistant","message":{"content":[{"type":"tool_use","id":"t1"}]}}\n'
+    conversation.write_bytes(line(prompt("hello", str(base / "work"))) + call)
+    later = conversation.stat().st_mtime + 61
+    assert not contexts.waits_for_input(session, 60, wall=lambda: later)  # a tool call runs
+    assert not contexts.waits_for_input(replace(session, claude_session_id=None), 60, wall=lambda: later)
+    assert not contexts.waits_for_input(replace(session, uid=-1), 60, wall=lambda: later)
+    assert not contexts.waits_for_input(replace(session, claude_session_id=OLD), 60, wall=lambda: later)  # no file
+    assert not contexts.waits_for_input(replace(session, workspace="/nowhere/work"), 60, wall=lambda: later)
+
+
 @pytest.mark.parametrize("damage", ["no-claude", "no-project", "no-file", "a-directory", "foreign"])
 def test_a_session_without_its_conversation_is_a_state_conflict(
     manager: sessions.SessionManager, context: ControlContext, control_client: ControlClient, damage: str
@@ -461,7 +511,7 @@ def test_a_file_that_shrinks_while_it_is_read_is_unavailable(tmp_path: Path) -> 
         assert reader.read(2) == b"ab"
         with pytest.raises(FilesError) as error:
             reader.read()
-        assert error.value.code == "unavailable"
+        assert (error.value.code, error.value.cause) == ("unavailable", "file_changed")
         assert contexts._Reader(fd, 0).read(3) == b""
     finally:
         os.close(fd)
@@ -688,7 +738,7 @@ def test_a_staging_root_that_is_no_directory_is_unavailable(
     root.parent.mkdir(parents=True)
     root.write_text("x")
     reply = stage_raw(control_client, tar_of(("context.json", context_json())))
-    assert (reply.status, reply.json()) == (503, {"error": "unavailable"})
+    assert (reply.status, reply.json()) == (503, {"error": "unavailable", "detail": {"cause": "stage_root_invalid"}})
 
 
 def test_staged_of_a_missing_or_damaged_staging(manager: sessions.SessionManager) -> None:

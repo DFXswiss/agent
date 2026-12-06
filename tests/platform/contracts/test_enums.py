@@ -145,6 +145,8 @@ SPEC_AUDIT_FIXED = (
     " session.context_refused session.pr_linked"
     # ADR-083 (KOR-46): withdrawing a waiting prompt
     " prompt.withdraw session.prompt_withdrawn"
+    # CI-02: a session seals its pull-request link again (an adopted pull request)
+    " session.pr_resealed"
 )
 SPEC_AUDIT_PATTERNS = {
     # 04-crypto.md section 4.7
@@ -188,6 +190,9 @@ DECIDED_AUDIT = (
 )
 # 12-billing.md sections 8 and 10 (contracts/changes/KOR-31.md): credit changes, USD/CHF rates and the export.
 KOR31_AUDIT = "credit.changed billing.fx_set billing.export"
+
+ADR544_AUDIT = "terminal.connect terminal.close"
+"""ADR-544: the tunnel of the person's terminal on a session's pane joined and ended (metadata only)."""
 # ADR-477 section 7 (contracts/changes/ADR-477.md): the operator adds a market price of the USD equivalent.
 ADR477_AUDIT = "consumption.price_added"
 # ADR-078 (contracts/changes/KOR-47.md): defaults, primary mark and the task's identity; the reads come from INDEX.json.

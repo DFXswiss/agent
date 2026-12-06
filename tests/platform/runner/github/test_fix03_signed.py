@@ -31,6 +31,8 @@ from ..credentials.kit import ALICE, ck
 from ..operations.kit import TASK, WG
 from .conftest import REPO, TOKEN
 from .run10_kit import R10, MockDouble, known_user, refused, run10, user_signing_key, world
+from .test_app_pipeline import BOT as APP_BOT
+from .test_app_pipeline import app_body, app_world
 
 BOT_SEED = bytes(range(32, 64))
 BOT_TOKEN = "double-bot-token"  # not a secret: the double only compares it
@@ -55,7 +57,18 @@ def seeded() -> dict[str, Any]:
 
 
 def bot_body(**extra: Any) -> dict[str, Any]:
+    """The body of the account `octo-bot` (103). A person's token acts as the person's own record; a record of an
+    organization acts only as its GitHub App or the operator's account (ADR-681 section 7), so a keyed `octo-bot` the
+    acting person may use is one of her own records here (`owner=ALICE`)."""
     return identity_body(login="octo-bot", user_id=103, token=BOT_TOKEN, **extra)
+
+
+def with_app(data: dict[str, Any]) -> dict[str, Any]:
+    """`data` with the organization's GitHub App `octo-agent` installed for `hello` and `second` (ADR-681)."""
+    found = app_world()
+    data["apps"] = found["apps"]
+    data["installations"].append(found["installations"][-1])
+    return data
 
 
 class Kit:
@@ -86,8 +99,8 @@ def test_a_commit_that_cannot_be_signed_is_refused_with_the_identity_to_use(
     store_dsn: str, start_github: Any, tmp_path: Path
 ) -> None:
     """The committer (a record of the person's account without a key; no record of that account holds one) cannot
-    sign: refused `identity_unavailable` before anything reaches GitHub, naming the company record that signs and may
-    write the repository. Without such a record the refusal names what a person can do."""
+    sign: refused `identity_unavailable` before anything reaches GitHub, naming the record that signs and may write the
+    repository. Without such a record the refusal names what a person can do."""
     github = start_github(world=seeded())
 
     async def body(r: R10) -> None:
@@ -99,7 +112,7 @@ def test_a_commit_that_cannot_be_signed_is_refused_with_the_identity_to_use(
         assert refused(op) == "identity_unavailable"
         assert op.answer is not None
         assert op.answer["error"]["message"] == commit.NO_KEY + commit.NO_SIGNER
-        bot = kit.hub.add(bot_body(signing_key=user_signing_key(BOT_SEED)), owner=ORG_A, kind="org")
+        bot = kit.hub.add(bot_body(signing_key=user_signing_key(BOT_SEED)), owner=ALICE)
         op = await r.run(sid, "github.commit", {**COMMIT, "github_identity": unkeyed})
         assert refused(op) == "identity_unavailable"
         assert op.answer is not None
@@ -155,9 +168,10 @@ def test_without_a_choice_an_identity_that_signs_and_may_write_is_preferred(
     store_dsn: str, start_github: Any, tmp_path: Path
 ) -> None:
     """The person's primary record holds no key and no record of its account does: without `github_identity`, a choice
-    or a default the commit is made by the company record that signs and may write the repository - never unsigned.
-    A keyed record that may not write the repository, or that is not enabled for the workgroup, is not taken."""
-    data = seeded()
+    or a default the commit is made by the company record that signs and may write the repository - the
+    organization's GitHub App, whose commits GitHub signs (ADR-681) - never unsigned. A keyed record that may not write
+    the repository, or an App that is not enabled for the workgroup, is not taken."""
+    data = with_app(seeded())
     data["users"].append(
         {
             "login": "read-bot",
@@ -175,8 +189,8 @@ def test_without_a_choice_an_identity_that_signs_and_may_write_is_preferred(
         reader = identity_body(
             login="read-bot", user_id=104, token="double-read-token", signing_key=user_signing_key(bytes(range(64, 96)))
         )
-        kit.hub.add(reader, owner=ORG_A, kind="org")  # no access to the repository at all
-        hidden = kit.hub.add(bot_body(signing_key=user_signing_key(BOT_SEED)), owner=ORG_A, kind="org")
+        kit.hub.add(reader, owner=ALICE)  # no access to the repository at all
+        hidden = kit.hub.add(app_body(), owner=ORG_A, kind="org")
         sid = await kit.start()
         await choose(kit.env.pool, enabled=[], session_id=sid, task_id=TASK)
         kit.change(sid, "four\n")
@@ -213,22 +227,24 @@ def test_the_identity_list_names_a_record_added_after_its_owner_was_cached(
     with a key was added at the hub later. The list read the owner at the hub only while nothing of it was cached, so
     the new record stayed missing until the owner's `credentials` hint reached the device (about 25 minutes). Now the
     owner is listed at every call. `signing` says whether the identity's commits are signed."""
-    github = start_github(world=seeded())
+    github = start_github(world=with_app(seeded()))
 
     async def body(r: R10) -> None:
         kit = Kit(r)
         sid = await kit.start()
-        plain = kit.hub.add(bot_body(), owner=ORG_A, kind="org")
+        plain = kit.hub.add(bot_body(source="operator"), owner=ORG_A, kind="org")  # the operator's account
+        unusable = kit.hub.add(bot_body(signing_key=user_signing_key(BOT_SEED)), owner=ORG_A, kind="org")
         await identities.sync_owner(kit.env.context, ORG_A)  # the organization's records are cached now
-        keyed = kit.hub.add(bot_body(signing_key=user_signing_key(BOT_SEED)), owner=ORG_A, kind="org")
+        keyed = kit.hub.add(app_body(), owner=ORG_A, kind="org")  # its GitHub App, added at the hub later
         op = await r.run(sid, "github.list_identities", {})
         assert op.state == "succeeded", op.answer
         assert op.result is not None
         found = {item["id"]: item for item in op.result["identities"]}
         assert keyed in found
-        assert (found[keyed]["signing"], found[keyed]["source"]) == (True, "task_org")
-        # the record without a key signs through the key of its account (FIX-02)
-        assert found[plain]["signing"] is True
+        assert (found[keyed]["login"], found[keyed]["signing"], found[keyed]["source"]) == (APP_BOT, True, "task_org")
+        # the operator's account holds no key, and a person's token stored as a company account is not listed
+        assert found[plain]["signing"] is False
+        assert unusable not in found
         own = next(item for item in op.result["identities"] if item["primary"])
         assert own["signing"] is True
 
@@ -454,7 +470,7 @@ def test_a_signing_identity_that_writes_through_its_fork_may_write(
     async def body(r: R10) -> None:
         kit = Kit(r)
         unkeyed = kit.hub.add(identity_body(token=TOKEN), owner=ALICE)
-        bot = kit.hub.add(bot_body(signing_key=user_signing_key(BOT_SEED)), owner=ORG_A, kind="org")
+        bot = kit.hub.add(bot_body(signing_key=user_signing_key(BOT_SEED)), owner=ALICE)
         sid = await kit.start()
         kit.change(sid, "fork\n")
         op = await r.run(sid, "github.commit", {**COMMIT, "github_identity": unkeyed})
@@ -482,7 +498,7 @@ def test_may_write_needs_a_write_right_and_is_kept(store_dsn: str, start_github:
     async def body(r: R10) -> None:
         kit = Kit(r)
         sid = await kit.start()
-        bot = kit.hub.add(bot_body(signing_key=user_signing_key(BOT_SEED)), owner=ORG_A, kind="org")
+        bot = kit.hub.add(bot_body(signing_key=user_signing_key(BOT_SEED)), owner=ALICE)
         book = await identity.loaded(kit.env.context)
         op = await r.run(sid, "github.list_identities", {})  # the operation of the acting user
         async with store_session(kit.env.pool) as conn:
@@ -495,7 +511,7 @@ def test_may_write_needs_a_write_right_and_is_kept(store_dsn: str, start_github:
         assert await identity.signs_for(kit.env.context, op, found[0], 103) is True
         assert await identity.signs_for(kit.env.context, op, found[0], 101) is False
         claimed = identity_body(login="octo-bot", user_id=104, token=BOT_TOKEN, signing_key=user_signing_key(BOT_SEED))
-        other = kit.hub.add(claimed, owner=ORG_A, kind="org")
+        other = kit.hub.add(claimed, owner=ALICE)
         listed = await identity.keyed(kit.env.context, op, session, book, listed=True)
         [wrong] = [item for item in listed if item.found.id == other]
         assert await identity.signs_for(kit.env.context, op, wrong, 104) is False  # its token is octo-bot's (103)

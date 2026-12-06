@@ -1095,6 +1095,14 @@ def test_the_notice_texts_and_ids() -> None:
     assert keeper.notice_text(behind, found, pull, "Migration numbers: x.").endswith(
         "never wait for develop to stop moving.\n\nMigration numbers: x."
     )
+    assert "workspace holds work" in keeper.notice_text(behind, found, pull)
+    # a merge the company's App may not write (its installation lacks `workflows`): that reason, not the workspace's
+    blocked = keeper.Row(keeper.BEHIND, None, list(keeper.WORKFLOWS_BLOCKED), stamp, False)
+    reason = keeper.notice_text(blocked, found, pull)
+    assert "develop changed files below .github/workflows/" in reason
+    assert "may not write workflow files in this repository" in reason
+    assert "grants the App Workflows read and write" in reason
+    assert "workspace holds work" not in reason
     first = keeper.prompt_id(found, "b" * 40, stamp)
     assert first == keeper.prompt_id(keeper.Candidate(found.session_id, "octo-org/hello", 7), "b" * 40, stamp)
     assert first != keeper.prompt_id(found, "e" * 40, stamp)
@@ -1202,7 +1210,7 @@ def test_a_workspace_that_cannot_be_shown_equal_to_the_head_is_never_merged_over
             monkeypatch.setattr(merge_prep, "latest", pending)
         elif case == "export_fails":
 
-            async def broken(*_args: Any) -> Any:
+            async def broken(*_args: Any, **_kwargs: Any) -> Any:
                 raise snapshot.SnapshotInvalid("member")
 
             monkeypatch.setattr(snapshot, "take", broken)

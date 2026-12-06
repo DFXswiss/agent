@@ -28,7 +28,7 @@ columns and tables stay unused.
 
 ## 2. The provider's management key (DFX access on own hardware)
 
-**Central procedure (rule [E-55](../KONZEPT.md#e-55), [ADR-538](../adr/538-a-runner-is-only-hardware.md)).** The
+**Central procedure (rule [E-58](../KONZEPT.md#e-58), [ADR-538](../adr/538-a-runner-is-only-hardware.md)).** The
 management key and the platform key of the provider do not belong on a runner device: they become records sealed to
 the platform key, the DFX key issuer runs in the central executor, and no key file and no setting exists on any device.
 The steps below are the **legacy path** until the central executor runs the issuer (ADR-538 P3); a device installed

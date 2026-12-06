@@ -4,8 +4,11 @@ Status: Accepted (2026-11-24); amended by [ADR-113](113-github-account-private-o
 private organization only the own record of the person who gave the instruction acts (no company record, no default,
 no operator's account); in a team organization a company record acts only in the workgroups an admin enabled it for;
 a commit of a company record has it as author and committer, is signed with its key and names that person as
-`Co-authored-by`.
-Superseded in part by [ADR-538](538-a-runner-is-only-hardware.md) (2026-12-03, rule E-55): §7: the operator's token file is replaced by a GitHub identity record of the operator.
+`Co-authored-by`; amended by [ADR-681](681-github-app-company-identity.md) (2026-12-05): a company record may hold a
+GitHub App of the organization instead of a token, it acts as `<slug>[bot]` with short-lived installation tokens, and
+its commits carry no author, committer or own signature, so that GitHub signs them (sections 1, 4, 5 and the
+addendum).
+Superseded in part by [ADR-538](538-a-runner-is-only-hardware.md) (2026-12-03, rule E-58): §7: the operator's token file is replaced by a GitHub identity record of the operator.
 
 - [KONZEPT](../KONZEPT.md): [Idee 31](../KONZEPT.md#k-idee-31), [Idee 37](../KONZEPT.md#k-idee-37), [Idee 42](../KONZEPT.md#k-idee-42), [§16 Punkt 7](../KONZEPT.md#k-16-b7)
 - Deviates from DESIGN.md: yes (as ADR-015)
@@ -36,6 +39,8 @@ From GitHub's public documentation (REST "Git database / commits", "About commit
    committer information, and no custom signature information". A REST commit (`POST /repos/{r}/git/commits`) with an
    OAuth, App user or personal token and no `signature` is `verification.reason = "unsigned"`. `createCommitOnBranch`
    "does not support specifying the author or committer" – a GitHub signature and a chosen author exclude each other.
+   (ADR-681 uses exactly the App case: a REST commit with an App's installation token and no author, committer or
+   signature, which GitHub signs as the bot.)
 2. **Author and committer are free fields of the REST call.** `author {name, email, date?}` defaults to the
    authenticated user, `committer` to the author. GitHub stores any values; it links a commit to an account by the
    email address (the account's verified addresses, including its `<id>+<login>@users.noreply.github.com` address).
@@ -90,6 +95,15 @@ runner computes for the signed object (the byte-exact form of the signed commit)
   account the admin's client does the same with the organization's records.
 - Body (`contracts/credentials/github.json`, additive): `name` (display name, optional), `source` adds `operator`,
   `signing_key {alg:"ssh-ed25519", seed, public, github_key_id?}` (optional, §5).
+
+> **Amended by [ADR-681](681-github-app-company-identity.md) (2026-12-05):** a company record may hold a GitHub App
+> owned by the organization's GitHub organization instead of a token (`source:"app"`, `login` `<slug>[bot]`, `app
+> {app_id, client_id?, slug, private_key, installations}`, no `token`, no `signing_key`). It is sealed and written
+> exactly as above; the hub additionally learns `app {app_id, slug}`. A person's own record never holds that form.
+> An admin registers it only with the agent tool (`github connect --org <org> --app-id <id> --private-key <file>`); the
+> browser connects no company account. A `github.connect` for an organization (the device-flow or token way above)
+> stores only the operator's account of section 7 (`source:"operator"`); any other token is refused
+> (`github_app_refused`, reason `token_company`) and nothing is stored, so a person's token is never a company account.
 - **Rotation of a user's `CK`.** The rotation must contain the primary records as before; non-primary `github`
   records that an old browser does not know may be left out and keep their epoch, and a current client re-seals them
   under the new epoch at once (rewrap job). A removed device can thus read such a record until it is re-sealed –
@@ -159,6 +173,13 @@ the one chosen.
 - `signing`: `none` or `key` (default: `key` when the committer identity holds a signing key, else `none`). GitHub
   signatures are not offered: REST commits are never signed by GitHub (pre-study 1).
 
+> **Amended by [ADR-681](681-github-app-company-identity.md) (2026-12-05):** GitHub signatures are offered for one
+> case: a commit whose committer is a GitHub App record is created with the installation token and without `author`,
+> `committer` and `signature`, so GitHub signs it as `<slug>[bot]` (author and committer are the bot, `<bot
+> id>+<slug>[bot]@users.noreply.github.com`); `signing:"none"` is `identity_forbidden` for it. The acting person is the
+> first `Co-authored-by` trailer as in ADR-113 section 3. For every other record the sentence above stays: a REST
+> commit of a user token is never signed by GitHub.
+
 ### 5. Own signing key per identity
 `github.connect` takes `signing_key: true`: after the account is checked the device creates an Ed25519 key, registers
 it with `POST /user/ssh_signing_keys` and puts it into the record (`signing:"registered"`); without the scope GitHub
@@ -168,6 +189,10 @@ the SSH signature format (namespace `git`, SHA-512) over the commit object the r
 its eligible devices for a personal account, the organization's devices (and, once, the admin who stores it) for a
 company account. A key in the operator's account is only created
 when an admin of its organization asks for it (question F4 of the owner).
+
+> **Amended by [ADR-681](681-github-app-company-identity.md) (2026-12-05):** a GitHub App record holds no signing key;
+> GitHub signs its commits (section 4 note). Its private key reaches what the App's installations reach, and an admin
+> revokes it at GitHub (the App's settings, "Private keys").
 
 ### 6. Traceability
 The registration of every operation carries `triggered_by` (H) and, for GitHub types, `github_identity` (the acting
@@ -201,7 +226,8 @@ audits every change of the list (`runner.operator_github_users`).
 - A personal account is never a default; a workgroup or organization that wants a shared account connects one for
   the organization.
 - Signing needs a scope that tokens of the GitHub App do not have; commits stay unsigned unless the account's
-  connection has `write:ssh_signing_key`.
+  connection has `write:ssh_signing_key`. (The App of this sentence is the device-flow App of ADR-015 acting for a
+  user; a company account's own GitHub App, ADR-681, needs no such scope, because GitHub signs its commits.)
 
 ## Alternatives considered
 - One identity per user plus an "org flag": cannot model several accounts per person or a company account that no
@@ -228,3 +254,7 @@ the human may act with that holds a key and may write the repository itself is t
 its fork, HOT-33, is named by the refusals but never taken by itself). Every other type keeps the order of section 3. The push names GitHub's verification of each new commit, and
 `github.list_commits` lists it per commit of a pull request. Decisions:
 [decisions/FIX-03.md](../decisions/FIX-03.md).
+
+> **Amended by [ADR-681](681-github-app-company-identity.md) (2026-12-05):** a commit of a GitHub App record counts
+> as signed (GitHub signs it, `signing` `"github"` in the pre-check data), and the resolution step above may take an
+> App record the human may act with whose installation may write the repository (`contents: write`).

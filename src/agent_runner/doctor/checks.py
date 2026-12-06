@@ -29,7 +29,7 @@ and an optional value (versions, counts, seconds; never a secret). The order is 
   `version_unknown` (no answer within the limit, or no version in the output) or `pin_missing` (the pin cannot be
   read; value: the version found). A different `LOGIN_ARGV` (a test double) is only checked for being executable: ok
   `executable`. It stays until the strip of ADR-538 (step P6), while the login still runs on the device.
-- `hardware_only` (rule E-55, ADR-538 section 6): a runner device is only hardware. Ok `clean` when none of the items
+- `hardware_only` (rule E-58, ADR-538 section 6): a runner device is only hardware. Ok `clean` when none of the items
   below is left on the device; warn `credential_functions` otherwise, the value naming each item left
   (never a value of it): `setting:<NAME>` for every setting of `CREDENTIAL_SETTINGS` set in the caller's environment or
   in the installed LaunchDaemon plist, `program:<name>` for every login program of `LOGIN_PROGRAMS` in the daemon's
@@ -257,7 +257,7 @@ class StoreFacts:
     """The work VM requests waiting in the queue now (`runner.workvm_wait` without a hold) and the seconds the oldest of
     them has waited."""
     credentials: list[str] = field(default_factory=list)
-    """The credential tables with a row (`CREDENTIAL_TABLES`, then `scope_key`), rule E-55."""
+    """The credential tables with a row (`CREDENTIAL_TABLES`, then `scope_key`), rule E-58."""
 
 
 WORKVM_QUEUE = "workvm_queue"
@@ -354,7 +354,7 @@ def read_store(dsn: str | None, lima_home: Path | None = None) -> StoreFacts:
 
 def held_credentials(conn: psycopg.Connection[Any]) -> list[str]:
     """The credential tables of the store that hold a row (`CREDENTIAL_TABLES`), then `scope_key` when a credential key
-    or a platform key is held (rule E-55)."""
+    or a platform key is held (rule E-58)."""
     held = []
     for table in CREDENTIAL_TABLES:
         query = sql.SQL("SELECT EXISTS (SELECT 1 FROM runner.{})").format(sql.Identifier(table))
@@ -512,7 +512,7 @@ def _present(path: Path) -> bool:
 def check_hardware_only(
     env: Mapping[str, str], search_path: str, home: Path, facts: StoreFacts, login_extra: Callable[[], bool]
 ) -> Check:
-    """Rule E-55: what of a credential function is left on this device (module docstring)."""
+    """Rule E-58: what of a credential function is left on this device (module docstring)."""
     left = [f"setting:{name}" for name in CREDENTIAL_SETTINGS if env.get(PREFIX + name, "")]
     left += [f"program:{name}" for name in LOGIN_PROGRAMS if shutil.which(name, path=search_path) is not None]
     if login_extra():

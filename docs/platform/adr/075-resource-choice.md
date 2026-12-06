@@ -1,7 +1,7 @@
 # ADR-075: Resource choice – several VMs and devices per workgroup, own choice, waiting instead of refusing
 
 Status: Accepted (2026-11-24)
-Superseded in part by [ADR-538](538-a-runner-is-only-hardware.md) (2026-12-03, rule E-55): a runner device no longer receives organization and workgroup keys (§4a, P7).
+Superseded in part by [ADR-538](538-a-runner-is-only-hardware.md) (2026-12-03, rule E-58): a runner device no longer receives organization and workgroup keys (§4a, P7).
 
 - [KONZEPT](../KONZEPT.md): [§3](../KONZEPT.md#k-3), [§5](../KONZEPT.md#k-5), [§8](../KONZEPT.md#k-8)
 - Deviates from DESIGN.md: no

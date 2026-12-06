@@ -2,8 +2,10 @@
 untrusted stream and written as a Git bundle, without the `git` binary and without parsing a single object.
 
 `fetch_request(wants)` is the body of `POST <web>/<owner>/<name>.git/git-upload-pack` (header `Git-Protocol:
-version=2`): `command=fetch`, `object-format=sha1`, a delimiter, `ofs-delta`, `no-progress`, one `want <sha>` per
-commit and `done` - the server answers with the whole history of the wanted commits as one pack, no negotiation.
+version=2`): `command=fetch`, `object-format=<format>`, a delimiter, `ofs-delta`, `no-progress`, one `want <sha>` per
+commit and `done` - the server answers with the whole history of the wanted commits as one pack, no negotiation. The
+format is the one of the wanted IDs (`gitobj.object_format`: `sha1` for 40 hex digits, `sha256` for 64; all wants of
+one request have one format), as git names it: a server refuses a request whose format is not the repository's.
 
 `Answer` reads the response piece by piece (`feed(chunk)`, then `close()`). It accepts exactly what a v2 fetch answer
 with `done` is: optional sections before `packfile` (`acknowledgments`, `shallow-info`, `wanted-refs`,
@@ -12,26 +14,31 @@ pack data (handed to `write`), band 2 progress (ignored), band 3 a fatal error (
 it. An `ERR` line is a refusal of the server too (for example a commit it does not serve: `not our ref`). Everything
 else - a length that is no lower-case hex, shorter than 4 or longer than `MAX_PKT`, data after the end, an answer that
 ends early or has no pack - is `WireInvalid`. The pack data is checked on the way (`PackCheck`): it starts with
-`PACK`, version 2 or 3, and ends with the SHA-1 of everything before it. The object count is reported, the objects are
-not read: `git clone` in the work VM indexes the pack and checks every object id itself.
+`PACK`, version 2 or 3, and ends with the hash of the object format (SHA-1, 20 bytes; SHA-256, 32 bytes) of everything
+before it. The object count is reported, the objects are not read: `git clone` in the work VM indexes the pack and
+checks every object id itself.
 
-`bundle_header(refs)` is the head of a v2 bundle (`# v2 git bundle`, one `<sha> <ref>` line per ref, an empty line);
-the pack follows it unchanged. A bundle without prerequisites is a complete repository: `git clone x.bundle` makes a
-working tree with the modes of the commit (executable bits included).
+`bundle_header(refs)` is the head of a bundle: a v2 bundle (`# v2 git bundle`, one `<sha> <ref>` line per ref, an
+empty line) for SHA-1 IDs, a v3 bundle (`# v3 git bundle`, the capability `@object-format=sha256`, the refs, an empty
+line) for SHA-256 IDs - git writes and reads SHA-256 bundles only as v3; the pack follows it unchanged. A bundle
+without prerequisites is a complete repository: `git clone x.bundle` makes a working tree with the modes of the commit
+(executable bits included).
 """
 
 from __future__ import annotations
 
-import hashlib
 import re
 from collections.abc import Callable, Sequence
+
+from agent_runner.github import gitobj
 
 MAX_PKT = 65520
 """The longest pkt-line Git sends (`LARGE_PACKET_MAX`)."""
 SECTIONS = frozenset({b"acknowledgments", b"shallow-info", b"wanted-refs", b"packfile-uris"})
-SHA_RE = re.compile(r"^[0-9a-f]{40}$")
+SHA_RE = gitobj.OID_RE
 REF_RE = re.compile(r"^(HEAD|refs/heads/[A-Za-z0-9._/-]{1,200})$")
-PACK_TRAILER = 20
+PACK_TRAILERS = {gitobj.SHA1: 20, gitobj.SHA256: 32}
+"""The length of a pack's trailer, the hash of everything before it, by object format."""
 HEX4 = re.compile(rb"[0-9a-f]{4}")
 FLUSH = b"0000"
 DELIM = b"0001"
@@ -55,22 +62,33 @@ def pkt(data: bytes) -> bytes:
 
 
 def fetch_request(wants: Sequence[str]) -> bytes:
-    """The body of a v2 fetch of `wants` (full SHAs) with their whole history (module docstring)."""
+    """The body of a v2 fetch of `wants` (full SHAs of one object format) with their whole history (module
+    docstring)."""
     if not wants or any(SHA_RE.fullmatch(want) is None for want in wants):
         raise ValueError("wants must be full lower-case SHAs")
-    lines = [pkt(b"command=fetch\n"), pkt(b"object-format=sha1\n"), DELIM, pkt(b"ofs-delta\n"), pkt(b"no-progress\n")]
+    formats = {gitobj.object_format(want) for want in wants}
+    if len(formats) != 1:
+        raise ValueError("wants must have one object format")
+    named = pkt(f"object-format={formats.pop()}\n".encode())
+    lines = [pkt(b"command=fetch\n"), named, DELIM, pkt(b"ofs-delta\n"), pkt(b"no-progress\n")]
     lines += [pkt(f"want {want}\n".encode()) for want in dict.fromkeys(wants)]
     return b"".join([*lines, pkt(b"done\n"), FLUSH])
 
 
 def bundle_header(refs: Sequence[tuple[str, str]]) -> bytes:
-    """The head of a v2 bundle naming `refs` (`(sha, name)`, at least one)."""
+    """The head of a bundle naming `refs` (`(sha, name)`, at least one, all of one object format; module docstring)."""
     if not refs:
         raise ValueError("a bundle names at least one ref")
     for sha, name in refs:
         if SHA_RE.fullmatch(sha) is None or REF_RE.fullmatch(name) is None:
             raise ValueError("invalid bundle ref")
-    return b"# v2 git bundle\n" + b"".join(f"{sha} {name}\n".encode() for sha, name in refs) + b"\n"
+    formats = {gitobj.object_format(sha) for sha, _name in refs}
+    if len(formats) != 1:
+        raise ValueError("bundle refs of more than one object format")
+    named = b"".join(f"{sha} {name}\n".encode() for sha, name in refs)
+    if formats.pop() == gitobj.SHA256:
+        return b"# v3 git bundle\n@object-format=sha256\n" + named + b"\n"
+    return b"# v2 git bundle\n" + named + b"\n"
 
 
 def _printable(raw: bytes) -> str:
@@ -79,11 +97,13 @@ def _printable(raw: bytes) -> str:
 
 
 class PackCheck:
-    """The checks of the pack data passed through it (module docstring); `write` gets every byte unchanged."""
+    """The checks of the pack data passed through it (module docstring); `write` gets every byte unchanged; `fmt` is
+    the object format of the repository, whose hash the trailer is."""
 
-    def __init__(self, write: Callable[[bytes], object]) -> None:
+    def __init__(self, write: Callable[[bytes], object], fmt: str = gitobj.SHA1) -> None:
         self._write = write
-        self._digest = hashlib.sha1(usedforsecurity=False)
+        self._digest = gitobj.hasher(fmt)
+        self._trailer = PACK_TRAILERS[fmt]
         self._head = b""
         self._tail = b""
         self.size = 0
@@ -101,19 +121,19 @@ class PackCheck:
         self.size += len(data)
         self._write(data)
         joined = self._tail + data
-        self._digest.update(joined[:-PACK_TRAILER])
-        self._tail = joined[-PACK_TRAILER:]
+        self._digest.update(joined[: -self._trailer])
+        self._tail = joined[-self._trailer :]
 
     def close(self) -> None:
-        if self.objects is None or len(self._tail) != PACK_TRAILER or self._digest.digest() != self._tail:
+        if self.objects is None or len(self._tail) != self._trailer or self._digest.digest() != self._tail:
             raise WireInvalid("the pack is incomplete or its checksum does not match")
 
 
 class Answer:
-    """A v2 fetch answer read piece by piece (module docstring)."""
+    """A v2 fetch answer read piece by piece (module docstring); `fmt`: the object format of its pack."""
 
-    def __init__(self, write: Callable[[bytes], object]) -> None:
-        self.pack = PackCheck(write)
+    def __init__(self, write: Callable[[bytes], object], fmt: str = gitobj.SHA1) -> None:
+        self.pack = PackCheck(write, fmt)
         self._buffer = b""
         self._state = "sections"  # sections -> skip (a section's lines) -> packfile -> done
 

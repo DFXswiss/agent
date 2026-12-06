@@ -64,7 +64,7 @@ export function GithubAccounts({ primaryConnected }: { readonly primaryConnected
   const { t } = useI18n();
   const reason = useReason();
   const { state, error, reload } = useIdentities();
-  const text = useIdentityText(state.knownLogins, null);
+  const text = useIdentityText(null);
   const [open, setOpen] = useState<Open>(null);
   const [busy, setBusy] = useState(false);
   const [failed, setFailed] = useState<string | null>(null);

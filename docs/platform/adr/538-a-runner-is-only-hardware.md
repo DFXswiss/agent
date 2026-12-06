@@ -1,11 +1,11 @@
 # ADR-538: A runner device is only hardware – every credential function runs centrally
 
-Status: Accepted (2026-12-03; rule E-55 of the owner). Supersedes in part ADR-007, ADR-010, ADR-011, ADR-015,
+Status: Accepted (2026-12-03; rule E-58 of the owner). Supersedes in part ADR-007, ADR-010, ADR-011, ADR-015,
 ADR-052, ADR-053, ADR-074, ADR-075, ADR-078 §7, ADR-081 §7, ADR-090 §2 and §4, ADR-092, ADR-099, ADR-100, ADR-110 §1,
 ADR-465 (the `login` part of the platform profile), ADR-470 §2 and §3 (who holds the platform key) and ADR-471 (who
 receives the organization keys); section 10 lists each part.
 
-- [KONZEPT](../KONZEPT.md): [E-55](../KONZEPT.md#e-55), [E-50](../KONZEPT.md#e-50), [E-31](../KONZEPT.md#e-31), [§5](../KONZEPT.md#k-5), [§3 Punkt 8](../KONZEPT.md#k-3-b8)
+- [KONZEPT](../KONZEPT.md): [E-58](../KONZEPT.md#e-58), [E-50](../KONZEPT.md#e-50), [E-31](../KONZEPT.md#e-31), [§5](../KONZEPT.md#k-5), [§3 Punkt 8](../KONZEPT.md#k-3-b8)
 - Deviates from DESIGN.md: no
 - Summary: A runner device only provides Lima VMs: it authenticates as a device, takes orders, runs VMs from the golden, reports capacity, health and metrics and carries data between the platform and its VMs. Every function that holds, opens, renews, measures or logs in a credential - Claude subscriptions (also the operator's), mailboxes, GitHub, the model-access keys, `dfx.debug` - moves to the central executor, a principal of the platform that runs on a host the platform operates and never on a runner device. Model requests of a session leave its VM through the central model relay, which injects the provider credential, so no provider credential reaches a runner device or a VM. The rollout makes the central path live first and strips the runner devices last; running tasks keep their model access at every step.
 
@@ -127,7 +127,7 @@ request, `adr/README.md`.)
   taken: they keep their own organization keys as today, and the central executor never receives keys of an
   organization only because one of its own devices runs a session.
 - Today the runner opens prompts and session records with the keys of the organization (05-runner.md §2, §6); that is
-  part of the open deviation of rule E-55 until package P7.
+  part of the open deviation of rule E-58 until package P7.
 - Residual, stated plainly: the host of a VM controls its memory and disk. A runner whose host is compromised can read
   a running session's content inside its VM; sealing removes the content from the runner process, its store and its
   logs, not from an attacked host (section 8).
@@ -188,7 +188,7 @@ request, `adr/README.md`.)
 Running tasks keep their model access at every step: each step adds the central path next to the old one, and the old
 path is removed only after every running session moved over by itself.
 
-1. **P0** (this pull request): rule E-55, this decision, the `hardware_only` check next to `login_cli`, the runbooks
+1. **P0** (this pull request): rule E-58, this decision, the `hardware_only` check next to `login_cli`, the runbooks
    with the strip procedure. No behaviour of a running device changes; nothing new is moved onto a runner device.
 2. **P1 hub**: central certificate, routing of device requests and operations to central executors, a flag in the
    desired state that tells runner devices which functions are central. Without a central executor nothing changes.
@@ -274,7 +274,7 @@ path is removed only after every running session moved over by itself.
 
 ## Consequences
 
-- The rule [E-55](../KONZEPT.md#e-55) is new, with an open deviation in [part D](../KONZEPT.md#d-offen) until P7
+- The rule [E-58](../KONZEPT.md#e-58) is new, with an open deviation in [part D](../KONZEPT.md#d-offen) until P7
   (the credentials leave the runner devices with P6, the readable session content with P7);
   [05-runner.md](../spec/05-runner.md) §10 and §11 describe today's state until their packages change them.
 - Model traffic of every platform session passes the central executor's host: its bandwidth and availability become a

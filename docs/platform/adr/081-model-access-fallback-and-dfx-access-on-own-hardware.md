@@ -5,7 +5,7 @@ exhaustion moves running sessions, blocks survive a restart, the operator's subs
 §3 (case "own hardware + DFX access" is reachable and is booked from the provider's figures) and ADR-076 §1 (two new
 attention reasons). §8 added 2026-11-30 (HOT-39): no own subscription of an account that is already an organization's
 subscription.
-Superseded in part by [ADR-538](538-a-runner-is-only-hardware.md) (2026-12-03, rule E-55): §7: the DFX key issuer and its management key are central.
+Superseded in part by [ADR-538](538-a-runner-is-only-hardware.md) (2026-12-03, rule E-58): §7: the DFX key issuer and its management key are central.
 
 - [KONZEPT](../KONZEPT.md): [§4 Punkt 4](../KONZEPT.md#k-4-b4), [§6 Punkt 2](../KONZEPT.md#k-6-b2), [Idee 45](../KONZEPT.md#k-idee-45), [Idee 46](../KONZEPT.md#k-idee-46), [E-02](../KONZEPT.md#e-02), [E-04](../KONZEPT.md#e-04), [E-05](../KONZEPT.md#e-05), [E-07](../KONZEPT.md#e-07), [E-11](../KONZEPT.md#e-11), [E-19](../KONZEPT.md#e-19), [A4](../KONZEPT.md#a-4)
 - Deviates from DESIGN.md: no
@@ -43,7 +43,10 @@ Superseded in part by [ADR-538](538-a-runner-is-only-hardware.md) (2026-12-03, r
   switched on "use DFX access when my own access is used up" (`fallback.own_to_dfx`, default **off**) or a person
   allowed it for this task (§5, the card). This also holds for the explicit `subscription` preference: the operator
   pool after the owner's own subscription is a `dfx` step. The rule "no silent fallback for an explicit preference" of
-  `model.access` stays: an explicit `api_key` or `platform` preference has no fallback at all.
+  `model.access` stays: an explicit `api_key` or `platform` preference has no fallback at all. Exception (ADR-320,
+  change of 2026-12-04, the owner's decision "nichts privates Abo"): the user's hosted orchestrator never uses the own
+  class - its main session takes only the operator pool of an organization of its owner (`agent_runner.model.hosted`),
+  so the crossing rule does not apply to it.
 - Inside `dfx` the move from the operator's subscriptions to `platform` follows `fallback.operator_to_platform`
   (default **on**). Both settings belong to the user (`PUT /v1/me/settings`), are delivered with every session of the
   owner in the device state (`fallback`), and an older hub that does not deliver them means the defaults.

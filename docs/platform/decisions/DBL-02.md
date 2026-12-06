@@ -5,7 +5,7 @@ ADR-015; conventions of `agent_doubles.common` from DBL-01).
 
 ## Layout
 1. Besides the listed modules (`__main__.py`, `server.py`, `repos.py`, `deviceflow.py`, `faults.py`) the package adds
-   `objects.py` (git objects and their SHA-1 ids, no git binary) and `render.py` (the JSON forms of the answers). The
+   `objects.py` (git objects and their SHA-1 ids - SHA-256 ids for a repository seeded with `object_format: sha256` - no git binary) and `render.py` (the JSON forms of the answers). The
    journal, the state document, the HTTP server and the CLI options come from `agent_doubles.common`.
 2. One server plays the API host, the web host (device flow) and the codeload host: tests and the E2E orchestrator set
    both `GITHUB_API_URL` and `GITHUB_WEB_URL` to the double. The tarball route redirects to
