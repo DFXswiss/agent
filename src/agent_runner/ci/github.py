@@ -1,10 +1,11 @@
 """The controller's calls at GitHub with the GitHub App "agent CI" (decision D-4 as changed on 2026-11-30, spec 16
 section 18.4). No GitHub Actions: GitHub only keeps the code and the pull requests.
 
-The app key stays in the controller's account: `app_jwt` signs a short app JWT (RS256, `iat` 60 s back for clock
-skew, `exp` 9 minutes ahead, `iss` the app's client ID) and `AppGitHub` exchanges it for an installation token of the
-repository's installation (`POST /app/installations/{id}/access_tokens`), kept until 5 minutes before it expires. The
-JWT and the tokens are never written anywhere and never leave the controller.
+The app key stays in the controller's account: `app_jwt` (`agent_runner.github.app`, shared with the company identity
+of ADR-681) signs a short app JWT (RS256, `iat` 60 s back for clock skew, `exp` 9 minutes ahead, `iss` the app's
+client ID) and `AppGitHub` exchanges it for an installation token of the repository's installation (`app.mint`, `POST
+/app/installations/{id}/access_tokens`), kept until 5 minutes before it expires. The JWT and the tokens are never
+written anywhere and never leave the controller.
 
 - `open_pulls`: `GET /repos/{repo}/pulls?state=open` -> `Pull(number, head_sha, base_ref, draft, created_at, head_ref,
   same_repository)`; `same_repository` compares GitHub's numeric repository IDs of head and base (a release rule
@@ -42,7 +43,6 @@ from __future__ import annotations
 import asyncio
 import base64
 import binascii
-import json
 import os
 import re
 import time
@@ -53,8 +53,6 @@ from pathlib import Path
 from typing import Any
 
 import httpx
-from cryptography.hazmat.primitives import hashes, serialization
-from cryptography.hazmat.primitives.asymmetric import padding, rsa
 
 from agent_cli.a38_errors import GuardError
 from agent_cli.a38_review import ReviewError, check_comment, parse_review_block
@@ -62,13 +60,13 @@ from agent_runner.ci.definition import PATH
 from agent_runner.ci.repos import DEFAULT_API, CiConfig, Repository
 from agent_runner.github import gitobj, merge_base, migration_numbers, quota
 from agent_runner.github.a38 import GuardApi, Transient
+from agent_runner.github.app import JWT_AHEAD_S, JWT_BACK_S, TOKEN_MARGIN_S, app_jwt, mint
 from agent_runner.github.client import GitHubClient, GitHubError, RateGate
+
+__all__ = ["JWT_AHEAD_S", "JWT_BACK_S", "TOKEN_MARGIN_S", "AppGitHub", "GitHubUnavailable", "Pull", "app_jwt"]
 
 SHA = gitobj.OID_RE
 REF = re.compile(r"[A-Za-z0-9._/-]{1,255}")
-JWT_BACK_S = 60
-JWT_AHEAD_S = 540
-TOKEN_MARGIN_S = 300.0
 ARCHIVE_MAX = 2 * 1024**3
 DESCRIPTION_MAX = 140
 STATES = frozenset({"pending", "success", "failure", "error"})
@@ -94,22 +92,6 @@ class Pull:
     """The head branch, None when GitHub's answer has no readable one."""
     same_repository: bool = False
     """GitHub's repository ID of the head equals that of the base (no fork; a deleted fork's head has none)."""
-
-
-def _b64(data: bytes) -> str:
-    return base64.urlsafe_b64encode(data).rstrip(b"=").decode("ascii")
-
-
-def app_jwt(client_id: str, key_pem: bytes, now: float) -> str:
-    """The app JWT (module docstring); the key must be an RSA private key in PEM."""
-    key = serialization.load_pem_private_key(key_pem, password=None)
-    if not isinstance(key, rsa.RSAPrivateKey):
-        raise ValueError("the app key is not an RSA key")
-    header = _b64(json.dumps({"alg": "RS256", "typ": "JWT"}, separators=(",", ":")).encode())
-    claims = {"iat": int(now) - JWT_BACK_S, "exp": int(now) + JWT_AHEAD_S, "iss": client_id}
-    payload = _b64(json.dumps(claims, separators=(",", ":")).encode())
-    signature = key.sign(f"{header}.{payload}".encode(), padding.PKCS1v15(), hashes.SHA256())
-    return f"{header}.{payload}.{_b64(signature)}"
 
 
 def _user_id(value: object) -> int | None:
@@ -229,15 +211,7 @@ class AppGitHub:
         except (OSError, ValueError, TypeError):
             raise GitHubUnavailable("key_invalid") from None
         async with self._client(jwt) as client:
-            answer = await client.request("POST", f"/app/installations/{installation_id}/access_tokens")
-        data = answer.data
-        token, expires = (data.get("token"), data.get("expires_at")) if isinstance(data, dict) else (None, None)
-        if not isinstance(token, str) or not token or not isinstance(expires, str):
-            raise GitHubError("invalid_response", status=answer.status)
-        try:
-            until = datetime.fromisoformat(expires.replace("Z", "+00:00")).timestamp()
-        except ValueError:
-            raise GitHubError("invalid_response", status=answer.status) from None
+            token, until = await mint(client, installation_id)
         self.tokens[installation_id] = (token, until)
         return token
 
