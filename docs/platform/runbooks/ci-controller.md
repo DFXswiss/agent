@@ -309,13 +309,23 @@ on the platform. Per repository of the configuration, `statuses` decides what Gi
 | `both` (default) | `agent/ci` and one status per check |
 | `aggregate` | only `agent/ci` |
 
-`both` is the default so that nothing that requires an `agent/<name>` context breaks when this version is deployed.
-Switch a repository to `aggregate` in this order:
+`both` is the default so that nothing that requires an `agent/<name>` context breaks when this version is deployed: it
+adds one status (`agent/ci`) and removes none.
+
+Preconditions before any repository is switched to `aggregate`:
+
+- The per-check detail page on agent.dfx.swiss is live. Until then the link of `agent/ci` opens the task page, and a
+  failed check shows only its name in the description of `agent/ci`, with no log behind it.
+- The merge gate requires `agent/ci`, not `agent/<name>`: open pull request #574 binds the gate to `agent/<name>` per
+  check and must be changed to require `agent/ci` first, or a switched repository merges nothing through the gate.
+
+Then switch a repository to `aggregate` in this order:
 
 1. In the repository's GitHub settings (branch protection and rulesets of every protected branch), replace each
    required status check `agent/<name>` by `agent/ci`. Where none is required, nothing changes there.
-2. Where this device's merge gate (`merge_gate` in the runner's `ci/area.json`) names the repository, nothing changes:
-   it reads the state of all statuses of the head, which `agent/ci` alone carries.
+2. Where this device's merge gate (`merge_gate` in the runner's `ci/area.json`) names the repository, the gate of this
+   version needs no change: it reads the state of all statuses of the head, which `agent/ci` alone carries (a gate
+   that requires `agent/<name>`, as #574 proposes, does need the change of the preconditions).
 3. Set `"statuses": "aggregate"` on the repository's entry in `/var/agent-ci/config.json` - or run install again with
    `--repository ...,statuses=aggregate` (install writes the whole entry from its options) - and restart the
    controller (`sudo launchctl kickstart -k system/swiss.dfx.agent-ci`). New heads get `agent/ci` only; statuses
