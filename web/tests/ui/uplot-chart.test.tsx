@@ -97,7 +97,10 @@ describe('the uPlot chart', () => {
 
   it('spans the axis of the preview with "now" in the middle and moves it with the clock without a new build', () => {
     plots.length = 0;
-    const centred = (from: number, half: number): ChartPreview => ({ ...ahead(from), span: [from - half, from + half] });
+    const centred = (from: number, half: number): ChartPreview => ({
+      ...ahead(from),
+      span: [from - half, from + half],
+    });
     const view = render(<UPlotChart {...props(data([20, 60, 100]), centred(60, 40))} />);
     const range = (plots[0]!.options as unknown as Options).scales.x.range;
     // the axis of the preview, whatever the points
@@ -125,7 +128,8 @@ describe('the uPlot chart', () => {
   it('gives every tick of the time axis the room of its label, so labels never overlap', () => {
     // 7 canvas pixels per character at a pixel ratio of 1
     const measure = (text: string) => text.length * 7;
-    expect(tickSpace('12:00', measure, 1)).toBe(TICK_SPACE);
+    // a short label gets uPlot's least room (4 × 7 + 16 = 44 < 50)
+    expect(tickSpace('1:00', measure, 1)).toBe(TICK_SPACE);
     expect(tickSpace('04.12., 12:00', measure, 1)).toBe(13 * 7 + 16);
     // on a screen with 2 canvas pixels per CSS pixel the same label needs the same CSS room
     expect(tickSpace('04.12., 12:00', (text) => text.length * 14, 2)).toBe(13 * 7 + 16);
@@ -138,7 +142,7 @@ describe('the uPlot chart', () => {
       return span > 86_400 ? `long ${seconds}` : String(seconds);
     };
     render(<UPlotChart {...props(data([0, 60]))} formatTick={tick} />);
-    const axis = (plots[0]!.options as unknown as Options).axes[0];
+    const axis = (plots[0]!.options as unknown as Options).axes[0]!;
     const fonts: string[] = [];
     const plot = {
       ctx: {
