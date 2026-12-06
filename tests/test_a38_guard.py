@@ -1640,6 +1640,61 @@ class A38GuardE2ETests(unittest.TestCase):
         result = reconcile_pull(fake.api(), REPO, 1, dry_run=False, publish=True)
         self.assertFalse(result.hard_fail)
 
+    def test_github_app_company_commit_needs_a_human_coauthor(self) -> None:
+        """ADR-681: a listed App bot login is a company account; a bot is never the human."""
+        company = frozenset({"acme-agent[bot]"})
+        bot_email = "41898282+acme-agent[bot]@users.noreply.github.com"
+        human = "Co-authored-by: Human <1001+human@users.noreply.github.com>\n"
+        by_app = _clean_commit(
+            login="Acme-Agent[bot]",
+            author_name="acme-agent[bot]",
+            author_email=bot_email,
+            message=f"feat: ok\n\n{human}",
+        )
+        self.assertEqual(a38_guard.company_commit_reasons(by_app, PATTERNS, company), [])
+        missing = [f"commit {HEAD[:7]}: company account commit without a human co-author"]
+        for message in (
+            "feat: ok\n",
+            f"feat: ok\n\nCo-authored-by: acme-agent[bot] <{bot_email}>\n",
+            f"feat: ok\n\nCo-authored-by: Someone <{bot_email}>\n",
+            "feat: ok\n\nCo-authored-by: other-app[bot] <7+other-app[bot]@users.noreply.github.com>\n",
+            "feat: ok\n\nCo-authored-by: Other App <7+Other-App[bot]@users.noreply.github.com>\n",
+            "feat: ok\n\nCo-authored-by: dependabot[bot]\n",
+        ):
+            commit = _clean_commit(login="acme-agent[bot]", author_email=bot_email, message=message)
+            self.assertEqual(a38_guard.company_commit_reasons(commit, PATTERNS, company), missing, message)
+        mixed = f"feat: ok\n\nCo-authored-by: other-app[bot]\n{human}"
+        self.assertEqual(
+            a38_guard.company_commit_reasons(_clean_commit(login="acme-agent[bot]", message=mixed), PATTERNS, company),
+            [],
+        )
+        # A bot co-author never makes a commit of a listed person account pass either.
+        person_company = frozenset({"acme-bot"})
+        bot_only = "feat: ok\n\nCo-authored-by: other-app[bot] <7+other-app[bot]@users.noreply.github.com>\n"
+        self.assertEqual(
+            a38_guard.company_commit_reasons(_clean_commit(login="acme-bot", message=bot_only), PATTERNS, person_company),
+            missing,
+        )
+
+    def test_ready_github_app_company_commit_reads_the_bot_login_from_the_trusted_config(self) -> None:
+        fake = FakeAPI()
+        config = {**_pr_guard_config(enforce=["develop"]), "company_accounts": ["Acme-Agent[bot]"]}
+        fake.set_pr_guard_config(config)
+        bot_email = "41898282+acme-agent[bot]@users.noreply.github.com"
+        fake.commits = [_clean_commit(login="acme-agent[bot]", author_email=bot_email, message="feat: ok\n")]
+        result = reconcile_pull(fake.api(), REPO, 1, dry_run=False, publish=True)
+        self.assertTrue(result.hard_fail)
+        self.assertIn(f"commit {HEAD[:7]}: company account commit without a human co-author", result.reasons)
+        fake.commits = [
+            _clean_commit(
+                login="acme-agent[bot]",
+                author_email=bot_email,
+                message="feat: ok\n\nCo-authored-by: Human <1001+human@users.noreply.github.com>\n",
+            )
+        ]
+        result = reconcile_pull(fake.api(), REPO, 1, dry_run=False, publish=True)
+        self.assertFalse(result.hard_fail)
+
     def test_ready_ai_commit_trailer_posts_failure_status(self) -> None:
         fake = FakeAPI()
         fake.commits = [_clean_commit(message=AI_COMMIT_MESSAGE)]

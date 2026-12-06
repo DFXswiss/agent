@@ -3,8 +3,10 @@
 // WEB-04 19); this slice adds what only the detail answers: the IDs of the children (the hub lists at most ten) and the
 // Claude subscriptions that served the session (`subscriptions`, ADR-103 section 5; null from an older hub, and from an
 // answer whose block is malformed - the rest of the answer stays usable).
-// `loadSession` stores the row, then loads the session's task (title, sibling and child rows).
-import { type SessionSubscriptions, sessionSubscriptions } from '../../consumption/consumption';
+// `loadSession` stores the row, then loads the session's task (title, sibling and child rows). The reader of the
+// subscriptions lives in the consumption module, which only the screens need: it is imported on demand, so the slice of
+// the first load does not pull it into the initial JavaScript (budget of build/budget.ts).
+import type { SessionSubscriptions } from '../../consumption/consumption';
 import { HubError } from '../../net/signedFetch';
 import { isRecord } from '../../registry';
 import type { TasksContext } from '../../tasks/pull';
@@ -53,7 +55,9 @@ export async function loadSession(context: TasksContext, session: string): Promi
     putSession(store, body.session, transitions, context.now());
     await loadTask(context, body.session.task_id);
     const ids = Array.isArray(body.children) ? body.children.filter((id) => typeof id === 'string') : [];
-    const served = sessionSubscriptions(body.subscriptions) ?? null;
+    const served = await import('../../consumption/consumption').then(
+      (consumption) => consumption.sessionSubscriptions(body.subscriptions) ?? null,
+    );
     setDetail(store, session, { status: 'ready', code: null, children: ids, subscriptions: served });
     return body.session;
   } catch (error) {

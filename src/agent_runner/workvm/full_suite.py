@@ -8,7 +8,8 @@ of the changed files stay allowed. Three places of the platform start a full sui
   a full suite (`is_full_suite`) is refused `params_invalid` with `HELD` (`refusal`) until the Review 1 comment of the
   head exists;
 - the CI controller (`agent_runner.ci.controller`) keeps the checks of a pull request head queued, with the status
-  "waiting for Review 1", until the runner's `review` answers that the comment exists (`ci.area.Area.review`).
+  "waiting for Review 1", until the runner's `review` answers that the comment exists (`ci.area.Area.review`) - except
+  the release pull request of a repository's release rule (spec 16 section 18.2, since 2026-12-06), which is not held.
 
 **Full suite** (`is_full_suite`): a command of the shell line runs `agent a38 run` (the local CI report) or
 `agent a38 job` (one job of the A38 manifest), in every form `public_ci.is_a38_run` recognises (`python -m

@@ -1367,6 +1367,12 @@
   },
   "src/agent_runner/profiling/requests.py": {
    "MAX_CHUNKS": "answer"
+  },
+  "src/agent_runner/ci/install.py": {
+   "MAX_ID": "integer"
+  },
+  "src/agent_runner/ci/setup.py": {
+   "STATE_MAX_S": "time"
   }
  },
  "slices": {
@@ -1470,6 +1476,10 @@
   "src/agent_runner/workvm/manager.py": {
    "str(answer.get('final_url', ''))[:8192]": "size",
    "str(answer.get('title', ''))[:1024]": "size"
+  },
+  "src/agent_runner/ci/install.py": {
+   "lines[-1][:200]": "size",
+   "out.strip()[:200]": "size"
   }
  },
  "sql": {},
