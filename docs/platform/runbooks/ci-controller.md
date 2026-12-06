@@ -55,8 +55,8 @@ controller's group may read it) with the package of that commit, checks that the
 /var/db/agent-ci/install.json` prints its `<id>` later. From here on `<program>` stands for
 `<env>/bin/python -m agent_runner.ci.controller`. A refusal names its code before anything changes:
 `python_unusable` (see prerequisites, or `--python <path>`), `program_not_executable` (the controller's account cannot
-run the program: never a plist it cannot start), `source_invalid` / `source_untrusted` (a path must be a checkout of
-root outside the runner's home); `program_build_failed` (a failed download or build) removes the half-built
+run the program: never a plist it cannot start), `source_invalid` / `source_untrusted` (a path must be a checkout outside
+the runner's home that root owns, in directories that root owns up to `/` and nobody else can write); `program_build_failed` (a failed download or build) removes the half-built
 environment again and leaves the plist as it was. Without `--source`, install would start the interpreter it runs with
 (or `--program <path>`) and refuses `program_not_executable` when the controller's account cannot run it, as for the
 runner's virtual environment.
@@ -129,7 +129,9 @@ sudo <program> --config /var/agent-ci/config.json install --source <next release
 Install builds a new environment `<new env>` from that commit, checks it as the controller's account, points the plist
 at it and reloads the service; `<program>` is `<new env>/bin/python -m agent_runner.ci.controller` from then on. The
 environment before it stays until the next update, the older ones are removed (`+ remove the program environment
-...`). A failed build or check removes `<new env>` again and leaves the plist and the running service as they were.
+...`). Without `--start` the service keeps running the environment it was last loaded with: install records that
+one at every `--start` and never removes it, however many updates follow, until a `--start` loads a newer one. A
+failed build or check removes `<new env>` again and leaves the plist and the running service as they were.
 Running install again with the same commit keeps the environment. The hub goes first, as in the prerequisites.
 
 A program environment that was made by hand before install provisioned its own (for example a virtual environment

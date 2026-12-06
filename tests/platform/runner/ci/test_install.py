@@ -136,6 +136,14 @@ class FakeHost:
             return self.real[path]
         return (path, 0, 0o755) if self.exists(path) else None
 
+    def trusted(self, path: Path) -> bool:
+        """The rule of `profiling.install.check_tree`: the directory and every one above it root's, 0o022 clear."""
+        for part in (path, *path.parents):
+            found = self.dirs.get(part)
+            if found is None or found[1] != 0 or found[0] & 0o022:
+                return False
+        return True
+
     def remove_tree(self, path: Path) -> None:
         for found in [*self.files, *self.dirs]:
             if found == path or path in found.parents:
@@ -782,14 +790,6 @@ def test_install_with_a_source_builds_the_controller_s_own_program_environment()
     the package from that commit, the service started from its interpreter with the module; the same commit again
     keeps it, another commit builds a new one and keeps the one before, and uninstall removes them all."""
     host = _python_host()
-    host.root = False
-    code, lines = _install(host, program=None, source=COMMITS[0], dry_run=True)
-    assert code == 0, lines
-    assert any(line.startswith(f"would build the program environment {PROGRAM_DIR}/111111111111-") for line in lines)
-    assert PROGRAM_DIR not in host.dirs
-    assert host.as_calls == []
-    assert not any(call[0] == str(PYTHON) for call in host.calls)
-    host.root = True
     code, lines = _install(host, program=None, source=COMMITS[0])
     assert code == 0, lines
     first = _program(host)["current"]
@@ -821,29 +821,69 @@ def test_install_with_a_source_builds_the_controller_s_own_program_environment()
     assert code == 0, lines
     assert f"+ check that agentci can run {' '.join(program)}" in lines
     assert not any("venv" in call or "pip" in call for call in host.calls[calls:])
+    assert _program(host)["loaded"] == first  # --start records what launchd runs
     # without --source the recorded environment stays the program
     assert _install(host, program=None)[0] == 0
     assert _service(host)[:3] == program
-    # another commit builds a new environment; the one before stays (the loaded service may still run it)
+    # another commit builds a new environment; the one before stays
     assert _install(host, program=None, source=COMMITS[1])[0] == 0
     second = _program(host)["current"]
     assert second.startswith("222222222222-")
     assert _program(host)["envs"] == [first, second]
-    assert env in host.dirs
-    # the next one removes the environments before the previous one
     code, lines = _install(host, program=None, source=COMMITS[2])
     assert code == 0, lines
     third = _program(host)["current"]
-    assert _program(host)["envs"] == [second, third]
+    assert _program(host)["envs"] == [first, second, third]  # the loaded one stays as well
+    assert not any("remove the program environment" in line for line in lines)
+    # an environment that lost its interpreter is built again; with --start the new one is loaded first, so the one
+    # loaded before and the older ones go, only the one before stays
+    del host.files[PROGRAM_DIR / third / "bin" / "python"]
+    code, lines = _install(host, program=None, source=COMMITS[2], start=True)
+    assert code == 0, lines
+    fourth = _program(host)["current"]
+    assert _program(host)["envs"] == [third, fourth]
+    assert _program(host)["loaded"] == fourth
     assert f"+ remove the program environment {env}" in lines
+    assert f"+ remove the program environment {PROGRAM_DIR / second}" in lines
     assert env not in host.dirs
     assert Path(python) not in host.files
-    del host.files[PROGRAM_DIR / third / "bin" / "python"]  # an environment that lost its interpreter is built again
-    assert _install(host, program=None, source=COMMITS[2])[0] == 0
-    assert _program(host)["envs"] == [third, _program(host)["current"]]
     code, lines = _uninstall(host)
     assert code == 0, lines
     assert not any(path == PROGRAM_DIR or PROGRAM_DIR in path.parents for path in [*host.files, *host.dirs])
+
+
+def test_a_dry_run_without_root_builds_and_runs_nothing() -> None:
+    host = _python_host()
+    host.root = False
+    code, lines = _install(host, program=None, source=COMMITS[0], dry_run=True)
+    assert code == 0, lines
+    assert any(line.startswith(f"would build the program environment {PROGRAM_DIR}/111111111111-") for line in lines)
+    assert PROGRAM_DIR not in host.dirs
+    assert host.as_calls == []
+    assert not any(call[0] == str(PYTHON) for call in host.calls)
+
+
+def test_two_updates_without_start_keep_the_environment_launchd_runs() -> None:
+    """A loaded with `--start`, then B and C without it: launchd still runs A, so A stays (with B, the one before C);
+    a `--start` of another program than an environment drops `loaded`, and the next build may remove A."""
+    host = _python_host()
+    assert _install(host, program=None, source=COMMITS[0], start=True)[0] == 0
+    first = _program(host)["current"]
+    assert _program(host)["loaded"] == first
+    assert _install(host, program=None, source=COMMITS[1])[0] == 0
+    second = _program(host)["current"]
+    code, lines = _install(host, program=None, source=COMMITS[2])
+    assert code == 0, lines
+    third = _program(host)["current"]
+    assert _program(host)["envs"] == [first, second, third]
+    assert _program(host)["loaded"] == first
+    assert PROGRAM_DIR / first / "bin" / "python" in host.files
+    assert _install(host, start=True)[0] == 0  # --program: launchd runs no environment of install any more
+    assert "loaded" not in _program(host)
+    code, lines = _install(host, program=None, source="4" * 40)
+    assert code == 0, lines
+    assert _program(host)["envs"] == [third, _program(host)["current"]]  # the one before stays, A and B go
+    assert PROGRAM_DIR / first not in host.dirs
 
 
 def test_a_program_environment_that_fails_is_removed_and_the_plist_stays() -> None:
@@ -910,12 +950,22 @@ def test_the_interpreter_and_the_source_of_a_program_environment() -> None:
         assert _install(host, program=None, source=text)[1] == [
             "agent-ci install failed: source_invalid a full commit SHA or the absolute path of a checkout"
         ]
-    host.dirs[CHECKOUT] = (0o755, 0, 0)
-    for real in ((CHECKOUT, 501, 0o755), (CHECKOUT, 0, 0o775), (RUNNER_HOME / "checkout", 0, 0o755)):
-        host.real[CHECKOUT] = real
+    opt = CHECKOUT.parent
+    for checkout, parent in (
+        ((0o755, 501, 20), (0o755, 0, 0)),  # the checkout of another account
+        ((0o775, 0, 0), (0o755, 0, 0)),  # group-writable
+        ((0o755, 0, 0), (0o777, 0, 0)),  # root's, but in a directory anyone can write: swappable before pip runs
+        ((0o755, 0, 0), (0o755, 501, 20)),  # root's, but in a directory of another account
+    ):
+        host.dirs[CHECKOUT], host.dirs[opt] = checkout, parent
         assert _install(host, program=None, source=str(CHECKOUT))[1] == [
-            f"agent-ci install failed: source_untrusted {real[0]}"
+            f"agent-ci install failed: source_untrusted {CHECKOUT}"
         ]
+    host.dirs[CHECKOUT], host.dirs[opt] = (0o755, 0, 0), (0o755, 0, 0)
+    host.real[CHECKOUT] = (RUNNER_HOME / "checkout", 0, 0o755)  # a link into the runner's home
+    assert _install(host, program=None, source=str(CHECKOUT))[1] == [
+        f"agent-ci install failed: source_untrusted {RUNNER_HOME / 'checkout'}"
+    ]
     del host.real[CHECKOUT]
     assert _install(host, program=None, source=str(CHECKOUT))[0] == 0
     entry = _program(host)
@@ -948,6 +998,7 @@ def test_the_program_directory_and_its_record() -> None:
         {"dir": str(PROGRAM_DIR), "envs": ["../etc"]},
         {"dir": str(PROGRAM_DIR), "envs": [5]},
         {"dir": str(PROGRAM_DIR), "envs": [], "current": "gone"},
+        {"dir": str(PROGRAM_DIR), "envs": [], "loaded": "gone"},
     ):
         host.files[RECORD] = (json.dumps({**good, "program": program}).encode(), 0o600, 0, 0)
         assert _install(host)[1] == ["agent-ci install failed: record_invalid program"]
@@ -1011,3 +1062,16 @@ def test_the_mac_host_runs_as_an_account_resolves_and_removes_trees(tmp_path: Pa
     assert (outside / "keep").exists()  # a link below is removed, not followed
     walking.remove_tree(env)  # already gone
     walking.remove_tree(tmp_path / "missing" / "env")  # a directory on the way is missing
+    # `trusted` is `profiling.install.check_tree`: the checkout and every directory above it (up to `top`)
+    tree = tmp_path / "tree"
+    checkout = tree / "checkout"
+    checkout.mkdir(parents=True)
+    tree.chmod(0o755)
+    checkout.chmod(0o755)
+    mine = MacHost(trusted_uid=os.getuid(), top=tree)
+    assert mine.trusted(checkout) is True
+    tree.chmod(0o777)  # a parent anyone can write
+    assert mine.trusted(checkout) is False
+    tree.chmod(0o755)
+    assert mine.trusted(tree / "missing") is False
+    assert MacHost(trusted_uid=None, top=tree).trusted(checkout) is (os.getuid() == 0)  # root's only

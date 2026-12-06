@@ -1602,8 +1602,9 @@ a session and is not checked (§18.2 assumes the fixed task opens it).
   - With `--source <commit|path>` install provisions the controller's **own program environment**: a virtual
     environment `<program dir>/<id>` (`--program-dir`, default `/usr/local/agent-ci`, root, group of the controller,
     0750) made by root, the package installed into it with `pip` from that commit of this repository or from a
-    checkout root owns outside the runner's home (`source_untrusted` otherwise, `source_invalid` for anything that is
-    neither). The program directory lies outside the base, which the controller's account owns and could rename, and
+    checkout outside the runner's home whose real path and every directory above it are root's and writable by nobody
+    else, so no other account can swap it before root's `pip install` (the check of the profiler's wrapper folder,
+    `profiling.install.check_tree`; `source_untrusted` otherwise, `source_invalid` for anything that is neither). The program directory lies outside the base, which the controller's account owns and could rename, and
     outside the runner's home; everything in it belongs to root, so the service cannot rewrite its own program (and
     root never runs code the service could have changed). Its interpreter is `--python` or the first usable of
     `/opt/homebrew/bin/python3`, `/usr/local/bin/python3`, the python.org framework and `/usr/bin/python3`; usable
@@ -1611,9 +1612,12 @@ a session and is not checked (§18.2 assumes the fixed task opens it).
     controller's account with Python 3.11 or later and `venv`; none usable is refused as `python_unusable`, before
     anything changes. A build that fails (`program_build_failed`) or whose program the controller's account cannot
     run is removed again and the plist stays as it was. The same commit again reuses the environment; another commit
-    (or a path) builds a new one, and once the plist names it only it and the one before stay, since the loaded
-    service may run the one before until `--start`. The record keeps the program directory and its environments;
-    another `--program-dir` later is refused as `program_dir_changed`.
+    (or a path) builds a new one. `--start` records the environment launchd was loaded with (`loaded`; a `--start`
+    of a program that is no such environment drops it). A run that builds a new environment removes every other one
+    except the one before it and the loaded one; with `--start` the new one is loaded first, so there the one loaded
+    before goes too unless it is the one before. Updates without `--start` therefore never remove what launchd still
+    runs. The record keeps the program directory, its environments, `current`, `loaded` and the source; another
+    `--program-dir` later is refused as `program_dir_changed`.
   - Without `--source` the service starts `--program`, else the recorded program environment, else the interpreter
     install runs with (`<python> -m agent_runner.ci.controller`).
   - In every case install runs that program with `--help` as the controller's account (its uid and group, also

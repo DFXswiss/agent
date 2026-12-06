@@ -45,13 +45,17 @@ Install, in this order:
    interpreter the controller's account can run (`--python`, else the first usable of `PYTHONS`; refused as
    `python_unusable` when none is: missing, below the runner's home, owned by the runner's or the controller's
    account, or not starting as the controller's account with Python 3.11 or later), and the package installed into it
-   with `pip` from the commit of this repository (`git+<SOURCE_URL>@<commit>`) or from a checkout root owns outside
-   the runner's home (`source_untrusted` otherwise). Everything in it belongs to root, so the service cannot rewrite
-   its own program. A build that fails, or whose program the controller's account cannot run, is removed again
-   (rollback) and the plist stays as it was; a later run with the same commit reuses the environment, another commit
-   or a path builds a new one, and once the plist names the new one only it and the one before it stay (the loaded
-   service may still run the one before it until `--start`). Without `--source` the service starts `--program`, else
-   the recorded environment, else this interpreter (`<python> -m agent_runner.ci.controller`). In every case install
+   with `pip` from the commit of this repository (`git+<SOURCE_URL>@<commit>`) or from a checkout outside the
+   runner's home whose real path and every directory above it are root's and writable by nobody else
+   (`profiling.install.check_tree`; `source_untrusted` otherwise). Everything in it belongs to root, so the service
+   cannot rewrite its own program. A build that fails, or whose program the controller's account cannot run, is
+   removed again (rollback) and the plist stays as it was; a later run with the same commit reuses the environment,
+   another commit or a path builds a new one. `--start` records the environment it loaded (`loaded`); a run that
+   builds a new one then removes every environment except the new one, the one before it and the loaded one (a run
+   with `--start` loads the new one first, so there the one loaded before goes too, unless it is the one before): an
+   update without `--start` never removes what launchd still runs. Without `--source` the service starts
+   `--program`, else the recorded environment, else this interpreter (`<python> -m agent_runner.ci.controller`); a
+   `--start` that loads no environment of install drops `loaded`. In every case install
    runs the program with `--help` as the controller's account (its uid and group, also before the account exists)
    before anything changes, or right after the build, and refuses `program_not_executable` when it does not start:
    mode bits alone do not show a home or an interpreter the account cannot reach.
@@ -158,6 +162,10 @@ class Host(Protocol):
         """`path` and everything below it (a missing path is fine), walked like every other file operation."""
         ...
 
+    def trusted(self, path: Path) -> bool:
+        """The real directory `path` and every directory above it are owned by root and writable by nobody else."""
+        ...
+
     def read(self, path: Path) -> bytes | None: ...
 
     def write(self, path: Path, data: bytes, *, mode: int, uid: int, gid: int) -> None: ...
@@ -193,6 +201,8 @@ class MacHost:
     runner: Callable[..., subprocess.CompletedProcess[str]] = subprocess.run
     trusted_uid: int | None = 0
     """The owner whose symbolic links are followed (root); None follows none (tests)."""
+    top: Path = Path("/")
+    """Where `trusted` stops going up (tests: their temporary directory)."""
 
     def run(self, argv: Sequence[str], *, timeout: float | None = None) -> tuple[int, str]:
         return self._call(argv, timeout=timeout or self.timeout)
@@ -234,6 +244,17 @@ class MacHost:
             pass
         finally:
             os.close(parent)
+
+    def trusted(self, path: Path) -> bool:
+        """`profiling.install.check_tree` (the check of the profiler's wrapper folder) on `path` up to `top`."""
+        from agent_runner.errors import RunnerError  # noqa: PLC0415
+        from agent_runner.profiling.install import check_tree  # noqa: PLC0415 - only `--source <path>` needs it
+
+        try:
+            check_tree(path, root_uid=0 if self.trusted_uid is None else self.trusted_uid, top=self.top)
+        except (RunnerError, OSError):
+            return False
+        return True
 
     def _step(self, directory: int, name: str) -> int:
         """The descriptor of directory `name` below `directory` (class docstring)."""
@@ -678,10 +699,12 @@ def _unchanged(record: Mapping[str, Any], options: Options) -> None:
 
 @dataclass
 class Program:
-    """What the service starts, the mark of the plist step (the environment becomes current) and the steps that
-    remove the environments before the previous one."""
+    """What the service starts, the name of its program environment (None: no environment of install), the mark of
+    the plist step (the environment becomes current) and the steps that remove the environments that are neither the
+    new one, the one before it nor the one the service is loaded with."""
 
     argv: tuple[str, ...]
+    env: str | None = None
     mark: Callable[[], None] | None = None
     prune: list[Step] = field(default_factory=list)
 
@@ -699,7 +722,7 @@ def _program_record(record: Mapping[str, Any]) -> tuple[Path, list[str]] | None:
         raise InstallFailed("record_invalid", "program")
     if not all(isinstance(name, str) and ENV_ID.fullmatch(name) for name in envs):
         raise InstallFailed("record_invalid", "program")
-    if entry.get("current") is not None and entry["current"] not in envs:
+    if any(entry.get(key) is not None and entry[key] not in envs for key in ("current", "loaded")):
         raise InstallFailed("record_invalid", "program")
     return directory, envs
 
@@ -759,14 +782,15 @@ def _python(
 
 def _source(host: Host, text: str, homes: Sequence[Path]) -> tuple[str, str]:
     """The `pip` requirement of `--source` and the prefix of its environment's name: a full commit of this
-    repository, or a checkout root owns (not writable by others) outside the runner's home."""
+    repository, or a checkout outside the runner's home whose real path and every directory above it are root's alone
+    (`Host.trusted`), so no other account can swap it before root's `pip install`."""
     if COMMIT_RE.fullmatch(text):
         return f"{DISTRIBUTION} @ git+{SOURCE_URL}@{text}", text[:12]
     found = host.resolve(Path(text)) if text.startswith("/") else None
     if found is None:
         raise InstallFailed("source_invalid", "a full commit SHA or the absolute path of a checkout")
-    real, owner, mode = found
-    if owner != 0 or mode & 0o022 or _inside(real, homes):
+    real = found[0]
+    if _inside(real, homes) or not host.trusted(real):
         raise InstallFailed("source_untrusted", str(real))
     return str(real), "path"
 
@@ -795,25 +819,28 @@ def _program_steps(
     host, record = plan.host, plan.record
     checked = host.euid() == 0  # only a dry run goes without root; then nothing runs as the controller's account
     recorded = _program_record(record)
-    current = record["program"].get("current") if recorded is not None else None
+    entry: dict[str, Any] = record["program"] if recorded is not None else {}
+    current, loaded = entry.get("current"), entry.get("loaded")
     current_env = None if current is None else options.program_dir / current
 
-    def check(argv: tuple[str, ...]) -> Program:
+    def check(argv: tuple[str, ...], env: str | None = None) -> Program:
         if checked:
             _check_program(host, argv, controller)
         plan.add(f"check that {options.account} can run {' '.join(argv)}", lambda: None)
-        return Program(argv)
+        return Program(argv, env)
 
     if options.source is None:
         if options.python is not None:
             raise InstallFailed("python_without_source", str(options.python))
         if options.program is not None:
             return check(options.program)
-        return check(_env_program(current_env) if current_env is not None else (sys.executable, "-m", MODULE))
+        if current_env is None:
+            return check((sys.executable, "-m", MODULE))
+        return check(_env_program(current_env), current)
     requirement, prefix = _source(host, options.source, homes)
-    reusable = recorded is not None and record["program"].get("source") == options.source and prefix != "path"
+    reusable = entry.get("source") == options.source and prefix != "path"
     if reusable and current_env is not None and host.exists(current_env / "bin" / "python"):
-        return check(_env_program(current_env))
+        return check(_env_program(current_env), current)
     if not host.exists(options.program_dir.parent):
         raise InstallFailed("program_dir_invalid", str(options.program_dir.parent))
     python = _python(host, options, controller, {runner_uid, controller[0]}, homes, checked=checked)
@@ -833,10 +860,25 @@ def _program_steps(
         lambda: _build(plan, python, requirement, env, lambda: _check_program(host, argv, controller)),
         mark,
     )
-    program = Program(argv, current_mark)
-    for old in [] if recorded is None else [name for name in recorded[1] if name != current]:
+    program = Program(argv, env.name, current_mark)
+    # Kept: the new one, the one before it (current until now) and the one launchd runs. A run with --start loads the
+    # new one before these steps, so the one loaded until now goes too (unless it is the one before).
+    kept = {current} if options.start else {current, loaded}
+    for old in [] if recorded is None else [name for name in recorded[1] if name not in kept]:
         program.prune.append(Step(f"remove the program environment {options.program_dir / old}", _pruner(plan, old)))
     return program
+
+
+def _load(plan: Plan, env: str | None) -> None:
+    """`--start`: load the service, then record the program environment it now runs (none: `loaded` goes), which no
+    later run removes until another `--start` loads a newer one (module docstring step 5)."""
+    _bootstrap(plan.host)
+    entry = plan.record.get("program")
+    if isinstance(entry, dict):
+        if env is None:
+            entry.pop("loaded", None)
+        else:
+            entry["loaded"] = env
 
 
 def _pruner(plan: Plan, name: str) -> Callable[[], None]:
@@ -935,7 +977,7 @@ def plan_install(host: Host, options: Options) -> Plan:
     plist = plistlib.dumps(service_plist(options, program.argv, textfile_dir), sort_keys=True)
     _write(plan, PLIST, plist, (0o644, 0, 0), "root", mark=plist_mark)
     if options.start:
-        plan.add(f"load the service {LABEL}", lambda: _bootstrap(host))
+        plan.add(f"load the service {LABEL}", lambda: _load(plan, program.env))
     plan.add(f"write {plan.record_path} (root, 0600)", plan.save)
     plan.steps += program.prune
     return plan
