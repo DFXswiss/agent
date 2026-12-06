@@ -1121,6 +1121,16 @@ async def watch(deliverer: Any, session: LocalSession, item: Candidate, client: 
     except CheckFailed:
         return None
     pull = Pull(head["ref"], head["sha"], str(base_ref), tip, tip)
+    return await _tell_conflict(deliverer, session, item, client, pull)
+
+
+async def _tell_conflict(
+    deliverer: Any, session: LocalSession, item: Candidate, client: GitHubClient, pull: Pull
+) -> str | None:
+    """The conflict GitHub reports for a pull request from a fork (step 7), once per base tip: `CONFLICT` when its
+    notice was handed over now, None when it was told before or must wait for a later round."""
+    env: SessionEnv = deliverer.env
+    tip = pull.base_sha
     async with env.transaction() as conn:
         row = await stored(conn, item, tip)
     if row is not None and row.notified:
