@@ -1498,7 +1498,10 @@ registered it (`session_id` set, no `linked_by`), it carries a sealed body (a li
 authenticates no task), the body opens with that epoch's key under the origin `device:<session_id>` and the row's task,
 names exactly this repository and number, and is not sealed as adopted (04-crypto.md §4.11a: the registering runner
 seals a pull request its session adopted as such, so a person's pull request a session adopted is never checked or
-billed to that session, D-12). Links registered before this change were sealed as created: the runner registers its
+billed to that session, D-12). A session that asks again for a pull request it created itself (`existing` with a
+succeeded creation of the same session, repository and number) adopts nothing: its runner settles that operation
+without a registration (`contexts.store.settle_own_adoptions`), and the link stays sealed as created. Links
+registered before this change were sealed as created: the runner registers its
 adopted links once more after the update (migration `0070_adopted_pr_links`), the hub replaces the body of such a
 replay by the same session and task (`contexts.store.link_pr`), the runner marks the registration done only once the
 device read answers the body sealed as adopted, and an adopted link under any epoch ends the lookup without an owner

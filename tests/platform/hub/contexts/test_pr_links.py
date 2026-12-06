@@ -154,11 +154,14 @@ def test_a_device_of_the_workgroup_reads_one_link(checkpoints: Checkpoints) -> N
 
 
 def test_the_registering_session_reseals_its_link(checkpoints: Checkpoints) -> None:
-    """CI-02: a replay by the session that registered the link replaces only its sealed body (a pull request the
-    session adopted, sealed again as adopted); another session of the task, or no body, changes nothing."""
+    """CI-02: a replay by the session that registered the link replaces only its sealed body; another session of the
+    task, or no body, changes nothing. The case: the session adopted the pull request (it did not create it), and a
+    runner from before CI-02 sealed that link without the adopted mark; the updated runner registers it once more,
+    now marked adopted. (A session that created the pull request never registers an adoption of it: its runner settles
+    such an operation without a registration, `contexts.store.settle_own_adoptions`.)"""
     scene, desk = checkpoints.scene, checkpoints.outbox.desk
     task, session = checkpoints.outbox.session()
-    first = sealed(task, f"device:{session}")
+    first = sealed(task, f"device:{session}")  # sealed before CI-02, without the adopted mark
     assert post(checkpoints, session, sealed=first) == (200, {"replayed": False})
     adopted = context.seal_pr_link(
         BODY_KEY,
