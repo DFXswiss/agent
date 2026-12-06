@@ -1036,7 +1036,7 @@ read rights (configuration `push_attribution`) is a decision of the client.
 | D-10 | CPU and runtime invariant | (a) no overcommit; (b) measured quota per class; does the 20 % invariant apply to VM pools? Which CPU ratio holds for agent VMs on the same device? | open, after M-5/M-9/M-19 |
 | D-11 | Heavy jobs | (a) larger profile; (b) split jobs; (c) keep the current large host – excluded as a machine outside the platform (E-35), and as an own CI device inside it (E-36) | open between (a) and (b) |
 | D-12 | Model in KONZEPT | (a) infrastructure workload without task; (b) technical organisation/workgroup; (c) own product next to the platform – **excluded by [E-35](../KONZEPT.md#e-35)**; plus the CI-guest clarification of §7.3 and the job audit of §6.4 | **Decided 2026-11-27: none of (a)–(c); a CI job runs only when its pull request was started through agent.dfx.swiss, and belongs to that pull request's task** (wording and confirmations in §6.4): push after the merge → the merged pull request's task; scheduled runs and deploys → a fixed task per repository in its workgroup; a pull request a person opens on GitHub does not run. **Extended 2026-12-06:** a release rule of the repository (§18.2) serves the release pull request from the repository's own branch, whoever opened it, under the fixed task and without the Review 1 hold |
-| D-13 | Billing | (a) internal exemption; (b) internal cost centre | **Decided 2026-11-27: neither; billing follows CI job → its pull request → its task → the workgroup the task is in** (wording in §4.3; §17.6) |
+| D-13 | Billing | (a) internal exemption; (b) internal cost centre | **Decided 2026-11-27: neither; billing follows CI job → its pull request → its task → the workgroup the task is in** (wording in §4.3; §17.6). Since 2026-12-06 a release rule's pull request is billed to the repository's fixed task (§18.2) |
 | D-14 | Upgrade | (a) drain; (b) VM takeover | open |
 | D-15 | Trust in the golden image | (a) digest + SBOM; (b) also signed; (c) reproducible build | open |
 | D-16 | Who counts as own use for macOS | RealUnit and 21gifts own use or third party; customers of agent.dfx.swiss excluded until legal review | customers excluded |
@@ -1606,6 +1606,8 @@ still name a creator until the hub is updated - nothing is lost, the runner goes
 
 **D-12 and D-13** are unchanged in substance: only a pull request a session created through `github.create_pull_request`
 is checked (a person's link is not), and its CI VMs are billed to that session, whose task and workgroup the hub books.
+The one exception since 2026-12-06 is a release rule's pull request (§18.2): it is checked whoever opened it, and its
+CI VMs are billed to the repository's fixed task and its session.
 What changed is that the creating session may run on another device than the controller. The hub therefore accepts
 from the controller's device a `workvm` metric sample and a `kind: log` upload that name a session of a workgroup the
 device is assigned to on another device (`outbox/handlers_metrics.session_of_workvm`, `contexts.store.own_session`
