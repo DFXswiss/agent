@@ -228,8 +228,10 @@ lose model access.
 
 1. The central executor is live and answers subscription logins, renewal and quota measurement (P2); new sessions and
    renewed provisionings use the central model relay (P3); `github.*`, `mail.find`, `dfx.debug` and GitHub connect run
-   centrally (P4); the operator created the platform-key epoch of P5 with `agent-hub platform key`, wrapped only for
-   the central executors, and neither the operator CLI nor any holding device wraps it for runner devices (P5).
+   centrally (P4); P5 is done: the operator decertified every runner device, created the epoch the verified platform
+   log calls for with `agent-hub platform key`, wrapped only for the central executors, and certified the runner
+   devices again; `agent-hub platform key` lists no wrap of that epoch for a runner device, and neither the operator
+   CLI nor any holding device wraps for a device that no central certificate names (P5).
 2. The operator's subscriptions, the operator's GitHub token, the OpenRouter key and the management key exist as
    central records (ADR-538 §5); the operator's renewal and copy tool that wrote token files to the devices is stopped
    and removed on the operator's computer, so nothing writes them again.

@@ -141,14 +141,24 @@ request, `adr/README.md`.)
   imports the current token of the file into such a record with the operator CLI, which seals it to the platform key's
   public `kem`; no device is needed for that). The files are deleted when the strip of section 7 runs.
 - Operator GitHub token, OpenRouter key and management key: imported once with the operator CLI as records (section 2).
-- Before the strip (step P5 of section 7) the platform key moves to a new epoch without the runner devices. The epoch
-  rule of ADR-470 §2 counts decertifications only, and runner devices stay certified, so P5 extends it: `agent-hub
-  platform key` also creates the next epoch when the set of devices named in current central certificates changes
-  (section 1), and from P5 on the operator CLI and every holding device wrap the platform key only for those devices
-  (the "missing" list of the hub, too, names only them); an epoch is usable only when its wraps went to central
-  executors alone. The strip (P6) then deletes the epochs and `CK` the runner devices still hold from their stores. Until then a runner device that held `CK`
-  of persons keeps the epochs it held (ADR-470 §5); a rotation of the affected users' `CK` is recommended and stays a
-  later step of ADR-470.
+- Before the strip (step P5 of section 7) the platform key moves to a new epoch without the runner devices.
+  **Invariant:** the epoch number comes only from the operator's verified platform log, as ADR-470 §2 demands, so a
+  hub that hides or withholds anything can never get an epoch a runner device held issued again. **Mechanism:** the
+  epoch rule and the usable rule of ADR-470 §2 and §3 stay unchanged; P5 produces the decertifications they count.
+  The operator decertifies each runner device in the platform log (`decertify`, which ends its hub access only for
+  the moment of the step), then runs `agent-hub platform key`, which certifies the epoch the verified log calls for
+  (one more than the decertifications) and wraps it for the certified central executors, and then certifies each
+  runner device again (`device_certify`, a later `seq`). A re-certified runner device is a certified platform device,
+  so P5 changes one thing in ADR-470 §2: from P5 on, the operator CLI and every holding device wrap the platform key
+  only for certified devices named in a valid central certificate (root signature checked by the wrapper, section 1),
+  and the hub's "missing" list names only them. A hub that hides a central certificate can only withhold wraps
+  (denial); it cannot make a holder wrap for a device the root did not name. The runner devices therefore never
+  receive the new epoch, and new `CK` seals go only to it (the usable rule of ADR-470 §3, unchanged, since the epoch
+  follows the last decertification). Running sessions are not affected: model access runs through the relay since P3
+  and the operations through the central executor since P4, and the runner device keeps its VMs while it is
+  decertified for the few minutes of the step. The strip (P6) then deletes the epochs and `CK` the runner devices still
+  hold from their stores. Until then a runner device that held `CK` of persons keeps the epochs it held (ADR-470 §5); a
+  rotation of the affected users' `CK` is recommended and stays a later step of ADR-470.
 
 ### 6. Settings, programs and checks of a runner device after the strip
 
@@ -189,9 +199,10 @@ path is removed only after every running session moved over by itself.
    (renewals happen anyway, 05-runner.md §10.2); a session keeps its old provisioning until then, so none loses model
    access. The operator's secrets are imported as records; the pool serves from records only.
 5. **P4 operations**: `github.*`, `mail.find`, `dfx.debug` and `github.connect` run centrally.
-6. **P5 platform key**: the epoch rule and the wrap recipients of section 5: the operator creates the next epoch with
-   `agent-hub platform key`, wrapped only for the central executors; the operator CLI and the holding devices no longer
-   wrap it for runner devices.
+6. **P5 platform key**: the wrap recipients of section 5: the operator decertifies each runner device, creates the
+   epoch the verified log calls for with `agent-hub platform key`, wrapped only for the central executors, and
+   certifies each runner device again; from then on the operator CLI and the holding devices wrap only for devices
+   named in a central certificate.
 7. **P6 strip**: the runner code of section 6 is removed, the settings are refused, `hardware_only` fails on anything
    left, and every existing runner device is stripped with the runbook
    ([runner-installation.md](../runbooks/runner-installation.md) "Strip an existing runner device").
@@ -257,8 +268,9 @@ path is removed only after every running session moved over by itself.
   central executor.
 - [ADR-465](465-operator-profiles.md): the platform profile no longer installs the `login` extra and Chromium;
   `GUEST_OPERATOR_ROOT` stays.
-- [ADR-470](470-platform-key.md) §2 and §3: the platform key is wrapped for central executors only, and only they seal
-  `CK` for it; the epoch rule also counts changes of the central executors (section 5).
+- [ADR-470](470-platform-key.md) §2 and §3: the platform key is wrapped for certified devices named in a central
+  certificate only, and only they seal `CK` for it. The epoch rule (§2) and the usable rule (§3) are unchanged: the
+  epoch of P5 follows from decertifications in the verified platform log (section 5).
 
 ## Consequences
 
