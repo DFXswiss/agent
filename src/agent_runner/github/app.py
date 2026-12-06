@@ -304,7 +304,7 @@ def narrowed(wants: Mapping[str, str], granted: Mapping[str, Any]) -> dict[str, 
 
 
 def may_write(granted: Mapping[str, Any]) -> bool:
-    """The installation's permissions include `contents: write` (FIX-03: an App may sign commits of the repository)."""
+    """The installation's permissions include `contents: write` (FIX-03: the App may write the repository)."""
     return granted.get("contents") in ("write", "admin")
 
 

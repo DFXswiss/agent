@@ -155,8 +155,9 @@ one looks for a key of its account among the cached records first and lists the 
 holds one (FIX-02); the preference of section 3 runs only for the writes of a task's branch (never on a round of the
 branch keeper) and only while the primary record does not sign, cached records first; the account check (`GET /user`;
 for a GitHub App `GET /app` with its JWT, ADR-681) is asked once per record version and `GET /repos` is answered by
-the response cache. A GitHub App's commit costs no key lookup: GitHub signs it, and the App signs when its installation
-grants `contents: write` (ADR-681).
+the response cache. A GitHub App's commit costs no key lookup: GitHub signs it; whether the App may
+write a repository is decided by its installation of that repository (`contents: write`, `identity.app_writes`,
+ADR-681).
 
 ## 7. The rules for sessions
 
