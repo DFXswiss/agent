@@ -11,7 +11,7 @@ import contextlib
 import json
 import stat
 import uuid
-from collections.abc import AsyncIterator, Mapping
+from collections.abc import AsyncIterator, Awaitable, Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 from types import SimpleNamespace
@@ -21,7 +21,11 @@ import pytest
 
 from agent_hub.vnc.relay import CLIENT, DEVICE, Tunnels
 from agent_runner.crypto.encoding import b64u_decode
+from agent_runner.errors import RunnerError
+from agent_runner.guestlink.errors import GuestRefused, GuestUnreachable
 from agent_runner.prompts import deliver
+from agent_runner.prompts.verify import UNREADABLE, PromptRefused
+from agent_runner.requests.service import FollowUp, Incoming, RequestClosed
 from agent_runner.sessions import records
 from agent_runner.subagents import guest_features
 from agent_runner.terminal import attached
@@ -80,16 +84,59 @@ class Wire:
 
 
 class Flow(FakeFlow):
-    """The view of a `terminal.attach` flow (`requests.service.Flow`) with `sleep` and the terminal's options."""
+    """The view of a `terminal.attach` flow (`requests.service.Flow`) with `sleep`, the terminal's options and its
+    follow-ups (`follow_ups`, answered into `answers` as `(follow-up ID, body, final)`)."""
 
     def __post_init__(self) -> None:
         super().__post_init__()
         self.context.terminal_options = self.options
         self.slept: list[float] = []
+        self.follow_ups: list[FollowUp] = []
+        self.answers: list[tuple[str, dict[str, Any], bool]] = []
+        self.closed: str | None = None
+        """A code: the hub no longer takes answers to follow-ups (`RequestClosed`)."""
+        self.broken = 0
+        """So many answers to follow-ups fail with another error (the device's database)."""
 
     async def sleep(self, seconds: float) -> None:
         self.slept.append(seconds)
         await asyncio.sleep(0)
+
+    async def wait_follow_up(self, seconds: float) -> FollowUp | None:
+        end = asyncio.get_running_loop().time() + seconds
+        while not self.follow_ups and asyncio.get_running_loop().time() < end:
+            await asyncio.sleep(0.01)
+        return self.follow_ups.pop(0) if self.follow_ups else None
+
+    async def respond(self, body: Mapping[str, object], *, final: bool = False, to: Any = None) -> None:
+        if to is None:
+            await super().respond(body, final=final)
+            return
+        if self.closed is not None:
+            raise RequestClosed(self.closed)
+        if self.broken:
+            self.broken -= 1
+            raise RuntimeError("the device's database went away: secret detail")
+        self.answers.append((to.request.id, dict(body), final))
+
+
+def follow_up(body: Mapping[str, Any], number: int = 1) -> FollowUp:
+    """A follow-up of the person's window, as the request service hands it to the flow."""
+    request_id = f"0193a000-0000-7000-8000-00000000f{number:03d}"
+    request = Incoming(request_id, "alice", "terminal.attach", "root", 0.0, dict(body), b"", "alice")
+    return FollowUp(request)
+
+
+REF = {
+    "object": "01a1ee56-5e00-77de-99ef-6bbbf66c7d71",
+    "name": "Bildschirmfoto 2026-12-04 um 10.15.png",
+    "type": "image/png",
+    "bytes": 52,
+    "epoch": 3,
+    "salt": "1qeuwFKpZqQHwXyAzc7TlleeBnfFXFARKq0VmDSPDz0",
+    "digest": "O1ASMpxFhI6dxFpUdh1Tfs-nq0oTrksolonmb13Sefw",
+}
+FILES = {"session": SESSION, "files": [REF]}
 
 
 async def cat(_context: Any, _vm: str, argv: Any) -> Any:
@@ -133,8 +180,11 @@ def options(wire: Wire, **changes: Any) -> terminal.TerminalOptions:
     return terminal.TerminalOptions(**values)
 
 
-async def client(wire: Wire, flow: Flow, payload: bytes, *, wait: bool = True) -> bytes:
-    """The person's side once the device answered: join the tunnel, send `payload`, read it back, leave."""
+async def client(
+    wire: Wire, flow: Flow, payload: bytes, *, wait: bool = True, during: Callable[[], Awaitable[None]] | None = None
+) -> bytes:
+    """The person's side once the device answered: join the tunnel, send `payload`, read it back, do `during` while
+    the connection lasts, leave."""
     while wait and not flow.responses:
         await asyncio.sleep(0.01)
     key = b64u_decode(flow.responses[0][0]["key"], 32)
@@ -143,6 +193,8 @@ async def client(wire: Wire, flow: Flow, payload: bytes, *, wait: bool = True) -
     tunnel = Tunnel(key, flow.id, "client")
     await socket.send(tunnel.seal(payload))
     echoed = tunnel.open(await socket.recv())
+    if during is not None:
+        await during()
     await socket.send(tunnel.seal(b""))  # the person's ssh ended
     socket.hub.put_nowait({"type": "websocket.disconnect"})
     await task
@@ -213,6 +265,9 @@ def test_a_session_without_its_pane_here_fails_no_terminal() -> None:
     flow.context.terminal_options = options(Wire())
     asyncio.run(terminal.terminal_attach(flow))  # type: ignore[arg-type]
     assert flow.responses == [({"step": "failed", "code": "no_terminal"}, True)]
+    # the session counted as attached from the right check on, so a suspension never races the connecting person
+    assert "0193a000-0000-7000-8000-0000000000ff" in attached.touched()
+    assert attached.sessions() == frozenset()
 
 
 @pytest.mark.parametrize(("status", "out"), [(1, HOST.encode()), (0, b"ssh-rsa AAAA"), (124, b"")])
@@ -534,6 +589,152 @@ def test_the_default_options_are_the_real_ones() -> None:
     assert terminal.options(SimpleNamespace()) == terminal.TerminalOptions()
     found = terminal.TerminalOptions(pair_wait=1)
     assert terminal.options(SimpleNamespace(terminal_options=found)) is found
+
+
+# --- files into the window (ADR-544 section "Files into the window") ---
+
+
+class Placed:
+    """The deliverer's `place_files`, stood in for: what it was asked, and its answer or error."""
+
+    def __init__(self, error: BaseException | None = None) -> None:
+        self.error = error
+        self.asked: list[tuple[str, str, list[Mapping[str, Any]]]] = []
+
+    async def __call__(self, _context: Any, session: str, directory: str, refs: Sequence[Mapping[str, Any]]) -> Any:
+        self.asked.append((session, directory, list(refs)))
+        if self.error is not None:
+            raise self.error
+        return [f"/srv/sessions/{session}/work/{directory}/1-Bildschirmfoto_2026-12-04_um_10.15.png"]
+
+
+def test_the_files_of_the_window_are_placed_while_the_connection_lasts() -> None:
+    placed = Placed()
+
+    async def main() -> Flow:
+        wire = Wire()
+        flow = Flow(dict(BODY))
+        flow.context.terminal_options = options(wire, place=placed)
+
+        async def drop() -> None:
+            flow.follow_ups.append(follow_up(FILES))
+            while not flow.answers:
+                await asyncio.sleep(0.01)
+
+        handler = asyncio.ensure_future(terminal.terminal_attach(flow))  # type: ignore[arg-type]
+        assert await client(wire, flow, b"x", during=drop) == b"x"
+        await asyncio.wait_for(handler, 10)
+        return flow
+
+    flow = asyncio.run(main())
+    directory = "attachments/window-0193a000-0000-7000-8000-00000000f001"
+    assert placed.asked == [(SESSION, directory, [REF])]
+    path = f"/srv/sessions/{SESSION}/work/{directory}/1-Bildschirmfoto_2026-12-04_um_10.15.png"
+    assert flow.answers == [("0193a000-0000-7000-8000-00000000f001", {"step": "files", "paths": [path]}, False)]
+    assert flow.responses[-1] == ({"step": "done", "reason": "closed"}, True)  # the connection went on to its end
+    assert "runner.terminal files_placed count=1" in flow.log()
+    assert "Bildschirmfoto" not in flow.log()  # never a name
+
+
+def _answers(flow: Flow, access: str, place: Any, *bodies: Mapping[str, Any]) -> list[tuple[str, dict[str, Any], bool]]:
+    """The answers of the device to `bodies`, one follow-up each, on a connection with `access`."""
+    flow.follow_ups = [follow_up(body, number) for number, body in enumerate(bodies, 1)]
+    flow.seconds = 0.2
+    asyncio.run(terminal.files(flow, SESSION, access, options(Wire(), place=place)))  # type: ignore[arg-type]
+    return flow.answers
+
+
+def test_a_readers_window_places_nothing() -> None:
+    placed = Placed()
+    flow = Flow(dict(BODY))
+    assert _answers(flow, "read", placed, FILES) == [
+        ("0193a000-0000-7000-8000-00000000f001", {"step": "failed", "code": "forbidden"}, False)
+    ]
+    assert placed.asked == []
+    assert "runner.terminal files_refused code=forbidden" in flow.log()
+
+
+def test_a_follow_up_outside_the_contract_places_nothing() -> None:
+    placed = Placed()
+    bodies: list[Mapping[str, Any]] = [
+        {"session": str(uuid.UUID(int=9)), "files": [REF]},  # another session than the connection's
+        {"session": SESSION},
+        {"session": SESSION, "files": []},
+        {"session": SESSION, "files": [{**REF, "extra": 1}]},
+        {"session": SESSION, "files": [REF, REF]},  # one object twice
+        {**FILES, "window": WINDOW},
+        {"session": SESSION, "files": "x"},
+    ]
+    answers = _answers(Flow(dict(BODY)), "write", placed, *bodies)
+    assert [answer[1] for answer in answers] == [{"step": "failed", "code": "upstream_error"}] * len(bodies)
+    assert all(not final for _id, _body, final in answers)
+    assert placed.asked == []
+
+
+@pytest.mark.parametrize(
+    ("error", "code"),
+    [
+        (PromptRefused(UNREADABLE), "upstream_error"),  # not complete at the hub, or it does not verify
+        (GuestRefused("files_import", 413, "too_large"), "upstream_error"),
+        (GuestUnreachable("files_import"), "upstream_unreachable"),
+        (RunnerError("vm_not_running"), "upstream_unreachable"),
+        (RunnerError("attachment_unavailable"), "upstream_unreachable"),
+    ],
+)
+def test_a_file_that_cannot_be_placed_is_named(error: BaseException, code: str) -> None:
+    flow = Flow(dict(BODY))
+    assert _answers(flow, "write", Placed(error), FILES)[0][1:] == ({"step": "failed", "code": code}, False)
+
+
+def test_an_unexpected_error_fails_that_follow_up_only() -> None:
+    """The device's database or a key that does not open: that follow-up is answered `upstream_error` (logged by the
+    error's type, never its text), and the next follow-up of the connection is placed as usual."""
+
+    class Flaky(Placed):
+        async def __call__(self, context: Any, session: str, directory: str, refs: Sequence[Mapping[str, Any]]) -> Any:
+            if not self.asked:
+                self.asked.append((session, directory, list(refs)))
+                raise ValueError("the database went away: secret detail")
+            return await super().__call__(context, session, directory, refs)
+
+    flow = Flow(dict(BODY))
+    answers = _answers(flow, "write", Flaky(), FILES, FILES)
+    assert [answer[1]["step"] for answer in answers] == ["failed", "files"]
+    assert answers[0][1] == {"step": "failed", "code": "upstream_error"}
+    assert not any(final for _id, _body, final in answers)
+    assert "runner.terminal files_failed error=ValueError" in flow.log()
+    assert "secret detail" not in flow.log()
+
+
+def test_an_answer_that_cannot_be_sent_ends_nothing() -> None:
+    """Sending one answer fails with another error than the hub's refusal: logged by its type, and the next follow-up
+    of the connection is still answered."""
+    flow = Flow(dict(BODY))
+    flow.broken = 1
+    answers = _answers(flow, "write", Placed(), FILES, FILES)
+    assert [answer[0] for answer in answers] == ["0193a000-0000-7000-8000-00000000f002"]
+    assert "runner.terminal files_unanswered error=RuntimeError" in flow.log()
+    assert "secret detail" not in flow.log()
+
+
+def test_an_answer_the_hub_no_longer_takes_ends_nothing() -> None:
+    flow = Flow(dict(BODY))
+    flow.closed = "forbidden"
+    assert _answers(flow, "write", Placed(), FILES, FILES) == []
+    assert flow.log().count("runner.terminal files_unanswered code=forbidden") == 2
+
+
+def test_place_asks_the_prompt_delivery(monkeypatch: pytest.MonkeyPatch) -> None:
+    class Deliverer:
+        async def place_files(self, session: str, directory: str, refs: Sequence[Mapping[str, Any]]) -> list[str]:
+            return [f"{session}/{directory}/{len(refs)}"]
+
+    monkeypatch.setattr(deliver, "existing", lambda _context: Deliverer())
+    assert asyncio.run(terminal.place(object(), SESSION, "d", [REF])) == [f"{SESSION}/d/1"]
+    monkeypatch.setattr(deliver, "existing", lambda _context: None)
+    with pytest.raises(RunnerError) as missing:
+        asyncio.run(terminal.place(object(), SESSION, "d", [REF]))
+    assert missing.value.code == "attachment_unavailable"
 
 
 def test_attached_counts_each_connection_of_a_session() -> None:

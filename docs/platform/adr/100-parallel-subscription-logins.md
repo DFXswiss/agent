@@ -59,8 +59,10 @@ Status: Accepted (2026-11-26)
   before (the primary record's login stays one at a time; a root without slot never replaces one with a slot and vice
   versa). The hub sets no further limit.
 - **Shared mailboxes** (aliases of one IMAP account): the sign-in mail is matched by sender and time only, so logins
-  that share a mailbox take turns from entering the address to reading the mail (one lock per mailbox on the device);
-  logins with different mailboxes are not held up.
+  that share a mailbox take turns from entering the address to `mail_turn_hold` (11 s) after reading the mail (one lock
+  per mailbox on the device), so the next login's mail window, which starts 5 s before its address, begins after the
+  mail the previous login took was received while the mail server's clock and the device's differ by less than 5 s
+  either way; logins with different mailboxes are not held up.
 - **Runner:** at most one flow per owner, kind and slot is active, and at most `MAX_SLOTS` (`MAX_SUBSCRIPTIONS`: 200
   since 2026-12-04, 40 before)
   slots per owner and kind (a further root is answered `busy`, so one user cannot queue unbounded logins on a
@@ -115,8 +117,9 @@ Status: Accepted (2026-11-26)
   check-email page, the registration page, a page with a check for humans) and the automation never reads its
   markers.
 - The sign-in mail: its link (`<origin>/magic-link#…`) is opened in the sandbox; without a link, the code of the mail
-  (six digits after "code") is typed into the code input. INBOX and the spam folder, the sender filter and the
-  limits of 05-runner §11.3 stay.
+  (six digits after "code") is typed into the code input. Both are read under the mail rules and limits of
+  05-runner §11.3: INBOX only, a sender address at exactly the provider's sender domain, received by the mail server
+  after the address was sent (with 5 s tolerance for the mail server's clock).
 - **A check for humans is never circumvented**: no disguise of the automated browser (no change of the user agent,
   of `navigator.webdriver`, of the automation flags), no solver, no third-party service, no repetition to wear the
   check down. When the classification says `challenge`, the login **pauses** and hands the check to its owner:

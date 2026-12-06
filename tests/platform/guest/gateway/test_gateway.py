@@ -16,6 +16,7 @@ import threading
 import time
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
+from dataclasses import replace
 from typing import Any
 
 import pytest
@@ -29,6 +30,7 @@ from agent_guest.state import Session
 from tests.platform.guest.conftest import SESSION_ID, SESSION_TOKEN, ControlClient, make_session
 from tests.platform.guest.gateway.conftest import (
     DEEPSEEK,
+    HOLD_COST,
     KINDS,
     OPUS,
     SECRETS,
@@ -488,14 +490,163 @@ def test_tls_upstream_must_present_a_valid_certificate(
     assert started.client.journal() == []
 
 
-def test_client_abort_still_records_usage(
+def stop_reading_after_message_start(api: Api) -> None:
+    """A platform request whose client reads only the first chunk and then closes its connection."""
+    connection = api.connection()
+    connection.request(
+        "POST", MESSAGES, body=json.dumps(messages(DEEPSEEK)), headers={"Authorization": f"Bearer {SESSION_TOKEN}"}
+    )
+    response = connection.getresponse()
+    assert response.status == 200
+    assert b"message_start" in response.read1(65536)
+    connection.sock.shutdown(socket.SHUT_RDWR)
+    connection.close()
+
+
+def reading_on(monkeypatch: pytest.MonkeyPatch) -> threading.Event:
+    """An event set once the gateway starts to read on the rest of an answer (``gateway._drain``)."""
+    started = threading.Event()
+    drain = gateway_module._drain
+
+    def noted(stream: Any) -> None:
+        started.set()
+        drain(stream)
+
+    monkeypatch.setattr(gateway_module, "_drain", noted)
+    return started
+
+
+def test_an_answer_the_client_stops_reading_is_metered_and_charged_to_its_end(
     raw_upstream: Callable[..., Any],
     provision: Provision,
     api: Api,
     context: ControlContext,
     capfd: pytest.CaptureFixture[str],
 ) -> None:
-    """The session drops the connection mid-stream: the upstream is closed and the usage written."""
+    """The session stops reading mid-stream while more than the final usage event is still to come: the gateway reads
+    the upstream answer to its end, journals its final usage and cost and charges the cost against the daily budget,
+    so the next request is refused."""
+    upstream = raw_upstream(hold=True)
+    provision("platform", upstream.url, budget={"usd_per_day": HOLD_COST, "spent_usd": 0.0})
+    stop_reading_after_message_start(api)
+    upstream.release()
+    [usage] = wait_for_usage(context, 1)
+    assert (usage["input_tokens"], usage["output_tokens"], usage["cost_usd"]) == (5, 7, HOLD_COST)
+    assert usage["request_id"] == "req_raw_1"
+    assert upstream.completed.wait(10)
+    assert not upstream.closed.is_set()
+    refused = api.request("POST", MESSAGES, messages(DEEPSEEK))
+    assert (refused.status, refused.json()["error"]["type"]) == (429, "budget_exceeded")
+    assert [usage["status"] for usage in wait_for_usage(context, 2)] == [200, 429]
+    err = capfd.readouterr().err
+    for secret in SECRETS:
+        assert secret not in err
+
+
+def test_an_upstream_that_breaks_while_the_rest_is_read_still_records_usage(
+    raw_upstream: Callable[..., Any], provision: Provision, api: Api, context: ControlContext
+) -> None:
+    """The upstream breaks off mid-chunk while the gateway reads the rest of an answer the client stopped reading: the
+    reading ends there and the usage is written with what was read (no final cost arrived)."""
+    upstream = raw_upstream(hold_cut=True)
+    provision("platform", upstream.url)
+    stop_reading_after_message_start(api)
+    upstream.release()
+    [usage] = wait_for_usage(context, 1)
+    assert (usage["status"], usage["input_tokens"], usage["output_tokens"], "cost_usd" in usage) == (200, 5, 1, False)
+    assert upstream.completed.wait(10)
+
+
+def test_an_answer_keeps_its_model_request_slot_while_its_rest_is_read(
+    *,
+    raw_upstream: Callable[..., Any],
+    provision: Provision,
+    api: Api,
+    context: ControlContext,
+    monkeypatch: pytest.MonkeyPatch,
+    api_server: Any,
+) -> None:
+    """A model request holds its model-request slot until its answer ended, also while the gateway reads on the rest
+    the client stopped reading: a further request before and while the rest is read gets ``529``, and the slot is
+    free again afterwards."""
+    upstream = raw_upstream(hold=True)
+    upstream.finish.clear()
+    provision("platform", upstream.url)
+    gateway = gateway_for(api_server.context.control)
+    monkeypatch.setattr(gateway, "_slots", threading.BoundedSemaphore(1))
+    reading = reading_on(monkeypatch)
+    stop_reading_after_message_start(api)
+    assert not gateway._slots.acquire(blocking=False)
+    refused = api.request("POST", MESSAGES, messages(DEEPSEEK))
+    assert (refused.status, refused.json()["error"]["type"]) == (529, "overloaded_error")
+    upstream.release()
+    assert reading.wait(10)
+    assert not upstream.completed.is_set()
+    assert not gateway._slots.acquire(blocking=False)
+    meanwhile = api.request("POST", MESSAGES, messages(DEEPSEEK))
+    assert (meanwhile.status, meanwhile.json()["error"]["type"]) == (529, "overloaded_error")
+    upstream.finish.set()
+    [usage] = wait_for_usage(context, 1)
+    assert (usage["status"], usage["output_tokens"], usage["cost_usd"]) == (200, 7, HOLD_COST)
+    assert upstream.completed.wait(10)
+    assert gateway._slots.acquire(blocking=False)
+    gateway._slots.release()
+
+
+def test_a_late_answer_of_a_timed_out_handler_is_read_to_its_end(
+    *,
+    raw_upstream: Callable[..., Any],
+    provision: Provision,
+    api: Api,
+    context: ControlContext,
+    monkeypatch: pytest.MonkeyPatch,
+    api_server: Any,
+) -> None:
+    """The handler times out before the upstream answers; its late platform answer is closed in the handler's thread
+    and read to its end there under the request's own model-request slot, so its cost is journaled."""
+    upstream = raw_upstream(hold_late=True)
+    upstream.finish.clear()
+    provision("platform", upstream.url)
+    gateway = gateway_for(api_server.context.control)
+    monkeypatch.setattr(gateway, "_slots", threading.BoundedSemaphore(1))
+    reading = reading_on(monkeypatch)
+    routes = api_server.router.routes
+    shortened = [replace(route, timeout=0.3) if route.path == "/model/v1/messages" else route for route in routes]
+    monkeypatch.setattr(api_server, "router", routing.Router(shortened))
+    refused = api.request("POST", MESSAGES, messages(DEEPSEEK))
+    assert (refused.status, refused.json()) == (503, {"error": "unavailable"})
+    upstream.answer()
+    upstream.release()
+    assert reading.wait(10)
+    assert not upstream.completed.is_set()
+    assert not gateway._slots.acquire(blocking=False)
+    upstream.finish.set()
+    [usage] = wait_for_usage(context, 1)
+    assert (usage["status"], usage["output_tokens"], usage["cost_usd"]) == (200, 7, HOLD_COST)
+    assert upstream.completed.wait(10)
+    assert gateway._slots.acquire(blocking=False)
+    gateway._slots.release()
+
+
+def test_an_answer_read_on_after_its_session_stopped_is_still_recorded(
+    raw_upstream: Callable[..., Any], provision: Provision, api: Api, context: ControlContext
+) -> None:
+    """Stopping a session ends its client; the gateway reads on the answer the client left, and its usage record with
+    the final cost is journaled although the session stopped meanwhile."""
+    upstream = raw_upstream(hold=True)
+    provision("platform", upstream.url)
+    stop_reading_after_message_start(api)
+    context.state.save_session(make_session(state="stopped"))
+    upstream.release()
+    [usage] = wait_for_usage(context, 1)
+    assert (usage["status"], usage["output_tokens"], usage["cost_usd"]) == (200, 7, HOLD_COST)
+
+
+def test_an_api_key_answer_the_client_stops_reading_is_closed_unread(
+    raw_upstream: Callable[..., Any], provision: Provision, api: Api, context: ControlContext
+) -> None:
+    """Only a platform answer is read on for its cost and the budget: an answer on the user's own key is closed when
+    the client stops reading, so the provider can stop generating it."""
     upstream = raw_upstream(hold=True)
     provision("api_key", upstream.url)
     connection = api.connection()
@@ -503,18 +654,39 @@ def test_client_abort_still_records_usage(
         "POST", MESSAGES, body=json.dumps(messages(OPUS)), headers={"Authorization": f"Bearer {SESSION_TOKEN}"}
     )
     response = connection.getresponse()
-    assert response.status == 200
     assert b"message_start" in response.read1(65536)
     connection.sock.shutdown(socket.SHUT_RDWR)
     connection.close()
     upstream.release()
     [usage] = wait_for_usage(context, 1)
-    assert usage["input_tokens"] == 5
-    assert usage["request_id"] == "req_raw_1"
+    assert (usage["input_tokens"], usage["output_tokens"], "cost_usd" in usage) == (5, 1, False)
     assert upstream.closed.wait(10)
-    err = capfd.readouterr().err
-    for secret in SECRETS:
-        assert secret not in err
+    assert not upstream.completed.is_set()
+
+
+def test_a_body_dropped_without_being_sent_or_closed_is_closed_unread(
+    raw_upstream: Callable[..., Any], provision: Provision, context: ControlContext, api: Api
+) -> None:
+    """The backstop for a body the server neither sent nor closed finishes in a thread of its own, which holds no
+    connection or handler: it closes the upstream without reading on and still journals the usage."""
+    upstream = raw_upstream(hold=True)
+    provision("platform", upstream.url)
+    request = routing.Request(
+        method="POST",
+        path=MESSAGES,
+        query={"beta": "true"},
+        headers=email.message_from_string(f"Authorization: Bearer {SESSION_TOKEN}\n\n"),
+        stream=io.BytesIO(json.dumps(messages(DEEPSEEK)).encode()),  # type: ignore[arg-type]
+    )
+    gateway = gateway_module.Gateway(ApiClient(context.config.api_socket))
+    response = gateway.forward(request, "/v1/messages", record_usage=True)
+    assert isinstance(response.body, gateway_module.Relay)
+    del response  # dropped unread: the finalizer starts the finish
+    [usage] = wait_for_usage(context, 1)
+    assert (usage["status"], usage["response_bytes"], "cost_usd" in usage) == (200, 0, False)
+    upstream.release()
+    assert upstream.closed.wait(10)
+    assert not upstream.completed.is_set()
 
 
 def test_upstream_abort_breaks_the_client_stream(

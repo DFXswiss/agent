@@ -116,7 +116,9 @@ A case is:
 Each case is counted once per turn end (metric `agent_runner_device_target_moved_idle_total`) and reported as audit
 `runner.alert` `{alert: target_moved_idle, value: <answers in a row>}` with the task and the session, which the people
 of the workgroup read in its audit. The session gets the platform's answer with the rule and the instruction to
-continue (sender line `speaker.PLATFORM_RULE`, acting for the person of its last turn, cause `branch`; a suspended
+continue (sender line `speaker.PLATFORM_RULE`, acting for the person of its last turn while the device's verified log
+still gives that person `wg:write` on the session's workgroup, else for nobody - `credentials.acting.still_acting`,
+which also decides whether the GitHub read of item 4 may use that person's identity; cause `branch`; a suspended
 session is resumed for it), only while no prompt of a person waits and no credit or model pause holds it. At most two
 answers in a row per session; after that the case is still counted and reported, so a session that ignores the rule is
 shown to people instead of being woken forever.

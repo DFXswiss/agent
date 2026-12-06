@@ -20,7 +20,8 @@ safe point to a prompt that arrived (`Deliverer.wanted`, an open delivery, any p
 then the round does nothing for the candidate (`skipped reason=prompt_waiting`) and the next round tries again:
 
 1. the identity: the ADR-078 resolution of an operation of the task (`github.identity.resolve`) whose acting user is
-   the person of the session's last turn (`credentials.acting.turn_actor`, as for the continuations of HOT-28);
+   the person of the session's last turn (`credentials.acting.turn_actor`, as for the continuations of HOT-28) while
+   that person still writes in the session's workgroup (`credentials.acting.still_acting`; else `actor_gone`);
    none, or no usable identity, is a round without action; the workgroup's repository list and protected branches
    apply (`operations.settings`);
 2. a base tip seen before for the pull request (`Seen`, in memory) is checked with one `GET /git/ref` only (after a
@@ -810,7 +811,9 @@ async def notify(deliverer: Any, session_id: str, notice_id: str, text: str) -> 
     try:
         async with _switch(deliverer, session_id, None):
             async with env.transaction() as conn:
-                actor = await acting.turn_actor(conn, session_id)
+                actor = await acting.still_acting(
+                    env.context, conn, session_id, await acting.turn_actor(conn, session_id)
+                )
                 await acting.continuation(conn, session_id=session_id, prompt_id=notice_id, actor_id=actor, cause=CAUSE)
             async with await env.client(row) as guest:
                 await speaker.register(
@@ -974,10 +977,13 @@ async def keep(deliverer: Any, item: Candidate) -> str | None:
     async with env.transaction() as conn:
         session = await records.get(conn, item.session_id)
         actor = None if session is None else await acting.turn_actor(conn, item.session_id)
+        acts = None if session is None else await acting.still_acting(env.context, conn, item.session_id, actor)
     if session is None or session.state not in ACTIVE:
         return None
     if actor is None:
         raise Skip("no_actor")
+    if acts is None:
+        raise Skip("actor_gone")  # that person no longer writes in the session's workgroup
     operation, data, settings = await _client_data(env, session, actor)
     if not settings.allows(item.repo):
         raise Skip("repo_not_allowed")

@@ -25,7 +25,10 @@ switched-off computer never stop, pause or change the session; opening it again 
   who may not read it. `Ctrl-b d` detaches and ends the window; when the connection breaks (sleep, network), it
   attaches again by itself; when the session's pane ends (the session ended or was replaced), it waits for the next
   main session and attaches to it. Outside a terminal it opens Terminal with this command, and without Terminal (no
-  Mac) it names the command. Several windows run side by side, also for the same task.
+  Mac) it names the command. Several windows run side by side, also for the same task. An image or a file dragged
+  into the window, or an image on this computer's clipboard pasted with Ctrl+V, reaches the session: it is uploaded
+  as a prompt attachment and the pane gets its path in the VM (`agent_platform.windowfiles`, ADR-544 section "Files
+  into the window"), for a device that announced it.
 - `window log TASK`: the task's text log from its beginning and live (E-46, the platform's record of the session): it
   names every author by the name the web app shows (`View.who`: an agent by its person, a device as agent.dfx.swiss, an
   ID only without a name) and says in plain words what the person needs to know: the hub not reachable (and again
@@ -33,7 +36,8 @@ switched-off computer never stop, pause or change the session; opening it again 
   for an answer, finished its turn, failed, closed.
 
 Nothing of the screen is read, drawn or recorded here (E-46): the window passes SSH's encrypted bytes between the
-person's `ssh` and the hub, and the text log prints text the hub holds anyway.
+person's `ssh` and the hub, looks at the person's keys only for a dragged file or a pasted image and stores none, and
+the text log prints text the hub holds anyway.
 """
 
 from __future__ import annotations
@@ -56,7 +60,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
-from agent_platform import tasks, terminal
+from agent_platform import tasks, terminal, windowfiles
 from agent_platform.account import Account
 from agent_platform.commands import Context, Tree
 from agent_platform.devicereq import device_keys
@@ -263,8 +267,13 @@ OPENED = (
     " open {task}` comes back.\n"
 )
 LOST = "The connection to Claude Code broke ({why}); it keeps running there. Connecting again ...\n"
+FAILED = "The terminal of Claude Code in its VM did not start; Claude Code keeps running there. Trying again ...\n"
 GONE = "Claude Code of this task ended there. This window attaches to the next session of the task.\n"
 AGAIN = "This window attaches as soon as a session of the task runs again."
+NO_TERMINAL = (
+    "This session has no terminal for you there (yet): it may still be starting, or its VM runs an older image;"
+    " this window tries again. `agent-platform window log {task}` shows the task's text log meanwhile.\n"
+)
 OUTDATED = (
     "The device of this session runs an older runner without the terminal of this window; it attaches once the device"
     " is updated. `agent-platform window log {task}` shows the task's text log meanwhile.\n"
@@ -296,6 +305,8 @@ def problem(error: PlatformError) -> str:
     # carries the hub's own code (`hub_error`, for example `not_paired` for a key the hub does not know) is the hub's
     local = error.code in ON_THIS_COMPUTER and "hub_error" not in error.fields
     who = "This computer stopped it" if local else f"{HUB} refused it"
+    if error.code == "device_request_failed":
+        who = "The session's device did not finish it"  # the hub passed the request on; the device answered so
     return f"{who}: {error.code}{named}. {shown['next']}"
 
 
@@ -334,22 +345,42 @@ def window_new(account: Account, local: Local, wg: str | None) -> dict[str, Any]
 
 def _create(account: Account, local: Local, wg: str, title: str) -> dict[str, Any]:
     """`task_create` under one task ID chosen here: after a lost answer (`hub_unreachable`) the window looks the task
-    up before it sends it again, so a retry never starts a second task with a second session (ADR-484)."""
+    up before it sends it again, and sends it again only when the hub answers that it does not have it (`not_found`);
+    a send that was still in flight then and makes the hub answer `id_conflict` is looked up instead: a retry never
+    starts a second task with a second session, and the person never sees the first one as a conflict (ADR-484)."""
     task = uuid7()
     told = False
     while True:
         try:
             return tasks.task_create(account, wg, None, title=title, task=task)
         except PlatformError as error:
+            if told and error.fields.get("hub_error") == "id_conflict":
+                # an earlier send was still in flight when the lookup answered `not_found`: the task is there
+                if _stored(account, local, task):
+                    return {"task_id": task}
+                raise
             if error.code != "hub_unreachable":
                 raise
             if not told:
                 local.say(f"{problem(error)}\n")
                 told = True
-        local.sleep(RETRY_S)
-        with contextlib.suppress(PlatformError):  # not there, or the hub is still away: it is sent again
-            tasks.task_answer(account, task)
+        if _stored(account, local, task):
             return {"task_id": task}
+
+
+def _stored(account: Account, local: Local, task: str) -> bool:
+    """Whether the hub has `task`, asked until it answers (`hub_unreachable` is asked again, never taken as no)."""
+    while True:
+        local.sleep(RETRY_S)
+        try:
+            tasks.task_answer(account, task)
+        except PlatformError as error:
+            if error.code == "hub_unreachable":
+                continue
+            if error.fields.get("hub_error") == "not_found":
+                return False
+            raise
+        return True
 
 
 # --- the window ---
@@ -397,7 +428,8 @@ class Window:
                 main = tasks.main_session(answer)
                 state = None if main is None else main.get("state")
                 if main is not None and state in PANE_STATES and isinstance(main.get("device_id"), str):
-                    if self.once(str(main["session_id"]), str(main["device_id"])):
+                    wg = answer["task"].get("wg_id")
+                    if self.once(str(main["session_id"]), str(main["device_id"]), wg if isinstance(wg, str) else None):
                         return {"task_id": self.task, "opened": "attached", "connections": self.connections}
                 else:
                     # no Claude Code yet: it starts (a new session), or the task waits for something the situation names
@@ -406,7 +438,10 @@ class Window:
                     self.local.sleep(RETRY_S)
                 answer = tasks.task_answer(self.account, self.task)
             except PlatformError as error:
-                self.say(f"{problem(error)} Claude Code goes on there; this window tries again.\n")
+                if error.code == "device_request_failed" and error.fields.get("failure") == "no_terminal":
+                    self.say(NO_TERMINAL.format(task=self.task))
+                else:
+                    self.say(f"{problem(error)} Claude Code goes on there; this window tries again.\n")
                 self.local.sleep(RETRY_S)
                 # read the task again: the refused session may have ended and the task have a next one
                 with contextlib.suppress(PlatformError):
@@ -414,9 +449,12 @@ class Window:
             except KeyboardInterrupt:
                 self.local.say(INTERRUPTED)
 
-    def once(self, session: str, device: str) -> bool:
-        """One connection to the session's pane; True when the person detached (the window ends)."""
-        if terminal.FEATURE not in terminal.device_features(self.account, device):
+    def once(self, session: str, device: str, wg: str | None = None) -> bool:
+        """One connection to the session's pane; True when the person detached (the window ends). Files dragged or
+        pasted into the window reach the session of a device that places them (`windowfiles.FEATURE`) in the task's
+        workgroup `wg`; with another device the keys go to `ssh` unchanged."""
+        features = terminal.device_features(self.account, device)
+        if terminal.FEATURE not in features:
             self.say(OUTDATED.format(task=self.task))
             self.local.sleep(RETRY_S)
             return False
@@ -424,13 +462,17 @@ class Window:
         if keys is None:
             raise PlatformError("no_device", reason="device_not_assigned")
         self.say(OPENED.format(task=self.task))
-        found = self.local.attach(self.account, session, self.window, (device, keys), ssh=self.ssh)
+        files = wg if windowfiles.FEATURE in features else None
+        found = self.local.attach(self.account, session, self.window, (device, keys), ssh=self.ssh, wg=files)
         self.connections += 1
         self.shown = ""
         if found.status == 0:
             return True
         if found.status == terminal.GONE:
             self.say(GONE)
+        elif found.status == terminal.FAILED:
+            self.say(FAILED)
+            self.local.sleep(RETRY_S)
         else:
             self.say(LOST.format(why=found.local.reason))
             self.local.sleep(RETRY_S)

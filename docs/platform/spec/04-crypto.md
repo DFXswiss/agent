@@ -411,6 +411,11 @@ A link carries a body that names the pull request for a reader with `WK_e` (ADR-
 
 - plaintext = `canonical({"number":n,"repo":"<owner>/<name>"})` with the repository as GitHub spells it (the tag stays
   over the lower-case name), padded with zero bytes to 256 bytes, so the ciphertext does not show the name's length;
+  a device link of a pull request the session **adopted** (its `github.create_pull_request` found the pull request
+  open already, `result.existing`) seals `canonical({"adopted":true,"number":n,"repo":"<owner>/<name>"})` instead
+  (CI-02): the task learns the link, but no reader takes the session for the pull request's creator (the CI
+  controller's attribution, 16-ci-runners.md §18.6). `adopted` is only ever `true`; `false` or any other key is
+  refused (`header_invalid`);
 - `sealed = b64u(nonce12‖AES-256-GCM(k_body, padded, AAD))` (284 bytes, 379 characters), with
   `AAD = P‖"pr-link-body\0"‖wg_id‖"\0"‖epoch‖"\0"‖tag‖"\0"‖task_id‖"\0"‖origin` (epoch in decimal) and
   `origin` = `device:<session_id>` for a link the device registered, `user:<linked_by>` for one a person linked.
@@ -421,8 +426,9 @@ b64u (`header_invalid`), a body that does not open (`decrypt_failed`), padding t
 that is not exactly the canonical form with these two keys, or a recomputed tag other than the row's
 (`header_invalid`). A hub can therefore neither move a link to another task, workgroup, epoch or pull request nor turn
 a device link into a person's link. Implementations: `seal_pr_link`/`open_pr_link` of `agent_hub.crypto.context` (and
-its runner copy), `sealPrLink`/`openPrLink` of `web/src/core/crypto/context.ts`; vectors `pr_link_bodies` and the
-`pr_body_*` negatives of `contracts/vectors/context.json`.
+its runner copy; `open_pr_link_body` also answers `adopted`), `sealPrLink`/`openPrLink` of
+`web/src/core/crypto/context.ts`; vectors `pr_link_bodies` (the third body is adopted) and the `pr_body_*` negatives
+(`pr_body_adopted_false`, `pr_body_adopted_other_task` among them) of `contracts/vectors/context.json`.
 
 ### 4.12 Log of a test run or work VM job **(new, KOR-43)**
 
@@ -485,6 +491,11 @@ stored at the hub as an object of its own:
   b64u SHA-256 over the concatenation of the SHA-256 of every sealed chunk in index order (as in §4.11). The number of
   chunks is `ceil(bytes / 1 MiB)`, their sealed length `bytes + 28 · chunks`. At most 10 attachments per prompt, each
   object once.
+- a file dragged or pasted into the window of a task (ADR-544 section "Files into the window") is sealed and stored
+  the same way by the agent tool; the same references name it in a `terminal.attach` follow-up `{session, files}`,
+  sealed to the session's device and signed by the person (§4.5), instead of in a prompt body. The device checks and
+  opens it as below with `WK` of the session's workgroup and puts it into the session's workspace; no prompt is
+  written.
 
 The hub checks at the commit that the stored chunks are `0..chunks-1` with the named size and digest; it holds no key
 and never sees name, type or content. A reader (the runner before it types the prompt, a browser that shows it) checks
