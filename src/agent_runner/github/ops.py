@@ -153,8 +153,9 @@ async def app_installation_lists(
     return lists
 
 
-READS = "github.list_pull_requests"
-"""A reading type not in `app.WANTED`: exactly `app.READ` for an App's token (background reads, an upstream's tip)."""
+READS = "github.background_read"
+"""The type of a background read and of an upstream's tip (`app.WANTED`: `app.READ`, contents and pull requests read);
+no operation of that type exists, only clients opened for it (`on_repo`; `github.` opens the GitHub credential)."""
 
 
 class OnRepo:

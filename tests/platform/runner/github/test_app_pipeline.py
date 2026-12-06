@@ -213,8 +213,8 @@ def test_the_app_reads_lists_its_repositories_and_is_listed_as_signing(
     run10(store_dsn, github, tmp_path, body)
     assert "GET /installation/repositories" in github.paths()
     bodies = minted(github)
-    assert {"repositories": ["hello"], "permissions": dict(app.READ)} in bodies  # a read: read permissions
-    assert {"permissions": dict(app.READ)} in bodies  # the list of repositories: not narrowed to one
+    assert {"repositories": ["hello"], "permissions": dict(app.PULLS)} in bodies  # a read of a pull request
+    assert {"permissions": dict(app.META)} in bodies  # the list of repositories: metadata alone, no repository
 
 
 def test_a_repository_the_app_is_not_installed_on_waits_for_its_installation(
@@ -289,9 +289,11 @@ def test_a_commit_of_the_app_with_another_author_or_unsigned_is_refused(
     run10(store_dsn, github, tmp_path, body)
 
 
-def test_a_change_of_a_workflow_asks_for_the_workflow_permission(
+def test_a_change_of_a_workflow_asks_for_the_workflow_permission_at_the_push_only(
     store_dsn: str, start_github: Any, tmp_path: Path
 ) -> None:
+    """The commit of a workflow change writes git objects with `contents: write` alone (GitHub gates the move of the
+    ref, not the objects); only the push that moves the branch to it asks for `workflows: write` (ADR-681)."""
     github = start_github(world=app_world({"workflows": "write"}))
 
     async def body(r: R10) -> None:
@@ -304,6 +306,8 @@ def test_a_change_of_a_workflow_asks_for_the_workflow_permission(
         assert op.state == "succeeded", op.answer
         assert op.result is not None
         sha = op.result["commit_sha"]
+        asked = [item for item in minted(github) if "workflows" in (item or {}).get("permissions", {})]
+        assert not asked  # the commit never asks for `workflows`
         push_params = {"repo": REPO, "branch": "work", "commit_sha": sha, "github_identity": company}
         pushed = await r.run(sid, "github.push", push_params)
         assert pushed.state == "succeeded", pushed.answer
@@ -312,8 +316,8 @@ def test_a_change_of_a_workflow_asks_for_the_workflow_permission(
 
     run10(store_dsn, github, tmp_path, body)
     bodies = [item for item in minted(github) if item is not None]
-    assert any(item["permissions"].get("workflows") == "write" for item in bodies)
-    assert any("workflows" not in item["permissions"] for item in bodies)  # the reads and pre-checks never ask
+    widened = [item for item in bodies if item["permissions"].get("workflows") == "write"]
+    assert widened == [{"repositories": ["hello"], "permissions": {**app.BRANCH, "workflows": "write"}}]  # the push
 
 
 def test_a_workflow_change_without_the_permission_is_refused_at_the_push(

@@ -385,6 +385,21 @@ def test_pull_requests_and_comments_of_the_app_are_the_bots(gh: Any) -> None:
     assert merged.status != 403  # with `contents: write` the merge reaches the double's own answer
 
 
+def test_pull_requests_write_stands_in_for_issues_write_on_a_pull_request_only(gh: Any) -> None:
+    """GitHub's "Update an issue" and "Create an issue comment" accept `pull_requests: write` when the number is a pull
+    request (its labels, its comments); on an issue they need `issues: write`."""
+    token = token_of(gh)
+    pull = gh.api("POST", f"/repos/{REPO}/pulls", {"title": "Change", "head": "feature", "base": "main"}, token=token)
+    issue = gh.api("POST", f"/repos/{REPO}/issues", {"title": "A bug"}, token=token)
+    number, other = pull.json()["number"], issue.json()["number"]
+    pulls_only = token_of(gh, {"permissions": {"pull_requests": "write"}})
+    labels = {"labels": ["ready"]}
+    assert gh.api("PATCH", f"/repos/{REPO}/issues/{number}", labels, token=pulls_only).status == 200
+    assert gh.api("POST", f"/repos/{REPO}/issues/{number}/comments", {"body": "Done."}, token=pulls_only).status == 201
+    assert gh.api("PATCH", f"/repos/{REPO}/issues/{other}", labels, token=pulls_only).status == 403
+    assert gh.api("POST", f"/repos/{REPO}/issues/{other}/comments", {"body": "No."}, token=pulls_only).status == 403
+
+
 def test_a_merge_of_a_workflow_change_needs_the_workflows_permission(
     start_github: Callable[..., Any], seed: Callable[[], dict[str, Any]]
 ) -> None:

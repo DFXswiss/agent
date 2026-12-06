@@ -83,7 +83,8 @@ left out, never a refusal), further co-authors as above. The App counts as a sig
 `"github"` and no key is looked for. The executor posts `POST /repos/{r}/git/commits` with the installation token and
 only `message` (with the trailers), `tree` and `parents` - **no** `author`, `committer` or `signature` - so GitHub
 makes `<slug>[bot]` author and committer and signs the commit; `github.push` passes GitHub's `verification` on. A
-commit that changes `.github/workflows/` asks the token for `workflows: write` (`execute`, `app.widened`).
+commit only writes git objects (`contents: write`), also one that changes `.github/workflows/`: `workflows: write` is
+asked by the push that moves the branch to it (ADR-681 section 2), never by the commit.
 
 Executor: `POST /repos/{r}/git/blobs` (base64) for every added or modified file - each blob read from the snapshot and
 checked against its SHA, each answer's SHA compared with the local one; `POST /repos/{r}/git/trees` with `base_tree` =
@@ -118,7 +119,6 @@ from agent_runner.crypto.encoding import b64u_decode
 from agent_runner.crypto.errors import CryptoError
 from agent_runner.github import (
     access,
-    app,
     artefacts,
     checkout,
     fork,
@@ -837,18 +837,6 @@ async def commit(ctx: OperationContext, github: GitHubClient) -> dict[str, Any]:
     return result
 
 
-def touches_workflows(entries: Sequence[Mapping[str, Any]]) -> bool:
-    """A tree entry of the commit lies below `.github/workflows/` (added, changed or deleted)."""
-    return any(str(entry.get("path", "")).startswith(app.WORKFLOWS) for entry in entries)
-
-
-_execute = ops.executor(commit)
-
-
-async def execute(ctx: OperationContext) -> dict[str, Any]:
-    """The executor; a commit that changes `.github/workflows/` widens the scope of an App's token by `workflows`
-    (ADR-681 section 2, `app.widened`), every other commit does not ask for it."""
-    if not touches_workflows(ctx.data.get("entries", [])):
-        return await _execute(ctx)
-    with app.widened("workflows"):
-        return await _execute(ctx)
+execute = ops.executor(commit)
+"""The executor. It writes git objects only (`contents: write`); GitHub asks `workflows: write` for the move of a ref
+that brings a workflow change, which is `github.push`'s (ADR-681 section 2), never for a commit."""

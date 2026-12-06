@@ -336,7 +336,8 @@ def test_an_apps_merge_reads_the_checks_its_gate_needs(
         assert repo(github).pulls[1].state == "closed"
 
     run10(store_dsn, github, tmp_path, body)
-    assert {"repositories": ["hello"], "permissions": {**app.CHECKS, "contents": "write"}} in minted(github)
+    merging = {**app.CHECKS, "contents": "write", "pull_requests": "read"}  # the merge and its gates' reads
+    assert {"repositories": ["hello"], "permissions": merging} in minted(github)
     assert all(body["permissions"].get("pull_requests") != "write" for body in minted(github))
 
 
@@ -365,7 +366,7 @@ def test_an_apps_brief_pull_request_answer_has_its_checks_and_background_reads_s
 
     run10(store_dsn, github, tmp_path, body)
     bodies = [body["permissions"] for body in minted(github)]
-    assert dict(app.CHECKS) in bodies  # the brief answer
+    assert {**app.PULLS, **app.CHECKS} in bodies  # the brief answer: the pull request and the head's checks
     assert dict(app.READ) in bodies  # the background read
 
 

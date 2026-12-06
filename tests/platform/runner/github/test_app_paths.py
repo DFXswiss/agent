@@ -116,8 +116,9 @@ def test_the_keepers_signer_of_an_app_is_its_bot_without_a_key(monkeypatch: pyte
     assert asyncio.run(keeper.signer_of(env, stand, {"identity_kind": "org"})) is None
     assert stand.params == {}
     on = stand.on(REPO)
-    assert (on.actor_id, on.type, on.id, on.params) == (ALICE, keeper.STAND_IN_TYPE, stand.id, {"repo": REPO})
-    assert app.scope_of(on) == app.Scope(keeper.STAND_IN_TYPE, REPO)  # a push's permissions on the candidate
+    assert (on.actor_id, on.type, on.id, on.params) == (ALICE, keeper.MERGE_TYPE, stand.id, {"repo": REPO})
+    assert app.scope_of(on) == app.Scope(keeper.MERGE_TYPE, REPO)  # the merge's permissions on the candidate
+    assert app.wanted(app.scope_of(on).type) == {"metadata": "read", "contents": "write", "pull_requests": "read"}
 
 
 # --- (2) a retried rebase -----------------------------------------------------------------------------------

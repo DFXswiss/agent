@@ -32,23 +32,26 @@ Developer settings → GitHub Apps → New GitHub App. The platform refuses an A
 | Permission | Access | Why |
 |---|---|---|
 | Metadata | Read-only | mandatory for every App |
-| Contents | Read and write | checkouts, branches, commits, pushes, merge bases |
-| Pull requests | Read and write | opening and updating pull requests; reading them, their files, commits and reviews |
-| Issues | Read and write | issues, labels and comments on issues and pull requests |
+| Contents | Read and write | write: branches, commits, pushes, merges, rebases, merge bases; read: checkouts, bundles, CONTRIBUTING and REVIEW.md of the comment rules and the A38 guard |
+| Pull requests | Read and write | write: opening and updating pull requests (also their labels); read: pull requests, their files, commits and reviews |
+| Issues | Read and write | write: opening and updating issues, comments; read: issues and their comments |
 | Checks | Read-only | the check runs of a commit: `github.get_checks`, the `brief` answer of `github.get_pull_request` and the gates of `github.merge` (green checks, agent CI) |
 | Commit statuses | Read-only | the combined status of a commit, for the same three; no task posts commit statuses |
 | Workflows | Read and write | when the repositories have workflow files that change on the base or in tasks (see below) |
 
-The runner narrows every token to the permissions the operation needs and the installation grants: an App without
-Checks and Commit statuses read cannot read the checks of a private repository, its brief pull request answers carry
-no checks, and `github.merge` fails where the workgroup requires green checks or agent CI gates the merge.
+The App needs these permissions; each token the runner mints holds only what its operation calls (for example a read
+of pull requests holds Pull requests read and Metadata, a commit Contents write, a listing of the App's repositories
+Metadata alone), narrowed to what the installation grants. An App without Checks and Commit statuses read cannot read
+the checks of a private repository, its brief pull request answers carry no checks, and `github.merge` fails where the
+workgroup requires green checks or agent CI gates the merge.
 
-The runner asks for Workflows write for a commit that changes a file under `.github/workflows/`, and for every move of
-a branch by the App that brings such a change, compared between the branch's old and new tip: a push, a new branch,
-`github.merge`, the forced move of `github.rebase` and the platform's merge of the base into a pull request's branch.
-It never asks for it for any other operation. Grant Workflows read and write when the repositories have workflow files
-that change on the base or in tasks: otherwise GitHub refuses those commits, pushes, new branches, merges and rebases,
-and the platform leaves the merge of the base into a pull request's branch to the task.
+The runner asks for Workflows write for every move of a branch by the App that brings a change under
+`.github/workflows/`, compared between the branch's old and new tip: a push, a new branch, `github.merge`, the forced
+move of `github.rebase` and the platform's merge of the base into a pull request's branch. It never asks for it for a
+commit (GitHub checks it when the branch moves, not when the commit is written) nor for any other operation. Grant
+Workflows read and write when the repositories have workflow files that change on the base or in tasks: otherwise
+GitHub refuses those pushes, new branches, merges and rebases, and the platform leaves the merge of the base into a
+pull request's branch to the task.
 
 **Organization permissions** and **Account permissions**: none. Subscribe to no events.
 

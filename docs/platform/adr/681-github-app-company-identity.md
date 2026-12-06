@@ -68,18 +68,29 @@ stays unknown to the hub (ADR-078 section 1).
 The runner mints the tokens (`agent_runner.github.app`, the JWT code of `agent_runner.ci.github` moved there and used by
 both):
 - the JWT for at most 10 minutes (60 s back for clock skew), the installation token per **(installation, repository,
-  permission set)**, narrowed to the operation's repository and to the permissions its type needs, each covering every
-  endpoint its path calls and no more (reads and every background read: `contents`, `pull_requests`, `issues`,
-  `metadata` read; writes of a branch: `contents` write; `github.create_pull_request`: `pull_requests` write;
-  `github.update_pull_request`: `pull_requests` and `issues` write (labels); `github.comment`, `github.create_issue`,
-  `github.update_issue`: `issues` write; `github.get_checks` and `github.get_pull_request` (whose `brief` answer reads
-  the head's checks): also `checks` and `statuses` read; `github.merge`: `contents` write and `checks` and `statuses`
-  read for its gates; commit statuses: `statuses` write, only for a type that posts one - none does; workflow files: `workflows` write for a commit whose
-  tree changes `.github/workflows/` and for every ref move of the App that brings such a change - a push, a new
+  permission set)**, narrowed to the operation's repository and to exactly the permissions of the endpoints its path
+  calls, pre-check included (`metadata` read for every token; git refs, commits, trees, blobs, compare, contents,
+  tarball and upload-pack `contents`; pull requests, their files, commits and reviews `pull_requests`; issues and
+  their comments `issues`; check runs `checks`; the combined status `statuses`):
+  `github.create_branch`, `github.commit`, `github.push`, `github.rebase`: `contents` write;
+  `github.merge_base` and the keeper's merge: `contents` write, `pull_requests` read;
+  `github.merge`: `contents` write, `pull_requests`, `checks` and `statuses` read (its gates);
+  `github.create_pull_request`, `github.update_pull_request`: `pull_requests` write (labels through `PATCH
+  /issues/{n}` of a pull request, which GitHub accepts with it), `contents` read (CONTRIBUTING);
+  `github.comment`: `issues` write, `pull_requests` and `contents` read (the comment gate and the A38 guard);
+  `github.create_issue`, `github.update_issue`: `issues` write; `github.list_issues`, `github.get_issue`: `issues`
+  read; `github.get_pull_request`, `github.list_pull_requests`, `github.list_reviews`, `github.list_commits`:
+  `pull_requests` read, a brief `github.get_pull_request` also `checks` and `statuses` read; `github.get_checks`:
+  `checks` and `statuses` read; `github.checkout`, `github.bundle`: `contents` read; every background read (pull
+  status, outcomes, the moved-target check, the keeper's watch of a pull request from a fork, an upstream's tip):
+  `contents` and `pull_requests` read; any other type, and a token without repository (`github.list_repositories`
+  reads `GET /installation/repositories`): `metadata` read alone. Commit statuses are never written. Workflow files:
+  `workflows` write for every ref move of the App that brings a change below `.github/workflows/` - a push, a new
   branch, `github.merge`, the forced move of `github.rebase` and the keeper's merge, decided from the commits between
-  the ref's old and new tip - and never for anything else; a keeper merge that needs it while the installation does
-  not grant it writes nothing and leaves the merge to the session), kept in the daemon's memory only and renewed 5
-  minutes before it expires;
+  the ref's old and new tip - and never for a commit (GitHub gates the move of a ref, not the writing of git objects)
+  nor for anything else; a keeper merge that needs it while the installation does not grant it writes nothing and
+  leaves the merge to the session. Tokens are kept in the daemon's memory only and renewed 5 minutes before they
+  expire;
 - the installation of the repository's owner from the record's `installations`, else `GET /repos/{repo}/installation`;
   a repository the App is not installed on is `repo_not_accessible` with the next step "install the App on the
   repository";

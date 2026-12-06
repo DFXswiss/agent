@@ -188,6 +188,9 @@ NAMED_MAX = 50
 ACTIVE = frozenset({"idle", "suspended"})
 STAND_IN_TYPE = "github.push"
 """The operation type of the stand-in operation of the identity resolution: a write to a branch."""
+MERGE_TYPE = "github.merge_base"
+"""The scope of a round's client of a company account's App (`Stand.on`): the merge of the base reads the pull request
+and writes git objects and the ref (`contents: write`, `pull_requests: read`, ADR-681 section 2)."""
 LINE = speaker.check(speaker.PLATFORM_BRANCH)
 CAUSE = "branch"
 MERGED, STALE, CONFLICT, BEHIND, MERGING = "merged", "stale", "conflict", "behind", "merging"
@@ -339,11 +342,11 @@ class Stand:
     id: str = pull_status.NIL
     params: Mapping[str, Any] = field(default_factory=dict)
     """`repo` of the candidate a round's client is opened for: the scope of a company account's App token (ADR-681,
-    `app.scope_of`; a push's permissions on that repository)."""
+    `app.scope_of`; the merge's permissions on that repository, `MERGE_TYPE`)."""
 
     def on(self, repo: str) -> Stand:
-        """The stand-in for one candidate's repository."""
-        return Stand(self.actor_id, self.type, self.id, {"repo": repo})
+        """The stand-in for one candidate's repository, scoped as the keeper's merge (`MERGE_TYPE`)."""
+        return Stand(self.actor_id, MERGE_TYPE, self.id, {"repo": repo})
 
 
 class Skip(Exception):

@@ -28,7 +28,8 @@ never written, logged or passed on):
   this installation"); either drops the kept installation and permissions (`AppTokens.forget`) and the mint is tried
   once more with fresh ones. A listed installation GitHub answers `404` for is `NotInstalled` as well.
 - a use without a repository takes the first installation of the record, else the first of `GET /app/installations`,
-  with the read permissions and no repository narrowing; `github.list_repositories` reads every installation
+  with `metadata: read` alone and no repository narrowing (`GET /installation/repositories` needs no other
+  permission); `github.list_repositories` reads every installation
   (`AppTokens.every`: the record's `installations` and `GET /app/installations`, once each) with such a token of each
   (`ops.app_installation_lists`).
 - uses of one token key wait for each other while it is minted (`AppTokens.locks`, one lock per key); no other use
@@ -38,11 +39,12 @@ never written, logged or passed on):
 operation it is opened for (`scope_of`: the operation's type and the `repo` of its parameters): every client of an
 operation is opened with it (`ops.identity_client`, `ops.actor_client`, `ops.client_of(..., operation=...)`), in the
 pre-check and in the executor alike, and the token is minted when the client is opened. A request of such a client to
-another repository than the scope's is refused by GitHub like any request the token does not reach. A commit whose
-tree changes `.github/workflows/` (`commit.touches_workflows`), and every ref move of the App that brings a change
-there, widen the scope by `workflows: write` (`widened`, `EXTRA`, `ops.widened_client`): a push, a new branch,
-`github.merge`, the forced move of `github.rebase` and the keeper's merge, each decided from the commits between the
-ref's old and new tip (`push.workflows_between`). `workflows: write` is never asked for anything else.
+another repository than the scope's is refused by GitHub like any request the token does not reach. Each type asks
+for exactly the permissions of the endpoints its path calls (`WANTED`). Every ref move of the App that brings a change
+below `.github/workflows/` widens the scope by `workflows: write` (`widened`, `EXTRA`, `ops.widened_client`): a push,
+a new branch, `github.merge`, the forced move of `github.rebase` and the keeper's merge, each decided from the commits
+between the ref's old and new tip (`push.workflows_between`). It is never asked for a commit (GitHub gates the move of
+a ref with it, not the writing of git objects) nor for anything else.
 """
 
 from __future__ import annotations
@@ -78,26 +80,39 @@ LEVELS = {"read": 1, "write": 2, "admin": 3}
 WORKFLOWS = ".github/workflows/"
 """A change below this directory needs `workflows: write` (`widened`)."""
 
-READ: Mapping[str, str] = {"contents": "read", "pull_requests": "read", "issues": "read", "metadata": "read"}
-BRANCH = {**READ, "contents": "write"}
-PULLS = {**READ, "pull_requests": "write", "issues": "write"}
-ISSUES = {**READ, "issues": "write"}
-CHECKS = {**READ, "checks": "read", "statuses": "read"}
-WANTED: Mapping[str, Mapping[str, str]] = {  # per type (ADR-681 section 2); a type not named here reads (`READ`)
-    "github.create_branch": BRANCH,
-    "github.commit": BRANCH,
-    "github.push": BRANCH,
-    "github.rebase": BRANCH,
-    "github.merge_base": BRANCH,
-    "github.merge": {**CHECKS, "contents": "write"},  # PUT .../merge: contents; the gate reads checks and statuses
-    "github.create_pull_request": {**READ, "pull_requests": "write"},
-    "github.update_pull_request": PULLS,  # labels: PATCH /issues/{n}
-    "github.comment": ISSUES,  # POST /issues/{n}/comments: issues write alone also comments a pull request
-    "github.create_issue": ISSUES,
-    "github.update_issue": ISSUES,
+META: Mapping[str, str] = {"metadata": "read"}
+"""Every token: `GET /repos/{r}` of each pre-check; alone for a token without repository (`GET /installation/...`)."""
+CONTENTS = {**META, "contents": "read"}
+PULLS = {**META, "pull_requests": "read"}
+ISSUES = {**META, "issues": "read"}
+CHECKS = {**META, "checks": "read", "statuses": "read"}
+READ: Mapping[str, str] = {**CONTENTS, "pull_requests": "read"}
+"""The background reads (`ops.READS`): pull requests, their files, refs, trees and blobs, the migration listing."""
+BRANCH = {**META, "contents": "write"}
+WANTED: Mapping[str, Mapping[str, str]] = {
+    # every endpoint the type's path calls, pre-check included, and no more (ADR-681 section 2); a type not named
+    # here gets `META`. Git refs, commits, trees, blobs, compare, contents, tarball, upload-pack: `contents`; pulls,
+    # their files, commits and reviews: `pull_requests`; issues and their comments: `issues`; check runs: `checks`;
+    # the combined status: `statuses`.
+    **dict.fromkeys(("github.create_branch", "github.commit", "github.push", "github.rebase"), BRANCH),
+    "github.merge_base": {**BRANCH, "pull_requests": "read"},  # reads the pull request, writes hidden blobs
+    "github.merge": {**BRANCH, **CHECKS, "pull_requests": "read"},  # PUT .../merge; its gates: commits, reviews, checks
+    "github.create_pull_request": {**CONTENTS, "pull_requests": "write"},  # CONTRIBUTING of the base, POST /pulls
+    "github.update_pull_request": {**CONTENTS, "pull_requests": "write"},  # labels: PATCH /issues/{n} of a pull request
+    "github.comment": {**READ, "issues": "write"},  # the gate: the pull request's base, CONTRIBUTING, the A38 guard
+    "github.create_issue": {**META, "issues": "write"},
+    "github.update_issue": {**META, "issues": "write"},
+    "github.list_issues": ISSUES,
+    "github.get_issue": ISSUES,
+    **dict.fromkeys(("github.get_pull_request", "github.list_pull_requests", "github.list_reviews"), PULLS),
+    "github.list_commits": PULLS,
     "github.get_checks": CHECKS,
-    "github.get_pull_request": CHECKS,  # `brief` reads the head's check runs and status
+    "github.checkout": CONTENTS,
+    "github.bundle": CONTENTS,
+    "github.background_read": READ,  # `ops.READS`
 }
+BRIEF = frozenset({"checks", "statuses"})
+"""What a `brief` `github.get_pull_request` also reads, at `read` (the head's check runs and status, `scope_of`)."""
 
 
 class NotInstalled(Exception):
@@ -235,9 +250,13 @@ def app_of(body: Mapping[str, Any]) -> App | None:
     return App(app_id, slug, key, installations, login, user, client_id)
 
 
-def wanted(op_type: str | None, extra: frozenset[str] = frozenset()) -> dict[str, str]:
-    """The permissions an operation type needs (`WANTED`, else `READ`), plus `extra` permissions at `write`."""
-    found = dict(WANTED.get(op_type or "", READ))
+def wanted(
+    op_type: str | None, extra: frozenset[str] = frozenset(), reads: frozenset[str] = frozenset()
+) -> dict[str, str]:
+    """The permissions an operation type needs (`WANTED`, else `META`), `reads` at `read` and `extra` at `write`."""
+    found = dict(WANTED.get(op_type or "", META))
+    for name in reads:
+        found.setdefault(name, "read")
     for name in extra:
         found[name] = "write"
     return found
@@ -262,12 +281,14 @@ def may_write(granted: Mapping[str, Any]) -> bool:
 
 @dataclass(frozen=True)
 class Scope:
-    """What the running operation needs of an App client: its type, its repository (`owner/name`) and the permissions
-    a write that brings a change below `.github/workflows/` widens it by (`workflows`, `widened`)."""
+    """What the running operation needs of an App client: its type, its repository (`owner/name`), the permissions a
+    ref move that brings a change below `.github/workflows/` widens it by (`workflows`, `widened`) and what its
+    parameters add to read (`BRIEF` for a brief `github.get_pull_request`)."""
 
     type: str | None
     repo: str | None
     extra: frozenset[str] = frozenset()
+    reads: frozenset[str] = frozenset()
 
 
 EXTRA: ContextVar[frozenset[str]] = ContextVar("github_app_extra", default=frozenset())
@@ -276,21 +297,24 @@ EXTRA: ContextVar[frozenset[str]] = ContextVar("github_app_extra", default=froze
 
 def scope_of(operation: Any) -> Scope:
     """The scope of the operation a client is opened for: its type and the `repo` of its parameters (None when it
-    names none or none in the form `owner/name`), widened by `EXTRA`; an operation without type or parameters (a
-    background use) reads."""
+    names none or none in the form `owner/name`), widened by `EXTRA`; a `github.get_pull_request` with `brief: true`
+    also reads the head's checks (`BRIEF`). An operation without type gets `META`."""
     op_type, params = getattr(operation, "type", None), getattr(operation, "params", None)
-    repo = params.get("repo") if isinstance(params, Mapping) else None
+    found = params if isinstance(params, Mapping) else {}
+    repo = found.get("repo")
+    brief = op_type == "github.get_pull_request" and found.get("brief") is True
     return Scope(
         op_type if isinstance(op_type, str) else None,
         repo if isinstance(repo, str) and REPO_RE.fullmatch(repo) else None,
         EXTRA.get(),
+        BRIEF if brief else frozenset(),
     )
 
 
 @contextmanager
 def widened(*names: str) -> Iterator[None]:
-    """Widen the scope of the clients opened in the block by `write` permissions (`workflows` for a commit or a ref
-    move that brings a change below `.github/workflows/`, module docstring)."""
+    """Widen the scope of the clients opened in the block by `write` permissions (`workflows` for a ref move that
+    brings a change below `.github/workflows/`, module docstring)."""
     token = EXTRA.set(EXTRA.get() | frozenset(names))
     try:
         yield
@@ -405,10 +429,10 @@ class AppTokens:
         for again in (False, True):
             if scope.repo is None:
                 number = installation if installation is not None else await self.first(jwt, app)
-                permissions, repositories = dict(READ), None
+                permissions, repositories = dict(META), None  # `GET /installation/repositories` needs no more
             else:
                 number, granted = await self.installation(jwt, app, scope.repo, now)
-                permissions = narrowed(wanted(scope.type, scope.extra), granted)
+                permissions = narrowed(wanted(scope.type, scope.extra, scope.reads), granted)
                 repositories = [scope.repo.split("/", 1)[1]]
             name = None if repositories is None else repositories[0].lower()
             key = (app.app_id, number, name, tuple(sorted(permissions.items())))

@@ -201,32 +201,53 @@ def test_an_app_form_that_does_not_fit_is_none(fields: dict[str, Any]) -> None:
 # --- permissions and scope ----------------------------------------------------------------------------
 
 
-READ = {"contents": "read", "pull_requests": "read", "issues": "read", "metadata": "read"}
-CHECKS = {**READ, "checks": "read", "statuses": "read"}
+META = {"metadata": "read"}
 SCOPES = {
-    # every endpoint the type's path calls, and no more (ADR-681 section 2): a branch write moves refs and writes git
-    # objects; `PUT /pulls/{n}/merge` needs `contents: write` and the merge gates read check runs and the status;
-    # `POST /pulls` needs `pull_requests: write`; labels go through `PATCH /issues/{n}`; `POST /issues/{n}/comments`
-    # comments issues and pull requests with `issues: write`; a brief pull request answer reads the head's checks
-    **{f"github.{name}": {**READ, "contents": "write"} for name in ("create_branch", "commit", "push", "rebase")},
-    "github.merge_base": {**READ, "contents": "write"},
-    "github.merge": {**CHECKS, "contents": "write"},
-    "github.create_pull_request": {**READ, "pull_requests": "write"},
-    "github.update_pull_request": {**READ, "pull_requests": "write", "issues": "write"},
-    **{f"github.{name}": {**READ, "issues": "write"} for name in ("comment", "create_issue", "update_issue")},
-    "github.get_checks": CHECKS,
-    "github.get_pull_request": CHECKS,
+    # exactly the endpoints each type's path calls, pre-check included (ADR-681 section 2): `GET /repos/{r}` needs
+    # `metadata`; git refs, commits, trees, blobs, compare, contents, tarball and upload-pack `contents`; pulls, their
+    # files, commits and reviews `pull_requests`; issues and their comments `issues`; check runs `checks`; the combined
+    # status `statuses`; `PUT /pulls/{n}/merge` `contents: write`; labels of a pull request `pull_requests: write`
+    "github.create_branch": {**META, "contents": "write"},
+    "github.commit": {**META, "contents": "write"},
+    "github.push": {**META, "contents": "write"},
+    "github.rebase": {**META, "contents": "write"},
+    "github.merge_base": {**META, "contents": "write", "pull_requests": "read"},
+    "github.merge": {**META, "contents": "write", "pull_requests": "read", "checks": "read", "statuses": "read"},
+    "github.create_pull_request": {**META, "contents": "read", "pull_requests": "write"},
+    "github.update_pull_request": {**META, "contents": "read", "pull_requests": "write"},
+    "github.comment": {**META, "contents": "read", "pull_requests": "read", "issues": "write"},
+    "github.create_issue": {**META, "issues": "write"},
+    "github.update_issue": {**META, "issues": "write"},
+    "github.list_issues": {**META, "issues": "read"},
+    "github.get_issue": {**META, "issues": "read"},
+    "github.get_pull_request": {**META, "pull_requests": "read"},
+    "github.list_pull_requests": {**META, "pull_requests": "read"},
+    "github.list_reviews": {**META, "pull_requests": "read"},
+    "github.list_commits": {**META, "pull_requests": "read"},
+    "github.get_checks": {**META, "checks": "read", "statuses": "read"},
+    "github.checkout": {**META, "contents": "read"},
+    "github.bundle": {**META, "contents": "read"},
+    "github.list_repositories": META,
+    "github.request_connection": META,
+    "github.list_identities": META,
 }
 
 
 def test_the_permissions_of_each_type_narrowed_to_the_installation() -> None:
-    for name in EXECUTORS:  # every type: its own set, a type not named reads
-        assert app.wanted(name) == SCOPES.get(name, READ), name
-    assert app.wanted(ops.READS) == READ  # the reading type of background reads (no checks)
-    assert app.wanted(None) == dict(app.READ)
-    assert app.wanted("github.commit", frozenset({"workflows"}))["workflows"] == "write"
+    assert set(SCOPES) == set(EXECUTORS)  # every type of the executors has its row
+    for name in EXECUTORS:
+        assert app.wanted(name) == SCOPES[name], name
+    assert app.wanted(ops.READS) == {**META, "contents": "read", "pull_requests": "read"}  # every background read
+    assert app.wanted(None) == META
+    assert app.wanted("github.push", frozenset({"workflows"}))["workflows"] == "write"
+    brief = app.scope_of(SimpleNamespace(type="github.get_pull_request", params={"repo": REPO, "brief": True}))
+    assert app.wanted(brief.type, brief.extra, brief.reads) == {**SCOPES["github.get_pull_request"], **app.CHECKS}
+    full = app.scope_of(SimpleNamespace(type="github.get_pull_request", params={"repo": REPO, "brief": False}))
+    assert full.reads == frozenset()  # only a brief answer reads the checks
+    other = app.scope_of(SimpleNamespace(type="github.list_issues", params={"repo": REPO, "brief": True}))
+    assert other.reads == frozenset()
     granted = {"contents": "read", "pull_requests": "write", "metadata": "read", "issues": 5}
-    assert app.narrowed(app.wanted("github.commit"), granted) == {
+    assert app.narrowed(app.wanted("github.comment"), granted) == {
         "contents": "read",
         "metadata": "read",
         "pull_requests": "read",
@@ -398,12 +419,12 @@ def test_a_token_is_minted_narrowed_kept_renewed_and_dropped(start_github: Calla
 
     asyncio.run(main())
     minted = [r["body"] for r in github.double.journal.records() if r["path"] == "/app/installations/41/access_tokens"]
-    write = {"contents": "write", "issues": "read", "metadata": "read", "pull_requests": "read"}
     assert minted[:2] == [
-        {"repositories": ["hello"], "permissions": write},
-        {"repositories": ["hello"], "permissions": dict(app.READ)},
+        {"repositories": ["hello"], "permissions": {"contents": "write", "metadata": "read"}},
+        {"repositories": ["hello"], "permissions": {"issues": "read", "metadata": "read"}},
     ]
-    assert minted[-1] == {"permissions": dict(app.READ)}  # no repository: the read permissions, not narrowed
+    # no repository (`GET /installation/repositories`): `metadata` alone, not narrowed to a repository
+    assert minted[-1] == {"permissions": {"metadata": "read"}}
 
 
 def test_a_token_the_installation_cannot_mint_is_not_installed_and_other_failures_pass(
