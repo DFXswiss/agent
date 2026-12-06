@@ -117,11 +117,6 @@
     },
     {
       "workflow": ".github/workflows/platform-runner.yml",
-      "job": "opaque-wheel",
-      "reason": "Build step of the platform test gate: compiles the repository's own OPAQUE binding (native/opaque) once into a wheel that the runner shards install; it measures nothing itself, and the author report's platform-static job reads the binding's type stub instead (ADR-552)."
-    },
-    {
-      "workflow": ".github/workflows/platform-runner.yml",
       "job": "guest-linux",
       "reason": "Only the uses: call of the reusable platform-guest-linux.yml (Linux-only guest tests as root) inside platform-runner.yml; a GitHub check of this public repository (ADR-552), not part of the author report."
     },

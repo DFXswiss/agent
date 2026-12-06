@@ -17,7 +17,16 @@ copied to `agent_runner.crypto.methods.vectors`; consumed by `web/src/core/crypt
   three signatures and the login text. Negative ops `parse_key_file`, `open_key_slot`, `verify_key_register`,
   `verify_key_login` (one per bound field).
 - `method.json` – `method_sig` of every kind (with the `pop` of an access key) and the proof text. Negative ops
-  `material_hash`, `verify_method`, `verify_method_proof` (one per bound field).
+  `material_hash`, `verify_method`, `verify_method_proof` (one per bound field; `method_other_slot` changes the slot
+  alone, within the kind `key`).
+
+## Deliberate choices (recorded in `docs/platform/spec-deviations.md` against 04-crypto.md section 4.17)
+- Password input: a password or passphrase enters OPAQUE as the UTF-8 bytes of its Unicode NFC form, in all three
+  implementations (vector `opaque.json#login_password_not_nfc_equal`); an empty text or a lone surrogate is
+  `header_invalid`.
+- Fake answer: the `KE2` for an unknown identity is deterministic per identity under the setup only in its OPRF part
+  (the first 32 bytes); `opaque-ke` 4 draws a fresh masking key, masking nonce and server key share for every answer,
+  as for a real record. The vector `opaque.json#fake` fixes the whole message only through its seed.
 
 ## Formats
 - Slots (04-crypto.md section 4.1): the slot check of the crypto layer accepts `password`, `passphrase:<b64u>` and

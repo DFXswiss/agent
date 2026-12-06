@@ -37,7 +37,22 @@
         "user_id": "01a1ee56-5e00-77be-8cf3-1f27bb0e92a2"
       },
       "error": "signature_invalid",
-      "name": "method_other_kind_same_slot",
+      "name": "method_other_kind_key",
+      "op": "verify_method"
+    },
+    {
+      "args": {
+        "bundle_hash": "b29zrIZDEu2UjB0SsUsTiWXAsXOH1VOT63CqzIIbCe0",
+        "kind": "passphrase",
+        "material_hash": "sB104pHytdFXnlDRSLRsh2NNE3dWlWa244UPROZdd_E",
+        "method_id": "01a1ee56-5e00-785f-aefe-1e0f7ca3ca62",
+        "signature": "69uyTMjA0QUUhdL6BEJd1gfyjuNEzRKBlwkebUvTuJgJE7gGcP79UUzB5rFCMth9WSwuNhkBSlifr3CjWPCgAQ",
+        "signer": "_jNpGaQpRaS7ZkH4Bu52MhohzN6qVCUWFHj0uZ_VzNk",
+        "slot": "passphrase:gIOVI1vQ08USJku9X97zxg",
+        "user_id": "01a1ee56-5e00-77be-8cf3-1f27bb0e92a2"
+      },
+      "error": "signature_invalid",
+      "name": "method_other_kind_passphrase",
       "op": "verify_method"
     },
     {
@@ -72,13 +87,13 @@
     },
     {
       "args": {
-        "bundle_hash": "b29zrIZDEu2UjB0SsUsTiWXAsXOH1VOT63CqzIIbCe0",
-        "kind": "passphrase",
-        "material_hash": "sB104pHytdFXnlDRSLRsh2NNE3dWlWa244UPROZdd_E",
-        "method_id": "01a1ee56-5e00-785f-aefe-1e0f7ca3ca62",
-        "signature": "69uyTMjA0QUUhdL6BEJd1gfyjuNEzRKBlwkebUvTuJgJE7gGcP79UUzB5rFCMth9WSwuNhkBSlifr3CjWPCgAQ",
+        "bundle_hash": "CW0okRw5fafFRUKBkktNnJpOkByR4hJ1jva2HxitGiY",
+        "kind": "key",
+        "material_hash": "ER0fITp9UCuxz7iRRHgKziJ3bMvlm2RuVyxRngmltrk",
+        "method_id": "01a1ee56-5e00-7cb9-a80b-e0acc1e56362",
+        "signature": "3Fbhg6pwKvK3qL_8hyKY-E9ykZcGFj_7wQqNAl3JNrrW4XemBuG9-G2AVc_jOqHARMCqa7sY71Q-2Mob6IZDBw",
         "signer": "_jNpGaQpRaS7ZkH4Bu52MhohzN6qVCUWFHj0uZ_VzNk",
-        "slot": "passphrase:gIOVI1vQ08USJku9X97zxg",
+        "slot": "key:01a1ee56-5e00-70b3-8aae-99c3ec62344d",
         "user_id": "01a1ee56-5e00-77be-8cf3-1f27bb0e92a2"
       },
       "error": "signature_invalid",

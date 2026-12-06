@@ -62,14 +62,23 @@ export const HANDLE_SPACE: ReadonlySet<string> = new Set(CODES.map((code) => Str
 
 let loading: Promise<Opaque> | null = null;
 
-/** The library, loaded on first use (a chunk of its own). */
+/** The library, loaded on first use (a chunk of its own); a failed load is forgotten, so the next call tries again. */
 export function library(): Promise<Opaque> {
-  loading ??= import('@serenity-kit/opaque').then(async (module) => {
-    await module.ready;
-    return module;
-  });
+  loading ??= loader
+    .load()
+    .then(async (module) => {
+      await module.ready;
+      return module;
+    })
+    .catch((error: unknown) => {
+      loading = null;
+      throw error;
+    });
   return loading;
 }
+
+/** The dynamic import of the library chunk; a seam of its own so a test can fail it once. */
+export const loader = { load: (): Promise<Opaque> => import('@serenity-kit/opaque') };
 
 const byteLength = (text: string) => utf8(text).length;
 

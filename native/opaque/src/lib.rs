@@ -233,7 +233,8 @@ fn ksf_hash<'py>(py: Python<'py>, input: &[u8]) -> PyResult<Bound<'py, PyBytes>>
     }
     let mut block = opaque_ke::generic_array::GenericArray::<u8, opaque_ke::generic_array::typenum::U64>::default();
     block.copy_from_slice(input);
-    let hashed = ksf().hash(block).map_err(|_| invalid())?;
+    // Argon2id fails only for parameters or lengths outside its limits; the profile's are fixed and valid (as in `ksf`)
+    let hashed = ksf().hash(block).expect("Argon2id of the profile hashes every 64-byte input");
     Ok(out(py, &hashed))
 }
 

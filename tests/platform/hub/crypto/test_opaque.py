@@ -104,6 +104,62 @@ def test_an_unknown_identity_gets_a_fake_answer_of_the_same_form() -> None:
         opaque.client_login_finish(started.state, "anything", first.message, unknown)
 
 
+def fake_ke2(handle: str) -> bytes:
+    """An unseeded fake `KE2` (production randomness) for the unknown handle, to the same `KE1`."""
+    unknown = opaque.password_identity(handle)
+    ke1 = opaque.client_login_start("anything", bytes(32)).message
+    return opaque.server_login_start(SETUP, None, ke1, credential_identifier=unknown, client_identity=unknown).message
+
+
+def test_the_fake_answer_is_stable_per_identity_only_in_its_oprf_part() -> None:
+    """Section 4.17 and spec-deviations: without a seed the evaluated element (the first 32 bytes of `KE2`) depends
+    only on the setup, the identity and `KE1`, so repeated probes of one unknown handle see the same element and two
+    handles different ones; the rest is fresh (`opaque-ke` 4 draws a new masking key and nonces per answer)."""
+    first, again, other = fake_ke2("nobody@example.org"), fake_ke2("nobody@example.org"), fake_ke2("noone@example.org")
+    assert first[:32] == again[:32]
+    assert first[:32] != other[:32]
+    assert first[32:] != again[32:]
+
+
+def binding_refuses(code: str) -> pytest.RaisesExc[ValueError]:
+    return pytest.raises(ValueError, match=f"^{code}$")
+
+
+def test_the_binding_refuses_every_malformed_input() -> None:
+    """Every refusal branch of `native/opaque/src/lib.rs`, called directly (the profile above checks most lengths
+    before it reaches the binding)."""
+    server, identity, seed = opaque.SERVER_IDENTITY, opaque.password_identity(HANDLE), bytes(32)
+    reg_state, request = agent_opaque.client_registration_start(b"pw", seed)
+    response = agent_opaque.server_registration(SETUP, request, b"id")
+    record, _ = agent_opaque.client_registration_finish(reg_state, b"pw", response, identity, server, seed)
+    login_state, ke1 = agent_opaque.client_login_start(b"pw", seed)
+    server_state, _ = agent_opaque.server_login_start(SETUP, record, ke1, b"id", identity, server, seed)
+    malformed: list[Callable[[], object]] = [
+        lambda: agent_opaque.server_setup(bytes(31)),
+        lambda: agent_opaque.client_login_start(b"pw", bytes(33)),
+        lambda: agent_opaque.server_public_key(b"no setup"),
+        lambda: agent_opaque.server_registration(SETUP, bytes(31), b"id"),
+        lambda: agent_opaque.server_registration(b"no setup", request, b"id"),
+        lambda: agent_opaque.server_login_start(b"no setup", record, ke1, b"id", identity, server),
+        lambda: agent_opaque.server_login_start(SETUP, bytes(191), ke1, b"id", identity, server),
+        lambda: agent_opaque.server_login_start(SETUP, record, bytes(95), b"id", identity, server),
+        lambda: agent_opaque.server_login_finish(b"no state", bytes(64), identity, server),
+        lambda: agent_opaque.server_login_finish(server_state, bytes(63), identity, server),
+        lambda: agent_opaque.client_registration_finish(b"no state", b"pw", response, identity, server),
+        lambda: agent_opaque.client_registration_finish(reg_state, b"pw", bytes(63), identity, server),
+        lambda: agent_opaque.client_login_finish(b"no state", b"pw", bytes(320), identity, server),
+        lambda: agent_opaque.client_login_finish(login_state, b"pw", bytes(319), identity, server),
+        lambda: agent_opaque.ksf_hash(bytes(63)),
+        lambda: agent_opaque.ksf_hash(bytes(65)),
+    ]
+    for call in malformed:
+        with binding_refuses("header_invalid"):
+            call()
+    # a well-formed but wrong KE3 (64 zero bytes) is a failed login, not a malformed message
+    with binding_refuses("login_failed"):
+        agent_opaque.server_login_finish(server_state, bytes(64), identity, server)
+
+
 def test_seeds_make_every_step_deterministic() -> None:
     identity = opaque.password_identity(HANDLE)
     seed = hashlib.sha256(b"seed").digest()

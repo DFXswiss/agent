@@ -19,6 +19,8 @@ playwright-report/
 .mypy_cache/
 .ruff_cache/
 .wp/
+native/opaque/target/
+.opaque-wheel/
 
 # From the former agent-core repository (INF-06)
 contracts/node_modules/

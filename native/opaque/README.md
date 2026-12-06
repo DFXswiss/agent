@@ -33,8 +33,9 @@ make native-opaque              # = python -m pip install ./native/opaque
 
 - **Platform tests** (`make platform-test`): run `make native-opaque` in the environment first; the crypto tests of
   the hub and the runner copy import the binding.
-- **CI**: `.github/workflows/platform-runner.yml` builds the wheel once (`opaque-wheel`) and every shard installs it.
-  `platform-static` needs no build: mypy reads `agent_opaque.pyi`.
+- **CI**: every shard of `.github/workflows/platform-runner.yml` builds the wheel itself (cached under the hash of
+  this directory, so no job waits for a build job) and installs it. `platform-static` needs no build: mypy reads
+  `agent_opaque.pyi`. The build output (`target/`) is ignored by git.
 - **Hub image**: the image build installs the binding from this directory (`pip install ./native/opaque` in a stage
   with the Rust toolchain, or the wheel built that way) before the `hub` extra. The hub reaches it only through
   `agent_hub.crypto.opaque`, which no route imports before the password endpoints (AUTH-05).

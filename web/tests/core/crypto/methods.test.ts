@@ -1,7 +1,7 @@
 // The client side of the sign-in methods (ADR-563, 04-crypto.md sections 3, 4.1 and 4.17) beyond the shared vectors:
 // a full OPAQUE registration and login against the library's own server half, the refusals of the client steps, the
 // slot names of the sign-in methods and the slot keys.
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { b64uDecode, b64uEncode } from '../../../src/core/encoding/b64u';
 import * as bundle from '../../../src/core/crypto/bundle';
 import { CryptoError } from '../../../src/core/crypto/errors';
@@ -65,6 +65,18 @@ describe('OPAQUE client', () => {
     expect(await code(() => opaque.finishLogin(login.state, 'wrong', b64uDecode(server.loginResponse), identity))).toBe(
       'decrypt_failed',
     );
+  });
+
+  it('loads the library again after a failed load', async () => {
+    vi.resetModules();
+    const fresh = await import('../../../src/core/crypto/opaque');
+    const load = vi.spyOn(fresh.loader, 'load').mockRejectedValueOnce(new Error('chunk offline'));
+    await expect(fresh.library()).rejects.toThrow('chunk offline');
+    const lib = await fresh.library();
+    expect(typeof lib.client.startLogin).toBe('function');
+    expect(await fresh.library()).toBe(lib);
+    expect(load).toHaveBeenCalledTimes(2);
+    load.mockRestore();
   });
 
   it('refuses malformed states and messages', async () => {

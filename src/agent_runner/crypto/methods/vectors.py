@@ -668,6 +668,11 @@ def build_method() -> Json:
     recovery_args = {
         k: recovery_entry[k] for k in ("kind", "method_id", "material_hash", "slot", "bundle_hash", "user_id")
     } | {"signer": alice.public()["sig"], "signature": recovery_entry["method_sig"]}
+    key_entry = next(entry for entry in methods if entry["kind"] == "key")
+    key_args = {k: key_entry[k] for k in ("kind", "method_id", "material_hash", "slot", "bundle_hash", "user_id")} | {
+        "signer": alice.public()["sig"],
+        "signature": key_entry["method_sig"],
+    }
     other_hash = method.bundle_hash(_e(fixed("method/other-bundle")))
     proof: Json = {
         "ceremony_id": fixed_id("method/ceremony"),
@@ -697,9 +702,15 @@ def build_method() -> Json:
         "invalid": [
             negative("method_other_bundle", "verify_method", {**base, "bundle_hash": other_hash}, SIG),
             negative(
-                "method_other_kind_same_slot",
+                "method_other_kind_key",
                 "verify_method",
                 {**base, "kind": "key", "slot": bundle.key_slot(fixed_id("access-key/key"))},
+                SIG,
+            ),
+            negative(
+                "method_other_kind_passphrase",
+                "verify_method",
+                {**base, "kind": "passphrase", "slot": bundle.passphrase_slot(CREDENTIAL_ID)},
                 SIG,
             ),
             negative("method_other_material", "verify_method", {**base, "material_hash": other_hash}, SIG),
@@ -707,7 +718,7 @@ def build_method() -> Json:
             negative(
                 "method_other_slot",
                 "verify_method",
-                {**base, "kind": "passphrase", "slot": bundle.passphrase_slot(CREDENTIAL_ID)},
+                {**key_args, "slot": bundle.key_slot(fixed_id("access-key/other"))},
                 SIG,
             ),
             negative("method_other_user", "verify_method", {**base, "user_id": OTHER_USER}, SIG),
