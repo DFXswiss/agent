@@ -1224,6 +1224,7 @@ operation's result (decrypted from its `operation.result` event) with `status:"d
 | `operation.params` | `{operation_id,type,params,idempotency_key?}` |
 | `operation.result` | `{operation_id,status,connection_of?,result?,error?}`; `connection_of` = the user whose own personal connection (GitHub) the executed operation used - the acting user, never anybody else (HOT-14, ADR-070) |
 | `platform.read` | `{tool,arguments,result_count}` |
+| `ci.check` | `{repo,number,sha,check,state,reason,check_id,job_id,queued_at,started_at,ended_at,duration_ms,exit_code,summary,log}`: one state of one check of a pull request head on the platform's own CI, written by the CI area of the device that runs it whenever the state changes (`held` waiting for Review 1, `queued`, `running`, `passed`, `failed`, `timed_out`, `cancelled`, `error`, `superseded`; `reason` a closed code or null; `log` the encrypted log of the ended check, its `ref` the `job_id`, `04-crypto.md` §4.12); never the command, its environment or a line of output. Header `task`, `session` (the session that bears the check), `ref` = the run (one head as the CI controller follows it); right `device_ci_run`: the hub binds a run to the device and task of its first event (`04-crypto.md` §4.3); not delivered to devices (ADR-691) |
 
 ## 11. Error codes (HTTP status)
 

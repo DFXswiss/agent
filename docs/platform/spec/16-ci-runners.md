@@ -1464,6 +1464,21 @@ requests, contents, tarball with the codeload redirect, commit statuses, missing
 with the real PostgreSQL store and the fake Lima and job helper of the work VM tests, and the merge gate through the
 operation pipeline (`tests/platform/runner/github/test_merge.py`).
 
+**The page of a head** ([ADR-691](../adr/691-ci-check-page.md)). GitHub gets states only; the detail of every check
+is on agent.dfx.swiss. Each head the controller accepts is a run with an ID of its own (`Head.run`, UUIDv7, new with
+every acceptance). Each change of a check's state as the page shows it (`held` while step 5 holds it for Review 1,
+`queued`, `running`, the final state, `superseded`) goes to the runner's CI area (op `report`), which writes it as the
+encrypted event `ci.check` of the head's task and session with `ref` = the run, adding what it knows itself (start,
+end, duration, exit code, test counts and the log). The web shows the runs on the task's tab **CI**; one run alone is
+`<task_url>?tab=ci&run=<run>` (`CiConfig.page`), the address meant as the target of the head's aggregated status. The
+log of an ended check is the encrypted log of step 5, stored under the job ID of the check's command (its `ref`
+`j-<12 hex>`, `04-crypto.md` §4.12; before ADR-691 it named the check ID, which the log format refuses, so no CI log
+was kept); there is no live log. The event carries names, states, closed reasons, times and counts - never the
+command, its environment or a line of output - and the hub takes it only from a device assigned to the workgroup, for
+a session that runs on it or registered its pull request's link (the binding of the log, §18.6), into a run that
+device wrote first; devices never pull it. The readers are the task's readers. A report that fails changes no check
+and no status.
+
 ### 18.2 Release `develop` → `main`
 - **The release pull request opens by itself** (stage R4, decided 2026-12-06 by the owner's order, in translation:
   "The release PR has to be created by itself; there is a dedicated workflow for it; that has to be activated again

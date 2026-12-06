@@ -186,6 +186,7 @@ Event kinds, scopes and allowed authors (hub and readers enforce; bodies in `03-
 | `session.output`, `session.tool`, `session.status` of a local session (its text log, written by its starter's agent on the starter's own computer, which is no device; ADR-308 second revision) | wg | user (an agent: as its user) | `local_session_starter`: wg write; readers still check stored ones; since ADR-484 the hub names no starter, so E7 refuses a new one |
 | `operation.params`, `operation.result` (`ref` = operation) | wg | device | assigned to wg |
 | `platform.read` (`ref` = read target) | wg | device | assigned to wg |
+| `ci.check` (`task`, `session` set; `ref` = the run, one pull request head as the CI controller follows it; ADR-691) | wg | device | assigned to wg; at the hub also (like E7): the header's session belongs to its task and runs on the author device or registered a pull-request link, and no stored `ci.check` names the run with another author or task (`device_ci_run`) |
 
 ### 4.4 Credential record **(new)**
 
@@ -448,7 +449,8 @@ of a longer output), split into pieces of at most 256 KiB **uncompressed** bytes
   (29 B to 256 KiB + 28 B);
 - manifest (canonical JSON, in clear): exactly `{"v":1,"kind":"log","ref","object","org","wg","task","session",
   "author","epoch","salt","chunks","size","digest","bytes","stored","ts"}`; `ref` = the `run_id` (`tr-<12 hex>`) or
-  `job_id` (`j-<12 hex>`) the log belongs to, `bytes` = the full output length, `stored` = the kept bytes (between
+  `job_id` (`j-<12 hex>`) the log belongs to (the log of a CI check: the job ID of its command, which the event
+  `ci.check` names, ADR-691), `bytes` = the full output length, `stored` = the kept bytes (between
   `(chunks−1)·256 KiB + 1` and `chunks·256 KiB`, at most `bytes`), `size`/`digest` as in §4.11;
 - `sig = Ed25519_author(P‖"run-log\0"‖canonical(manifest))` by the authoring device.
 
@@ -1005,7 +1007,8 @@ E4 author signature; E5 author right at `lh` and (hub only) at receipt; E6 epoch
 the scope at receipt (hub), with one exception: the previous epoch is accepted for 600 s after the rotation
 when the author is entitled to the new epoch as well (in-flight outbox items, open browser tabs); a removed
 author is never covered by the grace period – readers accept any epoch they hold a key for; E7 for device-authored session kinds
-the session belongs to the author device (hub); E8 sizes: `ct` ≤ 256 KiB decoded (terminal chunks ≤ 64 KiB);
+the session belongs to the author device (hub), and for `ci.check` the binding of its run to the author device and task
+(hub, §4.3, ADR-691); E8 sizes: `ct` ≤ 256 KiB decoded (terminal chunks ≤ 64 KiB);
 E9 `id` unique (same `id` + identical bytes → idempotent success; different bytes → `event_conflict`).
 Support authors (ADR-096): an author outside the org log is looked up in the support authors of the reader's platform
 state (the hub: its current roster); E3 allows such an author only `prompt` and the workgroup whiteboard kinds, E5
