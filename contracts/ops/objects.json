@@ -2961,7 +2961,7 @@
               },
               "signing": {
                 "type": "boolean",
-                "description": "commits of the identity are signed: it holds an own signing key, or a record of the same GitHub account the human may use holds one (FIX-02, FIX-03), or it is a GitHub App whose installation grants contents: write and whose commits GitHub signs (ADR-681); false: a commit with it is refused"
+                "description": "commits of the identity are signed: it holds an own signing key, or a record of the same GitHub account the human may use holds one (FIX-02, FIX-03), or it is a company account's GitHub App, whose commits GitHub signs (ADR-681; whether it may write a given repository is decided per repository by its installation of that repository); false: a commit with it is refused"
               },
               "source": {
                 "type": "string",
