@@ -32,8 +32,8 @@ workgroup exists (the former `AGENT_HUB_VMS_PER_WG` is ignored): the free resour
   budget, smallest device ID); the first one wins. A runner that does not report its CPU load and bound counts as on
   its bound (headroom 0, not over). Every placement names the facts of the chosen device and, for every other usable
   device, the first key it lost on (`Placement.detail`, the hub's placement log). Before that order, a device whose
-  inbox is still catching up on the workgroup's scope (`Candidate.catching_up`: its last pull did not drain the scope, so a
-  new prompt would wait behind older events) goes after every device with room (levels 1-3) and before the level-4
+  inbox is still catching up on the workgroup's scope (`Candidate.catching_up`: its last pull did not drain the scope,
+  so a new prompt would wait behind older events) goes after every device with room (levels 1-3) and before the level-4
   devices. It is still chosen when no other device has room: no waiting reason is given for it, because the pull
   skips the epochs the device never held (`agent_hub.device.pull`) and its catch-up is short, while a waiting task
   would only start later. Estimates:
@@ -73,8 +73,8 @@ started elsewhere for a small difference, and the order does not flip with the n
 are about 10 sessions on a device of 36 cores and 3 on one of 12 (`SESSION_LOAD_PCT`)."""
 SESSION_LOAD_PCT = 75
 """The CPU one session adds once it works, in percent of one core (ADR-626): the busiest device of 2026-12-04 ran 47
-sessions and 26 work VMs at a load of 0.97 per core on 36 cores, 0.74 cores per session with its work VMs. A session that
-is placed but not yet `working` adds nothing to the reported load yet, so the hub counts it with this figure."""
+sessions and 26 work VMs at a load of 0.97 per core on 36 cores, 0.74 cores per session with its work VMs. A session
+that is placed but not yet `working` adds nothing to the reported load yet, so the hub counts it with this figure."""
 NEW_VM_DISK_MIB = 20480
 """Free disk a new VM needs when the device reports `disk_free_mib` (the default `VM_DISK_GIB` of 20 GiB)."""
 DEVICE_OFFLINE = "device_offline"

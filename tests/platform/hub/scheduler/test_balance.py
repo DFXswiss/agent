@@ -25,6 +25,8 @@ LOAD_PER_SESSION = 74
 START_TICKS = 2
 VM_SESSIONS = 9
 VM_MIB = 8192 + 208
+VM_BASE_MIB = 512
+SESSION_MIB = 640
 WORKGROUPS = [f"wg-{n:02d}" for n in range(14)]
 
 
@@ -64,6 +66,15 @@ class World:
     def slots_used(self, device_id: str) -> int:
         return sum(self.vms(device_id, wg) for wg in WORKGROUPS)
 
+    def memory_free_mib(self, host: Host) -> int:
+        """The host RAM above the reserve really free: each VM uses its guest base and its sessions (about 11 GB on
+        the host for a VM of about 17 sessions, 2026-12-04), not the 8 GiB it was given."""
+        used = sum(
+            self.vms(host.device_id, wg) * VM_BASE_MIB + len(self.on(host.device_id, wg)) * SESSION_MIB
+            for wg in WORKGROUPS
+        )
+        return max(host.slots * VM_MIB - used, 0)
+
     def load_pct(self, host: Host, tick: int) -> int:
         """The reported 1-minute load per core: the sessions that work (not the starts in flight)."""
         working = sum(1 for s in self.on(host.device_id) if tick - s.placed >= START_TICKS)
@@ -81,7 +92,7 @@ class World:
                 "cpus": host.cpus,
                 "cpu_load_pct": load,
                 "cpu_load_max_pct": host.bound,
-                "memory_free_mib": (host.slots - self.slots_used(host.device_id)) * VM_MIB,
+                "memory_free_mib": self.memory_free_mib(host),
             },
         )
         own = self.on(host.device_id, wg)
@@ -135,9 +146,7 @@ class Result:
 
     def worst_overshoot(self, since: int) -> int:
         """The largest load over its bound of any device from tick `since` on (negative: always under)."""
-        return max(
-            load - host.bound for host in HOSTS for load in self.loads[host.device_id][since:]
-        )
+        return max(load - host.bound for host in HOSTS for load in self.loads[host.device_id][since:])
 
     def imbalanced_ticks(self, since: int) -> int:
         """Ticks from `since` on in which a device ran over its bound while another had 20 points of headroom."""

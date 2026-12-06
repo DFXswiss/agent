@@ -6,9 +6,9 @@ the audit row `session.requested`, then `place` applies the scheduler's
 decision: with a device it sets `device_id`, `estimate_ms` and `placed_at` (the hub time of the placement, from which
 the watchdog measures a placed `requested` session, `agent_hub.failover.watchdog`), records the hint
 `session.start {session_id}` for that device and writes the placement log line `scheduler.placed session= device=`
-with the scheduler's reasons (`Placement.detail`, ADR-626); without one the session waits (`device_id` NULL) and the task stays `scheduling` with the scheduler's
-reason. Both end with the `session` frame and the task derivation. Callers hold the task row (`lock_task`) or have
-just created it.
+with the scheduler's reasons (`Placement.detail`, ADR-626); without one the session waits (`device_id` NULL) and
+the task stays `scheduling` with the scheduler's reason. Both end with the `session` frame and the task derivation.
+Callers hold the task row (`lock_task`) or have just created it.
 """
 
 from __future__ import annotations

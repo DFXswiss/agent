@@ -117,9 +117,24 @@ sessions per VM.
 none; each session 0.74 cores once it works, two ticks after its placement; one new session of the next of 14
 workgroups per tick and the oldest session ending; a runner that takes a session on a VM of its workgroup with room
 (9 sessions per VM) or starts a VM in a free slot under its CPU bound, else refuses (the hub then places the attempt
-elsewhere); 120 ticks. Results:
+elsewhere); the free host RAM is what the VMs really use (512 MiB per VM and 640 MiB per session, the measurement of
+section 4), not what they were given; 120 ticks. The same world placed by the order before this ADR (the `core.py` of
+develop at the base of this change, run with the same script) and by the order of this ADR:
 
-SIMULATION_RESULTS
+| Figure (ticks 30-119 unless named) | Order before | This ADR |
+|---|---|---|
+| Worst load over the bound, any device | +3 points (B at 97 %) | -9 points (none over) |
+| Ticks in which a device was over its bound while another had 20 points of headroom | 43 | 0 |
+| Highest load A / B / C | 81 / 97 / 0 % | 81 / 85 / 56 % |
+| Sessions placed on A / B / C (all 120 ticks) | 45 / 75 / 0 | 44 / 60 / 16 |
+| First three sessions (A over its bound at 95 %) | B, B, B | C, C, C |
+| VM starts / refusals / sessions left waiting | 2 / 0 / 0 | 7 / 0 / 0 |
+
+Before, C (32 GB) never got a session: it is several VM steps behind in free RAM, and A and B never carried the
+warning long enough to fall behind it. With this ADR C takes work while it has the most headroom, and the five extra VM
+starts are the VMs C and B start for workgroups that had none there - the trade of section "Consequences". The test
+asserts the result of this ADR (no imbalanced tick and at most 2 points over a bound from tick 30, the first sessions
+on C, nothing waiting, the same trace on every run) and that an order without the CPU has more imbalanced ticks.
 
 ## Consequences
 
