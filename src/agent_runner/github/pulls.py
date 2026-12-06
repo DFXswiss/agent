@@ -30,8 +30,9 @@ identity's own account as its author (`user.id` = the client's `account`) and Gi
 of an operation of this session for the same repository, head and base that may have sent the `POST` without getting
 its answer, each end widened by `OWN_SKEW_S`:
 
-- this operation, once it may have sent its `POST` (a later attempt after a lost answer, or the `422` of a pull request
-  that exists): from its `created_at` to now;
+- this operation, once it may have sent its `POST` (a later attempt after a lost answer; the `422` of a pull request
+  that exists answers the attempt's own `POST`, which created nothing, so on the first attempt it counts as no
+  creation): from its `created_at` to now;
 - an earlier operation that ended without a pull-request number (failed, expired, or failed as `timeout` after a
   restart): from its `created_at` to its `updated_at` (when it ended).
 
@@ -316,7 +317,9 @@ async def create_pull_request(ctx: OperationContext, client: GitHubClient) -> di
         if error.kind != "unprocessable":
             raise
         if EXISTS_TEXT in error.message.lower():
-            found = await _open_pull(ctx, client, repo, head, base, posted=True)
+            # the `422` answers this attempt's own `POST`, which created nothing: only a lost answer of an earlier
+            # attempt may have opened it (module docstring)
+            found = await _open_pull(ctx, client, repo, head, base, posted=ctx.attempt > 1)
             if found is not None:
                 return {**found, **forked}
         if "field:head" in error.message or "field:base" in error.message:

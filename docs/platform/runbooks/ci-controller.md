@@ -21,16 +21,42 @@ CI" without the platform browser, starting it and checking that the pull request
   the runner's virtual environment: an older editable install has none. Every command below starts the program as
   `<python> -m agent_runner.ci.controller`.
 - The release commit `<release commit>` (40 hexadecimal characters) whose package the controller runs.
-- A Python 3.11 or later that every account can run and that does not live below the runner's home: Homebrew's
-  (`/opt/homebrew/bin/python3`), `/usr/local/bin/python3` or the python.org framework; otherwise name one with
-  `--python <path>`. Install refuses `python_unusable` (with the reason of every interpreter it tried) when none
-  starts as the controller's account.
+- A Python 3.11 or later that the controller's account can run, that does not live below the runner's home and that
+  belongs to neither the runner's nor the controller's account: Homebrew's (`/opt/homebrew/bin/python3`),
+  `/usr/local/bin/python3` or the python.org framework, which root owns (section 1.1, the recommended one);
+  otherwise name one with `--python <path>`. Install refuses `python_unusable` (with the reason of every interpreter it
+  tried and a pointer to section 1.1) when none starts as the controller's account; it never downloads one itself.
+  The system's `/usr/bin/python3` of the Command Line Tools is 3.9 and does not qualify.
 - `git` for `pip` (the Xcode Command Line Tools) and access to github.com from the device.
 - An operator account with passwordless `sudo`.
 - The repository's **fixed task** on agent.dfx.swiss (decision D-12, for example a task titled "CI <owner>/<name>"):
   its organization, workgroup, task and main session IDs.
 - A person who is an owner of the GitHub organisation, with a browser signed in to GitHub, for the app's creation and
   installation (steps 3 and 5).
+
+### 1.1 A Python for the program environment
+
+On a device without a usable interpreter (for example one whose only Python is the system's 3.9), install the
+python.org framework, which lives in `/Library/Frameworks/Python.framework` (root's files, outside every home) and is
+the third path install tries by itself. `<version>` is the newest `3.13.x` with a macOS installer on
+<https://www.python.org/downloads/macos/> (for example `3.13.16`):
+
+```sh
+curl -fLO https://www.python.org/ftp/python/<version>/python-<version>-macos11.pkg
+pkgutil --check-signature python-<version>-macos11.pkg
+sudo installer -pkg python-<version>-macos11.pkg -target /
+sudo chmod -R g-w /Library/Frameworks/Python.framework
+/Library/Frameworks/Python.framework/Versions/Current/bin/python3 --version
+rm python-<version>-macos11.pkg
+```
+
+`pkgutil --check-signature` must show `Status: signed by a developer certificate issued by Apple for distribution` and
+`Developer ID Installer: Python Software Foundation` in its certificate chain; otherwise remove the file and stop. The
+package's files belong to root, and its `postinstall` makes the framework writable by the group `admin`; the `chmod`
+leaves it writable by root alone. The `--version` line prints `Python 3.13.<n>`. No `--python` is needed afterwards:
+install finds the interpreter by itself (`/usr/local/bin/python3`, which the package links to the framework, or
+`/Library/Frameworks/Python.framework/Versions/Current/bin/python3`; a Homebrew Python of 3.11 or later is tried
+first). Its dry run names the interpreter in the line `would build the program environment ... with <python>`.
 
 ## 2. Install (root)
 
@@ -55,17 +81,22 @@ controller's group may read it) with the package of that commit and its extra `p
 (`+ build the program environment <env> ...`), and `sudo plutil -extract program.current raw
 /var/db/agent-ci/install.json` prints its `<id>` later. From here on `<program>` stands for
 `<env>/bin/python -m agent_runner.ci.controller`. A refusal names its code before anything changes:
-`python_unusable` (see prerequisites, or `--python <path>`), `program_not_executable` (the controller's account cannot
-run the program: never a plist it cannot start), `source_invalid` / `source_untrusted` (a path must be a checkout outside
+`python_unusable` (section 1.1, or `--python <path>`), `program_not_executable` (the program, run as the controller's
+account with the plist's own `--config <file> --textfile-dir <dir>` and `--help`, does not end with 0: the account
+cannot run it, or it is a bare interpreter, which refuses `--config`; never a plist it cannot start),
+`program_not_controller` (it starts but does not answer the controller's `usage: agent-ci ...`), `source_invalid` / `source_untrusted` (a path must be a checkout outside
 the runner's home that root owns, in directories that root owns up to `/` and nobody else can write, and every file,
 directory and link in it must be root's and not writable by group or others, a link only leading inside the checkout;
 the refusal names the first path that is not - for example a checkout cloned with `sudo git clone`);
-`program_dir_invalid` (the parent of `--program-dir`, by default `/usr/local`, does not exist: create it or name
-another `--program-dir`); `python_without_source` (`--python` is given without `--source`; it only names the
+`program_dir_invalid` (`--program-dir`, by default `/usr/local/agent-ci`, must be absolute, without `..`, at least two
+levels below `/`, outside `/var/agent-ci` and the runner's home, and it - when it exists - and every directory above
+it must be root's and writable by nobody else; a parent that does not exist is named alone: create it or name another
+`--program-dir`); `python_without_source` (`--python` is given without `--source`; it only names the
 interpreter of a program environment); `program_build_failed` (a failed download or build) removes the half-built
-environment again and leaves the plist as it was. Without `--source`, install would start the interpreter it runs with
-(or `--program <path>`) and refuses `program_not_executable` when the controller's account cannot run it, as for the
-runner's virtual environment.
+environment again and leaves the plist as it was. Without `--source`, install keeps the program the plist starts
+(`+ keep the recorded program ...`), or starts `--program <path>`; `--program` names an executable that is the
+controller itself (such as `<env>/bin/agent-ci`), never a bare interpreter such as `<env>/bin/python`, which is
+refused as `program_not_executable`.
 
 The last line restarts the runner, which reads `<runner home>/ci/area.json` only at its start. Its log
 `<runner home>/log/runner.out.log` then shows `runner.ci listening`. `--repository` may be given several times; a
@@ -85,10 +116,12 @@ no session: `pull_request_not_from_agent`). To have its checks run, give the rep
 
 ```sh
 sudo <program> --config /var/agent-ci/config.json install \
-  --repository 'repo=<owner>/<name>,org=<org id>,wg=<workgroup id>,task=<fixed task id>,session=<its main session id>,size=standard,release=develop>main'
+  --repository 'repo=<owner>/<name>,org=<org id>,wg=<workgroup id>,task=<fixed task id>,session=<its main session id>,size=standard,release=develop>main' \
+  --start
 ```
 
-`release=<head>><base>` may repeat, one per pair. A repository that moves to `develop` → `staging` → `main` names both
+Neither `--program` nor `--source` is needed for such a change: install keeps the program the plist starts and says so
+(`+ keep the recorded program ...`; `would keep ...` with `--dry-run`). `release=<head>><base>` may repeat, one per pair. A repository that moves to `develop` → `staging` → `main` names both
 steps:
 
 ```sh
@@ -158,9 +191,16 @@ It ends with `ci.setup installed organisations=<n>` and `ci.setup done`; an orga
 sudo <program> --config /var/agent-ci/config.json install --start
 ```
 
-Without `--repository` the repositories of the configuration stay, and without `--source` the recorded program
-environment stays the program (checked again as the controller's account); `--start` loads
-`/Library/LaunchDaemons/swiss.dfx.agent-ci.plist`. If step 2 used other accounts than the defaults, add the same
+Without `--repository` the repositories of the configuration stay, and without `--source` and `--program` the program
+the plist starts stays (checked again as the controller's account); `--start` loads
+`/Library/LaunchDaemons/swiss.dfx.agent-ci.plist`. It unloads a loaded service first and waits until launchd has
+removed it (at most 30 s; `launchctl bootout` returns earlier), then loads it; while launchd answers `5: Input/output
+error` it waits again and tries anew (3 attempts). If that still fails, install ends with exit status 1 and `service_not_loaded swiss.dfx.agent-ci
+is NOT running (...); load it with: sudo /bin/launchctl bootstrap system
+/Library/LaunchDaemons/swiss.dfx.agent-ci.plist`: the service is down. Run that command (or `install --start` again)
+a few seconds later; the plist and the record are written, so uninstall stays correct as well. Every refusal and
+failure of `install` and `uninstall` ends with exit status 1 (2 for an option the parser refuses), so a script can
+rely on the status. If step 2 used other accounts than the defaults, add the same
 `--account <controller account>` and `--runner-account <runner account>` here (and use that controller account instead
 of `agentci` in steps 3 to 5), and the same `--base`, `--runner-home` and `--program-dir` if step 2 named them; a
 different one is refused as `account_changed`, `base_changed`, `runner_home_changed` or `program_dir_changed`, and
@@ -180,6 +220,9 @@ After the service was loaded, the same run removes every environment except `<ne
 install without `--start` builds and points the plist at the new environment but removes none, because launchd runs
 whatever the plist names at the next reboot (`RunAtLoad`) while the old service may still run until then. A failed build or check removes `<new env>` again and leaves the plist and the running service as they were.
 Running install again with the same commit keeps the environment. The hub goes first, as in the prerequisites.
+An install from before the program was recorded (`service_program` in `/var/db/agent-ci/install.json`) records it
+with its first run of this version; until then a run without `--source` and `--program` keeps the recorded program
+environment, as before.
 
 A program environment that was made by hand before install provisioned its own (for example a virtual environment
 below `/var/agent-ci`) is not in the record: once `sudo launchctl print system/swiss.dfx.agent-ci` shows the service
