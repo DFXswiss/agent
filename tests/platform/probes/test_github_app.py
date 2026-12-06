@@ -88,6 +88,11 @@ def test_the_app_commits_signed_by_github_and_opens_the_pull_request_as_its_bot(
         "user": "probe-app[bot]",
         "type": "Bot",
         "bot": True,
+        # GitHub decides a write to a pull request's issue number by `pull_requests`, not by `issues`
+        "issue_writes": {
+            "issues_only": {"comment": 403, "update": 403},
+            "pull_requests_only": {"comment": 201, "update": 200},
+        },
         "closed": True,
     }
     # the client ID as the JWT's issuer works as well (above: the App ID), and a second run in the same second finds

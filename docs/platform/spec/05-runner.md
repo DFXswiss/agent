@@ -2492,8 +2492,11 @@ Pipeline for every `request_operation`:
    write plus what its gates read (`merge.gate_reads`, `app.reading`: `pull_requests` for separate duties, verdicts
    and approvals, `checks` and `statuses` for green checks and agent CI's gate); `github.create_pull_request` and
    `github.update_pull_request` `pull_requests` write, with a `body` also `contents` read (`app.reads_of`);
-   `github.comment` `issues` write, an A38 review comment also `contents` and `pull_requests` read;
-   `github.create_issue`/`update_issue` `issues` write; `github.list_issues`/`get_issue` `issues` read;
+   `github.comment` `issues` write and `pull_requests` write (`app.EITHER`: GitHub decides a comment on an issue
+   number by `issues` on an issue and by `pull_requests` on a pull request, and refuses `issues` alone there), an A38
+   review comment, always on a pull request, `pull_requests` write and `contents` read (`app.ON_PULL`);
+   `github.create_issue`/`update_issue` `issues` write (`update_issue` refuses a pull request's number before it
+   writes); `github.list_issues`/`get_issue` `issues` read;
    `github.get_pull_request`/`list_pull_requests`/`list_reviews`/`list_commits` `pull_requests` read (a `brief`
    `github.get_pull_request` also `checks` and `statuses` read); `github.get_checks` `checks` and `statuses` read;
    `github.checkout`/`bundle` `contents` read; the background readers (`ops.READ_PULL_STATUS`: the pull status with
@@ -2516,7 +2519,7 @@ Pipeline for every `request_operation`:
    `app.scope_of`); every client of the record uses the rate gate `installation:<id>`, the JWT requests `app:<app_id>`.
    A repository the App is not installed on is `repo_not_accessible` with the next step `install_app`
    (`<web>/apps/<slug>/installations/new`): held in a pre-check like every access refusal, the failure's message in an
-   executor. The account check of section 4 is `GET /app` with the JWT naming the record's `app_id`, once per record
+   executor. The account check of ADR-078 section 4 is `GET /app` with the JWT naming the record's `app_id`, once per record
    version. An App record counts as a signer (FIX-03): `keyed` lists it, `may_write` is its installation's
    `contents: write`, and the pre-check data's `signing` is `"github"`. The runner announces the feature `github.app`.
 4. Dedupe tag (`04-crypto.md` §4.10) with the current WK epoch.

@@ -81,17 +81,23 @@ both):
   `github.create_pull_request`, `github.update_pull_request`: `pull_requests` write (labels through `PATCH
   /issues/{n}` of a pull request, which GitHub accepts with it), with a `body` also `contents` read (the comment
   gate reads `CONTRIBUTING.md`);
-  `github.comment`: `issues` write; an A38 review comment (`text_rules.kind`) also `contents` and `pull_requests`
-  read (the A38 guard's commits, compare, `REVIEW.md` and the pull request's files);
-  `github.create_issue`, `github.update_issue`: `issues` write; `github.list_issues`, `github.get_issue`: `issues`
-  read; `github.get_pull_request`, `github.list_pull_requests`, `github.list_reviews`, `github.list_commits`:
+  `github.comment`: `issues` write and `pull_requests` write - GitHub decides `POST /issues/{n}/comments` by `issues`
+  when the number is an issue and by `pull_requests` when it is a pull request, and refuses `issues` alone there;
+  which one a number is would need a read before the token (`GET /issues/{n}`, with a permission of its own) and a
+  second mint for every comment, so both are asked and the token stays limited to the one repository; an A38 review
+  comment (`text_rules.kind`) is counted only on a pull request, so it asks `pull_requests` write and `contents`
+  read, without `issues` (the A38 guard's commits, compare, `REVIEW.md` and the pull request's files);
+  `github.create_issue`, `github.update_issue`: `issues` write (`github.update_issue` reads the number first and
+  refuses a pull request's number before `PATCH /issues/{n}`, so it never needs `pull_requests`);
+  `github.list_issues`, `github.get_issue`: `issues` read; `github.get_pull_request`, `github.list_pull_requests`, `github.list_reviews`, `github.list_commits`:
   `pull_requests` read, a brief `github.get_pull_request` also `checks` and `statuses` read; `github.get_checks`:
   `checks` and `statuses` read; `github.checkout`, `github.bundle`: `contents` read; the background readers: the pull
   status with its migration check `contents` and `pull_requests` read, the outcomes and the moved-target check
   `pull_requests` read, the keeper's watch of a pull request from a fork and an upstream's tip `contents` read; any
   other type, and a token without repository (`github.list_repositories` reads `GET /installation/repositories`):
   `metadata` read alone. A test drives every type and variant through the GitHub double with each permission left
-  out once (it must fail or be refused) and with the whole set (it must succeed). Commit statuses are never written.
+  out once (it must fail or be refused; for `github.comment` on an issue or on a pull request) and with the whole
+  set (it must succeed). Commit statuses are never written.
   Workflow files:
   `workflows` write for every ref move of the App that brings a change below `.github/workflows/` - a push, a new
   branch, `github.merge`, the forced move of `github.rebase` and the keeper's merge, decided from the commits between
@@ -181,8 +187,9 @@ the tests prove the runner against it. The probe `scripts/probes/probe_github_ap
 with a test App on a test repository) shows what only GitHub can: that a REST commit with an installation token and no
 author, committer or signature is `verified` with reason `valid` and attributed to `<slug>[bot]`; that the same commit
 with an author is `unsigned`; that a `Co-authored-by` trailer is kept and names the person; that a narrowed token is
-refused for another repository; that `GET /user` with an installation token is refused; and that a pull request opened
-with it is the bot's.
+refused for another repository; that `GET /user` with an installation token is refused; that a pull request opened
+with it is the bot's; and that a comment and an issue update on that pull request's number are refused with `issues`
+write alone and accepted with `pull_requests` write (section 2).
 
 ## Consequences
 - No device holds a person's long-lived token for a company account; a leaked device holds the App key of its

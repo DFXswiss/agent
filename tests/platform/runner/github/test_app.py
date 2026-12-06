@@ -22,6 +22,7 @@ from cryptography.hazmat.primitives.asymmetric import ec, rsa
 from agent_runner.github import app, keeper, ops
 from agent_runner.github.client import GitHubClient, GitHubError, GitHubResponse, RateGate
 from agent_runner.github.executors import EXECUTORS
+from tests.platform.contracts import app_form
 
 from .conftest import PUBLIC, REPO, GitHub, seed
 
@@ -154,6 +155,9 @@ def test_the_app_form_is_read_with_its_installations() -> None:
     )
     assert app.is_app(body())
     assert not app.is_app({"token": "t"})
+    largest = the_app(app_id=2**53 - 1, installations=[{"id": 2**53 - 1, "account": "a"}])  # the contract's largest
+    assert (largest.app_id, largest.installations) == (2**53 - 1, ((2**53 - 1, "a"),))
+    assert app.app_of({**body(), "user_id": 2**53 - 1}) is not None
 
 
 @pytest.mark.parametrize(
@@ -166,6 +170,7 @@ def test_the_app_form_is_read_with_its_installations() -> None:
         {"login": 5},
         {"user_id": True},
         {"user_id": 0},
+        {"user_id": 2**53},  # beyond the contract's largest ID
         {"login": "other[bot]"},
     ],
 )
@@ -178,6 +183,10 @@ def test_a_body_that_is_not_the_app_form_is_none(changed: dict[str, Any]) -> Non
     [
         {"app_id": 0},
         {"app_id": True},
+        {"app_id": 2**53},  # beyond the contract's largest ID (2^53 - 1)
+        {"installations": [{"id": 2**53, "account": "a"}]},
+        {"owner": "octo-org"},  # a field the contract's `app` object does not have
+        {"token": "ghs_x"},
         {"slug": "Bad"},
         {"slug": 5},
         {"private_key": 5},
@@ -198,6 +207,15 @@ def test_an_app_form_that_does_not_fit_is_none(fields: dict[str, Any]) -> None:
     assert app.app_of(body(**fields)) is None
 
 
+def test_the_app_form_is_read_as_the_contract_states_it() -> None:
+    """Every valid case of the App form of `contracts/credentials/github.json` is an App and every invalid one is none
+    (the cases the contract test checks against the schema, `tests/platform/contracts/app_form.py`)."""
+    for name, case in app_form.VALID.items():
+        assert app.app_of(case) is not None, name
+    for name, case in app_form.INVALID.items():
+        assert app.app_of(case) is None, name
+
+
 # --- permissions and scope ----------------------------------------------------------------------------
 
 
@@ -215,7 +233,9 @@ SCOPES = {
     "github.merge": {**META, "contents": "write"},
     "github.create_pull_request": {**META, "pull_requests": "write"},
     "github.update_pull_request": {**META, "pull_requests": "write"},
-    "github.comment": {**META, "issues": "write"},
+    # a comment on a number GitHub decides by `issues` (an issue) or `pull_requests` (a pull request); an issue update
+    # refuses a pull request's number before it writes
+    "github.comment": {**META, "issues": "write", "pull_requests": "write"},
     "github.create_issue": {**META, "issues": "write"},
     "github.update_issue": {**META, "issues": "write"},
     "github.list_issues": {**META, "issues": "read"},
@@ -261,6 +281,10 @@ def test_the_permissions_of_each_type_narrowed_to_the_installation() -> None:
     assert app.wanted(keeper.MERGE_TYPE) == {**META, "contents": "write", "pull_requests": "read"}
     assert app.wanted(None) == META
     assert app.wanted("github.push", frozenset({"workflows"}))["workflows"] == "write"
+    # an A38 review comment is always on a pull request: `pull_requests: write` and its reads, no `issues`
+    assert app.wanted("github.comment", reads=app.REVIEW) == {**META, "pull_requests": "write", "contents": "read"}
+    review_reads = {"contents": "read", "pull_requests": "read"}  # only a comment drops `issues` for a review
+    assert app.wanted("github.create_issue", reads=app.REVIEW) == {**SCOPES["github.create_issue"], **review_reads}
     for op_type, params, reads in VARIANTS:  # what the parameters add to read
         found = app.scope_of(SimpleNamespace(type=op_type, params={"repo": REPO, **params}))
         assert found.reads == reads, (op_type, params)

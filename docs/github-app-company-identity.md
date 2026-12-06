@@ -33,8 +33,8 @@ Developer settings → GitHub Apps → New GitHub App. The platform refuses an A
 |---|---|---|
 | Metadata | Read-only | mandatory for every App |
 | Contents | Read and write | write: branches, commits, pushes, merges, rebases, merge bases; read: checkouts, bundles, the `CONTRIBUTING.md` of a pull request's body and what the A38 guard reads for a review comment (commits, compare, `REVIEW.md`) |
-| Pull requests | Read and write | write: opening and updating pull requests (also their labels); read: pull requests, their files, commits and reviews (also the merge rules' commits and approvals) |
-| Issues | Read and write | write: opening and updating issues, comments; read: issues and their comments |
+| Pull requests | Read and write | write: opening and updating pull requests (also their labels), comments on a pull request (GitHub decides these by Pull requests, not Issues); read: pull requests, their files, commits and reviews (also the merge rules' commits and approvals) |
+| Issues | Read and write | write: opening and updating issues, comments on an issue; read: issues and their comments |
 | Checks | Read-only | the check runs of a commit: `github.get_checks`, the `brief` answer of `github.get_pull_request` and the gates of `github.merge` (green checks, agent CI) |
 | Commit statuses | Read-only | the combined status of a commit, for the same three; no task posts commit statuses |
 | Workflows | Read and write | when the repositories have workflow files that change on the base or in tasks (see below) |

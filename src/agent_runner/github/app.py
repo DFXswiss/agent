@@ -89,6 +89,13 @@ CHECKS = {**META, "checks": "read", "statuses": "read"}
 READ: Mapping[str, str] = {**CONTENTS, "pull_requests": "read"}
 """Contents and pull requests read: the pull status with its migration check (`ops.READ_PULL_STATUS`)."""
 BRANCH = {**META, "contents": "write"}
+EITHER: Mapping[str, str] = {**META, "issues": "write", "pull_requests": "write"}
+"""A comment on an issue number, which may name an issue or a pull request: GitHub asks `issues: write` for an issue
+and `pull_requests: write` for a pull request (`issues: write` alone is refused there). Which one it is would need a
+read before the token, with a permission of its own and a mint more per comment, so both are asked (ADR-681 section
+2). `github.update_issue` reads the number first and never writes to a pull request: `issues` alone."""
+ON_PULL: Mapping[str, str] = {**META, "pull_requests": "write"}
+"""An A38 review comment (`REVIEW`): the A38 guard counts it only on a pull request, so `issues` is not asked."""
 WANTED: Mapping[str, Mapping[str, str]] = {
     # exactly the endpoints the type's path calls, pre-check included (ADR-681 section 2; GitHub's "Permissions
     # required for GitHub Apps"); a type not named here gets `META`. Git refs, commits, trees, blobs, compare,
@@ -102,9 +109,11 @@ WANTED: Mapping[str, Mapping[str, str]] = {
     "github.merge": BRANCH,  # PUT /pulls/{n}/merge; the gates' reads come from the settings (`reading`)
     "github.create_pull_request": {**META, "pull_requests": "write"},  # with a body also CONTRIBUTING (`TEXT`)
     "github.update_pull_request": {**META, "pull_requests": "write"},  # labels: PATCH /issues/{n} of a pull request
-    "github.comment": {**META, "issues": "write"},  # an A38 review also reads (`REVIEW`)
+    # POST /issues/{n}/comments: GitHub decides by `issues` on an issue and by `pull_requests` on a pull request, so
+    # both (`EITHER`); an A38 review comment is always on a pull request (`wanted`)
+    "github.comment": EITHER,
     "github.create_issue": {**META, "issues": "write"},
-    "github.update_issue": {**META, "issues": "write"},
+    "github.update_issue": {**META, "issues": "write"},  # a pull request's number is refused before PATCH /issues/{n}
     "github.list_issues": ISSUES,
     "github.get_issue": ISSUES,
     **dict.fromkeys(("github.get_pull_request", "github.list_pull_requests", "github.list_reviews"), PULLS),
@@ -212,8 +221,14 @@ class App:
         return None
 
 
+ID_MAX = 2**53 - 1
+"""The largest ID of the contract (`common.json#/$defs/positive`: an integer JSON numbers keep exactly)."""
+APP_KEYS = frozenset({"app_id", "client_id", "slug", "private_key", "installations"})
+"""The fields of the record's `app` object (`contracts/credentials/github.json`, `app_form`); no other is taken."""
+
+
 def _positive(value: object) -> bool:
-    return isinstance(value, int) and not isinstance(value, bool) and value >= 1
+    return isinstance(value, int) and not isinstance(value, bool) and 1 <= value <= ID_MAX
 
 
 def _installations(value: object) -> tuple[tuple[int, str], ...] | None:
@@ -237,10 +252,12 @@ def is_app(body: Mapping[str, Any]) -> bool:
 
 def app_of(body: Mapping[str, Any]) -> App | None:
     """The App of a body in the App form, None for any other body or one that does not fit the form."""
-    if not is_app(body) or "token" in body or "signing_key" in body:
+    if not is_app(body) or "token" in body or "signing_key" in body or body.get("scopes", []) != []:
         return None
     raw, login, user = body.get("app"), body.get("login"), body.get("user_id")
-    if not isinstance(raw, dict) or not isinstance(login, str) or not isinstance(user, int) or not _positive(user):
+    if not isinstance(raw, dict) or not set(raw) <= APP_KEYS or not isinstance(login, str):
+        return None
+    if not isinstance(user, int) or not _positive(user):
         return None
     app_id, slug, key, client_id = raw.get("app_id"), raw.get("slug"), raw.get("private_key"), raw.get("client_id")
     installations = _installations(raw.get("installations"))
@@ -263,8 +280,10 @@ def app_of(body: Mapping[str, Any]) -> App | None:
 def wanted(
     op_type: str | None, extra: frozenset[str] = frozenset(), reads: frozenset[str] = frozenset()
 ) -> dict[str, str]:
-    """The permissions an operation type needs (`WANTED`, else `META`), `reads` at `read` and `extra` at `write`."""
-    found = dict(WANTED.get(op_type or "", META))
+    """The permissions an operation type needs (`WANTED`, else `META`; `ON_PULL` for an A38 review comment), `reads`
+    at `read` and `extra` at `write`."""
+    review = op_type == "github.comment" and reads >= REVIEW
+    found = dict(ON_PULL if review else WANTED.get(op_type or "", META))
     for name in reads:
         found.setdefault(name, "read")
     for name in extra:

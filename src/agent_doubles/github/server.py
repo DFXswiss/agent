@@ -319,7 +319,8 @@ WRITE_PERMISSIONS = {
     "update_issue": "issues",
 }
 PULL_WRITES = frozenset({"update_issue", "create_comment"})
-"""Issue routes GitHub also allows with `pull_requests: write` when the number is a pull request (`_pull_write`)."""
+"""Issue routes GitHub decides by `pull_requests: write` instead of `issues: write` for an App's installation token
+when the number is a pull request (`_installation_write`)."""
 INSTALLATION_WRITES = {**WRITE_PERMISSIONS, "merge_pull": "contents"}
 """Which permission a write route needs at ``write`` for an App's installation token (ADR-681): the routes of
 `WRITE_PERMISSIONS`, and a merge of a pull request, which GitHub refuses without ``contents: write``."""
@@ -1004,7 +1005,8 @@ class _Handler(DoubleHandler):
                 raise not_found()
             if not token.reaches(repo):  # a public repository's data: every installation token reads it
                 return
-            if needed is not None and not token.grants(needed) and not self._pull_write(call, repo, token):
+            needed = self._installation_write(call, repo, needed)
+            if needed is not None and not token.grants(needed):
                 raise Reply(403, render.error_body(403, NOT_BY_INTEGRATION))
             readable = READ_PERMISSIONS.get(call.route.name, ())
             if needed is None and readable and not any(token.reads(name) for name in readable):
@@ -1025,13 +1027,13 @@ class _Handler(DoubleHandler):
             raise Reply(403, render.error_body(403, "Resource not accessible by integration"))
 
     @staticmethod
-    def _pull_write(call: Call, repo: Repo, token: Token) -> bool:
-        """GitHub lets `pull_requests: write` stand in for `issues: write` on an issue number that is a pull request
-        (`PATCH /issues/{n}`, `POST /issues/{n}/comments`: "Issues" or "Pull requests" write)."""
-        if call.route.name not in PULL_WRITES or not token.grants("pull_requests"):
-            return False
+    def _installation_write(call: Call, repo: Repo, needed: str | None) -> str | None:
+        """The write permission an installation token needs for the route: on an issue number that is a pull request,
+        GitHub decides `PATCH /issues/{n}` and `POST /issues/{n}/comments` by `pull_requests: write` and refuses
+        `issues: write` alone (`403`); on an issue, by `issues: write`."""
         number = call.params.get("number")
-        return isinstance(number, str) and number.isdigit() and int(number) in repo.pulls
+        on_pull = isinstance(number, str) and number.isdigit() and int(number) in repo.pulls
+        return "pull_requests" if call.route.name in PULL_WRITES and on_pull else needed
 
     def _check_moved(self, call: Call) -> None:
         """The redirect of a former name of a repository the token reaches (HOT-56, `repos` module docstring)."""

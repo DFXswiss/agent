@@ -9,8 +9,8 @@ App installed on a test repository:
 `--private-key` holds the App's private key (PEM, mode 0600; it is never printed, nor the JWT or the installation
 token). `--other-repo` names a repository of the installation's account the narrowed token must not reach,
 `--co-author` the person named in the `Co-authored-by` trailer (login and numeric ID). The App needs the repository
-permissions Contents and Pull requests (read and write). The result is printed as JSON; exit code 0 when every request
-the probe needed succeeded, 1 otherwise, 2 for invalid arguments.
+permissions Contents, Pull requests and Issues (read and write). The result is printed as JSON; exit code 0 when every
+request the probe needed succeeded, 1 otherwise, 2 for invalid arguments.
 """
 
 from __future__ import annotations

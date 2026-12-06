@@ -3,8 +3,8 @@
 The package itself never uses a real App; an admin runs `scripts/probes/probe_github_app.py` once after the merge with
 a test App installed on a test repository. With the App's JWT (`agent_runner.github.app.app_jwt`, the runner's own
 code) the probe reads the App (`GET /app`) and the installation of the repository (`GET /repos/{r}/installation`) and
-mints an installation token narrowed to that repository with `contents`, `pull_requests` write and `metadata` read.
-With that token it answers:
+mints an installation token narrowed to that repository with `contents`, `pull_requests` write and `metadata` read
+(question 6 mints two more of that repository). With that token it answers:
 
 1. `user`: is `GET /user` refused (an installation token has no user; expected `403`)?
 2. `other_repository`: is a repository of the installation's account the token is not narrowed to refused (expected
@@ -16,6 +16,10 @@ With that token it answers:
 5. `pull_request`: a branch at the signed commit and a pull request from it - is the pull request's `user` the bot
    (`<slug>[bot]`, type `Bot`)? The pull request is closed again right away; the branch stays (its name is reported
    for removal by hand).
+6. `pull_request.issue_writes`: before it is closed, a comment on the pull request (`POST /issues/{n}/comments`) and
+   an update of its issue (`PATCH /issues/{n}`, empty labels) with a token of `issues` write alone and with one of
+   `pull_requests` write alone - does GitHub refuse the first (expected `403`) and accept the second (`201`, `200`),
+   which is why `github.comment` and `github.update_issue` ask both (ADR-681 section 2)?
 
 The commits of 3 and 4 are created without a ref. The key is read from a file and used only to sign the JWT; neither the
 key, the JWT nor the token is ever printed. The result is one JSON object.
@@ -97,9 +101,13 @@ def run(
     installation = _ok(*jwt("GET", f"/repos/{repo}/installation", None)[:2], f"GET /repos/{repo}/installation")
     number = int(installation["id"])
     report.installation = number
-    narrowed = {"repositories": [repo.split("/", 1)[1]], "permissions": PERMISSIONS}
-    minted = _ok(*jwt("POST", f"/app/installations/{number}/access_tokens", narrowed)[:2], "POST access_tokens")
-    send = sender(str(minted["token"]))
+
+    def mint(permissions: dict[str, str]) -> Send:
+        narrowed = {"repositories": [repo.split("/", 1)[1]], "permissions": permissions}
+        minted = _ok(*jwt("POST", f"/app/installations/{number}/access_tokens", narrowed)[:2], "POST access_tokens")
+        return sender(str(minted["token"]))
+
+    send = mint(PERMISSIONS)
     bot = f"{slug}[bot]"
 
     report.results["user"] = {"status": send("GET", "/user", None)[0]}
@@ -131,11 +139,33 @@ def run(
     authored = _ok(*send("POST", f"/repos/{repo}/git/commits", custom)[:2], "POST commit (with author)")
     report.results["with_author"] = {"sha": authored["sha"], **_verification(authored)}
 
-    report.results["pull_request"] = _pull(send, repo, branch=branch, sha=str(plain["sha"]), stamp=stamp, bot=bot)
+    pull = _pull(send, repo, branch=branch, sha=str(plain["sha"]), stamp=stamp, bot=bot, mint=mint)
+    report.results["pull_request"] = pull
     return report
 
 
-def _pull(send: Send, repo: str, *, branch: str, sha: str, stamp: int, bot: str) -> dict[str, Any]:
+def _issue_writes(mint: Callable[[dict[str, str]], Send], repo: str, number: object) -> dict[str, Any]:
+    """Question 6: a comment and an issue update on the pull request's number, once with a token of `issues` write
+    alone and once with `pull_requests` write alone (both with `metadata` read)."""
+    found: dict[str, Any] = {}
+    for name in ("issues", "pull_requests"):
+        send = mint({name: "write", "metadata": "read"})
+        comment = send("POST", f"/repos/{repo}/issues/{number}/comments", {"body": "Probe comment of the App."})[0]
+        update = send("PATCH", f"/repos/{repo}/issues/{number}", {"labels": []})[0]
+        found[f"{name}_only"] = {"comment": comment, "update": update}
+    return found
+
+
+def _pull(
+    send: Send,
+    repo: str,
+    *,
+    branch: str,
+    sha: str,
+    stamp: int,
+    bot: str,
+    mint: Callable[[dict[str, str]], Send],
+) -> dict[str, Any]:
     name = f"probe-app-{stamp}"
     status, _, _ = send("POST", f"/repos/{repo}/git/refs", {"ref": f"refs/heads/{name}", "sha": sha})
     if status != 201:
@@ -151,6 +181,7 @@ def _pull(send: Send, repo: str, *, branch: str, sha: str, stamp: int, bot: str)
             type=user.get("type") if isinstance(user, dict) else None,
             bot=_login(pull, "user") == bot,
         )
+        result["issue_writes"] = _issue_writes(mint, repo, pull.get("number"))
         closed, _, _ = send("PATCH", f"/repos/{repo}/pulls/{pull.get('number')}", {"state": "closed"})
         result["closed"] = closed == 200
     return result

@@ -424,19 +424,27 @@ def test_the_review_threads_of_a_pull_request_need_pull_requests_read(gh: Any) -
     assert threads({"owner": owner, "name": name, "number": 999}, token)["errors"][0]["type"] == "NOT_FOUND"
 
 
-def test_pull_requests_write_stands_in_for_issues_write_on_a_pull_request_only(gh: Any) -> None:
-    """GitHub's "Update an issue" and "Create an issue comment" accept `pull_requests: write` when the number is a pull
-    request (its labels, its comments); on an issue they need `issues: write`."""
+def test_an_issue_write_on_a_pull_request_needs_pull_requests_write(gh: Any) -> None:
+    """GitHub decides "Update an issue" and "Create an issue comment" by `pull_requests: write` when the number is a
+    pull request (its labels, its comments) and refuses `issues: write` alone there; on an issue it decides them by
+    `issues: write`."""
     token = token_of(gh)
     pull = gh.api("POST", f"/repos/{REPO}/pulls", {"title": "Change", "head": "feature", "base": "main"}, token=token)
     issue = gh.api("POST", f"/repos/{REPO}/issues", {"title": "A bug"}, token=token)
     number, other = pull.json()["number"], issue.json()["number"]
     pulls_only = token_of(gh, {"permissions": {"pull_requests": "write"}})
+    issues_only = token_of(gh, {"permissions": {"issues": "write"}})
     labels = {"labels": ["ready"]}
     assert gh.api("PATCH", f"/repos/{REPO}/issues/{number}", labels, token=pulls_only).status == 200
     assert gh.api("POST", f"/repos/{REPO}/issues/{number}/comments", {"body": "Done."}, token=pulls_only).status == 201
     assert gh.api("PATCH", f"/repos/{REPO}/issues/{other}", labels, token=pulls_only).status == 403
     assert gh.api("POST", f"/repos/{REPO}/issues/{other}/comments", {"body": "No."}, token=pulls_only).status == 403
+    for path, body in ((f"issues/{number}", labels), (f"issues/{number}/comments", {"body": "No."})):
+        method = "PATCH" if body is labels else "POST"
+        refused = gh.api(method, f"/repos/{REPO}/{path}", body, token=issues_only)
+        assert (refused.status, refused.json()["message"]) == (403, "Resource not accessible by integration")
+    assert gh.api("PATCH", f"/repos/{REPO}/issues/{other}", labels, token=issues_only).status == 200
+    assert gh.api("POST", f"/repos/{REPO}/issues/{other}/comments", {"body": "Yes."}, token=issues_only).status == 201
 
 
 def test_a_merge_of_a_workflow_change_needs_the_workflows_permission(
